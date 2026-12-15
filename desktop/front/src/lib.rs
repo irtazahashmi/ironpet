@@ -2,7 +2,7 @@
 //!
 //! The Windows host (`IronPetHost`) serves plain HTTP and WebSocket on 127.0.0.1 and has no TLS of its own. An iPhone pairs
 //! over HTTPS and pins the SHA-256 of the host's certificate. The front listens on a LAN port, ends TLS with the certificate
-//! and key the host wrote to its `tls` folder, and copies the decrypted bytes to and from the host's loopback port. It reads
+//! and key the host wrote to its `tls` folder, and copies the decrypted bytes to and from the host's front port, the loopback port after `remote.port`. It reads
 //! no HTTP, so requests, responses and WebSocket frames reach the host and come back unchanged.
 //!
 //! The front runs only while the desktop app runs. Stopping it, or quitting the app, closes the LAN port and every open
@@ -28,8 +28,8 @@ use tokio_rustls::TlsAcceptor;
 
 /// The port the host listens on in `127.0.0.1`, `remote.port` in its `config.json`.
 pub const DEFAULT_HOST_PORT: u16 = 47380;
-/// The port the front listens on for phones. The host holds `DEFAULT_HOST_PORT` on loopback, so the front takes the next one.
-pub const DEFAULT_FRONT_PORT: u16 = 47381;
+/// The port the front listens on for phones. The host holds `DEFAULT_HOST_PORT` on loopback and `DEFAULT_HOST_PORT + 1` for the front's upstream, so phones connect two ports up.
+pub const DEFAULT_FRONT_PORT: u16 = 47382;
 
 /// Open connections the front serves at once. A connection past it is closed before the handshake.
 const MAX_CONNECTIONS: usize = 256;
@@ -92,7 +92,7 @@ pub fn fingerprint(cert_der: &[u8]) -> String {
 }
 
 pub struct FrontConfig {
-    /// Where phones connect, for example `0.0.0.0:47381`.
+    /// Where phones connect, for example `0.0.0.0:47382`.
     pub listen: SocketAddr,
     /// The host's loopback address, for example `127.0.0.1:47380`.
     pub upstream: SocketAddr,
@@ -239,10 +239,12 @@ pub fn phone_link(loopback_link: &str, lan_host: &str, port: u16, fingerprint: &
     Ok(out.to_string())
 }
 
-/// The host's loopback address from the base URL the desktop app paired with, such as `http://127.0.0.1:47380`.
-pub fn upstream_of(base_url: &str) -> Option<SocketAddr> {
+/// The loopback address of the front's own listener on the host, from the base URL the desktop app paired with, such as
+/// `http://127.0.0.1:47380`. The host serves the front on the port after `remote.port`, so this is `47381` for that URL. `None`
+/// when the host is not on this machine or the next port does not exist.
+pub fn front_upstream_of(base_url: &str) -> Option<SocketAddr> {
     let url = url::Url::parse(base_url).ok()?;
-    let port = url.port_or_known_default()?;
+    let port = url.port_or_known_default()?.checked_add(1)?;
     let ip = match url.host()? {
         url::Host::Ipv4(ip) if ip.is_loopback() => IpAddr::V4(ip),
         url::Host::Ipv6(ip) if ip.is_loopback() => IpAddr::V6(ip),
@@ -324,10 +326,10 @@ mod tests {
 
     #[test]
     fn phone_link_keeps_the_code_and_points_at_the_front() {
-        let link = phone_link("ironpet://pair?u=http%3A%2F%2F127.0.0.1%3A47380&c=abc123", "192.168.1.20", 47381, "ff00").unwrap();
+        let link = phone_link("ironpet://pair?u=http%3A%2F%2F127.0.0.1%3A47380&c=abc123", "192.168.1.20", 47382, "ff00").unwrap();
         let parsed = url::Url::parse(&link).unwrap();
         let get = |name: &str| parsed.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned());
-        assert_eq!(get("u").as_deref(), Some("https://192.168.1.20:47381"));
+        assert_eq!(get("u").as_deref(), Some("https://192.168.1.20:47382"));
         assert_eq!(get("c").as_deref(), Some("abc123"));
         assert_eq!(get("f").as_deref(), Some("ff00"));
         assert!(link.starts_with("ironpet://pair?"));
@@ -341,11 +343,18 @@ mod tests {
     }
 
     #[test]
-    fn the_upstream_is_the_loopback_port_the_app_paired_with() {
-        assert_eq!(upstream_of("http://127.0.0.1:47380"), Some("127.0.0.1:47380".parse().unwrap()));
-        assert_eq!(upstream_of("http://localhost:5000/"), Some("127.0.0.1:5000".parse().unwrap()));
-        assert_eq!(upstream_of("http://192.168.1.5:47380"), None);
-        assert_eq!(upstream_of("not a url"), None);
+    fn the_upstream_is_the_hosts_front_port_on_loopback() {
+        assert_eq!(front_upstream_of("http://127.0.0.1:47380"), Some("127.0.0.1:47381".parse().unwrap()));
+        assert_eq!(front_upstream_of("http://localhost:5000/"), Some("127.0.0.1:5001".parse().unwrap()));
+        assert_eq!(front_upstream_of("http://[::1]:5000"), Some("[::1]:5001".parse().unwrap()));
+        assert_eq!(front_upstream_of("http://192.168.1.5:47380"), None);
+        assert_eq!(front_upstream_of("not a url"), None);
+    }
+
+    #[test]
+    fn there_is_no_front_port_after_the_last_port() {
+        assert_eq!(front_upstream_of("http://127.0.0.1:65534"), Some("127.0.0.1:65535".parse().unwrap()));
+        assert_eq!(front_upstream_of("http://127.0.0.1:65535"), None);
     }
 
     #[test]

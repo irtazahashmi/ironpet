@@ -150,11 +150,11 @@ impl Client {
         serde_json::from_str(&text).map_err(|e| ClientError::Decode(e.to_string()))
     }
 
-    fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
+    pub(crate) fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
         Self::decode(Self::finish(self.request("GET", path).call())?)
     }
 
-    fn post<T: DeserializeOwned>(
+    pub(crate) fn post<T: DeserializeOwned>(
         &self,
         path: &str,
         body: serde_json::Value,
@@ -162,12 +162,24 @@ impl Client {
         Self::decode(Self::finish(self.request("POST", path).send_json(body))?)
     }
 
-    fn patch<T: DeserializeOwned>(
+    pub(crate) fn patch<T: DeserializeOwned>(
         &self,
         path: &str,
         body: serde_json::Value,
     ) -> Result<T, ClientError> {
         Self::decode(Self::finish(self.request("PATCH", path).send_json(body))?)
+    }
+
+    pub(crate) fn put<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: serde_json::Value,
+    ) -> Result<T, ClientError> {
+        Self::decode(Self::finish(self.request("PUT", path).send_json(body))?)
+    }
+
+    pub(crate) fn delete<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
+        Self::decode(Self::finish(self.request("DELETE", path).call())?)
     }
 
     // Pairing
@@ -257,6 +269,131 @@ impl Client {
         .map(|_| ())
     }
 
+    /// `POST /v1/suggestions/:id/edit`: replaces the title, notes, due date and labels. A blank due date clears the date.
+    pub fn edit_task(&self, id: &str, edit: &crate::tasks::TaskEdit) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(
+            &format!("/v1/suggestions/{}/edit", path_segment(id)),
+            json!({ "title": edit.title.trim(), "notes": edit.notes, "due": edit.due.trim(), "labels": edit.labels }),
+        )
+        .map(|_| ())
+    }
+
+    // The read-only views. Each is one GET route, and the host decides what it holds.
+
+    pub fn alerts(&self) -> Result<Vec<crate::browse::Alert>, ClientError> {
+        Ok(self.get::<crate::browse::AlertList>("/v1/alerts")?.alerts)
+    }
+
+    /// `POST /v1/alerts/:id/dismiss`.
+    pub fn dismiss_alert(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/alerts/{}/dismiss", path_segment(id)), json!({}))
+            .map(|_| ())
+    }
+
+    /// `POST /v1/alerts/dismiss-all`.
+    pub fn dismiss_all_alerts(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/alerts/dismiss-all", json!({})).map(|_| ())
+    }
+
+    /// `POST /v1/alerts/:id/ask`: the pet takes the question the alert carries.
+    pub fn ask_about_alert(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/alerts/{}/ask", path_segment(id)), json!({})).map(|_| ())
+    }
+
+    /// `POST /v1/agents/:id/acknowledge`: takes a finished session off the list.
+    pub fn acknowledge_agent(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/agents/{}/acknowledge", path_segment(id)), json!({})).map(|_| ())
+    }
+
+    pub fn agent_sessions(&self) -> Result<Vec<crate::browse::AgentSession>, ClientError> {
+        Ok(self.get::<crate::browse::AgentList>("/v1/agents")?.agents)
+    }
+
+    pub fn today(&self) -> Result<crate::browse::Today, ClientError> {
+        self.get("/v1/today")
+    }
+
+    /// `GET /v1/today?kind=recap`: the recap of the day instead of the morning brief.
+    pub fn today_recap(&self) -> Result<crate::browse::Today, ClientError> {
+        self.get("/v1/today?kind=recap")
+    }
+
+    pub fn memory(&self) -> Result<Vec<crate::browse::MemoryPage>, ClientError> {
+        Ok(self.get::<crate::browse::MemoryList>("/v1/memory")?.pages)
+    }
+
+    pub fn meetings(&self) -> Result<Vec<crate::browse::Meeting>, ClientError> {
+        Ok(self.get::<crate::browse::MeetingList>("/v1/meetings")?.meetings)
+    }
+
+    /// The Markdown of one meeting's transcript.
+    pub fn meeting_transcript(&self, id: &str) -> Result<String, ClientError> {
+        Ok(self
+            .get::<crate::browse::MeetingText>(&format!("/v1/meetings/{}/transcript", path_segment(id)))?
+            .text)
+    }
+
+    // Transcripts
+
+    /// `GET /v1/meetings/details`: the meetings with their device, audio state and suggestions.
+    pub fn meeting_library(&self) -> Result<crate::transcripts::Library, ClientError> {
+        self.get("/v1/meetings/details")
+    }
+
+    /// `GET /v1/meetings/:id/summary` or `/transcript`: Markdown. A meeting without that file answers 404, which is no text.
+    pub fn meeting_text(&self, id: &str, summary: bool) -> Result<Option<String>, ClientError> {
+        let kind = if summary { "summary" } else { "transcript" };
+        match self.get::<crate::browse::MeetingText>(&format!("/v1/meetings/{}/{kind}", path_segment(id))) {
+            Ok(t) => Ok(Some(t.text)),
+            Err(ClientError::Api { status: 404, .. }) => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
+    /// `POST /v1/meetings/:id/regenerate?mode=`: starts a new transcript and summary (`full`) or only a new summary.
+    pub fn regenerate_meeting(&self, id: &str, full: bool) -> Result<(), ClientError> {
+        let mode = if full { "full" } else { "summary" };
+        self.post::<serde_json::Value>(&format!("/v1/meetings/{}/regenerate?mode={mode}", path_segment(id)), json!({})).map(|_| ())
+    }
+
+    /// `DELETE /v1/meetings/:id`: the host moves the meeting's folder to the Trash.
+    pub fn delete_meeting(&self, id: &str) -> Result<(), ClientError> {
+        self.delete::<serde_json::Value>(&format!("/v1/meetings/{}", path_segment(id))).map(|_| ())
+    }
+
+    /// `GET /v1/meetings/:id/audio`: the compressed audio. A meeting is at most a few tens of MiB, so the cap is 512 MiB.
+    pub fn meeting_audio(&self, id: &str) -> Result<Vec<u8>, ClientError> {
+        let response = Self::finish(self.request("GET", &format!("/v1/meetings/{}/audio", path_segment(id))).timeout(Duration::from_secs(300)).call())?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), 512 * 1024 * 1024), &mut bytes)
+            .map_err(|e| ClientError::Transport(e.to_string()))?;
+        Ok(bytes)
+    }
+
+    /// `POST /v1/meetings/:id/title`, `/speaker` or `/suggestions/dismiss`.
+    pub fn meeting_suggestion(&self, id: &str, action: &str, body: serde_json::Value) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/meetings/{}/{action}", path_segment(id)), body).map(|_| ())
+    }
+
+    /// Imports an audio file as a meeting through the upload routes: begin, the file in parts of 4 MiB, complete. `progress` gets the
+    /// share sent so far, from 0 to 1.
+    pub fn import_meeting_audio(&self, id: &str, name: &str, bytes: &[u8], mut progress: impl FnMut(f64)) -> Result<(), ClientError> {
+        const PART: usize = 4 * 1024 * 1024;
+        let started: serde_json::Value = self.post("/v1/meeting-uploads", json!({ "id": id, "fileName": name, "size": bytes.len() }))?;
+        let mut offset = started["received"].as_u64().unwrap_or(0) as usize;
+        while offset < bytes.len() {
+            let end = (offset + PART).min(bytes.len());
+            let request = self
+                .request("PUT", &format!("/v1/meeting-uploads/{}?offset={offset}", path_segment(id)))
+                .set("Content-Type", "application/octet-stream")
+                .timeout(Duration::from_secs(120));
+            Self::finish(request.send_bytes(&bytes[offset..end]))?;
+            offset = end;
+            progress(offset as f64 / bytes.len().max(1) as f64);
+        }
+        self.post::<serde_json::Value>(&format!("/v1/meeting-uploads/{}/complete", path_segment(id)), json!({})).map(|_| ())
+    }
+
     // Automations
 
     pub fn automations(&self) -> Result<Vec<Automation>, ClientError> {
@@ -267,6 +404,19 @@ impl Client {
         self.get(&format!("/v1/automations/{}", path_segment(id)))
     }
 
+    /// `GET /v1/automations/:id/log`: the newest runs first, as the host keeps them.
+    pub fn automation_log(&self, id: &str) -> Result<Vec<crate::models::AutomationLog>, ClientError> {
+        Ok(self
+            .get::<crate::models::AutomationLogList>(&format!("/v1/automations/{}/log", path_segment(id)))?
+            .log)
+    }
+
+    /// `POST /v1/automations/:id/run-now`.
+    pub fn run_automation_now(&self, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/automations/{}/run-now", path_segment(id)), json!({}))
+            .map(|_| ())
+    }
+
     /// `POST /v1/automations/:id/pause` or `/resume`. An automation that waits for approval answers 409.
     pub fn set_automation_enabled(&self, id: &str, enabled: bool) -> Result<(), ClientError> {
         let action = if enabled { "resume" } else { "pause" };
@@ -275,6 +425,300 @@ impl Client {
             json!({}),
         )
         .map(|_| ())
+    }
+
+    /// `POST /v1/automations`: the host validates the definition and answers 400 with every problem, one per line.
+    pub fn create_automation(&self, body: &serde_json::Value) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/automations", body.clone())
+            .map(|_| ())
+    }
+
+    /// `PATCH /v1/automations/:id`: the body is merged into the automation, and a `null` removes a key.
+    pub fn update_automation(&self, id: &str, patch: &serde_json::Value) -> Result<(), ClientError> {
+        self.patch::<serde_json::Value>(&format!("/v1/automations/{}", path_segment(id)), patch.clone())
+            .map(|_| ())
+    }
+
+    /// `DELETE /v1/automations/:id`.
+    pub fn delete_automation(&self, id: &str) -> Result<(), ClientError> {
+        self.delete::<serde_json::Value>(&format!("/v1/automations/{}", path_segment(id)))
+            .map(|_| ())
+    }
+
+    /// `DELETE /v1/automations/logs`, with `?id=` for one automation's lines. Desktop only.
+    pub fn clear_automation_logs(&self, id: Option<&str>) -> Result<(), ClientError> {
+        let path = match id {
+            Some(id) => format!("/v1/automations/logs?id={}", path_segment(id)),
+            None => "/v1/automations/logs".to_string(),
+        };
+        self.delete::<serde_json::Value>(&path).map(|_| ())
+    }
+
+    /// `POST /v1/automations/request`: the text goes to the chat and the agent builds the automation.
+    pub fn request_automation(&self, text: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/automations/request", json!({ "text": text }))
+            .map(|_| ())
+    }
+
+    /// The definition of one automation as the JSON text the host stores, from `GET /v1/automations/:id`.
+    pub fn automation_definition(&self, id: &str) -> Result<String, ClientError> {
+        let detail: serde_json::Value = self.get(&format!("/v1/automations/{}", path_segment(id)))?;
+        detail
+            .get("definition")
+            .and_then(|d| d.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| ClientError::Decode("the automation has no definition".into()))
+    }
+
+    /// `GET /v1/agent-records`: the pets of the host.
+    pub fn pet_records(&self) -> Result<Vec<crate::pet_records::PetRecord>, ClientError> {
+        Ok(self.get::<crate::pet_records::PetRecordList>("/v1/agent-records")?.agents)
+    }
+
+    /// `POST /v1/agent-records`: a new pet that runs `harness`.
+    pub fn create_pet_record(&self, name: &str, harness: &str) -> Result<crate::pet_records::PetRecord, ClientError> {
+        self.post("/v1/agent-records", json!({ "name": name, "agentCli": harness }))
+    }
+
+    /// `PATCH /v1/agent-records/:id` with any of `name`, `agentCli`, `pet`, `model`, `instructions` and `enabled`.
+    pub fn update_pet_record(&self, id: &str, patch: &serde_json::Value) -> Result<crate::pet_records::PetRecord, ClientError> {
+        self.patch(&format!("/v1/agent-records/{}", path_segment(id)), patch.clone())
+    }
+
+    /// `DELETE /v1/agent-records/:id`.
+    pub fn delete_pet_record(&self, id: &str) -> Result<(), ClientError> {
+        self.delete::<serde_json::Value>(&format!("/v1/agent-records/{}", path_segment(id))).map(|_| ())
+    }
+
+    /// `POST /v1/settings/background`: one JPEG, PNG or HEIC image as the raw body. The answer is the host's settings.
+    pub fn upload_background(&self, bytes: &[u8]) -> Result<serde_json::Value, ClientError> {
+        let request = self
+            .request("POST", "/v1/settings/background")
+            .set("Content-Type", "application/octet-stream")
+            .timeout(Duration::from_secs(120));
+        Self::decode(Self::finish(request.send_bytes(bytes))?)
+    }
+
+    /// `POST /v1/devices/pairing`: a new single-use code as an `ironpet://pair` link over the host's loopback address.
+    pub fn devices_pairing(&self) -> Result<String, ClientError> {
+        let answer: serde_json::Value = self.post("/v1/devices/pairing", json!({}))?;
+        answer.get("link").and_then(|l| l.as_str()).map(str::to_string).ok_or_else(|| ClientError::Decode("the answer has no link".into()))
+    }
+
+    /// `DELETE /v1/devices/:id`.
+    pub fn device_revoke(&self, id: &str) -> Result<(), ClientError> {
+        self.delete::<serde_json::Value>(&format!("/v1/devices/{}", path_segment(id))).map(|_| ())
+    }
+
+    /// `POST /v1/devices/revoke-others`: every device but this app's own, and a new certificate.
+    pub fn devices_revoke_others(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/devices/revoke-others", json!({ "confirm": true })).map(|_| ())
+    }
+
+    /// `PUT /v1/settings/project-rules`. Answers the rules the host kept.
+    pub fn set_project_rules(&self, rules: &[(String, String)]) -> Result<Vec<(String, String)>, ClientError> {
+        let list: Vec<serde_json::Value> = rules.iter().map(|(p, j)| json!({ "pattern": p, "project": j })).collect();
+        let answer: serde_json::Value = self.put("/v1/settings/project-rules", json!({ "rules": list }))?;
+        Ok(answer
+            .get("rules")
+            .and_then(|r| r.as_array())
+            .map(|rules| rules.iter().filter_map(|r| Some((r.get("pattern")?.as_str()?.to_string(), r.get("project")?.as_str()?.to_string()))).collect())
+            .unwrap_or_default())
+    }
+
+    /// `POST /v1/devices/short-code`: the six digits a waiting phone shows. Answers whether a phone matched, with the line to show.
+    pub fn devices_short_code(&self, code: &str) -> Result<(bool, String), ClientError> {
+        let answer: serde_json::Value = self.post("/v1/devices/short-code", json!({ "code": code }))?;
+        Ok((
+            answer.get("matched").and_then(|m| m.as_bool()).unwrap_or(false),
+            answer.get("message").and_then(|m| m.as_str()).unwrap_or_default().to_string(),
+        ))
+    }
+
+    /// `POST /v1/devices/pair-mac`: pairs the host to another Mac. The host answers when the other Mac has allowed it, which may take
+    /// minutes, so this waits longer than other calls.
+    pub fn devices_pair_mac(&self, link: &str) -> Result<String, ClientError> {
+        let request = self.request("POST", "/v1/devices/pair-mac").timeout(std::time::Duration::from_secs(180));
+        let answer: serde_json::Value = Self::decode(Self::finish(request.send_json(json!({ "link": link })))?)?;
+        Ok(answer.get("name").and_then(|n| n.as_str()).unwrap_or("the other Mac").to_string())
+    }
+
+    /// `GET /v1/settings/job-host`.
+    pub fn job_host(&self) -> Result<crate::devices::JobHosts, ClientError> {
+        self.get("/v1/settings/job-host")
+    }
+
+    /// `PUT /v1/settings/job-host`.
+    pub fn set_job_host(&self, node: &str) -> Result<crate::devices::JobHosts, ClientError> {
+        self.put("/v1/settings/job-host", json!({ "node": node }))
+    }
+
+    /// `GET /v1/settings/meetings`: the speakers to name, the stored voices and Keep recordings.
+    pub fn meeting_state(&self) -> Result<crate::meeting_page::MeetingState, ClientError> {
+        self.get("/v1/settings/meetings")
+    }
+
+    /// One write of the Meetings page. Every route answers the new state.
+    pub fn meeting_action(&self, action: &crate::meeting_page::MeetingAction) -> Result<crate::meeting_page::MeetingState, ClientError> {
+        use crate::meeting_page::MeetingAction as A;
+        match action {
+            A::KeepRecordings(value) => self.put("/v1/settings/meetings/keep-recordings", json!({ "value": value })),
+            A::Name { speaker, name } => self.post(&format!("/v1/settings/meetings/speakers/{speaker}"), json!({ "name": name })),
+            A::Dismiss { speaker, mixed } => {
+                self.post(&format!("/v1/settings/meetings/speakers/{speaker}"), json!({ "dismiss": true, "mixed": mixed }))
+            }
+            A::RegenerateSummary => self.post("/v1/settings/meetings/regenerate-summary", json!({})),
+            A::RenameVoice { id, name } => self.patch(&format!("/v1/settings/meetings/voices/{}", path_segment(id)), json!({ "name": name })),
+            A::ForgetVoice(id) => self.delete(&format!("/v1/settings/meetings/voices/{}", path_segment(id))),
+            A::ForgetAllVoices => self.post("/v1/settings/meetings/voices/forget-all", json!({ "confirm": true })),
+        }
+    }
+
+    /// `GET /v1/settings/meetings/speakers/:id/clip`: the WAV of a few seconds of the voice.
+    pub fn meeting_clip(&self, speaker: i64) -> Result<Vec<u8>, ClientError> {
+        use base64::Engine;
+        let answer: serde_json::Value = self.get(&format!("/v1/settings/meetings/speakers/{speaker}/clip"))?;
+        let text = answer.get("wav").and_then(|w| w.as_str()).unwrap_or_default();
+        base64::engine::general_purpose::STANDARD.decode(text).map_err(|e| ClientError::Decode(format!("the clip is not valid audio: {e}")))
+    }
+
+    /// Whether a meeting is recording, from `GET /v1/meetings/state`.
+    pub fn meeting_recording(&self) -> Result<bool, ClientError> {
+        let state: serde_json::Value = self.get("/v1/meetings/state")?;
+        Ok(state.get("phase").and_then(|p| p.as_str()) == Some("recording"))
+    }
+
+    /// `POST /v1/meetings/stop`.
+    pub fn stop_meeting(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/meetings/stop", json!({})).map(|_| ())
+    }
+
+    /// `GET /v1/settings/speech-models`.
+    pub fn speech_models(&self) -> Result<crate::speech_models::ModelsState, ClientError> {
+        self.get("/v1/settings/speech-models")
+    }
+
+    /// `POST /v1/settings/speech-models/<verb>`. `with_body` is false for a call with no id, which sends an empty object.
+    pub fn speech_models_post(&self, verb: &str, body: serde_json::Value, with_body: bool) -> Result<crate::speech_models::ModelsState, ClientError> {
+        let body = if with_body {
+            body
+        } else {
+            // No id means every model, and the host reads a missing id that way, not a null.
+            let mut object = body.as_object().cloned().unwrap_or_default();
+            object.remove("id");
+            serde_json::Value::Object(object)
+        };
+        self.post(&format!("/v1/settings/speech-models/{verb}"), body)
+    }
+
+    /// `GET /v1/settings/voices`.
+    pub fn voice_voices(&self) -> Result<Vec<crate::voice_page::Voice>, ClientError> {
+        #[derive(serde::Deserialize)]
+        struct List {
+            #[serde(default)]
+            voices: Vec<crate::voice_page::Voice>,
+        }
+        Ok(self.get::<List>("/v1/settings/voices")?.voices)
+    }
+
+    /// `POST /v1/settings/voice-preview`: the saved voice speaks one line on the host's server, and the audio comes back to play here.
+    pub fn voice_preview(&self) -> Result<crate::voice_page::Preview, ClientError> {
+        use base64::Engine;
+        let answer: serde_json::Value = self.post("/v1/settings/voice-preview", json!({}))?;
+        let wavs = answer
+            .get("chunks")
+            .and_then(|c| c.as_array())
+            .map(|list| {
+                list.iter()
+                    .filter_map(|c| c.as_str())
+                    .filter_map(|c| base64::engine::general_purpose::STANDARD.decode(c).ok())
+                    .collect()
+            })
+            .unwrap_or_default();
+        Ok(crate::voice_page::Preview {
+            ok: answer.get("ok").and_then(|v| v.as_bool()).unwrap_or(false),
+            message: answer.get("message").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+            wavs,
+        })
+    }
+
+    fn words(answer: serde_json::Value) -> Vec<crate::voice_page::Word> {
+        answer.get("words").and_then(|w| serde_json::from_value(w.clone()).ok()).unwrap_or_default()
+    }
+
+    /// `GET /v1/voice/words`.
+    pub fn word_list(&self) -> Result<Vec<crate::voice_page::Word>, ClientError> {
+        Ok(Self::words(self.get("/v1/voice/words")?))
+    }
+
+    /// `POST /v1/voice/words`.
+    pub fn word_add(&self, term: &str, misheard: &[String]) -> Result<Vec<crate::voice_page::Word>, ClientError> {
+        Ok(Self::words(self.post("/v1/voice/words", json!({ "term": term, "misheard": misheard }))?))
+    }
+
+    /// `PATCH /v1/voice/words/:id`.
+    pub fn word_update(&self, id: &str, term: &str, misheard: &[String]) -> Result<Vec<crate::voice_page::Word>, ClientError> {
+        Ok(Self::words(self.patch(&format!("/v1/voice/words/{}", path_segment(id)), json!({ "term": term, "misheard": misheard }))?))
+    }
+
+    /// `DELETE /v1/voice/words/:id`.
+    pub fn word_remove(&self, id: &str) -> Result<Vec<crate::voice_page::Word>, ClientError> {
+        Ok(Self::words(self.delete(&format!("/v1/voice/words/{}", path_segment(id)))?))
+    }
+
+    /// `GET /v1/settings/telegram`: the bot's state. The token is never in it.
+    pub fn telegram_state(&self) -> Result<crate::telegram::TelegramState, ClientError> {
+        self.get("/v1/settings/telegram")
+    }
+
+    /// `PUT /v1/settings/telegram/token`. An empty token removes it.
+    pub fn telegram_token(&self, token: &str) -> Result<crate::telegram::TelegramState, ClientError> {
+        self.put("/v1/settings/telegram/token", json!({ "token": token }))
+    }
+
+    /// `POST /v1/settings/telegram/test`: whether the saved token reaches a bot, and the words to show.
+    pub fn telegram_test(&self) -> Result<(bool, String), ClientError> {
+        let answer: serde_json::Value = self.post("/v1/settings/telegram/test", json!({}))?;
+        Ok((
+            answer.get("ok").and_then(|v| v.as_bool()).unwrap_or(false),
+            answer.get("message").and_then(|v| v.as_str()).unwrap_or_default().to_string(),
+        ))
+    }
+
+    /// `POST /v1/settings/telegram/pending/:id/allow` or `/deny`.
+    pub fn telegram_decide(&self, id: i64, allow: bool) -> Result<crate::telegram::TelegramState, ClientError> {
+        let verb = if allow { "allow" } else { "deny" };
+        self.post(&format!("/v1/settings/telegram/pending/{id}/{verb}"), json!({}))
+    }
+
+    /// `POST /v1/settings/telegram/users`.
+    pub fn telegram_add_user(&self, id: i64) -> Result<crate::telegram::TelegramState, ClientError> {
+        self.post("/v1/settings/telegram/users", json!({ "id": id }))
+    }
+
+    /// `DELETE /v1/settings/telegram/users/:id`.
+    pub fn telegram_remove_user(&self, id: i64) -> Result<crate::telegram::TelegramState, ClientError> {
+        self.delete(&format!("/v1/settings/telegram/users/{id}"))
+    }
+
+    /// `GET /v1/settings/file`: where `config.json` is on the host's computer.
+    pub fn settings_file(&self) -> Result<String, ClientError> {
+        let answer: serde_json::Value = self.get("/v1/settings/file")?;
+        answer
+            .get("path")
+            .and_then(|p| p.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| ClientError::Decode("the answer has no path".into()))
+    }
+
+    /// `GET /v1/automations/file`: where `automations.json` is on the host's machine.
+    pub fn automations_file(&self) -> Result<crate::automation_editor::AutomationFile, ClientError> {
+        self.get("/v1/automations/file")
+    }
+
+    /// `GET /v1/automations` as the host sent it, for the read-only JSON view.
+    pub fn automations_raw(&self) -> Result<serde_json::Value, ClientError> {
+        self.get("/v1/automations")
     }
 
     // Bubbles
@@ -319,22 +763,399 @@ impl Client {
             .map(|_| ())
     }
 
-    /// `client_id` is a UUID made for this message, so a resend after a lost answer creates one message.
-    pub fn send_message(&self, text: &str, client_id: &str) -> Result<SendResult, ClientError> {
+    /// `client_id` is a UUID made for this message, so a resend after a lost answer creates one message. `upload_ids` are files
+    /// `upload` stored on the host for it.
+    pub fn send_message(
+        &self,
+        text: &str,
+        client_id: &str,
+        upload_ids: &[String],
+    ) -> Result<SendResult, ClientError> {
         self.post(
             "/v1/chat/current/messages",
-            json!({ "text": text, "client_id": client_id }),
+            crate::chat::Outgoing {
+                client_id: client_id.to_string(),
+                text: text.to_string(),
+                upload_ids: upload_ids.to_vec(),
+            }
+            .body(),
         )
+    }
+
+    /// `POST /v1/uploads`: one file as the raw body, up to 20 MiB. The answer's id goes into `send_message`.
+    pub fn upload(&self, name: &str, bytes: &[u8]) -> Result<String, ClientError> {
+        let request = self
+            .request("POST", "/v1/uploads")
+            .set("Content-Type", "application/octet-stream")
+            .set("X-File-Name", &crate::chat::upload_header_name(name))
+            .timeout(Duration::from_secs(120));
+        let answer: serde_json::Value = Self::decode(Self::finish(request.send_bytes(bytes))?)?;
+        answer
+            .get("id")
+            .and_then(|id| id.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| ClientError::Decode("the upload has no id".into()))
+    }
+
+    /// `GET /v1/chat/current` as the host sent it, for the options popover.
+    pub fn chat_state(&self) -> Result<serde_json::Value, ClientError> {
+        self.get("/v1/chat/current")
+    }
+
+    /// `PATCH /v1/chat/options` with one choice: `{agent}`, `{model}`, `{folder}`, `{no_project}` or `{mode}`.
+    pub fn patch_chat_options(&self, change: &serde_json::Value) -> Result<(), ClientError> {
+        self.patch::<serde_json::Value>("/v1/chat/options", change.clone())
+            .map(|_| ())
+    }
+
+    /// `POST /v1/chat/approvals/:id`: allows or denies a tool call that waits.
+    pub fn decide_approval(&self, id: &str, allow: bool) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(
+            &format!("/v1/chat/approvals/{}", path_segment(id)),
+            json!({ "allow": allow }),
+        )
+        .map(|_| ())
     }
 
     pub fn stop_chat(&self) -> Result<(), ClientError> {
         self.post::<serde_json::Value>("/v1/chat/current/stop", json!({}))
             .map(|_| ())
     }
+
+    // Settings pages (docs/protocol.md, "Routes for the desktop app")
+
+    /// `GET /v1/settings`: the phone's keys and the sections the Mac's Settings pages edit.
+    pub fn settings(&self) -> Result<serde_json::Value, ClientError> {
+        self.get("/v1/settings")
+    }
+
+    /// `PATCH /v1/settings` with a merge patch. The answer is the whole settings object after the change.
+    pub fn patch_settings(
+        &self,
+        patch: &serde_json::Value,
+    ) -> Result<serde_json::Value, ClientError> {
+        self.patch("/v1/settings", patch.clone())
+    }
+
+    /// `PUT /v1/settings/voice-key`. An empty key removes the stored one. The answer says whether a key is stored.
+    pub fn put_voice_key(&self, key: &str) -> Result<bool, ClientError> {
+        let answer: serde_json::Value = self.put("/v1/settings/voice-key", json!({ "key": key }))?;
+        Ok(answer
+            .get("key_set")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false))
+    }
+
+    /// `GET /v1/devices`: the paired devices and the state of each one's Screen text switch. Desktop only.
+    pub fn devices(&self) -> Result<Vec<crate::devices::Device>, ClientError> {
+        Ok(self.get::<crate::devices::DeviceList>("/v1/devices")?.devices)
+    }
+
+    /// `PUT /v1/devices/:id/screen`: turns Screen text on or off for one device. The answer is the state the host now holds.
+    pub fn set_device_screen(&self, id: &str, enabled: bool) -> Result<bool, ClientError> {
+        let answer: serde_json::Value = self.put(
+            &format!("/v1/devices/{}/screen", path_segment(id)),
+            json!({ "enabled": enabled }),
+        )?;
+        Ok(answer
+            .get("screen")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(enabled))
+    }
+
+    pub fn prompts(&self) -> Result<Vec<crate::prompts::Prompt>, ClientError> {
+        Ok(self
+            .get::<crate::prompts::PromptList>("/v1/prompts")?
+            .prompts)
+    }
+
+    /// `PUT /v1/prompts/:id`.
+    pub fn save_prompt(&self, id: &str, text: &str) -> Result<crate::prompts::Prompt, ClientError> {
+        self.put(&format!("/v1/prompts/{}", path_segment(id)), json!({ "text": text }))
+    }
+
+    /// `POST /v1/prompts/:id/reset`: back to the default text.
+    pub fn reset_prompt(&self, id: &str) -> Result<crate::prompts::Prompt, ClientError> {
+        self.post(&format!("/v1/prompts/{}/reset", path_segment(id)), json!({}))
+    }
+
+    /// `POST /v1/prompts/:id/keep`: keep the person's text and drop the newer default.
+    pub fn keep_prompt(&self, id: &str) -> Result<crate::prompts::Prompt, ClientError> {
+        self.post(&format!("/v1/prompts/{}/keep", path_segment(id)), json!({}))
+    }
+
+    pub fn writing_rules(&self) -> Result<Vec<crate::writing_style::Rule>, ClientError> {
+        Ok(self
+            .get::<crate::writing_style::RuleList>("/v1/writing-style")?
+            .rules)
+    }
+
+    /// `GET /v1/writing-style/drafts`: the latest runs of the reply shortcut.
+    pub fn writing_drafts(&self) -> Result<crate::writing_style::DraftList, ClientError> {
+        self.get("/v1/writing-style/drafts")
+    }
+
+    /// `GET /v1/settings/screen`: why the last capture was skipped and the latest desktop actions.
+    pub fn screen_extras(&self) -> Result<crate::screen::Extras, ClientError> {
+        self.get("/v1/settings/screen")
+    }
+
+    /// `GET /v1/screen/apps`: the apps capture has stored text of.
+    pub fn screen_apps(&self) -> Result<Vec<crate::screen::SeenApp>, ClientError> {
+        #[derive(serde::Deserialize)]
+        struct Apps {
+            #[serde(default)]
+            apps: Vec<crate::screen::SeenApp>,
+        }
+        Ok(self.get::<Apps>("/v1/screen/apps")?.apps)
+    }
+
+    /// `POST /v1/writing-style`.
+    pub fn add_writing_rule(
+        &self,
+        text: &str,
+        scope: &str,
+        scope_name: Option<&str>,
+    ) -> Result<crate::writing_style::Rule, ClientError> {
+        let mut body = json!({ "text": text, "scope": scope });
+        if let Some(name) = scope_name {
+            body["scope_name"] = json!(name);
+        }
+        self.post("/v1/writing-style", body)
+    }
+
+    /// `PATCH /v1/writing-style/:id` with the text, the switch or both.
+    pub fn edit_writing_rule(
+        &self,
+        id: &str,
+        text: Option<&str>,
+        enabled: Option<bool>,
+    ) -> Result<crate::writing_style::Rule, ClientError> {
+        let mut body = json!({});
+        if let Some(text) = text {
+            body["text"] = json!(text);
+        }
+        if let Some(enabled) = enabled {
+            body["enabled"] = json!(enabled);
+        }
+        self.patch(&format!("/v1/writing-style/{}", path_segment(id)), body)
+    }
+
+    pub fn delete_writing_rule(&self, id: &str) -> Result<(), ClientError> {
+        self.delete::<serde_json::Value>(&format!("/v1/writing-style/{}", path_segment(id)))
+            .map(|_| ())
+    }
+
+    /// `GET /v1/composio`. `refresh` reads the apps from Composio again.
+    pub fn composio(&self, refresh: bool) -> Result<crate::connections::Status, ClientError> {
+        self.get(if refresh {
+            "/v1/composio?refresh=1"
+        } else {
+            "/v1/composio"
+        })
+    }
+
+    /// `PUT /v1/composio/key`: signs in with a Composio API key.
+    pub fn composio_key(&self, key: &str) -> Result<crate::connections::Status, ClientError> {
+        self.put("/v1/composio/key", json!({ "key": key }))
+    }
+
+    /// `DELETE /v1/composio`.
+    pub fn composio_sign_out(&self) -> Result<crate::connections::Status, ClientError> {
+        self.delete("/v1/composio")
+    }
+
+    /// `POST /v1/composio/sign-in`: starts the browser sign-in on the host and answers the Composio page to open. The host finishes the
+    /// sign-in when Composio sends the browser back to it, and `GET /v1/composio` then says `signed_in`.
+    pub fn composio_sign_in(&self) -> Result<String, ClientError> {
+        let request = self.request("POST", "/v1/composio/sign-in").timeout(Duration::from_secs(60));
+        let answer: serde_json::Value = Self::decode(Self::finish(request.send_json(json!({})))?)?;
+        answer
+            .get("url")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| ClientError::Decode("the host sent no address".into()))
+    }
+
+    /// `POST /v1/composio/apps/:slug/connect`: the address where the person approves the connection.
+    pub fn composio_connect(&self, slug: &str) -> Result<String, ClientError> {
+        let answer: serde_json::Value = self.post(
+            &format!("/v1/composio/apps/{}/connect", path_segment(slug)),
+            json!({}),
+        )?;
+        answer
+            .get("url")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| ClientError::Decode("the host sent no address".into()))
+    }
+
+    pub fn composio_disconnect(
+        &self,
+        slug: &str,
+    ) -> Result<crate::connections::Status, ClientError> {
+        self.post(
+            &format!("/v1/composio/apps/{}/disconnect", path_segment(slug)),
+            json!({}),
+        )
+    }
+
+    /// `GET /v1/memory/pages/:ref`: one page with its facts and links.
+    pub fn memory_page(&self, id: &str) -> Result<crate::memory::Page, ClientError> {
+        self.get(&format!("/v1/memory/pages/{}", path_segment(id)))
+    }
+
+    /// `POST /v1/memory/facts/:ref/pin`.
+    pub fn pin_fact(&self, fact_ref: &str, pinned: bool) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/memory/facts/{}/pin", path_segment(fact_ref)), json!({ "pinned": pinned })).map(|_| ())
+    }
+
+    /// `DELETE /v1/memory/pages/:ref`: forgets the page with its facts and links.
+    pub fn forget_memory_page(&self, id: &str) -> Result<(), ClientError> {
+        self.delete::<serde_json::Value>(&format!("/v1/memory/pages/{}", path_segment(id))).map(|_| ())
+    }
+
+    /// `GET /v1/memory/pages/:ref/details`: the Markdown, the relation, the user's name and the possible duplicates of a page.
+    pub fn memory_details(&self, id: &str) -> Result<crate::memory::Details, ClientError> {
+        self.get(&format!("/v1/memory/pages/{}/details", path_segment(id)))
+    }
+
+    /// `POST /v1/memory/pages/:ref/rename`. On the About me page the name is the user's own.
+    pub fn rename_memory_page(&self, id: &str, name: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/memory/pages/{}/rename", path_segment(id)), json!({ "name": name })).map(|_| ())
+    }
+
+    /// `POST /v1/memory/pages/:ref/merge`: merges the pages into this one.
+    pub fn merge_memory_pages(&self, id: &str, pages: &[String]) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/memory/pages/{}/merge", path_segment(id)), json!({ "pages": pages })).map(|_| ())
+    }
+
+    /// `POST /v1/memory/facts/:ref/edit`.
+    pub fn edit_fact(&self, fact_ref: &str, text: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&format!("/v1/memory/facts/{}/edit", path_segment(fact_ref)), json!({ "text": text })).map(|_| ())
+    }
+
+    /// `POST /v1/memory/user/remove`: drops a wrong alias or address from the About me page.
+    pub fn remove_from_user(&self, value: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/memory/user/remove", json!({ "value": value })).map(|_| ())
+    }
+
+    /// `POST /v1/memory/cleanup`: what the Mac's "Clean up" would change. Nothing changes until a proposal is approved.
+    pub fn memory_cleanup(&self) -> Result<crate::memory::CleanupRun, ClientError> {
+        self.post("/v1/memory/cleanup", json!({}))
+    }
+
+    /// `POST /v1/memory/cleanup/apply` or `/skip` with the proposal's id. Answers the host's message for an approval.
+    pub fn memory_cleanup_answer(&self, id: &str, apply: bool) -> Result<String, ClientError> {
+        let path = if apply { "/v1/memory/cleanup/apply" } else { "/v1/memory/cleanup/skip" };
+        let v: serde_json::Value = self.post(path, json!({ "id": id }))?;
+        Ok(v["message"].as_str().unwrap_or_default().to_string())
+    }
+
+    /// `POST /v1/memory/facts`: adds a fact to a memory page (`me` is the person's own). Returns the fact's ref.
+    pub fn add_fact(&self, page: &str, text: &str) -> Result<String, ClientError> {
+        let answer: serde_json::Value =
+            self.post("/v1/memory/facts", json!({ "page": page, "text": text }))?;
+        answer
+            .get("ref")
+            .and_then(|v| v.as_str())
+            .map(str::to_string)
+            .ok_or_else(|| ClientError::Decode("the host sent no fact ref".into()))
+    }
+
+    /// `DELETE /v1/memory/facts/:ref`.
+    pub fn forget_fact(&self, fact_ref: &str) -> Result<(), ClientError> {
+        self.delete::<serde_json::Value>(&format!("/v1/memory/facts/{}", path_segment(fact_ref)))
+            .map(|_| ())
+    }
+
+    /// `GET /v1/memory/export`: the Markdown of each page. The screen saves them where the person chooses.
+    pub fn export_memory(&self) -> Result<Vec<crate::data_actions::ExportFile>, ClientError> {
+        #[derive(serde::Deserialize)]
+        struct Files {
+            #[serde(default)]
+            files: Vec<crate::data_actions::ExportFile>,
+        }
+        Ok(self.get::<Files>("/v1/memory/export")?.files)
+    }
+
+    /// `POST /v1/memory/forget-all`. The host does nothing without `confirm`.
+    pub fn forget_all_memory(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/memory/forget-all", json!({ "confirm": true }))
+            .map(|_| ())
+    }
+
+    /// `GET /v1/journal/apps/icon?id=`: the PNG of an app a journal entry names. An error (404) when the host has no icon for it.
+    pub fn journal_app_icon(&self, bundle_id: &str) -> Result<Vec<u8>, ClientError> {
+        let path = format!("/v1/journal/apps/icon?id={}", path_segment(bundle_id));
+        let response = Self::finish(self.request("GET", &path).call())?;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), 1024 * 1024), &mut bytes)
+            .map_err(|e| ClientError::Transport(e.to_string()))?;
+        Ok(bytes)
+    }
+
+    /// `POST /v1/journal/:day/regenerate`: writes the day's entry again now. Answers the outcome and the host's reason, if any.
+    pub fn regenerate_journal_day(&self, day: &str) -> Result<(String, Option<String>), ClientError> {
+        let v: serde_json::Value = self.post(&format!("/v1/journal/{}/regenerate", path_segment(day)), json!({}))?;
+        Ok((
+            v["outcome"].as_str().unwrap_or_default().to_string(),
+            v["message"].as_str().map(str::to_string),
+        ))
+    }
+
+    /// `POST /v1/journal/clear`.
+    pub fn clear_journal(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/journal/clear", json!({ "confirm": true }))
+            .map(|_| ())
+    }
+
+    /// `POST /v1/screen/captures/delete`.
+    pub fn delete_captures(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/screen/captures/delete", json!({ "confirm": true }))
+            .map(|_| ())
+    }
+
+    /// `POST /v1/inbox/review`: "Review all now".
+    pub fn review_inbox(&self) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>("/v1/inbox/review", json!({}))
+            .map(|_| ())
+    }
+
+    /// `POST /v1/settings/voice-test`: the host sends a quiet clip to the saved voice server.
+    pub fn voice_test(&self) -> Result<crate::data_actions::VoiceTest, ClientError> {
+        self.post("/v1/settings/voice-test", json!({}))
+    }
+
+    /// `GET /v1/journal/days`: every day with an entry, newest first, with no text.
+    pub fn journal_days(&self) -> Result<crate::timeline::DayList, ClientError> {
+        self.get("/v1/journal/days")
+    }
+
+    /// `GET /v1/journal/:day` (`yyyy-MM-dd`): the entry with its Markdown body.
+    pub fn journal_day(&self, day: &str) -> Result<crate::timeline::Day, ClientError> {
+        self.get(&format!("/v1/journal/{}", path_segment(day)))
+    }
+
+    /// `GET /v1/usage?range=<days>d`. One day is asked for by the hour, as the Mac's Today range is charted.
+    pub fn usage(&self, days: u32) -> Result<crate::usage::Usage, ClientError> {
+        self.get(&format!("/v1/usage?range={days}d{}", if days == 1 { "&hourly=true" } else { "" }))
+    }
+}
+
+/// The text of an error for a settings page. A refusal of the host (a 400 for a bad value, a 403 for a key the desktop app may not
+/// change) shows the host's own message.
+pub fn host_message(error: &ClientError) -> String {
+    match error {
+        ClientError::Api {
+            status, message, ..
+        } if *status != 429 && !message.is_empty() => message.clone(),
+        other => other.to_string(),
+    }
 }
 
 /// An id as one path segment. Host ids are plain, so this only guards a segment from `/`, `?` and `#`.
-fn path_segment(id: &str) -> String {
+pub(crate) fn path_segment(id: &str) -> String {
     let mut out = String::with_capacity(id.len());
     for byte in id.bytes() {
         match byte {
@@ -484,7 +1305,7 @@ mod tests {
     fn calls_carry_the_bearer_token() {
         let fake = serve(vec![(200, r#"{"outcome":"started","item_id":"i1"}"#)]);
         let client = Client::new(&fake.url, Some("tok".into()));
-        let result = client.send_message("hi", "c1").unwrap();
+        let result = client.send_message("hi", "c1", &[]).unwrap();
         assert_eq!(result.outcome, "started");
         let seen = fake.seen.lock().unwrap();
         assert_eq!(seen[0].line, "POST /v1/chat/current/messages HTTP/1.1");
@@ -647,6 +1468,66 @@ mod tests {
     }
 
     #[test]
+    fn automations_are_created_changed_deleted_and_their_file_is_found() {
+        let fake = serve(vec![
+            (200, r#"{"id":"stretch","name":"Stretch"}"#),
+            (400, r#"{"error":{"code":"invalid","message":"trigger.at is in the past\naction.prompt is empty"}}"#),
+            (200, r#"{"id":"stretch"}"#),
+            (200, r#"{"deleted":"stretch"}"#),
+            (200, r#"{"outcome":"sent"}"#),
+            (200, r#"{"id":"stretch","definition":"{\"name\":\"Stretch\"}"}"#),
+            (200, r#"{"path":"/Users/me/.ironpet/automations.json","exists":true}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.create_automation(&json!({"name": "Stretch"})).unwrap();
+        let refused = client.update_automation("stretch", &json!({"name": "x"})).unwrap_err();
+        assert_eq!(host_message(&refused), "trigger.at is in the past\naction.prompt is empty");
+        client.update_automation("stretch", &json!({"name": "y"})).unwrap();
+        client.delete_automation("stretch").unwrap();
+        client.request_automation("remind me").unwrap();
+        assert_eq!(client.automation_definition("stretch").unwrap(), r#"{"name":"Stretch"}"#);
+        assert!(client.automations_file().unwrap().exists);
+        let seen = fake.seen.lock().unwrap();
+        let lines: Vec<&str> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "POST /v1/automations HTTP/1.1",
+                "PATCH /v1/automations/stretch HTTP/1.1",
+                "PATCH /v1/automations/stretch HTTP/1.1",
+                "DELETE /v1/automations/stretch HTTP/1.1",
+                "POST /v1/automations/request HTTP/1.1",
+                "GET /v1/automations/stretch HTTP/1.1",
+                "GET /v1/automations/file HTTP/1.1",
+            ]
+        );
+    }
+
+    #[test]
+    fn a_file_is_uploaded_raw_and_its_id_goes_into_the_message() {
+        let fake = serve(vec![
+            (201, r#"{"id":"up-1","file_name":"my notes.txt","stored_name":"ab12-my notes.txt","bytes":5}"#),
+            (200, r#"{"outcome":"started"}"#),
+            (200, r#"{"state":"idle","items":[],"running":false,"agent":{"id":"claude","name":"Claude Code"},"options":{"agents":[]}}"#),
+            (200, r#"{"changed":true}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let id = client.upload("my notes.txt", b"hello").unwrap();
+        assert_eq!(id, "up-1");
+        client.send_message("read it", "c1", &[id]).unwrap();
+        assert!(client.chat_state().unwrap().get("agent").is_some());
+        client.patch_chat_options(&json!({"model": null})).unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "POST /v1/uploads HTTP/1.1");
+        assert_eq!(seen[0].header("x-file-name"), Some("my%20notes.txt"));
+        assert_eq!(seen[0].body, "hello");
+        let body: serde_json::Value = serde_json::from_str(&seen[1].body).unwrap();
+        assert_eq!(body, json!({"text": "read it", "client_id": "c1", "upload_ids": ["up-1"]}));
+        assert_eq!(seen[3].line, "PATCH /v1/chat/options HTTP/1.1");
+        assert_eq!(seen[3].body, r#"{"model":null}"#);
+    }
+
+    #[test]
     fn an_id_cannot_leave_its_path_segment() {
         assert_eq!(path_segment("a_1-b.c"), "a_1-b.c");
         assert_eq!(path_segment("../x?y#z"), "..%2Fx%3Fy%23z");
@@ -694,6 +1575,101 @@ mod tests {
     }
 
     #[test]
+    fn an_audio_file_is_imported_in_parts_and_the_transcript_routes_are_read() {
+        let fake = serve(vec![
+            (200, r#"{"id":"u1","size":6,"received":0}"#),
+            (200, r#"{"id":"u1","size":6,"received":6}"#),
+            (200, r#"{"accepted":"u1"}"#),
+            (200, r#"{"id":"m","text":"Summary text"}"#),
+            (404, r#"{"error":{"code":"not_found","message":"this meeting has no transcript yet"}}"#),
+            (200, r#"{"started":"m"}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let mut shares = Vec::new();
+        client.import_meeting_audio("u1", "call.m4a", b"abcdef", |p| shares.push(p)).unwrap();
+        assert_eq!(shares, vec![1.0]);
+        assert_eq!(client.meeting_text("m", true).unwrap().as_deref(), Some("Summary text"));
+        assert_eq!(client.meeting_text("m", false).unwrap(), None);
+        client.regenerate_meeting("m", false).unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "POST /v1/meeting-uploads HTTP/1.1");
+        assert_eq!(seen[1].line, "PUT /v1/meeting-uploads/u1?offset=0 HTTP/1.1");
+        assert_eq!(seen[1].body, "abcdef");
+        assert_eq!(seen[2].line, "POST /v1/meeting-uploads/u1/complete HTTP/1.1");
+        assert_eq!(seen[5].line, "POST /v1/meetings/m/regenerate?mode=summary HTTP/1.1");
+    }
+
+    #[test]
+    fn the_composio_sign_in_posts_and_answers_the_page_to_open() {
+        let fake = serve(vec![
+            (200, r#"{"url":"https://auth.composio.dev/authorize?state=s"}"#),
+            (503, r#"{"error":{"code":"unavailable","message":"Signing in with the browser is not available on this host"}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        assert_eq!(client.composio_sign_in().unwrap(), "https://auth.composio.dev/authorize?state=s");
+        assert_eq!(host_message(&client.composio_sign_in().unwrap_err()), "Signing in with the browser is not available on this host");
+        assert_eq!(fake.seen.lock().unwrap()[0].line, "POST /v1/composio/sign-in HTTP/1.1");
+    }
+
+    #[test]
+    fn the_screen_extras_read_the_settings_screen_route() {
+        let fake = serve(vec![(200, r#"{"last_skip":"Password field","actions":[]}"#)]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        assert_eq!(client.screen_extras().unwrap().last_skip.as_deref(), Some("Password field"));
+        assert_eq!(fake.seen.lock().unwrap()[0].line, "GET /v1/settings/screen HTTP/1.1");
+    }
+
+    #[test]
+    fn the_meeting_page_routes_send_each_action_to_its_route_and_decode_the_clip() {
+        use crate::meeting_page::MeetingAction as A;
+        let state = r#"{"recording_supported":true,"keep_recordings":"7"}"#;
+        let fake = serve(vec![
+            (200, state),
+            (200, state),
+            (200, state),
+            (200, state),
+            (200, state),
+            (200, state),
+            (200, state),
+            (200, r#"{"wav":"AQID","seconds":1.0}"#),
+            (503, r#"{"error":{"code":"unavailable","message":"Meeting recording is not available on this host"}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        for action in [
+            A::KeepRecordings("7".into()),
+            A::Name { speaker: 2, name: "Sam".into() },
+            A::Dismiss { speaker: 3, mixed: true },
+            A::RegenerateSummary,
+            A::RenameVoice { id: "v 1".into(), name: "Sam Lee".into() },
+            A::ForgetVoice("v 1".into()),
+            A::ForgetAllVoices,
+        ] {
+            assert_eq!(client.meeting_action(&action).unwrap().keep_recordings, "7");
+        }
+        assert_eq!(client.meeting_clip(2).unwrap(), vec![1, 2, 3]);
+        assert_eq!(host_message(&client.meeting_state().unwrap_err()), "Meeting recording is not available on this host");
+        let seen = fake.seen.lock().unwrap();
+        let lines: Vec<_> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "PUT /v1/settings/meetings/keep-recordings HTTP/1.1",
+                "POST /v1/settings/meetings/speakers/2 HTTP/1.1",
+                "POST /v1/settings/meetings/speakers/3 HTTP/1.1",
+                "POST /v1/settings/meetings/regenerate-summary HTTP/1.1",
+                "PATCH /v1/settings/meetings/voices/v%201 HTTP/1.1",
+                "DELETE /v1/settings/meetings/voices/v%201 HTTP/1.1",
+                "POST /v1/settings/meetings/voices/forget-all HTTP/1.1",
+                "GET /v1/settings/meetings/speakers/2/clip HTTP/1.1",
+                "GET /v1/settings/meetings HTTP/1.1",
+            ]
+        );
+        assert_eq!(seen[0].body, r#"{"value":"7"}"#);
+        assert_eq!(seen[2].body, r#"{"dismiss":true,"mixed":true}"#);
+        assert_eq!(seen[6].body, r#"{"confirm":true}"#);
+    }
+
+    #[test]
     fn bubbles_are_read_from_the_bubbles_route() {
         let fake = serve(vec![(
             200,
@@ -702,5 +1678,141 @@ mod tests {
         let bubbles = Client::new(&fake.url, Some("t".into())).bubbles().unwrap();
         assert_eq!(bubbles[0].title, "Done");
         assert_eq!(bubbles[0].body.as_deref(), Some("All green"));
+    }
+
+    #[test]
+    fn the_settings_routes_send_their_bodies_and_a_refusal_carries_the_hosts_message() {
+        let fake = serve(vec![
+            (200, r#"{"memory":{"reflect":true}}"#),
+            (400, r#"{"error":{"code":"invalid","message":"\"journal.retentionDays\" must be a whole number from 7 to 3650"}}"#),
+            (200, r#"{"key_set":true}"#),
+            (200, r#"{"url":"https://connect.example.com/slack"}"#),
+            (200, r#"{"deleted":"r1"}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let answer = client
+            .patch_settings(&json!({"memory": {"reflect": true}}))
+            .unwrap();
+        assert_eq!(answer["memory"]["reflect"], true);
+        let refused = client
+            .patch_settings(&json!({"journal": {"retentionDays": 3}}))
+            .unwrap_err();
+        assert_eq!(
+            host_message(&refused),
+            "\"journal.retentionDays\" must be a whole number from 7 to 3650"
+        );
+        assert!(client.put_voice_key("sk-1").unwrap());
+        assert_eq!(
+            client.composio_connect("slack").unwrap(),
+            "https://connect.example.com/slack"
+        );
+        client.delete_writing_rule("r1").unwrap();
+        let seen = fake.seen.lock().unwrap();
+        let lines: Vec<_> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "PATCH /v1/settings HTTP/1.1",
+                "PATCH /v1/settings HTTP/1.1",
+                "PUT /v1/settings/voice-key HTTP/1.1",
+                "POST /v1/composio/apps/slack/connect HTTP/1.1",
+                "DELETE /v1/writing-style/r1 HTTP/1.1",
+            ]
+        );
+        assert_eq!(seen[0].body, r#"{"memory":{"reflect":true}}"#);
+        assert_eq!(seen[2].body, r#"{"key":"sk-1"}"#);
+        assert_eq!(seen[0].header("Authorization"), Some("Bearer t"));
+    }
+
+    #[test]
+    fn the_device_routes_list_devices_and_put_the_switch() {
+        let fake = serve(vec![
+            (
+                200,
+                r#"{"devices":[{"id":"d1","name":"OFFICE-PC","kind":"windows","screen":false,"this_device":true,"last_seen":"2027-01-15T07:55:00Z"},{"id":"d 2","name":"Work iPhone","kind":"phone","screen":true,"this_device":false}]}"#,
+            ),
+            (200, r#"{"id":"d 2","screen":false}"#),
+            (404, r#"{"error":{"code":"not_found","message":"no such device"}}"#),
+            (403, r#"{"error":{"code":"desktop_only","message":"only the desktop app on the machine that runs ironpet may do this"}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let devices = client.devices().unwrap();
+        assert_eq!(devices.len(), 2);
+        assert!(devices[0].this_device);
+        assert_eq!(devices[0].last_seen.as_deref(), Some("2027-01-15T07:55:00Z"));
+        assert!(devices[1].screen);
+        assert_eq!(devices[1].last_seen, None);
+        assert!(!client.set_device_screen("d 2", false).unwrap());
+        let missing = client.set_device_screen("gone", true).unwrap_err();
+        assert_eq!(host_message(&missing), "no such device");
+        let refused = client.devices().unwrap_err();
+        assert_eq!(
+            host_message(&refused),
+            "only the desktop app on the machine that runs ironpet may do this"
+        );
+        let seen = fake.seen.lock().unwrap();
+        let lines: Vec<_> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "GET /v1/devices HTTP/1.1",
+                "PUT /v1/devices/d%202/screen HTTP/1.1",
+                "PUT /v1/devices/gone/screen HTTP/1.1",
+                "GET /v1/devices HTTP/1.1",
+            ]
+        );
+        assert_eq!(seen[1].body, r#"{"enabled":false}"#);
+        assert_eq!(seen[2].body, r#"{"enabled":true}"#);
+        assert_eq!(seen[1].header("authorization"), Some("Bearer t"));
+    }
+
+    #[test]
+    fn the_data_routes_send_confirm_only_where_the_host_asks_for_it() {
+        let fake = serve(vec![
+            (200, r#"{"ref":"fact_9","page":"me","text":"Usually works: Any time"}"#),
+            (200, r#"{"forgotten":"fact_9"}"#),
+            (200, r##"{"files":[{"name":"me.md","content":"# Me"},{"name":"people/ada.md","content":"# Ada"}]}"##),
+            (200, r#"{"forgotten":true}"#),
+            (200, r#"{"cleared":true}"#),
+            (200, r#"{"deleted":true}"#),
+            (200, r#"{"started":true}"#),
+            (200, r#"{"ok":false,"message":"The server answered 401."}"#),
+            (503, r#"{"error":{"code":"unavailable","message":"Screen capture is not available on this host"}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        assert_eq!(client.add_fact("me", "Usually works: Any time").unwrap(), "fact_9");
+        client.forget_fact("fact_9").unwrap();
+        let files = client.export_memory().unwrap();
+        assert_eq!(files.len(), 2);
+        assert_eq!(files[1].name, "people/ada.md");
+        client.forget_all_memory().unwrap();
+        client.clear_journal().unwrap();
+        client.delete_captures().unwrap();
+        client.review_inbox().unwrap();
+        let test = client.voice_test().unwrap();
+        assert!(!test.ok);
+        assert_eq!(test.message, "The server answered 401.");
+        let refused = client.delete_captures().unwrap_err();
+        assert_eq!(host_message(&refused), "Screen capture is not available on this host");
+        let seen = fake.seen.lock().unwrap();
+        let lines: Vec<_> = seen.iter().map(|s| s.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "POST /v1/memory/facts HTTP/1.1",
+                "DELETE /v1/memory/facts/fact_9 HTTP/1.1",
+                "GET /v1/memory/export HTTP/1.1",
+                "POST /v1/memory/forget-all HTTP/1.1",
+                "POST /v1/journal/clear HTTP/1.1",
+                "POST /v1/screen/captures/delete HTTP/1.1",
+                "POST /v1/inbox/review HTTP/1.1",
+                "POST /v1/settings/voice-test HTTP/1.1",
+                "POST /v1/screen/captures/delete HTTP/1.1",
+            ]
+        );
+        assert_eq!(seen[0].body, r#"{"page":"me","text":"Usually works: Any time"}"#);
+        for confirmed in [3, 4, 5] {
+            assert_eq!(seen[confirmed].body, r#"{"confirm":true}"#);
+        }
     }
 }

@@ -105,12 +105,7 @@ final class Announcer {
     }
 
     static func telegramPairingBubble(_ request: TelegramBridge.Pending, allow: @escaping () -> Void, deny: @escaping () -> Void) -> BubbleDraft {
-        let user = request.user
-        let handle = user.username.map { "@\($0), " } ?? ""
-        return BubbleDraft(id: telegramID(user.id), symbol: SharedSymbols.sourceTelegram, tint: .blue,
-                      title: "Telegram user \(user.displayName) (\(handle)id \(user.id)) wants to connect",
-                      body: "Allow them to chat with \(ConfigStore.shared.config.pet.name) from Telegram?",
-                      actions: [.init("allow", "Allow", style: .primary, run: allow), .init("deny", "Deny", style: .destructive, run: deny)], macOnly: true)
+        TelegramBridge.pairingBubble(request, petName: ConfigStore.shared.config.pet.name, allow: allow, deny: deny)
     }
 
     /// The bubble for a phone that sent a valid pairing code. Allow gives it a token that reads and changes tasks on this Mac, so the
@@ -146,7 +141,7 @@ final class Announcer {
         bubbles.dismiss(Self.telegramID(id))
     }
 
-    static func telegramID(_ id: Int64) -> String { "telegram:\(id)" }
+    static func telegramID(_ id: Int64) -> String { TelegramBridge.pairingBubbleID(id) }
 
     func clearApproval(id: UUID) {
         bubbles.dismiss(Self.approvalID(id))
@@ -196,7 +191,8 @@ final class Announcer {
             }
         }
         return BubbleDraft(id: notice.id, symbol: notice.symbol, tint: tint, title: notice.title, subtitle: notice.subtitle, body: notice.body,
-                      actions: actions, onTap: open, expires: notice.expires.map { Date().addingTimeInterval($0) }, macOnly: notice.macOnly)
+                      actions: actions, onTap: open, expires: notice.expires.map { Date().addingTimeInterval($0) }, macOnly: notice.macOnly,
+                      notificationID: notice.notificationID)
     }
 
     func chat(_ title: String, detail: String = "Click to open the chat.") {

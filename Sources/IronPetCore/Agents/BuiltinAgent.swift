@@ -252,11 +252,29 @@ package enum BuiltinAgent {
     /// The runtime Pi's adapter needs when the Mac has no Node 20 or newer. `BunRuntime` downloads it.
     package static let runtimeSizeBytes: Int64 = 40_000_000
 
+    /// The Pi release file for this computer: a tar.gz on a Mac and on Linux, a zip on Windows.
     package static var assetName: String {
+        #if os(Windows)
+        return "pi-windows-x64.zip"
+        #elseif os(Linux)
         #if arch(arm64)
+        return "pi-linux-arm64.tar.gz"
+        #else
+        return "pi-linux-x64.tar.gz"
+        #endif
+        #elseif arch(arm64)
         return "pi-darwin-arm64.tar.gz"
         #else
         return "pi-darwin-x64.tar.gz"
+        #endif
+    }
+
+    /// The program's file name inside the unpacked release.
+    package static var executableName: String {
+        #if os(Windows)
+        return "pi.exe"
+        #else
+        return "pi"
         #endif
     }
 
@@ -268,7 +286,7 @@ package enum BuiltinAgent {
     nonisolated(unsafe) package static var directoryOverride: URL? // Set only by tests, before they start work.
     /// The unpacked release, replaced as a whole on update.
     package static var installDirectory: URL { directory.appendingPathComponent("pi") }
-    package static var executable: URL { installDirectory.appendingPathComponent("pi") }
+    package static var executable: URL { installDirectory.appendingPathComponent(executableName) }
     /// The release tag of the unpacked build.
     package static var versionFile: URL { directory.appendingPathComponent("version") }
     /// When ironpet last asked GitHub for a newer release.
@@ -507,9 +525,14 @@ package enum BuiltinAgent {
         let work = fm.temporaryDirectory.appendingPathComponent("ironpet-builtin-\(UUID().uuidString)")
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: work) }
+        #if os(Windows)
+        // Windows 10 and later ship bsdtar as tar.exe, which also unpacks zip files.
+        try run("tar.exe", ["-xf", archive.path, "-C", work.path], spawner: spawner)
+        #else
         try run("/usr/bin/tar", ["-xzf", archive.path, "-C", work.path], spawner: spawner)
+        #endif
         let unpacked = work.appendingPathComponent("pi")
-        let program = unpacked.appendingPathComponent("pi")
+        let program = unpacked.appendingPathComponent(executableName)
         guard fm.isExecutableFile(atPath: program.path) else { throw BuiltinAgentError.unpackFailed("the archive has no pi program") }
         // The checksum has passed, so the files are the release the Pi project published. Clear the quarantine flag so macOS
         // does not block the program the first time it runs.

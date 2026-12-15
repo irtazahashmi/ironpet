@@ -182,6 +182,8 @@ package final class RemoteService: @unchecked Sendable {
         /// The six digits of a request that started on the phone.
         var comparison: String?
         var phoneStarted = false
+        /// The pairing request came straight in on the loopback listener, with no forwarded origin.
+        var local = false
         /// SHA-256 of the phone's nonce, which it sent before it saw `macNonce`. The phone reveals the nonce afterwards.
         var phoneCommit: String?
         var macNonce: String?
@@ -247,7 +249,7 @@ package final class RemoteService: @unchecked Sendable {
     /// `nodeID` and `kind` are what the device says of itself; a device before sync step 3 sends neither and counts as a phone.
     /// `peer` is the token a Mac gives this one for itself (sync step 4). Only a Mac that names its node may give one.
     package func pair(code: String, deviceName: String, publicKey: String?, nodeID: String? = nil, kind: String? = nil,
-                      peer: PeerTokenOffer? = nil) -> RemotePairResult {
+                      peer: PeerTokenOffer? = nil, local: Bool = false) -> RemotePairResult {
         let at = now()
         lock.lock()
         let allowed = pairWindow.hit(at: at, limit: Self.pairAttemptsPerMinute, span: 60)
@@ -279,8 +281,9 @@ package final class RemoteService: @unchecked Sendable {
         }
         let id = UUID().uuidString.lowercased()
         let secret = RemoteHash.random(32)
-        let request = Pending(id: id, name: name, secretHash: RemoteHash.hex(secret), publicKey: publicKey.map { String($0.prefix(256)) }, nodeID: nodeID,
+        var request = Pending(id: id, name: name, secretHash: RemoteHash.hex(secret), publicKey: publicKey.map { String($0.prefix(256)) }, nodeID: nodeID,
                               kind: deviceKind, peer: peer, created: at, state: .waiting)
+        request.local = local
         lock.lock()
         pending[id] = request
         lock.unlock()
@@ -446,7 +449,7 @@ package final class RemoteService: @unchecked Sendable {
         if allow && !pairedOut {
             let token = "ipt_" + RemoteHash.random(32)
             let device = RemoteDevice(id: UUID().uuidString.lowercased(), name: request.name, created: at, lastSeen: nil, origin: nil, publicKey: request.publicKey,
-                                      nodeID: request.nodeID, kind: request.kind)
+                                      nodeID: request.nodeID, kind: request.kind, localPairing: request.local)
             do {
                 try store.add(device, tokenHash: RemoteHash.hex(token))
                 request.state = .allowed(token: token, deviceID: device.id)
@@ -587,10 +590,11 @@ package final class RemoteService: @unchecked Sendable {
     }
 
     /// Removes every device and makes a new certificate, so tokens and fingerprints handed out so far stop working.
-    package func revokeAllAndRotate() {
-        let devices = store.devices()
+    /// `keeping` names a device that stays paired, which the desktop app asks for so it does not cut off its own token.
+    package func revokeAllAndRotate(keeping: String? = nil) {
+        let devices = store.devices().filter { $0.id != keeping }
         let count = devices.count
-        store.removeAll()
+        if keeping == nil { store.removeAll() } else { for device in devices { store.remove(device.id) } }
         for device in devices {
             store.peers.remove(deviceID: device.id)
             dropPeerToken(of: device)
@@ -714,8 +718,9 @@ package final class RemoteService: @unchecked Sendable {
     // MARK: Screen scope
 
     /// Checks the scope first, then counts the request against the hourly limit. A refused request does not count.
-    package func authorizeScreen(_ device: RemoteDevice) -> RemoteScreenGate {
-        guard device.has(RemoteScope.screen) else { return .forbidden }
+    /// `implicit` is true for the local desktop app (`RemoteDesktopHost.isLocalDesktop`), which needs no grant. The hourly limit still applies.
+    package func authorizeScreen(_ device: RemoteDevice, implicit: Bool = false) -> RemoteScreenGate {
+        guard implicit || device.has(RemoteScope.screen) else { return .forbidden }
         let at = now()
         lock.lock()
         defer { lock.unlock() }

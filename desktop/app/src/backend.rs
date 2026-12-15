@@ -25,11 +25,17 @@ pub enum Command {
     Send {
         text: String,
         client_id: String,
+        upload_ids: Vec<String>,
     },
     Stop,
     /// The person allowed the one-time runtime download (`install`) or turned it down.
     Runtime {
         install: bool,
+    },
+    /// The person pressed Allow or Deny on a tool call that waits.
+    Decide {
+        id: String,
+        allow: bool,
     },
     /// A `chat.item` or `chat.state` event arrived, or the person asked for a refresh.
     RefreshChat,
@@ -72,6 +78,8 @@ pub fn coalesce(commands: Vec<Command>) -> Vec<Command> {
         .collect()
 }
 
+// An update is sent once and read once, so the size of its largest variant costs nothing worth a Box.
+#[allow(clippy::large_enum_variant)]
 pub enum Update {
     Pet {
         pet: Pet,
@@ -294,9 +302,13 @@ fn run_worker(
         }
         for command in coalesce(batch) {
             match command {
-                Command::Send { text, client_id } => {
+                Command::Send {
+                    text,
+                    client_id,
+                    upload_ids,
+                } => {
                     let result = client
-                        .send_message(&text, &client_id)
+                        .send_message(&text, &client_id, &upload_ids)
                         .map_err(|e| e.to_string());
                     let _ = updates.send(Update::SendDone { client_id, result });
                     refresh_chat(
@@ -316,6 +328,16 @@ fn run_worker(
                     if let Err(e) = result {
                         let _ = updates.send(Update::RuntimeFailed(e.to_string()));
                     }
+                    refresh_chat(
+                        &client,
+                        &mut cursor,
+                        &updates,
+                        &mut report,
+                        &mut blocked_until,
+                    );
+                }
+                Command::Decide { id, allow } => {
+                    let _ = client.decide_approval(&id, allow);
                     refresh_chat(
                         &client,
                         &mut cursor,

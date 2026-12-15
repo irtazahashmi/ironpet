@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::pairing::PairingStore;
+use crate::theme::ThemeChoice;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DesktopSettings {
@@ -18,6 +19,29 @@ pub struct DesktopSettings {
     /// The global hotkey as the person typed it, such as `Ctrl+Alt+Space`. None uses the default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hotkey: Option<String>,
+    /// System, Light or Dark. System follows the operating system.
+    #[serde(default)]
+    pub theme: ThemeChoice,
+    /// Phones may pair and connect through this app's TLS front. Off until the person turns it on, as on the Mac.
+    #[serde(default)]
+    pub remote_enabled: bool,
+    /// "Hey <pet name>" listens with the microphone. Off until the person turns it on, as on the Mac. It is kept here and not on the
+    /// host, because the microphone and the speech model belong to this computer.
+    #[serde(default)]
+    pub wake_word: bool,
+    /// The address phones are told to use, when the person picked one. None uses the address found on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_address: Option<String>,
+    /// The Voice page's shortcuts as typed. None is the default and an empty text is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_hotkey: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dictation_hotkey: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spoken_hotkey: Option<String>,
+    /// The Meetings page's Start or stop. None and an empty text are both off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meeting_hotkey: Option<String>,
 }
 
 /// One JSON file next to the pairing file.
@@ -87,11 +111,13 @@ mod tests {
         SettingsStore::new(&path).update(|s| {
             s.sidebar_collapsed = true;
             s.hotkey = Some("Ctrl+Shift+P".into());
+            s.theme = ThemeChoice::Light;
         });
         let again = SettingsStore::new(&path).load();
         assert!(again.sidebar_collapsed);
         assert!(!again.onboarding_done);
         assert_eq!(again.hotkey.as_deref(), Some("Ctrl+Shift+P"));
+        assert_eq!(again.theme, ThemeChoice::Light);
     }
 
     #[test]

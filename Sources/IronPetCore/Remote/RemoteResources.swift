@@ -44,19 +44,25 @@ package struct RemoteResources {
     // MARK: Bubbles
 
     /// A bubble with a Mac-only decision keeps its text but loses its buttons, and says so, so the phone shows "Answer on the Mac".
-    package func bubbles() -> [String: Any] {
+    /// The desktop app on this computer also answers a Telegram pairing request, since it is where the Mac's own window would be.
+    private static func answerable(_ bubble: BubbleInfo, desktop: Bool) -> Bool {
+        !bubble.macOnly || (desktop && bubble.id.hasPrefix("telegram:"))
+    }
+
+    package func bubbles(desktop: Bool = false) -> [String: Any] {
         RemoteWire.object(BubbleListResponse(bubbles: api.bubbles.list().map { bubble in
-            RemoteBubble(id: bubble.id, symbol: bubble.symbol, title: bubble.title, subtitle: bubble.subtitle, body: bubble.body,
+            let answerable = Self.answerable(bubble, desktop: desktop)
+            return RemoteBubble(id: bubble.id, symbol: bubble.symbol, title: bubble.title, subtitle: bubble.subtitle, body: bubble.body,
                          lines: bubble.lines.map(\.text),
-                         actions: bubble.macOnly ? [] : bubble.actions.map { RemoteBubbleAction(id: $0.id, title: $0.title, style: $0.style) },
-                         macOnly: bubble.macOnly, expires: bubble.expires)
+                         actions: answerable ? bubble.actions.map { RemoteBubbleAction(id: $0.id, title: $0.title, style: $0.style) } : [],
+                         macOnly: !answerable, expires: bubble.expires, notificationID: bubble.notificationID)
         }))
     }
 
     /// Presses a button. The action id is the one `bubbles()` listed, so an id that is unknown, belongs to a bubble that is gone or to a
     /// Mac-only bubble is a 404. Pressing runs the button's closure once and closes the bubble, as a click on the Mac does.
-    package func press(bubble: String, action: String) throws -> [String: Any] {
-        guard let info = api.bubbles.list().first(where: { $0.id == bubble }), !info.macOnly else {
+    package func press(bubble: String, action: String, desktop: Bool = false) throws -> [String: Any] {
+        guard let info = api.bubbles.list().first(where: { $0.id == bubble }), Self.answerable(info, desktop: desktop) else {
             throw RemoteFailure(status: 404, code: "not_found", message: "no bubble with id \"\(bubble)\"")
         }
         try api.bubbles.press(PressBubbleRequest(bubble: bubble, action: action, line: nil))

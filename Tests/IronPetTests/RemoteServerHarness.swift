@@ -51,11 +51,11 @@ final class RemoteServerHarness {
     /// `interfaces` is what the controller sees as the Mac's addresses. Empty by default, so a controller test binds loopback only.
     init(eventCapacity: Int = 500, interfaces: [InterfaceAddress] = [], sessions: SessionStore? = nil, signals: SignalStore? = nil,
          chat: ChatSession? = nil, petAssets: PetAssets? = nil, uploads: URL? = nil, automations: [Automation] = [],
-         meeting: MeetingRecorder? = nil, meetingLibrary: MeetingLibrary? = nil, config: ConfigStore? = nil, usage: UsageStore? = nil,
+         meeting: MeetingRecorder? = nil, meetingLibrary: MeetingLibrary? = nil, config: ConfigStore? = nil, usage: UsageStore? = nil, notifications: NotificationStore? = nil,
          configureAutomations: ((AutomationService) -> Void)? = nil) {
         events = APIEventBus(capacity: eventCapacity)
         database = APITestSupport.memoryDatabase()
-        api = APITestSupport.makeAPI(events: events, database: database, automations: automations, signals: signals, bubbles: bubbles, sessions: sessions, chat: chat,
+        api = APITestSupport.makeAPI(events: events, database: database, automations: automations, signals: signals, bubbles: bubbles, notifications: notifications, sessions: sessions, chat: chat,
                                      meeting: meeting, meetingLibrary: meetingLibrary, config: config, petAssets: petAssets, usage: usage,
                                      configureAutomations: configureAutomations)
         api.attach(sync: database)
@@ -146,9 +146,9 @@ final class RemoteServerHarness {
 
     /// Runs the whole pairing: a code, `POST /v1/pair`, the bubble's Allow and the poll that hands out the token.
     /// `extra` goes into the pairing request too, such as the device's `node_id`.
-    func pairDevice(name: String = "Test phone", extra: [String: Any] = [:]) async throws -> Paired {
+    func pairDevice(name: String = "Test phone", extra: [String: Any] = [:], headers: [String: String] = [:]) async throws -> Paired {
         let code = service.newPairingCode().code
-        let reply = try await request("POST", "/v1/pair", body: ["code": code, "device_name": name].merging(extra) { a, _ in a })
+        let reply = try await request("POST", "/v1/pair", body: ["code": code, "device_name": name].merging(extra) { a, _ in a }, headers: headers)
         XCTAssertEqual(reply.status, 202)
         let id = reply.json["pairing_id"] as! String, secret = reply.json["secret"] as! String
         try pressBubble(id, "Allow")

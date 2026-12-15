@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import IronPetCore
 import IronPetKit
 import IronPetServer
@@ -35,6 +38,11 @@ package final class HostApp {
     package let database: Database
     package let settings: HostSettings
     package let spawner: ProcessSpawner
+    package let reviewer: InboxReviewer
+    /// Background jobs. The first-run pet drawing runs as one.
+    package let jobs: JobService
+    /// The first-run helpers the desktop app reaches through `/v1/onboarding/...`.
+    package let firstRun: FirstRunHost
     /// The kind this host reports for itself to a client: `windows` on Windows, `mac` on macOS and `cli` elsewhere.
     package nonisolated static var kind: ClientKind {
         #if os(Windows)
@@ -46,7 +54,8 @@ package final class HostApp {
         #endif
     }
 
-    package init(settings: HostSettings = HostSettings(), spawner: ProcessSpawner? = nil, now: @escaping () -> Date = Date.init) throws {
+    package init(settings: HostSettings = HostSettings(), spawner: ProcessSpawner? = nil, petCreator: PetCreator? = nil,
+                       now: @escaping () -> Date = Date.init) throws {
         self.settings = settings
         try Paths.ensureRoot()
         let spawner = spawner ?? Self.defaultSpawner
@@ -65,12 +74,13 @@ package final class HostApp {
         // The desktop shell's first-run screen lists these, so the user picks an agent that is installed.
         chat.listInstalledAgents()
         let tasks = TaskStore(database: database)
+        let bubbleStore = BubbleStore()
         let store = AutomationStore()
         let engine = AutomationEngine(env: .init(spawner: spawner))
         let automations = AutomationService(store: store, engine: engine, database: database)
         let executableFolder = Bundle.main.executableURL?.deletingLastPathComponent()
         api = IronPetAPI(stores: .init(
-            tasks: tasks, automations: automations, signals: SignalStore(), bubbles: BubbleStore(),
+            tasks: tasks, automations: automations, signals: SignalStore(), bubbles: bubbleStore,
             notifications: NotificationStore(database: database), sessions: SessionStore(), chat: chat,
             meeting: UnsupportedMeetingRecorder(), meetingLibrary: MeetingLibrary(root: Paths.meetings), config: config,
             speech: chat.speech, petAssets: HostPetAssets(root: Paths.root, executableFolder: executableFolder),
@@ -78,14 +88,85 @@ package final class HostApp {
             spawner: spawner), events: events, clients: clients)
         api.session.serverVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         api.attach(sync: database)
+        // The parts of the Mac's app that are data and agent work, so the desktop app's Memory, Timeline and inbox review have a host to ask.
+        let memoryStore = EntityMemoryStore(database: database)
+        EntityMemoryStore.shared = memoryStore
+        api.attach(memory: { MemoryMCP.Services(store: memoryStore, index: memoryStore.index) })
+        api.attach(journal: JournalAPI(store: JournalStore(database: database)))
+        let reviewer = InboxReviewer(store: tasks, reviews: ReviewStore(database: database), spawner: spawner)
+        reviewer.automatic = false
+        reviewer.config = { config.config.tasks }
+        reviewer.agent = { [weak chat] in chat?.agent.id }
+        reviewer.post = { [weak chat] text in chat?.postSystemNotice(kind: "inbox-review", text: text, title: "Inbox review", triggersTurn: false) }
+        self.reviewer = reviewer
+        let jobService = JobService(database: database)
+        jobService.spawner = spawner
+        jobService.currentAgent = { [weak chat] in chat.map { ($0.agent, $0.model) } }
+        jobs = jobService
         let name = settings.name ?? ProcessInfo.processInfo.hostName
         api.attach(jobHost: database, thisName: { name })
+        // Keep recordings is a logged setting, so it needs the database even where nothing records yet.
+        api.meetings.settingsDatabase = database
         clients.registerLocal(name: name, kind: Self.kind, capabilities: [])
 
         self.registry = registry
         service = RemoteService(store: RemoteStore(database: database), identity: RemoteIdentity(storage: FileKeyStorage()), now: now)
         service.hostName = { name }
         server = RemoteServer(api: api, service: service, transport: HostTransport.make())
+        // The desktop app's voice key and Composio account. The secrets stay in the host's own store.
+        let secrets = FileSecretStore.host()
+        server.secrets = secrets
+        // The built-in agent: its keys stay in the host's secret store, and its download runs on this host's spawner.
+        BuiltinAgent.keys = BuiltinAgentKeys(store: secrets)
+        BuiltinAgentSetup.shared.spawner = spawner
+        Task { await BuiltinAgentSetup.shared.updateIfDue() }
+        let petAPI = api.pet
+        let creation = PetCreation(creator: petCreator ?? JobPetCreator(jobs: { [jobService] in jobService })) { sheet in
+            guard let atlas = Atlas.load(sheet) else { throw PetLibrary.ImportError.notAnAtlas(sheet.lastPathComponent) }
+            let stem = sheet.deletingPathExtension().lastPathComponent
+            let entry = PetEntry(id: PetLibrary.standardized(sheet.path), name: PetLibrary.displayName(forStem: stem), url: sheet, atlas: atlas)
+            petAPI.select(entry)
+            return entry.name
+        }
+        let firstRun = FirstRunHost(spawner: spawner, creation: creation)
+        creation.onChange = { [firstRun, weak creation] state in
+            firstRun.record(state)
+            // The desktop app reads the finished state from `firstRun`, so the request is free for the next one.
+            if case .ready = state { creation?.acknowledge() }
+        }
+        self.firstRun = firstRun
+        api.attach(onboardingHost: firstRun)
+        server.identityRotated = { [weak self] in try? self?.writeIdentity() }
+        server.serveFront = true
+        let composio = ComposioAPI(store: ComposioCredentialStore(store: secrets), transport: { request in
+            let (data, response) = try await URLSession.shared.data(for: request)
+            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+        })
+        server.composio = composio
+        server.composioRedirect = { HostComposioRedirect() }
+        server.reviewInbox = { [reviewer] in reviewer.reviewAllNow() }
+        // Telegram runs on this host too. A pairing request shows as a bubble the desktop app can answer, and the Integrations page lists it too.
+        let telegramTokens = TelegramToken(secrets: secrets)
+        let offsetFile = Paths.root.appendingPathComponent("telegram-offset")
+        let telegram = TelegramBridge(
+            client: TelegramAPI(token: { telegramTokens.load() }), host: api.chat, tokens: telegramTokens,
+            storage: .init(
+                users: { config.config.telegram.allowedUsers },
+                add: { user in config.update { $0.telegram.allowedUsers.append(user) } },
+                remove: { id in config.update { $0.telegram.allowedUsers.removeAll { $0.id == id } } },
+                offset: { (try? String(contentsOf: offsetFile, encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) } ?? 0 },
+                setOffset: { try? String($0).write(to: offsetFile, atomically: true, encoding: .utf8) }),
+            voiceEnabled: { config.config.voice.enabled },
+            transcribe: { [api] audio, name in
+                try await api.voice.transcribe(TranscribeRequest(audio: audio, fileName: name, mime: TelegramVoice.mime(for: name)))
+            },
+            petName: { config.config.pet.name })
+        api.attach(telegram: telegram)
+        telegram.showPairingRequests(show: { bubbleStore.show($0) }, dismiss: { bubbleStore.dismiss($0) }, petName: { config.config.pet.name })
+        if config.config.telegram.enabled { telegram.setEnabled(true) }
+        ACPBackend.defaultMCPServers = { MainActor.assumeIsolated { composio.mcpServers } }
+        ACPBackend.prepareMCPServers = { _ = await composio.renewIfNeeded() }
+        Task { await composio.loadCredential(); composio.scheduleRenewal() }
         if settings.autoAllowPairing {
             service.onPairingRequest = { [service] request in service.decide(request.id, allow: true) }
         }

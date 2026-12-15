@@ -4,7 +4,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::models::{ChatItem, ChatSnapshot, RuntimeOffer, SendResult};
+use crate::models::{Approval, ChatItem, ChatSnapshot, RuntimeOffer, SendResult};
 
 /// A message the person typed that the host has not yet shown back as a chat item.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,6 +13,20 @@ pub struct Pending {
     pub text: String,
     /// The error of the last attempt, when it failed. A failed message can be sent again with `retry`.
     pub error: Option<String>,
+    /// The uploads that go with it, by the id the host gave them, and the names to show.
+    pub upload_ids: Vec<String>,
+    pub files: Vec<String>,
+}
+
+impl Pending {
+    /// What the transcript shows for it: the text, or the names of the files when there is no text.
+    pub fn shown_text(&self) -> String {
+        if self.text.is_empty() {
+            self.files.join(", ")
+        } else {
+            self.text.clone()
+        }
+    }
 }
 
 /// What the shell must send.
@@ -20,6 +34,26 @@ pub struct Pending {
 pub struct Outgoing {
     pub client_id: String,
     pub text: String,
+    /// The ids `POST /v1/uploads` answered for the files that go with the message.
+    pub upload_ids: Vec<String>,
+}
+
+/// A file the host holds for the next message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attached {
+    pub upload_id: String,
+    pub name: String,
+}
+
+impl Outgoing {
+    /// The body of `POST /v1/chat/current/messages`. `upload_ids` is left out when there are none, as the phone does.
+    pub fn body(&self) -> serde_json::Value {
+        let mut body = serde_json::json!({ "text": self.text, "client_id": self.client_id });
+        if !self.upload_ids.is_empty() {
+            body["upload_ids"] = serde_json::json!(self.upload_ids);
+        }
+        body
+    }
 }
 
 #[derive(Debug, Default)]
@@ -30,6 +64,8 @@ pub struct ChatModel {
     activity: Option<String>,
     notice: Option<String>,
     runtime: Option<RuntimeOffer>,
+    approvals: Vec<Approval>,
+    agent_name: Option<String>,
     cursor: Option<(i64, String)>,
 }
 
@@ -65,6 +101,16 @@ impl ChatModel {
         self.notice.as_deref()
     }
 
+    /// Tool calls that wait for Allow or Deny.
+    pub fn approvals(&self) -> &[Approval] {
+        &self.approvals
+    }
+
+    /// The name of the agent the chat uses, for the header.
+    pub fn agent_name(&self) -> Option<&str> {
+        self.agent_name.as_deref()
+    }
+
     /// `after` and `epoch` for the next read, so the host sends only what changed.
     pub fn cursor(&self) -> Option<(i64, &str)> {
         self.cursor
@@ -79,10 +125,20 @@ impl ChatModel {
 
     /// Takes the composer text. An empty text, or one sent while an earlier one is still on its way, returns `None`.
     pub fn begin_send(&mut self, text: &str, client_id: String) -> Option<Outgoing> {
+        self.begin_send_with(text, client_id, Vec::new())
+    }
+
+    /// As `begin_send`, with files the host already holds. A message may be only files.
+    pub fn begin_send_with(
+        &mut self,
+        text: &str,
+        client_id: String,
+        files: Vec<Attached>,
+    ) -> Option<Outgoing> {
         let text = text.trim();
         // Only a message still on its way blocks the composer. A sent one the host has not echoed yet (it may have changed the
         // text) must not lock the composer for good.
-        if text.is_empty()
+        if (text.is_empty() && files.is_empty())
             || self
                 .pending
                 .iter()
@@ -92,14 +148,18 @@ impl ChatModel {
         }
         // A failed or already sent message is dropped when a new one starts, so the transcript shows one attempt at a time.
         self.pending.clear();
+        let upload_ids: Vec<String> = files.iter().map(|f| f.upload_id.clone()).collect();
         self.pending.push(Pending {
             client_id: client_id.clone(),
             text: text.to_string(),
             error: None,
+            upload_ids: upload_ids.clone(),
+            files: files.into_iter().map(|f| f.name).collect(),
         });
         Some(Outgoing {
             client_id,
             text: text.to_string(),
+            upload_ids,
         })
     }
 
@@ -113,6 +173,7 @@ impl ChatModel {
         Some(Outgoing {
             client_id: p.client_id.clone(),
             text: p.text.clone(),
+            upload_ids: p.upload_ids.clone(),
         })
     }
 
@@ -169,6 +230,10 @@ impl ChatModel {
         self.activity = snapshot.activity;
         self.notice = snapshot.notice;
         self.runtime = snapshot.runtime;
+        self.approvals = snapshot.approvals;
+        if let Some(agent) = snapshot.agent {
+            self.agent_name = Some(agent.name);
+        }
         if let (Some(seq), Some(epoch)) = (snapshot.seq, snapshot.epoch) {
             self.cursor = Some((seq, epoch));
         }
@@ -180,13 +245,216 @@ impl ChatModel {
                 || !items
                     .iter()
                     .rev()
-                    .any(|i| i.kind == "user" && i.text.as_deref() == Some(p.text.as_str()))
+                    .any(|i| i.kind == "user" && matches_pending(i.text.as_deref(), p))
         });
     }
 
     /// Forgets the cursor, so the next read is a full one. The shell does this when the event socket reports a resync.
     pub fn reset_cursor(&mut self) {
         self.cursor = None;
+    }
+}
+
+/// The host's copy of a pending message: its text, or for a message of files only an empty text or the file names.
+fn matches_pending(item_text: Option<&str>, pending: &Pending) -> bool {
+    if pending.text.is_empty() {
+        let text = item_text.unwrap_or("").trim();
+        return text.is_empty() || text == pending.shown_text();
+    }
+    item_text == Some(pending.text.as_str())
+}
+
+/// The most one upload may carry: the host's limit for `POST /v1/uploads`.
+pub const MAX_UPLOAD_BYTES: u64 = 20 * 1024 * 1024;
+
+/// Why a file cannot go with a message, or `Ok` when it can.
+pub fn check_file(name: &str, size: u64) -> Result<(), String> {
+    if size == 0 {
+        return Err(format!("{} is empty.", shorten_name(name, 32)));
+    }
+    if size > MAX_UPLOAD_BYTES {
+        return Err(format!(
+            "{} is larger than {}.",
+            shorten_name(name, 32),
+            format_size(MAX_UPLOAD_BYTES)
+        ));
+    }
+    Ok(())
+}
+
+/// Reads a picked file for an upload, checking its size first so a huge file is never loaded into memory.
+pub fn read_upload_file(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+    let size = std::fs::metadata(path).map_err(|e| format!("Cannot read {name}: {e}"))?.len();
+    check_file(&name, size)?;
+    std::fs::read(path).map_err(|e| format!("Cannot read {name}: {e}"))
+}
+
+/// `512 B`, `240 KB`, `1.2 MB`.
+pub fn format_size(bytes: u64) -> String {
+    const KB: u64 = 1024;
+    const MB: u64 = KB * 1024;
+    if bytes < KB {
+        format!("{bytes} B")
+    } else if bytes < MB {
+        format!("{} KB", (bytes + KB / 2) / KB)
+    } else {
+        let tenths = (bytes * 10 + MB / 2) / MB;
+        if tenths.is_multiple_of(10) {
+            format!("{} MB", tenths / 10)
+        } else {
+            format!("{}.{} MB", tenths / 10, tenths % 10)
+        }
+    }
+}
+
+/// A name of at most `max` characters, with the end kept so the extension shows: `a-very-long-na....pdf`.
+pub fn shorten_name(name: &str, max: usize) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    if chars.len() <= max || max < 8 {
+        return name.to_string();
+    }
+    let extension: String = match name.rfind('.') {
+        Some(dot) if name.len() - dot <= 6 && dot > 0 => name[dot..].to_string(),
+        _ => String::new(),
+    };
+    let tail = extension.chars().count();
+    let head: String = chars.iter().take(max - tail - 3).collect();
+    format!("{head}...{extension}")
+}
+
+/// The value of the `X-File-Name` header: the name with everything but letters, digits, `.`, `-` and `_` as `%XX`, so any name is ASCII.
+pub fn upload_header_name(name: &str) -> String {
+    let mut out = String::new();
+    for byte in name.bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-' | b'_' => out.push(byte as char),
+            _ => out.push_str(&format!("%{byte:02X}")),
+        }
+    }
+    out
+}
+
+/// Where a file the person attached is.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum FileState {
+    Uploading,
+    /// The host holds it under this id.
+    Ready(String),
+    Failed(String),
+}
+
+/// A chip above the composer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Chip {
+    pub key: u64,
+    pub name: String,
+    pub size: u64,
+    pub state: FileState,
+}
+
+impl Chip {
+    /// The text on the chip: the name and the size, or what is happening to it.
+    pub fn label(&self) -> String {
+        let name = shorten_name(&self.name, 28);
+        match &self.state {
+            FileState::Uploading => format!("{name} \u{b7} uploading"),
+            FileState::Ready(_) => format!("{name} \u{b7} {}", format_size(self.size)),
+            FileState::Failed(_) => format!("{name} \u{b7} failed"),
+        }
+    }
+}
+
+/// The files attached to the message being written.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Attachments {
+    chips: Vec<Chip>,
+    next: u64,
+}
+
+impl Attachments {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn chips(&self) -> &[Chip] {
+        &self.chips
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.chips.is_empty()
+    }
+
+    /// Adds a chip for a file that starts to upload and returns its key, or says why the file cannot go.
+    pub fn begin(&mut self, name: &str, size: u64) -> Result<u64, String> {
+        check_file(name, size)?;
+        self.next += 1;
+        self.chips.push(Chip {
+            key: self.next,
+            name: name.to_string(),
+            size,
+            state: FileState::Uploading,
+        });
+        Ok(self.next)
+    }
+
+    /// The host answered the upload. A chip the person removed meanwhile stays gone.
+    pub fn finished(&mut self, key: u64, result: Result<String, String>) {
+        if let Some(chip) = self.chips.iter_mut().find(|c| c.key == key) {
+            chip.state = match result {
+                Ok(id) => FileState::Ready(id),
+                Err(message) => FileState::Failed(message),
+            };
+        }
+    }
+
+    pub fn remove(&mut self, key: u64) {
+        self.chips.retain(|c| c.key != key);
+    }
+
+    pub fn uploading(&self) -> bool {
+        self.chips.iter().any(|c| c.state == FileState::Uploading)
+    }
+
+    /// The line under the chips while something is wrong: the first failure, with the file's name.
+    pub fn error(&self) -> Option<String> {
+        self.chips.iter().find_map(|c| match &c.state {
+            FileState::Failed(m) => Some(format!("{}: {m}", shorten_name(&c.name, 28))),
+            _ => None,
+        })
+    }
+
+    /// Whether the message may be sent now: nothing uploads and nothing failed. The person removes a failed chip first.
+    pub fn can_send(&self) -> Result<(), String> {
+        if self.uploading() {
+            return Err("Wait for the files to finish uploading.".into());
+        }
+        if let Some(e) = self.error() {
+            return Err(format!("{e}. Remove the file to send the rest."));
+        }
+        Ok(())
+    }
+
+    /// The files the host holds, and the chips emptied. Call it when the message is sent.
+    pub fn take(&mut self) -> Vec<Attached> {
+        let files = self
+            .chips
+            .iter()
+            .filter_map(|c| match &c.state {
+                FileState::Ready(id) => Some(Attached {
+                    upload_id: id.clone(),
+                    name: c.name.clone(),
+                }),
+                _ => None,
+            })
+            .collect();
+        self.chips.clear();
+        files
+    }
+
+    /// The same files again, without emptying the chips. A refused send keeps them.
+    pub fn ready(&self) -> Vec<Attached> {
+        self.clone().take()
     }
 }
 
@@ -225,6 +493,7 @@ mod tests {
             kind: kind.into(),
             order: Some(order),
             text: Some(text.into()),
+            ..Default::default()
         }
     }
 
@@ -236,6 +505,8 @@ mod tests {
             activity: None,
             notice: None,
             runtime: None,
+            agent: None,
+            approvals: vec![],
             items,
             epoch: Some("e1".into()),
             seq: Some(seq),
@@ -252,7 +523,8 @@ mod tests {
             out,
             Outgoing {
                 client_id: "c1".into(),
-                text: "hello".into()
+                text: "hello".into(),
+                upload_ids: vec![],
             }
         );
         assert_eq!(m.pending().len(), 1);
@@ -382,5 +654,146 @@ mod tests {
         assert_ne!(a, b);
         assert_eq!(a.len(), 36);
         assert_eq!(a.matches('-').count(), 4);
+    }
+
+    #[test]
+    fn a_snapshot_carries_the_waiting_approvals_and_the_agent_name() {
+        let mut model = ChatModel::new();
+        let mut first = snap(vec![], false, false, 1);
+        first.approvals = vec![Approval { id: "ap1".into(), title: "Run this command?".into(), detail: "ls".into() }];
+        first.agent = Some(crate::models::AgentChoice { id: "cursor".into(), name: "Ghost".into() });
+        model.apply_snapshot(first);
+        assert_eq!(model.approvals()[0].id, "ap1");
+        assert_eq!(model.agent_name(), Some("Ghost"));
+        // Answering clears the card, and a snapshot without an agent keeps the name.
+        model.apply_snapshot(snap(vec![], false, false, 2));
+        assert!(model.approvals().is_empty());
+        assert_eq!(model.agent_name(), Some("Ghost"));
+    }
+
+    #[test]
+    fn a_message_of_files_only_is_sent_and_its_body_has_upload_ids() {
+        let mut m = ChatModel::new();
+        let files = vec![
+            Attached { upload_id: "u1".into(), name: "a.pdf".into() },
+            Attached { upload_id: "u2".into(), name: "b.png".into() },
+        ];
+        assert_eq!(m.begin_send("  ", "c0".into()), None, "no text and no files is empty");
+        let out = m.begin_send_with("  ", "c1".into(), files).unwrap();
+        assert_eq!(out.text, "");
+        assert_eq!(
+            out.body(),
+            serde_json::json!({"text": "", "client_id": "c1", "upload_ids": ["u1", "u2"]})
+        );
+        assert_eq!(m.pending()[0].shown_text(), "a.pdf, b.png");
+        let plain = Outgoing { client_id: "c2".into(), text: "hi".into(), upload_ids: vec![] };
+        assert_eq!(plain.body(), serde_json::json!({"text": "hi", "client_id": "c2"}));
+    }
+
+    #[test]
+    fn a_retry_sends_the_same_upload_ids() {
+        let mut m = ChatModel::new();
+        let files = vec![Attached { upload_id: "u1".into(), name: "a.pdf".into() }];
+        m.begin_send_with("see this", "c1".into(), files).unwrap();
+        m.send_finished("c1", Err("cannot reach the host".into()));
+        assert_eq!(m.retry("c1").unwrap().upload_ids, ["u1"]);
+    }
+
+    #[test]
+    fn a_files_only_message_is_dropped_when_the_host_echoes_it() {
+        let mut m = ChatModel::new();
+        let files = vec![Attached { upload_id: "u1".into(), name: "a.pdf".into() }];
+        m.begin_send_with("", "c1".into(), files).unwrap();
+        m.send_finished("c1", Ok(SendResult { outcome: "started".into(), item_id: None }));
+        assert_eq!(m.pending().len(), 1);
+        m.apply_snapshot(snap(vec![item("u1", "user", 1, "")], true, false, 2));
+        assert!(m.pending().is_empty());
+    }
+
+    #[test]
+    fn files_over_20_mib_and_empty_files_are_refused() {
+        assert!(check_file("a.bin", MAX_UPLOAD_BYTES).is_ok());
+        assert_eq!(
+            check_file("big.mov", MAX_UPLOAD_BYTES + 1).unwrap_err(),
+            "big.mov is larger than 20 MB."
+        );
+        assert_eq!(check_file("e.txt", 0).unwrap_err(), "e.txt is empty.");
+    }
+
+    #[test]
+    fn read_upload_file_refuses_an_empty_file_before_reading_it() {
+        let path = std::env::temp_dir().join(format!("ironpet-empty-{}.txt", std::process::id()));
+        std::fs::write(&path, b"").unwrap();
+        let err = read_upload_file(&path).unwrap_err();
+        std::fs::remove_file(&path).unwrap();
+        assert!(err.ends_with("is empty."), "{err}");
+        assert!(read_upload_file(std::path::Path::new("/nonexistent/x.bin")).unwrap_err().starts_with("Cannot read x.bin"));
+    }
+
+    #[test]
+    fn sizes_read_in_bytes_kilobytes_and_megabytes() {
+        assert_eq!(format_size(0), "0 B");
+        assert_eq!(format_size(1023), "1023 B");
+        assert_eq!(format_size(1024), "1 KB");
+        assert_eq!(format_size(245_760), "240 KB");
+        assert_eq!(format_size(1_258_291), "1.2 MB");
+        assert_eq!(format_size(5 * 1024 * 1024), "5 MB");
+    }
+
+    #[test]
+    fn a_long_name_keeps_its_extension() {
+        assert_eq!(shorten_name("notes.txt", 28), "notes.txt");
+        let long = "quarterly-planning-document-final-v3.pdf";
+        let short = shorten_name(long, 28);
+        assert_eq!(short.chars().count(), 28);
+        assert!(short.ends_with("...pdf") || short.ends_with("....pdf"), "{short}");
+        assert!(short.starts_with("quarterly-planning"));
+        assert_eq!(shorten_name("no-extension-but-very-long-name-here", 20).chars().count(), 20);
+    }
+
+    #[test]
+    fn the_header_name_is_ascii() {
+        assert_eq!(upload_header_name("report 2026.pdf"), "report%202026.pdf");
+        assert_eq!(upload_header_name("na\u{ef}ve/x.png"), "na%C3%AFve%2Fx.png");
+    }
+
+    #[test]
+    fn chips_show_name_and_size_then_the_upload_result() {
+        let mut a = Attachments::new();
+        let key = a.begin("design-notes.pdf", 245_760).unwrap();
+        assert_eq!(a.chips()[0].label(), "design-notes.pdf \u{b7} uploading");
+        assert_eq!(a.can_send(), Err("Wait for the files to finish uploading.".into()));
+        a.finished(key, Ok("up-1".into()));
+        assert_eq!(a.chips()[0].label(), "design-notes.pdf \u{b7} 240 KB");
+        assert_eq!(a.can_send(), Ok(()));
+        assert_eq!(a.ready(), vec![Attached { upload_id: "up-1".into(), name: "design-notes.pdf".into() }]);
+        assert_eq!(a.take().len(), 1);
+        assert!(a.is_empty());
+    }
+
+    #[test]
+    fn a_failed_upload_blocks_sending_until_the_chip_is_removed() {
+        let mut a = Attachments::new();
+        let bad = a.begin("a.pdf", 10).unwrap();
+        let good = a.begin("b.pdf", 10).unwrap();
+        a.finished(bad, Err("the host answered 413: too large".into()));
+        a.finished(good, Ok("up-2".into()));
+        assert_eq!(a.chips()[0].label(), "a.pdf \u{b7} failed");
+        assert_eq!(a.error().unwrap(), "a.pdf: the host answered 413: too large");
+        assert!(a.can_send().is_err());
+        a.remove(bad);
+        assert_eq!(a.can_send(), Ok(()));
+        assert_eq!(a.take()[0].upload_id, "up-2");
+    }
+
+    #[test]
+    fn an_upload_that_finishes_after_its_chip_was_removed_is_ignored() {
+        let mut a = Attachments::new();
+        let key = a.begin("a.pdf", 10).unwrap();
+        a.remove(key);
+        a.finished(key, Ok("up-1".into()));
+        assert!(a.is_empty());
+        assert!(a.begin("big", MAX_UPLOAD_BYTES + 1).is_err());
+        assert!(a.is_empty(), "a refused file gets no chip");
     }
 }

@@ -1,4 +1,4 @@
-//! S3: the real `IronPetHost` behind the front. A client that speaks the iPhone's protocol pairs over TLS with the link the front
+//! S3: the real `IronPetHost` behind the front, on the host's front port (`remote.port + 1`). A client that speaks the iPhone's protocol pairs over TLS with the link the front
 //! makes for a phone, sends a chat message and reads the stub agent's reply from the event socket.
 //!
 //! It needs the Swift products, so it is ignored in a plain `cargo test`. The Windows workflow builds them and runs
@@ -111,6 +111,23 @@ fn call(front: SocketAddr, fingerprint: &str, method: &str, path: &str, token: O
     (status, serde_json::from_str(body).unwrap_or(Value::Null))
 }
 
+/// Pairs the way the iPhone does: POST the code, then poll with the secret until the host allows the device. Returns its token.
+fn pair(front: SocketAddr, fingerprint: &str, code: &str, name: &str, kind: &str) -> String {
+    let (status, accepted) = call(front, fingerprint, "POST", "/v1/pair", None, &[], Some(json!({ "code": code, "device_name": name, "device_kind": kind })));
+    assert_eq!(status, 202, "pair answered {accepted}");
+    let id = accepted["pairing_id"].as_str().expect("pairing_id").to_string();
+    let secret = accepted["secret"].as_str().expect("secret").to_string();
+    for _ in 0..100 {
+        let (status, polled) = call(front, fingerprint, "GET", &format!("/v1/pair/{id}"), None, &[("X-Pairing-Secret", &secret)], None);
+        assert_eq!(status, 200, "poll answered {polled}");
+        if polled["status"] == "allowed" {
+            return polled["token"].as_str().expect("token").to_string();
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    panic!("the host never allowed the device");
+}
+
 #[test]
 #[ignore = "needs IronPetHost and IronPetStubAgent, see the file comment"]
 fn a_phone_pairs_over_tls_through_the_front_and_chats_with_the_stub_agent() {
@@ -126,10 +143,11 @@ fn a_phone_pairs_over_tls_through_the_front_and_chats_with_the_stub_agent() {
     wait_for_line(&host, "ironpet host listening");
     let loopback_link = wait_for_line(&host, "pairing loopback ");
 
-    // The front reads the certificate the host wrote and listens on a port of its own.
+    // The front reads the certificate the host wrote and listens on a port of its own. It forwards to the host's front port, the one
+    // after `port`. The host counts every connection there as forwarded, so a device paired through it is never the local desktop.
     let identity = Identity::load(&data.join("tls")).unwrap();
     let fingerprint = identity.fingerprint();
-    let front = Front::start(FrontConfig { listen: "127.0.0.1:0".parse().unwrap(), upstream: ([127, 0, 0, 1], port).into(), identity }).unwrap();
+    let front = Front::start(FrontConfig { listen: "127.0.0.1:0".parse().unwrap(), upstream: ([127, 0, 0, 1], port + 1).into(), identity }).unwrap();
     let front_addr = front.local_addr();
 
     // The link a phone scans: the host's code, the front's address and the fingerprint.
@@ -140,23 +158,16 @@ fn a_phone_pairs_over_tls_through_the_front_and_chats_with_the_stub_agent() {
     assert_eq!(param("f"), fingerprint);
 
     // Pair the way the iPhone does: POST the code, poll with the secret until the host allows it.
-    let (status, accepted) = call(front_addr, &fingerprint, "POST", "/v1/pair", None, &[], Some(json!({ "code": param("c"), "device_name": "E2E phone", "device_kind": "phone" })));
-    assert_eq!(status, 202, "pair answered {accepted}");
-    let id = accepted["pairing_id"].as_str().expect("pairing_id").to_string();
-    let secret = accepted["secret"].as_str().expect("secret").to_string();
-    let mut token = None;
-    for _ in 0..100 {
-        let (status, polled) = call(front_addr, &fingerprint, "GET", &format!("/v1/pair/{id}"), None, &[("X-Pairing-Secret", &secret)], None);
-        assert_eq!(status, 200, "poll answered {polled}");
-        if polled["status"] == "allowed" {
-            token = polled["token"].as_str().map(str::to_string);
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(100));
-    }
-    let token = token.expect("the host never allowed the device");
+    let token = pair(front_addr, &fingerprint, &param("c"), "E2E phone", "windows");
     let (status, me) = call(front_addr, &fingerprint, "GET", "/v1/devices/me", Some(&token), &[], None);
     assert_eq!(status, 200, "devices/me answered {me}");
+
+    // The device says it is a Windows desktop, but it paired through the front, so it is not the local desktop app and a desktop-only
+    // route refuses it.
+    let windows = token.clone();
+    let (status, refused) = call(front_addr, &fingerprint, "PUT", "/v1/prompts/memory-instructions", Some(&windows), &[], Some(json!({ "text": "x" })));
+    assert_eq!(status, 403, "the prompt write answered {refused}");
+    assert_eq!(refused["error"]["code"], "desktop_only", "the prompt write answered {refused}");
 
     // A phone sends a photo as a stream of TLS records. On Windows the host reads it with one recv per readiness event, and this is
     // the check that 1 MiB written in 16 KiB pieces arrives whole.

@@ -199,6 +199,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         creation.onChange = { [weak self] state in self?.petCreationChanged(state) }
         return creation
     }()
+    private lazy var onboardingHost = FirstRunHost(spawner: platform.processes, creation: petCreation)
     private lazy var telegram = TelegramBridge(
         client: TelegramAPI(token: { [telegramTokens] in telegramTokens.load() }), host: api.chat, tokens: telegramTokens,
         storage: .init(
@@ -423,6 +424,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setUpAgents()
         // These read `api`, which `setUpAutomations()` builds.
         settingsModel.voice = api.voice
+        api.attach(telegram: telegram)
+        api.attach(speechModels: MacSpeechModels())
         telegram.onPairingRequest = { [weak self] request in
             self?.announcer.telegramPairing(request, allow: { self?.telegram.allow(request.id) },
                                             deny: { self?.telegram.deny(request.id) })
@@ -932,6 +935,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         journal = service
         let journalAPI = JournalAPI(store: store, service: service)
         api.attach(journal: journalAPI)
+        api.appIcons = { bundleId in
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else { return nil }
+            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            let size = NSSize(width: 64, height: 64)
+            let image = NSImage(size: size)
+            image.lockFocus()
+            icon.draw(in: NSRect(origin: .zero, size: size))
+            image.unlockFocus()
+            guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
+            return rep.representation(using: .png, properties: [:])
+        }
+        api.attach(onboardingHost: onboardingHost)
         pet.journal = JournalTimelineModel(api: journalAPI)
         settingsModel.journal = journalAPI
         pet.onJournalSummary = { [weak self] text in self?.sendToChat(text, show: true, title: "Journal", busyBody: "Send the summary request to the chat?") }
@@ -1103,6 +1118,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settingsModel.desktopLog = { [weak self] in
             self?.activity?.events(in: DateInterval(start: Date().addingTimeInterval(-ActivityLog.retention), end: Date().addingTimeInterval(60)), kinds: [.desktopAction]).reversed() ?? []
         }
+        api.desktopLog = settingsModel.desktopLog
     }
 
     /// Offers the tools of the paired Macs and of the phones with an open tool channel to this Mac's agent. A call that needs approval
@@ -1485,6 +1501,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// The drawing of an onboarding pet finished or failed. The user is told in a bubble even when the window is closed.
     private func petCreationChanged(_ state: PetCreation.State) {
         onboardingWindow?.petCreationChanged(state)
+        onboardingHost.record(state)
         switch state {
         case .ready(_, let name):
             announcer.automation(AutomationNotice(id: "pet-created", symbol: "sparkles", tint: .good, title: "Your new pet is ready",

@@ -1,20 +1,225 @@
-//! The Settings screen: the agent, the pet, the global hotkey and the host this app is paired with.
+//! The Settings screen: the agent, the pet, the global hotkey, the host this app is paired with, and the tabs the Mac has (Memory, Inbox,
+//! Prompts, Writing style, Connections, Voice, Meetings, Usage and Screen), which read and change the host's settings.
+
+mod pages;
+
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 use gpui::{
     div, prelude::*, px, rgb, Context, Entity, FocusHandle, Focusable, SharedString, Window,
 };
+use ironpet_shell_core::client::Client;
+use ironpet_shell_core::data_actions::{ExportFile, Pending};
+use ironpet_shell_core::pages::PagesModel;
 use ironpet_shell_core::pairing::PairingStore;
-use ironpet_shell_core::setup::SettingsModel;
+use ironpet_shell_core::setup::{SettingsModel, SettingsTab};
+use ironpet_shell_core::theme::ThemeChoice;
 
 use crate::state::AppState;
 use crate::text_input::{InputEvent, TextInput};
-use crate::ui::{self, button, heading, muted, pill};
+use crate::ui;
+
+/// A text field that shows a value the host holds. It takes the value again only when the host's value changed, so what the person is
+/// typing stays until the host answers.
+struct Synced {
+    input: Entity<TextInput>,
+    last: String,
+}
+
+impl Synced {
+    fn new(input: Entity<TextInput>) -> Self {
+        Self {
+            input,
+            last: String::new(),
+        }
+    }
+
+    /// Shows `value` when it is new, or always with `force`, which puts back the old value after the host refused a change.
+    fn sync(&mut self, value: &str, force: bool, cx: &mut gpui::App) {
+        if force || self.last != value {
+            self.last = value.to_string();
+            self.input.update(cx, |input, cx| input.set_text(value, cx));
+        }
+    }
+}
+
+/// What a finished call of a page asks the screen to do.
+enum Effect {
+    None,
+    /// Open this address in the system browser.
+    Open(String),
+    /// Empty a field that was sent (a key is never kept in the screen).
+    Clear(Field),
+    /// Ask for a folder and save the memory export's files in it.
+    Export(Vec<ExportFile>),
+    /// Open a file of the host's computer with the system's program for it.
+    OpenPath(String),
+    /// Play the WAV sentences of a voice preview on this computer's speaker.
+    Play(Vec<Vec<u8>>),
+    /// Empty the two fields of a new word.
+    ClearBoth,
+    /// A project rule was added: empty its two fields.
+    ClearRule,
+    /// Pairing with another Mac ended.
+    PairDone,
+    /// The pairing code is new: make the link a phone scans from it.
+    MakeLink,
+    /// A stored voice could not be renamed: keep its field open.
+    KeepRenaming(String),
+}
+
+#[derive(Clone, Copy)]
+enum Field {
+    RuleText,
+    VoiceKey,
+    ComposioKey,
+    ExcludeApp,
+    IgnoreApp,
+    NewWord,
+    NewMisheard,
+    TelegramToken,
+    TelegramUser,
+}
+
+/// Where a new writing rule applies.
+#[derive(Clone, PartialEq, Eq)]
+enum AddScope {
+    All,
+    /// An app or website that has a rule, by scope.
+    Existing(String),
+    /// A website typed in.
+    Website,
+}
+
+type PageWork = Box<dyn FnOnce(&mut PagesModel, &Client) -> Effect + Send>;
+
+/// The person pressed Open Memory: the main window shows the Memory screen.
+pub struct OpenMemory;
+
+impl gpui::EventEmitter<OpenMemory> for SettingsView {}
+
+/// The person pressed Open Screen: the main window shows the Screen view.
+pub struct OpenScreen;
+
+impl gpui::EventEmitter<OpenScreen> for SettingsView {}
 
 pub struct SettingsView {
     state: Entity<AppState>,
     model: SettingsModel,
     /// The hotkey field.
     hotkey: Entity<TextInput>,
+    tab: SettingsTab,
+    /// The models of the tabs that read the host's settings, and the calls waiting to change them. One runs at a time, so a call
+    /// always starts from the answer of the one before.
+    pages: PagesModel,
+    queue: VecDeque<PageWork>,
+    busy: bool,
+    inputs: PageInputs,
+    add_scope: AddScope,
+    /// The filter pop-up of Writing style, and whether the Add Rule card is open.
+    rule_filter: ironpet_shell_core::writing_style::Filter,
+    adding_rule: bool,
+    /// The recent draft whose details are open.
+    draft_open: Option<i64>,
+    /// What the Usage chart plots, and the column the pointer is over.
+    usage_metric: ironpet_shell_core::usage::Metric,
+    usage_hover: Option<usize>,
+    /// The rule whose Delete was pressed once.
+    confirm_delete: Option<String>,
+    scroll: gpui::ScrollHandle,
+    /// The pop-up menu that is open, by the key of its control.
+    menu: Option<SharedString>,
+    /// The pet whose details are open on General, and the pet whose Remove was pressed once.
+    pet_open: Option<String>,
+    pet_confirm: Option<String>,
+    /// The Telegram accordion is open.
+    tg_open: bool,
+    /// A refresh of the model downloads is running.
+    models_poll: bool,
+    /// The "Use my own API key" disclosure of Connections is open, and the sign-in is being waited for.
+    composio_key_open: bool,
+    composio_poll: bool,
+    /// The link a phone scans, made from the host's pairing code, or why there is none.
+    phone_link: Option<Result<String, String>>,
+    pairing_busy: bool,
+    rotate_confirm: bool,
+    link_copied: bool,
+    custom_address: bool,
+    /// Why the last typed shortcut was refused, with the shortcut it was for.
+    shortcut_error: Option<(ironpet_shell_core::shortcuts::Shortcut, String)>,
+    /// The shortcut whose field is open to type a new combination.
+    shortcut_editing: Option<ironpet_shell_core::shortcuts::Shortcut>,
+    pair_mac_open: bool,
+    pair_code_open: bool,
+    /// The stored voice whose name is being typed, and whether Forget all voices was pressed once.
+    voice_renaming: Option<String>,
+    voices_confirm: bool,
+    /// The speaker of the last meeting whose clip plays or was asked for.
+    clip_speaker: Option<i64>,
+    /// The speaker that plays a voice preview. Dropping it stops the sound.
+    speaker: Option<crate::voice_io::Speaker>,
+    /// Turning on MCP sign-in sharing waits for the person's go.
+    mcp_confirm: bool,
+    /// The idle frame of each pet's sheet by the sheet's hash, and the hash of each pet by its id.
+    thumbs: HashMap<String, Arc<gpui::RenderImage>>,
+    thumb_of: HashMap<String, String>,
+    /// A download of the thumbnails is running.
+    thumbs_busy: bool,
+    /// The destructive data button whose question is open (Forget Everything, Delete all captures, Delete the journal).
+    confirm: Pending,
+    /// A problem of the screen itself, such as a website that is not one.
+    local_error: Option<String>,
+    /// Whether this system starts the app at login, read when the page opens and after each change.
+    launch_at_login: bool,
+    /// The time the Devices tab counts "last seen" from. Previews fix it.
+    now: Option<i64>,
+}
+
+/// The text fields of the new tabs.
+struct PageInputs {
+    prompt: Entity<TextInput>,
+    prompt_shown: Option<(String, String)>,
+    rule_text: Entity<TextInput>,
+    rule_query: Entity<TextInput>,
+    rule_site: Entity<TextInput>,
+    rules: HashMap<String, Synced>,
+    voice_url: Synced,
+    voice_model: Synced,
+    voice_key: Entity<TextInput>,
+    reflect_model: Synced,
+    summary_model: Synced,
+    exclude_app: Entity<TextInput>,
+    ignore_app: Entity<TextInput>,
+    composio_key: Entity<TextInput>,
+    pet_name: Entity<TextInput>,
+    pet_model: Entity<TextInput>,
+    pet_instructions: Entity<TextInput>,
+    paste_chars: Synced,
+    paste_lines: Synced,
+    work_start: Synced,
+    work_end: Synced,
+    tg_token: Entity<TextInput>,
+    tg_user: Entity<TextInput>,
+    speech_model: Synced,
+    speech_voice: Synced,
+    machine_name: Synced,
+    remote_custom: Entity<TextInput>,
+    pair_code: Entity<TextInput>,
+    rule_pattern: Entity<TextInput>,
+    shortcut_voice: Synced,
+    shortcut_dictation: Synced,
+    shortcut_spoken: Synced,
+    shortcut_meeting: Synced,
+    /// The name typed for each unnamed speaker of the last meeting, by the speaker's id, and the new name of a stored voice.
+    speaker_names: HashMap<i64, Entity<TextInput>>,
+    voice_rename: Entity<TextInput>,
+    rule_project: Entity<TextInput>,
+    pair_link: Entity<TextInput>,
+    new_word: Entity<TextInput>,
+    new_misheard: Entity<TextInput>,
+    /// The term and the forms of each word of the list, by the word's id.
+    words: HashMap<String, (Synced, Synced)>,
 }
 
 impl SettingsView {
@@ -30,8 +235,50 @@ impl SettingsView {
             hotkey: hotkey_input,
             state,
             model,
+            tab: SettingsTab::default(),
+            pages: PagesModel::new(),
+            queue: VecDeque::new(),
+            busy: false,
+            inputs: Self::page_inputs(cx),
+            add_scope: AddScope::All,
+            rule_filter: Default::default(),
+            draft_open: None,
+            usage_metric: Default::default(),
+            usage_hover: None,
+            adding_rule: false,
+            confirm_delete: None,
+            confirm: Pending::default(),
+            scroll: gpui::ScrollHandle::new(),
+            menu: None,
+            pet_open: None,
+            pet_confirm: None,
+            tg_open: false,
+            models_poll: false,
+            composio_key_open: false,
+            composio_poll: false,
+            phone_link: None,
+            pairing_busy: false,
+            rotate_confirm: false,
+            link_copied: false,
+            custom_address: false,
+            shortcut_error: None,
+            shortcut_editing: None,
+            pair_mac_open: false,
+            pair_code_open: false,
+            voice_renaming: None,
+            voices_confirm: false,
+            clip_speaker: None,
+            speaker: None,
+            mcp_confirm: false,
+            thumbs: HashMap::new(),
+            thumb_of: HashMap::new(),
+            thumbs_busy: false,
+            local_error: None,
+            launch_at_login: Self::read_login(),
+            now: None,
         };
         view.run(cx, |model, client| model.load(client));
+        view.load_tab(cx);
         view
     }
 
@@ -40,14 +287,125 @@ impl SettingsView {
     pub fn with_model(
         state: Entity<AppState>,
         model: SettingsModel,
+        pages: PagesModel,
         cx: &mut Context<Self>,
     ) -> Self {
         let hotkey = Self::hotkey_input(model.hotkey(), cx);
-        Self {
+        let thumb = crate::previews::sample_sheet().frames(&ironpet_shell_core::atlas::AtlasRow::idle()).and_then(|f| f.first().cloned());
+        let records: Vec<String> = pages.pets.records().iter().map(|r| r.id.clone()).collect();
+        let mut view = Self {
             hotkey,
             state,
             model,
+            tab: SettingsTab::default(),
+            pages,
+            queue: VecDeque::new(),
+            busy: false,
+            inputs: Self::page_inputs(cx),
+            add_scope: AddScope::All,
+            rule_filter: Default::default(),
+            draft_open: None,
+            usage_metric: Default::default(),
+            usage_hover: None,
+            adding_rule: false,
+            confirm_delete: None,
+            confirm: Pending::default(),
+            scroll: gpui::ScrollHandle::new(),
+            menu: None,
+            pet_open: None,
+            pet_confirm: None,
+            tg_open: false,
+            models_poll: false,
+            composio_key_open: false,
+            composio_poll: false,
+            phone_link: None,
+            pairing_busy: false,
+            rotate_confirm: false,
+            link_copied: false,
+            custom_address: false,
+            shortcut_error: None,
+            shortcut_editing: None,
+            pair_mac_open: false,
+            pair_code_open: false,
+            voice_renaming: None,
+            voices_confirm: false,
+            clip_speaker: None,
+            speaker: None,
+            mcp_confirm: false,
+            thumbs: HashMap::new(),
+            thumb_of: HashMap::new(),
+            thumbs_busy: false,
+            local_error: None,
+            launch_at_login: Self::read_login(),
+            now: None,
+        };
+        view.sync_inputs(cx);
+        if let Some(thumb) = thumb {
+            view.thumbs.insert("sample".into(), thumb);
+            for id in records {
+                view.thumb_of.insert(id, "sample".into());
+            }
         }
+        view
+    }
+
+    /// Fixes the clock of the Devices tab, for previews.
+    #[cfg(feature = "previews")]
+    /// Previews only: the Remote API is on and the QR is drawn from a sample link.
+    #[cfg(feature = "previews")]
+    pub fn preview_remote(&mut self) {
+        crate::phone::preview_listening("192.168.1.20", 47380);
+        self.phone_link = Some(Ok("ironpet://pair?c=sample-code-for-the-preview&u=https%3A%2F%2F192.168.1.20%3A47380&f=0000".to_string()));
+    }
+
+    #[cfg(feature = "previews")]
+    pub fn preview_now(&mut self, now: i64) {
+        self.now = Some(now);
+    }
+
+    /// Opens a tab, for previews.
+    #[cfg(feature = "previews")]
+    pub fn show_tab(&mut self, tab: SettingsTab) {
+        self.tab = tab;
+    }
+
+    /// Opens the Use my own API key disclosure of Connections, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_composio_key(&mut self) {
+        self.composio_key_open = true;
+    }
+
+    /// Scrolls the page down, for previews of a part below the first screen.
+    #[cfg(feature = "previews")]
+    pub fn preview_scroll(&mut self, pixels: f32) {
+        self.scroll.set_offset(gpui::point(px(0.0), px(-pixels)));
+    }
+
+    /// Opens the details of a recent draft, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_draft(&mut self, id: i64) {
+        self.draft_open = Some(id);
+    }
+
+    /// Writing style filtered to one scope and the Add Rule card open or closed, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_writing(&mut self, filter: Option<&str>, adding: bool) {
+        use ironpet_shell_core::writing_style::Filter;
+        self.rule_filter = filter.map_or(Filter::Every, |scope| Filter::Scope(scope.to_string()));
+        self.adding_rule = adding;
+    }
+
+    /// The Usage chart's metric and a hovered column, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_usage(&mut self, metric: ironpet_shell_core::usage::Metric, hover: Option<usize>) {
+        self.usage_metric = metric;
+        self.usage_hover = hover;
+    }
+
+    /// Opens the question of a destructive button, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_confirm(&mut self, action: ironpet_shell_core::data_actions::Action) {
+        self.confirm.press(action);
     }
 
     /// The hotkey field, filled with the saved combination. Enter saves it.
@@ -67,6 +425,283 @@ impl SettingsView {
     /// The host may have changed while another screen was open, so the lists are read again when Settings is shown.
     pub fn refresh(&mut self, cx: &mut Context<Self>) {
         self.run(cx, |model, client| model.load(client));
+        self.load_tab(cx);
+    }
+
+    /// Shows the Memory tab, for the Memory list's empty state.
+    pub fn open_memory_tab(&mut self, cx: &mut Context<Self>) {
+        self.open_tab(SettingsTab::Memory, cx);
+    }
+
+    /// Shows the Integrations tab, where a Telegram pairing request waits.
+    pub fn open_integrations_tab(&mut self, cx: &mut Context<Self>) {
+        self.tg_open = true;
+        self.open_tab(SettingsTab::Integrations, cx);
+    }
+
+    /// Opens a tab and reads what it shows from the host.
+    /// Reads the entry this system starts apps from. Tests and previews do not touch the computer's real login items.
+    fn read_login() -> bool {
+        use ironpet_shell_core::login_item::{LoginService, SystemLogin};
+        !cfg!(any(test, feature = "previews")) && SystemLogin.is_enabled()
+    }
+
+    /// Switches Launch at login. The system's refusal shows as the page's error.
+    pub(super) fn toggle_login(&mut self, cx: &mut Context<Self>) {
+        use ironpet_shell_core::login_item::{LoginService, SystemLogin};
+        self.local_error = SystemLogin.set_enabled(!self.launch_at_login).err();
+        self.launch_at_login = Self::read_login();
+        cx.notify();
+    }
+
+    pub fn open_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
+        self.launch_at_login = Self::read_login();
+        self.tab = tab;
+        self.local_error = None;
+        self.confirm_delete = None;
+        self.confirm.cancel();
+        self.load_tab(cx);
+        cx.notify();
+    }
+
+    /// Fetches the idle frame of each pet's sheet that is not here yet, and draws it when it arrives.
+    fn load_thumbs(&mut self, cx: &mut Context<Self>) {
+        if self.thumbs_busy || self.tab != SettingsTab::General {
+            return;
+        }
+        let wanted: Vec<(String, Option<String>)> = self
+            .pages
+            .pets
+            .records()
+            .iter()
+            .filter(|r| !self.thumb_of.contains_key(&r.id))
+            .map(|r| (r.id.clone(), r.pet.clone()))
+            .collect();
+        let Some(setup) = self.state.read(cx).setup.clone() else { return };
+        if wanted.is_empty() {
+            return;
+        }
+        self.thumbs_busy = true;
+        let known: Vec<String> = self.thumbs.keys().cloned().collect();
+        let task = cx.background_spawn(async move {
+            let assets = setup.client.asset_manifest().unwrap_or_default();
+            type Thumb = Option<(String, Arc<gpui::RenderImage>)>;
+            let mut found: Vec<(String, Thumb)> = Vec::new();
+            for (id, pet) in wanted {
+                let Some(asset) = ironpet_shell_core::pet_records::sheet_asset(pet.as_deref(), &assets) else {
+                    found.push((id, None));
+                    continue;
+                };
+                if known.contains(&asset.sha256) || found.iter().any(|(_, f)| f.as_ref().is_some_and(|(h, _)| *h == asset.sha256)) {
+                    found.push((id, Some((asset.sha256.clone(), Arc::new(gpui::RenderImage::new(Vec::new()))))));
+                    continue;
+                }
+                let frame = setup
+                    .client
+                    .download_asset(&asset.sha256)
+                    .ok()
+                    .and_then(|bytes| crate::backend::Sheet::decode(&bytes).ok())
+                    .and_then(|sheet| sheet.frames(&ironpet_shell_core::atlas::AtlasRow::idle()).and_then(|f| f.first().cloned()));
+                found.push((id, frame.map(|f| (asset.sha256.clone(), f))));
+            }
+            found
+        });
+        cx.spawn(async move |this, cx| {
+            let found = task.await;
+            let _ = this.update(cx, |this, cx| {
+                for (id, frame) in found {
+                    match frame {
+                        Some((hash, image)) => {
+                            // A sheet this screen already had is not replaced by the placeholder of the repeat.
+                            this.thumbs.entry(hash.clone()).or_insert(image);
+                            this.thumb_of.insert(id, hash);
+                        }
+                        None => {
+                            this.thumb_of.insert(id, String::new());
+                        }
+                    }
+                }
+                this.thumbs_busy = false;
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Asks the host for a pairing code while the Devices tab shows a listening front and no code is held. The code is good for five
+    /// minutes and once, so the person gets a new one with Regenerate code.
+    fn ensure_pairing(&mut self, cx: &mut Context<Self>) {
+        if self.tab != SettingsTab::Devices
+            || self.pairing_busy
+            || self.pages.devices.loopback.is_some()
+            || self.pages.devices.pairing_error.is_some()
+            || !matches!(crate::phone::status(), crate::phone::Status::Listening { .. })
+        {
+            return;
+        }
+        self.pairing_busy = true;
+        self.run_pages(cx, |pages, client| {
+            pages.devices.make_pairing(client);
+            Effect::MakeLink
+        });
+    }
+
+    /// The link a phone scans: the host's link with the address phones use and the certificate of the front.
+    fn make_phone_link(&mut self, cx: &mut Context<Self>) {
+        self.pairing_busy = false;
+        self.link_copied = false;
+        let custom = self.state.read(cx).setup.as_ref().and_then(|s| s.settings.load().remote_address);
+        self.phone_link = self.pages.devices.loopback.as_ref().map(|loopback| crate::phone::phone_link_for(loopback, custom.as_deref()));
+    }
+
+    /// While a model downloads on the host, reads its progress every two seconds. It stops when the downloads end or the tab changes.
+    fn poll_models(&mut self, cx: &mut Context<Self>) {
+        if self.models_poll || self.tab != SettingsTab::Voice || !self.pages.models.downloading() {
+            return;
+        }
+        self.models_poll = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+            let keep = this
+                .update(cx, |this, cx| {
+                    let keep = this.tab == SettingsTab::Voice && this.pages.models.downloading();
+                    if keep {
+                        this.run_pages(cx, |pages, client| {
+                            pages.models.load(client);
+                            Effect::None
+                        });
+                    } else {
+                        this.models_poll = false;
+                    }
+                    keep
+                })
+                .unwrap_or(false);
+            if !keep {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    /// While the browser sign-in waits, reads the account every two seconds. It stops when the host says signed in or signed out, or
+    /// when the tab changes.
+    fn poll_composio(&mut self, cx: &mut Context<Self>) {
+        use ironpet_shell_core::connections::Account;
+        let waiting = |this: &Self| this.tab == SettingsTab::Connections && this.pages.connections.account() == Account::SigningIn;
+        if self.composio_poll || !waiting(self) {
+            return;
+        }
+        self.composio_poll = true;
+        cx.spawn(async move |this, cx| loop {
+            cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+            let keep = this
+                .update(cx, |this, cx| {
+                    let keep = waiting(this);
+                    if keep {
+                        this.run_pages(cx, |pages, client| {
+                            pages.connections.load(client, false);
+                            Effect::None
+                        });
+                    } else {
+                        this.composio_poll = false;
+                    }
+                    keep
+                })
+                .unwrap_or(false);
+            if !keep {
+                break;
+            }
+        })
+        .detach();
+    }
+
+    pub(super) fn play_preview(&mut self, wavs: Vec<Vec<u8>>) {
+        if wavs.is_empty() {
+            return;
+        }
+        match crate::voice_io::Speaker::open() {
+            Ok(speaker) => {
+                for wav in &wavs {
+                    if let Err(e) = speaker.play(wav) {
+                        self.local_error = Some(e);
+                        break;
+                    }
+                }
+                self.speaker = Some(speaker);
+            }
+            Err(e) => self.local_error = Some(e),
+        }
+    }
+
+    fn load_tab(&mut self, cx: &mut Context<Self>) {
+        let tab = self.tab;
+        self.run_pages(cx, move |pages, client| {
+            pages.load_tab(tab, client);
+            Effect::None
+        });
+    }
+
+    /// Queues a call that changes the pages' models. The next one starts when the last has answered.
+    fn run_pages(
+        &mut self,
+        cx: &mut Context<Self>,
+        work: impl FnOnce(&mut PagesModel, &Client) -> Effect + Send + 'static,
+    ) {
+        self.queue.push_back(Box::new(work));
+        self.pump(cx);
+    }
+
+    fn pump(&mut self, cx: &mut Context<Self>) {
+        if self.busy {
+            return;
+        }
+        let Some(work) = self.queue.pop_front() else {
+            return;
+        };
+        let Some(setup) = self.state.read(cx).setup.clone() else {
+            self.queue.clear();
+            return;
+        };
+        self.busy = true;
+        let mut pages = self.pages.clone();
+        let task = cx.background_spawn(async move {
+            let effect = work(&mut pages, &setup.client);
+            (pages, effect)
+        });
+        cx.spawn(async move |this, cx| {
+            let (pages, effect) = task.await;
+            let _ = this.update(cx, |this, cx| {
+                this.pages = pages;
+                this.busy = false;
+                this.sync_inputs(cx);
+                this.load_thumbs(cx);
+                match effect {
+                    Effect::None => {}
+                    Effect::Open(url) => crate::tasks_view::open_in_browser(&url),
+                    Effect::Clear(field) => this.clear_field(field, cx),
+                    Effect::Export(files) => this.choose_export_folder(files, cx),
+                    Effect::OpenPath(path) => open_path(&path),
+                    Effect::Play(wavs) => this.play_preview(wavs),
+                    Effect::MakeLink => this.make_phone_link(cx),
+                    Effect::KeepRenaming(id) => this.voice_renaming = Some(id),
+                    Effect::ClearRule => {
+                        this.inputs.rule_pattern.update(cx, |i, cx| i.set_text("", cx));
+                        this.inputs.rule_project.update(cx, |i, cx| i.set_text("", cx));
+                    }
+                    Effect::PairDone => this.pairing_busy = false,
+                    Effect::ClearBoth => {
+                        this.clear_field(Field::NewWord, cx);
+                        this.clear_field(Field::NewMisheard, cx);
+                    }
+                }
+                cx.notify();
+                this.poll_models(cx);
+                this.poll_composio(cx);
+                this.ensure_pairing(cx);
+                this.pump(cx);
+            });
+        })
+        .detach();
     }
 
     fn run(
@@ -121,6 +756,18 @@ impl SettingsView {
         .detach();
     }
 
+    /// Saves the appearance and redraws every window in it.
+    fn set_theme(&mut self, theme: ThemeChoice, cx: &mut Context<Self>) {
+        let setup = self.state.read(cx).setup.clone();
+        if let Some(setup) = setup {
+            setup.settings.update(|s| s.theme = theme);
+        }
+        self.state.update(cx, |state, cx| {
+            state.theme = theme;
+            cx.notify();
+        });
+    }
+
     fn save_hotkey(&mut self, cx: &mut Context<Self>) {
         let Some(setup) = self.state.read(cx).setup.clone() else {
             return;
@@ -141,155 +788,128 @@ impl Focusable for SettingsView {
     }
 }
 
-fn row(id: impl Into<gpui::ElementId>) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .flex()
-        .items_center()
-        .gap_3()
-        .px_3()
-        .py_2()
-        .rounded_md()
-        .bg(rgb(ui::FIELD_BG))
-        .cursor_pointer()
-        .hover(|s| s.bg(rgb(0x343843)))
-}
-
 impl Render for SettingsView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let model = &self.model;
-        let mut agents = div().flex().flex_col().gap_1p5();
-        if model.agents().is_empty() {
-            agents = agents.child(muted("No supported agent CLI was found on this computer."));
-        }
-        for (ix, agent) in model.agents().iter().enumerate() {
-            let id = agent.id.clone();
-            agents = agents.child(
-                row(("agent", ix))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let id = id.clone();
-                        this.run(cx, move |model, client| model.choose_agent(client, &id));
-                    }))
-                    .child(div().flex_1().text_sm().child(agent.name.clone()))
-                    .child(pill(
-                        if agent.current {
-                            "In use".to_string()
-                        } else {
-                            agent.state.label().to_string()
-                        },
-                        if agent.current { ui::GOOD } else { ui::MUTED },
-                    )),
-            );
-        }
-        let mut pets = div().flex().flex_col().gap_1p5();
-        for (ix, pet) in model.pets().iter().enumerate() {
-            let id = pet.id.clone();
-            pets = pets.child(
-                row(("pet", ix))
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let id = id.clone();
-                        this.run(cx, move |model, client| model.choose_pet(client, &id));
-                    }))
-                    .child(div().flex_1().text_sm().child(pet.name.clone()))
-                    .when(pet.selected, |r| r.child(pill("In use", ui::GOOD))),
-            );
-        }
-
-        let message: SharedString = model
+        let p = ui::palette();
+        let message: SharedString = self
+            .model
             .error()
-            .or(model.notice())
+            .or(self.model.notice())
             .unwrap_or_default()
             .to_string()
             .into();
-        let message_colour = if model.error().is_some() {
-            ui::BAD
-        } else {
-            ui::GOOD
-        };
-        let host: SharedString = if model.host().is_empty() {
-            "this host".into()
-        } else {
-            model.host().to_string().into()
-        };
+        let message_colour = if self.model.error().is_some() { p.bad } else { p.good };
 
-        div()
+        let mut list = div()
+            .w(px(190.0))
+            .flex_none()
+            .h_full()
+            .p_2()
+            .flex()
+            .flex_col()
+            .gap_0p5()
+            .border_r_1()
+            .border_color(ui::divider());
+        for tab in SettingsTab::ALL {
+            let selected = tab == self.tab;
+            list = list.child(
+                div()
+                    .id(("settings-tab", tab as usize))
+                    .h(px(28.0))
+                    .px_2()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .rounded_md()
+                    .text_size(px(13.0))
+                    .cursor_pointer()
+                    .when(selected, |r| r.bg(rgb(p.field_bg)))
+                    .hover(|r| r.bg(rgb(p.hover_bg)))
+                    .child(
+                        gpui::svg()
+                            .path(tab.icon())
+                            .size(px(14.0))
+                            .flex_none()
+                            .text_color(rgb(p.muted)),
+                    )
+                    .child(tab.label())
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_tab(tab, cx))),
+            );
+        }
+
+        let sections = self.page_sections(self.tab, cx);
+        let page_error: Option<SharedString> = self.page_error().map(Into::into);
+        let content = div()
             .id("settings")
-            .size_full()
+            .flex_1()
+            .min_h(px(0.0))
             .overflow_y_scroll()
-            .bg(rgb(ui::CONTENT_BG))
-            .text_color(rgb(ui::TEXT))
+            .track_scroll(&self.scroll)
             .child(
                 div()
-                    .max_w(px(560.0))
-                    .p_6()
+                    .p_5()
                     .flex()
                     .flex_col()
                     .gap_5()
-                    .child(
-                        div()
-                            .text_xl()
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child("Settings"),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(heading("Agent"))
-                            .child(agents),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(heading("Pet"))
-                            .child(pets),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(heading("Global hotkey"))
-                            .child(muted(
-                                "Opens the chat from any app. Type a combination and press Enter.",
-                            ))
-                            .child(
-                                div()
-                                    .px_3()
-                                    .py_2()
-                                    .rounded_md()
-                                    .bg(rgb(ui::FIELD_BG))
-                                    .text_sm()
-                                    .text_color(rgb(0xffffff))
-                                    .child(self.hotkey.clone()),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap_2()
-                            .child(heading("Host"))
-                            .child(div().text_sm().child(format!("Paired with {host}")))
-                            .child(
-                                div().child(
-                                    button("unpair", "Unpair", ui::BAD)
-                                        .on_click(cx.listener(|this, _, _, cx| this.unpair(cx))),
-                                ),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .h(px(20.0))
-                            .text_xs()
-                            .text_color(rgb(message_colour))
-                            .child(message),
-                    ),
+                    .children(page_error.map(|e| div().text_size(px(12.0)).text_color(rgb(p.bad)).child(e)))
+                    .children(sections)
+                    .child(div().min_h(px(16.0)).text_size(px(11.0)).text_color(rgb(message_colour)).child(message)),
+            );
+        // Add Rule is a sheet over the whole page, with Cancel and Add, as on the Mac.
+        let sheet = (self.adding_rule && self.tab == SettingsTab::WritingStyle).then(|| {
+            div()
+                .id("add-rule-sheet")
+                .absolute()
+                .top(px(0.0))
+                .bottom(px(0.0))
+                .left(px(0.0))
+                .right(px(0.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui::rgba(0x00000066))
+                .occlude()
+                .child(
+                    div()
+                        .w(px(420.0))
+                        .p_4()
+                        .rounded(px(10.0))
+                        .bg(rgb(p.sidebar_bg))
+                        .border_1()
+                        .border_color(ui::divider())
+                        .shadow_lg()
+                        .child(self.add_rule_card(cx)),
+                )
+        });
+        div()
+            .id("settings-root")
+            .relative()
+            .size_full()
+            .flex()
+            .text_color(rgb(p.text))
+            .child(list)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .child(ui::view_header(self.tab.label()))
+                    .child(content),
             )
+            .children(sheet)
     }
+}
+
+/// Opens a file with the program the system has for it.
+fn open_path(path: &str) {
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(path).spawn();
+    #[cfg(windows)]
+    let _ = std::process::Command::new("explorer").arg(path).spawn();
+    #[cfg(not(any(target_os = "macos", windows)))]
+    let _ = std::process::Command::new("xdg-open").arg(path).spawn();
 }
 
 #[cfg(test)]
@@ -449,4 +1069,290 @@ mod tests {
         assert!(state.update(cx, |s, _| s.pending_hotkey.take()).is_none());
         assert_eq!(store.load().hotkey.as_deref(), Some("Ctrl+Shift+J"));
     }
+
+    /// A host that answers the settings routes and records each request line with its body.
+    fn settings_host() -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        thread::spawn(move || {
+            let mut voice_enabled = true;
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let mut length = 0usize;
+                loop {
+                    let mut h = String::new();
+                    reader.read_line(&mut h).unwrap();
+                    if h.trim().is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = h.split_once(':') {
+                        if k.eq_ignore_ascii_case("content-length") {
+                            length = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                let mut body = vec![0u8; length];
+                reader.read_exact(&mut body).unwrap();
+                let line = line.trim_end().to_string();
+                let body = String::from_utf8_lossy(&body).into_owned();
+                let (status, answer) = if line.starts_with("PATCH /v1/settings") {
+                    if body.contains("holdToTalk") {
+                        (400, r#"{"error":{"code":"invalid","message":"\"voice.holdToTalk\" must be true or false"}}"#.to_string())
+                    } else {
+                        voice_enabled = body.contains(r#""enabled":true"#);
+                        (200, format!(r#"{{"voice":{{"enabled":{voice_enabled},"holdToTalk":true,"provider":"server","baseUrl":"http://localhost:8000/v1","model":"whisper-1","key_set":false}}}}"#))
+                    }
+                } else if line.starts_with("GET /v1/agent-records") {
+                    (200, r#"{"agents":[{"id":"agent-1","number":1,"name":"Ghost","agentCli":"cursor","enabled":true,"instructions":""},{"id":"agent-2","number":2,"name":"Bunny","agentCli":"claude","enabled":false,"instructions":""}]}"#.to_string())
+                } else if line.starts_with("PATCH /v1/agent-records/agent-2") {
+                    (200, r#"{"id":"agent-2","number":2,"name":"Bunny","agentCli":"claude","enabled":true,"instructions":""}"#.to_string())
+                } else if line.starts_with("DELETE /v1/agent-records/agent-2") {
+                    (200, "{}".to_string())
+                } else if line.starts_with("GET /v1/devices ") {
+                    (200, r#"{"devices":[{"id":"d2","name":"Work iPhone","kind":"phone","screen":false,"this_device":false},{"id":"d1","name":"PC","kind":"windows","screen":false,"this_device":true}]}"#.to_string())
+                } else if line.starts_with("PUT /v1/devices/d1/screen") {
+                    (200, r#"{"id":"d1","screen":true}"#.to_string())
+                } else if line.starts_with("PUT /v1/devices/") {
+                    (404, r#"{"error":{"code":"not_found","message":"no such device"}}"#.to_string())
+                } else if line.starts_with("POST /v1/screen/captures/delete") {
+                    (503, r#"{"error":{"code":"unavailable","message":"Screen capture is not available on this host"}}"#.to_string())
+                } else if line.starts_with("GET /v1/settings ") {
+                    (200, format!(r#"{{"voice":{{"enabled":{voice_enabled},"holdToTalk":true,"provider":"server","baseUrl":"http://localhost:8000/v1","model":"whisper-1","key_set":false}}}}"#))
+                } else {
+                    (200, "{}".to_string())
+                };
+                log.lock().unwrap().push(format!("{line} {body}"));
+                let reply = format!(
+                    "HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                    answer.len()
+                );
+                let mut out = stream;
+                out.write_all(reply.as_bytes()).unwrap();
+            }
+        });
+        (url, seen)
+    }
+
+    fn wait_for(cx: &mut TestAppContext, done: impl Fn(&mut TestAppContext) -> bool) {
+        for _ in 0..100 {
+            cx.run_until_parked();
+            if done(cx) {
+                return;
+            }
+            thread::sleep(std::time::Duration::from_millis(30));
+        }
+    }
+
+    #[gpui::test]
+    fn a_page_change_is_one_patch_and_the_view_shows_the_hosts_answer(cx: &mut TestAppContext) {
+        let (url, seen) = settings_host();
+        let dir = tempfile::tempdir().unwrap();
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup {
+                client: Arc::new(Client::new(&url, Some("t".into()))),
+                settings: Arc::new(SettingsStore::new(dir.path().join("s.json"))),
+                host_name: "PC".into(),
+            });
+            state
+        });
+        let window = cx.add_window(|_, cx| SettingsView::new(state.clone(), cx));
+        window
+            .update(cx, |v, _, cx| v.open_tab(SettingsTab::Voice, cx))
+            .unwrap();
+        wait_for(cx, |cx| {
+            window.read_with(cx, |v, _| v.pages.form.loaded()).unwrap()
+        });
+        let on = window.read_with(cx, |v, _| v.pages.form.bool("voice.enabled")).unwrap();
+        assert!(on);
+
+        window.update(cx, |v, _, cx| v.toggle("voice.enabled", cx)).unwrap();
+        wait_for(cx, |cx| {
+            !window.read_with(cx, |v, _| v.pages.form.bool("voice.enabled")).unwrap()
+        });
+        assert!(seen
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|l| l == r#"PATCH /v1/settings HTTP/1.1 {"voice":{"enabled":false}}"#));
+        assert!(!window.read_with(cx, |v, _| v.pages.form.bool("voice.enabled")).unwrap());
+
+        // A refusal keeps the old value and shows the host's own message.
+        window.update(cx, |v, _, cx| v.toggle("voice.holdToTalk", cx)).unwrap();
+        wait_for(cx, |cx| {
+            window.read_with(cx, |v, _| v.page_error().is_some()).unwrap()
+        });
+        let (error, hold) = window
+            .read_with(cx, |v, _| (v.page_error(), v.pages.form.bool("voice.holdToTalk")))
+            .unwrap();
+        assert_eq!(error.as_deref(), Some("\"voice.holdToTalk\" must be true or false"));
+        assert!(hold);
+    }
+
+    #[gpui::test]
+    fn general_lists_the_pets_and_sends_each_change_to_the_host(cx: &mut TestAppContext) {
+        let (url, seen) = settings_host();
+        let dir = tempfile::tempdir().unwrap();
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup {
+                client: Arc::new(Client::new(&url, Some("t".into()))),
+                settings: Arc::new(SettingsStore::new(dir.path().join("s.json"))),
+                host_name: "PC".into(),
+            });
+            state
+        });
+        let window = cx.add_window(|_, cx| SettingsView::new(state.clone(), cx));
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.pets.loaded()).unwrap());
+        let names = window
+            .read_with(cx, |v, _| v.pages.pets.records().iter().map(|r| r.name.clone()).collect::<Vec<_>>())
+            .unwrap();
+        assert_eq!(names, ["Ghost", "Bunny"]);
+
+        // The switch of the second pet is one PATCH with one field, and the host's answer is what shows.
+        window
+            .update(cx, |v, _, cx| v.set_pet_field("agent-2".into(), serde_json::json!({ "enabled": true }), cx))
+            .unwrap();
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.pets.get("agent-2").is_some_and(|p| p.enabled)).unwrap());
+        assert!(seen.lock().unwrap().iter().any(|l| l == r#"PATCH /v1/agent-records/agent-2 HTTP/1.1 {"enabled":true}"#));
+
+        // A chat background is one setting, and a limit one number.
+        window.update(cx, |v, _, cx| v.choose_background("dusk".into(), cx)).unwrap();
+        wait_for(cx, |_| seen.lock().unwrap().iter().any(|l| l == r#"PATCH /v1/settings HTTP/1.1 {"chat":{"background":"dusk"}}"#));
+        window
+            .update(cx, |v, _, cx| {
+                v.inputs.paste_chars.input.update(cx, |i, cx| i.set_text("8000", cx));
+                v.save_number("chat.pasteAttachmentChars", cx);
+            })
+            .unwrap();
+        wait_for(cx, |_| seen.lock().unwrap().iter().any(|l| l.ends_with(r#"{"chat":{"pasteAttachmentChars":8000}}"#)));
+
+        // Remove asks once, then removes the pet that is not the first. The first one never asks.
+        window.update(cx, |v, _, cx| v.remove_pet("agent-2".into(), cx)).unwrap();
+        assert!(!seen.lock().unwrap().iter().any(|l| l.starts_with("DELETE /v1/agent-records")));
+        window.update(cx, |v, _, cx| v.remove_pet("agent-2".into(), cx)).unwrap();
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.pets.get("agent-2").is_none()).unwrap());
+        assert!(!window.read_with(cx, |v, _| v.pages.pets.can_remove("agent-1")).unwrap());
+    }
+
+    #[gpui::test]
+    fn a_pop_up_menu_opens_with_one_press_and_a_pick_closes_it(cx: &mut TestAppContext) {
+        let (url, seen) = settings_host();
+        let dir = tempfile::tempdir().unwrap();
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup {
+                client: Arc::new(Client::new(&url, Some("t".into()))),
+                settings: Arc::new(SettingsStore::new(dir.path().join("s.json"))),
+                host_name: "PC".into(),
+            });
+            state
+        });
+        let window = cx.add_window(|_, cx| SettingsView::new(state.clone(), cx));
+        window.update(cx, |v, _, cx| v.open_tab(SettingsTab::Memory, cx)).unwrap();
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.form.loaded()).unwrap());
+        // The harness row is a pop-up menu. Opening it and picking Same as the chat sends one patch that clears the model too.
+        window.update(cx, |v, _, _| v.menu = Some("select-memory.reflectAgent".into())).unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |v, _, cx| {
+                v.menu = None;
+                v.choose_agent("memory.reflectAgent", Some("claude".into()), cx)
+            })
+            .unwrap();
+        wait_for(cx, |_| {
+            seen.lock().unwrap().iter().any(|l| l.contains(r#""reflectAgent":"claude""#) && l.contains(r#""reflectModel":null"#))
+        });
+        assert!(window.read_with(cx, |v, _| v.menu.is_none()).unwrap());
+    }
+
+    #[gpui::test]
+    fn a_device_switch_moves_at_once_and_goes_back_when_the_host_refuses(cx: &mut TestAppContext) {
+        let (url, seen) = settings_host();
+        let dir = tempfile::tempdir().unwrap();
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup {
+                client: Arc::new(Client::new(&url, Some("t".into()))),
+                settings: Arc::new(SettingsStore::new(dir.path().join("s.json"))),
+                host_name: "PC".into(),
+            });
+            state
+        });
+        let window = cx.add_window(|_, cx| SettingsView::new(state.clone(), cx));
+        window.update(cx, |v, _, cx| v.open_tab(SettingsTab::Devices, cx)).unwrap();
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.devices.loaded()).unwrap());
+        let screen = |cx: &mut TestAppContext, id: &str| {
+            window
+                .read_with(cx, |v, _| v.pages.devices.rows(0).into_iter().find(|r| r.id == id).map(|r| r.screen))
+                .unwrap()
+        };
+        let titles = window
+            .read_with(cx, |v, _| v.pages.devices.rows(0).into_iter().map(|r| r.title).collect::<Vec<_>>())
+            .unwrap();
+        assert_eq!(titles, ["This PC", "Work iPhone"]);
+
+        window.update(cx, |v, _, cx| v.toggle_device_screen("d1".into(), true, cx)).unwrap();
+        assert_eq!(screen(cx, "d1"), Some(true), "moves before the host answers");
+        wait_for(cx, |_| seen.lock().unwrap().iter().any(|l| l.starts_with("PUT /v1/devices/d1/screen")));
+        assert!(seen.lock().unwrap().iter().any(|l| l == r#"PUT /v1/devices/d1/screen HTTP/1.1 {"enabled":true}"#));
+        assert_eq!(screen(cx, "d1"), Some(true));
+
+        window.update(cx, |v, _, cx| v.toggle_device_screen("d2".into(), true, cx)).unwrap();
+        assert_eq!(screen(cx, "d2"), Some(true));
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.page_error().is_some()).unwrap());
+        assert_eq!(screen(cx, "d2"), Some(false), "put back after the 404");
+        assert_eq!(window.read_with(cx, |v, _| v.page_error()).unwrap().as_deref(), Some("no such device"));
+    }
+
+    #[gpui::test]
+    fn a_destructive_button_calls_the_host_on_the_second_press_and_a_503_shows_the_hosts_line(cx: &mut TestAppContext) {
+        use ironpet_shell_core::data_actions::Action;
+
+        let (url, seen) = settings_host();
+        let dir = tempfile::tempdir().unwrap();
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup {
+                client: Arc::new(Client::new(&url, Some("t".into()))),
+                settings: Arc::new(SettingsStore::new(dir.path().join("s.json"))),
+                host_name: "PC".into(),
+            });
+            state
+        });
+        let window = cx.add_window(|_, cx| SettingsView::new(state.clone(), cx));
+        window.update(cx, |v, _, cx| v.open_tab(SettingsTab::Memory, cx)).unwrap();
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.form.loaded()).unwrap());
+        let forgets = || seen.lock().unwrap().iter().filter(|l| l.contains("/v1/memory/forget-all")).count();
+
+        window.update(cx, |v, _, cx| v.press_data(Action::ForgetMemory, cx)).unwrap();
+        cx.run_until_parked();
+        assert_eq!(forgets(), 0, "the first press only asks");
+        assert_eq!(window.read_with(cx, |v, _| v.confirm.open()).unwrap(), Some(Action::ForgetMemory));
+
+        window.update(cx, |v, _, cx| v.press_data(Action::ForgetMemory, cx)).unwrap();
+        wait_for(cx, |_| forgets() == 1);
+        assert!(seen.lock().unwrap().iter().any(|l| l == r#"POST /v1/memory/forget-all HTTP/1.1 {"confirm":true}"#));
+        assert_eq!(window.read_with(cx, |v, _| v.confirm.open()).unwrap(), None);
+
+        window.update(cx, |v, _, cx| v.press_data(Action::DeleteCaptures, cx)).unwrap();
+        window.update(cx, |v, _, cx| v.press_data(Action::DeleteCaptures, cx)).unwrap();
+        wait_for(cx, |cx| window.read_with(cx, |v, _| v.pages.data.unavailable(Action::DeleteCaptures).is_some()).unwrap());
+        let message = window
+            .read_with(cx, |v, _| v.pages.data.unavailable(Action::DeleteCaptures).map(str::to_string))
+            .unwrap();
+        assert_eq!(message.as_deref(), Some("Screen capture is not available on this host"));
+        assert_eq!(window.read_with(cx, |v, _| v.page_error()).unwrap(), None, "not a generic error");
+    }
 }
+

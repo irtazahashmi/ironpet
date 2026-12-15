@@ -266,13 +266,3 @@ struct DesktopControlSections: View {
         .onChange(of: store.config.desktopControl.enabled) { _ in log = settings.desktopLog() }
     }
 }
-
-/// The text of one row of the desktop action list.
-enum DesktopLogText {
-    static func line(_ event: ActivityEvent) -> String {
-        let key = ActivityEvent.DesktopKey.self
-        var parts = [event.extra[key.outcome] ?? "", event.extra[key.window].map { $0.isEmpty ? "" : "window: \($0)" } ?? ""]
-        if let note = event.extra[key.note], !note.isEmpty { parts.append(note) }
-        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
-    }
-}

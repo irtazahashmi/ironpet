@@ -5,11 +5,14 @@ use std::sync::Arc;
 
 use gpui::Context;
 use ironpet_shell_core::automations::{AutomationCommand, AutomationsModel};
-use ironpet_shell_core::chat::{new_client_id, ChatModel};
+use ironpet_shell_core::background::Chrome;
+use ironpet_shell_core::nav::Badges;
+use ironpet_shell_core::chat::{new_client_id, Attached, ChatModel};
 use ironpet_shell_core::client::Client;
 use ironpet_shell_core::desktop_settings::SettingsStore;
 use ironpet_shell_core::models::Pet;
-use ironpet_shell_core::tasks::{TaskCommand, TasksModel};
+use ironpet_shell_core::tasks::{TaskCommand, TaskEdit, TasksModel};
+use ironpet_shell_core::theme::ThemeChoice;
 
 use crate::backend::{Command, Sheet, Update};
 
@@ -38,6 +41,18 @@ pub struct AppState {
     pub setup: Option<Setup>,
     /// A hotkey the person saved in Settings. The loop that owns the OS registration takes it and registers it.
     pub pending_hotkey: Option<String>,
+    /// The Voice page changed a shortcut. The loop that owns the OS registrations registers them all again.
+    pub shortcuts_changed: bool,
+    /// Presses of the voice note and spoken message shortcuts that the chat window has not handled yet.
+    pub voice_presses: Vec<ironpet_shell_core::shortcuts::Press>,
+    /// The notification a toast click asked to open. The Notifications screen takes it when it is shown.
+    pub pending_notification: Option<String>,
+    /// What the person chose in Settings. The main window resolves it against the system appearance.
+    pub theme: ThemeChoice,
+    /// The background, the pet's name and the journal switch, read from the host's settings.
+    pub chrome: Chrome,
+    /// The counts the sidebar shows beside Agents and Alerts. Inbox is counted from the task list.
+    pub counts: Badges,
     commands: Sender<Command>,
 }
 
@@ -56,6 +71,12 @@ impl AppState {
             unpaired: false,
             setup: None,
             pending_hotkey: None,
+            shortcuts_changed: false,
+            voice_presses: Vec::new(),
+            pending_notification: None,
+            theme: ThemeChoice::System,
+            chrome: Chrome::default(),
+            counts: Badges::default(),
             commands,
         }
     }
@@ -89,13 +110,15 @@ impl AppState {
         cx.notify();
     }
 
-    pub fn send(&mut self, text: &str, cx: &mut Context<Self>) -> bool {
-        let Some(outgoing) = self.chat.begin_send(text, new_client_id()) else {
+    /// Sends the text with the files the host already holds. False when there is nothing to send, so the window keeps the draft.
+    pub fn send(&mut self, text: &str, files: Vec<Attached>, cx: &mut Context<Self>) -> bool {
+        let Some(outgoing) = self.chat.begin_send_with(text, new_client_id(), files) else {
             return false;
         };
         let _ = self.commands.send(Command::Send {
             text: outgoing.text,
             client_id: outgoing.client_id,
+            upload_ids: outgoing.upload_ids,
         });
         cx.notify();
         true
@@ -107,6 +130,7 @@ impl AppState {
             let _ = self.commands.send(Command::Send {
                 text: outgoing.text,
                 client_id: outgoing.client_id,
+                upload_ids: outgoing.upload_ids,
             });
             cx.notify();
         }
@@ -133,11 +157,24 @@ impl AppState {
         self.tasks.tasks().len()
     }
 
+    /// The numbers beside Agents, Alerts and Inbox.
+    pub fn badges(&self) -> Badges {
+        Badges { inbox: self.open_tasks(), ..self.counts }
+    }
+
     /// The person pressed Install on the runtime card. The host downloads it and sends the waiting message again.
     pub fn install_runtime(&mut self, cx: &mut Context<Self>) {
         self.runtime_error = None;
         let _ = self.commands.send(Command::Runtime { install: true });
         cx.notify();
+    }
+
+    /// Allow or Deny on a tool call that waits.
+    pub fn decide(&self, id: &str, allow: bool) {
+        let _ = self.commands.send(Command::Decide {
+            id: id.to_string(),
+            allow,
+        });
     }
 
     pub fn stop(&self) {
@@ -165,6 +202,12 @@ impl AppState {
             .send(Command::Tasks(TaskCommand::Delete(id.to_string())));
     }
 
+    pub fn edit_task(&self, id: &str, edit: TaskEdit) {
+        let _ = self
+            .commands
+            .send(Command::Tasks(TaskCommand::Edit(id.to_string(), edit)));
+    }
+
     pub fn set_automation_enabled(&self, id: &str, enabled: bool) {
         let _ = self
             .commands
@@ -172,6 +215,18 @@ impl AppState {
                 id: id.to_string(),
                 enabled,
             }));
+    }
+
+    pub fn run_automation_now(&self, id: &str) {
+        let _ = self
+            .commands
+            .send(Command::Automations(AutomationCommand::RunNow(id.to_string())));
+    }
+
+    pub fn load_automation_log(&self, id: &str) {
+        let _ = self
+            .commands
+            .send(Command::Automations(AutomationCommand::Logs(id.to_string())));
     }
 
     /// The windows ask for a fresh list when they open, in case an event was missed.
@@ -235,11 +290,13 @@ mod tests {
             Command::Send {
                 text: "a".into(),
                 client_id: "1".into(),
+                upload_ids: vec![],
             },
             Command::RefreshChat,
             Command::Send {
                 text: "b".into(),
                 client_id: "2".into(),
+                upload_ids: vec![],
             },
             Command::RefreshPet,
         ];

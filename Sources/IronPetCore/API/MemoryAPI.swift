@@ -126,6 +126,30 @@ package final class MemoryAPI {
 
     // MARK: Cleanup
 
+    /// What the last `proposeCleanup` found, so a client that only has the ids can approve or skip one.
+    private var proposed: [MemoryCleanup.Proposal] = []
+
+    /// Runs the cleanup and keeps its proposals for `approveCleanup(id:)` and `skipCleanup(id:)`.
+    package func proposeCleanup() async -> MemoryCleanup.Run {
+        let run = await cleanup()
+        proposed = run.proposals
+        return run
+    }
+
+    /// Applies one kept proposal. Nil when there is no proposal with that id, which is also the case once it was approved or skipped.
+    package func approveCleanup(id: String) -> Result<String, MemoryError>? {
+        guard let proposal = proposed.first(where: { $0.id == id }) else { return nil }
+        proposed.removeAll { $0.id == id }
+        return applyCleanup(proposal)
+    }
+
+    package func skipCleanup(id: String) -> Bool {
+        guard let proposal = proposed.first(where: { $0.id == id }) else { return false }
+        proposed.removeAll { $0.id == id }
+        skipCleanup(proposal)
+        return true
+    }
+
     /// Runs the cleanup and returns what it proposes. Nothing changes until `applyCleanup`.
     package func cleanup() async -> MemoryCleanup.Run {
         await MemoryCleanup.propose(in: pages(), classify: cleanupClassifier?())

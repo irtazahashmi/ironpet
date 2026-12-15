@@ -11,7 +11,14 @@ pub enum Target {
     Chat,
     Tasks,
     Automations,
+    /// The Notifications screen, with the entry a bubble announced open.
+    Notifications,
+    /// Settings, Integrations, where a Telegram pairing request waits for Allow or Deny.
+    Integrations,
 }
+
+/// A click on a toast: the window it opens, and the notification to open in it.
+pub type Click = (Target, Option<String>);
 
 /// What to show, and what a click on it opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,7 +26,12 @@ pub struct NotificationRequest {
     pub title: String,
     pub body: String,
     pub target: Target,
+    /// The stored notification to open with `Target::Notifications`.
+    pub notification: Option<String>,
 }
+
+/// The id prefix of the bubble that asks to allow a Telegram user (`TelegramBridge.pairingBubbleID`).
+const TELEGRAM_BUBBLE: &str = "telegram:";
 
 /// The longest body the shell sends. A toast shows a few lines and cuts the rest.
 const MAX_BODY: usize = 240;
@@ -58,7 +70,15 @@ pub fn request_for_bubble(bubble: &Bubble) -> NotificationRequest {
     NotificationRequest {
         title: non_empty_or(bubble.title.trim(), "ironpet"),
         body: shorten(&parts.join("\n")),
-        target: Target::Chat,
+        // A bubble that announces a stored notification opens it, as a click on the Mac's bubble does. Any other opens the chat.
+        target: if bubble.id.starts_with(TELEGRAM_BUBBLE) {
+            Target::Integrations
+        } else if bubble.notification_id.is_some() {
+            Target::Notifications
+        } else {
+            Target::Chat
+        },
+        notification: bubble.notification_id.clone(),
     }
 }
 
@@ -69,6 +89,7 @@ pub fn request_for_approval(automation: &Automation) -> NotificationRequest {
         title: "Automation needs approval".into(),
         body: shorten(&format!("{name} waits for you to approve it on the host.")),
         target: Target::Automations,
+        notification: None,
     }
 }
 
@@ -122,7 +143,16 @@ mod tests {
             subtitle: Some("ironpet".into()),
             body: Some("All 412 tests passed.".into()),
             lines: vec!["main".into(), "  ".into(), "2 min ago".into()],
+            notification_id: None,
         }
+    }
+
+    #[test]
+    fn a_telegram_pairing_bubble_opens_the_integrations_settings() {
+        let request = request_for_bubble(&Bubble { id: "telegram:77".into(), title: "Telegram user Ann (@ann, id 77) wants to connect".into(), ..bubble() });
+        assert_eq!(request.target, Target::Integrations);
+        assert_eq!(request.notification, None);
+        assert_eq!(request_for_bubble(&bubble()).target, Target::Chat);
     }
 
     #[test]
@@ -159,6 +189,15 @@ mod tests {
     }
 
     #[test]
+    fn a_bubble_that_announces_a_notification_opens_it() {
+        let request = request_for_bubble(&Bubble { notification_id: Some("n-1".into()), ..bubble() });
+        assert_eq!((request.target, request.notification.as_deref()), (Target::Notifications, Some("n-1")));
+        assert_eq!(request_for_bubble(&bubble()).notification, None);
+        let parsed: Bubble = serde_json::from_str(r#"{"id":"b","title":"t","notification_id":"n-2"}"#).unwrap();
+        assert_eq!(parsed.notification_id.as_deref(), Some("n-2"));
+    }
+
+    #[test]
     fn a_bubble_without_a_title_or_text_still_notifies() {
         let request = request_for_bubble(&Bubble {
             id: "b".into(),
@@ -166,6 +205,7 @@ mod tests {
             subtitle: None,
             body: None,
             lines: vec![],
+            notification_id: None,
         });
         assert_eq!(request.title, "ironpet");
         assert_eq!(request.body, "");
@@ -190,6 +230,8 @@ mod tests {
             next_run: None,
             last_run: None,
             approval: Some("pending".into()),
+            action: String::new(),
+            created_by: String::new(),
         });
         assert_eq!(request.title, "Automation needs approval");
         assert_eq!(

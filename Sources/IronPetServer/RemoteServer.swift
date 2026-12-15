@@ -7,6 +7,7 @@ import Foundation
 import HTTPTypes
 import IronPetCore
 import class IronPetKit.IronPetClient
+import protocol IronPetKit.SecretStore
 import struct IronPetKit.PeerTokenOffer
 import enum IronPetKit.SyncStream
 import enum IronPetKit.TerminalWire
@@ -110,6 +111,16 @@ package final class RemoteServer {
     private let sends = RemoteSendLedger()
     /// How often one message's `chat.item` event may reach a socket.
     package var itemInterval: Duration = .milliseconds(100)
+    /// Where the desktop app's secrets go (the voice key, the Composio key). Nil when the host has no store, and the routes say so.
+    package var secrets: (any SecretStore)?
+    /// A host that keeps the certificate in files for a front to read writes them again here after a rotation.
+    package var identityRotated: (() -> Void)?
+    /// The Composio account the desktop app's Connections tab shows. Nil answers `503`.
+    package var composio: ComposioAPI?
+    /// Makes the listener of one Composio browser sign-in. Set by a host that signs in itself, as the Windows and Linux host does.
+    package var composioRedirect: (@Sendable () -> any ComposioRedirectListener)?
+    /// Starts "Review all now" on the inbox. Nil when the host has no reviewer, and the route answers `503`.
+    package var reviewInbox: (@MainActor () -> Void)?
     private var listeners: [HTTPListener] = []
     /// The port the listeners are bound to, while they run.
     package private(set) var port: Int?
@@ -136,6 +147,13 @@ package final class RemoteServer {
     }
 
     package var isRunning: Bool { !listeners.isEmpty }
+
+    /// The host (not the Mac app) sets this before `start`: a second loopback listener for the bundled TLS front, on the port after
+    /// `port` (any free port when `port` is 0). The front reads no HTTP, so it adds no forwarding header. Instead, every connection
+    /// on this listener counts as forwarded, and a phone that paired through the front is never the local desktop app.
+    package var serveFront = false
+    /// The port of that listener, nil when it is off or could not bind (then the front has no upstream and phones cannot pair).
+    package private(set) var frontPort: Int?
 
     /// Starts listening on `port` (0 picks a free one, for tests), on 127.0.0.1 and, when `secureAddress` is set, on that address with TLS.
     /// With 127.0.0.1 itself as the secure address, only the HTTPS listener runs there, since two listeners cannot share the address.
@@ -169,6 +187,16 @@ package final class RemoteServer {
                 started.append(local)
                 bound = local.port ?? bound
             }
+            // The next port does not exist after 65535, and NIO would not take it as a port number. The front then has no upstream.
+            if serveFront, requested == 0 || bound < 65535 {
+                do {
+                    let front = try await listen(host: "127.0.0.1", port: requested == 0 ? 0 : bound + 1, router: router, bind: transport.bind, forwarded: true)
+                    started.append(front)
+                    frontPort = front.port
+                } catch {
+                    NSLog("ironpet: the listener for the TLS front could not start: %@", error.localizedDescription)
+                }
+            }
         } catch {
             for listener in started { await listener.stop() }
             tls?.close()
@@ -188,6 +216,7 @@ package final class RemoteServer {
         let running = listeners
         listeners = []
         port = nil
+        frontPort = nil
         secureAddress = nil
         servedFingerprint = nil
         service.closeAllSockets()
@@ -212,14 +241,14 @@ package final class RemoteServer {
     package nonisolated static let bindTimeout: Duration = .seconds(5)
 
     /// Binds one listener and returns once it listens.
-    private func listen(host: String, port requested: Int, router: Router, bind: @escaping Binder) async throws -> HTTPListener {
+    private func listen(host: String, port requested: Int, router: Router, bind: @escaping Binder, forwarded: Bool = false) async throws -> HTTPListener {
         // Not a task group: a group waits for its children when it returns, and a bind that waits for its address ignores cancellation,
         // so the timeout would never end the wait.
         let (outcome, report) = AsyncStream<Result<HTTPListener, Error>?>.makeStream()
         let abandoned = OneShotFlag()
         Task.detached {
             do {
-                let listener = try await HTTPListener.start(host: host, port: requested, router: router, bind: bind)
+                let listener = try await HTTPListener.start(host: host, port: requested, router: router, bind: bind, forwarded: forwarded)
                 // A listener that waits for its address may still bind after `listen` gave up. Close it then.
                 if abandoned.isSet { await listener.stop() } else { report.yield(.success(listener)) }
             } catch {
@@ -273,8 +302,9 @@ package final class RemoteServer {
                 }
                 peer = offer
             }
+            // A device that paired on this machine's loopback, with no forwarded origin, may later be the local desktop app (`isLocalDesktop`).
             switch service.pair(code: body["code"] as? String ?? "", deviceName: body["device_name"] as? String ?? "", publicKey: key, nodeID: node, kind: kind,
-                                peer: peer) {
+                                peer: peer, local: context.local) {
             case .accepted(let accepted):
                 return Self.json(202, ["pairing_id": accepted.pairingID, "secret": accepted.secret, "expires_in": accepted.expiresIn])
             case .invalid(let message): return Self.error(400, "invalid", message)
@@ -319,6 +349,119 @@ package final class RemoteServer {
             case .gone: return Self.error(410, "gone", "the token was already handed out")
             case .unauthorized: return Self.error(401, "unauthorized", "unauthorized")
             case .limited(let seconds): return Self.limited(seconds)
+            }
+        }
+        // The Mac's Settings → Devices, for the desktop app: the paired devices and each one's Screen text switch.
+        router.get("/v1/devices") { [self] _, context in
+            await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                let me = context.device?.id
+                return ["devices": self.service.store.devices().map { device -> [String: Any] in
+                    var row: [String: Any] = ["id": device.id, "name": device.name, "kind": device.kind.rawValue, "screen": device.has(RemoteScope.screen),
+                                              "this_device": device.id == me]
+                    if let seen = device.lastSeen { row["last_seen"] = ISO8601DateFormatter().string(from: seen) }
+                    row["created"] = ISO8601DateFormatter().string(from: device.created)
+                    if let origin = device.origin, !origin.isEmpty { row["origin"] = origin }
+                    return row
+                }]
+            }
+        }
+        // A new single-use pairing code as a loopback link; the desktop app turns it into the link a phone scans.
+        router.post("/v1/devices/pairing") { [self] _, context in
+            await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                guard let port = self.port else { throw RemoteFailure(status: 503, code: APIError.Code.unavailable.rawValue, message: "the host is not listening") }
+                self.service.closePairing()
+                let code = self.service.newPairingCode()
+                var parts = URLComponents()
+                parts.scheme = "ironpet"
+                parts.host = "pair"
+                parts.queryItems = [URLQueryItem(name: "u", value: "http://127.0.0.1:\(port)"), URLQueryItem(name: "c", value: code.code)]
+                return ["link": parts.string ?? "", "expires": ISO8601DateFormatter().string(from: code.expires)]
+            }
+        }
+        router.delete("/v1/devices/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                guard id != context.device?.id else { throw RemoteFailure.invalid("that is this app's own device; use Unpair on the Devices page") }
+                guard self.service.revoke(id) else { throw RemoteFailure(status: 404, code: "not_found", message: "no such device") }
+                return ["revoked": id]
+            }
+        }
+        router.post("/v1/devices/revoke-others") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                guard (body["confirm"] as? Bool) == true else { throw RemoteFailure.invalid("send \"confirm\": true to do this") }
+                let count = self.service.devices.filter { $0.id != context.device?.id }.count
+                self.service.revokeAllAndRotate(keeping: context.device?.id)
+                self.identityRotated?()
+                return ["revoked": count, "fingerprint": self.service.identity.fingerprint]
+            }
+        }
+        router.put("/v1/settings/project-rules") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.setProjectRules(body) }
+        }
+        router.get("/v1/settings/screen") { [self] _, context in await self.desktopHost(context) { try $0.screenSettingsState() } }
+        router.get("/v1/settings/meetings") { [self] _, context in await self.desktopHost(context) { try $0.meetingSettingsState() } }
+        router.put("/v1/settings/meetings/keep-recordings") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.meetingKeepRecordings(body) }
+        }
+        router.post("/v1/settings/meetings/speakers/:id") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.meetingSpeakerAnswer(id, body) }
+        }
+        router.get("/v1/settings/meetings/speakers/:id/clip") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.meetingSpeakerClip(id) }
+        }
+        router.post("/v1/settings/meetings/regenerate-summary") { [self] _, context in await self.desktopHost(context) { try $0.meetingRegenerateSummary() } }
+        router.patch("/v1/settings/meetings/voices/:id") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.meetingVoiceRename(id, body) }
+        }
+        router.delete("/v1/settings/meetings/voices/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.meetingVoiceForget(id) }
+        }
+        router.post("/v1/settings/meetings/voices/forget-all") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.meetingVoicesForgetAll(body) }
+        }
+        router.get("/v1/settings/job-host") { [self] _, context in await self.desktopHost(context) { try $0.jobHostState() } }
+        router.put("/v1/settings/job-host") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.jobHostSet(body) }
+        }
+        router.post("/v1/devices/pair-mac") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try await $0.pairWithMac(body) }
+        }
+        router.post("/v1/devices/short-code") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                guard let code = body["code"] as? String else { throw RemoteFailure.invalid("code must be text") }
+                switch self.service.submitShortCode(code) {
+                case .matched(let name): return ["matched": true, "message": "\(name) asked to pair. Check the six digits on its screen, then press Allow."]
+                case .wrong: return ["matched": false, "message": "No phone is waiting with that code. Check it on the phone, which shows it while it waits."]
+                case .locked: return ["matched": false, "message": "Too many wrong codes. Wait a minute and try again."]
+                }
+            }
+        }
+        router.put("/v1/devices/:id/screen") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                guard let enabled = body["enabled"] as? Bool else { throw RemoteFailure.invalid("enabled must be true or false") }
+                guard self.service.setScreenAccess(id, granted: enabled) else { throw RemoteFailure(status: 404, code: "not_found", message: "no such device") }
+                return ["id": id, "screen": enabled]
             }
         }
         router.get("/v1/devices/me") { _, context -> Response in
@@ -478,20 +621,62 @@ package final class RemoteServer {
             let query = Self.query(request)
             return await self.screenCall(context) { try RemoteScreen(screen: $0).search(query: query) }
         }
+        router.get("/v1/screen/recent") { [self] request, context in
+            let limit = Self.query(request)["limit"]?.first.flatMap { Int($0) } ?? 50
+            return await self.journalCall(context) { try await $0.screenRecent(limit: limit) }
+        }
+        router.get("/v1/screen/apps") { [self] _, context in await self.journalCall(context) { try $0.screenApps() } }
         router.post("/v1/screen/pause") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.screenCall(context) { try await RemoteScreen(screen: $0).pause(body) }
         }
     }
 
+    /// The device's `screen` scope (403) and its hourly limit (429). Nil when the call may go on.
+    private func screenGate(_ device: RemoteDevice, _ context: RemoteContext) -> Response? {
+        // The owner at this PC needs no grant: the local desktop app reads the screen text of its own machine. A phone still needs the scope.
+        switch service.authorizeScreen(device, implicit: RemoteDesktopHost.isLocalDesktop(device, local: context.local)) {
+        case .forbidden: return Self.error(403, "forbidden", "This device may not read the screen. Turn on Screen text for it in Settings → Devices on the Mac.")
+        case .limited(let seconds): return Self.limited(seconds)
+        case .allowed: return nil
+        }
+    }
+
+    /// A journal read: the same scope and limit as the screen routes, then the call.
+    private func journalCall(_ context: RemoteContext, _ body: @MainActor (RemoteDesktopHost) async throws -> [String: Any]) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        if let refused = screenGate(device, context) { return refused }
+        return await desktopHost(context, body)
+    }
+
+    /// The audio of one meeting for the desktop app, as `audio/mp4`.
+    @MainActor private func meetingAudio(_ id: String, _ context: RemoteContext) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        do {
+            let data = try await RemoteDesktopHost(api: api, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local)).meetingAudio(id)
+            return Response(status: .ok, headers: [.contentType: "audio/mp4"], body: .init(byteBuffer: ByteBuffer(bytes: data)))
+        } catch {
+            return Self.errorResponse(RemoteFailure(error))
+        }
+    }
+
+    /// The PNG of an app the journal names, behind the same scope as the journal's reads. The local desktop's icon reads are not
+    /// counted against the hourly limit, because one Timeline page asks for an icon for every app on it.
+    @MainActor private func journalIcon(_ id: String, _ context: RemoteContext) -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        if !RemoteDesktopHost.isLocalDesktop(device, local: context.local), let refused = screenGate(device, context) { return refused }
+        do {
+            let png = try RemoteDesktopHost(api: api, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local)).journalAppIcon(id)
+            return Response(status: .ok, headers: [.cacheControl: "private, max-age=3600", .contentType: "image/png"], body: .init(byteBuffer: ByteBuffer(bytes: png)))
+        } catch {
+            return Self.errorResponse(RemoteFailure(error))
+        }
+    }
+
     /// Checks the device's `screen` scope (403) and its hourly limit (429), then runs the call on the main actor.
     private func screenCall(_ context: RemoteContext, _ body: @MainActor (ScreenAPI) async throws -> [String: Any]) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
-        switch service.authorizeScreen(device) {
-        case .forbidden: return Self.error(403, "forbidden", "This device may not read the screen. Turn on Screen text for it in Settings → Devices on the Mac.")
-        case .limited(let seconds): return Self.limited(seconds)
-        case .allowed: break
-        }
+        if let refused = screenGate(device, context) { return refused }
         guard let screen = api.screen else { return Self.error(503, "unavailable", "screen capture is not available") }
         do { return Self.json(200, try await body(screen)) } catch { return Self.errorResponse(RemoteFailure(error)) }
     }
@@ -509,6 +694,13 @@ package final class RemoteServer {
         router.post("/v1/automations/request") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.phoneFour(context) { try await RemoteAutomations(api: $0, device: $1.id, sender: Self.sender($1)).request(body) }
+        }
+        // Before `:id`, which would take "file" for an id.
+        router.get("/v1/settings/file") { [self] _, context in await self.desktopHost(context) { try $0.settingsFile() } }
+        router.get("/v1/automations/file") { [self] _, context in await self.desktopHost(context) { try $0.automationsFile() } }
+        router.delete("/v1/automations/logs") { [self] request, context in
+            let id = Self.query(request)["id"]?.first
+            return await self.desktopHost(context) { try $0.clearAutomationLogs(id: id) }
         }
         router.get("/v1/automations/:id") { [self] _, context in
             let id = Self.parameter(context, "id")
@@ -582,6 +774,28 @@ package final class RemoteServer {
             let body = try await Self.object(request, context)
             return await self.phoneFour(context) { api, _ in try RemoteDashboards(api: api).deny(id, body) }
         }
+        router.get("/v1/notifications") { [self] request, context in
+            let query = Self.query(request)
+            let type = query["type"]?.first, source = query["source"]?.first
+            return await self.desktopHost(context) { try $0.notificationList(type: type, source: source) }
+        }
+        router.post("/v1/notifications/read-all") { [self] _, context in await self.desktopHost(context) { try $0.markAllNotificationsRead() } }
+        router.get("/v1/notifications/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.notificationDetail(id) }
+        }
+        router.post("/v1/notifications/:id/read") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.markNotificationRead(id) }
+        }
+        router.delete("/v1/dashboards/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.deleteDashboard(id) }
+        }
+        router.get("/v1/dashboards/:id/script") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.dashboardScript(id) }
+        }
         router.patch("/v1/dashboards/:id") { [self] request, context in
             let id = Self.parameter(context, "id")
             let body = try await Self.object(request, context)
@@ -621,6 +835,25 @@ package final class RemoteServer {
         router.get("/v1/meetings") { [self] _, context in await self.phoneFour(context) { api, _ in RemoteMeetings(api: api).list() } }
         router.get("/v1/meetings/state") { [self] _, context in await self.phoneFour(context) { api, _ in RemoteMeetings(api: api).state() } }
         router.post("/v1/meetings/stop") { [self] _, context in await self.phoneFour(context) { api, _ in try RemoteMeetings(api: api).stop() } }
+        router.get("/v1/meetings/details") { [self] _, context in await self.desktopHost(context) { try $0.meetingDetails() } }
+        router.get("/v1/meetings/:id/audio") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.meetingAudio(id, context)
+        }
+        router.post("/v1/meetings/:id/title") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.meetingSuggestion(id, action: "title", body) }
+        }
+        router.post("/v1/meetings/:id/speaker") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.meetingSuggestion(id, action: "speaker", body) }
+        }
+        router.post("/v1/meetings/:id/suggestions/dismiss") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.meetingSuggestion(id, action: "dismiss", [:]) }
+        }
         router.get("/v1/meetings/:id/summary") { [self] _, context in
             let id = Self.parameter(context, "id")
             return await self.phoneFour(context) { api, _ in try await RemoteMeetings(api: api).text(id, .summary) }
@@ -689,11 +922,38 @@ package final class RemoteServer {
 
     /// Settings, the pet gallery and usage (phase 4).
     private func addSettingsRoutes(to router: Router) {
-        router.get("/v1/settings") { [self] _, context in await self.phoneFour(context) { api, _ in RemotePhoneSettings(api: api).get() } }
+        router.get("/v1/settings") { [self] _, context in
+            await self.phoneFour(context) { api, _ in
+                var object = RemotePhoneSettings(api: api).get()
+                // The desktop app also reads the sections the Mac's Settings pages edit. A secret is never in them.
+                if RemoteDesktopHost.isLocalDesktop(context.device, local: context.local) {
+                    let host = RemoteDesktopHost(api: api, desktop: true)
+                    object = RemoteDesktopHost.merged(object, host.settingsSections(voiceKeySet: self.secrets.map { VoiceKey(store: $0).isSet } ?? false))
+                }
+                return object
+            }
+        }
         router.patch("/v1/settings") { [self] request, context in
             let body = try await Self.object(request, context)
-            return await self.phoneFour(context) { api, _ in try await RemotePhoneSettings(api: api).patch(body) }
+            return await self.phoneFour(context) { api, _ in
+                guard RemoteDesktopHost.isLocalDesktop(context.device, local: context.local) else {
+                    return try await RemotePhoneSettings(api: api).patch(body)
+                }
+                // The desktop app may set the phone's keys and the Mac's own pages' keys. Nothing is written when one is wrong.
+                guard !body.isEmpty else { throw RemoteFailure.invalid("the patch is empty") }
+                try RemoteDesktopHost(api: api, desktop: true).checkDesktopPatch(body)
+                let text = String(decoding: try JSONSerialization.data(withJSONObject: body), as: UTF8.self)
+                _ = try api.settings.patch(PatchSettingsRequest(patch: text))
+                // Turning auto-approve on approves what already waits, as the Mac's switch does.
+                if (body["automations"] as? [String: Any])?["autoApprove"] as? Bool == true { api.automations.reviewApprovals() }
+                // The Telegram switch starts or stops the polling, as the Mac's does.
+                if let on = (body["telegram"] as? [String: Any])?["enabled"] as? Bool { api.telegram?.setEnabled(on) }
+                var result = RemotePhoneSettings(api: api).get()
+                result = RemoteDesktopHost.merged(result, RemoteDesktopHost(api: api, desktop: true).settingsSections(voiceKeySet: self.secrets.map { VoiceKey(store: $0).isSet } ?? false))
+                return result
+            }
         }
+        addDesktopHostRoutes(to: router)
         router.get("/v1/settings/pets") { [self] _, context in await self.phoneFour(context) { api, _ in await RemotePhoneSettings(api: api).pets() } }
         router.post("/v1/settings/pet") { [self] request, context in
             let body = try await Self.object(request, context)
@@ -708,7 +968,242 @@ package final class RemoteServer {
         }
         router.get("/v1/usage") { [self] request, context in
             let range = Self.query(request)["range"]?.first
-            return await self.phoneFour(context) { api, _ in try RemotePhoneSettings(api: api).usage(range: range) }
+            let hourly = Self.query(request)["hourly"]?.first == "true"
+            return await self.phoneFour(context) { api, _ in try RemotePhoneSettings(api: api).usage(range: range, hourly: hourly) }
+        }
+    }
+
+
+    /// The journal, prompts, writing rules and the path of automations.json (the desktop app on this machine).
+    private func addDesktopHostRoutes(to router: Router) {
+        // The journal summarises screen activity, so its reads need the device's `screen` scope like `/v1/screen/*`.
+        router.get("/v1/journal/days") { [self] _, context in await self.journalCall(context) { $0.journalDays() } }
+        // Before `:day`, which would take "apps" for a day.
+        router.get("/v1/journal/apps/icon") { [self] request, context in
+            let id = Self.query(request)["id"]?.first ?? ""
+            return await self.journalIcon(id, context)
+        }
+        router.get("/v1/journal/:day") { [self] _, context in
+            let day = Self.parameter(context, "day")
+            return await self.journalCall(context) { try $0.journalDay(day) }
+        }
+        router.get("/v1/prompts") { [self] _, context in await self.desktopHost(context) { $0.prompts() } }
+        router.get("/v1/prompts/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.prompt(id) }
+        }
+        router.put("/v1/prompts/:id") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.savePrompt(id, body) }
+        }
+        router.post("/v1/prompts/:id/reset") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.resetPrompt(id) }
+        }
+        router.post("/v1/prompts/:id/keep") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.keepPrompt(id) }
+        }
+        // The voice server's key: write only. An empty key removes it, and `voice.key_set` in the settings says whether one is stored.
+        router.put("/v1/settings/voice-key") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                guard let secrets = self.secrets else {
+                    throw RemoteFailure(status: 503, code: APIError.Code.unavailable.rawValue, message: "this host has no secret store")
+                }
+                guard let key = body["key"] as? String, key.count <= 512 else { throw RemoteFailure.invalid("key must be text of up to 512 characters") }
+                guard VoiceKey(store: secrets).save(key) else { throw RemoteFailure(status: 500, code: APIError.Code.failed.rawValue, message: "the host could not store the key") }
+                return ["key_set": !key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty]
+            }
+        }
+        router.get("/v1/composio") { [self] request, context in
+            let refresh = Self.query(request)["refresh"]?.first == "1"
+            return await self.composioCall(context) { try await $0.status(refresh: refresh) }
+        }
+        router.post("/v1/composio/sign-in") { [self] _, context in await self.composioCall(context) { try await $0.signIn() } }
+        router.put("/v1/composio/key") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.composioCall(context) { try await $0.saveKey(body) }
+        }
+        router.delete("/v1/composio") { [self] _, context in await self.composioCall(context) { try $0.signOut() } }
+        router.post("/v1/composio/apps/:slug/connect") { [self] _, context in
+            let slug = Self.parameter(context, "slug")
+            return await self.composioCall(context) { try await $0.connect(slug) }
+        }
+        router.post("/v1/composio/apps/:slug/disconnect") { [self] _, context in
+            let slug = Self.parameter(context, "slug")
+            return await self.composioCall(context) { try await $0.disconnect(slug) }
+        }
+        router.post("/v1/memory/facts") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.addFact(body) }
+        }
+        router.get("/v1/memory/pages/:ref/details") { [self] _, context in
+            let ref = Self.parameter(context, "ref")
+            return await self.desktopHost(context) { try $0.memoryPageDetails(ref) }
+        }
+        router.post("/v1/memory/pages/:ref/rename") { [self] request, context in
+            let ref = Self.parameter(context, "ref")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.renameMemoryPage(ref, body) }
+        }
+        router.post("/v1/memory/pages/:ref/merge") { [self] request, context in
+            let ref = Self.parameter(context, "ref")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.mergeMemoryPages(ref, body) }
+        }
+        router.post("/v1/memory/facts/:ref/edit") { [self] request, context in
+            let ref = Self.parameter(context, "ref")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.editMemoryFact(ref, body) }
+        }
+        router.post("/v1/memory/user/remove") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.removeFromMemoryUser(body) }
+        }
+        router.post("/v1/memory/cleanup") { [self] _, context in await self.desktopHost(context) { try await $0.memoryCleanup() } }
+        router.post("/v1/memory/cleanup/apply") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.memoryCleanup(id: body, apply: true) }
+        }
+        router.post("/v1/memory/cleanup/skip") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.memoryCleanup(id: body, apply: false) }
+        }
+        router.get("/v1/memory/export") { [self] _, context in await self.desktopHost(context) { try $0.exportMemory() } }
+        router.post("/v1/memory/forget-all") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.forgetAllMemory(body) }
+        }
+        router.post("/v1/journal/:day/regenerate") { [self] _, context in
+            let day = Self.parameter(context, "day")
+            return await self.desktopHost(context) { try await $0.regenerateJournalDay(day) }
+        }
+        router.post("/v1/journal/clear") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.clearJournal(body) }
+        }
+        router.post("/v1/screen/captures/delete") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.deleteCaptures(body) }
+        }
+        router.post("/v1/screen/resume") { [self] _, context in await self.desktopHost(context) { try $0.resumeScreen() } }
+        router.post("/v1/inbox/review") { [self] _, context in
+            await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                guard let review = self.reviewInbox else { throw RemoteDesktopHost.unavailable("the inbox review") }
+                review()
+                return ["started": true]
+            }
+        }
+        // The Mac's Test connection: one second of a quiet tone sent to the saved voice server. The key is read from the secret store and
+        // is in neither the answer nor a log line.
+        router.get("/v1/settings/voices") { [self] _, context in await self.desktopHost(context) { try await $0.voiceVoices() } }
+        router.post("/v1/settings/voice-preview") { [self] _, context in await self.desktopHost(context) { try await $0.voicePreview() } }
+        router.get("/v1/voice/words") { [self] _, context in await self.desktopHost(context) { try $0.wordList() } }
+        router.post("/v1/voice/words") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.addWord(body) }
+        }
+        router.patch("/v1/voice/words/:id") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.updateWord(id, body) }
+        }
+        router.delete("/v1/voice/words/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.removeWord(id) }
+        }
+        router.get("/v1/onboarding/agent-models") { [self] request, context in
+            let agent = Self.query(request)["agent"]?.first ?? ""
+            return await self.desktopHost(context) { try await $0.onboardingAgentModels(agent: agent) }
+        }
+        router.get("/v1/onboarding/builtin-agent") { [self] _, context in await self.desktopHost(context) { try $0.builtinAgentState() } }
+        router.post("/v1/onboarding/builtin-agent/install") { [self] _, context in await self.desktopHost(context) { try $0.builtinAgentInstall() } }
+        router.put("/v1/onboarding/builtin-agent/key") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.builtinAgentSaveKey(body) }
+        }
+        router.get("/v1/onboarding/pet") { [self] _, context in await self.desktopHost(context) { try $0.onboardingPetState() } }
+        router.post("/v1/onboarding/pet") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.onboardingPetStart(body) }
+        }
+        router.get("/v1/settings/speech-models") { [self] _, context in await self.desktopHost(context) { try $0.speechModelsState() } }
+        router.post("/v1/settings/speech-models/download") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.speechModelsDownload(body) }
+        }
+        router.post("/v1/settings/speech-models/cancel") { [self] _, context in await self.desktopHost(context) { try $0.speechModelsCancel() } }
+        router.post("/v1/settings/speech-models/remove") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try await $0.speechModelsRemove(body) }
+        }
+        router.post("/v1/settings/speech-models/warm-up") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try await $0.speechModelsWarmUp(body) }
+        }
+        router.get("/v1/settings/telegram") { [self] _, context in await self.desktopHost(context) { try $0.telegramState() } }
+        router.put("/v1/settings/telegram/token") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.telegramSaveToken(body) }
+        }
+        router.post("/v1/settings/telegram/test") { [self] _, context in await self.desktopHost(context) { try await $0.telegramTest() } }
+        router.post("/v1/settings/telegram/pending/:id/allow") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.telegramDecide(id, allow: true) }
+        }
+        router.post("/v1/settings/telegram/pending/:id/deny") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.telegramDecide(id, allow: false) }
+        }
+        router.post("/v1/settings/telegram/users") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.telegramAddUser(body) }
+        }
+        router.delete("/v1/settings/telegram/users/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.telegramRemoveUser(id) }
+        }
+        router.post("/v1/settings/voice-test") { [self] _, context in
+            await self.desktopHost(context) { host in
+                guard host.desktop else { throw RemoteDesktopHost.desktopOnly() }
+                let voice = host.api.settings.config.voice
+                let key = self.secrets.flatMap { VoiceKey(store: $0).load() }
+                let problem = await VoiceAPICheck().run(baseURL: voice.baseUrl, model: voice.model, apiKey: key)
+                return problem.map { ["ok": false, "message": $0] } ?? ["ok": true, "message": "Connected. The server accepted the test clip."]
+            }
+        }
+        router.get("/v1/writing-style") { [self] _, context in await self.desktopHost(context) { $0.writingRules() } }
+        router.get("/v1/writing-style/drafts") { [self] _, context in await self.desktopHost(context) { try $0.writingDrafts() } }
+        router.post("/v1/writing-style") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.addWritingRule(body) }
+        }
+        router.patch("/v1/writing-style/:id") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.desktopHost(context) { try $0.patchWritingRule(id, body) }
+        }
+        router.delete("/v1/writing-style/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.desktopHost(context) { try $0.deleteWritingRule(id) }
+        }
+    }
+
+    private func composioCall(_ context: RemoteContext, _ body: @MainActor (RemoteComposio) async throws -> [String: Any]) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        do { return Self.json(200, try await body(RemoteComposio(composio: composio, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local), redirect: composioRedirect))) } catch {
+            return Self.errorResponse(RemoteFailure(error))
+        }
+    }
+
+    private func desktopHost(_ context: RemoteContext, _ body: @MainActor (RemoteDesktopHost) async throws -> [String: Any]) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        do { return Self.json(200, try await body(RemoteDesktopHost(api: api, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local)))) } catch {
+            return Self.errorResponse(RemoteFailure(error))
         }
     }
 
@@ -847,7 +1342,8 @@ package final class RemoteServer {
         }
         router.post("/v1/chat/runtime") { [self] request, context in
             let body = try await Self.object(request, context)
-            return await self.chat(context, request) { try await $0.runtime(body) }
+            let desktop = RemoteDesktopHost.isLocalDesktop(context.device, local: context.local)
+            return await self.chat(context, request) { try await $0.runtime(body, desktop: desktop) }
         }
         router.post("/v1/chat/new") { [self] request, context in await self.chat(context, request) { try await $0.newChat() } }
         router.post("/v1/chat/approvals/:id") { [self] request, context in
@@ -941,10 +1437,10 @@ package final class RemoteServer {
             let name = Self.parameter(context, "name")
             return await self.resources(context) { try $0.trick(name) }
         }
-        router.get("/v1/bubbles") { [self] _, context in await self.resources(context) { $0.bubbles() } }
+        router.get("/v1/bubbles") { [self] _, context in await self.resources(context) { $0.bubbles(desktop: RemoteDesktopHost.isLocalDesktop(context.device, local: context.local)) } }
         router.post("/v1/bubbles/:id/actions/:action") { [self] _, context in
             let id = Self.parameter(context, "id"), action = Self.parameter(context, "action")
-            return await self.resources(context) { try $0.press(bubble: id, action: action) }
+            return await self.resources(context) { try $0.press(bubble: id, action: action, desktop: RemoteDesktopHost.isLocalDesktop(context.device, local: context.local)) }
         }
         router.get("/v1/agents") { [self] request, context in
             let agent = Self.query(request)["agentId"]?.first

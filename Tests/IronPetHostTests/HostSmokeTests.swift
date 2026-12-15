@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import IronPetKit
 import XCTest
 @testable import IronPetCore
@@ -65,6 +68,21 @@ final class HostSmokeTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: Paths.root.path))
         XCTAssertNotNil(app.server.port)
         XCTAssertNil(app.server.secureAddress)
+    }
+
+    /// The desktop app's Memory, Timeline, inbox review, secrets and Composio need these on the host, and capture and meeting audio are absent.
+    func testTheHostAttachesMemoryTheJournalTheReviewerAndSecretsButNoCapture() async throws {
+        let app = try await startHost(bind: "none")
+        XCTAssertNotNil(app.api.memory)
+        XCTAssertNotNil(app.api.journal)
+        XCTAssertNotNil(app.server.reviewInbox)
+        XCTAssertNotNil(app.server.secrets)
+        XCTAssertNotNil(app.server.composio)
+        XCTAssertNil(app.api.screen)
+        XCTAssertFalse(app.api.meetings.recordingSupported)
+        // The memory is the host's own database: a fact written through the API is there to read.
+        if case .failure(let failure) = app.api.memory!.addClaim("Likes tea", to: "me") { XCTFail(failure.message) }
+        XCTAssertEqual(app.api.memory?.claims(of: "me").map(\.text), ["Likes tea"])
     }
 
     func testAutoAllowIsRefusedForANetworkAddress() async throws {
@@ -159,6 +177,90 @@ final class HostSmokeTests: XCTestCase {
         let ids = try await client.chat().options.agents.map(\.id)
         XCTAssertTrue(ids.contains("cursor"), "agents: \(ids)")
         XCTAssertFalse(ids.contains("goose"), "agents: \(ids)")
+    }
+
+    // MARK: First run
+
+    /// Sends one request to the host as the paired desktop app does and returns the status and the JSON object.
+    private func call(_ app: HostApp, _ token: String, _ method: String, _ path: String, _ body: [String: Any]? = nil) async throws -> (status: Int, json: [String: Any], text: String) {
+        let port = try XCTUnwrap(app.server.port)
+        var request = URLRequest(url: try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)\(path)")))
+        request.httpMethod = method
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            request.httpBody = try JSONSerialization.data(withJSONObject: body)
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
+        return ((response as? HTTPURLResponse)?.statusCode ?? 0, json, String(decoding: data, as: UTF8.self))
+    }
+
+    /// Draws a pet by copying the sheet the host carries, which is a valid atlas, so no agent is needed.
+    @MainActor
+    private final class StubCreator: PetCreator {
+        let folder: URL
+        init(folder: URL) { self.folder = folder }
+        func create(description: String) async throws -> URL {
+            guard let dir = HostDefaultPet.install(into: folder) else { throw CocoaError(.fileWriteUnknown) }
+            return try XCTUnwrap(PetLibrary.sheetFiles(in: dir).first)
+        }
+    }
+
+    /// The first-run routes answer on the Windows and Linux host: agent models for an installed agent, the built-in agent's state and
+    /// key (which never comes back), and a pet drawn in the background that becomes the host's pet.
+    func testTheFirstRunRoutesWorkOnTheHost() async throws {
+        let folder = Self.root.appendingPathComponent("drawn-\(UUID().uuidString)")
+        let app = try HostApp(settings: HostSettings(port: 0, bindAddress: "none", name: "First run host", autoAllowPairing: true),
+                              petCreator: StubCreator(folder: folder))
+        try await app.start()
+        host = app
+        let paired = try await pair(app)
+        let token = paired.token
+
+        let models = try await call(app, token, "GET", "/v1/onboarding/agent-models?agent=cursor")
+        XCTAssertEqual(models.status, 200, models.text)
+        XCTAssertNotNil(models.json["available"], models.text)
+
+        let builtin = try await call(app, token, "GET", "/v1/onboarding/builtin-agent")
+        XCTAssertEqual(builtin.status, 200, builtin.text)
+        XCTAssertEqual(builtin.json["state"] as? String, "not_installed")
+        let saved = try await call(app, token, "PUT", "/v1/onboarding/builtin-agent/key", ["provider": "openai", "key": "sk-host-test-1234"])
+        XCTAssertEqual(saved.status, 200, saved.text)
+        XCTAssertEqual(saved.json["provider"] as? String, "openai")
+        let providers = try XCTUnwrap(saved.json["providers"] as? [[String: Any]])
+        XCTAssertEqual(providers.first { $0["id"] as? String == "openai" }?["key_set"] as? Bool, true)
+        XCTAssertFalse(saved.text.contains("sk-host-test"), "the key never comes back")
+        XCTAssertEqual(BuiltinAgent.keys.load(.openai), "sk-host-test-1234", "the key is in the host's secret store")
+        _ = try await call(app, token, "PUT", "/v1/onboarding/builtin-agent/key", ["provider": "openai", "key": ""])
+
+        let idle = try await call(app, token, "GET", "/v1/onboarding/pet")
+        XCTAssertEqual(idle.status, 200, idle.text)
+        XCTAssertEqual(idle.json["state"] as? String, "idle")
+        let started = try await call(app, token, "POST", "/v1/onboarding/pet", ["description": "a red fox"])
+        XCTAssertEqual(started.status, 200, started.text)
+        var state = ""
+        for _ in 0..<50 where state != "ready" {
+            try await Task.sleep(for: .milliseconds(100))
+            state = try await call(app, token, "GET", "/v1/onboarding/pet").json["state"] as? String ?? ""
+        }
+        XCTAssertEqual(state, "ready", "the pet was not drawn")
+        let ready = try await call(app, token, "GET", "/v1/onboarding/pet")
+        XCTAssertEqual(ready.json["name"] as? String, "Ghost")
+        XCTAssertNotNil(app.api.settings.config.pet.sprite, "the finished sheet is the host's pet")
+    }
+
+    /// The Pi release file is the one for this system, and the program inside it has this system's name.
+    func testTheBuiltinAgentFetchesThePlatformRelease() {
+        #if os(Windows)
+        XCTAssertEqual(BuiltinAgent.assetName, "pi-windows-x64.zip")
+        XCTAssertEqual(BuiltinAgent.executable.lastPathComponent, "pi.exe")
+        #elseif os(Linux)
+        XCTAssertTrue(BuiltinAgent.assetName.hasPrefix("pi-linux-") && BuiltinAgent.assetName.hasSuffix(".tar.gz"))
+        XCTAssertEqual(BuiltinAgent.executable.lastPathComponent, "pi")
+        #else
+        XCTAssertTrue(BuiltinAgent.assetName.hasPrefix("pi-darwin-"))
+        #endif
     }
 
     // MARK: Helpers

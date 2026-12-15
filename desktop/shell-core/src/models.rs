@@ -92,13 +92,36 @@ pub(crate) struct AssetManifest {
 }
 
 /// One message of the chat. The host may add kinds, so `kind` stays a string.
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct ChatItem {
     pub id: String,
     /// `user`, `assistant`, `tool`, `error`, `screenshot` or `form` today.
     pub kind: String,
     pub order: Option<i64>,
     pub text: Option<String>,
+    /// When the host made the message, as an ISO 8601 time.
+    pub date: Option<String>,
+    /// For a tool row: whether the call succeeded. Missing while it runs.
+    pub ok: Option<bool>,
+    /// For a tool row: which tool ran.
+    pub run: Option<ToolRunInfo>,
+}
+
+/// The part of a tool row's `run` the desktop reads.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct ToolRunInfo {
+    /// The agent's own name for the tool, such as `Bash`.
+    pub name: Option<String>,
+}
+
+/// A tool call that waits for the person to allow or deny it.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct Approval {
+    pub id: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub detail: String,
 }
 
 /// `GET /v1/chat/current`.
@@ -126,6 +149,12 @@ pub struct ChatSnapshot {
     /// Set while the chat waits for the runtime that runs the agent's adapter.
     #[serde(default)]
     pub runtime: Option<RuntimeOffer>,
+    /// The agent the chat uses.
+    #[serde(default)]
+    pub agent: Option<AgentChoice>,
+    /// Tool calls that wait for an answer.
+    #[serde(default)]
+    pub approvals: Vec<Approval>,
 }
 
 /// The one-time download of the runtime that runs the agent's adapter when the machine has no Node new enough: Node.js on a
@@ -176,7 +205,7 @@ pub struct SendResult {
 }
 
 /// One inbox item, the host's task. `GET /v1/suggestions` answers `{"suggestions": [...]}` with these.
-#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct Task {
     pub id: String,
     pub title: String,
@@ -186,6 +215,23 @@ pub struct Task {
     pub notes: String,
     #[serde(default)]
     pub labels: Vec<String>,
+    /// When the host added the item, as an ISO 8601 time.
+    pub created: Option<String>,
+    pub url: Option<String>,
+    /// Every place the item came from, first the one that created it.
+    #[serde(default)]
+    pub sources: Vec<TaskSourceRef>,
+}
+
+/// One place an inbox item came from. `kind` is `user`, `automation`, `chat`, `meeting`, `capture`, `email`, `pr` and so on.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct TaskSourceRef {
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default, rename = "ref")]
+    pub ref_: String,
+    pub url: Option<String>,
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -215,6 +261,36 @@ pub struct Automation {
     pub last_run: Option<AutomationRun>,
     /// `pending` or `rejected` while the host waits for the user to approve it.
     pub approval: Option<String>,
+    /// What a run does: `bubble`, `chat`, `none` and so on. The detail page says "Runs bubble".
+    #[serde(default)]
+    pub action: String,
+    /// `user`, or `agent:<name>`.
+    #[serde(default)]
+    pub created_by: String,
+}
+
+/// One line of an automation's log, from `GET /v1/automations/:id/log`.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct AutomationLog {
+    #[serde(default)]
+    pub id: i64,
+    /// ISO 8601.
+    #[serde(default)]
+    pub date: String,
+    #[serde(default)]
+    pub duration: f64,
+    /// `fired`, `ok`, `failed`, `baseline`, `skipped` or `waiting`.
+    #[serde(default)]
+    pub outcome: String,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct AutomationLogList {
+    pub log: Vec<AutomationLog>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -231,6 +307,9 @@ pub struct Bubble {
     pub body: Option<String>,
     #[serde(default)]
     pub lines: Vec<String>,
+    /// The stored notification the bubble announces. A click on its toast opens that entry.
+    #[serde(default)]
+    pub notification_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
