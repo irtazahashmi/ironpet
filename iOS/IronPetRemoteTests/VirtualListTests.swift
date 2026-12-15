@@ -147,6 +147,11 @@ final class VirtualListTests: XCTestCase {
         list.view.layoutIfNeeded()
         XCTAssertTrue(list.collectionView.layer.mask === list.rowsFade, "the rows fade out under the bar")
         XCTAssertEqual(list.rowsFade.locations?.last?.doubleValue ?? 0, 1, accuracy: 0.001)
+        XCTAssertFalse(list.fadeShield.isHidden, "a row faded out under the bar takes no taps")
+        XCTAssertEqual(list.fadeShield.frame.minY, barTop, accuracy: 1)
+        XCTAssertEqual(list.fadeShield.frame.maxY, list.view.bounds.maxY, accuracy: 1)
+        XCTAssertTrue(list.view.hitTest(CGPoint(x: 100, y: barTop + 20), with: nil) === list.fadeShield, "a tap under the bar stops at the shield")
+        XCTAssertFalse(list.view.hitTest(CGPoint(x: 100, y: barTop - 20), with: nil) === list.fadeShield, "a tap above the bar reaches the rows")
         XCTAssertEqual((list.rowsFade.locations?[2].doubleValue ?? 0) * Double(list.view.bounds.height), Double(barTop), accuracy: 1,
                        "the rows are gone from the top of the bar")
         await settle()
@@ -160,6 +165,7 @@ final class VirtualListTests: XCTestCase {
         XCTAssertLessThanOrEqual(moved.maxY, 600.5, "the newest row stays above a taller bar (\(moved))")
         list.obscuredFromY = nil
         XCTAssertNil(list.collectionView.layer.mask, "no bar, no fade")
+        XCTAssertTrue(list.fadeShield.isHidden)
     }
 
     // S4

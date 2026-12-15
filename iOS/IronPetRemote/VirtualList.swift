@@ -166,6 +166,16 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
         layer.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor, UIColor.clear.cgColor]
         return layer
     }()
+    /// Takes the touches over the area the rows fade out in, so a row scrolled under the bar cannot be tapped while it is invisible. The
+    /// bar's controls sit above this view. It is hidden from accessibility, so a test or VoiceOver user never sees it.
+    let fadeShield: UIView = {
+        let view = UIView()
+        view.backgroundColor = .clear
+        view.isAccessibilityElement = false
+        view.accessibilityElementsHidden = true
+        view.isHidden = true
+        return view
+    }()
     /// The extra space above a chat shorter than the screen, which puts it at the bottom.
     private var shortContentInset: CGFloat = 0
 
@@ -221,6 +231,7 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
             collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
+        view.addSubview(fadeShield)
         let registration = UICollectionView.CellRegistration<RowCell, String> { [weak self] cell, _, id in
             guard let self, let row = self.rowsByID[id], let content = self.content else { return }
             self.stats?.configured += 1
@@ -444,9 +455,11 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
 
     /// Fades the rows to nothing from the top of the floating bar to the bottom of the screen, over a few points above the bar.
     private func layoutRowsFade() {
-        guard let obscuredFromY, view.window != nil else { collectionView.layer.mask = nil; return }
+        guard let obscuredFromY, view.window != nil else { collectionView.layer.mask = nil; fadeShield.isHidden = true; return }
         let top = min(max(view.convert(CGPoint(x: 0, y: obscuredFromY), from: nil).y, 0), view.bounds.height)
-        guard top < view.bounds.height else { collectionView.layer.mask = nil; return }
+        guard top < view.bounds.height else { collectionView.layer.mask = nil; fadeShield.isHidden = true; return }
+        fadeShield.isHidden = false
+        fadeShield.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: view.bounds.height - top)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         // A mask lives in the scrolling layer's own coordinates, so it follows the scroll offset to stay still on screen.
