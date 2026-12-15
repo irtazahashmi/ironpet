@@ -97,8 +97,9 @@ final class HTTPBehaviourTests: XCTestCase {
         defer { client.close() }
         client.send("POST /v1/chat/current/messages HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(token)\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n")
         let chunk = String(repeating: "a", count: 256 * 1024)
-        for _ in 0..<6 { client.send("\(String(chunk.utf8.count, radix: 16))\r\n\(chunk)\r\n") }
-        client.send("0\r\n\r\n")
+        // Each write is awaited, see `upload`. The server may refuse and close before the last chunk, so a failed write ends the loop.
+        for _ in 0..<6 { if (try? await client.sendAwaited("\(String(chunk.utf8.count, radix: 16))\r\n\(chunk)\r\n")) == nil { break } }
+        try? await client.sendAwaited("0\r\n\r\n")
         let ok6 = await client.wait(until: { $0.contains("HTTP/1.1 413") })
         XCTAssertTrue(ok6, client.text)
     }
@@ -131,14 +132,17 @@ final class HTTPBehaviourTests: XCTestCase {
 
     // MARK: Streams
 
-    /// A body that arrives in many writes, with pauses, so the server reads it as a stream and not in one read.
-    private func upload(size: Int, piece pieceSize: Int, pauseEvery: Int, awaited: Bool = false) async throws {
+    /// A body that arrives in many writes, with pauses, so the server reads it as a stream and not in one read. Each write is awaited.
+    /// SwiftNIO 2.105's Windows `send` and `WSASend` throw WSAEWOULDBLOCK when the socket buffer is full instead of waiting for it to drain,
+    /// and NIO closes the channel on that error. A client that queues the whole body at once closes its own connection whenever the
+    /// server reads slower than it writes, which is a property of the test client and not of the host.
+    private func upload(size: Int, piece pieceSize: Int, pauseEvery: Int) async throws {
         let client = try await RawClient.connect(port: port)
         defer { client.close() }
         client.send("POST /v1/uploads HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(token)\r\nX-File-Name: photo.png\r\nContent-Length: \(size)\r\n\r\n")
         let piece = String(repeating: "A", count: pieceSize)
         for index in 0..<(size / pieceSize) {
-            if awaited { try await client.sendAwaited(piece) } else { client.send(piece) }
+            try await client.sendAwaited(piece)
             if index % pauseEvery == 0 { try await Task.sleep(for: .milliseconds(5)) }
         }
         let done = await client.wait(until: { $0.contains("HTTP/1.1 201") || $0.contains("HTTP/1.1 4") || $0.contains("HTTP/1.1 5") }, seconds: 30)
@@ -155,11 +159,6 @@ final class HTTPBehaviourTests: XCTestCase {
     /// A TLS front forwards a phone's upload in pieces of 16 KiB or less, so a large body reaches the host as many small writes.
     func testAMegabyteInSixteenKiBWritesIsStored() async throws {
         try await upload(size: 1 << 20, piece: 16 << 10, pauseEvery: 1_000_000)
-    }
-
-    /// The same, with each write awaited, to tell a server fault from a client that does not wait for its writes.
-    func testAMegabyteInSixteenKiBAwaitedWritesIsStored() async throws {
-        try await upload(size: 1 << 20, piece: 16 << 10, pauseEvery: 1_000_000, awaited: true)
     }
 
     #if os(Windows)
@@ -203,8 +202,8 @@ final class HTTPBehaviourTests: XCTestCase {
         defer { client.close() }
         client.send("POST /v1/uploads HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer \(token)\r\nContent-Length: \(size)\r\n\r\n")
         let piece = String(repeating: "A", count: 1 << 20)
-        for _ in 0..<21 { client.send(piece) }
-        client.send("A")
+        for _ in 0..<21 { if (try? await client.sendAwaited(piece)) == nil { break } }
+        try? await client.sendAwaited("A")
         let done = await client.wait(until: { $0.contains("HTTP/1.1 413") })
         XCTAssertTrue(done, String(client.text.prefix(300)))
         let closed = await client.wait(until: { _ in client.isClosed })
