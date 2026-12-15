@@ -51,6 +51,14 @@ final class MockSyncLog: @unchecked Sendable {
         }
     }
 
+    /// An automation the Mac hosts and runs. The phone lists it once it has synced.
+    func addAutomation(id: String, name: String) {
+        lock.lock(); defer { lock.unlock() }
+        for (field, value) in [("name", json(name)), ("enabled", "true"), ("trigger", #"{"cron":"0 8 * * *"}"#)] {
+            changes.append(make("automation", id, field, .set, value: value, agent: "\(node)/agent_default"))
+        }
+    }
+
     /// A memory page the Mac has, without facts. `ref` is the `page_` ref the phone's screens name it by.
     func addMemoryPage(id: String, type: String, name: String, ref: String) {
         lock.lock(); defer { lock.unlock() }

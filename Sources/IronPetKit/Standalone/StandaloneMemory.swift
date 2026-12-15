@@ -107,6 +107,58 @@ public final class LocalMemory: PhoneMemoryHost, @unchecked Sendable {
         }
     }
 
+    // MARK: Facts the person edits
+
+    /// One valid fact of a page with the ref the sync log names it by.
+    public struct Claim: Equatable, Sendable {
+        public var ref: String
+        public var text: String
+        public var date: String
+        public var pinned: Bool
+    }
+
+    /// The valid facts of a page, in the order they were added. Empty for a page that is not here.
+    public func claims(of page: String) throws -> [Claim] {
+        try database.read { db in
+            try db.rows("SELECT ref, text, date, pinned FROM standalone_memory_claims WHERE entity = ? AND invalid_at IS NULL ORDER BY rowid", [page])
+                .compactMap { row in
+                    guard let ref = row[0] as? String, let text = row[1] as? String else { return nil }
+                    return Claim(ref: ref, text: text, date: row[2] as? String ?? "", pinned: (row[3] as? Int64 ?? 0) != 0)
+                }
+        }
+    }
+
+    /// Forgets one fact. The fact is gone on the phone at once, and its delete is logged as the user's, so the next sync takes it off the
+    /// Mac too. A fact that is not here throws.
+    public func forget(claim ref: String) throws {
+        let at = now()
+        try database.write { db in
+            guard try !db.rows("SELECT 1 FROM standalone_memory_claims WHERE ref = ? AND invalid_at IS NULL", [ref]).isEmpty else {
+                throw AgentError("There is no memory fact with that id.")
+            }
+            var log = try SyncLogWriter(db, now: at)
+            log?.byUser = true
+            try db.execute("UPDATE standalone_memory_claims SET invalid_at = ? WHERE ref = ?", [at.timeIntervalSince1970, ref])
+            try log?.delete(SyncLog.memoryClaim, ref)
+            try log?.save()
+        }
+    }
+
+    /// Pins or unpins one fact, and logs the change as the user's, so the next sync sets it on the Mac too.
+    public func pin(claim ref: String, pinned: Bool) throws {
+        let at = now()
+        try database.write { db in
+            guard try !db.rows("SELECT 1 FROM standalone_memory_claims WHERE ref = ? AND invalid_at IS NULL", [ref]).isEmpty else {
+                throw AgentError("There is no memory fact with that id.")
+            }
+            var log = try SyncLogWriter(db, now: at)
+            log?.byUser = true
+            try db.execute("UPDATE standalone_memory_claims SET pinned = ? WHERE ref = ?", [Int64(pinned ? 1 : 0), ref])
+            try log?.set(SyncLog.memoryClaim, ref, [("pinned", Int64(pinned ? 1 : 0))], rowAgent: nil)
+            try log?.save()
+        }
+    }
+
     // MARK: Writing
 
     /// The id of a page made from a title: `topic:` and the title normalized as the Mac's `EntityMatcher.normalize` does, so the same

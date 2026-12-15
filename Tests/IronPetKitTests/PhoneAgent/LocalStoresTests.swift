@@ -58,4 +58,34 @@ final class LocalStoresTests: XCTestCase {
         let v7 = try await memory.search("zebra")
         XCTAssertEqual(v7, "Nothing in memory matches.")
     }
+
+    /// S1 and S2 of #938: a fact the person forgets or pins with the Mac away changes on the phone at once, and each change waits in the
+    /// sync log as the user's, so the next sync carries it to the Mac.
+    func testForgettingAndPinningAFactChangeThePhoneAtOnceAndWaitInTheSyncLog() throws {
+        let database = StandaloneDatabase(directory: directory)
+        let memory = LocalMemory(database: database)
+        let id = memory.write(title: "Anna", body: "Leads the Oslo team.\nLikes tea.")
+        var claims = try memory.claims(of: id)
+        XCTAssertEqual(claims.map(\.text), ["Leads the Oslo team.", "Likes tea."])
+        XCTAssertEqual(claims.map(\.pinned), [false, false])
+
+        let gone = claims[1].ref
+        try memory.pin(claim: claims[0].ref, pinned: true)
+        try memory.forget(claim: gone)
+        claims = try memory.claims(of: id)
+        XCTAssertEqual(claims.map(\.text), ["Leads the Oslo team."], "the forgotten fact is gone")
+        XCTAssertEqual(claims.map(\.pinned), [true])
+        XCTAssertEqual(try memory.pages().first?.facts, ["Leads the Oslo team."])
+
+        let changes = try database.database.read { try SyncLog.changes($0) }.filter { $0.recordType == SyncLog.memoryClaim }
+        let pin = try XCTUnwrap(changes.last { $0.field == "pinned" && $0.recordID == claims[0].ref })
+        XCTAssertEqual(pin.value, "1")
+        XCTAssertNil(pin.agentID, "the person made the change")
+        let forget = try XCTUnwrap(changes.last { $0.op == .delete })
+        XCTAssertEqual(forget.recordID, gone)
+        XCTAssertNil(forget.agentID)
+
+        XCTAssertThrowsError(try memory.forget(claim: "claim_missing"))
+        XCTAssertThrowsError(try memory.pin(claim: claims[0].ref + "x", pinned: false))
+    }
 }
