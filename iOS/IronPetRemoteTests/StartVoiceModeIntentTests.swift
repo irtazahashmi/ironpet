@@ -58,12 +58,13 @@ private final class Idle: IdleTimerControl { var isIdleTimerDisabled = false }
 private final class FakeActivity: VoiceActivityControlling {
     var starts = 0
     var ends = 0
-    var connecting: [Bool] = []
+    var contents: [VoiceListeningAttributes.ContentState] = []
+    var lastEnd: VoiceListeningAttributes.ContentState?
     var onStart: () -> Void = {}
     var shows = true
     func start() -> Bool { starts += 1; onStart(); return shows }
-    func update(connecting: Bool) { self.connecting.append(connecting) }
-    func end() { ends += 1 }
+    func update(_ content: VoiceListeningAttributes.ContentState) { contents.append(content) }
+    func end(_ content: VoiceListeningAttributes.ContentState) { ends += 1; lastEnd = content }
 }
 
 /// The Action button and lock screen entry to voice mode. What only a real phone can show (the button, the locked screen, the
@@ -304,7 +305,7 @@ final class StartVoiceModeIntentTests: XCTestCase {
         useModel(sockets: [FakeChannel(dead: true)])
         let failure = await VoiceLaunch.shared.start()
         XCTAssertNil(failure)
-        XCTAssertEqual(activity.connecting, [true])
+        XCTAssertTrue(activity.contents.contains { $0.phase == .connecting })
         XCTAssertEqual(activity.ends, 0)
         await VoiceLaunch.shared.stop()
     }

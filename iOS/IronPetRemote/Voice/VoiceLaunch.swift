@@ -39,7 +39,11 @@ final class VoiceLaunch {
     var credentials: () -> PairedDevice? = { nil }
     /// Builds the voice model for one paired Mac.
     var makeModel: (IronPetClient) -> VoiceModel = VoiceLaunch.liveModel
-    /// The Live Activity that shows the phone is listening.
+    /// The clock of the level throttle. Tests replace it.
+    var now: () -> Date = Date.init
+    /// Runs the trailing level update. Tests replace it.
+    var schedule: ActivitySchedule = sleepThenRun
+    /// The Live Activity that shows what voice mode does.
     var activity: any VoiceActivityControlling = VoiceListeningActivity()
 
     /// How long a request from the system waits for the microphone to start before it reports a failure.
@@ -60,7 +64,7 @@ final class VoiceLaunch {
         if let current, current.token == client.token { return current.model }
         if let current {
             current.model.onVoiceModeChange = nil
-            current.model.onConnection = nil
+            current.model.onActivity = nil
             current.model.stop()
         }
         let model = makeModel(client)
@@ -70,7 +74,8 @@ final class VoiceLaunch {
 
     /// Starts voice mode and shows the Live Activity. Returns nil when the phone listens, or the reason it does not.
     /// With `requireActivity` (a request from the system) it fails when the Live Activity does not show, because the system ends the
-    /// process of an `AudioRecordingIntent` that returns without one (#964).
+    /// process of an `AudioRecordingIntent` that returns without one (#964). The first request is never throttled: the throttle only
+    /// paces the updates after it.
     func start(requireActivity: Bool = false, device known: PairedDevice? = nil) async -> VoiceStartFailure? {
         guard let device = known ?? credentials() else {
             Self.logger.error("no pairing in the Keychain, so voice mode cannot start")
@@ -87,7 +92,8 @@ final class VoiceLaunch {
         }
         LaunchGate.shared.enter()
         defer { LaunchGate.shared.leave() }
-        model.onConnection = { [weak self] connecting in self?.activity.update(connecting: connecting) }
+        let throttle = ActivityThrottle<VoiceListeningAttributes.ContentState>(now: now, schedule: schedule) { [weak self] in self?.activity.update($0) }
+        model.onActivity = { throttle.submit($0) }
         let started = await startWithin(model, timeout: requireActivity ? Self.startTimeout : nil)
         guard started == true else {
             activity.end()
@@ -95,7 +101,10 @@ final class VoiceLaunch {
             Self.logger.error("voice mode did not start: \(String(describing: failure), privacy: .public)")
             return failure
         }
-        model.onVoiceModeChange = { [weak self] on in if !on { self?.activity.end() } }
+        model.onVoiceModeChange = { [weak self, weak model] on in
+            // The model sets the reason before it turns voice mode off, so the last content already names it.
+            if !on { self?.endActivity(model) }
+        }
         Self.logger.info("voice mode listens")
         return nil
     }
@@ -121,6 +130,11 @@ final class VoiceLaunch {
             if await start.value, model.voiceModeOn { await model.voiceModeTapped() }
         }
         return nil
+    }
+
+    private func endActivity(_ model: VoiceModel?) {
+        let content = model.map { VoiceActivityMapping.content($0.activitySnapshot) } ?? .init(phase: .stopped)
+        activity.end(content)
     }
 
     /// The tap on the pet: ends voice mode when it runs, wherever it started, and starts it otherwise.

@@ -29,9 +29,13 @@ final class StandaloneMeetingsModel {
         guard !draining, agent.speech.transcriptionReady || !agent.processesMeetingsHere else { reload(); return }
         draining = true
         processing = true
-        let processor = agent.meetingProcessor()
+        let recorder = recorder
+        let processor = MeetingProcessingReport(transport: agent.meetingProcessor(), place: .phone) { [weak recorder] id, stage, final in
+            Task { @MainActor in recorder?.processing(id, stage, final: final) }
+        }
         Task {
             await agent.recordings.drain(using: processor)
+            recorder.drained()
             draining = false
             processing = false
             reload()

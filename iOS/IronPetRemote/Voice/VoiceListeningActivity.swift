@@ -3,14 +3,42 @@ import AppIntents
 import Foundation
 import os
 
+/// What voice mode is doing, as the Live Activity shows it.
+enum VoicePhase: String, Codable, Hashable {
+    case listening, hearing, connecting, sending, waiting, replying, stopped, failed
+
+    var title: LocalizedStringResource {
+        switch self {
+        case .listening: "IronPet is listening"
+        case .hearing: "Hearing you"
+        case .connecting: "Connecting to your Mac"
+        case .sending: "Sending to your Mac"
+        case .waiting: "Waiting for the reply"
+        case .replying: "Replying"
+        case .stopped: "Voice mode stopped"
+        case .failed: "Voice mode failed"
+        }
+    }
+}
+
 /// The Live Activity of voice mode started from the Action button or Shortcuts. The system stops a recording that an
 /// `AudioRecordingIntent` starts unless a Live Activity shows it. Shared with the widget extension, which draws it.
 struct VoiceListeningAttributes: ActivityAttributes {
-    struct ContentState: Codable, Hashable {
-        /// False once Stop was pressed and the activity is closing.
-        var listening: Bool
-        /// True while the phone records and keeps trying to reach the Mac.
-        var connecting = false
+    struct ContentState: Codable, Hashable, LevelledContent {
+        var phase: VoicePhase
+        /// How loud the input is while `phase` is `.hearing`, 0 to `VoiceActivityMapping.levelSteps`. Zero in every other phase.
+        var level = 0
+        /// The preview of the reply while `.replying`, or the reason while `.failed`. A stop the user asked for has no reason.
+        var detail: String?
+
+        init(phase: VoicePhase, level: Int = 0, detail: String? = nil) {
+            self.phase = phase
+            self.level = level
+            self.detail = detail
+        }
+
+        /// False once voice mode has ended, so the Stop button goes away.
+        var listening: Bool { phase != .stopped && phase != .failed }
     }
 
     var startedAt: Date
@@ -37,9 +65,13 @@ struct StopVoiceModeIntent: LiveActivityIntent {
 protocol VoiceActivityControlling: AnyObject {
     /// Shows the activity. False when the system refused it, which the caller logs.
     @discardableResult func start() -> Bool
-    /// Shows or hides "Connecting to your Mac" while voice mode records and reconnects.
-    func update(connecting: Bool)
-    func end()
+    func update(_ content: VoiceListeningAttributes.ContentState)
+    /// Ends the activity with a last content. One that has a reason stays on the lock screen for a while.
+    func end(_ content: VoiceListeningAttributes.ContentState)
+}
+
+extension VoiceActivityControlling {
+    func end() { end(.init(phase: .stopped)) }
 }
 
 @MainActor
@@ -54,7 +86,7 @@ final class VoiceListeningActivity: VoiceActivityControlling {
             Self.logger.error("Live Activities are off for IronPet, so the system may stop the recording")
             return false
         }
-        let content = ActivityContent(state: VoiceListeningAttributes.ContentState(listening: true), staleDate: nil)
+        let content = ActivityContent(state: VoiceListeningAttributes.ContentState(phase: .listening), staleDate: nil)
         do {
             activity = try Activity.request(attributes: VoiceListeningAttributes(startedAt: Date()), content: content)
             return true
@@ -64,15 +96,17 @@ final class VoiceListeningActivity: VoiceActivityControlling {
         }
     }
 
-    func update(connecting: Bool) {
+    func update(_ content: VoiceListeningAttributes.ContentState) {
         guard let activity else { return }
-        let state = VoiceListeningAttributes.ContentState(listening: true, connecting: connecting)
-        Task { await activity.update(ActivityContent(state: state, staleDate: nil)) }
+        Task { await activity.update(ActivityContent(state: content, staleDate: nil)) }
     }
 
-    func end() {
+    /// How long a reason stays on the lock screen.
+    private static let lingerSeconds: TimeInterval = 8
+
+    func end(_ content: VoiceListeningAttributes.ContentState) {
         let ending = activity
         activity = nil
-        Task { await ending?.end(ActivityContent(state: .init(listening: false), staleDate: nil), dismissalPolicy: .immediate) }
+        Task { await ending?.end(ActivityContent(state: content, staleDate: nil), dismissalPolicy: content.detail == nil ? .immediate : .after(Date().addingTimeInterval(Self.lingerSeconds))) }
     }
 }

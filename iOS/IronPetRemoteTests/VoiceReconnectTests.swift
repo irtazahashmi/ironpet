@@ -105,7 +105,10 @@ final class VoiceReconnectTests: XCTestCase {
         var events: [VoiceModel.SendEvent] = []
         var connection: [Bool] = []
         voice.onSend = { events.append($0) }
-        voice.onConnection = { connection.append($0) }
+        voice.onActivity = { content in
+            let connecting = content.phase == .connecting
+            if connecting != (connection.last ?? false) { connection.append(connecting) }
+        }
         return (voice, mic, mac, { events }, { connection })
     }
 

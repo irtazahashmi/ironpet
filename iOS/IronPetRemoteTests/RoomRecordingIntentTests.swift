@@ -40,7 +40,8 @@ private final class CountingActivity: RecordingActivityControlling {
     var shows = true
     var onStart: () -> Void = {}
     func start(startedAt: Date) -> Bool { starts += 1; onStart(); return shows }
-    func end() {}
+    func update(_ content: MeetingRecordingAttributes.ContentState) {}
+    func end(_ content: MeetingRecordingAttributes.ContentState) {}
 }
 
 /// A microphone whose start never answers, as on a cold launch with the audio system busy.
@@ -58,7 +59,8 @@ private final class HangingMic: MicSource {
 @MainActor
 private final class FakeActivity: RecordingActivityControlling {
     func start(startedAt: Date) -> Bool { true }
-    func end() {}
+    func update(_ content: MeetingRecordingAttributes.ContentState) {}
+    func end(_ content: MeetingRecordingAttributes.ContentState) {}
 }
 
 /// The Action button and Control Center entry to a room recording. The button itself and the microphone in the background need a phone.
