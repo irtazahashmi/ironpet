@@ -133,8 +133,25 @@ final class ChatParityUITests: XCTestCase {
         XCTAssertTrue(notice.isHittable)
         XCTAssertFalse(detail.exists)
         let noticeClosed = notice.frame
+        let before = "frame \(notice.frame) hittable \(notice.isHittable) value \(String(describing: notice.value)) label \(notice.label)"
         notice.tap()
-        XCTAssertTrue(detail.appears(timeout: 5))
+        let opened = detail.appears(timeout: 5)
+        if !opened {
+            // Diagnostic for #972: what the screen and the hierarchy show when the tap opens nothing.
+            let after = "frame \(notice.frame) exists \(notice.exists) hittable \(notice.isHittable) value \(String(describing: notice.value)) label \(notice.label)"
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.name = "notice-not-open-\(name)"
+            shot.lifetime = .keepAlways
+            add(shot)
+            let tree = XCTAttachment(string: "before: \(before)\nafter: \(after)\n\n\(app.debugDescription)")
+            tree.name = "notice-hierarchy-\(name)"
+            tree.lifetime = .keepAlways
+            add(tree)
+            print("DIAG972 \(name) before: \(before)")
+            print("DIAG972 \(name) after: \(after)")
+            print("DIAG972 \(name) hierarchy:\n\(app.debugDescription)")
+        }
+        XCTAssertTrue(opened)
         attach("parity-notice-\(name)")
         // Closing it again restores the same height.
         notice.tap()
