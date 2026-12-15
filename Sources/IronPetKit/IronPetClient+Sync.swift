@@ -1,6 +1,6 @@
 import Foundation
 
-/// The change log exchange with the Mac, for the standalone phone's sync. A phone in remote mode keeps no log and never calls these.
+/// The change log exchange with the Mac, for the phone's sync. Chatting in the Mac's own threads keeps no log and never calls these.
 extension IronPetClient {
     /// One page of the changes the Mac has past `vector`. Ask again with the page's `vector` while `more` is true; a request cut off on
     /// the way is asked again with the vector of the last page that arrived. `limit` nil lets the Mac choose (200, at most 1000).

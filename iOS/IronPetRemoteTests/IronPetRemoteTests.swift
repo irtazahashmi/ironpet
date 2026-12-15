@@ -45,7 +45,7 @@ final class KeychainTests: XCTestCase {
         try store.saveLegacy(old)
 
         XCTAssertEqual(store.loadAll(), PairedDevices([old], currentID: "d1"))
-        XCTAssertEqual(store.load(), old, "remote mode uses it with no new pairing")
+        XCTAssertEqual(store.load(), old, "a paired phone uses it with no new pairing")
         let fresh = KeychainCredentialStore(service: store.service)
         XCTAssertEqual(fresh.loadAll().devices, [old], "the list is what a relaunch reads")
         try fresh.saveLegacy(PairedDevice(endpoint: old.endpoint, token: "ipt_stale", deviceID: "d0"))

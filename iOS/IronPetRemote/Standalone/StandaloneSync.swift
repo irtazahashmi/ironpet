@@ -185,13 +185,13 @@ struct DeviceRow: Identifiable, Equatable {
     var name: String
     var kind: SyncPeerKind
     var status: String?
-    /// "This device", or "In use" for the Mac the remote uses.
+    /// "This device", or "In use" for the Mac the phone talks to.
     var trailing: String?
 
     var isThisDevice: Bool { id == Self.thisDeviceID }
     var symbol: String { kind == .phone ? "iphone" : "laptopcomputer" }
 
-    /// The standalone phone's list: this phone, then each Mac in the Keychain, with its state from `sync_peers` (decision 5: reachable
+    /// The phone's list: this phone, then each Mac in the Keychain, with its state from `sync_peers` (decision 5: reachable
     /// when the last success is under 2 minutes old). A Mac with no row yet has not synced.
     static func rows(thisDevice: String, pairings: PairedDevices, records: [SyncPeerRecord], now: Date) -> [DeviceRow] {
         var rows = [DeviceRow(id: thisDeviceID, name: thisDevice, kind: .phone, status: SyncPeerState.reachable.label(), trailing: "This device")]
@@ -203,7 +203,7 @@ struct DeviceRow: Identifiable, Equatable {
         return rows
     }
 
-    /// The remote's list: this phone, then each Mac in the Keychain. The remote talks to one Mac at a time and keeps no sync state, so
+    /// The list while no sync runs: this phone, then each Mac in the Keychain. The phone talks to one Mac at a time and keeps no sync state, so
     /// only that Mac has a status, from the last answer it gave.
     static func remoteRows(thisDevice: String, pairings: PairedDevices, currentReachable: Bool?) -> [DeviceRow] {
         var rows = [DeviceRow(id: thisDeviceID, name: thisDevice, kind: .phone, status: SyncPeerState.reachable.label(), trailing: "This device")]

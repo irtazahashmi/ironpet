@@ -35,7 +35,7 @@ struct SettingsView: View {
                 } catch ClientError.unauthorized { app.handleUnauthorized() } catch { reachable = false }
             }
             .sheet(isPresented: $pairing) {
-                // Read without opening the standalone database for writing, so remote mode stores nothing.
+                // Read without opening the standalone database for writing, so pairing stores nothing.
                 PairDeviceSheet(nodeID: { StandaloneDatabase.existingNodeID(in: StandaloneAgentModel.defaultDirectory) },
                                 paired: { app.completePairing($0) })
             }
@@ -52,7 +52,7 @@ struct SettingsView: View {
                 LabeledContent("Address", value: client.endpoint.baseURL.absoluteString)
                 LabeledContent("Certificate", value: client.endpoint.pin == nil ? "Standard validation" : "Pinned")
             }
-            // Remote mode uses one Mac at a time (decision 7 of sync step 3): tapping another one switches to it.
+            // The phone talks to one Mac at a time (decision 7 of sync step 3): tapping another one switches to it.
             PairedDevicesSection(rows: DeviceRow.remoteRows(thisDevice: device?.name ?? PhoneDeviceName().current, pairings: app.pairings, currentReachable: reachable),
                                  select: { id in dismiss(); app.use(deviceID: id) },
                                  remove: { id in app.forget(deviceID: id) },

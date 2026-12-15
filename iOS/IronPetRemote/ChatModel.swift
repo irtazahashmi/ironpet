@@ -145,13 +145,13 @@ struct PendingAttachment: Identifiable, Equatable {
 final class ChatModel: SocketModel {
     /// The agent whose chat this is. Nil is agent 1, the chat of a Mac that has no agent list, and its calls carry no `agentId`.
     @ObservationIgnored let agentId: String?
-    /// The session this chat sends into by id (sync step 4d), for a standalone phone that chats in a session of a reachable Mac. Nil is
-    /// the chat the Mac has open, as in remote mode. With a session, the chat shows the Mac's open chat while it is this session, and the
+    /// The session this chat sends into by id (sync step 4d), for a phone that chats in a session of a reachable Mac. Nil is
+    /// the chat the Mac has open. With a session, the chat shows the Mac's open chat while it is this session, and the
     /// saved session otherwise; a message goes to `POST /v1/chat/threads/:id/messages`, which opens the session on the Mac.
     @ObservationIgnored let sessionID: String?
-    /// The device that runs the session, for the chat menu's header (mockup 02). Nil in remote mode.
+    /// The device that runs the session, for the chat menu's header (mockup 02). Nil in the chat the Mac has open.
     var sessionDevice: RemoteDeviceLabel?
-    /// Says where a tool row ran when it was not on the device that runs the session. Nil in remote mode.
+    /// Says where a tool row ran when it was not on the device that runs the session. Nil in the chat the Mac has open.
     var ranOnLabels: RanOnLabels?
     /// True while the Mac's open chat is this session, so its events and its running turn belong to this chat.
     private(set) var sessionOpen = false
@@ -434,7 +434,7 @@ final class ChatModel: SocketModel {
         return true
     }
 
-    /// The chat of a session by id. While the Mac's open chat is the session, its newest page is read as in remote mode, so a reply
+    /// The chat of a session by id. While the Mac's open chat is the session, its newest page is read as for the Mac's open chat, so a reply
     /// streams in. Otherwise the saved session shows, read from the Mac, with no running turn, approvals or questions of another chat.
     private func fetchSession(_ id: String) async -> Bool {
         guard let result = await read(retriesTimeouts: false, { try await self.client.chatIfChanged(etag: self.etag, limit: Self.pageSize, agentId: self.agentId) })
