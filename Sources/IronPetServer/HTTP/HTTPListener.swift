@@ -219,6 +219,9 @@ final class HTTPConnection: ChannelInboundHandler, RemovableChannelHandler, @unc
     func errorCaught(context: ChannelHandlerContext, error: Error) {
         // The log has no paths or tokens. This is for finding why a connection ended, so it prints only when asked.
         if Self.trace { print("HTTP connection error after \(traceReads) reads, \(traceBytes) bytes: \(error)") }
+        // A refused upgrade (no token, rate limit, too many sockets) is reported here, and the same request then reaches the router, which
+        // answers it with 401 or 429. Closing now would drop that answer.
+        if error is NIOWebSocketUpgradeError { return }
         context.close(promise: nil)
     }
 }
