@@ -33,6 +33,7 @@
             "sessionRolloverMB" : 50
           },
           "desktopControl" : {
+            "agentEndPauseSeconds" : 0.9,
             "enabled" : false
           },
           "editors" : [
@@ -43,6 +44,7 @@
             "captureWindow" : "cmd+opt+shift+g",
             "chat" : "cmd+opt+g",
             "copyVersion" : "",
+            "desktopAgent" : "ctrl+opt+d",
             "dictation" : "ctrl+opt+space",
             "meeting" : "",
             "replyDraft" : "ctrl+opt+r",
@@ -253,6 +255,7 @@
             "sessionRolloverMB" : 50
           },
           "desktopControl" : {
+            "agentEndPauseSeconds" : 0.9,
             "enabled" : false
           },
           "editors" : [
@@ -263,6 +266,7 @@
             "captureWindow" : "cmd+opt+shift+g",
             "chat" : "cmd+opt+g",
             "copyVersion" : "",
+            "desktopAgent" : "ctrl+opt+d",
             "dictation" : "ctrl+opt+space",
             "meeting" : "",
             "replyDraft" : "ctrl+opt+r",
@@ -470,6 +474,7 @@
             "sessionRolloverMB" : 50
           },
           "desktopControl" : {
+            "agentEndPauseSeconds" : 0.9,
             "enabled" : false
           },
           "editors" : [
@@ -480,6 +485,7 @@
             "captureWindow" : "cmd+opt+shift+g",
             "chat" : "cmd+opt+g",
             "copyVersion" : "",
+            "desktopAgent" : "ctrl+opt+d",
             "dictation" : "ctrl+opt+space",
             "meeting" : "",
             "replyDraft" : "ctrl+opt+r",

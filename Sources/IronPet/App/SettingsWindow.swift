@@ -443,7 +443,7 @@ private struct GeneralSettings: View {
     }
 }
 
-private struct ShortcutRow: View {
+struct ShortcutRow: View {
     let title: String
     let path: WritableKeyPath<Config.Hotkeys, String>
     /// Offers Fn (globe) hold-to-talk as a choice. Only the dictation shortcut has it.
@@ -504,7 +504,7 @@ private struct ShortcutRow: View {
                 message = Shortcut.rejection(keyCode: Int(event.keyCode), modifierFlags: event.modifierFlags)
                 return nil
             }
-            let others = [\Config.Hotkeys.chat, \.captureWindow, \.captureRegion, \.voice, \.dictation, \.meeting, \.voiceMode, \.copyVersion, \.replyDraft].filter { $0 != path }
+            let others = [\Config.Hotkeys.chat, \.captureWindow, \.captureRegion, \.voice, \.dictation, \.meeting, \.voiceMode, \.copyVersion, \.replyDraft, \.desktopAgent].filter { $0 != path }
             if others.contains(where: { Shortcut(store.config.hotkeys[keyPath: $0]) == shortcut }) {
                 message = "\(shortcut.display) is already used for another action."
                 return nil
