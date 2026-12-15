@@ -146,7 +146,7 @@ final class TranscriptGate {
         onLock()
     }
 
-    /// The one place that maps the scene phase to the gate, so MainTabs and the Meetings screen cannot disagree.
+    /// The one place that maps the scene phase to the gate, so the tabs and the Meetings screen cannot disagree.
     func scenePhaseChanged(_ phase: ScenePhase) {
         switch phase {
         case .background: appMovedToBackground()

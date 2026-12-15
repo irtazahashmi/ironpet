@@ -2,7 +2,7 @@ import CryptoKit
 import Foundation
 import IronPetKit
 
-/// What the tabs talk to and where they keep things: a paired Mac, or the sample Mac of demo mode. `MainTabs` builds every model from it,
+/// What the tabs talk to and where they keep things: a paired Mac, or the sample Mac of demo mode. `DemoTabs` and the paired Mac's live screens build their models from it,
 /// so the screens are the same in both and only this type knows the difference.
 @MainActor
 struct TabsBackend {

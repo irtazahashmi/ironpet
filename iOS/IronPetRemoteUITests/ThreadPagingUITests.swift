@@ -107,32 +107,4 @@ final class ThreadPagingUITests: XCTestCase {
         scrollToLoadOlder(app)
         attach(app, "session-older-loaded")
     }
-
-    // S5: the thread reader sheet.
-    func testTheThreadReaderOpensOnTheNewestMessagesAndLoadsOlderOnesAtTheTop() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--reset-credentials"]
-        app.launch()
-        app.enterPairingLink(server.pairingLink)
-        app.buttons["pair-button"].tap()
-        let tab = app.tabBars.buttons["Chat"]
-        XCTAssertTrue(tab.appears(timeout: 20))
-        tab.tap()
-        let more = element(app, "chat-more-button")
-        XCTAssertTrue(more.appears(timeout: 20))
-        more.tap()
-        let chats = element(app, "threads-button")
-        XCTAssertTrue(chats.becomesHittable(timeout: 5))
-        chats.tap()
-        let row = element(app, "thread-th-1")
-        XCTAssertTrue(row.appears(timeout: 10))
-        row.tap()
-
-        XCTAssertTrue(bubble(app, 300).appears(timeout: 20), "the reader opens on the newest messages")
-        XCTAssertFalse(bubble(app, 200).exists, "the reader read one page")
-        attach(app, "reader-newest")
-
-        scrollToLoadOlder(app)
-        attach(app, "reader-older-loaded")
-    }
 }

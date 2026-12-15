@@ -50,7 +50,7 @@ class ChatSwipeReplyUITests: XCTestCase {
         app.launchArguments = ["--reset-credentials"]
         app.launch()
         app.enterPairingLink(server.pairingLink)
-        app.buttons["pair-button"].tap()
+        app.tapPairAndCloseSummary()
         let tab = app.tabBars.buttons["Chat"]
         XCTAssertTrue(tab.appears(timeout: 20))
         tab.tap()
@@ -126,7 +126,6 @@ class ChatSwipeReplyUITests: XCTestCase {
     }
 
     func testTheEdgeSwipeStillGoesBack() throws {
-        // Needs the Mac: it opens the Mac's list of chats and goes back from one of its threads.
         if surface == .phone { throw XCTSkip("opens the Mac's chat threads") }
         openChat()
         let bubble = app.staticTexts["bubble-\(bubbleID("m-2"))"]
@@ -137,17 +136,14 @@ class ChatSwipeReplyUITests: XCTestCase {
         edgeStart.press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: bubble.frame.midY / window.frame.height)))
         XCTAssertFalse(replyBar.appears(timeout: 1.5), "an edge swipe is the back swipe, not a reply")
 
-        // And on a pushed screen the edge swipe goes back.
-        app.buttons["chat-more-button"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        app.buttons["threads-button"].tap()
-        let thread = app.buttons["thread-th-1"]
-        XCTAssertTrue(thread.appears(timeout: 10))
-        thread.tap()
-        XCTAssertTrue(app.staticTexts["Old answer"].appears(timeout: 10))
+        // And on a pushed screen the edge swipe goes back. Settings is pushed from the More list.
+        app.tabBars.buttons["More"].tap()
+        app.buttons["more-settings"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["standalone-settings"].appears(timeout: 10) || app.navigationBars["Settings"].appears(timeout: 10))
         let sheet = app.windows.firstMatch
         sheet.coordinate(withNormalizedOffset: CGVector(dx: 2 / sheet.frame.width, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: sheet.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5)))
-        XCTAssertTrue(app.buttons["thread-th-1"].appears(timeout: 10), "the edge swipe went back to the list")
+        XCTAssertTrue(app.buttons["more-settings"].appears(timeout: 10), "the edge swipe went back to the list")
         attach("swipe-6-back")
     }
 }

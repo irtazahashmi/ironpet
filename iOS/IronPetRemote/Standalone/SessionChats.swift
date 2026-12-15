@@ -16,6 +16,10 @@ final class SessionChats {
 
     private var entries: [String: Entry] = [:]
     private var drains: [String: Task<Void, Never>] = [:]
+    /// The Mac chats that already showed their saved page in this launch.
+    private var restoredFromCache: Set<String> = []
+    /// Called when a Mac answers 401 to one of these chats: it removed this phone, so the pairing goes as the sync loop's own revoke does.
+    var onUnauthorized: (PairedDevice) -> Void = { _ in }
     /// How often a chat that was left checks whether its messages went.
     var drainInterval: Duration = .seconds(1)
     /// Makes the chat for a session. Tests pass their own.
@@ -29,7 +33,11 @@ final class SessionChats {
     var makeDefaultModel: (_ pairing: PairedDevice, _ agentID: String?) -> ChatModel = { pairing, agentID in
         let client = IronPetClient(endpoint: pairing.endpoint, token: pairing.token)
         let events = SharedEventSource(EventConnection(client: client))
-        return ChatModel(client: client, events: events, agentId: agentID, onUnauthorized: {})
+        let model = ChatModel(client: client, events: events, agentId: agentID, onUnauthorized: {})
+        // A message typed before this version, or without the Mac, waits in the outbox file of the pairing until the Mac answers.
+        // The Mac's own chat has the file, as the computer's tabs gave it to the main chat.
+        if agentID == nil { model.useOutbox(FileOutboxStore.forToken(pairing.token, pruning: false)) }
+        return model
     }
 
     /// The key a Mac's open chat is kept under. A session id never starts with "mac:".
@@ -42,10 +50,12 @@ final class SessionChats {
 
     /// The chat with the Mac's own chat (or one of its agents when `agentID` is set), as the Chat tab of a phone that uses that Mac shows it.
     func model(pairing: PairedDevice, agentID: String?, device: RemoteDeviceLabel) -> ChatModel {
-        kept(Self.key(pairing: pairing, agentID: agentID), pairing: pairing, device: device) { makeDefaultModel(pairing, agentID) }
+        kept(Self.key(pairing: pairing, agentID: agentID), pairing: pairing, device: device, savesPage: true, agentID: agentID) { makeDefaultModel(pairing, agentID) }
     }
 
-    private func kept(_ key: String, pairing: PairedDevice, device: RemoteDeviceLabel, make: () -> ChatModel) -> ChatModel {
+    /// `savesPage` is set for a Mac's own chat: the page saved for `agentID` shows in its first chat of the launch.
+    private func kept(_ key: String, pairing: PairedDevice, device: RemoteDeviceLabel, savesPage: Bool = false, agentID: String? = nil,
+                      make: () -> ChatModel) -> ChatModel {
         drains[key]?.cancel()
         drains[key] = nil
         if let entry = entries[key], entry.endpoint == pairing.endpoint, entry.token == pairing.token {
@@ -54,7 +64,13 @@ final class SessionChats {
         }
         entries[key]?.model.stop()
         let model = make()
+        // The chat the phone saw last shows at once, in the first chat of a Mac's own chat per launch. A chat opened again later reads
+        // the Mac, since the saved page is older than what the first one showed.
+        if savesPage, restoredFromCache.insert(key).inserted {
+            model.useCache(FileChatCache.forToken(pairing.token, agentId: agentID, pruning: false))
+        }
         model.sessionDevice = device
+        model.onUnauthorized = { [weak self] in self?.onUnauthorized(pairing) }
         entries[key] = Entry(model: model, endpoint: pairing.endpoint, token: pairing.token)
         return model
     }

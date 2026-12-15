@@ -61,7 +61,7 @@ final class ChatParityUITests: XCTestCase {
         app.launchArguments = ["--reset-credentials"] + (dark ? ["--force-dark"] : [])
         app.launch()
         app.enterPairingLink(server.pairingLink)
-        app.buttons["pair-button"].tap()
+        app.tapPairAndCloseSummary()
     }
 
     private func openChat() {

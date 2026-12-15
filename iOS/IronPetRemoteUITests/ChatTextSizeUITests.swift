@@ -36,7 +36,7 @@ class ChatTextSizeUITests: XCTestCase {
         app.launch()
         if reset {
             app.enterPairingLink(server.pairingLink)
-            app.buttons["pair-button"].tap()
+            app.tapPairAndCloseSummary()
         }
     }
 

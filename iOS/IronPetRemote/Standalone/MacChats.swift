@@ -20,8 +20,7 @@ struct StandaloneChatChoice: Equatable, Identifiable {
     var id: String { option.id }
 }
 
-/// What the standalone phone's Chats list offers on a Mac, and the Mac chat that is open. It does the work of the `phoneChatOpen` switch of the
-/// computer tabs for the phone that syncs with its Macs: the chat shown is a session of the phone, a synced session, or this one.
+/// What the Chats list offers on a Mac, and the Mac chat that is open. The chat shown is a session of the phone, a synced session, or this one.
 @MainActor @Observable
 final class MacChats {
     /// A Mac to start a chat on: its pairing, whether it answered its latest sync, and its agents when it runs more than one.

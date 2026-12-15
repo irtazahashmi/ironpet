@@ -6,7 +6,7 @@ import Foundation
 /// A run that fails leaves what it did in the logs, and the next run starts from the vectors again, so the loop keeps no position of
 /// its own. While the Mac cannot be reached each timer tick tries again, which is how the loop learns it is back.
 ///
-/// The phone in remote mode never makes one: it keeps no data, so it has nothing to sync.
+/// The demo's sample Mac never gets one: it is not a real Mac, so there is nothing to sync with.
 @MainActor
 public final class SyncLoop {
     /// When the last run finished without an error.

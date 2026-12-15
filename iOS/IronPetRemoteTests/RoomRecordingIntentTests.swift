@@ -103,41 +103,29 @@ final class RoomRecordingIntentTests: XCTestCase {
         PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "https://192.168.1.2:47380")!, pin: String(repeating: "a", count: 64)), token: "t", deviceID: "d")
     }
 
-    /// A cold background launch: no tab registered a recorder, and nothing but the Keychain says whether the phone is paired.
-    private func installColdFallback(paired: Bool, phone: FakeRecorder, mac: FakeRecorder, demo: Bool = false) {
-        let device = device()
-        RecordingLaunch.shared.installFallback(credentials: { paired ? device : nil }, isDemo: { demo }, phone: { phone }, paired: { mac })
+    /// A cold background launch: no tab registered a recorder. The phone's own recorder answers, paired or not.
+    private func installColdFallback(phone: FakeRecorder, demo: Bool = false) {
+        RecordingLaunch.shared.installFallback(isDemo: { demo }, phone: { phone })
     }
 
     // S1 (#929)
     @available(iOS 18.0, *)
-    func testAColdLaunchOnAPairedPhoneStartsTheQueueRecorder() async throws {
-        let phone = FakeRecorder(), mac = FakeRecorder()
-        installColdFallback(paired: true, phone: phone, mac: mac)
-        _ = try await ToggleRoomRecordingIntent().perform()
-        XCTAssertEqual(mac.starts, 1)
-        XCTAssertEqual(phone.starts, 0)
-    }
-
-    // S2 (#929)
-    @available(iOS 18.0, *)
-    func testAColdLaunchOnAnUnpairedPhoneStartsThePhonesOwnRecorder() async throws {
-        let phone = FakeRecorder(), mac = FakeRecorder()
-        installColdFallback(paired: false, phone: phone, mac: mac)
+    func testAColdLaunchStartsThePhonesOwnRecorder() async throws {
+        let phone = FakeRecorder()
+        installColdFallback(phone: phone)
         _ = try await ToggleRoomRecordingIntent().perform()
         XCTAssertEqual(phone.starts, 1)
-        XCTAssertEqual(mac.starts, 0)
     }
 
     // S3 (#929)
     @available(iOS 18.0, *)
     func testAColdLaunchStartsFromTheControlToggle() async throws {
-        let phone = FakeRecorder(), mac = FakeRecorder()
-        installColdFallback(paired: true, phone: phone, mac: mac)
+        let phone = FakeRecorder()
+        installColdFallback(phone: phone)
         var intent = SetRoomRecordingIntent()
         intent.value = true
         _ = try await intent.perform()
-        XCTAssertEqual(mac.starts, 1)
+        XCTAssertEqual(phone.starts, 1)
     }
 
     // S7 (#929)
@@ -148,7 +136,7 @@ final class RoomRecordingIntentTests: XCTestCase {
         let activity = CountingActivity()
         let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
         let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: activity, control: state())
-        RecordingLaunch.shared.installFallback(credentials: { nil }, isDemo: { false }, phone: { recorder }, paired: { XCTFail("not paired"); return recorder })
+        RecordingLaunch.shared.installFallback(isDemo: { false }, phone: { recorder })
         _ = try await ToggleRoomRecordingIntent().perform()
         try await wait { recorder.state == .recording }
         mic.emit(Data(repeating: 3, count: 32_000 * 2))
@@ -161,7 +149,7 @@ final class RoomRecordingIntentTests: XCTestCase {
 
     // S1, S2 (#929)
     /// What `IronPetRemoteApp.init` installs, with the model and the phone released: the fallback still returns a recorder, because
-    /// the closures hold them and the pairing comes from the credential store.
+    /// the closures hold them.
     @available(iOS 18.0, *)
     func testTheFallbackTheAppInstallsStillReturnsARecorderWhenNothingElseHoldsTheModelOrThePhone() async throws {
         let recorder = FakeRecorder()
@@ -169,8 +157,7 @@ final class RoomRecordingIntentTests: XCTestCase {
         func install() {
             let store = MemoryCredentialStore()
             let model = AppModel(store: store)
-            RecordingLaunch.shared.installFallback(credentials: { store.load() }, isDemo: { model.phase == .demo },
-                                                   phone: { recorder }, paired: { XCTFail("unpaired"); return recorder })
+            RecordingLaunch.shared.installFallback(isDemo: { model.phase == .demo }, phone: { recorder })
         }
         install()
         _ = try await ToggleRoomRecordingIntent().perform()
@@ -180,21 +167,21 @@ final class RoomRecordingIntentTests: XCTestCase {
     // S5 (#929)
     @available(iOS 18.0, *)
     func testARegisteredRecorderWinsOverTheFallback() async throws {
-        let phone = FakeRecorder(), mac = FakeRecorder(), tabs = FakeRecorder()
-        installColdFallback(paired: true, phone: phone, mac: mac)
+        let phone = FakeRecorder(), tabs = FakeRecorder()
+        installColdFallback(phone: phone)
         RecordingLaunch.shared.recorder = tabs
         _ = try await ToggleRoomRecordingIntent().perform()
         XCTAssertEqual(tabs.starts, 1)
-        XCTAssertEqual(mac.starts, 0)
+        XCTAssertEqual(phone.starts, 0)
     }
 
     @available(iOS 18.0, *)
     func testTheDemoHasNoFallbackRecorder() async {
-        let phone = FakeRecorder(), mac = FakeRecorder()
-        installColdFallback(paired: true, phone: phone, mac: mac, demo: true)
+        let phone = FakeRecorder()
+        installColdFallback(phone: phone, demo: true)
         let state = await RecordingLaunch.shared.toggle()
         XCTAssertNil(state)
-        XCTAssertEqual(mac.starts + phone.starts, 0)
+        XCTAssertEqual(phone.starts, 0)
     }
 
     @available(iOS 18.0, *)

@@ -28,7 +28,7 @@ final class VoiceRecordingUITests: XCTestCase {
         app.launchArguments = ["--reset-credentials", "--fake-voice"] + (appearance == "dark" ? ["--force-dark"] : [])
         app.launch()
         app.enterPairingLink(server.pairingLink)
-        app.buttons["pair-button"].tap()
+        app.tapPairAndCloseSummary()
         let tab = app.tabBars.buttons["Chat"]
         XCTAssertTrue(tab.appears(timeout: 20))
         tab.tap()

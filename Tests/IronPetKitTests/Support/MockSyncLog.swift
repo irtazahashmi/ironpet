@@ -43,6 +43,22 @@ final class MockSyncLog: @unchecked Sendable {
         if current { append("chat_current", node, [(agent, json(id))]) }
     }
 
+    /// An inbox item the Mac has, as it logs one. The phone shows it once it has synced.
+    func addInboxItem(id: String, title: String) {
+        lock.lock(); defer { lock.unlock() }
+        for (field, value) in [("title", json(title)), ("notes", json(""))] {
+            changes.append(make("inbox_item", id, field, .set, value: value, agent: "\(node)/agent_default"))
+        }
+    }
+
+    /// A memory page the Mac has, without facts. `ref` is the `page_` ref the phone's screens name it by.
+    func addMemoryPage(id: String, type: String, name: String, ref: String) {
+        lock.lock(); defer { lock.unlock() }
+        for (field, value) in [("type", json(type)), ("name", json(name)), ("ref", json(ref))] {
+            changes.append(make("memory_entity", id, field, .set, value: value, agent: "\(node)/agent_default"))
+        }
+    }
+
     /// Adds a line to a session of the Mac, as a turn that ended there.
     func addLine(_ line: Line, to session: String) {
         lock.lock(); defer { lock.unlock() }
@@ -101,12 +117,12 @@ final class MockSyncLog: @unchecked Sendable {
         for (field, value) in fields { changes.append(make(type, id, field, .set, value: value)) }
     }
 
-    private func make(_ type: String, _ id: String, _ field: String, _ op: Change.Op, entry: String? = nil, value: String) -> Change {
+    private func make(_ type: String, _ id: String, _ field: String, _ op: Change.Op, entry: String? = nil, value: String, agent: String? = nil) -> Change {
         sequence += 1
         counter += 1
         wall += 1
         return Change(id: Change.id(node: node, sequence: sequence), recordType: type, recordID: id, field: field, op: op, entry: entry, value: value,
-                      version: FieldVersion(wallMs: wall, counter: counter, node: node), nodeID: node, agentID: nil)
+                      version: FieldVersion(wallMs: wall, counter: counter, node: node), nodeID: node, agentID: agent)
     }
 
     private func json(_ text: String) -> String {

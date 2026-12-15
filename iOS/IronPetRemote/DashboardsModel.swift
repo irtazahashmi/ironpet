@@ -8,10 +8,12 @@ import Observation
 final class DashboardsModel: SocketModel {
     private(set) var dashboards: [RemoteDashboard] = []
 
-    /// The dashboards the phone synced. They show, as the Mac last had them, when the paired Mac does not answer.
+    /// The dashboards the phone synced. `localOnly` reads them for the phone's tabs. The "Mac did not answer" fallback to them stays until the demo moves onto the local database; the demo is never offline.
     @ObservationIgnored var local: LocalDashboards?
     /// True while the list comes from the phone's copy. A Mac that answers again turns it off.
     private(set) var showsLocal = false
+    /// The phone's tabs read only the synced copy: the list never asks a Mac.
+    @ObservationIgnored var localOnly = false
 
     /// What the dashboards add to the More tab's badge: the counts they show.
     var badge: Int { dashboards.compactMap(\.count).reduce(0, +) }
@@ -23,6 +25,12 @@ final class DashboardsModel: SocketModel {
     private(set) var decisionNotice: String?
 
     override func reload() async {
+        if localOnly, let local {
+            dashboards = (try? local.list()) ?? []
+            showsLocal = true
+            loaded = true
+            return
+        }
         // A Mac that is older than this phone has no dashboards route. The list is empty for it, not a failed read.
         let list = await read { () async throws -> [RemoteDashboard] in
             do { return try await self.client.dashboards() } catch ClientError.api(_, _, _), ClientError.invalidResponse { return [] }
@@ -79,6 +87,8 @@ final class DashboardViewModel: SocketModel {
     @ObservationIgnored var local: LocalDashboards?
     /// True while `view` is the phone's copy of the Mac's last view. Taps do nothing then.
     private(set) var showsLocal = false
+    /// The phone's tabs read only the synced copy: the view never asks a Mac.
+    @ObservationIgnored var localOnly = false
     /// What the last tap said went wrong, in the Mac's words.
     var notice: String?
     /// The chat tab opens when a tap sent the pet a prompt.
@@ -91,6 +101,12 @@ final class DashboardViewModel: SocketModel {
     }
 
     override func reload() async {
+        if localOnly {
+            view = local.flatMap { try? $0.view(id) }
+            showsLocal = true
+            loaded = true
+            return
+        }
         if let current = await read({ try await self.client.dashboardView(id: self.id) }) {
             showsLocal = false
             view = current
@@ -104,6 +120,7 @@ final class DashboardViewModel: SocketModel {
     /// The screen closed or the app went to the background: the Mac stops this dashboard's instance and its timers. `start()` opens it again.
     override func stop() {
         super.stop()
+        guard !localOnly else { return }
         let client = client, id = id
         Task { try? await client.closeDashboard(id: id) }
     }

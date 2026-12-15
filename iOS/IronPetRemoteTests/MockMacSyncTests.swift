@@ -44,6 +44,14 @@ final class MockMacSyncTests: XCTestCase {
         XCTAssertEqual(chats.currentSessions().first { $0.node == server.macNodeID }?.session, "mac-thread-1")
     }
 
+    func testAnInboxItemTheMacHasReachesThePhonesInbox() async throws {
+        server.syncLog.addInboxItem(id: "s-1", title: "Send the notes to Bo")
+        let (database, client) = phone()
+        _ = try await PeerSync.run(local: database, peer: client)
+        let items = try await LocalInboxRemote(database: database).items()
+        XCTAssertEqual(items.map(\.title), ["Send the notes to Bo"])
+    }
+
     func testALineTheMacAddsLaterComesWithTheNextRun() async throws {
         server.syncLog.addSession(id: "mac-thread-1", title: "Plan the week", lines: [.init(role: .user, text: "Hello")])
         let (database, client) = phone()
