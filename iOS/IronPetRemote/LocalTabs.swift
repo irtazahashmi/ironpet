@@ -47,6 +47,8 @@ struct LocalTabs: View {
                 .tabItem { Label("More", systemImage: AppTab.more.symbol) }.tag(AppTab.more)
         }
         .themedTabBar()
+        // The syncs with the paired Macs drive it: it shows when none of them answers, with the time of the last sync.
+        .networkStatusStrip(phone.sync.health)
         .onChange(of: tab) { _, next in model.lastTab = next }
         .task { inbox.start(); memory.start() }
         .onDisappear { inbox.stop(); memory.stop() }
