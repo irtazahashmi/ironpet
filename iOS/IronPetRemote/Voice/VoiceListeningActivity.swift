@@ -9,6 +9,8 @@ struct VoiceListeningAttributes: ActivityAttributes {
     struct ContentState: Codable, Hashable {
         /// False once Stop was pressed and the activity is closing.
         var listening: Bool
+        /// True while the phone records and keeps trying to reach the Mac.
+        var connecting = false
     }
 
     var startedAt: Date
@@ -35,6 +37,8 @@ struct StopVoiceModeIntent: LiveActivityIntent {
 protocol VoiceActivityControlling: AnyObject {
     /// Shows the activity. False when the system refused it, which the caller logs.
     @discardableResult func start() -> Bool
+    /// Shows or hides "Connecting to your Mac" while voice mode records and reconnects.
+    func update(connecting: Bool)
     func end()
 }
 
@@ -57,6 +61,12 @@ final class VoiceListeningActivity: VoiceActivityControlling {
             Self.logger.error("the Live Activity was refused: \(error.localizedDescription, privacy: .public)")
             return false
         }
+    }
+
+    func update(connecting: Bool) {
+        guard let activity else { return }
+        let state = VoiceListeningAttributes.ContentState(listening: true, connecting: connecting)
+        Task { await activity.update(ActivityContent(state: state, staleDate: nil)) }
     }
 
     func end() {

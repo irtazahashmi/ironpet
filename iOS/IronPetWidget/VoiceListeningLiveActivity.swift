@@ -9,14 +9,14 @@ struct VoiceListeningLiveActivity: Widget {
         ActivityConfiguration(for: VoiceListeningAttributes.self) { context in
             HStack(spacing: 12) {
                 Image(systemName: "waveform").font(.title2).foregroundStyle(.tint)
-                Text("IronPet is listening").font(.headline)
+                Text(title(context.state)).font(.headline)
                 Spacer()
                 stop(context)
             }
             .padding()
         } dynamicIsland: { context in
             DynamicIsland {
-                DynamicIslandExpandedRegion(.leading) { Label("Listening", systemImage: "waveform") }
+                DynamicIslandExpandedRegion(.leading) { Label(title(context.state), systemImage: "waveform") }
                 DynamicIslandExpandedRegion(.bottom) { stop(context) }
             } compactLeading: {
                 Image(systemName: "waveform")
@@ -26,6 +26,10 @@ struct VoiceListeningLiveActivity: Widget {
                 Image(systemName: "waveform")
             }
         }
+    }
+
+    private func title(_ state: VoiceListeningAttributes.ContentState) -> LocalizedStringKey {
+        state.connecting ? "Connecting to your Mac" : "IronPet is listening"
     }
 
     @ViewBuilder

@@ -116,6 +116,21 @@ final class OfflineVoicePhotoTests: XCTestCase {
     private var userItems: [RemoteChatItem] { server.chat.items.filter { $0.kind == "user" && $0.origin == "ios" } }
     private var photoItems: [RemoteChatItem] { server.chat.items.filter { $0.kind == "screenshot" } }
 
+    // S11 (#932): the connection closes after the Mac had the text. The message waits and is sent again, never failed plus queued.
+    func testAMessageLostWithTheConnectionWaitsAndIsSentOnceAutomatically() async throws {
+        let socket = FakeChatSocket(open: true), store = MemoryOutboxStore()
+        let chat = chatModel(online: true, socket: socket, store: store)
+        let id = UUID().uuidString.lowercased()
+        chat.voiceEvent(.started(id: id, carry: false))
+        chat.voiceEvent(.transcribed(id: id, text: "run the tests"))
+        chat.voiceEvent(.lost(id: id))
+        let message = try XCTUnwrap(chat.outbox.first)
+        XCTAssertFalse(message.isFailed)
+        await poll { chat.outbox.isEmpty }
+        XCTAssertEqual(socket.sent.map(\.text), ["run the tests"])
+        XCTAssertEqual(socket.sent.first?.clientID, id, "the same id, so the Mac makes the message once")
+    }
+
     // S1
     func testAVoiceMessageRecordedOfflineWaitsAndIsTranscribedAndSentOnceAfterTheReconnect() async {
         let socket = FakeChatSocket(open: false), store = MemoryOutboxStore(), channel = StubChannel()

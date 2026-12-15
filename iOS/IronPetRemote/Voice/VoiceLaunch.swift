@@ -55,6 +55,7 @@ final class VoiceLaunch {
         if let current, current.token == client.token { return current.model }
         if let current {
             current.model.onVoiceModeChange = nil
+            current.model.onConnection = nil
             current.model.stop()
         }
         let model = makeModel(client)
@@ -74,6 +75,7 @@ final class VoiceLaunch {
         // so the activity starts before the session does.
         let shown = activity.start()
         if !shown { Self.logger.error("Live Activities are unavailable, so iOS may refuse the microphone from the background") }
+        model.onConnection = { [weak self] connecting in self?.activity.update(connecting: connecting) }
         guard await model.startVoiceMode() else {
             activity.end()
             let failure = model.startFailure ?? .macUnreachable
