@@ -36,6 +36,8 @@ targets:
       - package: IronPetKit
         product: IronPetKit
       - package: SwiftTerm
+      - target: IronPetIntents
+        embed: true
       - target: IronPetWidget
         embed: true
       - target: IronPetShare
@@ -100,6 +102,20 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         # The Bundle Mermaid phase downloads a file and writes into the app, which the script sandbox forbids.
         ENABLE_USER_SCRIPT_SANDBOXING: NO
+  # The intent the control runs and the flag it reads, shared by the app and the widget extension. A framework, so the widget links the
+  # intent's type and the app hosts its metadata (`AppIntentsPackage`): the system runs the intent in the app, never in the extension.
+  IronPetIntents:
+    type: framework
+    platform: iOS
+    sources:
+      - IronPetIntents
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ironpet.app.intents
+        GENERATE_INFOPLIST_FILE: YES
+        TARGETED_DEVICE_FAMILY: "1"
+        SKIP_INSTALL: YES
+        DEFINES_MODULE: YES
   IronPetWidget:
     type: app-extension
     platform: iOS
@@ -113,11 +129,13 @@ targets:
       - IronPetRemote/ActivityThrottle.swift
       # The voice mode Live Activity: its attributes and the Stop intent.
       - IronPetRemote/Voice/VoiceListeningActivity.swift
-      # The control's intents and the recording flag it reads from the App Group.
-      - IronPetRemote/RoomRecordingIntents.swift
     dependencies:
       - package: IronPetKit
         product: IronPetKit
+      # The control's intent and the recording flag it reads from the App Group. The app hosts the intent, so the system runs it there.
+      # Not embedded again: the app's copy is the one the system reads, and a second copy would carry its own intent metadata.
+      - target: IronPetIntents
+        embed: false
     entitlements:
       path: IronPetWidget/IronPetWidget.entitlements
       # The control reads whether a recording runs from the group the app writes to.
@@ -208,6 +226,7 @@ schemes:
     build:
       targets:
         IronPetRemote: all
+        IronPetIntents: all
         IronPetWidget: all
         IronPetShare: all
     test:

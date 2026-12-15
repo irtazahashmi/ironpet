@@ -31,6 +31,8 @@ struct IronPetRemoteApp: App {
         // The Action button can start a recording in the background, with no tabs. The recorder is the phone's own, whether a Mac is
         // paired or not. The closure holds the model and the phone, so it works before any view exists.
         RecordingLaunch.shared.installFallback(isDemo: { model.phase == .demo }, phone: { phone.agent.meetingsModel.recorder })
+        // The control in Control Center runs `SetRoomRecordingIntent` from `IronPetIntents` here, in the app.
+        if #available(iOS 18.0, *) { RecordingLaunch.shared.installControlHandler() }
         // The Action button can start the app in the background, where no view exists. The launch code reads the pairing itself.
         VoiceLaunch.shared.credentials = { store.load() }
     }

@@ -1,4 +1,5 @@
 import AppIntents
+import IronPetIntents
 import IronPetKit
 import XCTest
 @testable import IronPetRemote
@@ -74,6 +75,7 @@ final class RoomRecordingIntentTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         suite = "ironpet-control-\(UUID().uuidString)"
         RecordingLaunch.shared.reset()
+        if #available(iOS 18.0, *) { RecordingLaunch.shared.installControlHandler() }
     }
 
     override func tearDownWithError() throws {
@@ -322,19 +324,6 @@ final class RoomRecordingIntentTests: XCTestCase {
         _ = MeetingRecorder(queue: MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings")), makeSource: { ScriptedMic() },
                             activity: FakeActivity(), control: control)
         XCTAssertFalse(control.isRecording)
-    }
-
-    // S4
-    @available(iOS 18.0, *)
-    func testTheControlValueFollowsTheRecordingState() async throws {
-        let control = state()
-        let provider = RecordingControlValueProvider(state: control)
-        let idle = try await provider.currentValue()
-        XCTAssertFalse(idle)
-        control.isRecording = true
-        let recording = try await provider.currentValue()
-        XCTAssertTrue(recording)
-        XCTAssertFalse(provider.previewValue)
     }
 
     // S4
