@@ -211,6 +211,7 @@ extension ChatModel {
         voice.onSend = { [weak self] in self?.voiceEvent($0) }
         voice.hasComposerContent = { [weak self] in self?.hasComposerContent ?? false }
         voice.hasEarlierMessages = { [weak self] in self?.hasEarlierMessages ?? false }
+        voice.replyText = { [weak self] id in self?.items.first { $0.id == id }?.text }
         isVoiceMode = { [weak voice] in voice?.voiceModeOn ?? false }
         resendVoice = { [weak voice] in await voice?.resend($0) }
         transcribeSaved = { [weak voice] in await voice?.transcribeSaved($0, $1) ?? .unreachable }
