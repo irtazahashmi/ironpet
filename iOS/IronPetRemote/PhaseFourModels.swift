@@ -48,6 +48,12 @@ final class AutomationsModel: SocketModel {
         }
     }
 
+    /// Pause, resume, run and delete on a synced automation. The phone runs none of them and the change cannot sync, so the screen says it
+    /// needs the Mac and nothing is changed.
+    func needsMac() {
+        notice = NeedsMac.message
+    }
+
     func setPaused(_ automation: RemoteAutomation, _ paused: Bool) async {
         let done: Void? = await run {
             if paused { try await self.client.pauseAutomation(id: automation.id) } else { try await self.client.resumeAutomation(id: automation.id) }

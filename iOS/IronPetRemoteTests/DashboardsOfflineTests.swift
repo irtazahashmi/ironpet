@@ -108,7 +108,7 @@ final class DashboardsOfflineTests: XCTestCase {
 
         let before = model.lastError.map { "\($0)" }
         await model.tap("go")
-        XCTAssertNil(model.notice, "a tap shows no error")
+        XCTAssertEqual(model.notice, NeedsMac.message, "a tap says it needs the Mac")
         XCTAssertEqual(model.lastError.map { "\($0)" }, before, "a tap made no request, so nothing new failed")
         XCTAssertTrue(model.showsLocal)
     }

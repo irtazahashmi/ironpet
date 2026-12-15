@@ -246,4 +246,27 @@ final class OutboxTests: XCTestCase {
             }
         }
     }
+
+    /// #938 S4: each chat of a Mac has its own file, and opening or pruning one chat's store leaves the waiting messages of the others.
+    func testEveryChatOfAMacHasItsOwnOutboxFileThatPruningSpares() {
+        let token = "scoped-outbox-token-\(UUID().uuidString)"
+        func record(_ text: String) -> OutboxRecord {
+            OutboxRecord(id: UUID(), text: text, date: Date(), queuedAt: Date(), replyItemID: nil, replySelection: nil, failure: nil)
+        }
+        let main = FileOutboxStore.forToken(token, pruning: false)
+        let one = FileOutboxStore.forToken(token, scope: "session:s1", pruning: false)
+        let two = FileOutboxStore.forToken(token, scope: "session:s2", pruning: false)
+        defer { main.save([]); one.save([]); two.save([]) }
+        main.save([record("main")])
+        one.save([record("one")])
+        two.save([record("two")])
+
+        XCTAssertEqual(FileOutboxStore.forToken(token, scope: "session:s1", pruning: false).load().map(\.text), ["one"])
+        XCTAssertEqual(FileOutboxStore.forToken(token, scope: "session:s2", pruning: false).load().map(\.text), ["two"])
+        // The pruning store of the same token deletes the files of other pairings only.
+        _ = FileOutboxStore.forToken(token)
+        XCTAssertEqual(FileOutboxStore.forToken(token, pruning: false).load().map(\.text), ["main"])
+        XCTAssertEqual(FileOutboxStore.forToken(token, scope: "session:s1", pruning: false).load().map(\.text), ["one"])
+        XCTAssertEqual(FileOutboxStore.forToken(token, scope: "session:s2", pruning: false).load().map(\.text), ["two"])
+    }
 }

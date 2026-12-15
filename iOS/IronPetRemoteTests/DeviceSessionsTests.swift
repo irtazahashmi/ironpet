@@ -243,6 +243,7 @@ final class DeviceSessionsTests: XCTestCase {
         defer { server.stop() }
         server.sessionConflicts = 3
         let chats = SessionChats()
+        chats.makeOutbox = { _, _ in MemoryOutboxStore() }
         chats.drainInterval = .milliseconds(50)
         chats.makeModel = { [unowned self] session, _, _ in self.sessionModel(server, session: session) }
         let pairing = PairedDevice(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token, deviceID: "dev-a", nodeID: mac, name: "MacBook Pro")

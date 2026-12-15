@@ -106,6 +106,7 @@ struct AppTabs: View {
             live?.start()
             deliverQueuedItems()
             if let live { Self.prepareMacChat(phone: phone, live: live) }
+            sendWaitingSessionMessages()
         }
         .onDisappear { inbox.stop(); memory.stop(); dashboards.stop(); automations.stop(); live?.stop() }
         .sheet(item: Binding(get: { phone.sync.health.problem }, set: { phone.sync.health.problem = $0 })) { problem in
@@ -166,8 +167,19 @@ struct AppTabs: View {
         let remote = ClientInboxRemote(live.client)
         Task {
             await PhoneInbox(store: FileInboxQueueStore(), remote: remote).flush()
-            for await _ in reconnects { await PhoneInbox(store: FileInboxQueueStore(), remote: remote).flush() }
+            for await _ in reconnects {
+                await PhoneInbox(store: FileInboxQueueStore(), remote: remote).flush()
+                sendWaitingSessionMessages()
+            }
         }
+    }
+
+    /// Messages typed into a Mac's session or agent chat while the Mac was away wait in files. They go out at launch and when a Mac
+    /// answers again, whether or not the person opens that chat.
+    private func sendWaitingSessionMessages() {
+        let agent = phone.agent
+        agent.sessionChats.sendWaiting(pairings: phone.sync.pairings, agentID: { agent.chats.agentID(of: $0) },
+                                       device: { RemoteDeviceLabel(name: $0.displayName, symbol: SharedSymbols.sourceMac) })
     }
 
     /// The model of one dashboard that is opened. A tap that sent the pet a prompt switches to the Chat tab.
@@ -381,6 +393,6 @@ struct LocalAutomationsScreen: View {
     let model: AutomationsModel
 
     var body: some View {
-        LocalAutomationsView(items: model.localItems).task { await model.reload() }
+        LocalAutomationsView(items: model.localItems, model: model).task { await model.reload() }
     }
 }
