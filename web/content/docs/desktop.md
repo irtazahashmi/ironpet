@@ -21,7 +21,7 @@ Agents get fifteen `desktop_*` MCP tools. The bundled `ironpet-desktop` skill te
 
 | Tool | What it does |
 | --- | --- |
-| `desktop_do(task)` | Hands a whole task to the [desktop agent](#desktop-agent) and waits for it to end. Returns a summary and the actions it took. Returns an error when the user stops it or refuses a question, and when the agent is busy with another request. It works on the front window, and it needs an Anthropic key (see below) |
+| `desktop_do(task)` | Hands a whole task to the [desktop agent](#desktop-agent) and waits for it to end. Returns a summary and the actions it took. Returns an error when the user stops it or refuses a question, and when the agent is busy with another request. It works on the front window, and it needs the model you picked for the desktop agent (see below) |
 | `desktop_snapshot(app, window?, root?, role?, text?, depth?, full_text?)` | Reads a window live and returns an outline, one element per line, with a ref on every line. `root` (a ref) reads a subtree, and `role` lists the elements with that role. The outline cuts each element's text at 100 characters. `full_text` returns up to 2,000 characters per element with the line breaks kept, and a `root` that is a single element returns its whole text without it. Use `full_text` with `role` or `root` so the result stays small |
 | `desktop_find(app, window?, role?, name?, value?)` | Lists the elements that match, each with a ref |
 | `desktop_press(ref)` | Performs the element's press action, or its default action (confirm, pick, open) |
@@ -97,7 +97,7 @@ The same app, window, password and screen capture rules as the tools above apply
 
 ### From the chat
 
-A chat agent can start the same loop with `desktop_do(task)`, for a multi-step task in the front window ("click Merge in the open PR"). The loop shows the same pill and marker, asks before sending, deleting or paying, pauses on your keyboard or mouse, and stops on <kbd>⎋</kbd> twice, or on the shortcut when Voice is on. The tool returns when the loop ends. A task you stop or refuse comes back as an error, so the agent cannot report it as done. A second call while the loop is running, or while the shortcut is recording, returns a busy error. It does not need Voice, only Desktop control and the Anthropic key.
+A chat agent can start the same loop with `desktop_do(task)`, for a multi-step task in the front window ("click Merge in the open PR"). The loop shows the same pill and marker, asks before sending, deleting or paying, pauses on your keyboard or mouse, and stops on <kbd>⎋</kbd> twice, or on the shortcut when Voice is on. The tool returns when the loop ends. A task you stop or refuse comes back as an error, so the agent cannot report it as done. A second call while the loop is running, or while the shortcut is recording, returns a busy error. It does not need Voice, only Desktop control and the model you picked for the desktop agent.
 
 ### The timing table
 
