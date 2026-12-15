@@ -41,7 +41,7 @@ final class PinningTests: XCTestCase {
             _ = try await PairingFlow(link: link, deviceName: "Phone", pollInterval: .milliseconds(10)).run()
             XCTFail("expected the connection to fail")
         } catch {
-            guard case .transport = error as? ClientError else { return XCTFail("\(error)") }
+            XCTAssertEqual(error as? ClientError, .certificateMismatch, "a pin that does not match is not \"Can't reach your Mac\"")
         }
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertTrue(server.requests.isEmpty, "the pairing code must not reach a server with another certificate")
