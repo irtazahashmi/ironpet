@@ -251,13 +251,41 @@ final class HTTPBehaviourTests: XCTestCase {
         XCTAssertEqual(socket.closeCode, 1009)
     }
 
+    /// 100 connects spaced 200 ms apart stay under the per-device rate limit (a burst of 20, then 5 a second), so none is refused.
+    func testOneHundredPacedSocketConnectsAreNotRefused() async throws {
+        for run in 0..<100 {
+            do {
+                let socket = try await TestSocket.connect(port: port, path: "/v1/events", token: token)
+                socket.drop()
+            } catch let refused as TestSocket.Refused {
+                return XCTFail("connect \(run) was refused with status \(refused.status)")
+            }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+    }
+
+    /// A tight loop passes the rate limit. The host answers the refused upgrade with 429, and the client reads it instead of a closed connection.
+    func testASocketRefusedByTheRateLimitIsAnsweredWith429() async throws {
+        var statuses: [Int] = []
+        for _ in 0..<40 {
+            do {
+                let socket = try await TestSocket.connect(port: port, path: "/v1/events", token: token)
+                socket.drop()
+            } catch let refused as TestSocket.Refused {
+                statuses.append(refused.status)
+            }
+        }
+        XCTAssertFalse(statuses.isEmpty, "40 connects in a row were not rate limited")
+        XCTAssertTrue(statuses.allSatisfy { $0 == 429 }, "refused connects reported \(statuses)")
+    }
+
     func testASocketWithoutATokenIsRefused() async throws {
         do {
             let socket = try await TestSocket.connect(port: port, path: "/v1/events", token: nil)
             socket.drop()
             XCTFail("an unauthenticated socket was upgraded")
-        } catch is TestSocket.Refused {
-            // The client's upgrade handler fails on the 401 before the test client sees its status.
+        } catch let refused as TestSocket.Refused {
+            XCTAssertEqual(refused.status, 401, "a refused upgrade is answered with its status, not a closed connection")
         }
         let answer = try await fetch("GET", "/v1/events", token: nil)
         XCTAssertEqual(answer.status, 401, "a refused upgrade falls through to the REST router")
