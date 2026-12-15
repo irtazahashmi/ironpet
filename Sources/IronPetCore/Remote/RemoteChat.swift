@@ -737,7 +737,7 @@ package struct RemoteChat {
         if let name = thread.automationName { object["automation_name"] = name }
         if thread.voice == true { object["voice"] = true }
         // Sync step 4d: the label of a device's open chat, and the device that runs a thread synced to this Mac. A thread with an
-        // owner is read-only for the phone in remote mode, which chats only in this Mac's own threads.
+        // owner is read-only for a phone that reads this Mac's threads directly, which chats only in this Mac's own threads.
         if let device = thread.device { object["device"] = ["name": device.name, "symbol": device.symbol] }
         if let owner = thread.owner {
             var runs: [String: Any] = ["node": owner]

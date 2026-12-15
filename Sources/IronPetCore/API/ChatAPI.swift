@@ -343,7 +343,7 @@ package struct ChatThreadInfo: Codable, Equatable, Identifiable {
     package var owner: String? = nil
     /// The device's name and symbol when the thread is the chat open on that device, for the label in Previous chats. Nil otherwise.
     package var device: ChatDeviceLabel? = nil
-    /// The name and symbol of the device that runs a synced thread, for remote mode's read-only notice (sync step 4d). Nil for this
+    /// The name and symbol of the device that runs a synced thread, for the phone's read-only notice (sync step 4d). Nil for this
     /// Mac's own threads.
     package var ownerDevice: ChatDeviceLabel? = nil
 

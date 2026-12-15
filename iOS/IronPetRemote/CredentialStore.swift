@@ -2,7 +2,7 @@ import Foundation
 import IronPetKit
 import Security
 
-/// Where the pairings live between launches: the list of Macs the phone is paired with. Remote mode uses the current one. It also keeps
+/// Where the pairings live between launches: the list of Macs the phone is paired with. The phone talks to the current one. It also keeps
 /// the requests to forget this phone that a removed Mac has not answered yet (`PendingForgets`).
 protocol CredentialStore: AnyObject, PendingForgetStorage {
     func loadAll() -> PairedDevices
@@ -12,7 +12,7 @@ protocol CredentialStore: AnyObject, PendingForgetStorage {
 }
 
 extension CredentialStore {
-    /// The Mac remote mode uses: the one marked current, or the first.
+    /// The Mac the phone talks to: the one marked current, or the first.
     func load() -> PairedDevice? { loadAll().current }
 
     /// Adds a pairing and makes it the current Mac. A new pairing with a Mac already in the list replaces the old one.

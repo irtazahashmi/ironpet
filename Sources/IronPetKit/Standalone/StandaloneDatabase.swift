@@ -140,8 +140,8 @@ public final class StandaloneDatabase: @unchecked Sendable {
     /// The phone's node id, made by the first open: `node_` and 16 hex digits, as the Mac's.
     public var nodeID: String? { NodeIdentity.nodeID(in: database) }
 
-    /// The node id of the standalone database in `directory`, read without opening it for writing. Nil when the phone never ran in
-    /// standalone mode. Pairing from remote mode sends it, so the Mac knows the phone's node before its first sync.
+    /// The node id of the standalone database in `directory`, read without opening it for writing. Nil when the phone never opened
+    /// the database. Pairing sends it, so the Mac knows the phone's node before its first sync.
     public static func existingNodeID(in directory: URL) -> String? {
         Database.peek(path: directory.appendingPathComponent(fileName)) { NodeIdentity.nodeID($0) } ?? nil
     }

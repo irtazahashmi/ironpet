@@ -3,10 +3,10 @@ import SwiftUI
 import UIKit
 
 /// The Paired devices section of mockup 04a: this phone, then each paired Mac with its status, swipe to Remove, and Pair a new device.
-/// Standalone Settings and the remote's Device sheet both show it.
+/// Settings and the Device sheet both show it.
 struct PairedDevicesSection: View {
     let rows: [DeviceRow]
-    /// Set in remote mode, where tapping a Mac makes it the one the remote uses.
+    /// Set where tapping a Mac makes it the one the phone talks to.
     var select: ((String) -> Void)?
     let remove: (String) -> Void
     let pair: () -> Void

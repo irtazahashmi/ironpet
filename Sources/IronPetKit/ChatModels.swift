@@ -619,7 +619,7 @@ public struct RemoteChatThread: Codable, Equatable, Hashable, Identifiable, Send
     public var voice: Bool?
     /// The device whose open chat this thread is, for the label in the list. Nil for any other thread and from a Mac before sync step 4.
     public var device: RemoteDeviceLabel?
-    /// The device that runs the thread when it is not the Mac's own. The phone only reads such a thread in remote mode (decision 7).
+    /// The device that runs the thread when it is not the Mac's own. The phone only reads such a thread from the Mac's thread list (decision 7).
     public var owner: RemoteThreadOwner?
 
     /// The Mac runs this thread, so the phone can open it there and chat in it.
