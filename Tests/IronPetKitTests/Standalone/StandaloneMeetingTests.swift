@@ -25,8 +25,8 @@ private struct TwoSentenceTranscriber: SpeechTranscribing {
 }
 
 /// A speech model that cannot run, for example because it failed to load.
-private struct FailingTranscriber: SpeechTranscribing {
-    func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] { throw AgentError("The speech model failed.") }
+private struct BrokenMeetingTranscriber: SpeechTranscribing {
+    func transcribe(samples: [Float]) async throws -> [TimedSegment] { throw AgentError("The speech model failed.") }
 }
 
 private let summaryReply = """
@@ -91,7 +91,7 @@ final class StandaloneMeetingTests: XCTestCase {
     /// #929 S9: a speech model that throws never loses the audio. The recording stays queued with every chunk, and no meeting is saved.
     func testATranscriberThatFailsLeavesTheRecordingAudioQueuedForLater() async throws {
         let (queue, id) = try recording(chunks: 2)
-        let (processor, store) = processor(transcriber: FailingTranscriber())
+        let (processor, store) = processor(transcriber: BrokenMeetingTranscriber())
         let completed = await queue.drain(using: processor)
         XCTAssertEqual(completed, 0)
         XCTAssertEqual(queue.pending.map(\.id), [id], "the recording waits for a later try")
