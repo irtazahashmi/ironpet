@@ -55,6 +55,7 @@ struct PhoneSessionChatView: View {
                 voice.onSend = { chat.voiceEvent($0) }
                 voice.hasComposerContent = { chat.hasComposerContent }
                 voice.hasEarlierMessages = { chat.hasEarlierMessages }
+                voice.replyText = { id in chat.items.first { $0.id == id }?.text }
                 chat.isVoiceMode = { voice.voiceModeOn }
                 avatar = StandalonePet.bundled().first { $0.id == agent.pet.id }?.face
                 // A tool line that ran on a Mac says so, as in a session of a computer.

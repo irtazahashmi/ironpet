@@ -7,7 +7,9 @@ import Observation
 @MainActor
 protocol RecordingActivityControlling: AnyObject {
     func start(startedAt: Date)
-    func end()
+    func update(_ content: MeetingRecordingAttributes.ContentState)
+    /// Ends the activity with a last content that stays on the lock screen for a few seconds.
+    func end(_ content: MeetingRecordingAttributes.ContentState)
 }
 
 @MainActor
@@ -16,15 +18,23 @@ final class RecordingActivity: RecordingActivityControlling {
 
     func start(startedAt: Date) {
         guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
-        let content = ActivityContent(state: MeetingRecordingAttributes.ContentState(recording: true), staleDate: nil)
+        let content = ActivityContent(state: MeetingRecordingAttributes.ContentState(phase: .recording), staleDate: nil)
         activity = try? Activity.request(attributes: MeetingRecordingAttributes(startedAt: startedAt), content: content)
     }
 
-    func end() {
+    func update(_ content: MeetingRecordingAttributes.ContentState) {
+        guard let activity else { return }
+        Task { await activity.update(ActivityContent(state: content, staleDate: nil)) }
+    }
+
+    func end(_ content: MeetingRecordingAttributes.ContentState) {
         let ending = activity
         activity = nil
-        Task { await ending?.end(ActivityContent(state: .init(recording: false), staleDate: nil), dismissalPolicy: .immediate) }
+        Task { await ending?.end(ActivityContent(state: content, staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(Self.lingerSeconds))) }
     }
+
+    /// How long the last content stays on the lock screen.
+    private static let lingerSeconds: TimeInterval = 8
 }
 
 /// Records the room through the microphone and writes the audio as 30 second WAV chunks into `MeetingRecordingQueue`, which the upload
@@ -46,17 +56,22 @@ final class MeetingRecorder: RoomRecording {
     @ObservationIgnored private let makeSource: () -> MicSource
     @ObservationIgnored private let activity: RecordingActivityControlling
     @ObservationIgnored private let control: RecordingControlState
+    @ObservationIgnored private var throttle: ActivityThrottle<MeetingRecordingAttributes.ContentState>!
+    @ObservationIgnored private var snapshot = MeetingActivitySnapshot()
+    /// The recording that has stopped and whose Live Activity stays up while the phone or the Mac works on it, until `processing` ends it.
+    @ObservationIgnored private var lingering: String?
     @ObservationIgnored private var source: MicSource?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var observer: NSObjectProtocol?
     /// Called after a chunk reached the disk and after the recording ended, so the upload model sends what waits.
     @ObservationIgnored var onChunk: @MainActor () -> Void = {}
 
-    init(queue: MeetingRecordingQueue, makeSource: @escaping () -> MicSource = { EngineMicSource() }, activity: RecordingActivityControlling? = nil, control: RecordingControlState = RecordingControlState()) {
+    init(queue: MeetingRecordingQueue, makeSource: @escaping () -> MicSource = { EngineMicSource() }, activity: RecordingActivityControlling? = nil, control: RecordingControlState = RecordingControlState(), now: @escaping () -> Date = Date.init, schedule: @escaping ActivitySchedule = sleepThenRun) {
         self.queue = queue
         self.control = control
         self.makeSource = makeSource
         self.activity = activity ?? RecordingActivity()
+        throttle = ActivityThrottle(now: now, schedule: schedule) { [weak self] in self?.activity.update($0) }
         // A recording the app died in has its chunks on disk. It goes to the Mac as a meeting.
         queue.closeInterrupted()
         // The app died with a recording running, or this is a fresh start. The control must not show a recording that is gone.
@@ -92,7 +107,7 @@ final class MeetingRecorder: RoomRecording {
         self.source = source
         // The microphone stopped on its own (a route change, a call). What was captured is kept and sent.
         source.onFailure = { [weak self] reason in Task { @MainActor in self?.message = reason } }
-        source.onInterrupted = { [weak self] reason in Task { @MainActor in self?.message = reason } }
+        source.onInterrupted = { [weak self] reason in Task { @MainActor in self?.message = reason; self?.show { $0.interruption = reason } } }
         task = Task { [weak self] in
             do {
                 let stream = try await source.start()
@@ -116,10 +131,15 @@ final class MeetingRecorder: RoomRecording {
         currentID = recording.id
         startedAt = started
         state = .recording
+        // The activity of the last recording ends here at the latest.
+        if lingering != nil { lingering = nil; throttle.reset(); activity.end(MeetingActivityMapping.content(snapshot)) }
+        snapshot = MeetingActivitySnapshot()
         activity.start(startedAt: started)
+        throttle.reset(shown: MeetingActivityMapping.content(snapshot))
         control.update(true)
         var buffer = Data()
         for await pcm in stream {
+            show { $0.level = VoiceModel.level(of: pcm) }
             buffer.append(pcm)
             while buffer.count >= MeetingRecordingFormat.chunkBytes {
                 try write(buffer.prefix(MeetingRecordingFormat.chunkBytes), to: recording.id)
@@ -127,9 +147,40 @@ final class MeetingRecorder: RoomRecording {
             }
         }
         // The stream ended: Stop, or the microphone went away. The rest of the last chunk is kept.
+        show { $0.stage = .saving }
         if !buffer.isEmpty { try write(buffer, to: recording.id) }
         queue.stop(recording.id)
         finish(failure: nil)
+    }
+
+    /// Where a recording that has stopped is now. The transport that works on it reports: the phone while it transcribes, the Mac
+    /// once it holds the whole recording. A `final` stage ends the Live Activity. Reports for any other recording are ignored.
+    func processing(_ id: String, _ stage: MeetingActivitySnapshot.Stage, final: Bool) {
+        guard lingering == id, state != .recording else { return }
+        snapshot.stage = stage
+        let content = MeetingActivityMapping.content(snapshot)
+        if final {
+            lingering = nil
+            throttle.reset()
+            activity.end(content)
+        } else {
+            throttle.submit(content)
+        }
+    }
+
+    /// The queue ran out of tries for now. A recording the Mac refused stays in it with its reason and is never reported, so this ends
+    /// its activity.
+    func drained() {
+        guard let id = lingering, state != .recording, let failure = queue.pending.first(where: { $0.id == id })?.failure else { return }
+        snapshot.failure = failure
+        processing(id, .failed, final: true)
+    }
+
+    /// The one way the recorder changes what the Live Activity shows: it changes the snapshot, and the mapping and the throttle do the rest.
+    private func show(_ change: (inout MeetingActivitySnapshot) -> Void) {
+        change(&snapshot)
+        guard state == .recording else { return }
+        throttle.submit(MeetingActivityMapping.content(snapshot))
     }
 
     private func write(_ pcm: Data, to id: String) throws {
@@ -140,7 +191,17 @@ final class MeetingRecorder: RoomRecording {
     private func finish(failure: String?) {
         if let failure { message = failure }
         for recording in queue.pending where !recording.stopped { queue.stop(recording.id) }
-        activity.end()
+        snapshot.stage = .queued
+        // A recording with no audio is dropped by the queue and never reported, so nothing would end its activity.
+        if let id = currentID, (queue.pending.first { $0.id == id }?.chunkCount ?? 0) > 0 {
+            // The activity follows the recording through the queue. `processing` ends it.
+            lingering = id
+            throttle.submit(MeetingActivityMapping.content(snapshot))
+        } else {
+            snapshot.stage = .failed
+            snapshot.failure = "No audio was recorded."
+            activity.end(MeetingActivityMapping.content(snapshot))
+        }
         control.update(false)
         source?.stop()
         source = nil
