@@ -285,7 +285,7 @@ private struct Transcript: View {
     @State private var newBelow = false
     @State private var lastItemID: String?
     @State private var lastContentKey = ""
-    /// Which long messages the reader opened. The transcript owns it because a row that scrolls away loses its own state.
+    /// Which long messages, tool runs and notices the reader opened. The transcript owns it because a row that scrolls away loses its own state.
     @State private var expandedMessages: Set<String> = []
 
     /// Changes whenever something arrives that a reader at the end should see: a message, streamed text, a card or the working row.
@@ -423,7 +423,7 @@ private struct TranscriptGroupView: View {
     var body: some View {
         switch group {
         case .tools(let steps):
-            ToolStepsRow(steps: steps)
+            ToolStepsRow(steps: steps, expanded: expanded.contains(steps[0].id), onToggle: { toggleExpand(steps[0].id) })
         case .item(let item):
             let message = outbox.first(where: { $0.itemID == item.id })
             MessageRow(item: item, photo: item.fileName.flatMap { photos[$0] }, images: images, avatar: avatar, expanded: expanded.contains(item.id),
@@ -477,9 +477,9 @@ struct MessageRow: View {
             switch item.row {
             case .user(let text): UserBubble(item: item, text: text, expanded: expanded, onToggleExpand: onToggleExpand, find: find, outgoing: outgoing, onRetry: onRetry)
             case .assistant(let text): AssistantBubble(item: item, text: text, avatar: avatar, readAloud: readAloud, find: find)
-            case .tool: ToolStepsRow(steps: [item])
+            case .tool: ToolStepsRow(steps: [item], expanded: expanded, onToggle: onToggleExpand)
             case .error(let text): ErrorRow(text: text)
-            case .notice(let text): NoticeRow(notice: ChatNotice(text))
+            case .notice(let text): NoticeRow(notice: ChatNotice(text), expanded: expanded, onToggle: onToggleExpand)
             case .attachment(let name, let isImage):
                 Attachment(name: name, isImage: isImage, photo: photo, mine: item.origin == "ios", messageID: item.id, images: images)
                     .modifier(OutgoingMarks(look: outgoing, onRetry: onRetry))
