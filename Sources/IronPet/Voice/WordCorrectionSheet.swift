@@ -1,4 +1,5 @@
 import IronPetCore
+import IronPetKit
 import SwiftUI
 
 /// A word from a transcript the user wants to fix. `heard` is what the transcriber wrote, `spelled` what it should have written.
@@ -34,7 +35,7 @@ struct WordCorrectionSheet: View {
             Toggle("Add to word list", isOn: $addToWordList)
                 .scaledFont(13)
                 .accessibilityIdentifier("word-correction-add")
-            Text("The word list is kept on this Mac and used for every recording from now on.")
+            Text("The word list is used for every recording from now on and syncs to your paired devices.")
                 .scaledFont(.caption).foregroundStyle(.secondary)
             HStack {
                 Spacer()
@@ -74,7 +75,7 @@ struct WordListSection: View {
         } header: {
             Text("Word list")
         } footer: {
-            Text("Names and terms that voice input should spell your way, such as a product or a teammate. Add how the recording usually gets it wrong, like \"length fuse\" for Langfuse. People, projects, organizations and tools that ironpet already remembers count without being added. The list stays on this Mac.")
+            Text(WordTerm.settingsFooter)
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -96,6 +97,9 @@ private struct WordListRow: View {
         HStack {
             TextField("Term", text: $term).onSubmit(save)
             TextField("Often heard as", text: $misheard).onSubmit(save)
+            if let marker = entry.marker {
+                Image(systemName: "sparkles").foregroundStyle(.secondary).help(marker).accessibilityLabel(marker)
+            }
             Button(role: .destructive) { list.remove(id: entry.id) } label: { Image(systemName: "minus.circle") }
                 .buttonStyle(.borderless)
                 .help("Remove \(entry.term)")

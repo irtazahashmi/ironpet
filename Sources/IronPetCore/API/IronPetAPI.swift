@@ -406,6 +406,7 @@ package final class IronPetAPI {
         // A limit another device set applies to this Mac's audio.
         meetings.removeExpiredAudio()
         notifications.reload()
+        VoiceVocabulary.shared.wordList.reload()
         agentRecords?.registry.changes.send()
         agentRecords?.adoptSyncedPet(into: settings)
         applySyncedFiles()

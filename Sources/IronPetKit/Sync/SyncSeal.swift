@@ -5,12 +5,12 @@ import Crypto
 #endif
 import Foundation
 
-/// Keeps a biometric field of the change log encrypted on disk. A voice's centroid is a voiceprint, so `sync_changes` and
-/// `sync_versions` hold it only as AES-GCM text under the device's own voice store key. The wire carries it in the clear, as every other
-/// change: the connection between paired devices is authenticated, and each receiver seals it again under its own key.
+/// Keeps private fields of the change log encrypted on disk: a voice's centroid, which is a voiceprint, and a word list term with its
+/// misheard forms (`WordTerms`). `sync_changes` and `sync_versions` hold them only as AES-GCM text under the device's own voice store
+/// key. The wire carries the plain value, as for every other change: the connection between paired devices is authenticated, and each receiver seals it again under its own key.
 ///
 /// The encryption is deterministic: the nonce is an HMAC of the plain text. Sealing the same value twice gives the same text, so the
-/// log's check "does the stored value differ from this one" works on sealed text and a voice that did not change is not logged again.
+/// log's check "does the stored value differ from this one" works on sealed text and a voice or term that did not change is not logged again.
 package enum SyncSeal {
     /// The key is not available, so a voiceprint can be neither sealed nor opened. The batch or page is not written or sent, and the
     /// next sync tries again.
@@ -23,7 +23,7 @@ package enum SyncSeal {
 
     /// Whether `field` of a record of `type` is sealed in the log.
     package static func covers(_ type: String, _ field: String) -> Bool {
-        type == SyncLog.voice && field == SyncLog.voiceCentroid
+        (type == SyncLog.voice && field == SyncLog.voiceCentroid) || (type == SyncLog.wordTerm && field == WordTerms.field)
     }
 
     /// `json`, the JSON text of a field value, as the JSON text of a string that holds it sealed. `null` stays `null`.

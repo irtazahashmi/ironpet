@@ -73,6 +73,8 @@ package struct Transcriber {
     /// Sent as the `prompt` field when non-empty, so Whisper-style servers lean toward these spellings. Servers that do not
     /// know the field ignore it. Nil sends nothing, as before.
     package var prompt: String?
+    /// Spells known terms in each meeting segment, after the filler words are gone. Nil leaves the text as it is. `withVocabulary` sets it.
+    package var correct: (@Sendable (String) async -> String)?
     /// When set, audio is transcribed by the models on this Mac and nothing is sent anywhere. Nil uses the server.
     package var onDevice: OnDeviceSpeech?
     /// The on-device engine. Used only with `onDevice`.
@@ -160,9 +162,35 @@ package struct Transcriber {
     /// `gpt-4o-*-transcribe` models answer 400) gets one retry with plain `json`. A server that answers with only
     /// `text` (mlx-audio does for Parakeet) yields one segment at the start of the chunk.
     package func transcribeSegments(wav: Data) async throws -> [TimedSegment] {
-        if let onDevice { return try await localSegments(of: wav, onDevice: onDevice) }
-        let data = try await sendPreferringSegments(wav: wav, filename: "meeting.wav", mime: "audio/wav")
-        return cleaned(SegmentFilter.filter(try Self.parseSegments(data), wav: wav))
+        let segments: [TimedSegment]
+        if let onDevice {
+            segments = try await localSegments(of: wav, onDevice: onDevice)
+        } else {
+            let data = try await sendPreferringSegments(wav: wav, filename: "meeting.wav", mime: "audio/wav")
+            segments = cleaned(SegmentFilter.filter(try Self.parseSegments(data), wav: wav))
+        }
+        return await corrected(segments)
+    }
+
+    /// The segments with `correct` applied to each text. A segment whose text is empty is left alone.
+    private func corrected(_ segments: [TimedSegment]) async -> [TimedSegment] {
+        guard let correct else { return segments }
+        var result = segments
+        for index in result.indices where !result[index].text.isEmpty {
+            result[index].text = await correct(result[index].text)
+        }
+        return result
+    }
+
+    /// This transcriber for a meeting: the word list and the names memory knows go to the server as the `prompt`, and each segment
+    /// is corrected with them, as dictation does (`VoiceVocabulary`).
+    @MainActor
+    package func withVocabulary(_ vocabulary: VoiceVocabulary? = nil) -> Transcriber {
+        let vocabulary = vocabulary ?? VoiceVocabulary.shared
+        var copy = self
+        copy.prompt = vocabulary.prompt()
+        copy.correct = { await vocabulary.correct($0) }
+        return copy
     }
 
     /// Reads Whisper-style `segments` and Parakeet-style `sentences` (each with `start`, `end`, `text`), from one JSON

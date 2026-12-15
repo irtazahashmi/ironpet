@@ -1277,7 +1277,7 @@ final class RemoteVoiceRouteTests: XCTestCase {
         TestMemory.isolate()
         saved = VoiceVocabulary.shared
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("words-\(UUID().uuidString).json")
-        VoiceVocabulary.shared = VoiceVocabulary(wordList: WordListStore(url: file), entityNames: { [] })
+        VoiceVocabulary.shared = VoiceVocabulary(wordList: WordListStore(database: nil), entityNames: { [] })
         config = ConfigStore(memory: Config())
         // Nothing listens here, so the voice list is empty and the preview fails with the server's answer.
         config.update { $0.speech.model = "test-model"; $0.voice.baseUrl = "http://127.0.0.1:1/v1" }

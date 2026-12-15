@@ -143,7 +143,7 @@ package final class MeetingRegenerator {
     package var keyCache = MeetingKeyCache(voiceKey: .unsupported)
     package lazy var makeTranscriber: () -> Transcriber = { [weak self] in
         let voice = ConfigStore.shared.config.voice
-        return Transcriber.configured(voice, apiKey: self?.keyCache.key(), usageFeature: .meetingTranscription)
+        return Transcriber.configured(voice, apiKey: self?.keyCache.key(), usageFeature: .meetingTranscription).withVocabulary()
     }
     /// Splits speakers inside a chunk. `AppDelegate` sets the Mac one; without it the transcript stays by track.
     package var diarizer: SpeakerDiarizing = UnsupportedDiarizer()
