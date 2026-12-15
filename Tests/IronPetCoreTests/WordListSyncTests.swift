@@ -54,7 +54,7 @@ final class WordListSyncTests: XCTestCase {
 
     // MARK: S1
 
-    func testTheOldFileIsImportedOnceWithSourceHand() throws {
+    func testTheOldFileIsImportedOnceWithSourceHand() async throws {
         let file = directory.appendingPathComponent("word-list.json")
         try Data(#"[{"term":"Langfuse","misheard":["length fuse"]},{"term":"Kubernetes","misheard":[]}]"#.utf8).write(to: file)
         let database = try Database(path: nil, migrations: AppMigrations.all)
@@ -72,7 +72,7 @@ final class WordListSyncTests: XCTestCase {
         XCTAssertEqual(second.terms.map(\.term), ["Langfuse"])
     }
 
-    func testAnUnreadableFileIsLeftWhereItIs() throws {
+    func testAnUnreadableFileIsLeftWhereItIs() async throws {
         let file = directory.appendingPathComponent("word-list.json")
         try Data("not json".utf8).write(to: file)
         let list = WordListStore(database: try Database(path: nil, migrations: AppMigrations.all), legacyURL: file)
@@ -82,7 +82,7 @@ final class WordListSyncTests: XCTestCase {
 
     // MARK: S2
 
-    func testAnAddAnEditAndADeleteReachTheOtherDevice() throws {
+    func testAnAddAnEditAndADeleteReachTheOtherDevice() async throws {
         let a = try device(), b = try device()
         a.list.add("Langfuse", misheard: ["length fuse"], source: .agent)
         try exchange(a, b)
@@ -99,7 +99,7 @@ final class WordListSyncTests: XCTestCase {
         XCTAssertTrue(a.list.terms.isEmpty)
     }
 
-    func testATermDeletedOnOneDeviceCanBeAddedAgain() throws {
+    func testATermDeletedOnOneDeviceCanBeAddedAgain() async throws {
         let a = try device(), b = try device()
         a.list.add("Langfuse")
         try exchange(a, b)
@@ -111,7 +111,7 @@ final class WordListSyncTests: XCTestCase {
         XCTAssertEqual(spelled(b), ["Langfuse=length fuse"])
     }
 
-    func testSyncingAgainChangesNothing() throws {
+    func testSyncingAgainChangesNothing() async throws {
         let a = try device(), b = try device()
         a.list.add("Langfuse", misheard: ["length fuse"])
         try exchange(a, b)
@@ -122,7 +122,7 @@ final class WordListSyncTests: XCTestCase {
 
     // MARK: S3
 
-    func testTheNewerWriteWinsForTheWholeTerm() throws {
+    func testTheNewerWriteWinsForTheWholeTerm() async throws {
         let a = try device(), b = try device()
         let first = WordTerm(term: "Langfuse", misheard: ["length fuse"], updated: t0)
         try a.database.write { try WordTerms.put($0, first); try WordTerms.log($0, first, now: t0) }
@@ -142,7 +142,7 @@ final class WordListSyncTests: XCTestCase {
 
     // MARK: S4
 
-    func testTheLogHoldsTheTermAndItsFormsSealed() throws {
+    func testTheLogHoldsTheTermAndItsFormsSealed() async throws {
         let a = try device(), b = try device()
         a.list.add("Langfuse", misheard: ["length fuse"])
         try exchange(a, b)
@@ -165,7 +165,7 @@ final class WordListSyncTests: XCTestCase {
         XCTAssertTrue(sent[0].value.contains("Langfuse"))
     }
 
-    func testATermIsKeptButNotLoggedWhileTheKeyIsMissing() throws {
+    func testATermIsKeptButNotLoggedWhileTheKeyIsMissing() async throws {
         let database = try Database(path: nil, migrations: AppMigrations.all)
         let list = WordListStore(database: database)
         list.add("Langfuse")
@@ -196,7 +196,7 @@ final class WordListSyncTests: XCTestCase {
 
     // MARK: S6 and S7
 
-    func testAnAgentEntryHasAMarkerAndCanBeEditedAndDeleted() {
+    func testAnAgentEntryHasAMarkerAndCanBeEditedAndDeleted() async {
         let agent = WordTerm(term: "IronPet", misheard: ["iron pad"], source: .agent)
         let hand = WordTerm(term: "Langfuse")
         XCTAssertEqual(agent.marker, "Added by an agent")
@@ -213,7 +213,7 @@ final class WordListSyncTests: XCTestCase {
         XCTAssertTrue(list.terms.isEmpty)
     }
 
-    func testTheSettingsTextSaysTheListSyncs() {
+    func testTheSettingsTextSaysTheListSyncs() async {
         XCTAssertFalse(WordTerm.settingsFooter.contains("stays on this Mac"))
         XCTAssertTrue(WordTerm.settingsFooter.contains("syncs to your paired devices"))
     }
