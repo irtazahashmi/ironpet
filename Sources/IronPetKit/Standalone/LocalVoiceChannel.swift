@@ -17,7 +17,6 @@ public final class LocalVoiceChannel: VoiceChannel, @unchecked Sendable {
 
     private let transcriber: any SpeechTranscribing
     private let synthesizer: (any SpeechSynthesizing)?
-    private let language: @Sendable () -> DictationLanguage
     private let spokenReplies: @Sendable () -> Bool
     private let removeFillerWords: @Sendable () -> Bool
     private let respond: Respond
@@ -32,14 +31,12 @@ public final class LocalVoiceChannel: VoiceChannel, @unchecked Sendable {
     private let continuation: AsyncThrowingStream<VoiceInbound, Error>.Continuation
 
     public init(transcriber: any SpeechTranscribing, synthesizer: (any SpeechSynthesizing)?,
-                language: @escaping @Sendable () -> DictationLanguage = { .automatic },
                 spokenReplies: @escaping @Sendable () -> Bool = { true },
                 removeFillerWords: @escaping @Sendable () -> Bool = { true },
                 respond: @escaping Respond,
                 messageText: @escaping MessageText = { _ in nil }) {
         self.transcriber = transcriber
         self.synthesizer = synthesizer
-        self.language = language
         self.spokenReplies = spokenReplies
         self.removeFillerWords = removeFillerWords
         self.respond = respond
@@ -84,11 +81,10 @@ public final class LocalVoiceChannel: VoiceChannel, @unchecked Sendable {
     private func transcribeAndReply(id: String, recording: Stream) async {
         let text: String
         do {
-            let language = language()
-            let spoken = try await transcriber.transcribe(samples: PCMSamples.floats(fromPCM16: recording.pcm), language: language)
-            let segments = TranscriptCleanup.clean(spoken, language: language, enabled: removeFillerWords())
+            let spoken = try await transcriber.transcribe(samples: PCMSamples.floats(fromPCM16: recording.pcm))
+            let segments = TranscriptCleanup.cleanAutomatically(spoken, enabled: removeFillerWords())
             let cleaned = segments.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-            // Cleanup that removes everything ("um", "uh") must not turn something the user said into an empty message.
+            // Cleanup that removes everything ("uh", "hmm") must not turn something the user said into an empty message.
             text = cleaned.isEmpty ? spoken.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
         } catch {
             if !(error is CancellationError) { continuation.yield(.text(VoiceServerMessage.error(id: id, message: Self.message(for: error)).json)) }

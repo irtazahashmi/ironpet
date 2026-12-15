@@ -202,6 +202,14 @@ final class MeetingTranscriptionTests: XCTestCase {
         XCTAssertEqual(segments, [TimedSegment(start: 0.5, end: 0.9, text: "Hi.")])
     }
 
+    func testTheServerResponseCarriesItsLanguage() throws {
+        let body = #"{"language":"german","text":"x","segments":[{"start":0,"end":2,"text":"Wir treffen uns um zehn"}]}"#
+        let segments = try Transcriber.parseSegments(Data(body.utf8))
+        XCTAssertEqual(segments.first?.reportedLanguage, .german)
+        let cleaned = TranscriptCleanup.cleanAutomatically([TimedSegment(start: 0, end: 1, text: "um ok", reportedLanguage: .german)], enabled: true)
+        XCTAssertEqual(cleaned.map(\.text), ["um ok"], "a reported German chunk keeps \"um\"")
+    }
+
     func testTextOnlyBecomesOneSegmentAtTheStart() async throws {
         StubProtocol.respond = { _ in (200, Data(#"{"text":" All of it. In one go. "}"#.utf8), nil) }
         let segments = try await transcriber().transcribeSegments(wav: wav)

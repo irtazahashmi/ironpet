@@ -15,7 +15,7 @@ final class WhisperLargeV3LiveTests: XCTestCase {
         for code in ["en", "de"] {
             let wav = try Data(contentsOf: dir.appendingPathComponent("sample-\(code).wav"))
             let samples = Self.samples(of: wav)
-            let segments = try await transcriber.transcribe(samples: samples, language: .automatic)
+            let segments = try await transcriber.transcribe(samples: samples)
             let text = segments.map(\.text).joined(separator: " ")
             try text.write(to: dir.appendingPathComponent("transcript-\(code).txt"), atomically: true, encoding: .utf8)
             XCTAssertFalse(text.isEmpty, "\(code) produced text")

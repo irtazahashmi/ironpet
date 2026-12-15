@@ -107,9 +107,8 @@ final class SpeechModelRatingsTests: XCTestCase {
         #endif
     }
 
-    func testTheFocusIsTheDictationLanguageOrTheBenchmarkedThree() {
+    func testTheFocusIsTheBenchmarkedThreeWhateverTheOldDictationLanguage() {
         XCTAssertEqual(RatingFocus.codes(), ["en", "de", "hr"])
-        XCTAssertEqual(RatingFocus.codes(dictation: .german), ["de"])
     }
 
     func testAnOldPhoneSettingDecodesWithKokoro() throws {
