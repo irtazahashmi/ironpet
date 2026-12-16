@@ -17,10 +17,11 @@ Agents use it for what only an app's window can do. When a command, an API or a 
 
 ## The tools
 
-Agents get fourteen `desktop_*` MCP tools. The bundled `ironpet-desktop` skill tells them how to use them.
+Agents get fifteen `desktop_*` MCP tools. The bundled `ironpet-desktop` skill tells them how to use them.
 
 | Tool | What it does |
 | --- | --- |
+| `desktop_do(task)` | Hands a whole task to the [desktop agent](#desktop-agent) and waits for it to end. Returns a summary and the actions it took. Returns an error when the user stops it or refuses a question, and when the agent is busy with another request. It works on the front window, and it needs the model you picked for the desktop agent (see below) |
 | `desktop_snapshot(app, window?, root?, role?, text?, depth?, full_text?)` | Reads a window live and returns an outline, one element per line, with a ref on every line. `root` (a ref) reads a subtree, and `role` lists the elements with that role. The outline cuts each element's text at 100 characters. `full_text` returns up to 2,000 characters per element with the line breaks kept, and a `root` that is a single element returns its whole text without it. Use `full_text` with `role` or `root` so the result stays small |
 | `desktop_find(app, window?, role?, name?, value?)` | Lists the elements that match, each with a ref |
 | `desktop_press(ref)` | Performs the element's press action, or its default action (confirm, pick, open) |
@@ -62,12 +63,24 @@ The check for words like "send" reads text, so a button with only an icon, or a 
 
 A shortcut that does a task on your Mac from one spoken sentence. Press <kbd>⌃⌥D</kbd>, say "scroll down" or "approve this pull request", and stop talking. ironpet ends the recording after 0.9 seconds of quiet, transcribes it and hands the text to a small agent loop that works from the front window's Accessibility tree. The loop is separate from the chat agent and keeps its own short context.
 
-It needs Desktop control and Voice on, and an Anthropic API key under **Settings → General → Built-in agent**. Without a key the pill says so and has an **Open Settings** button. The model is `claude-haiku-5-5` with thinking off and low effort.
+It needs Desktop control and Voice on, and a model. Pick one under **Settings → Screen → Desktop control → Desktop agent → Model**:
+
+| Model | Needs | Default model |
+|---|---|---|
+| Anthropic API key | An Anthropic key under **Settings → General → Built-in agent**. | `claude-haiku-5-5`, thinking off, low effort. |
+| OpenAI API key | An OpenAI key in the same place. ironpet sends Chat Completions requests and streams the tool calls. | `gpt-5-mini`, low reasoning effort. |
+| ChatGPT plan | The Codex CLI installed and signed in with ChatGPT (`codex login`). | Whatever Codex uses. |
+
+Leave **Model name** blank for the default, or type another model that provider accepts. Changing the provider clears the name. Without a key, or without the Codex CLI, the pill says what is missing and has an **Open Settings** button, and no request is sent. If Codex is installed but not signed in, the pill tells you to run `codex login` in Terminal.
+
+The ChatGPT plan runs `codex app-server` in the background with its shell, web search, plugins, browser and MCP servers turned off, and gives it only the desktop agent's own tools. Each request is an ephemeral, read-only thread in an empty folder. ironpet asks the app-server whether you are signed in and never reads Codex's credential files. A Claude subscription login is not offered, because Anthropic's terms do not allow it for this use.
 
 | Setting | Key | Notes |
 |---|---|---|
 | Shortcut | `hotkeys.desktopAgent` | Default <kbd>⌃⌥D</kbd>. Empty turns it off. Settings → Screen → Desktop control → Desktop agent. |
 | End of message pause | `desktopControl.agentEndPauseSeconds` | Default 0.9 seconds, 0.3 to 5. How long you stay quiet before the request starts. Chat's own pause is separate. |
+| Model provider | `desktopControl.agentProvider` | `anthropic` (default), `openai` or `chatgpt`. |
+| Model name | `desktopControl.agentModel` | Empty (default) uses the provider's default model. |
 
 How a request runs:
 
@@ -81,6 +94,10 @@ Before anything that looks like sending, deleting, paying or typing a password, 
 To stop, press the shortcut again or press <kbd>⎋</kbd> twice. Touching the keyboard, clicking, scrolling or moving the pointer a long way pauses the request, and the shortcut resumes it. Nothing pauses while a question waits.
 
 The same app, window, password and screen capture rules as the tools above apply, because the agent uses them.
+
+### From the chat
+
+A chat agent can start the same loop with `desktop_do(task)`, for a multi-step task in the front window ("click Merge in the open PR"). The loop shows the same pill and marker, asks before sending, deleting or paying, pauses on your keyboard or mouse, and stops on <kbd>⎋</kbd> twice, or on the shortcut when Voice is on. The tool returns when the loop ends. A task you stop or refuse comes back as an error, so the agent cannot report it as done. A second call while the loop is running, or while the shortcut is recording, returns a busy error. It does not need Voice, only Desktop control and the model you picked for the desktop agent.
 
 ### The timing table
 

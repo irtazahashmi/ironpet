@@ -405,12 +405,33 @@ package struct Config: Codable, Equatable {
     /// Desktop control: agents you run in ironpet read and operate other apps through Accessibility (the `desktop_*` MCP tools). Off by
     /// default. Actions on elements that say send, pay, delete, submit or buy always wait for your approval.
     package struct DesktopControl: Codable, Equatable {
-        package init(enabled: Bool = false, agentEndPauseSeconds: Double = DesktopControl.defaultAgentEndPauseSeconds) {
+        package init(enabled: Bool = false, agentEndPauseSeconds: Double = DesktopControl.defaultAgentEndPauseSeconds,
+                     agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "") {
             self.enabled = enabled
             self.agentEndPauseSeconds = agentEndPauseSeconds
+            self.agentProvider = agentProvider
+            self.agentModel = agentModel
+        }
+
+        // Config files from before the provider choice lack these keys, and each missing key keeps its default.
+        package init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
+            agentEndPauseSeconds = try c.decodeIfPresent(Double.self, forKey: .agentEndPauseSeconds) ?? agentEndPauseSeconds
+            agentProvider = (try? c.decodeIfPresent(DesktopAgentProvider.self, forKey: .agentProvider)) ?? agentProvider
+            agentModel = try c.decodeIfPresent(String.self, forKey: .agentModel) ?? agentModel
         }
 
         package var enabled = false
+        /// Which model the desktop agent runs on: an Anthropic key, an OpenAI key, or the ChatGPT plan through the Codex CLI.
+        package var agentProvider = DesktopAgentProvider.anthropic
+        /// The model for `agentProvider`. Empty means that provider's default (`DesktopAgentProvider.defaultModel`).
+        package var agentModel = ""
+        /// The model the next request uses: `agentModel`, or the provider's default when it is blank.
+        package var effectiveAgentModel: String {
+            let model = agentModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            return model.isEmpty ? agentProvider.defaultModel : model
+        }
         /// The desktop agent's shortcut ends a recorded request after this long without speech. Shorter than a chat message's
         /// `voiceMode.endPauseSeconds`, because a command is one short sentence and every second counts.
         package var agentEndPauseSeconds = DesktopControl.defaultAgentEndPauseSeconds
@@ -1171,6 +1192,7 @@ package struct Config: Codable, Equatable {
         c.desktopControl.agentEndPauseSeconds = c.desktopControl.agentEndPauseSeconds.isFinite
             ? min(DesktopControl.agentEndPauseRange.upperBound, max(DesktopControl.agentEndPauseRange.lowerBound, c.desktopControl.agentEndPauseSeconds))
             : DesktopControl.defaultAgentEndPauseSeconds
+        c.desktopControl.agentModel = c.desktopControl.agentModel.trimmingCharacters(in: .whitespacesAndNewlines)
         if c.meetings.summaryModel?.trimmingCharacters(in: .whitespaces).isEmpty == true { c.meetings.summaryModel = nil }
         c.meetings.ignoredMicApps = MicIgnoreList.normalized(c.meetings.ignoredMicApps)
         c.screenCapture.retentionDays = min(365, max(1, c.screenCapture.retentionDays))

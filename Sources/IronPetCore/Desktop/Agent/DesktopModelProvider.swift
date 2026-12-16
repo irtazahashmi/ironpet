@@ -59,10 +59,13 @@ package protocol DesktopModelProvider: Sendable {
               run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn
     /// Opens the connection early, while the user is still talking.
     func warm() async
+    /// The most model turns one request may take, or nil for the loop's own limit.
+    var turnLimit: Int? { get }
 }
 
 extension DesktopModelProvider {
     package func warm() async {}
+    package var turnLimit: Int? { nil }
 }
 
 /// An HTTP request for a streamed model answer.

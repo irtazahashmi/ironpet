@@ -12,11 +12,38 @@ package final class DesktopAPI {
         self.settings = settings
     }
 
+    /// Runs a task in the desktop agent's loop and returns how it ended, or nil when that loop already has a request. The app sets it.
+    package var runTask: (@MainActor (String) async -> DesktopAgentResult?)?
+
     package var enabled: Bool { settings.config.desktopControl.enabled }
 
     /// Runs one `desktop_*` tool by name. The MCP endpoint calls it with the agent's arguments.
     package func callTool(_ name: String, _ args: [String: Any]) async -> Result<DesktopOutput, DesktopService.Failure> {
-        await service.call(name, args)
+        if name == "desktop_do" { return await doTask(args["task"] as? String) }
+        return await service.call(name, args)
+    }
+
+    /// `desktop_do`: the same loop as the shortcut, with the same questions in the pill, marker, pause and stop. A request that ended
+    /// without finishing is an error, so the chat agent does not report it as done.
+    private func doTask(_ task: String?) async -> Result<DesktopOutput, DesktopService.Failure> {
+        guard enabled else { return .failure(.init(message: "Desktop control is off. The user turns it on in ironpet Settings under Screen.")) }
+        guard let task = task?.trimmingCharacters(in: .whitespacesAndNewlines), !task.isEmpty else { return .failure(.init(message: "task is required.")) }
+        guard let runTask else { return .failure(.init(message: "The desktop agent is not available right now.")) }
+        guard let result = await runTask(task) else {
+            return .failure(.init(message: "The desktop agent is busy with another request. Try again when it has finished."))
+        }
+        return Self.outcome(result)
+    }
+
+    static func outcome(_ result: DesktopAgentResult) -> Result<DesktopOutput, DesktopService.Failure> {
+        let actions = result.actions.isEmpty ? "Actions taken: none." : "Actions taken: " + result.actions.joined(separator: ", ") + "."
+        switch result.kind {
+        case .done: return .success(.value("Done. \(result.summary)\n\(actions)"))
+        case .stopped: return .failure(.init(message: "The user stopped the desktop agent before it finished. \(actions)"))
+        case .declined: return .failure(.init(message: "The user refused a confirmation, so the desktop agent cancelled the task. \(actions)"))
+        case .failed: return .failure(.init(message: "The desktop agent failed: \(result.summary)\n\(actions)"))
+        case .ignored: return .failure(.init(message: "The desktop agent found no request in the task."))
+        }
     }
 
     /// Opens a web address in a browser, by name or bundle id, or the frontmost browser when nil.
