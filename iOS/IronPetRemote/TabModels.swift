@@ -403,7 +403,21 @@ final class AlertsModel: SocketModel {
     private(set) var alerts: [RemoteAlert] = []
     var notice: String?
 
+    /// The alerts the phone's database holds for the paired Mac (`localOnly`, which the phone's tabs use), read without asking the Mac.
+    /// The demo Mac is the only screen left that reads them live.
+    @ObservationIgnored var local: LocalAlerts?
+    @ObservationIgnored var localOnly = false
+    /// Where Ask Ghost goes: the paired Mac. Nil without one, and then it says a Mac is needed.
+    @ObservationIgnored var actions: IronPetClient?
+
+    static let needsMac = "This needs your Mac, and it can't be reached now. Try again when it is back."
+
     override func reload() async {
+        if localOnly {
+            alerts = (try? local?.list()) ?? []
+            loaded = true
+            return
+        }
         if let list = await read({ try await self.client.alerts() }) { alerts = list }
     }
 
@@ -411,16 +425,36 @@ final class AlertsModel: SocketModel {
         if event.kind == RemoteEvent.alertsChanged { debouncer.run("alerts") { [weak self] in await self?.reload() } }
     }
 
+    /// Dismissing writes to the phone's database and goes to the Mac with the next sync, so it needs no answer from the Mac.
     func dismiss(_ alert: RemoteAlert) async {
+        if localOnly {
+            try? local?.dismiss(alert.id)
+            await reload()
+            return
+        }
         if await run({ try await self.client.dismissAlert(id: alert.id) }) != nil { await reload() }
     }
 
     func dismissAll() async {
+        if localOnly {
+            try? local?.dismissAll()
+            await reload()
+            return
+        }
         if await run({ try await self.client.dismissAllAlerts() }) != nil { await reload() }
     }
 
+    /// Ghost answers in the chat on the Mac, so Ask Ghost needs the Mac.
     func ask(_ alert: RemoteAlert) async {
-        if await run({ try await self.client.askAboutAlert(id: alert.id) }) != nil { notice = "Sent to Ghost. The answer is in the chat on your Mac." }
+        notice = nil
+        guard let remote = actions ?? (localOnly ? nil : client) else { notice = Self.needsMac; return }
+        notice = await run({ try await remote.askAboutAlert(id: alert.id) }) != nil ? "Sent to Ghost. The answer is in the chat on your Mac." : failureNotice()
+    }
+
+    /// An answer of the Mac in its own words, else that the Mac is needed.
+    private func failureNotice() -> String {
+        if let lastError, !RequestRetry.isTransient(lastError), let message = errorMessage { return message }
+        return Self.needsMac
     }
 }
 

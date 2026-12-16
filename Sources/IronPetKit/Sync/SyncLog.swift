@@ -58,6 +58,8 @@ package enum SyncLog {
         wordTerm: ["value"],
         // A session id comes back when a finished session is asked about again, so its delete is not final.
         codingSession: codingSessionFields,
+        // An automation raises an alert again under the same id after it was dismissed.
+        alert: alertFields,
     ]
 
     /// Whether a record with this tombstone is deleted, given the stored version of each of its fields. A record with no tombstone is

@@ -15,6 +15,8 @@ struct AppTabs: View {
     @State private var dashboards: DashboardsModel
     /// The coding sessions of the paired Mac, from the phone's database. Mark as seen and Ask Ghost still go to the Mac.
     @State private var agents: AgentsModel
+    /// The alerts of the paired Mac, from the phone's database. Dismissing works offline, and Ask Ghost still goes to the Mac.
+    @State private var alerts: AlertsModel
     /// The paired Mac's live screens. Nil with no Mac paired.
     @State private var live: MacLiveScreens?
     @Environment(\.scenePhase) private var scenePhase
@@ -42,14 +44,20 @@ struct AppTabs: View {
         _dashboards = State(initialValue: dashboards)
         let agents = AgentsModel(client: client, events: NoEvents(), network: phone.sync.health, onUnauthorized: {})
         // A pairing made before node ids were exchanged learns its Mac's node at the first sync, so the node is read at each load.
-        agents.local = LocalCodingSessions(database: phone.agent.database, node: { [weak sync = phone.sync] in
+        let macNode: () -> String? = { [weak sync = phone.sync] in
             guard let pairing else { return nil }
             return sync?.pairings.first { $0.deviceID == pairing.deviceID }?.nodeID ?? pairing.nodeID
-        })
+        }
+        agents.local = LocalCodingSessions(database: phone.agent.database, node: macNode)
         agents.localOnly = true
         _agents = State(initialValue: agents)
+        let alerts = AlertsModel(client: client, events: NoEvents(), network: phone.sync.health, onUnauthorized: {})
+        alerts.local = LocalAlerts(database: phone.agent.database, node: macNode)
+        alerts.localOnly = true
+        _alerts = State(initialValue: alerts)
         let live = pairing.map { MacLiveScreens(pairing: $0, model: model, network: phone.sync.health, sync: phone.sync) }
         agents.actions = live?.client
+        alerts.actions = live?.client
         _live = State(initialValue: live)
         // A paired phone chats with its Mac until the person picks another place in the Chats list. The Mac's own chat opens through the
         // same path as a chat started from that list, so a message waiting in its outbox goes out when the Mac answers.
@@ -81,10 +89,10 @@ struct AppTabs: View {
                 agentsTab
                     .tabItem { Label("Agents", systemImage: AppTab.agents.symbol) }.tag(AppTab.agents)
             }
-            AppMoreView(model: model, phone: phone, memory: memory, automations: automations, dashboards: dashboards, makeDashboard: makeDashboardModel,
+            AppMoreView(model: model, phone: phone, alerts: alerts, memory: memory, automations: automations, dashboards: dashboards, makeDashboard: makeDashboardModel,
                         live: live, path: $morePath, pairComputer: openSettings)
                 .tabItem { Label("More", systemImage: AppTab.more.symbol) }
-                .badge((live?.alerts.alerts.count ?? 0) + automations.automations.filter(\.waitsForApproval).count + dashboards.badge + dashboards.waitingForApproval.count)
+                .badge((live == nil ? 0 : alerts.alerts.count) + automations.automations.filter(\.waitsForApproval).count + dashboards.badge + dashboards.waitingForApproval.count)
                 .tag(AppTab.more)
         }
         .themedTabBar()
@@ -103,7 +111,7 @@ struct AppTabs: View {
         .onChange(of: tab) { _, next in model.lastTab = next }
         // A sync run may have brought new rows, so the tabs that read the phone's database read it again.
         .onChange(of: phone.sync.revision) { _, _ in
-            Task { await inbox.reload(); await memory.reload(); await automations.reload(); await dashboards.reload(); await agents.reload() }
+            Task { await inbox.reload(); await memory.reload(); await automations.reload(); await dashboards.reload(); await agents.reload(); await alerts.reload() }
         }
         // The tab bar loses Agents when the Mac turns tracking off; leave the tab first so the selection never points at nothing.
         .onChange(of: tracksAgents) { _, tracks in if !tracks, tab == .agents { tab = .pet } }
@@ -113,13 +121,13 @@ struct AppTabs: View {
         }
         .task {
             Self.openDefaultMacChat(phone: phone, pairing: live?.pairing)
-            inbox.start(); memory.start(); dashboards.start(); automations.start(); agents.start()
+            inbox.start(); memory.start(); dashboards.start(); automations.start(); agents.start(); alerts.start()
             live?.start()
             deliverQueuedItems()
             if let live { Self.prepareMacChat(phone: phone, live: live) }
             sendWaitingSessionMessages()
         }
-        .onDisappear { inbox.stop(); memory.stop(); dashboards.stop(); automations.stop(); agents.stop(); live?.stop() }
+        .onDisappear { inbox.stop(); memory.stop(); dashboards.stop(); automations.stop(); agents.stop(); alerts.stop(); live?.stop() }
         .sheet(item: Binding(get: { phone.sync.health.problem }, set: { phone.sync.health.problem = $0 })) { problem in
             ProblemSheet(problem: problem) { phone.sync.health.problem = nil }
         }
@@ -324,11 +332,12 @@ struct NeedsComputerView: View {
     }
 }
 
-/// The More tab: dashboards, then the screens of the tabs. Alerts and Screen read the paired Mac live (#940, Screen undecided), and say
-/// how to pair one without it. Automations, Meetings, Memory and Dashboards run on the phone's data.
+/// The More tab: dashboards, then the screens of the tabs. Alerts read the phone's database and Screen reads the paired Mac live (Screen undecided), and both say
+/// how to pair a Mac without one. Automations, Meetings, Memory and Dashboards run on the phone's data.
 struct AppMoreView: View {
     let model: AppModel
     let phone: PhoneCore
+    let alerts: AlertsModel
     let memory: MemoryModel
     let automations: AutomationsModel
     let dashboards: DashboardsModel
@@ -347,7 +356,7 @@ struct AppMoreView: View {
                             HStack {
                                 Label("Alerts", systemImage: SharedSymbols.alerts)
                                 Spacer()
-                                if !live.alerts.alerts.isEmpty { Text("\(live.alerts.alerts.count)").foregroundStyle(.secondary) }
+                                if !alerts.alerts.isEmpty { Text("\(alerts.alerts.count)").foregroundStyle(.secondary) }
                             }
                         }.accessibilityIdentifier("more-alerts")
                     } else {
@@ -382,7 +391,7 @@ struct AppMoreView: View {
                 switch destination {
                 case .needsComputer(let title):
                     NeedsComputerView(title: title, detail: "\(title) come from a computer. Pair one in Settings.", open: pairComputer, ownsStack: false)
-                case .alerts: if let live { AlertsView(model: live.alerts) }
+                case .alerts: AlertsView(model: alerts)
                 case .automations: LocalAutomationsScreen(model: automations)
                 case .meetings: StandaloneMeetingsView(agent: phone.agent, sync: phone.sync)
                 case .memory: MemoryView(model: memory)

@@ -22,6 +22,8 @@ extension StandaloneDatabase {
             try tables.write()
             // A session that ended on the Mac keeps only its delete, so a day of sessions does not stay in the log.
             if outcome.records.contains(where: { $0.type == SyncLog.codingSession }) { try SyncLog.pruneEndedCodingSessions(db) }
+            // The same for an alert the Mac closed or the phone dismissed.
+            if outcome.records.contains(where: { $0.type == SyncLog.alert }) { try SyncLog.pruneEnded(db, SyncLog.alert) }
             var applied = SyncApplied(won: outcome.applied.count, created: outcome.created, joined: outcome.joined)
             applied.merged.automations = outcome.joined.filter { $0.type == SyncLog.automation }.count
             return applied

@@ -105,6 +105,7 @@ package final class IronPetAPI {
     package let agents: AgentsAPI
     /// The agents as records, with agent 1 the chat agent. Nil where there is no database to keep them.
     package let agentRecords: AgentRecordsAPI?
+    private var alertLog: AlertLog?
     /// The live Needs you list at the top of the Inbox: agents that wait for the user and the user's pull requests that wait. Mac app only for now: not in `session.hello`.
     package let needsYou: NeedsYouAPI
     /// Agent 1's chat, the one the Mac window and Telegram always used. `chats` finds any other agent's.
@@ -347,6 +348,13 @@ package final class IronPetAPI {
         applySyncedFiles()
     }
 
+    /// The alert log closes the alerts a paired phone dismissed once a sync applied its deletes, through the same call as a dismissal from
+    /// the phone's live screen, so a permission alert still refuses its request.
+    package func attach(alertLog log: AlertLog) {
+        log.dismiss = { [weak self] id in try? self?.alerts.dismiss(id) }
+        alertLog = log
+    }
+
     /// The job host is a synced setting, so the app attaches it with the database.
     package func attach(jobHost database: Database, thisName: @escaping () -> String) {
         jobHost = JobHostAPI(database: database, thisName: thisName)
@@ -402,6 +410,7 @@ package final class IronPetAPI {
 
     /// Changes from another node were applied: the stores read their tables again.
     private func syncedChanges() {
+        alertLog?.applyDismissals()
         automations.syncedInboxItemsArrived(tasks.reloadSynced())
         // A limit another device set applies to this Mac's audio.
         meetings.removeExpiredAudio()
