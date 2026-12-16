@@ -362,7 +362,8 @@ final class DesktopAgentController {
     /// Loads Parakeet in the background so the next press can listen live. A press before it is loaded uses the recorder.
     func warmLive() {
         warmMic()
-        guard !liveReady, !liveWarming, config().desktopControl.enabled, config().desktopControl.actWhileTalking,
+        // With Desktop control on, the speech model loads in the background at launch, for the recorder path too. This never opens the mic.
+        guard !liveReady, !liveWarming, config().desktopControl.enabled,
               let engine = OnDeviceSpeech.shared.engine as? FluidSpeechEngine else { return }
         liveWarming = true
         Task { [weak self] in

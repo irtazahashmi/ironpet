@@ -80,6 +80,10 @@ package final class DesktopAgent {
     package var blindLimit = 3
     /// Screenshots one request may take, asked for or owed.
     package var screenshotLimit = 30
+    /// Pictures kept in the history of one request. Older ones are dropped, and the tree text of their turn stays. Dropping one changes
+    /// the start of the prompt, so the provider's prompt cache is rewritten from there: a low number costs more, not less (REPORT.md,
+    /// S155). This only keeps a long canvas request inside the context window.
+    package var pictureHistoryLimit = 12
 
     package private(set) var state: State = .idle {
         didSet { if state != oldValue { onState(state) } }
@@ -583,11 +587,22 @@ package final class DesktopAgent {
             history.append(.assistant(text: outcome.text.isEmpty && outcome.calls.isEmpty ? "(no reply)" : outcome.text, calls: outcome.calls))
             // A turn with no calls has no results to carry, and an empty results message is not valid for the providers.
             history.append(turnResults.isEmpty ? .user(screenText) : .results(turnResults, screen: screenText, image: shot))
+            trimPictures(&history)
         }
         endReason = "turn limit (\(turnLimit))"
         lastRequest = request
         limitNote = "You stopped earlier after \(turnLimit) steps. What you had said last: \(lastText.isEmpty ? "(nothing)" : lastText). Look at the screen as it is now, then do only what is left."
         return DesktopAgentResult(kind: .failed, path: path, summary: "I stopped after \(turnLimit) steps. \(lastText.isEmpty ? "" : "Last I said: \(lastText) ")Say continue to go on from here.")
+    }
+
+    /// Drops the oldest pictures beyond `pictureHistoryLimit`. The newest picture is never dropped.
+    private func trimPictures(_ history: inout [DesktopMessage]) {
+        var seen = 0
+        for index in history.indices.reversed() {
+            guard case .results(let results, let screen, let image) = history[index], image != nil else { continue }
+            seen += 1
+            if seen > pictureHistoryLimit { history[index] = .results(results, screen: screen + "\n(The picture of this turn was dropped to save space.)", image: nil) }
+        }
     }
 
     /// A press, click or hover that returned success while the tree and the picture stayed the same did not visibly do anything. The
