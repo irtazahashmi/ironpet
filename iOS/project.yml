@@ -199,6 +199,8 @@ targets:
     dependencies:
       - package: IronPetKit
         product: IronPetKit
+      - target: IronPetWatchComplication
+        embed: true
     info:
       path: IronPetWatch/Info.plist
       properties:
@@ -207,12 +209,38 @@ targets:
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         WKCompanionAppBundleIdentifier: dev.ironpet.app
         WKApplication: true
+        CFBundleURLTypes:
+          - CFBundleURLName: dev.ironpet.app.watchkitapp
+            CFBundleURLSchemes:
+              - ironpet-watch
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.ironpet.app.watchkitapp
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "4"
+  IronPetWatchComplication:
+    type: app-extension
+    platform: watchOS
+    sources:
+      - IronPetWatchComplication
+    dependencies:
+      - package: IronPetKit
+        product: IronPetKit
+    info:
+      path: IronPetWatchComplication/Info.plist
+      properties:
+        CFBundleDisplayName: IronPet
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ironpet.app.watchkitapp.complication
+        GENERATE_INFOPLIST_FILE: NO
+        TARGETED_DEVICE_FAMILY: "4"
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
   IronPetRemoteTests:
     type: bundle.unit-test
     platform: iOS
@@ -258,6 +286,7 @@ schemes:
         IronPetWidget: all
         IronPetShare: all
         IronPetWatch: all
+        IronPetWatchComplication: all
     test:
       targets:
         - IronPetRemoteTests
@@ -266,3 +295,4 @@ schemes:
     build:
       targets:
         IronPetWatch: all
+        IronPetWatchComplication: all
