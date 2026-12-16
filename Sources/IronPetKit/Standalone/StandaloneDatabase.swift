@@ -133,6 +133,8 @@ public final class StandaloneDatabase: @unchecked Sendable {
             excludeFromBackup(directory.appendingPathComponent(name))
         }
         importLegacyFiles(from: directory, step: importStep)
+        // A database from before pruning is pruned and shrunk once, off the calling thread.
+        database.compactHistoryInBackground { try SyncLog.pruneReplacedDashboards($0, limit: 5000) }
     }
 
     /// The node id of the job host as this phone knows it: the Mac that recorded itself as host, otherwise the lowest of the Macs it

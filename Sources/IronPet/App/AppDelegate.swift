@@ -529,6 +529,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Chats and meetings are files: the change log logs them as they are saved, and catches up here on any it missed.
         let syncFiles = SyncFiles(database: database)
         SyncFiles.shared = syncFiles
+        // A database from before pruning is pruned and shrunk once, off the main thread.
+        database.compactHistoryInBackground { try SyncLog.pruneReplacedDashboards($0, limit: 5000) }
         // Named voices sync to the paired devices. The log holds each voiceprint sealed under the voice store's key.
         // The key loads on a background queue and without a dialog. When the Keychain would ask, the voices stay locked until a
         // meeting or Settings needs them, and the catch-up runs then.

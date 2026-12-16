@@ -219,6 +219,7 @@ package final class SyncFiles: @unchecked Sendable {
             for (record, path, stamp) in records {
                 try SyncLog.log(db, record, agent: baseline ? .default : agent(record.id))
                 try Self.remember(db, path: path, type: SyncLog.dashboard, id: record.id, stamp: stamp)
+                try SyncLog.pruneReplacedDashboards(db, id: record.id)
             }
             for id in try Self.ids(db, SyncLog.dashboard, under: rootKey) where !present.contains(id) {
                 try SyncLog.logDelete(db, SyncLog.dashboard, id, agent: agent(id))
@@ -256,6 +257,7 @@ package final class SyncFiles: @unchecked Sendable {
             guard text != nil || (logged[Self.viewField].map { $0 != "null" } ?? false) else { return }
             let stamp: Database.Value = text == nil ? nil : ISO8601DateFormatter().string(from: date)
             try SyncLog.log(db, SyncLog.Snapshot(type: SyncLog.dashboard, id: id, fields: [(Self.viewField, value), (Self.viewedField, stamp)]), agent: nil)
+            try SyncLog.pruneReplacedDashboards(db, id: id)
         }
     }
 

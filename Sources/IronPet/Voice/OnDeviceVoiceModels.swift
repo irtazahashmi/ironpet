@@ -59,6 +59,7 @@ final class OnDeviceVoiceModels: ObservableObject {
     /// Moves Kokoro out of `~/.cache` before the first check of the files, so an existing download counts as downloaded.
     static let shared: OnDeviceVoiceModels = {
         migrateLegacySpeechFiles()
+        WhisperModelStore.cleanUpAll()
         return OnDeviceVoiceModels()
     }()
 

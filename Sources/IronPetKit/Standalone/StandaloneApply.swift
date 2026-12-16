@@ -24,6 +24,8 @@ extension StandaloneDatabase {
             if outcome.records.contains(where: { $0.type == SyncLog.codingSession }) { try SyncLog.pruneEndedCodingSessions(db) }
             // The same for an alert the Mac closed or the phone dismissed.
             if outcome.records.contains(where: { $0.type == SyncLog.alert }) { try SyncLog.pruneEnded(db, SyncLog.alert) }
+            // A dashboard field keeps only its newest change; the replaced ones are history no peer needs.
+            try SyncLog.pruneReplacedDashboards(db, in: outcome.records)
             var applied = SyncApplied(won: outcome.applied.count, created: outcome.created, joined: outcome.joined)
             applied.merged.automations = outcome.joined.filter { $0.type == SyncLog.automation }.count
             return applied
