@@ -1,286 +1,434 @@
 "use client";
 
-import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
+import { rows, sheet, type Row } from "@/components/ghost/atlas";
 
-type StepId = "ask" | "remember" | "background" | "charge";
+type StepId = "ask" | "remember" | "acts" | "charge";
+
+type Bullet = {
+  tone: "blue" | "peach" | "violet";
+  icon: "mic" | "screen" | "phone" | "book" | "wave" | "folder" | "terminal" | "pen" | "radar" | "pause" | "key";
+  text: string;
+};
 
 type Step = {
   id: StepId;
-  num: string;
   title: string;
   summary: string;
-  bullets: string[];
-  docHref: string;
-  docLabel: string;
+  aura: "ask" | "remember" | "acts" | "charge";
+  spriteRow: Row;
+  bullets: Bullet[];
 };
 
 const steps: Step[] = [
   {
     id: "ask",
-    num: "01",
-    title: "Ask or summon",
-    summary: "Click Ghost, press ⇧⌥⌘G to ask about your screen, or talk hands-free on Mac or iPhone.",
+    title: "Ask",
+    summary: "Click Ghost, press ⌥⌘G, or say \"Hey Ghost\". Type or talk from your Mac or iPhone.",
+    aura: "ask",
+    spriteRow: rows.waving,
     bullets: [
-      "Press ⇧⌥⌘G to ask about your front window, or drag around any chart, email or form.",
-      "Click Ghost to chat, dictate into any app, or trigger voice mode from your iPhone Action button.",
-      "Zero copy-pasting. Your pet sees only what you explicitly share.",
+      { tone: "blue", icon: "mic", text: "Talk hands-free or type in any window" },
+      { tone: "peach", icon: "screen", text: "Press ⇧⌥⌘G to ask about what's on screen" },
+      { tone: "violet", icon: "phone", text: "Pick up the same chat from your iPhone" },
     ],
-    docHref: "/docs/screen/",
-    docLabel: "Screen help & voice",
   },
   {
     id: "remember",
-    num: "02",
-    title: "It remembers locally",
-    summary: "Builds plain, editable Memory pages for every person, project, and preference right on your Mac.",
+    title: "It remembers",
+    summary: "Context from past chats and meetings stays as plain files on your Mac.",
+    aura: "remember",
+    spriteRow: rows.working,
     bullets: [
-      "Learns who leads each project, what you promised, and how you prefer replies written.",
-      "Every page is plain and editable. Rename, merge, inspect sources, or delete anytime.",
-      "Stored locally in ~/.ironpet on your Mac, never synced to an ironpet cloud.",
+      { tone: "blue", icon: "book", text: "Learns people, projects and promises" },
+      { tone: "peach", icon: "wave", text: "Records meetings locally with speaker labels" },
+      { tone: "violet", icon: "folder", text: "Editable Markdown in ~/.ironpet" },
     ],
-    docHref: "/docs/memory/",
-    docLabel: "How Memory works",
   },
   {
-    id: "background",
-    num: "03",
-    title: "It works in the background",
-    summary: "Summarizes calls into Inbox items, runs URL/GitHub/command watchers, and tracks coding agents.",
+    id: "acts",
+    title: "It acts",
+    summary: "Tracks coding agents, drafts replies in any app, and runs quiet background watchers.",
+    aura: "acts",
+    spriteRow: rows.jumping,
     bullets: [
-      "Turns Zoom, Teams, Slack or room recordings into clean notes and Inbox follow-ups.",
-      "Runs scheduled URL, GitHub, email or script watchers and pops a bubble only when something changes.",
-      "Tracks Claude Code, Cursor, Codex, Gemini CLI, Copilot and Pi without slowing them down.",
+      { tone: "blue", icon: "terminal", text: "Watches Claude Code, Cursor and Codex live" },
+      { tone: "peach", icon: "pen", text: "Drafts replies in place with ⌃⌥R" },
+      { tone: "violet", icon: "radar", text: "Runs PR, CI and URL checks in the background" },
     ],
-    docHref: "/docs/automations/",
-    docLabel: "Automations & Inbox",
   },
   {
     id: "charge",
-    num: "04",
     title: "You stay in charge",
-    summary: "Risky commands and actions pause for Allow / Deny right beside your pet (or on your iPhone). Press Esc to cancel.",
+    summary: "It asks before it runs a command, edits a file, or sends a message.",
+    aura: "charge",
+    spriteRow: rows.waiting,
     bullets: [
-      "Command and edit approvals appear right next to Ghost. Hit ⌘↩ to allow or Esc to cancel.",
-      "Away from your desk? Answer the exact same Allow / Deny card from the iPhone app.",
-      "Voice, meetings, screen help, Telegram and iPhone sync all stay off until you turn them on.",
+      { tone: "blue", icon: "pause", text: "Every command pauses for Allow or Deny" },
+      { tone: "peach", icon: "phone", text: "Approve from beside Ghost or your iPhone" },
+      { tone: "violet", icon: "key", text: "Keys stay in Apple Keychain, never our cloud" },
     ],
-    docHref: "/docs/privacy/",
-    docLabel: "Privacy & permissions",
   },
 ];
 
-export function HowItWorks() {
-  const [activeId, setActiveId] = useState<StepId>("ask");
-  const [approvalState, setApprovalState] = useState<"pending" | "allowed" | "denied">("pending");
-
-  const active = steps.find((s) => s.id === activeId) ?? steps[0];
-
-  function selectStep(id: StepId) {
-    setActiveId(id);
-    if (id === "charge") setApprovalState("pending");
+function BulletIcon({ icon }: { icon: Bullet["icon"] }) {
+  switch (icon) {
+    case "mic":
+      return (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="6" y="2.25" width="4" height="6.5" rx="2" />
+          <path d="M3.75 7.5a4.25 4.25 0 0 0 8.5 0M8 11.75v2" />
+        </svg>
+      );
+    case "screen":
+      return (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="2" y="3" width="12" height="8.5" rx="1.75" />
+          <path d="M5.75 13.75h4.5M8 11.5v2.25" />
+        </svg>
+      );
+    case "phone":
+      return (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="4.5" y="1.75" width="7" height="12.5" rx="1.75" />
+          <path d="M7.25 11.75h1.5" />
+        </svg>
+      );
+    case "book":
+      return (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M2.5 3.25A1.75 1.75 0 0 1 4.25 1.5H13v11.25H4.25A1.75 1.75 0 0 0 2.5 14.5V3.25Z" />
+          <path d="M2.5 12.75A1.75 1.75 0 0 1 4.25 11H13" />
+        </svg>
+      );
+    case "wave":
+      return (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round">
+          <path d="M3 6.75v2.5M6.25 4.25v7.5M9.75 5.5v5M13 6.75v2.5" />
+        </svg>
+      );
+    case "folder":
+      return (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M2 4.5a1.5 1.5 0 0 1 1.5-1.5h2.6l1.3 1.5h5.1A1.5 1.5 0 0 1 14 6v5.5a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 11.5v-7Z" />
+        </svg>
+      );
+    case "terminal":
+      return (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="2" y="2.75" width="12" height="10.5" rx="2" />
+          <path d="M5 6.5 7 8 5 9.5M8.5 9.5h2.5" />
+        </svg>
+      );
+    case "pen":
+      return (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <path d="m10.75 2.75 2.5 2.5-7 7H3.75v-2.5l7-7Z" />
+        </svg>
+      );
+    case "radar":
+      return (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
+          <circle cx="8" cy="8" r="5.5" />
+          <circle cx="8" cy="8" r="2.25" />
+          <path d="M8 8 11.5 4.5" />
+        </svg>
+      );
+    case "pause":
+      return (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+          <path d="M6 4.25v7.5M10 4.25v7.5" />
+        </svg>
+      );
+    case "key":
+      return (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <circle cx="5.5" cy="8" r="2.75" />
+          <path d="M8.25 8h5.5M11.75 8v2" />
+        </svg>
+      );
   }
+}
+
+function StepSprite({ row }: { row: Row }) {
+  const [frame, setFrame] = useState(0);
+
+  useEffect(() => {
+    const prefersReduced =
+      typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (prefersReduced) return;
+
+    let idx = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const ms = Math.max(120, Math.round((row.durations[idx] ?? 0.16) * 1000));
+      timer = setTimeout(() => {
+        idx = (idx + 1) % row.durations.length;
+        setFrame(idx);
+        tick();
+      }, ms);
+    };
+    tick();
+    return () => clearTimeout(timer);
+  }, [row]);
+
+  const spriteScale = 0.48;
+  const w = 192 * spriteScale;
+  const h = 208 * spriteScale;
+  const bgW = 1536 * spriteScale;
+  const bgH = 2704 * spriteScale;
 
   return (
-    <div className="how-layout">
-      <ol className="how-steps" aria-label="How ironpet works">
-        {steps.map((step) => {
-          const isActive = step.id === active.id;
-          return (
-            <li key={step.id} className={`how-step${isActive ? " is-active" : ""}`}>
+    <span
+      className="how-aura-sprite"
+      aria-hidden="true"
+      style={{
+        width: `${w}px`,
+        height: `${h}px`,
+        backgroundImage: `url(${sheet.src})`,
+        backgroundSize: `${bgW}px ${bgH}px`,
+        backgroundPosition: `${-frame * w}px ${-row.index * h}px`,
+      }}
+    />
+  );
+}
+
+function MiniCard({
+  label,
+  time,
+  children,
+}: {
+  label: string;
+  time: string;
+  children: ReactNode;
+}) {
+  return (
+    <div className="how-mini-card">
+      <div className="how-mini-card-head">
+        <span className="how-mini-card-brand">
+          <img src="/icon.png" alt="" width={16} height={16} />
+          <span>{label}</span>
+        </span>
+        <span className="how-mini-card-time">{time}</span>
+      </div>
+      <div className="how-mini-card-rows">{children}</div>
+    </div>
+  );
+}
+
+export function HowItWorks() {
+  const [activeId, setActiveId] = useState<StepId>("remember");
+  const [approval, setApproval] = useState<"pending" | "allowed" | "denied">("pending");
+
+  return (
+    <div className="how-cards" role="region" aria-label="How ironpet works in four steps">
+      {steps.map((step, index) => {
+        const isActive = step.id === activeId;
+        return (
+          <article
+            key={step.id}
+            className={`how-card how-card-${step.aura}${isActive ? " is-active" : ""}`}
+            onClick={() => {
+              if (!isActive) setActiveId(step.id);
+            }}
+          >
+            <div className="how-card-inner">
               <button
                 type="button"
-                className="how-step-trigger"
+                className="how-card-head"
                 aria-expanded={isActive}
-                onClick={() => selectStep(step.id)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setActiveId(step.id);
+                }}
               >
-                <span className="how-step-num" aria-hidden="true">
-                  {step.num}
-                </span>
-                <span className="how-step-copy">
-                  <strong>{step.title}</strong>
-                  <span>{step.summary}</span>
-                </span>
+                <h3 className="how-card-title">{step.title}</h3>
+                <p className="how-card-summary">{step.summary}</p>
               </button>
-              {isActive && (
-                <div className="how-step-detail">
-                  <ul>
-                    {step.bullets.map((bullet) => (
-                      <li key={bullet}>{bullet}</li>
+
+              {isActive ? (
+                <div className="how-card-expanded">
+                  <ul className="how-card-bullets">
+                    {step.bullets.map((b) => (
+                      <li key={b.text}>
+                        <span className={`how-bullet-icon is-${b.tone}`} aria-hidden="true">
+                          <BulletIcon icon={b.icon} />
+                        </span>
+                        <span>{b.text}</span>
+                      </li>
                     ))}
                   </ul>
-                  <Link className="text-link" href={step.docHref}>
-                    {step.docLabel}
-                  </Link>
+
+                  <div className="how-card-stage">
+                    {step.id === "ask" && (
+                      <MiniCard label="Voice → Ghost" time="10:50">
+                        <div className="how-mini-row">
+                          <span className="how-mini-glyph is-warm" aria-hidden="true">
+                            <i />
+                            <i />
+                            <i />
+                          </span>
+                          <div className="how-mini-copy">
+                            <strong>Prep Maya&apos;s brief &amp; check Claude</strong>
+                            <span>On-device Whisper · 0.3s</span>
+                          </div>
+                          <span className="how-mini-pill is-warm">Local</span>
+                        </div>
+                        <div className="how-mini-row">
+                          <span className="how-mini-glyph is-muted" aria-hidden="true">
+                            <i />
+                            <i />
+                            <i />
+                          </span>
+                          <div className="how-mini-copy">
+                            <strong>Active context attached</strong>
+                            <span>Front window · Lighthouse repo</span>
+                          </div>
+                          <span className="how-mini-pill">Ready</span>
+                        </div>
+                      </MiniCard>
+                    )}
+
+                    {step.id === "remember" && (
+                      <MiniCard label="Memory → ~/.ironpet" time="10:50">
+                        <div className="how-mini-row">
+                          <span className="how-mini-glyph is-warm" aria-hidden="true">
+                            <i />
+                            <i />
+                            <i />
+                          </span>
+                          <div className="how-mini-copy">
+                            <strong>Maya Chen · Q3 timeline</strong>
+                            <span>From Tue Design Review</span>
+                          </div>
+                          <span className="how-mini-pill is-warm">Loaded</span>
+                        </div>
+                        <div className="how-mini-row">
+                          <span className="how-mini-glyph is-muted" aria-hidden="true">
+                            <i />
+                            <i />
+                            <i />
+                          </span>
+                          <div className="how-mini-copy">
+                            <strong>Private scratch notes</strong>
+                            <span>Excluded from Memory</span>
+                          </div>
+                          <span className="how-mini-pill">Skipped</span>
+                        </div>
+                      </MiniCard>
+                    )}
+
+                    {step.id === "acts" && (
+                      <MiniCard label="Agents → 2 active" time="10:50">
+                        <div className="how-mini-row">
+                          <span className="how-mini-glyph is-green" aria-hidden="true">
+                            <i />
+                            <i />
+                            <i />
+                          </span>
+                          <div className="how-mini-copy">
+                            <strong>Claude Code · demo-app</strong>
+                            <span>24 login tests passed</span>
+                          </div>
+                          <span className="how-mini-pill is-green">Done</span>
+                        </div>
+                        <div className="how-mini-row">
+                          <span className="how-mini-glyph is-warm" aria-hidden="true">
+                            <i />
+                            <i />
+                            <i />
+                          </span>
+                          <div className="how-mini-copy">
+                            <strong>Mail reply · Sam Rivera</strong>
+                            <span>Draft ready in composer</span>
+                          </div>
+                          <span className="how-mini-pill is-warm">Drafted</span>
+                        </div>
+                      </MiniCard>
+                    )}
+
+                    {step.id === "charge" && (
+                      <MiniCard label="Approval → Paused" time="10:50">
+                        <div className="how-mini-row">
+                          <span className="how-mini-glyph is-warm" aria-hidden="true">
+                            <i />
+                            <i />
+                            <i />
+                          </span>
+                          <div className="how-mini-copy">
+                            <code>$ npm test -- login</code>
+                            <span>
+                              {approval === "pending"
+                                ? "Claude Code · Waiting for your yes"
+                                : approval === "allowed"
+                                  ? "Allowed · Running with your approval"
+                                  : "Denied · Nothing ran"}
+                            </span>
+                          </div>
+                          {approval === "pending" ? (
+                            <span className="how-mini-actions" onClick={(e) => e.stopPropagation()}>
+                              <button
+                                type="button"
+                                className="how-mini-btn is-allow"
+                                onClick={() => setApproval("allowed")}
+                              >
+                                Allow
+                              </button>
+                              <button
+                                type="button"
+                                className="how-mini-btn"
+                                onClick={() => setApproval("denied")}
+                              >
+                                Deny
+                              </button>
+                            </span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="how-mini-btn"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setApproval("pending");
+                              }}
+                            >
+                              Reset
+                            </button>
+                          )}
+                        </div>
+                        <div className="how-mini-row">
+                          <span className="how-mini-glyph is-muted" aria-hidden="true">
+                            <i />
+                            <i />
+                            <i />
+                          </span>
+                          <div className="how-mini-copy">
+                            <strong>iPhone mirror</strong>
+                            <span>Same Allow / Deny card in pocket</span>
+                          </div>
+                          <span className="how-mini-pill">Synced</span>
+                        </div>
+                      </MiniCard>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="how-card-collapsed-visual" aria-hidden="true">
+                  <div className="how-aura-blob is-left" />
+                  <div className="how-aura-blob is-right" />
+                  <div className="how-aura-rings">
+                    <span />
+                    <span />
+                    <span />
+                  </div>
+                  <StepSprite row={step.spriteRow} />
                 </div>
               )}
-            </li>
-          );
-        })}
-      </ol>
-
-      <div className="how-stage" aria-live="polite">
-        <div className="how-stage-head">
-          <span className="how-stage-badge">Step {active.num}</span>
-          <span className="how-stage-title">{active.title}</span>
-        </div>
-
-        <div className="how-stage-body">
-          {active.id === "ask" && (
-            <div className="how-visual how-visual-ask">
-              <div className="how-mini-win">
-                <div className="how-mini-bar">
-                  <span className="how-lights" aria-hidden="true">
-                    <i />
-                    <i />
-                    <i />
-                  </span>
-                  <span>Q3 Budget.xlsx</span>
-                  <kbd>⇧⌥⌘G</kbd>
-                </div>
-                <div className="how-mini-sheet">
-                  <div className="how-sheet-row is-head">
-                    <span>Category</span>
-                    <span>Sep</span>
-                    <span>Oct</span>
-                  </div>
-                  <div className="how-sheet-row is-focus">
-                    <span>Cloud hosting</span>
-                    <span>$5,910</span>
-                    <span>$7,330 (+24%)</span>
-                  </div>
-                  <div className="how-sheet-row">
-                    <span>Design tools</span>
-                    <span>$1,140</span>
-                    <span>$1,140</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="how-prompt-card">
-                <div className="how-prompt-q">
-                  <span className="how-tag">You</span>
-                  <span>Why did October jump?</span>
-                </div>
-                <div className="how-prompt-a">
-                  <img src="/icon.png" alt="" width={22} height={22} />
-                  <span>
-                    Hosting rose <strong>24% (+$1,420)</strong> in October, mostly from the 6 Lisbon staging seats added
-                    Oct 4.
-                  </span>
-                </div>
-              </div>
             </div>
-          )}
 
-          {active.id === "remember" && (
-            <div className="how-visual how-visual-memory">
-              <div className="how-memory-card">
-                <div className="how-memory-top">
-                  <div>
-                    <span className="how-memory-kicker">Memory · Person</span>
-                    <h3>Maya Chen</h3>
-                  </div>
-                  <span className="how-pill-local">~/.ironpet</span>
-                </div>
-                <div className="how-memory-tags">
-                  <span>Project: Lighthouse</span>
-                  <span>Editable locally</span>
-                </div>
-                <ul className="how-memory-facts">
-                  <li>Owns the Lighthouse release calendar and signs off on builds.</li>
-                  <li>Prefers short bulleted updates over long status docs.</li>
-                  <li>Waiting on the revised Q3 timeline before Friday.</li>
-                </ul>
-                <div className="how-memory-foot">
-                  <span>Sources: Design Review · 2 chats</span>
-                  <span>Edit · Merge · Delete</span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {active.id === "background" && (
-            <div className="how-visual how-visual-bg">
-              <div className="how-feed">
-                <div className="how-feed-item">
-                  <span className="how-dot is-blue" aria-hidden="true" />
-                  <div>
-                    <strong>Design Review · Summary saved</strong>
-                    <span>2 action items added to Inbox · summary.md written locally</span>
-                  </div>
-                  <span className="how-time">2m</span>
-                </div>
-                <div className="how-feed-item">
-                  <span className="how-dot is-amber" aria-hidden="true" />
-                  <div>
-                    <strong>Vendor pricing watcher</strong>
-                    <span>Starter plan changed from $39 to $49/mo · Bubble shown</span>
-                  </div>
-                  <span className="how-time">18m</span>
-                </div>
-                <div className="how-feed-item">
-                  <span className="how-dot is-green" aria-hidden="true" />
-                  <div>
-                    <strong>Claude Code · ironpet</strong>
-                    <span>Running test suite · 42 passed, 0 failed</span>
-                  </div>
-                  <span className="how-time">Live</span>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {active.id === "charge" && (
-            <div className="how-visual how-visual-charge">
-              <div className="how-approval-card">
-                <div className="how-approval-head">
-                  <img src="/icon.png" alt="" width={24} height={24} />
-                  <div>
-                    <strong>Claude Code wants to run a command</strong>
-                    <span>Paused beside Ghost · synced to iPhone</span>
-                  </div>
-                </div>
-                <code className="how-approval-cmd">git push origin feat/auth-refresh</code>
-
-                {approvalState === "pending" ? (
-                  <div className="how-approval-actions">
-                    <button
-                      type="button"
-                      className="how-btn-deny"
-                      onClick={() => setApprovalState("denied")}
-                    >
-                      Deny <kbd>Esc</kbd>
-                    </button>
-                    <button
-                      type="button"
-                      className="how-btn-allow"
-                      onClick={() => setApprovalState("allowed")}
-                    >
-                      Allow <kbd>⌘↩</kbd>
-                    </button>
-                  </div>
-                ) : (
-                  <div className={`how-approval-result is-${approvalState}`}>
-                    <span>
-                      {approvalState === "allowed"
-                        ? "Allowed. The command ran with your explicit approval."
-                        : "Denied. Nothing ran, and the agent stopped cleanly."}
-                    </span>
-                    <button
-                      type="button"
-                      className="how-btn-reset"
-                      onClick={() => setApprovalState("pending")}
-                    >
-                      Reset
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
+            {index < steps.length - 1 && <span className="how-card-bridge" aria-hidden="true" />}
+          </article>
+        );
+      })}
     </div>
   );
 }
