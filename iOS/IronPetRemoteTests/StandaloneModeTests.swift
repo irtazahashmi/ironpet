@@ -374,7 +374,7 @@ final class StandaloneModeTests: XCTestCase {
         XCTAssertTrue(rows[2].status?.hasPrefix("Unreachable since") == true)
     }
 
-    /// #666, decision 7: the remote uses one Mac, the first or the one picked, and removing it moves on to the next.
+    /// #666, decision 7: the phone talks to one Mac, the first or the one picked, and removing it moves on to the next.
     func testRemoteModeUsesThePickedMacAndMovesOnWhenItIsRemoved() throws {
         let store = MemoryCredentialStore(mac("a"))
         try store.save(mac("b"))

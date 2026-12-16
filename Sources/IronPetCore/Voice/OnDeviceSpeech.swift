@@ -13,7 +13,7 @@ package enum VoiceProvider: String, Codable, CaseIterable, Equatable {
 package protocol OnDeviceSpeechEngine: Sendable {
     /// Transcribes 16 kHz mono samples in the range -1 to 1 with the engine `model` names, which is Parakeet or Whisper. Segment times are
     /// seconds from the first sample. Choosing the other engine than the last call unloads the last one.
-    func transcribe(samples: [Float], model: SpeechModelID, language: DictationLanguage) async throws -> [TimedSegment]
+    func transcribe(samples: [Float], model: SpeechModelID) async throws -> [TimedSegment]
     /// Loads the engine `model` names, so the first `transcribe` does not wait for it.
     func warmUp(model: SpeechModelID) async throws
     /// Transcribes a wake word chunk. Always Parakeet, and it never unloads Whisper. This is a protocol requirement so that a call
@@ -28,7 +28,7 @@ package protocol OnDeviceSpeechEngine: Sendable {
 
 extension OnDeviceSpeechEngine {
     package func transcribeForWakeWord(samples: [Float]) async throws -> [TimedSegment] {
-        try await transcribe(samples: samples, model: .parakeetUltra, language: .automatic)
+        try await transcribe(samples: samples, model: .parakeetUltra)
     }
 
     package func warmUp(model: SpeechModelID) async throws {}

@@ -51,16 +51,19 @@ public struct RemoteBubble: Codable, Equatable, Hashable, Identifiable, Sendable
     /// The buttons are the Mac's to press. `actions` is empty and the phone says "Answer on the Mac".
     public var macOnly: Bool
     public var expires: Date?
+    /// The stored notification the bubble announces. The desktop app opens it from the toast of the bubble.
+    public var notificationID: String?
 
     enum CodingKeys: String, CodingKey {
         case id, symbol, title, subtitle, body, lines, actions, expires
         case macOnly = "mac_only"
+        case notificationID = "notification_id"
     }
 
     public init(id: String, symbol: String = "bubble.left.fill", title: String, subtitle: String? = nil, body: String? = nil, lines: [String] = [],
-                actions: [RemoteBubbleAction] = [], macOnly: Bool = false, expires: Date? = nil) {
+                actions: [RemoteBubbleAction] = [], macOnly: Bool = false, expires: Date? = nil, notificationID: String? = nil) {
         self.id = id; self.symbol = symbol; self.title = title; self.subtitle = subtitle; self.body = body; self.lines = lines
-        self.actions = actions; self.macOnly = macOnly; self.expires = expires
+        self.actions = actions; self.macOnly = macOnly; self.expires = expires; self.notificationID = notificationID
     }
 
     public init(from decoder: Decoder) throws {

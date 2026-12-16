@@ -6,8 +6,6 @@ struct VoiceModelRows: View {
     let models: SpeechModelsModel
     /// Settings offers Remove. The setup does not.
     var allowsRemove = false
-    /// The dictation language, so the speech-to-text rows grade it. Automatic grades English, German and Croatian.
-    var dictation = DictationLanguage.automatic
 
     var body: some View {
         ForEach(SpeechModelKind.allCases, id: \.self) { kind in
@@ -44,7 +42,7 @@ struct VoiceModelRows: View {
             }
             if model.kind != .speakers {
                 // The row sits flat when it fits. Only a screen too narrow for it scrolls the row sideways.
-                let ratings = ModelRatingsView(model: model, focus: RatingFocus.codes(dictation: model.kind == .transcription ? dictation : .automatic),
+                let ratings = ModelRatingsView(model: model, focus: RatingFocus.codes(),
                                                sizeText: models.sizeText(model.id))
                 ViewThatFits(in: .horizontal) {
                     ratings
@@ -100,9 +98,10 @@ extension VoiceSettingsRows {
     }
 }
 
-/// The voice choices of Settings: the speech model, spoken replies on or off, and the language of dictation.
+/// The voice choices of Settings: the speech model, spoken replies on or off, and filler word removal.
 struct VoiceSettingsRows: View {
     @Bindable var agent: StandaloneAgentModel
+    let sync: StandaloneSync
 
     var body: some View {
         Section {
@@ -121,16 +120,16 @@ struct VoiceSettingsRows: View {
                 ForEach(KeepVoiceReady.allCases, id: \.self) { Text($0.label).tag($0) }
             }
             .accessibilityIdentifier("voice-keep-ready")
-            Picker("Dictation language", selection: $agent.voiceSettings.dictationLanguage) {
-                ForEach(DictationLanguage.allCases) { Text($0.title).tag($0) }
-            }.accessibilityIdentifier("voice-language")
             Toggle("Remove filler words", isOn: $agent.voiceSettings.removeFillerWords).accessibilityIdentifier("voice-remove-fillers")
+            NavigationLink { WordListView(model: agent.wordListModel, syncRevision: sync.revision) } label: {
+                LabeledContent("Word list", value: agent.wordListModel.rows.isEmpty ? "" : "\(agent.wordListModel.rows.count)")
+            }.accessibilityIdentifier("word-list-link")
         } header: {
             Text("Voice")
         } footer: {
-            Text("Dictation and voice mode run on this phone and need the models below. Replies are read aloud in voice mode only. Remove filler words takes \"um\", \"uh\" and stutters out of what you dictate. Pick the dictation language so words that are fillers only in it go too. Keep voice ready runs a muted audio engine in the background after a voice message, so the speech model stays loaded. It stops, and the model is released, when the time is up.")
+            Text("Dictation and voice mode run on this phone and need the models below. Replies are read aloud in voice mode only. Remove filler words takes \"um\", \"uh\" and stutters out of what you dictate. The language is detected from what you say, so words that are fillers only in one language go only from that language. Keep voice ready runs a muted audio engine in the background after a voice message, so the speech model stays loaded. It stops, and the model is released, when the time is up.")
         }
-        VoiceModelRows(models: agent.speech, allowsRemove: true, dictation: agent.voiceSettings.dictationLanguage)
+        VoiceModelRows(models: agent.speech, allowsRemove: true)
     }
 }
 

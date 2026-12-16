@@ -291,6 +291,8 @@ extension SyncLog {
         // Voices are kept in an encrypted file, not in a table, so the merge writes them here, after the clock: a voice two devices
         // named the same is merged into one, and that is logged as this node's change.
         if !replay { try db.voices?.apply(db, outcome.records.filter { $0.type == voice }.map(\.id)) }
+        // The word list is a table, written from the merged field of each term the batch touched.
+        if !replay { try WordTerms.apply(db, outcome.records.filter { $0.type == wordTerm }.map(\.id)) }
         return outcome
     }
 

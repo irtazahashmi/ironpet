@@ -4,7 +4,7 @@ import XCTest
 final class SpeechModelRatingsTests: XCTestCase {
     /// S1: every model carries a description, a size, languages, a speed level and a grade per rated language.
     func testTheCatalogDescribesEveryModel() {
-        for id in [SpeechModelID.parakeetUltra, .whisperTurbo, .kokoro, .supertonic3] {
+        for id in [SpeechModelID.parakeetUltra, .whisperTurbo, .whisperLargeV3, .kokoro, .supertonic3] {
             let model = SpeechModelCatalog.model(id)
             XCTAssertFalse(model.detail.isEmpty, "\(id) has a one-line description")
             XCTAssertFalse(model.detail.contains("\n"))
@@ -26,6 +26,8 @@ final class SpeechModelRatingsTests: XCTestCase {
         XCTAssertEqual(SpeechModelCatalog.model(.whisperTurbo).speedLevel, nil, "no published speed, so not rated")
         XCTAssertEqual(SpeechModelCatalog.model(.whisperTurbo).rating(for: "en"), .grade(.b))
         XCTAssertEqual(SpeechModelCatalog.model(.whisperTurbo).rating(for: "de"), .untested)
+        XCTAssertEqual(SpeechModelCatalog.model(.whisperLargeV3).rating(for: "en"), .grade(.b))
+        XCTAssertEqual(SpeechModelCatalog.model(.whisperLargeV3).rating(for: "de"), .untested)
     }
 
     func testParakeetUltraGradesGermanAtLeastAsWellAsCroatian() throws {
@@ -105,9 +107,8 @@ final class SpeechModelRatingsTests: XCTestCase {
         #endif
     }
 
-    func testTheFocusIsTheDictationLanguageOrTheBenchmarkedThree() {
+    func testTheFocusIsTheBenchmarkedThreeWhateverTheOldDictationLanguage() {
         XCTAssertEqual(RatingFocus.codes(), ["en", "de", "hr"])
-        XCTAssertEqual(RatingFocus.codes(dictation: .german), ["de"])
     }
 
     func testAnOldPhoneSettingDecodesWithKokoro() throws {

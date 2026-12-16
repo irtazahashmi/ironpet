@@ -61,7 +61,7 @@ final class AppModel {
     }
 
     /// Forgets one Mac on this phone: its token leaves the Keychain. Returns the pairing, so the caller can stop its loop and tell the
-    /// Mac. Removing the Mac remote mode uses makes the next one current; with none left the phone shows its own tabs.
+    /// Mac. Removing the Mac the phone talks to makes the next one current; with none left the phone shows its own tabs.
     @discardableResult
     func removePairing(deviceID: String) -> PairedDevice? {
         var devices = store.loadAll()

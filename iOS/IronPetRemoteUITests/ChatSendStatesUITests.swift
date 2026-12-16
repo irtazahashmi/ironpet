@@ -34,7 +34,7 @@ class ChatSendStatesUITests: XCTestCase {
         XCTAssertTrue(field.appears(timeout: 10))
         field.tap()
         field.typeText(server.pairingLink)
-        app.buttons["pair-button"].tap()
+        app.tapPairAndCloseSummary()
         let tab = app.tabBars.buttons["Chat"]
         XCTAssertTrue(tab.appears(timeout: 20))
         // Right after pairing the tab bar can still be animating in: the tap then lands at (-1, -1) and does nothing. Tap when the

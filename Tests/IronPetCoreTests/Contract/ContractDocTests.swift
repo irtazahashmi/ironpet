@@ -78,7 +78,7 @@ final class ContractDocTests: XCTestCase {
     // MARK: REST routes
 
     private func serverRoutes() throws -> [(verb: String, path: String)] {
-        let text = try source("Sources/IronPet/Remote/RemoteServer.swift")
+        let text = try source("Sources/IronPetServer/RemoteServer.swift")
         let found = matches(#"router\.(get|post|put|patch|delete|ws)\(\s*"(/v1/[^"]+)""#, in: text)
         return found.map { (verb: $0[1] == "ws" ? "GET" : $0[1].uppercased(), path: $0[2]) }
     }

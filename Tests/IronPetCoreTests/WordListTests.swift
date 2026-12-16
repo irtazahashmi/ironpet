@@ -1,14 +1,17 @@
 import XCTest
+import IronPetKit
 @testable import IronPetCore
 
 @MainActor
 final class WordListTests: XCTestCase {
     private var dir: URL!
+    private var database: Database!
     private var fileURL: URL { dir.appendingPathComponent("word-list.json") }
 
     override func setUp() async throws {
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-words-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        database = try Database(path: nil, migrations: AppMigrations.all)
     }
 
     override func tearDown() async throws {
@@ -16,7 +19,7 @@ final class WordListTests: XCTestCase {
     }
 
     private func vocabulary(entities: [String] = [], list: WordListStore? = nil) -> VoiceVocabulary {
-        VoiceVocabulary(wordList: list ?? WordListStore(url: fileURL), entityNames: { entities })
+        VoiceVocabulary(wordList: list ?? WordListStore(database: database), entityNames: { entities })
     }
 
     // S1
@@ -46,7 +49,7 @@ final class WordListTests: XCTestCase {
         let store = EntityMemoryStore(database: try Database(path: nil, migrations: AppMigrations.all))
         let project = ProjectKey(key: "github.com/you/ironpet", name: "IronPet", isRepo: true, workspace: URL(fileURLWithPath: "/Users/you/code/ironpet"))
         _ = try store.remember("A desktop pet", scope: .project, project: project, source: "chat:a").get()
-        let words = VoiceVocabulary(wordList: WordListStore(url: fileURL), entityNames: { store.entities().map(\.name) })
+        let words = VoiceVocabulary(wordList: WordListStore(database: database), entityNames: { store.entities().map(\.name) })
         let text = await words.correct("open iron pet settings")
         XCTAssertEqual(text, "open IronPet settings")
     }
@@ -63,12 +66,12 @@ final class WordListTests: XCTestCase {
     }
 
     func testRemovalPersistsAcrossReload() {
-        let list = WordListStore(url: fileURL)
+        let list = WordListStore(database: database)
         list.add("Langfuse", misheard: ["length fuse"])
         list.add("Kubernetes")
-        XCTAssertEqual(WordListStore(url: fileURL).terms.map(\.term), ["Langfuse", "Kubernetes"])
+        XCTAssertEqual(WordListStore(database: database).terms.map(\.term), ["Langfuse", "Kubernetes"])
         list.remove(id: "langfuse")
-        XCTAssertEqual(WordListStore(url: fileURL).terms.map(\.term), ["Kubernetes"])
+        XCTAssertEqual(WordListStore(database: database).terms.map(\.term), ["Kubernetes"])
     }
 
     func testMemoryStillCorrectsAfterListRemoval() async {
@@ -80,10 +83,10 @@ final class WordListTests: XCTestCase {
     }
 
     func testEditChangesSpellingAndForms() {
-        let list = WordListStore(url: fileURL)
+        let list = WordListStore(database: database)
         list.add("Langfuse", misheard: ["length fuse"])
         XCTAssertTrue(list.update(id: "langfuse", term: "LangFuse", misheard: ["lang few", "length fuse"]))
-        XCTAssertEqual(WordListStore(url: fileURL).terms, [WordTerm(term: "LangFuse", misheard: ["lang few", "length fuse"])])
+        XCTAssertEqual(WordListStore(database: database).terms, [WordTerm(term: "LangFuse", misheard: ["lang few", "length fuse"])])
         list.add("Other")
         XCTAssertFalse(list.update(id: "other", term: "langfuse", misheard: []))
     }

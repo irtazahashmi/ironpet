@@ -1,8 +1,7 @@
 import Foundation
 import IronPetKit
 
-/// The change log exchange routes, as calls on `IronPetAPI.sync`. Any paired device may call them; the phone's sync uses them in
-/// standalone mode only.
+/// The change log exchange routes, as calls on `IronPetAPI.sync`. Any paired device may call them; the phone's sync uses them.
 @MainActor
 package struct RemoteSync {
     package init(api: IronPetAPI) { self.api = api }

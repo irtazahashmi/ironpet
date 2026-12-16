@@ -99,10 +99,17 @@ final class SyncPeerTests: XCTestCase {
         let service = service(try database())
         let code = service.newPairingCode().code
         XCTAssertEqual(service.pair(code: code, deviceName: "Phone", publicKey: nil, nodeID: "phone 1"), .invalid("node_id must be a node id"))
-        XCTAssertEqual(service.pair(code: code, deviceName: "Phone", publicKey: nil, nodeID: phoneNode, kind: "tablet"), .invalid("device_kind must be phone or mac"))
+        XCTAssertEqual(service.pair(code: code, deviceName: "Phone", publicKey: nil, nodeID: phoneNode, kind: "tablet"), .invalid("device_kind must be phone, mac or windows"))
         guard case .accepted = service.pair(code: code, deviceName: "Mac B", publicKey: nil, nodeID: phoneNode, kind: "mac") else {
             return XCTFail("the code was used up by a refused request")
         }
+    }
+
+    func testAWindowsPairingIsAcceptedAndRecordedAsWindows() throws {
+        let service = service(try database())
+        _ = try pair(service, nodeID: phoneNode, kind: "windows")
+        XCTAssertEqual(service.devices.first?.kind, .windows)
+        XCTAssertEqual(service.store.peers.all().first?.kind, .windows)
     }
 
     func testAMacPairingIsRecordedAsAMac() throws {

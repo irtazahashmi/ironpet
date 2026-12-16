@@ -1,0 +1,401 @@
+import XCTest
+@testable import IronPetCore
+
+/// A desktop that records what the loop did to it.
+@MainActor
+final class FakeScreen: DesktopScreen {
+    var unavailable: String?
+    var apps: Set<String> = ["safari"]
+    var tree = "Frontmost app: Chrome\n[1] button \"Submit review\"\n[2] button \"Cancel\"\n[3] passwordfield"
+    var labels: [Int: String] = [1: "Submit review", 2: "Cancel"]
+    var secure: Set<Int> = [3]
+    var performed: [DesktopToolCall] = []
+    var reads = 0
+    var resets = 0
+    /// Runs inside `perform`, so a test can press a key while an action is under way.
+    var during: ((DesktopToolCall) -> Void)?
+    var result: (DesktopToolCall) -> DesktopToolResult = { _ in DesktopToolResult(text: "ok", how: "fake") }
+    var events: Events?
+    /// A question the screen's own rules raise while it performs a call, such as a key that quits an app.
+    var screenAsks: String?
+
+    final class Events { var list: [String] = [] }
+
+    func appExists(_ name: String) -> Bool { apps.contains(name.lowercased()) }
+    func reset() { resets += 1 }
+    func readTree() async -> DesktopTree { reads += 1; return DesktopTree(text: tree, count: 3) }
+    /// What each text read returns, in order. The last one repeats.
+    var textReads: [DesktopLines?] = []
+    var textReadCount = 0
+    var onTextRead: (() -> Void)?
+    func readLines(app: String?) async -> DesktopLines? {
+        defer { textReadCount += 1 }
+        onTextRead?()
+        guard !textReads.isEmpty else { return nil }
+        return textReads[min(textReadCount, textReads.count - 1)]
+    }
+    func target(of call: DesktopToolCall) async -> DesktopTarget {
+        let id = call.elementID ?? 0
+        return DesktopTarget(point: DesktopPoint(x: 10, y: 20), label: labels[id] ?? "", secure: secure.contains(id))
+    }
+
+    func perform(_ call: DesktopToolCall, approved: Bool, ask: @escaping (String) async -> Bool) async -> DesktopToolResult {
+        events?.list.append("perform \(call.name)")
+        performed.append(call)
+        during?(call)
+        if let question = screenAsks, !(await ask(question)) {
+            return DesktopToolResult(text: "error: the user declined", isError: true, declined: true)
+        }
+        return result(call)
+    }
+}
+
+/// A model that plays a script: one list of calls per turn. Each call goes through `run` the way a streamed one does.
+final class FakeProvider: DesktopModelProvider, @unchecked Sendable {
+    var name = "Fake model"
+    var script: [[DesktopToolCall]]
+    private(set) var histories: [[DesktopMessage]] = []
+
+    init(_ script: [[DesktopToolCall]]) { self.script = script }
+
+    func turn(history: [DesktopMessage], system: String, tools: [DesktopToolDef],
+              run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
+        let index = histories.count
+        histories.append(history)
+        var calls = index < script.count ? script[index] : []
+        for number in calls.indices {
+            calls[number].id = "turn\(index)-\(number)"
+            _ = await run(calls[number])
+        }
+        return DesktopTurn(text: calls.isEmpty ? "Nothing to do." : "", calls: calls, stopReason: "end_turn", headers: 0.01, firstCall: calls.isEmpty ? nil : 0.02, total: 0.03)
+    }
+}
+
+@MainActor
+final class DesktopAgentTests: XCTestCase {
+    var screen: FakeScreen!
+    var agent: DesktopAgent!
+    var provider: FakeProvider?
+    var logged: [String] = []
+    var markers: [DesktopPoint?] = []
+    var questions: [String] = []
+    var answers: [Bool] = []
+    var events = FakeScreen.Events()
+
+    override func setUp() async throws {
+        try await super.setUp()
+        screen = FakeScreen()
+        screen.events = events
+        agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { [unowned self] in screen.appExists($0) }))
+        agent.makeProvider = { [unowned self] in provider }
+        agent.writeLog = { [unowned self] in logged.append($0) }
+        agent.showMarker = { [unowned self] point in markers.append(point); if point != nil { events.list.append("marker") } }
+        agent.confirm = { [unowned self] question in
+            questions.append(question)
+            events.list.append("ask")
+            return answers.isEmpty ? false : answers.removeFirst()
+        }
+    }
+
+    private func call(_ name: String, _ args: [String: Any] = [:]) -> DesktopToolCall { DesktopToolCall(name: name, args: args) }
+    private func done(_ summary: String = "Finished.") -> DesktopToolCall { call("done", ["summary": summary]) }
+
+    private func run(_ text: String) async -> DesktopAgentResult {
+        await agent.run(transcript: text, timing: DesktopTiming())
+    }
+
+    // MARK: Fast path (S1, S5)
+
+    func testScrollDownRunsWithNoModelCallAndLogsATable() async {
+        agent.makeProvider = { XCTFail("the fast path must not ask for a model"); return nil }
+        let result = await run("scroll down")
+        XCTAssertEqual(result, DesktopAgentResult(kind: .done, path: "fast path, no model call", summary: "Done.", actions: ["scroll"]))
+        XCTAssertEqual(screen.performed.map(\.name), ["scroll"])
+        XCTAssertEqual(screen.reads, 0, "no tree is read for a fast path")
+        let table = try? XCTUnwrap(logged.first)
+        XCTAssertEqual(logged.count, 1)
+        for expected in ["fast path, no model call", "action scroll", "fake", "total (from shortcut)"] {
+            XCTAssertTrue(table?.contains(expected) ?? false, "\(expected) in \(table ?? "")")
+        }
+    }
+
+    func testAgainRepeatsTheLastFastPathCalls() async {
+        _ = await run("new tab")
+        let again = await run("again")
+        XCTAssertEqual(screen.performed.map(\.name), ["key", "key"])
+        XCTAssertEqual(again.path, "fast path (again)")
+    }
+
+    func testNoiseIsIgnored() async {
+        let result = await run("Thank you.")
+        XCTAssertEqual(result.kind, .ignored)
+        XCTAssertTrue(screen.performed.isEmpty)
+    }
+
+    func testAMissingAccessibilityGrantFailsBeforeAnythingRuns() async {
+        screen.unavailable = "ironpet has no Accessibility access."
+        let result = await run("scroll down")
+        XCTAssertEqual(result.kind, .failed)
+        XCTAssertEqual(result.summary, "ironpet has no Accessibility access.")
+        XCTAssertTrue(screen.performed.isEmpty)
+    }
+
+    func testAMissingKeySaysSoAndPointsToSettings() async {
+        agent.makeProvider = { nil }
+        let result = await run("approve this PR")
+        XCTAssertEqual(result.kind, .failed)
+        XCTAssertEqual(result.summary, agent.missingKey)
+        XCTAssertTrue(agent.missingKey.contains("Settings"))
+        XCTAssertEqual(screen.reads, 0)
+    }
+
+    // MARK: Model path
+
+    func testEachCallRunsAsItArrivesAndTheNextTurnSeesTheNewScreen() async {
+        provider = FakeProvider([[call("press", ["id": 2])], [done("Cancelled the dialog.")]])
+        let result = await run("close the dialog")
+        XCTAssertEqual(result, DesktopAgentResult(kind: .done, path: "Fake model", summary: "Cancelled the dialog.", actions: ["press"]))
+        XCTAssertEqual(screen.performed.map(\.name), ["press"])
+        guard let second = provider?.histories.last, second.count == 3 else { return XCTFail("history is \(String(describing: provider?.histories.last))") }
+        guard case .user(let first) = second[0] else { return XCTFail("first message is the request") }
+        XCTAssertTrue(first.contains("Request: close the dialog") && first.contains("Submit review"), first)
+        guard case .assistant(_, let calls) = second[1], case .results(let results, let after, _) = second[2] else { return XCTFail("shape") }
+        XCTAssertEqual(calls.map(\.name), ["press"])
+        XCTAssertEqual(results.map(\.call.id), ["turn0-0"])
+        XCTAssertTrue(after.contains("Frontmost app"))
+        let table = logged.first ?? ""
+        for expected in ["tree read", "model → 1st action (turn 1)", "action press", "model turn 1 headers", "total (from shortcut)", "Fake model"] {
+            XCTAssertTrue(table.contains(expected), "\(expected) in \(table)")
+        }
+    }
+
+    func testCallsAfterDoneAreSkipped() async {
+        provider = FakeProvider([[call("press", ["id": 2]), done(), call("press", ["id": 2])]])
+        let result = await run("close it")
+        XCTAssertEqual(result.summary, "Finished.")
+        XCTAssertEqual(screen.performed.count, 1)
+    }
+
+    func testAMalformedCallIsAnErrorTheModelSees() async {
+        var broken = call("press")
+        broken.malformed = true
+        provider = FakeProvider([[broken], [done()]])
+        _ = await run("press it")
+        XCTAssertTrue(screen.performed.isEmpty)
+        guard case .results(let results, _, _)? = provider?.histories.last?.last else { return XCTFail("no results") }
+        XCTAssertTrue(results[0].outcome.isError)
+    }
+
+    func testTheLoopStopsAfterTwelveTurns() async {
+        provider = FakeProvider(Array(repeating: [call("press", ["id": 2])], count: 20))
+        let result = await run("loop forever")
+        XCTAssertEqual(result.kind, .failed)
+        XCTAssertEqual(provider?.histories.count, 12)
+    }
+
+    // MARK: Confirmation (S2)
+
+    func testAButtonThatSubmitsShowsTheMarkerThenAsksThenRunsOnlyAfterYes() async {
+        provider = FakeProvider([[call("press", ["id": 1])], [done("Submitted.")]])
+        answers = [true]
+        let result = await run("submit the review")
+        XCTAssertEqual(result.kind, .done)
+        XCTAssertEqual(events.list, ["marker", "ask", "perform press"], "the marker comes first, the action only after the answer")
+        XCTAssertEqual(questions, ["Press \"Submit review\"?"])
+        XCTAssertTrue(logged[0].contains("confirm"))
+    }
+
+    func testANoCancelsTheRequestAndTheActionNeverRuns() async {
+        provider = FakeProvider([[call("press", ["id": 1])], [call("press", ["id": 2])], [done()]])
+        answers = [false]
+        let result = await run("submit the review")
+        XCTAssertEqual(result.kind, .declined)
+        XCTAssertTrue(screen.performed.isEmpty, "the action ran: \(screen.performed.map(\.name))")
+        XCTAssertEqual(provider?.histories.count, 1, "no second turn after a no")
+        XCTAssertTrue(logged[0].contains("declined"))
+    }
+
+    func testSilenceIsANo() async {
+        provider = FakeProvider([[call("press", ["id": 1])]])
+        answers = []
+        let result = await run("submit the review")
+        XCTAssertEqual(result.kind, .declined)
+        XCTAssertTrue(screen.performed.isEmpty)
+    }
+
+    func testTheModelsFlagAsksEvenForAnInnocentButton() async {
+        provider = FakeProvider([[call("press", ["id": 2, "needs_confirmation": true])], [done()]])
+        answers = [true]
+        _ = await run("cancel it")
+        XCTAssertEqual(questions.count, 1)
+        XCTAssertEqual(screen.performed.count, 1)
+    }
+
+    func testTypingIntoAPasswordFieldAsksFirst() async {
+        provider = FakeProvider([[call("set_value", ["id": 3, "text": "hunter2"])]])
+        answers = [false]
+        let result = await run("log in")
+        XCTAssertEqual(questions, ["Type into a password field?"])
+        XCTAssertEqual(result.kind, .declined)
+        XCTAssertTrue(screen.performed.isEmpty)
+    }
+
+    func testNothingIsAskedForAnOrdinaryButton() async {
+        provider = FakeProvider([[call("press", ["id": 2])], [done()]])
+        _ = await run("cancel")
+        XCTAssertTrue(questions.isEmpty)
+        XCTAssertEqual(screen.performed.count, 1)
+    }
+
+    func testAQuestionTheScreenAsksGoesThroughTheSamePillAndANoCancels() async {
+        provider = FakeProvider([[call("key", ["combo": "cmd+q"])], [done()]])
+        screen.screenAsks = "Quit Notes?"
+        answers = [false]
+        let result = await run("quit the app")
+        XCTAssertEqual(questions, ["Quit Notes?"])
+        XCTAssertEqual(result.kind, .declined)
+        XCTAssertEqual(provider?.histories.count, 1)
+    }
+
+    // MARK: Pause, resume and stop (S4)
+
+    private func waitUntil(_ what: String, _ condition: () -> Bool) async {
+        for _ in 0..<400 where !condition() { try? await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertTrue(condition(), what)
+    }
+
+    func testTouchingTheKeyboardPausesBeforeTheNextActionAndTheShortcutResumes() async {
+        provider = FakeProvider([[call("press", ["id": 2]), call("press", ["id": 2])], [done()]])
+        screen.during = { [unowned self] _ in if screen.performed.count == 1 { agent.receive(.key(code: 0)) } }
+        let task = agent.start(transcript: "press cancel twice")
+        await waitUntil("paused") { self.agent.state == .paused }
+        try? await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(screen.performed.count, 1, "the second action waits while paused")
+        agent.resume()
+        let result = await task?.value
+        XCTAssertEqual(screen.performed.count, 2)
+        XCTAssertEqual(result?.kind, .done)
+    }
+
+    func testAPauseDuringTheLastActionOfATurnHoldsTheNextModelTurn() async {
+        let fake = FakeProvider([[call("press", ["id": 2])], [done()]])
+        provider = fake
+        screen.during = { [unowned self] _ in agent.receive(.key(code: 0)) }
+        let task = agent.start(transcript: "go")
+        await waitUntil("paused") { self.agent.state == .paused }
+        try? await Task.sleep(nanoseconds: 150_000_000)
+        XCTAssertEqual(agent.state, .paused, "the pause is not overwritten")
+        XCTAssertEqual(fake.histories.count, 1, "the second model turn waits for the shortcut")
+        agent.resume()
+        let result = await task?.value
+        XCTAssertEqual(fake.histories.count, 2)
+        XCTAssertEqual(result?.kind, .done)
+    }
+
+    func testEscapeTwiceStopsAPausedRequest() async {
+        provider = FakeProvider([[call("press", ["id": 2]), call("press", ["id": 2])], [done()]])
+        screen.during = { [unowned self] _ in if screen.performed.count == 1 { agent.pause() } }
+        let task = agent.start(transcript: "go")
+        await waitUntil("paused") { self.agent.state == .paused }
+        agent.receive(.key(code: 53))
+        agent.receive(.key(code: 53))
+        let result = await task?.value
+        XCTAssertEqual(result?.kind, .stopped)
+        XCTAssertEqual(screen.performed.count, 1)
+    }
+
+    func testAStopBeforeTheRequestBeginsIsKept() async {
+        agent.makeProvider = { XCTFail("no model"); return nil }
+        let task = agent.start(transcript: "scroll down")
+        agent.stop(reason: "shortcut")
+        let result = await task?.value
+        XCTAssertEqual(result?.kind, .stopped)
+        XCTAssertTrue(screen.performed.isEmpty)
+    }
+
+    func testAnySmallMouseMoveDoesNotPauseButALargeOneDoes() async {
+        provider = FakeProvider([[call("press", ["id": 2]), call("press", ["id": 2])], [done()]])
+        screen.during = { [unowned self] _ in
+            guard screen.performed.count == 1 else { return }
+            agent.receive(.mouseMoved(distance: 10))
+            XCTAssertNotEqual(agent.state, .paused)
+            agent.receive(.mouseMoved(distance: 60))
+        }
+        let task = agent.start(transcript: "go")
+        await waitUntil("paused") { self.agent.state == .paused }
+        agent.resume()
+        _ = await task?.value
+        XCTAssertEqual(screen.performed.count, 2)
+    }
+
+    func testStoppingWhilePausedEndsTheRequestWithoutTheNextAction() async {
+        provider = FakeProvider([[call("press", ["id": 2]), call("press", ["id": 2])], [done()]])
+        screen.during = { [unowned self] _ in if screen.performed.count == 1 { agent.pause() } }
+        let task = agent.start(transcript: "go")
+        await waitUntil("paused") { self.agent.state == .paused }
+        agent.stop(reason: "shortcut")
+        let result = await task?.value
+        XCTAssertEqual(result?.kind, .stopped)
+        XCTAssertEqual(screen.performed.count, 1)
+        XCTAssertEqual(agent.state, .idle)
+        XCTAssertNil(markers.last ?? nil, "the marker is hidden")
+    }
+
+    func testEscapeTwiceStopsARunningRequest() async {
+        provider = FakeProvider([[call("press", ["id": 2]), call("press", ["id": 2])], [done()]])
+        screen.during = { [unowned self] _ in
+            guard screen.performed.count == 1 else { return }
+            agent.receive(.key(code: 53))
+            agent.receive(.key(code: 53))
+        }
+        let result = await run("go")
+        XCTAssertEqual(result.kind, .stopped)
+        XCTAssertEqual(screen.performed.count, 1)
+    }
+
+    func testStoppingWhileAQuestionWaitsDismissesIt() async {
+        provider = FakeProvider([[call("press", ["id": 1])]])
+        var dismissed = 0
+        var release: CheckedContinuation<Bool, Never>?
+        agent.confirm = { _ in await withCheckedContinuation { release = $0 } }
+        agent.dismissConfirmation = { dismissed += 1; release?.resume(returning: false); release = nil }
+        let task = agent.start(transcript: "submit")
+        await waitUntil("asking") { self.agent.state == .confirming }
+        agent.receive(.key(code: 0))
+        XCTAssertEqual(agent.state, .confirming, "typing the answer does not pause")
+        agent.stop(reason: "shortcut")
+        let result = await task?.value
+        XCTAssertEqual(dismissed, 1)
+        XCTAssertTrue(screen.performed.isEmpty)
+        XCTAssertTrue([.stopped, .declined].contains(result?.kind))
+    }
+
+    func testASecondRequestWhileOneRunsIsRefused() async {
+        provider = FakeProvider([[call("press", ["id": 2])], [done()]])
+        let first = agent.start(transcript: "go")
+        XCTAssertNil(agent.start(transcript: "go again"))
+        _ = await first?.value
+        XCTAssertNotNil(agent.start(transcript: "scroll down"))
+    }
+
+    // MARK: Screenshots
+
+    func testBlindActionsAreLimitedToThreeAndFollowedByAScreenshot() async {
+        let click = call("click_at", ["x": 5, "y": 5])
+        provider = FakeProvider([[click, click, click, click], [done()]])
+        screen.result = { call in call.name == "screenshot" ? DesktopToolResult(text: "shot", image: Data([1]), how: "10x10") : DesktopToolResult(text: "ok", how: "click") }
+        _ = await run("click around")
+        XCTAssertEqual(screen.performed.map(\.name), ["click_at", "click_at", "click_at", "screenshot"], "the fourth click is refused, then the owed screenshot")
+        guard case .results(let results, _, let image)? = provider?.histories.last?.last else { return XCTFail("no results") }
+        XCTAssertTrue(results[3].outcome.isError)
+        XCTAssertEqual(image, Data([1]))
+    }
+
+    func testAtMostThreeScreenshotsPerRequest() async {
+        let shot = call("screenshot")
+        provider = FakeProvider([[shot, shot, shot, shot], [done()]])
+        screen.result = { call in call.name == "screenshot" ? DesktopToolResult(text: "shot", image: Data([1])) : DesktopToolResult(text: "ok") }
+        _ = await run("look")
+        XCTAssertEqual(screen.performed.filter { $0.name == "screenshot" }.count, 3)
+    }
+}

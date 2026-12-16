@@ -1,0 +1,153 @@
+import Foundation
+
+/// One tool the desktop agent's model may call.
+package struct DesktopToolDef: @unchecked Sendable {
+    package let name: String
+    package let description: String
+    package let properties: [String: Any]
+    package let required: [String]
+
+    package var schema: [String: Any] {
+        ["type": "object", "properties": properties, "required": required, "additionalProperties": false]
+    }
+}
+
+/// A tool call, complete once its arguments finished streaming.
+package struct DesktopToolCall: @unchecked Sendable {
+    package var id: String
+    package var name: String
+    package var args: [String: Any]
+    /// The arguments were not valid JSON.
+    package var malformed = false
+
+    package init(id: String = "", name: String, args: [String: Any] = [:]) {
+        self.id = id
+        self.name = name
+        self.args = args
+    }
+
+    package var needsConfirmation: Bool { args["needs_confirmation"] as? Bool == true }
+    package var elementID: Int? { DesktopToolCall.int(args["id"]) }
+
+    package static func int(_ value: Any?) -> Int? {
+        if let value = value as? Int { return value }
+        if let value = value as? Double, value.isFinite { return Int(value) }
+        if let value = value as? String { return Int(value) }
+        return nil
+    }
+
+    package static func number(_ value: Any?) -> Double? {
+        if let value = value as? Double { return value }
+        if let value = value as? Int { return Double(value) }
+        return nil
+    }
+}
+
+/// What running a tool call gave back, for the model and for the timing table.
+package struct DesktopToolResult: @unchecked Sendable {
+    package var text: String
+    /// A picture of the front window (PNG) the model should look at.
+    package var image: Data?
+    package var isError: Bool
+    /// Set by `done`: the sentence for the user.
+    package var finished: String?
+    /// How the action ran ("AXPress", "key events", "fast path"), for the timing table. Never typed text or element names.
+    package var how: String
+    /// The user said no to a confirmation, which ends the request.
+    package var declined: Bool
+
+    package init(text: String, image: Data? = nil, isError: Bool = false, finished: String? = nil, how: String = "", declined: Bool = false) {
+        self.text = text
+        self.image = image
+        self.isError = isError
+        self.finished = finished
+        self.how = how
+        self.declined = declined
+    }
+}
+
+/// The agent's tools, the ones the Steer prototype proved: element actions first, coordinates and screenshots as fallbacks.
+package enum DesktopAgentTools {
+    private static let confirm: [String: Any] = ["type": "boolean", "description": "true if this action sends, deletes, pays, buys or enters a password"]
+    private static let elementID: [String: Any] = ["type": "integer", "description": "element id from the latest tree"]
+
+    /// Tools that run only after the model's stream has ended, with every call that follows them. They take long, and a stream nobody
+    /// reads for minutes can be cut by the server or the transport.
+    package static let afterStream: Set<String> = ["wait_for_reply"]
+
+    /// Actions that act on pixel coordinates. The tree cannot show what they hit, so a screenshot follows them.
+    package static let blind: Set<String> = ["drag", "click_at"]
+
+    package static let all: [DesktopToolDef] = [
+        DesktopToolDef(name: "press", description: "Press a button, link, tab, menu item, checkbox or row by id.",
+                       properties: ["id": elementID, "needs_confirmation": confirm], required: ["id"]),
+        DesktopToolDef(name: "set_value", description: "Put text into a text field by id, replacing its contents. submit=true presses Return after.",
+                       properties: ["id": elementID, "text": ["type": "string"], "submit": ["type": "boolean"], "needs_confirmation": confirm],
+                       required: ["id", "text"]),
+        DesktopToolDef(name: "focus", description: "Give keyboard focus to an element by id.", properties: ["id": elementID], required: ["id"]),
+        DesktopToolDef(name: "type_text", description: "Type text with the keyboard into whatever has focus. submit=true presses Return after.",
+                       properties: ["text": ["type": "string"], "submit": ["type": "boolean"], "needs_confirmation": confirm], required: ["text"]),
+        DesktopToolDef(name: "key", description: "Press a key combination, for example \"cmd+t\", \"cmd+l\", \"return\", \"esc\", \"ctrl+tab\", \"down\".",
+                       properties: ["combo": ["type": "string"], "needs_confirmation": confirm], required: ["combo"]),
+        DesktopToolDef(name: "scroll", description: "Scroll the page or a scroll area. amount is in pages (default 1).",
+                       properties: ["direction": ["type": "string", "enum": ["up", "down", "left", "right"]],
+                                    "amount": ["type": "number"], "id": ["type": "integer", "description": "scroll area id; omit for the main one"]],
+                       required: ["direction"]),
+        DesktopToolDef(name: "open_app", description: "Open or switch to an app by name, for example \"Safari\".",
+                       properties: ["name": ["type": "string"]], required: ["name"]),
+        DesktopToolDef(name: "open_url", description: "Open a web address. app is the browser to use (default: the frontmost browser, else the default browser).",
+                       properties: ["url": ["type": "string"], "app": ["type": "string"]], required: ["url"]),
+        DesktopToolDef(name: "click", description: "Fallback: real mouse click at the center of an element by id, when press does not work.",
+                       properties: ["id": elementID, "needs_confirmation": confirm], required: ["id"]),
+        DesktopToolDef(name: "click_at", description: "Fallback: real mouse click at pixel x,y of the latest screenshot. A new screenshot follows; at most 3 drag/click_at per screenshot.",
+                       properties: ["x": ["type": "number"], "y": ["type": "number"], "needs_confirmation": confirm], required: ["x", "y"]),
+        DesktopToolDef(name: "drag", description: "Fallback: real mouse drag. Start at element from_id or at pixel from_x,from_y of the latest screenshot; end at to_id or to_x,to_y. A new screenshot follows; at most 3 drag/click_at per screenshot.",
+                       properties: ["from_id": ["type": "integer"], "to_id": ["type": "integer"],
+                                    "from_x": ["type": "number"], "from_y": ["type": "number"],
+                                    "to_x": ["type": "number"], "to_y": ["type": "number"], "needs_confirmation": confirm],
+                       required: []),
+        DesktopToolDef(name: "screenshot", description: "Look at the front window. Use only when the tree is not enough (canvas, unlabelled controls, checking a visual result).",
+                       properties: [:], required: []),
+        DesktopToolDef(name: "wait", description: "Wait for the app to finish loading, up to 3 seconds.",
+                       properties: ["seconds": ["type": "number"]], required: ["seconds"]),
+        DesktopToolDef(name: "wait_for_reply", description: "Wait until new text appears in the front window and stops changing, then get that text in full. For answers that take time: a chat agent's reply, a search, a build. Make it the last call of the turn, right after the action that asks. If only your own message or a sign like \"Thinking\" came back, call it again.",
+                       properties: ["seconds": ["type": "number", "description": "longest wait, default 60, at most 180"]], required: []),
+        DesktopToolDef(name: "done", description: "Finish. summary is one short sentence for the user, or up to three when they asked a question. Call it when the request is done or you are stuck.",
+                       properties: ["summary": ["type": "string"]], required: ["summary"]),
+    ]
+}
+
+/// The model's instructions. Short on purpose: every word is paid for on every request.
+package enum DesktopAgentPrompt {
+    package static let system = """
+    You are the desktop agent of ironpet, a voice-driven agent that operates the user's Mac. You get the user's spoken request (transcribed, so expect small errors) \
+    and a trimmed Accessibility tree of the frontmost app's focused window. Each element has an id like [12]; an element keeps its id for the whole request.
+
+    How to work:
+    - Act quickly with as few steps as possible. Emit tool calls right away; do not explain or plan in text.
+    - Prefer element actions: press, set_value, focus, scroll. Use key for shortcuts (cmd+t new tab, cmd+l address bar, cmd+w close tab, cmd+[ back).
+    - To open a web page use open_url (with app when the user names a browser). To open an app use open_app.
+    - You may emit several tool calls in one turn when later ones do not depend on what earlier ones show.
+    - When your calls clearly finish the request (for example open_url or open_app for "open X", a key press for "new tab"), \
+    put done as the last call in the same turn. Do not wait for the new tree just to confirm.
+    - When the user wants an answer that comes after your action ("ask the agent in the chat what the status is", "run the tests and tell me if they pass"), \
+    sending it is only half the job. Call wait_for_reply after sending, never done in that turn, and put the answer itself in the summary. \
+    A person may take hours to reply, so after a message to a person call done unless the user said to wait.
+    - Otherwise you get the new tree after your calls. Continue until the request is done, then call done with one short sentence.
+    - Use screenshot only when the tree cannot tell you what you need. click and click_at are fallbacks for when press fails.
+    - Set needs_confirmation=true on any action that sends a message or email, deletes something, pays or buys, or types a password. \
+    The user will be asked first.
+    - The request may come with earlier requests of this conversation. Use them to understand words like "it", "the other one" or "an hour later", \
+    and to answer questions about what you did. Do not repeat earlier actions unless asked. The screen shows what is true now.
+    - If the request is unclear or impossible, call done and say why. Never guess passwords.
+    """
+
+    /// The first user message: the date, the request and the screen.
+    package static func firstMessage(request: String, screen: String, now: Date = Date(), timeZone: TimeZone = .current) -> String {
+        let formatter = DateFormatter()
+        formatter.dateFormat = "EEEE d MMMM yyyy, HH:mm"
+        formatter.locale = Locale(identifier: "en_US")
+        formatter.timeZone = timeZone
+        return "Now: \(formatter.string(from: now)) (\(timeZone.identifier))\nRequest: \(request)\n\nScreen:\n\(screen)"
+    }
+}

@@ -134,7 +134,14 @@ struct SessionsPreview: View {
             StandaloneContent(agent: seeded.agent, voice: seeded.voice, sync: seeded.sync).pairingSummarySheet(seeded.sync)
         } else {
             StandaloneContent(agent: seeded.agent, voice: seeded.voice, sync: seeded.sync)
+                .environment(\.macBackground, MacBackground(id: Self.argument("--preview-background") ?? ChatBackgrounds.defaultID))
         }
+    }
+
+    /// The value after `name` on the command line, for a UI test that picks the chat background.
+    private static func argument(_ name: String) -> String? {
+        let arguments = ProcessInfo.processInfo.arguments
+        return arguments.firstIndex(of: name).flatMap { arguments.indices.contains($0 + 1) ? arguments[$0 + 1] : nil }
     }
 
     /// The first sync with Mac A brought 18 inbox items and the like, and merged the pet and two pages.

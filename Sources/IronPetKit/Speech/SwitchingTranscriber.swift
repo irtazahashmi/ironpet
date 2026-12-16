@@ -13,15 +13,19 @@ public actor SwitchingTranscriber: SpeechTranscribing {
         self.model = model
     }
 
-    public func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
-        try await transcribe(samples: samples, language: language, using: model())
+    public func transcribe(samples: [Float]) async throws -> [TimedSegment] {
+        try await transcribe(samples: samples, using: model())
+    }
+
+    public func transcribe(samples: [Float], prompt: String?) async throws -> [TimedSegment] {
+        try await select(model()).transcribe(samples: samples, prompt: prompt)
     }
 
     public func warmUp() async throws { try await warmUp(using: model()) }
 
     /// A call that names its engine, for a caller that holds the choice itself and has no closure to give.
-    public func transcribe(samples: [Float], language: DictationLanguage, using chosen: SpeechModelID) async throws -> [TimedSegment] {
-        try await select(chosen).transcribe(samples: samples, language: language)
+    public func transcribe(samples: [Float], using chosen: SpeechModelID) async throws -> [TimedSegment] {
+        try await select(chosen).transcribe(samples: samples)
     }
 
     public func warmUp(using chosen: SpeechModelID) async throws { try await select(chosen).warmUp() }

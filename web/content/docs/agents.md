@@ -30,6 +30,10 @@ Hooks never slow down or block an agent: they have a one-second timeout and alwa
 
 **Track coding agents** in Settings → General (`integrations.trackAgents`, on by default) turns all of it off at once. It removes ironpet's hooks from every agent, ignores hook events still arriving from running sessions, and hides the Agents section on the Mac and the iPhone. Your per-agent choices come back when you turn it on again.
 
+## On your iPhone
+
+The iPhone's Agents tab lists the sessions of the Mac it is paired with. They sync to the phone like the Inbox does, so the tab shows them when the Mac is off or out of reach, with the "Can't reach your Mac" bar and the time of the last sync. The phone gets each session's agent, project folder, status, prompt, the question it waits on, and a one-line summary, and no terminal output, last reply or file names. The time shown for a session can lag until its state changes. Mark as seen and Ask Ghost need the Mac. Without it the screen says so and the session stays.
+
 ## States and the badge
 
 Your pet shows the most urgent state across your sessions, with a count badge:

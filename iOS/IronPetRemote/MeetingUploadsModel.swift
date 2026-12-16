@@ -21,6 +21,8 @@ final class MeetingUploadsModel {
     /// Names the run that owns `task`, so a run that was cancelled and replaced does not clear its successor's state when it ends.
     @ObservationIgnored private var run = UUID()
     /// Called after the Mac confirmed a file, so the list of meetings reads again.
+    /// Called after each round of sending, whatever it confirmed.
+    @ObservationIgnored var onDrained: @MainActor () -> Void = {}
     @ObservationIgnored var onConfirmed: @MainActor () async -> Void = {}
 
     static let appGroup = "group.dev.ironpet.app"
@@ -102,6 +104,7 @@ final class MeetingUploadsModel {
                     confirmed += await recordings.drain(using: transport)
                 }
                 self.reload()
+                self.onDrained()
                 if confirmed > 0 { await self.onConfirmed() }
                 // A recording that is still running always has more to send, so the loop keeps its pace until it ends.
                 if !self.hasWork { break }

@@ -105,6 +105,8 @@ package final class IronPetAPI {
     package let agents: AgentsAPI
     /// The agents as records, with agent 1 the chat agent. Nil where there is no database to keep them.
     package let agentRecords: AgentRecordsAPI?
+    private var alertLog: AlertLog?
+    private var todayLog: TodayLog?
     /// The live Needs you list at the top of the Inbox: agents that wait for the user and the user's pull requests that wait. Mac app only for now: not in `session.hello`.
     package let needsYou: NeedsYouAPI
     /// Agent 1's chat, the one the Mac window and Telegram always used. `chats` finds any other agent's.
@@ -127,8 +129,19 @@ package final class IronPetAPI {
     /// Set once screen capture, desktop control and the assistant tools exist. Until then a client gets `unavailable`.
     package private(set) var screen: ScreenAPI?
     package private(set) var desktop: DesktopAPI?
+    /// The desktop actions agents took, newest first, for Settings, Screen, Recent actions. The Mac app sets it from its activity log.
+    package var desktopLog: (@MainActor () -> [ActivityEvent])?
     /// The daily journal. Set once the app has opened its database.
     package private(set) var journal: JournalAPI?
+    /// The Telegram bridge, when the app runs one. A desktop app reads and sets it through the host's `/v1/settings/telegram` routes.
+    package private(set) var telegram: TelegramBridge?
+    /// The on-device speech models, on a host that can run them.
+    package private(set) var speechModels: (any SpeechModelsControl)?
+    /// The agent models, built-in agent and pet drawing the first-run screens use, on a host that can do them.
+    package private(set) var onboardingHost: (any OnboardingHostControl)?
+    /// The icon of an installed app as PNG bytes, by bundle id. Only a host that can look an app up sets it: the Mac does, from the app
+    /// bundle. Without it the Timeline's app icons are not served and a client draws initials.
+    package var appIcons: (@MainActor (String) -> Data?)?
     package private(set) var assistant: AssistantAPI?
     package private(set) var memory: MemoryAPI?
     /// The change log exchange with a paired phone. Set once the app has opened its database. Remote routes only: not in `session.hello`.
@@ -257,14 +270,14 @@ package final class IronPetAPI {
         dashboardsAPI.sources.search = { [weak self] name, query in self?.dashboardSearch(name, query) ?? [] }
         stores.automations.dashboards = dashboardsAPI
         // What a script reads can change without the dashboard changing, so the sidebar numbers follow these too.
-        dashboardMirror = events.subscribe { [weak dashboardsAPI] event in
+        dashboardMirror = events.subscribe { [weak dashboardsAPI, weak self] event in
             switch event.kind {
             case .suggestionsChanged: dashboardsAPI?.sourceChanged("inbox")
             case .alertsChanged: dashboardsAPI?.sourceChanged("alerts")
             case .agentsChanged: dashboardsAPI?.sourceChanged("agents")
             case .notificationsChanged: dashboardsAPI?.sourceChanged("notifications")
             case .automationsChanged: dashboardsAPI?.sourceChanged("automations")
-            case .meetingsChanged: dashboardsAPI?.sourceChanged("meetings")
+            case .meetingsChanged: dashboardsAPI?.sourceChanged("meetings"); self?.todayLog?.touch()
             default: break
             }
         }
@@ -313,6 +326,11 @@ package final class IronPetAPI {
 
     package func attach(journal api: JournalAPI) { journal = api }
 
+    package func attach(telegram bridge: TelegramBridge) { telegram = bridge }
+
+    package func attach(speechModels control: any SpeechModelsControl) { speechModels = control }
+    package func attach(onboardingHost control: any OnboardingHostControl) { onboardingHost = control }
+
     package func attach(desktop service: DesktopService) { desktop = DesktopAPI(service: service, settings: settings) }
 
     package func attach(assistant context: AssistantContext) { assistant = AssistantAPI(context: context) }
@@ -330,6 +348,16 @@ package final class IronPetAPI {
         self.sync = sync
         applySyncedFiles()
     }
+
+    /// The alert log closes the alerts a paired phone dismissed once a sync applied its deletes, through the same call as a dismissal from
+    /// the phone's live screen, so a permission alert still refuses its request.
+    package func attach(alertLog log: AlertLog) {
+        log.dismiss = { [weak self] id in try? self?.alerts.dismiss(id) }
+        alertLog = log
+    }
+
+    /// The Today log rebuilds the brief and the recap when a meeting changes, which `TodayAPI.changes` does not cover.
+    package func attach(todayLog log: TodayLog) { todayLog = log }
 
     /// The job host is a synced setting, so the app attaches it with the database.
     package func attach(jobHost database: Database, thisName: @escaping () -> String) {
@@ -386,10 +414,12 @@ package final class IronPetAPI {
 
     /// Changes from another node were applied: the stores read their tables again.
     private func syncedChanges() {
+        alertLog?.applyDismissals()
         automations.syncedInboxItemsArrived(tasks.reloadSynced())
         // A limit another device set applies to this Mac's audio.
         meetings.removeExpiredAudio()
         notifications.reload()
+        VoiceVocabulary.shared.wordList.reload()
         agentRecords?.registry.changes.send()
         agentRecords?.adoptSyncedPet(into: settings)
         applySyncedFiles()

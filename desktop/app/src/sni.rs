@@ -1,0 +1,225 @@
+//! The Linux tray: a StatusNotifierItem (the AppIndicator protocol) through the `ksni` crate. The menu comes from
+//! `ironpet_shell_core::menu::tray_menu`, the same list Windows and macOS show. The mapping and the start-failure handling are plain
+//! functions, so tests run them on any system. Only `linux` touches D-Bus.
+#![cfg_attr(not(target_os = "linux"), allow(dead_code))]
+
+use ironpet_shell_core::menu::{tray_menu, MenuAction, MenuEntry};
+use std::fmt::Display;
+
+/// One row of the menu, free of any D-Bus type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SniItem {
+    Item {
+        action: MenuAction,
+        label: &'static str,
+    },
+    Separator,
+}
+
+/// The rows the tray shows, in the order of `tray_menu`.
+pub fn sni_items(pet_visible: bool) -> Vec<SniItem> {
+    tray_menu(pet_visible)
+        .into_iter()
+        .map(|entry| match entry {
+            MenuEntry::Item { action, label } => SniItem::Item { action, label },
+            MenuEntry::Separator => SniItem::Separator,
+        })
+        .collect()
+}
+
+/// The action a click on row `index` yields, or nothing for a separator or an index past the end.
+pub fn activation(pet_visible: bool, index: usize) -> Option<MenuAction> {
+    match sni_items(pet_visible).get(index)? {
+        SniItem::Item { action, .. } => Some(*action),
+        SniItem::Separator => None,
+    }
+}
+
+/// What the app does when the tray cannot start: it keeps running without a tray and says so once on stderr.
+pub fn started_or_say<T, E: Display>(
+    result: Result<T, E>,
+    say: &mut impl FnMut(String),
+) -> Option<T> {
+    match result {
+        Ok(tray) => Some(tray),
+        Err(e) => {
+            say(format!(
+                "ironpet: no tray icon ({e}). The app keeps running without one."
+            ));
+            None
+        }
+    }
+}
+
+/// A 32x32 filled circle in the app's blue, as the ARGB32 bytes (network byte order) that StatusNotifierItem expects.
+pub fn icon_argb() -> (i32, Vec<u8>) {
+    let size = 32i32;
+    let mut data = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let (dx, dy) = (x as f32 - 15.5, y as f32 - 15.5);
+            data.extend(if dx.hypot(dy) <= 14.0 {
+                [0xff, 0x7a, 0xa2, 0xf7]
+            } else {
+                [0, 0, 0, 0]
+            });
+        }
+    }
+    (size, data)
+}
+
+#[cfg(target_os = "linux")]
+pub use linux::Tray;
+
+#[cfg(target_os = "linux")]
+mod linux {
+    use super::*;
+    use ksni::blocking::{Handle, TrayMethods};
+    use std::sync::mpsc::{channel, Receiver, Sender};
+
+    #[derive(Debug)]
+    struct Model {
+        pet_visible: bool,
+        tx: Sender<MenuAction>,
+    }
+
+    impl ksni::Tray for Model {
+        fn id(&self) -> String {
+            "ironpet".into()
+        }
+        fn title(&self) -> String {
+            "ironpet".into()
+        }
+        fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+            let (size, data) = icon_argb();
+            vec![ksni::Icon {
+                width: size,
+                height: size,
+                data,
+            }]
+        }
+        fn menu(&self) -> Vec<ksni::MenuItem<Self>> {
+            sni_items(self.pet_visible)
+                .into_iter()
+                .map(|item| match item {
+                    SniItem::Item { action, label } => ksni::menu::StandardItem {
+                        label: label.into(),
+                        activate: Box::new(move |model: &mut Self| {
+                            let _ = model.tx.send(action);
+                        }),
+                        ..Default::default()
+                    }
+                    .into(),
+                    SniItem::Separator => ksni::MenuItem::Separator,
+                })
+                .collect()
+        }
+    }
+
+    /// The tray icon. When no StatusNotifierItem host or no session bus exists, it is empty and `poll` yields nothing.
+    pub struct Tray {
+        handle: Option<Handle<Model>>,
+        rx: Receiver<MenuAction>,
+    }
+
+    impl Tray {
+        pub fn new(pet_visible: bool) -> Self {
+            let (tx, rx) = channel();
+            let result = Model { pet_visible, tx }.spawn();
+            let handle = started_or_say(result, &mut |line| eprintln!("{line}"));
+            Self { handle, rx }
+        }
+
+        pub fn poll(&mut self) -> Option<MenuAction> {
+            self.rx.try_recv().ok()
+        }
+
+        pub fn set_pet_visible(&mut self, visible: bool) {
+            if let Some(handle) = &self.handle {
+                let _ = handle.update(|model| model.pet_visible = visible);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn items_follow_the_shared_menu() {
+        for visible in [true, false] {
+            let from_core: Vec<_> = tray_menu(visible);
+            let items = sni_items(visible);
+            assert_eq!(items.len(), from_core.len());
+            for (item, entry) in items.iter().zip(&from_core) {
+                match (item, entry) {
+                    (
+                        SniItem::Item { action, label },
+                        MenuEntry::Item {
+                            action: a,
+                            label: l,
+                        },
+                    ) => {
+                        assert_eq!((action, label), (a, l));
+                    }
+                    (SniItem::Separator, MenuEntry::Separator) => {}
+                    other => panic!("mismatch: {other:?}"),
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_click_yields_the_action_windows_yields() {
+        let actions: Vec<_> = (0..6).map(|i| activation(true, i)).collect();
+        assert_eq!(
+            actions,
+            vec![
+                Some(MenuAction::Chat),
+                Some(MenuAction::Tasks),
+                Some(MenuAction::Automations),
+                Some(MenuAction::TogglePet),
+                None,
+                Some(MenuAction::Quit),
+            ]
+        );
+        assert_eq!(activation(true, 6), None);
+    }
+
+    #[test]
+    fn the_toggle_label_follows_the_pet_window() {
+        let label = |visible| {
+            sni_items(visible).into_iter().find_map(|i| match i {
+                SniItem::Item {
+                    action: MenuAction::TogglePet,
+                    label,
+                } => Some(label),
+                _ => None,
+            })
+        };
+        assert_eq!(label(true), Some("Hide pet"));
+        assert_eq!(label(false), Some("Show pet"));
+    }
+
+    #[test]
+    fn a_failed_start_says_so_once_and_returns_no_tray() {
+        let mut said = Vec::new();
+        let tray =
+            started_or_say::<(), _>(Err("no StatusNotifierHost exists"), &mut |l| said.push(l));
+        assert!(tray.is_none());
+        assert_eq!(said.len(), 1);
+        assert!(said[0].contains("no StatusNotifierHost exists"));
+        let ok = started_or_say::<_, &str>(Ok(1), &mut |l| said.push(l));
+        assert_eq!(ok, Some(1));
+        assert_eq!(said.len(), 1);
+    }
+
+    #[test]
+    fn the_icon_is_32_by_32_argb() {
+        let (size, data) = icon_argb();
+        assert_eq!(data.len(), (size * size * 4) as usize);
+        assert_eq!(&data[(16 * 32 + 16) * 4..][..4], &[0xff, 0x7a, 0xa2, 0xf7]);
+        assert_eq!(&data[..4], &[0, 0, 0, 0]);
+    }
+}

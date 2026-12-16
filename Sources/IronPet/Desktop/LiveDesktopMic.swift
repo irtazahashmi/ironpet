@@ -1,0 +1,65 @@
+import AVFoundation
+import Foundation
+import IronPetCore
+
+/// The microphone for a live desktop request: 16 kHz mono samples, handed to the main actor as they arrive. No voice processing and no
+/// utterance cutting, since the live session measures the silence itself.
+@MainActor
+final class LiveDesktopMic {
+    /// A chunk of 16 kHz samples in -1...1, on the main actor.
+    var onSamples: (([Float]) -> Void)?
+    /// The microphone stopped and could not restart.
+    var onFailure: ((String) -> Void)?
+
+    private let engine: ConversationEngine
+    private var observer: NSObjectProtocol?
+    private var running = false
+
+    init(engine: ConversationEngine? = nil) { self.engine = engine ?? AVConversationEngine(voiceProcessing: false) }
+
+    func start() throws {
+        guard !running else { return }
+        try install()
+        running = true
+        observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine.notificationSource, queue: .main) { [weak self] _ in
+            // The observer queue is .main, so this closure already runs on the main actor.
+            MainActor.assumeIsolated { self?.restart() }
+        }
+    }
+
+    func stop() {
+        guard running else { return }
+        running = false
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        observer = nil
+        engine.removeTap()
+        engine.stop()
+    }
+
+    private func install() throws {
+        let converter = AdaptiveConverter()
+        try engine.connectOutputPath()
+        _ = try engine.installTap { [weak self] buffer in
+            let floats = converter.convert(ConversationMic.firstChannel(of: buffer))
+            guard !floats.isEmpty else { return }
+            // The tap runs on an audio thread; hop to the main actor.
+            Task { @MainActor in self?.onSamples?(floats) }
+        }
+        do { try engine.start() } catch {
+            engine.removeTap()
+            throw error
+        }
+    }
+
+    /// A device change (headphones, a Bluetooth headset switching profile) stops the engine. Starts it again on the new device once.
+    private func restart() {
+        guard running else { return }
+        engine.removeTap()
+        engine.stop()
+        engine.reset()
+        do { try install() } catch {
+            running = false
+            onFailure?("The microphone stopped and could not be restarted. Check the input device and try again.")
+        }
+    }
+}

@@ -163,6 +163,20 @@ final class PhaseSixTests: XCTestCase {
         XCTAssertEqual(model.state, .idle)
     }
 
+    /// #928: a dictation that comes back empty shows an error, so the composer is not left empty without a word.
+    func testAnEmptyDictationShowsAnError() async {
+        let log = Log()
+        let channel = FakeChannel(log: log)
+        let model = VoiceModel(player: ReplyPlayer(engine: FakeEngine(log: log)), defaults: defaults(), openChannel: { channel }, makeMic: { SilentMic() })
+        model.onTranscript = { _, _ in XCTFail("an empty transcript inserts nothing") }
+        await model.micTapped()
+        guard case .start(let id, _)? = channel.sentTexts.compactMap(VoiceClientMessage.parse).first(where: { if case .start = $0 { true } else { false } }) else { return XCTFail() }
+        await model.micTapped()
+        model.handle(.text(VoiceServerMessage.transcript(id: id, text: "").json))
+        XCTAssertEqual(model.errorMessage, VoiceModel.nothingHeard)
+        XCTAssertEqual(model.state, .idle)
+    }
+
     func testSendAtOnceAsksForSendMode() async {
         let log = Log()
         let channel = FakeChannel(log: log)
@@ -313,7 +327,7 @@ final class PhaseSixTests: XCTestCase {
             await loading?.value
         }
 
-        func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
+        func transcribe(samples: [Float]) async throws -> [TimedSegment] {
             try await warmUp()
             return [TimedSegment(start: 0, end: 1, text: "hello")]
         }

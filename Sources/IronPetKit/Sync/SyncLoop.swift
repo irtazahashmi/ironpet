@@ -6,7 +6,7 @@ import Foundation
 /// A run that fails leaves what it did in the logs, and the next run starts from the vectors again, so the loop keeps no position of
 /// its own. While the Mac cannot be reached each timer tick tries again, which is how the loop learns it is back.
 ///
-/// The phone in remote mode never makes one: it keeps no data, so it has nothing to sync.
+/// The demo's sample Mac never gets one: it is not a real Mac, so there is nothing to sync with.
 @MainActor
 public final class SyncLoop {
     /// When the last run finished without an error.
@@ -15,6 +15,8 @@ public final class SyncLoop {
     public private(set) var lastError: String?
     /// Called on the main actor after each run that worked, with what it did.
     public var onSynced: ((PeerSync.Report) -> Void)?
+    /// Called on the main actor after each run that failed, with its error. A run cancelled by `stop` calls nothing.
+    public var onFailed: ((any Error) -> Void)?
     /// Called on the main actor when a run learns the peer's node id and it differs from the one the loop was made with, as for a Mac
     /// paired before node ids were exchanged. The phone keeps it with the pairing.
     public var onPeerNode: ((String) -> Void)?
@@ -212,6 +214,7 @@ public final class SyncLoop {
             let message = error.localizedDescription
             if message != lastError { NSLog("ironpet: sync with the Mac failed, trying again later: %@", message) }
             lastError = message
+            onFailed?(error)
             if (error as? ClientError) == .unauthorized { onUnauthorized?() }
         }
         if again {

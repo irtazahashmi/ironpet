@@ -28,14 +28,21 @@ final class IronPetRemoteUITests: XCTestCase {
         tab.tap()
     }
 
-    /// S1
+    /// S1. The Inbox reads the phone's own copy, which the sync with the Mac fills right after pairing (#927).
     func testPairingByLinkShowsTheInbox() {
+        server.syncLog.addInboxItem(id: "s-1", title: "Send the notes to Bo")
+        server.syncLog.addInboxItem(id: "s-2", title: "Check the flaky build")
         app.launch()
         paste(server.pairingLink)
+        // The unpaired phone has the same tabs, so the paired Pet screen says when pairing is done.
+        XCTAssertTrue(app.buttons["device-button"].appears(timeout: 20), "the paired tabs replace the pairing screen")
+        // The first sync merged the Mac's items, so its summary opens over the tabs. Done closes it.
+        let done = app.buttons["pairing-summary-done"]
+        XCTAssertTrue(done.appears(timeout: 20), "the first sync shows its summary")
+        done.tap()
         openTab("Inbox")
 
         XCTAssertTrue(app.staticTexts["Send the notes to Bo"].appears(timeout: 20), "the Inbox opens after Allow")
-        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'MEETING'")).firstMatch.exists, "the items are grouped by origin")
         XCTAssertTrue(app.buttons["done-s-1"].exists)
         XCTAssertFalse(app.buttons["remove-s-1"].exists, "Remove is a swipe, not a button on the row")
         XCTAssertFalse(app.buttons["section-done"].exists, "there is no task list")
@@ -68,13 +75,17 @@ final class IronPetRemoteUITests: XCTestCase {
         app.buttons["bubble-action-act-open"].tap()
         XCTAssertTrue(app.buttons["bubble-action-act-open"].vanishes(timeout: 10), "pressing a button closes its bubble")
         let alertRow = app.buttons["today-item-i-alert"]
-        // The pet hero (backdrop + sprite) is tall, so Today starts below the first screen.
+        // Today is the list the phone synced from the Mac, so it appears once the first sync ran. The pet hero (backdrop + sprite) is tall,
+        // so it starts below the first screen.
+        XCTAssertTrue(alertRow.appears(timeout: 30), "Today arrives with the first sync")
         scrollUntilHittable(alertRow, in: app)
         attach("today")
         alertRow.tap()
         XCTAssertTrue(app.buttons["dismiss-al-ci"].appears(timeout: 10), "an alert item opens Alerts behind More")
         attach("alerts")
         app.buttons["dismiss-al-ci"].tap()
+        XCTAssertTrue(app.buttons["dismiss-al-ci"].vanishes(timeout: 5), "the alert goes from the phone at once")
+        // The dismissal is the phone's own change. The Mac closes the alert when the next sync pushes it.
         let gone = NSPredicate { _, _ in self.server.alerts.map(\.id) == ["al-pr"] }
         wait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 10)
 

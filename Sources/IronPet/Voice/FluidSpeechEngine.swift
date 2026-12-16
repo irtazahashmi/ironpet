@@ -23,7 +23,8 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
     init(speakers: [SpeechModelID: any SpeechSynthesizing]? = nil) {
         let relay = preparing, parakeet = parakeet
         transcribers = SwitchingTranscriber(
-            engines: [.parakeetUltra: parakeet, .whisperTurbo: WhisperTranscriber(onPreparing: { relay.report($0) })],
+            engines: [.parakeetUltra: parakeet, .whisperTurbo: WhisperTranscriber(onPreparing: { relay.report($0) }),
+                      .whisperLargeV3: WhisperTranscriber(store: .largeV3, onPreparing: { relay.report($0) })],
             model: { .parakeetUltra })
         self.speakers = SwitchingSynthesizer(engines: speakers ?? [.kokoro: kokoro, .supertonic3: SupertonicSynthesizer()], model: { .kokoro })
     }
@@ -33,19 +34,30 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
     /// Drops the loaded transcription models, so Remove can delete their files.
     func unloadTranscribers() async { await transcribers.unload() }
 
-    func transcribe(samples: [Float], model: SpeechModelID, language: DictationLanguage) async throws -> [TimedSegment] {
-        try await transcribers.transcribe(samples: samples, language: language, using: Self.usable(model))
+    func transcribe(samples: [Float], model: SpeechModelID) async throws -> [TimedSegment] {
+        try await transcribers.transcribe(samples: samples, using: Self.usable(model))
     }
 
     func transcribeForWakeWord(samples: [Float]) async throws -> [TimedSegment] {
-        try await parakeet.transcribe(samples: samples, language: .automatic)
+        try await parakeet.transcribe(samples: samples)
     }
 
     func warmUp(model: SpeechModelID) async throws { try await transcribers.warmUp(using: Self.usable(model)) }
 
+    /// The words in `samples`, from the Parakeet the wake word uses, for the desktop agent's live transcription. It never touches
+    /// the switcher, so Whisper stays loaded.
+    func transcribeLive(samples: [Float]) async throws -> String { try await parakeet.transcribeText(samples: samples) }
+
+    /// Loads Parakeet and runs one decode, so the first live request does not wait. The first load on a Mac compiles the model.
+    func warmUpLive() async throws {
+        try await parakeet.warmUp()
+        _ = try await parakeet.transcribeText(samples: [Float](repeating: 0, count: 16_000))
+    }
+
     /// Whisper when it is downloaded, Parakeet otherwise, so a removed model never leaves dictation failing with "not set up".
     private static func usable(_ model: SpeechModelID) -> SpeechModelID {
-        model == .whisperTurbo && !WhisperModelStore.isDownloaded() ? .parakeetUltra : model
+        guard let store = WhisperModelStore.store(for: model) else { return model }
+        return store.isDownloaded() ? model : .parakeetUltra
     }
 
     /// Called when a speech model cannot run, with the model and the reason, so Settings shows it as failed with Retry.
@@ -92,13 +104,21 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
 actor ParakeetV3Transcriber: SpeechTranscribing {
     private var asr: AsrManager?
 
-    func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
+    func transcribe(samples: [Float]) async throws -> [TimedSegment] {
         let manager = try await loadedASR()
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         // Parakeet rejects audio shorter than one second, which a short dictation or the last meeting chunk can be. Silence pads it.
         let padded = samples.count < 16_000 ? samples + [Float](repeating: 0, count: 16_000 - samples.count) : samples
         let result = try await manager.transcribe(padded, decoderState: &state)
         return FluidSpeechEngine.segments(text: result.text, timings: result.tokenTimings ?? [], duration: Double(samples.count) / 16_000)
+    }
+
+    /// The text of `samples` alone, for live transcription: no tokens and no segments.
+    func transcribeText(samples: [Float]) async throws -> String {
+        let manager = try await loadedASR()
+        var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+        let padded = samples.count < 16_000 ? samples + [Float](repeating: 0, count: 16_000 - samples.count) : samples
+        return try await manager.transcribe(padded, decoderState: &state).text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func warmUp() async throws { _ = try await loadedASR() }

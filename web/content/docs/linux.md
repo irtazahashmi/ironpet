@@ -1,0 +1,42 @@
+---
+title: Linux app
+description: The ironpet desktop shell on Linux, with a tray icon and global shortcuts on X11 and Wayland.
+section: Features
+order: 14.6
+---
+
+The Linux app is the same desktop shell as the [Windows app](/docs/windows/), built for Linux. It does not run the agent itself. It talks to the ironpet host.
+
+Nobody has run the Linux app on a real desktop yet. KDE, GNOME with the AppIndicator extension, and X11 and Wayland sessions are all untested. The app builds and its tests pass on a Linux server in CI, and that is all that has been checked.
+
+## Tray
+
+The app shows a tray icon through StatusNotifierItem, the protocol that AppIndicator also uses. The icon is a blue circle. Its menu has the same entries as on Windows:
+
+- Chat
+- Tasks
+- Automations
+- Hide pet, or Show pet when the pet window is closed
+- Quit
+
+The tray needs a session D-Bus and a desktop that shows StatusNotifierItem icons.
+
+- KDE Plasma shows them without any setup.
+- Plain GNOME does not. Install the AppIndicator extension (AppIndicator and KStatusNotifierItem Support) and enable it, then start the app again.
+- Without a StatusNotifierItem host or a session bus, the app keeps running without a tray icon. It prints one line to stderr that says why. Open the chat from the pet window instead.
+
+## Global shortcuts
+
+The Open chat hotkey (Ctrl+Alt+Space by default) and the shortcuts of Settings > Voice and Meetings work from any app. How they register depends on the session type, which the app reads from `XDG_SESSION_TYPE` (`WAYLAND_DISPLAY` and `DISPLAY` when that is unset).
+
+| Session | How the shortcuts register |
+|---|---|
+| X11 | The app grabs each key combination on the X server. Another app that already holds a combination keeps it, and the line in the terminal log names the one that failed. |
+| Wayland | The app asks the XDG GlobalShortcuts portal (`org.freedesktop.portal.GlobalShortcuts`). It sends the combination from Settings as the preferred trigger. |
+| Neither | No shortcut registers. |
+
+On Wayland the desktop owns the binding. It may show a dialog the first time, and the person may pick another key than the one in Settings. Settings shows the trigger the desktop actually bound. Wayland does not let a program grab keys itself, and a grab through XWayland would only see keys while an XWayland window has the focus, so the app never uses it there.
+
+Where the portal is missing, or the desktop refuses the bind, Settings > General and Settings > Voice say "This shortcut is not available on this desktop" next to each shortcut. The rest of the app works, and you open the chat from the pet.
+
+Dictation types into other apps with `xdotool` on X11. On Wayland the text stays on the clipboard, because no program can type into another there.

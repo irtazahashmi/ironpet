@@ -1,7 +1,12 @@
 import Foundation
 import IronPetCore
+import IronPetServer
 import struct IronPetKit.PairingLink
 import struct IronPetKit.ServerEndpoint
+import Network
+import NIOCore
+import NIOTransportServices
+import Security
 import SwiftUI
 
 /// Runs the remote API for the Mac app: starts and stops the server when the settings change, shows the pairing bubble, and holds what the
@@ -58,8 +63,8 @@ final class RemoteController: ObservableObject {
     /// minutes of decision 5 plus this.
     static let statusRefresh: Duration = .seconds(15)
     private let interfaces: () -> [InterfaceAddress]
-    private let magicDNS: () async -> String?
-    private var magicDNSName: String?
+    private let tailscale: () async -> TailscaleStatus?
+    private var tailscaleStatus: TailscaleStatus?
 
     /// A controller for `--render-previews`: a page over sample devices and sample addresses, with no server and no app.
     init(preview service: RemoteService, settings: SettingsAPI, bubbles: BubbleStore, status: Status, interfaces sample: [InterfaceAddress],
@@ -72,7 +77,7 @@ final class RemoteController: ObservableObject {
         server = nil
         self.status = status
         interfaces = { sample }
-        magicDNS = { nil }
+        tailscale = { nil }
         addresses = RemoteNetwork.addresses(from: sample)
         isPreview = true
         refreshDevices()
@@ -80,17 +85,17 @@ final class RemoteController: ObservableObject {
 
     init(api: IronPetAPI, settings: SettingsAPI, database: Database, bubbles: BubbleStore, chime: @escaping () -> Void = {}, activity: ActivityLog?,
          storage: RemoteKeyStorage = FileKeyStorage(), now: @escaping () -> Date = Date.init,
-         interfaces: @escaping () -> [InterfaceAddress] = RemoteNetwork.interfaces, magicDNS: @escaping () async -> String? = RemoteNetwork.readMagicDNS,
+         interfaces: @escaping () -> [InterfaceAddress] = RemoteNetwork.interfaces, tailscale: @escaping () async -> TailscaleStatus? = RemoteNetwork.readTailscale,
          uploads: RemoteUploads? = nil) {
         self.settings = settings
         agentRecords = api.agentRecords
         self.api = api
         self.interfaces = interfaces
-        self.magicDNS = magicDNS
+        self.tailscale = tailscale
         self.bubbles = bubbles
         self.chime = chime
         service = RemoteService(store: RemoteStore(database: database), identity: RemoteIdentity(storage: storage), now: now)
-        server = RemoteServer(api: api, service: service, uploads: uploads)
+        server = RemoteServer(api: api, service: service, transport: Self.transport, terminal: MacTerminalProcess.spawn, uploads: uploads)
         watchSyncClients()
         refreshDevices()
         addresses = RemoteNetwork.addresses(from: interfaces())
@@ -109,6 +114,13 @@ final class RemoteController: ObservableObject {
                 self?.pairingNote = "Five wrong codes were sent, so the pairing code is closed. Make a new one."
             }
         }
+        service.onIdentityRotated = { [weak self] in
+            Task { @MainActor in
+                guard let self, self.server?.servedFingerprint != nil else { return }
+                self.pairing = nil
+                self.reconcile()
+            }
+        }
         service.onAuthBurst = { [weak self] in
             Task { @MainActor in if let self { self.bubbles.show(Announcer.remoteBlockedBubble()) } }
         }
@@ -122,6 +134,33 @@ final class RemoteController: ObservableObject {
     }
 
     // MARK: Server
+
+    /// Network.framework for both listeners, and a temporary keychain that holds the certificate it needs as a `SecIdentity`.
+    static let transport = RemoteTransport(
+        eventLoopGroup: NIOTSEventLoopGroup.singleton,
+        hasAddress: { address in RemoteNetwork.interfaces().contains { $0.ip == address } },
+        bind: { host, port, initializer in
+            NIOTSListenerBootstrap(group: NIOTSEventLoopGroup.singleton)
+                .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
+                .childChannelInitializer(initializer)
+                .bind(host: host, port: port)
+        },
+        makeTLS: { material in
+            RemoteTLSKeychain.removeStale()
+            let keychain = try RemoteTLSKeychain(material)
+            keychain.keepUnlocked()
+            let options = NWProtocolTLS.Options()
+            guard let identity = sec_identity_create(keychain.identity) else { throw RemoteTLSKeychain.Failure.identity(0) }
+            sec_protocol_options_set_local_identity(options.securityProtocolOptions, identity)
+            let tls = TLSBox(options)
+            return RemoteTLS(bind: { host, port, initializer in
+                NIOTSListenerBootstrap(group: NIOTSEventLoopGroup.singleton)
+                    .serverChannelOption(ChannelOptions.socketOption(.so_reuseaddr), value: 1)
+                    .tlsOptions(tls.options)
+                    .childChannelInitializer(initializer)
+                    .bind(host: host, port: port)
+            }, close: { keychain.close() }, handle: keychain)
+        })
 
     /// Makes the server match the settings: listening on the port when the API is on, closed when it is off. Safe to call often.
     func reconcile() {
@@ -182,14 +221,14 @@ final class RemoteController: ObservableObject {
 
     /// Re-reads the Mac's interfaces and the Tailscale name, then moves the listener if the chosen address changed.
     func refreshAddresses() {
-        addresses = RemoteNetwork.addresses(from: interfaces(), magicDNS: magicDNSName)
+        addresses = RemoteNetwork.addresses(from: interfaces(), magicDNS: tailscaleStatus?.magicDNS, tailscaleIPs: tailscaleStatus?.ips ?? [])
         reconcile()
         Task { [weak self] in
             guard let self else { return }
-            let name = await magicDNS()
-            guard name != magicDNSName else { return }
-            magicDNSName = name
-            addresses = RemoteNetwork.addresses(from: interfaces(), magicDNS: name)
+            let status = await tailscale()
+            guard status != tailscaleStatus else { return }
+            tailscaleStatus = status
+            addresses = RemoteNetwork.addresses(from: interfaces(), magicDNS: status?.magicDNS, tailscaleIPs: status?.ips ?? [])
             reconcile()
         }
     }
@@ -416,4 +455,10 @@ final class RemoteController: ObservableObject {
     /// The command that points Tailscale at the loopback port, shown under Add custom address. Checked against `tailscale serve --help`
     /// of Tailscale 1.102, not run against a tailnet.
     static func serveCommand(port: Int) -> String { "tailscale serve --bg --https=443 http://127.0.0.1:\(port)" }
+}
+
+/// `NWProtocolTLS.Options` is not `Sendable`. The listener reads it from the bind closure only, after it is set up.
+private struct TLSBox: @unchecked Sendable {
+    let options: NWProtocolTLS.Options
+    init(_ options: NWProtocolTLS.Options) { self.options = options }
 }

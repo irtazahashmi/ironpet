@@ -22,7 +22,8 @@ package struct Bubble: Identifiable, Codable, Equatable {
         tappable: Bool = false,
         expires: Date? = nil,
         contentKind: ContentKind = .standard,
-        macOnly: Bool = false
+        macOnly: Bool = false,
+        notificationID: String? = nil
     ) {
         self.id = id
         self.symbol = symbol
@@ -36,6 +37,7 @@ package struct Bubble: Identifiable, Codable, Equatable {
         self.expires = expires
         self.contentKind = contentKind
         self.macOnly = macOnly
+        self.notificationID = notificationID
     }
 
     package struct Action: Identifiable, Codable, Equatable {
@@ -94,4 +96,6 @@ package struct Bubble: Identifiable, Codable, Equatable {
     /// The buttons decide something only the Mac may decide (a tool approval, a pairing request). The remote API sends the bubble
     /// without them and refuses a press, so a paired phone cannot approve what it is asked to approve itself.
     package var macOnly = false
+    /// The notification this bubble announces, so a click on it (here or on the OS notification of a desktop app) opens that entry.
+    package var notificationID: String?
 }

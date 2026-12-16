@@ -43,7 +43,7 @@ package enum DesktopMouseButton: String {
 
 /// One mouse event the Mac adapter posts to an app's process.
 package struct DesktopMouseEvent: Equatable {
-    package enum Phase: String { case move, down, up }
+    package enum Phase: String { case move, down, up, drag }
 
     package var phase: Phase
     package var button: DesktopMouseButton
@@ -134,6 +134,22 @@ package enum DesktopMouse {
             list.append(DesktopMouseEvent(phase: .down, button: button, clickState: state, flags: flags, point: point))
             list.append(DesktopMouseEvent(phase: .up, button: button, clickState: state, flags: flags, point: point))
         }
+        return list
+    }
+
+    /// The events of one drag: the pointer moves to `start`, the button goes down, the pointer moves to `end` in `steps` steps with the
+    /// button held, and the button goes up. Apps want the steps, or they take it for a click.
+    package static func dragEvents(from start: DesktopPoint, to end: DesktopPoint, steps: Int = 12) -> [DesktopMouseEvent] {
+        func event(_ phase: DesktopMouseEvent.Phase, _ point: DesktopPoint) -> DesktopMouseEvent {
+            DesktopMouseEvent(phase: phase, button: .left, clickState: phase == .move ? 0 : 1, flags: [], point: point)
+        }
+        var list = [event(.move, start), event(.down, start)]
+        let count = max(1, steps)
+        for step in 1...count {
+            let t = Double(step) / Double(count)
+            list.append(event(.drag, DesktopPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)))
+        }
+        list.append(event(.up, end))
         return list
     }
 

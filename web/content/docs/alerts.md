@@ -41,3 +41,7 @@ PR, CI and Sentry alerts are ordinary script automations. You can read and chang
 ## Automation health
 
 ironpet raises its own alert when an enabled automation has not started for more than twice its interval, for example after a script run got stuck. The alert is labelled "Automation health" and clears when the automation runs again. See [Overdue automations](/docs/automations/#overdue-automations).
+
+## On your iPhone
+
+The iPhone's Alerts screen (More → Alerts) lists the open alerts of the Mac it is paired with. They sync to the phone like the Inbox does, so the screen shows them when the Mac is off or out of reach, with the "Can't reach your Mac" bar and the time of the last sync. The phone keeps at most the 50 newest alerts, the number the Mac keeps. The phone gets what a row draws: the label, title, subtitle, link, mood, time and whether Ask is offered. It does not get an alert's full text or the prompt behind Ask. **Dismiss** and **Dismiss all** work without the Mac: the alert goes from the phone at once and from the Mac at the next sync, and an alert the same automation raises again shows again. Dismissing the alert of a permission request refuses that request on the Mac, as dismissing it on the Mac does. A Mac on an older version sends no alerts, so the phone shows none for it. **Ask** needs the Mac. Without it the screen says so.

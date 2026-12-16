@@ -15,6 +15,11 @@ package final class SingleInstance {
     }
 
     package static func acquire(at url: URL) -> Outcome {
+        #if os(Windows)
+        // No flock on Windows, and the Windows host is not a GUI process. The guard stays off, which the Mac code path already does
+        // when the lock file cannot be opened.
+        return .acquired(SingleInstance(descriptor: -1))
+        #else
         try? FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
         let fd = open(url.path, O_RDWR | O_CREAT | O_CLOEXEC, 0o600)
         // If the file can't be opened, start anyway: a broken guard must not stop the app from running.
@@ -30,6 +35,7 @@ package final class SingleInstance {
         close(fd)
         let pid = count > 0 ? Int32(String(decoding: buffer[0..<count], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)) : nil
         return .running(pid: pid)
+        #endif
     }
 
     deinit { if descriptor >= 0 { close(descriptor) } }

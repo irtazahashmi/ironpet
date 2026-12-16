@@ -23,6 +23,12 @@ final class LiveDesktopAX: DesktopAX {
         return apps.first { $0.localizedName?.lowercased().contains(wanted) == true }.map(make)
     }
 
+    func frontmostApp() -> CaptureApp? {
+        let own = ProcessInfo.processInfo.processIdentifier
+        guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != own, let bundleId = app.bundleIdentifier else { return nil }
+        return CaptureApp(bundleId: bundleId, name: app.localizedName ?? bundleId, pid: app.processIdentifier)
+    }
+
     func windows(of app: CaptureApp) -> [DesktopWindowInfo] {
         guard isTrusted else { return [] }
         let root = source.appElement(for: app)
@@ -209,6 +215,8 @@ final class LiveDesktopAX: DesktopAX {
             let type: CGEventType
             switch (event.phase, event.button) {
             case (.move, _): type = .mouseMoved
+            case (.drag, .left): type = .leftMouseDragged
+            case (.drag, .right): type = .rightMouseDragged
             case (.down, .left): type = .leftMouseDown
             case (.up, .left): type = .leftMouseUp
             case (.down, .right): type = .rightMouseDown

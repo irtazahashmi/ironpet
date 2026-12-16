@@ -45,7 +45,7 @@ package enum PairedDevices {
     /// The devices that paired to this Mac, in the order of `devices`, then the Macs this Mac paired to, in the order of `peers`.
     ///
     /// A device that paired to this Mac is reachable when it reached this Mac within `SyncPeerRecord.reachableWindow`: its last sync
-    /// (`sync_peers`) or, for a phone in remote mode that never syncs, any request with its token (`lastSeen`, kept to 30 s). A Mac this
+    /// (`sync_peers`) or, for a phone that does not sync, any request with its token (`lastSeen`, kept to 30 s). A Mac this
     /// Mac paired to is reachable when the loop's last run worked within that window. Otherwise it is unreachable since that time
     /// (decision 5 of sync step 3).
     package static func rows(devices: [RemoteDevice], peers: [SyncPeerRecord], named: [SyncedDevice] = [], summaries: [PairingSummary] = [],

@@ -57,6 +57,29 @@ package final class TelegramBridge: ObservableObject {
     /// A pairing request was answered, here or in Settings.
     package var onPairingResolved: ((Int64) -> Void)?
 
+    /// The id of the bubble that asks the person to allow a Telegram user.
+    package static func pairingBubbleID(_ user: Int64) -> String { "telegram:\(user)" }
+
+    /// The bubble for an unknown Telegram user who sent /start. Allow adds them; nothing else about them reaches the chat. A phone
+    /// cannot press it (`macOnly`), the Mac's own window and the desktop app on this computer can.
+    package static func pairingBubble(_ request: Pending, petName: String, allow: @escaping () -> Void, deny: @escaping () -> Void) -> BubbleDraft {
+        let user = request.user
+        let handle = user.username.map { "@\($0), " } ?? ""
+        return BubbleDraft(id: pairingBubbleID(user.id), symbol: "paperplane.fill", tint: .blue,
+                           title: "Telegram user \(user.displayName) (\(handle)id \(user.id)) wants to connect",
+                           body: "Allow them to chat with \(petName) from Telegram?",
+                           actions: [.init("allow", "Allow", style: .primary, run: allow), .init("deny", "Deny", style: .destructive, run: deny)], macOnly: true)
+    }
+
+    /// Shows each pairing request as a bubble through `show` and takes it away with `dismiss` when the request is answered, here or in
+    /// Settings. For a host with no Announcer of its own.
+    package func showPairingRequests(show: @escaping (BubbleDraft) -> Void, dismiss: @escaping (String) -> Void, petName: @escaping () -> String) {
+        onPairingRequest = { [weak self] request in
+            show(Self.pairingBubble(request, petName: petName(), allow: { self?.allow(request.id) }, deny: { self?.deny(request.id) }))
+        }
+        onPairingResolved = { id in dismiss(Self.pairingBubbleID(id)) }
+    }
+
     package static let maxPending = 3
     package static let pollTimeout = 30
     package static let typingInterval: TimeInterval = 4

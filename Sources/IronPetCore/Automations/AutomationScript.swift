@@ -78,7 +78,8 @@ package enum AutomationScript {
 
         package static func system(spawner: ProcessSpawner) -> HostIO {
             HostIO(sh: { command, timeout in
-                CommandRunner.runBlocking(executable: "/bin/sh", arguments: ["-c", command], spawner: spawner, timeout: timeout,
+                let shell = ProcessSpec.shellInvocation(command)
+                return CommandRunner.runBlocking(executable: shell.executable, arguments: shell.arguments, spawner: spawner, timeout: timeout,
                                           environment: CommandRunner.defaultEnvironment(), stdin: nil, maxBytes: CommandRunner.maxOutput)
             })
         }

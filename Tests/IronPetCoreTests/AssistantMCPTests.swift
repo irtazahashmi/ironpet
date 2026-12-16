@@ -84,6 +84,9 @@ final class AssistantMCPTests: XCTestCase {
     }
 
     func testJobsStartOnlyAcceptsAKnownFolder() async throws {
+        #if os(Windows)
+        throw XCTSkip("needs an agent program found on the PATH, which the Windows host resolves differently")
+        #endif
         let database = Database.open(path: nil, migrations: TaskStore.migrations + JobService.migrations).database
         let jobs = JobService(database: database)
         jobs.currentAgent = { nil }
@@ -210,6 +213,9 @@ final class ProjectResolverTests: XCTestCase {
     }
 
     func testCursorURLsAndPathsOfTheSameFolderAreOneCandidate() async throws {
+        #if os(Windows)
+        throw XCTSkip("compares POSIX paths, and Windows paths are written differently")
+        #endif
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("resolver-\(UUID().uuidString)/ironpet")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder.deletingLastPathComponent()) }

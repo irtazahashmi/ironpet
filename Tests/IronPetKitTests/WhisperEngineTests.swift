@@ -4,7 +4,6 @@ import XCTest
 /// Records what it was asked and whether it is loaded, so a test can see which engine ran and which one was released.
 private actor FakeEngine: SpeechTranscribing {
     let text: String
-    private(set) var languages: [DictationLanguage] = []
     private(set) var loaded = false
     private(set) var unloads = 0
 
@@ -12,9 +11,8 @@ private actor FakeEngine: SpeechTranscribing {
 
     func warmUp() async throws { loaded = true }
 
-    func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
+    func transcribe(samples: [Float]) async throws -> [TimedSegment] {
         loaded = true
-        languages.append(language)
         return [TimedSegment(start: 0, end: 1, text: text)]
     }
 
@@ -40,7 +38,6 @@ final class WhisperEngineTests: XCTestCase {
         XCTAssertEqual(DictationLanguage.bosnian.whisperCode, "bs")
         XCTAssertEqual(DictationLanguage.german.whisperCode, "de")
         XCTAssertFalse(DictationLanguage.allCases.contains { $0 != .automatic && $0.whisperCode == nil }, "every named language has a code")
-        XCTAssertEqual(DictationLanguage.allCases.filter(\.writesLatin), [.serbian], "only Serbian needs converting to Latin")
     }
 
     /// S1: Whisper writes Serbian in Cyrillic, and the text must come back in Latin.
@@ -52,26 +49,38 @@ final class WhisperEngineTests: XCTestCase {
     }
 
 #if canImport(WhisperKit)
-    func testWhisperSegmentsAreTrimmedAndSerbianIsLatin() {
-        let raw: [(start: Float, end: Float, text: String)] = [(0, 2.5, " Здраво свете. "), (2.5, 3, "   "), (3, 2, "Хвала")]
-        let serbian = WhisperTranscriber.segments(raw, language: .serbian)
-        XCTAssertEqual(serbian.map(\.text), ["Zdravo svete.", "Hvala"])
-        XCTAssertEqual(serbian[0].start, 0)
-        XCTAssertEqual(serbian[0].end, 2.5)
-        XCTAssertGreaterThanOrEqual(serbian[1].end, serbian[1].start, "a segment never ends before it starts")
-        XCTAssertEqual(WhisperTranscriber.segments(raw, language: .croatian).first?.text, "Здраво свете.", "only Serbian is converted")
+    func testWhisperSegmentsAreTrimmedAndCarryTheDetectedLanguage() {
+        let raw: [(start: Float, end: Float, text: String)] = [(0, 2.5, " Wir treffen uns. "), (2.5, 3, "   "), (3, 2, "Danke")]
+        let segments = WhisperTranscriber.segments(raw, detected: .german)
+        XCTAssertEqual(segments.map(\.text), ["Wir treffen uns.", "Danke"])
+        XCTAssertEqual(segments.map(\.reportedLanguage), [.german, .german])
+        XCTAssertEqual(segments[0].start, 0)
+        XCTAssertEqual(segments[0].end, 2.5)
+        XCTAssertGreaterThanOrEqual(segments[1].end, segments[1].start, "a segment never ends before it starts")
+        XCTAssertEqual(WhisperTranscriber.segments([(0, 1, "Здраво")], detected: .serbian).first?.text, "Zdravo")
+        XCTAssertEqual(WhisperTranscriber.segments([(0, 1, "Здраво")], detected: .croatian).first?.text, "Здраво", "only Serbian is converted")
     }
 
     func testWhisperIsInTheCatalogWithItsSizeAndTheDefaultStaysParakeet() {
-        XCTAssertEqual(SpeechModelCatalog.models(of: .transcription).map(\.id), [.parakeetUltra, .whisperTurbo])
+        XCTAssertEqual(SpeechModelCatalog.models(of: .transcription).map(\.id), [.parakeetUltra, .whisperTurbo, .whisperLargeV3])
         XCTAssertEqual(SpeechModelCatalog.model(.whisperTurbo).estimatedBytes, 632_000_000)
+        XCTAssertEqual(SpeechModelCatalog.model(.whisperLargeV3).estimatedBytes, 626_000_000)
+        XCTAssertTrue(SpeechModelCatalog.model(.whisperLargeV3).detail.contains("slower"), "the row warns about speed")
+        XCTAssertTrue(SpeechModelCatalog.model(.whisperLargeV3).detail.contains("memory"), "and about memory")
+        XCTAssertEqual(SpeechModelID(rawValue: "whisper-large-v3"), .whisperLargeV3)
         XCTAssertEqual(PhoneVoiceSettings().transcriptionModel, .parakeetUltra)
         XCTAssertEqual(SpeechModelID(rawValue: "whisper-turbo"), .whisperTurbo)
     }
 
     func testWhisperDownloadsToItsOwnFolderAndNeedsTheTokenizer() {
-        XCTAssertTrue(WhisperModelStore.modelFolder.path.hasPrefix(WhisperModelStore.root.path))
-        XCTAssertTrue(WhisperModelStore.tokenizerFile.path.hasPrefix(WhisperModelStore.root.path), "everything is under one folder, so Remove deletes it all")
+        for store in [WhisperModelStore.turbo, .largeV3] {
+            XCTAssertTrue(store.modelFolder.path.hasPrefix(store.root.path))
+            XCTAssertTrue(store.tokenizerFile.path.hasPrefix(store.root.path), "everything is under one folder, so Remove deletes it all")
+        }
+        let turbo = WhisperModelStore.turbo.root.path + "/", largeV3 = WhisperModelStore.largeV3.root.path + "/"
+        XCTAssertFalse(largeV3.hasPrefix(turbo) || turbo.hasPrefix(largeV3), "Remove on one model never deletes the other")
+        XCTAssertEqual(WhisperModelStore.store(for: .whisperLargeV3)?.model, .whisperLargeV3)
+        XCTAssertNil(WhisperModelStore.store(for: .parakeetUltra))
     }
 #endif
 
@@ -82,19 +91,34 @@ final class WhisperEngineTests: XCTestCase {
         let switching = SwitchingTranscriber(engines: [.parakeetUltra: parakeet, .whisperTurbo: whisper], model: { choice.value })
 
         choice.value = .whisperTurbo
-        var segments = try await switching.transcribe(samples: [0], language: .serbian)
+        var segments = try await switching.transcribe(samples: [0])
         XCTAssertEqual(segments.map(\.text), ["whisper"])
         let whisperLoaded = await whisper.loaded
         XCTAssertTrue(whisperLoaded)
 
         choice.value = .parakeetUltra
-        segments = try await switching.transcribe(samples: [0], language: .serbian)
+        segments = try await switching.transcribe(samples: [0])
         XCTAssertEqual(segments.map(\.text), ["parakeet"], "the next message uses Parakeet")
         let whisperStillLoaded = await whisper.loaded
         XCTAssertFalse(whisperStillLoaded, "Whisper's model is released")
-        let whisperLanguages = await whisper.languages, parakeetLanguages = await parakeet.languages
-        XCTAssertEqual(whisperLanguages, [.serbian])
-        XCTAssertEqual(parakeetLanguages, [.serbian])
+    }
+
+    /// S4: switching between the two Whisper models unloads the first one before the second runs, so only one holds memory.
+    func testSwitchingBetweenTheWhisperModelsKeepsOnlyOneLoaded() async throws {
+        let parakeet = FakeEngine(text: "parakeet"), turbo = FakeEngine(text: "turbo"), large = FakeEngine(text: "large")
+        let choice = Choice()
+        let switching = SwitchingTranscriber(engines: [.parakeetUltra: parakeet, .whisperTurbo: turbo, .whisperLargeV3: large], model: { choice.value })
+        choice.value = .whisperTurbo
+        _ = try await switching.transcribe(samples: [0])
+        choice.value = .whisperLargeV3
+        let segments = try await switching.transcribe(samples: [0])
+        XCTAssertEqual(segments.map(\.text), ["large"])
+        let turboLoaded = await turbo.loaded, largeLoaded = await large.loaded
+        XCTAssertFalse(turboLoaded, "turbo is unloaded")
+        XCTAssertTrue(largeLoaded)
+        await switching.release(except: .whisperTurbo)
+        let largeStill = await large.loaded
+        XCTAssertFalse(largeStill)
     }
 
     func testReleaseExceptUnloadsTheOtherEngineAtOnce() async {
@@ -111,7 +135,7 @@ final class WhisperEngineTests: XCTestCase {
     func testAnEngineThatIsNotRegisteredFallsBackToParakeet() async throws {
         let parakeet = FakeEngine(text: "parakeet")
         let switching = SwitchingTranscriber(engines: [.parakeetUltra: parakeet], model: { .whisperTurbo })
-        let segments = try await switching.transcribe(samples: [0], language: .automatic)
+        let segments = try await switching.transcribe(samples: [0])
         XCTAssertEqual(segments.map(\.text), ["parakeet"])
     }
 
@@ -119,7 +143,6 @@ final class WhisperEngineTests: XCTestCase {
         let old = Data(#"{"spokenReplies":false,"dictationLanguage":"serbian"}"#.utf8)
         let settings = try JSONDecoder().decode(PhoneVoiceSettings.self, from: old)
         XCTAssertEqual(settings.transcriptionModel, .parakeetUltra)
-        XCTAssertEqual(settings.dictationLanguage, .serbian)
         var chosen = PhoneVoiceSettings()
         chosen.transcriptionModel = .whisperTurbo
         let again = try JSONDecoder().decode(PhoneVoiceSettings.self, from: JSONEncoder().encode(chosen))

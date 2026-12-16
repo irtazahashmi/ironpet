@@ -32,7 +32,7 @@ class ChatFindUITests: XCTestCase {
         app.launchArguments = ["--reset-credentials"]
         app.launch()
         app.enterPairingLink(server.pairingLink)
-        app.buttons["pair-button"].tap()
+        app.tapPairAndCloseSummary()
         let tab = app.tabBars.buttons["Chat"]
         XCTAssertTrue(tab.appears(timeout: 20))
         tab.tap()
@@ -111,7 +111,9 @@ class ChatFindUITests: XCTestCase {
             drags += 1
         }
         XCTAssertTrue(last.appears(timeout: 10), "the older page is loaded")
-        XCTAssertFalse(app.descendants(matching: .any)["bubble-\(bubbleID("m-30"))"].exists, "the row of m-30 is not built yet")
+        // The table lists the rows it has not built to the accessibility tree too, with an empty frame. A row that is built has a frame.
+        let unbuilt = app.descendants(matching: .any)["bubble-\(bubbleID("m-30"))"]
+        XCTAssertTrue(!unbuilt.exists || unbuilt.frame.isEmpty || !unbuilt.isHittable, "the row of m-30 is not built yet, at \(unbuilt.frame)")
 
         app.buttons["chat-more-button"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
         app.buttons["chat-find-button"].tap()
@@ -120,7 +122,7 @@ class ChatFindUITests: XCTestCase {
         field.typeText("zebra")
         expectLabel(app.staticTexts["find-label"], "1 of 1")
         let match = app.descendants(matching: .any)["bubble-\(bubbleID("m-30"))"]
-        XCTAssertTrue(match.appears(timeout: 10), "the list scrolled to the row of the match")
+        XCTAssertTrue(match.becomesHittable(timeout: 10), "the list scrolled to the row of the match")
         XCTAssertTrue(app.windows.firstMatch.frame.contains(CGPoint(x: match.frame.midX, y: match.frame.midY)), "the match is on screen, at \(match.frame)")
         attach("find-far-match")
         // The current match has an orange background, which no other text in the chat has.

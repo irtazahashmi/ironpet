@@ -27,6 +27,9 @@ let package = Package(
             cSettings: [
                 .define("CONFIG_VERSION", to: "\"2026-06-04\""),
                 .define("_GNU_SOURCE"),
+                // Windows has no pthread.h, unistd.h, dirent.h, utime.h or sys/time.h. These headers map what QuickJS uses
+                // to the Win32 API. See IRONPET_PATCH.md.
+                .headerSearchPath("win_compat", .when(platforms: [.windows])),
             ],
             linkerSettings: [
                 .linkedLibrary("pthread", .when(platforms: [.linux])),

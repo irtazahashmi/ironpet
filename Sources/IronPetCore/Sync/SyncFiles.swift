@@ -197,8 +197,8 @@ package final class SyncFiles: @unchecked Sendable {
 
     // MARK: Dashboards
 
-    /// The fields of a dashboard's manifest, as `manifest.json` names them.
-    static let manifestFields = ["title", "icon", "color", "count", "capabilities"]
+    /// The fields of a dashboard's manifest, as `manifest.json` names them. `host` is the node that runs it.
+    static let manifestFields = ["title", "icon", "color", "count", "capabilities", "host"]
 
     /// Logs the dashboards in `list`, each as read from its folder under `root`: its manifest fields, `script` (main.js) and `storage`
     /// (storage.json, `null` when it is missing or not a JSON object). A dashboard logged before whose folder is not in `present` is
@@ -263,6 +263,33 @@ package final class SyncFiles: @unchecked Sendable {
     /// the folder log, and the dashboard's files do not hold them.
     static let viewField = "view"
     static let viewedField = "viewed_at"
+
+    /// The node that logged a dashboard's latest view, so a dashboard that has no host yet goes to the Mac that rendered it last.
+    /// Nil when no view is logged or the view was cleared.
+    package func viewNode(_ id: String) -> String? {
+        let row = try? database.read { db in
+            try db.rows("SELECT version, value FROM sync_versions WHERE record_type = ? AND record_id = ? AND field = ?",
+                        [SyncLog.dashboard, id, Self.viewField]).first
+        }
+        guard let row, let version = row[0] as? String, (row[1] as? String) != "null" else { return nil }
+        return FieldVersion(version)?.node
+    }
+
+    /// The last view a Mac logged for a dashboard and when, as a viewer shows it while the host cannot be reached. Nil when none is
+    /// logged, it was cleared, or it cannot be read.
+    package func savedView(_ id: String) -> (root: DashboardNode, at: Date?)? {
+        let rows = (try? database.read { db in
+            try db.rows("SELECT field, value FROM sync_versions WHERE record_type = ? AND record_id = ? AND field IN (?, ?)",
+                        [SyncLog.dashboard, id, Self.viewField, Self.viewedField])
+        }) ?? []
+        var texts: [String: Any] = [:]
+        for row in rows {
+            guard let field = row[0] as? String, let value = row[1] as? String else { continue }
+            if let decoded = SyncLog.value(value) { texts[field] = decoded }
+        }
+        guard let tree = texts[Self.viewField] as? String, let root = try? JSONDecoder().decode(DashboardNode.self, from: Data(tree.utf8)) else { return nil }
+        return (root, (texts[Self.viewedField] as? String).flatMap { ISO8601DateFormatter().date(from: $0) })
+    }
 
     /// The row that says the dashboards folder was logged once.
     static let dashboardsRoot = "dashboards_root"
@@ -637,6 +664,10 @@ package final class SyncFiles: @unchecked Sendable {
 
     /// A folder's path with every symbolic link resolved. `URL.resolvingSymlinksInPath` keeps `/var` for `/private/var`, so it is not used.
     static func real(_ path: String) -> String {
+        #if os(Windows)
+        // No realpath on Windows. Foundation resolves the links, and a folder that is gone keeps its own path.
+        return URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+        #else
         guard let resolved = realpath(path, nil) else {
             // A folder that is gone (a deleted thread's) resolves through the nearest one that exists.
             let url = URL(fileURLWithPath: path)
@@ -646,6 +677,7 @@ package final class SyncFiles: @unchecked Sendable {
         }
         defer { free(resolved) }
         return String(cString: resolved)
+        #endif
     }
 
     /// A file's size and modification time, or `-` when it does not exist.

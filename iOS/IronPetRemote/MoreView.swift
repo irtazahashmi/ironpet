@@ -58,7 +58,7 @@ struct MoreView: View {
                 switch destination {
                 case .alerts: AlertsView(model: alerts)
                 case .automations:
-                    if automations.showsLocal { LocalAutomationsView(items: automations.localItems) } else { AutomationsView(model: automations) }
+                    if automations.showsLocal { LocalAutomationsView(items: automations.localItems, model: automations) } else { AutomationsView(model: automations) }
                 case .meetings: MeetingsView(model: meetings, uploads: uploads, recorder: recorder)
                 case .memory: MemoryView(model: memory)
                 case .memoryPage(let id): MemoryPageView(model: memory, id: id)

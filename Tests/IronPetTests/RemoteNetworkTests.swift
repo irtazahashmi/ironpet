@@ -1,4 +1,5 @@
 import CryptoKit
+import IronPetKit
 import Security
 import XCTest
 @testable import IronPet
@@ -32,11 +33,32 @@ final class RemoteNetworkTests: XCTestCase {
         XCTAssertEqual(RemoteNetwork.addresses(from: [.init(name: "en0", ip: "192.168.1.5")], magicDNS: "x.ts.net").count, 1, "no Tailscale address to bind, no name")
     }
 
+    // S1
+    func testAnotherVPNInTheTailscaleRangeIsNotTailscale() {
+        let interfaces: [InterfaceAddress] = [.init(name: "en0", ip: "192.168.68.51"), .init(name: "utun5", ip: "100.96.0.2"), .init(name: "utun17", ip: "100.73.7.100")]
+        let list = RemoteNetwork.addresses(from: interfaces, magicDNS: "mac.tail1234.ts.net", tailscaleIPs: ["100.73.7.100"])
+        XCTAssertEqual(list.map(\.value), ["100.73.7.100", "mac.tail1234.ts.net", "192.168.68.51", "100.96.0.2"])
+        XCTAssertEqual(list.first { $0.value == "mac.tail1234.ts.net" }?.bindIP, "100.73.7.100")
+        XCTAssertEqual(RemoteNetwork.endpoint(setting: "mac.tail1234.ts.net", addresses: list), .direct(bindIP: "100.73.7.100", host: "mac.tail1234.ts.net"))
+    }
+
+    // S2
+    func testWithoutTailscaleIPsTheRangeDecides() {
+        let list = RemoteNetwork.addresses(from: sample, magicDNS: "mac.tail1234.ts.net", tailscaleIPs: [])
+        XCTAssertEqual(list.map(\.value), ["100.96.0.2", "100.73.7.100", "mac.tail1234.ts.net", "192.168.68.51", "10.33.33.1", "192.168.64.1"])
+    }
+
+    func testTailscaleStatusReadsTheIPv4Addresses() {
+        let json = Data(#"{"Self":{"DNSName":"mac.tail1234.ts.net.","TailscaleIPs":["100.73.7.100","fd7a:115c:a1e0::1"]}}"#.utf8)
+        XCTAssertEqual(RemoteNetwork.status(statusJSON: json), TailscaleStatus(magicDNS: "mac.tail1234.ts.net", ips: ["100.73.7.100"]))
+        XCTAssertNil(RemoteNetwork.status(statusJSON: Data("{}".utf8)))
+    }
+
     func testMagicDNSNameIsReadFromTailscaleStatus() {
         let json = Data(#"{"Self":{"DNSName":"mac.tail1234.ts.net.","TailscaleIPs":["100.96.0.2"]}}"#.utf8)
-        XCTAssertEqual(RemoteNetwork.magicDNSName(statusJSON: json), "mac.tail1234.ts.net")
-        XCTAssertNil(RemoteNetwork.magicDNSName(statusJSON: Data("{}".utf8)))
-        XCTAssertNil(RemoteNetwork.magicDNSName(statusJSON: Data("not json".utf8)))
+        XCTAssertEqual(RemoteNetwork.status(statusJSON: json)?.magicDNS, "mac.tail1234.ts.net")
+        XCTAssertNil(RemoteNetwork.status(statusJSON: Data("{}".utf8)))
+        XCTAssertNil(RemoteNetwork.status(statusJSON: Data("not json".utf8)))
     }
 
     func testTheSameAddressOnTwoInterfacesIsListedOnce() {
@@ -198,7 +220,7 @@ final class RemoteSecureListenerTests: XCTestCase {
         let h = RemoteServerHarness()
         try await h.startSecure(loopback.ip)
         let fingerprint = h.service.newPairingCode().fingerprint
-        let keychain = try XCTUnwrap(h.controller.server?.keychain)
+        let keychain = try XCTUnwrap(h.controller.server?.tlsHandle as? RemoteTLSKeychain)
         let before = try await h.secureRequest("GET", address: loopback.ip, port: h.port, "/v1/suggestions", fingerprint: fingerprint)
         XCTAssertEqual(before.status, 401, "the TLS handshake works before the lock (no token, so the gate answers)")
         XCTAssertEqual(SecKeychainLock(keychain.keychain), errSecSuccess)
@@ -219,6 +241,122 @@ final class RemoteSecureListenerTests: XCTestCase {
         XCTAssertEqual(after?.status, 401, "a new handshake completes after the keychain was locked: \(String(describing: lastError))")
         XCTAssertTrue(keychain.isUnlocked)
         await h.stop()
+    }
+
+    /// The SHA-256 of the certificate the listener presents on the wire, read by a client that accepts any certificate.
+    private func servedHash(port: Int) async throws -> String {
+        final class Recorder: NSObject, URLSessionDelegate, @unchecked Sendable {
+            var seen: String?
+            func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                            completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+                guard let trust = challenge.protectionSpace.serverTrust,
+                      let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first else {
+                    completionHandler(.cancelAuthenticationChallenge, nil)
+                    return
+                }
+                seen = RemoteHash.hex(SecCertificateCopyData(leaf) as Data)
+                completionHandler(.useCredential, URLCredential(trust: trust))
+            }
+        }
+        let recorder = Recorder()
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.connectionProxyDictionary = [:]
+        configuration.timeoutIntervalForRequest = 10
+        let session = URLSession(configuration: configuration, delegate: recorder, delegateQueue: nil)
+        defer { session.invalidateAndCancel() }
+        _ = try await session.data(from: URL(string: "https://\(loopback.ip):\(port)/v1/suggestions")!)
+        return try XCTUnwrap(recorder.seen)
+    }
+
+    // S1
+    func testThePairingLinksPinIsTheHashOfTheServedCertificate() async throws {
+        let h = RemoteServerHarness(interfaces: [loopback])
+        h.api.settings.update { $0.remote.enabled = true; $0.remote.port = RemoteServerHarness.freePort() }
+        await h.controller.settled()
+        h.controller.pageAppeared()
+        defer { h.controller.pageDisappeared() }
+        func linkPin() throws -> String {
+            let link = try XCTUnwrap(h.controller.pairingLink)
+            let items = try XCTUnwrap(URLComponents(string: link)?.queryItems)
+            return try XCTUnwrap(items.first { $0.name == "f" }?.value)
+        }
+        let first = try linkPin()
+        let firstServed = try await servedHash(port: h.port)
+        XCTAssertEqual(firstServed, first, "the first pairing link")
+
+        h.controller.revokeAllAndRotate()
+        await h.controller.settled()
+        h.controller.ensurePairing()
+        let rotated = try linkPin()
+        XCTAssertNotEqual(rotated, first)
+        let rotatedServed = try await servedHash(port: h.port)
+        XCTAssertEqual(rotatedServed, rotated, "after the identity rotates")
+
+        h.api.settings.update { $0.remote.enabled = false }
+        await h.controller.settled()
+        h.api.settings.update { $0.remote.enabled = true }
+        await h.controller.settled()
+        h.controller.ensurePairing()
+        let restarted = try linkPin()
+        XCTAssertEqual(restarted, rotated, "a restart keeps the identity")
+        let restartedServed = try await servedHash(port: h.port)
+        XCTAssertEqual(restartedServed, restarted, "after the server restarts")
+        await h.controller.server?.stop()
+    }
+
+    /// The route `POST /v1/devices/revoke-others` rotates the identity through the service, not through the controller.
+    func testARotationThroughTheServiceAlsoRestartsTheListener() async throws {
+        let h = RemoteServerHarness(interfaces: [loopback])
+        h.api.settings.update { $0.remote.enabled = true; $0.remote.port = RemoteServerHarness.freePort() }
+        await h.controller.settled()
+        h.controller.pageAppeared()
+        defer { h.controller.pageDisappeared() }
+        let old = h.service.identity.fingerprint
+
+        h.service.revokeAllAndRotate(keeping: nil)
+        // The service tells the controller on the main actor, which clears the old code and restarts the listener.
+        for _ in 0..<200 where h.controller.pairing != nil { try await Task.sleep(for: .milliseconds(10)) }
+        await h.controller.settled()
+        h.controller.ensurePairing()
+
+        let pin = try XCTUnwrap(h.controller.pairing?.fingerprint)
+        XCTAssertNotEqual(pin, old)
+        let served = try await servedHash(port: h.port)
+        XCTAssertEqual(served, pin, "the new code's pin is the certificate the listener serves")
+        await h.controller.server?.stop()
+    }
+
+    // S3
+    func testThePhonesPinnedSessionAcceptsTheTenYearCertificate() async throws {
+        let h = RemoteServerHarness(interfaces: [loopback])
+        h.api.settings.update { $0.remote.enabled = true; $0.remote.port = RemoteServerHarness.freePort() }
+        await h.controller.settled()
+        // The identity's certificate is the one RemoteIdentity makes, valid ten years from a day ago.
+        let client = IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "https://\(loopback.ip):\(h.port)")!, pin: h.service.identity.fingerprint))
+        do {
+            _ = try await client.suggestions()
+            XCTFail("no token, so the gate answers 401")
+        } catch ClientError.unauthorized {
+        } catch ClientError.api(let status, _, _) {
+            XCTAssertEqual(status, 401, "the TLS handshake passed the pin and the request reached the gate")
+        }
+        await h.controller.server?.stop()
+    }
+
+    // S2
+    func testAPinThatDoesNotMatchIsReportedAsACertificateMismatch() async throws {
+        let h = RemoteServerHarness(interfaces: [loopback])
+        h.api.settings.update { $0.remote.enabled = true; $0.remote.port = RemoteServerHarness.freePort() }
+        await h.controller.settled()
+        let wrong = String(repeating: "0", count: 64)
+        let client = IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "https://\(loopback.ip):\(h.port)")!, pin: wrong))
+        do {
+            _ = try await client.suggestions()
+            XCTFail("the pin does not match")
+        } catch {
+            XCTAssertEqual(error as? ClientError, .certificateMismatch)
+        }
+        await h.controller.server?.stop()
     }
 
     func testAnotherPinnedFingerprintIsRejectedByTheClient() async throws {

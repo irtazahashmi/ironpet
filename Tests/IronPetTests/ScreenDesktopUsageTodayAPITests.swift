@@ -72,6 +72,56 @@ final class ScreenDesktopUsageTodayAPITests: XCTestCase {
         if case .failure(let failure) = await desktop.callTool("desktop_status", [:]) { XCTAssertFalse(failure.message.isEmpty) }
     }
 
+    // MARK: desktop_do
+
+    private func desktopWithLoop(_ result: DesktopAgentResult?, tasks: Box<[String]> = Box([])) throws -> DesktopAPI {
+        var deps = DesktopService.Dependencies(privacy: CapturePrivacy())
+        deps.ax = IdleDesktopAX()
+        deps.opener = IdleDesktopOpener()
+        deps.enabled = { true }
+        api.attach(desktop: DesktopService(deps))
+        api.settings.update { $0.desktopControl.enabled = true }
+        let desktop = try XCTUnwrap(api.desktop)
+        desktop.runTask = { task in tasks.value.append(task); return result }
+        return desktop
+    }
+
+    final class Box<T> { var value: T; init(_ value: T) { self.value = value } }
+
+    func testDesktopDoIsListedAndHandsTheTaskToTheLoop() async throws {
+        XCTAssertTrue(DesktopMCP.names.contains("desktop_do"))
+        XCTAssertTrue(MCPEndpoint.tools.contains { $0["name"] as? String == "desktop_do" })
+        let tasks = Box<[String]>([])
+        let done = DesktopAgentResult(kind: .done, path: "model", summary: "Merged.", actions: ["press"])
+        let desktop = try desktopWithLoop(done, tasks: tasks)
+        guard case .success(.value(let value)) = await desktop.callTool("desktop_do", ["task": " click Merge in the open PR "]) else { return XCTFail("not a success") }
+        XCTAssertEqual(tasks.value, ["click Merge in the open PR"])
+        XCTAssertEqual(value as? String, "Done. Merged.\nActions taken: press.")
+    }
+
+    func testDesktopDoReturnsABusyErrorWhileTheLoopHasARequest() async throws {
+        let desktop = try desktopWithLoop(nil)
+        guard case .failure(let failure) = await desktop.callTool("desktop_do", ["task": "scroll down"]) else { return XCTFail("started a second loop") }
+        XCTAssertTrue(failure.message.contains("busy"), failure.message)
+    }
+
+    func testDesktopDoReportsAStopOrARefusalAsAnError() async throws {
+        for (kind, words) in [(DesktopAgentResult.Kind.stopped, "stopped"), (.declined, "refused"), (.failed, "failed")] {
+            let desktop = try desktopWithLoop(DesktopAgentResult(kind: kind, path: "model", summary: "x", actions: ["focus", "type"]))
+            guard case .failure(let failure) = await desktop.callTool("desktop_do", ["task": "send it"]) else { return XCTFail("\(kind) reported as success") }
+            XCTAssertTrue(failure.message.contains(words), failure.message)
+            XCTAssertTrue(failure.message.contains("focus, type"), failure.message)
+        }
+    }
+
+    func testDesktopDoNeedsDesktopControlAndATask() async throws {
+        let desktop = try desktopWithLoop(DesktopAgentResult(kind: .done, path: "m", summary: "ok"))
+        guard case .failure = await desktop.callTool("desktop_do", ["task": "  "]) else { return XCTFail("empty task ran") }
+        api.settings.update { $0.desktopControl.enabled = false }
+        guard case .failure(let off) = await desktop.callTool("desktop_do", ["task": "scroll down"]) else { return XCTFail("ran while off") }
+        XCTAssertTrue(off.message.contains("is off"), off.message)
+    }
+
     // MARK: Usage
 
     func testUsageSummaryTotalsRecordedRequests() throws {

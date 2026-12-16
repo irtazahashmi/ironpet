@@ -36,6 +36,7 @@ final class DashboardWebTests: XCTestCase {
     }
 
     func testTheHTMLDrawsInACardAsTallAsItsContent() async throws {
+        try await WebKitWarmUp.ready()
         let (window, controller) = host(html)
         let height = await settledHeight(controller, above: 170)
         XCTAssertGreaterThan(height, 170, "the web view never reported a height")
@@ -54,7 +55,8 @@ final class DashboardWebTests: XCTestCase {
         withExtendedLifetime(window) {}
     }
 
-    func testTallContentStopsAtSixHundredPoints() async {
+    func testTallContentStopsAtSixHundredPoints() async throws {
+        try await WebKitWarmUp.ready()
         // The same card with an explicit 600 pt web view is the reference, so the card's own padding and title do not matter.
         let (referenceWindow, reference) = host(#"<div style="height:3000px">tall</div>"#, height: 600)
         let expected = await settledHeight(reference, above: 600)

@@ -33,6 +33,10 @@
             "sessionRolloverMB" : 50
           },
           "desktopControl" : {
+            "actWhileTalking" : true,
+            "agentEndPauseSeconds" : 0.9,
+            "agentModel" : "",
+            "agentProvider" : "anthropic",
             "enabled" : false
           },
           "editors" : [
@@ -43,6 +47,7 @@
             "captureWindow" : "cmd+opt+shift+g",
             "chat" : "cmd+opt+g",
             "copyVersion" : "",
+            "desktopAgent" : "ctrl+opt+d",
             "dictation" : "ctrl+opt+space",
             "meeting" : "",
             "replyDraft" : "ctrl+opt+r",
@@ -192,7 +197,6 @@
           },
           "voice" : {
             "baseUrl" : "http://localhost:8000/v1",
-            "dictationLanguage" : "automatic",
             "enabled" : false,
             "holdToTalk" : true,
             "model" : "mlx-community/parakeet-tdt-0.6b-v3",
@@ -254,6 +258,10 @@
             "sessionRolloverMB" : 50
           },
           "desktopControl" : {
+            "actWhileTalking" : true,
+            "agentEndPauseSeconds" : 0.9,
+            "agentModel" : "",
+            "agentProvider" : "anthropic",
             "enabled" : false
           },
           "editors" : [
@@ -264,6 +272,7 @@
             "captureWindow" : "cmd+opt+shift+g",
             "chat" : "cmd+opt+g",
             "copyVersion" : "",
+            "desktopAgent" : "ctrl+opt+d",
             "dictation" : "ctrl+opt+space",
             "meeting" : "",
             "replyDraft" : "ctrl+opt+r",
@@ -413,7 +422,6 @@
           },
           "voice" : {
             "baseUrl" : "http://localhost:8000/v1",
-            "dictationLanguage" : "automatic",
             "enabled" : false,
             "holdToTalk" : true,
             "model" : "mlx-community/parakeet-tdt-0.6b-v3",
@@ -472,6 +480,10 @@
             "sessionRolloverMB" : 50
           },
           "desktopControl" : {
+            "actWhileTalking" : true,
+            "agentEndPauseSeconds" : 0.9,
+            "agentModel" : "",
+            "agentProvider" : "anthropic",
             "enabled" : false
           },
           "editors" : [
@@ -482,6 +494,7 @@
             "captureWindow" : "cmd+opt+shift+g",
             "chat" : "cmd+opt+g",
             "copyVersion" : "",
+            "desktopAgent" : "ctrl+opt+d",
             "dictation" : "ctrl+opt+space",
             "meeting" : "",
             "replyDraft" : "ctrl+opt+r",
@@ -631,7 +644,6 @@
           },
           "voice" : {
             "baseUrl" : "http://localhost:8000/v1",
-            "dictationLanguage" : "automatic",
             "enabled" : false,
             "holdToTalk" : true,
             "model" : "mlx-community/parakeet-tdt-0.6b-v3",

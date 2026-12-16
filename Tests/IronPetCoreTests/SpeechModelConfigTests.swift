@@ -34,7 +34,6 @@ final class SpeechModelConfigTests: XCTestCase {
     func testNormalisingNeverChangesTheChosenModel() {
         var config = Config()
         config.speech.onDeviceModel = .supertonic3
-        config.voice.dictationLanguage = .german
         config.voice.provider = .onDevice
         XCTAssertEqual(config.speech.onDeviceModel, .supertonic3)
     }

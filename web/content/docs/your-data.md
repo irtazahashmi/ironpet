@@ -18,7 +18,7 @@ ironpet keeps everything in one folder, `~/.ironpet/`. Delete the folder to eras
 | `screenshots/` | Screen captures you attached to chats; `attachments/` for files you attached (and large pastes as `pasted-text.txt`) |
 | `meetings/` | One folder per meeting: WAV chunks, `transcript.md`, `summary.md`, plus `title.txt` and `suggestions.json` when used |
 | `writing-style.json` | Your writing rules for reply drafts: each rule's text, its app or website (or all apps), where it came from, and whether it is on. Also the scope and text of rules you deleted, so ironpet does not learn them again. Stays on this Mac |
-| `word-list.json` | Your voice word list (Settings → Voice → Word list): terms and misheard forms you added. Stays on this Mac and is never synced |
+| `word-list.json.imported` | The voice word list of an older version. The first start of this version reads it into the database (the `word_terms` table, synced to your paired devices) and renames it. Nothing reads it again |
 | `memory-export/` | Markdown copies of the memory pages, written by Settings → Memory → Export to Markdown; nothing reads them back |
 | `memory/` | Notes from earlier versions, read once into the database and not read again |
 | `prompts/` | The prompts your pet sends to agents on its own: `<id>.md` is the text in use, `.defaults/` the default each one was made from. Edit them in Settings → Prompts; see [SPEC.md](https://github.com/irtazahashmi/ironpet/blob/main/SPEC.md#prompts) |

@@ -81,7 +81,12 @@ public final class StandaloneDatabase: @unchecked Sendable {
                                                    count_flag INTEGER NOT NULL DEFAULT 0, view TEXT, viewed_at TEXT, ordinal INTEGER NOT NULL);
                 """)
         },
-    ] + SyncPeerStore.summaryMigrations
+    ] + SyncPeerStore.summaryMigrations + WordTerms.migrations + [
+        // The Mac that runs each dashboard (`host`, a node id), so the phone talks to that Mac and says which one is away.
+        .init(647, "phone: the host of each synced dashboard") { db in
+            try db.script("ALTER TABLE standalone_dashboards ADD COLUMN host TEXT;")
+        },
+    ]
 
     /// Memory in the Mac's model (`memory_entities` and `memory_claims`), with the ids pages had before as second names, and the
     /// automations other devices sync here. A synced automation keeps the device that runs it in `host`.
@@ -140,8 +145,8 @@ public final class StandaloneDatabase: @unchecked Sendable {
     /// The phone's node id, made by the first open: `node_` and 16 hex digits, as the Mac's.
     public var nodeID: String? { NodeIdentity.nodeID(in: database) }
 
-    /// The node id of the standalone database in `directory`, read without opening it for writing. Nil when the phone never ran in
-    /// standalone mode. Pairing from remote mode sends it, so the Mac knows the phone's node before its first sync.
+    /// The node id of the standalone database in `directory`, read without opening it for writing. Nil when the phone never opened
+    /// the database. Pairing sends it, so the Mac knows the phone's node before its first sync.
     public static func existingNodeID(in directory: URL) -> String? {
         Database.peek(path: directory.appendingPathComponent(fileName)) { NodeIdentity.nodeID($0) } ?? nil
     }

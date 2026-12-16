@@ -49,10 +49,11 @@ package struct CommandResult: Equatable {
 package enum CommandRunner {
     package static let maxOutput = 256 * 1024
 
-    /// Runs `/bin/sh -c command`, killing it when it runs past `timeout` or prints more than `maxOutput` bytes.
+    /// Runs `command` in the platform's shell (`/bin/sh -c`, or `cmd.exe /d /s /c` on Windows), killing it when it runs past `timeout` or prints more than `maxOutput` bytes.
     package static func run(shell command: String, spawner: ProcessSpawner, timeout: TimeInterval, environment: [String: String]? = nil,
                     stdin: Data? = nil, maxBytes: Int = maxOutput) async -> CommandResult {
-        await run(executable: "/bin/sh", arguments: ["-c", command], spawner: spawner, timeout: timeout, environment: environment,
+        let shell = ProcessSpec.shellInvocation(command)
+        return await run(executable: shell.executable, arguments: shell.arguments, spawner: spawner, timeout: timeout, environment: environment,
                   stdin: stdin, maxBytes: maxBytes)
     }
 
@@ -99,6 +100,21 @@ package enum CommandRunner {
             group.enter()
             let thread = Thread { [self] in
                 defer { group.leave() }
+#if os(Windows)
+                // Windows has no poll(). A read on the pipe blocks until data or the end of the pipe, and a process kill closes
+                // the pipe, so the runner's kill path ends the read. A child that outlives the shell and keeps the pipe open leaves
+                // this thread parked, and `wait(until:)` times out on it like it does for the polling reader.
+                while !isStopped {
+                    guard let chunk = try? handle.read(upToCount: 16 * 1024), !chunk.isEmpty else { break }
+                    let tooMuch = lock.withLock { () -> Bool in
+                        let room = maxBytes - data.count
+                        data.append(chunk.prefix(max(0, room)))
+                        if chunk.count > room { overflowed = true }
+                        return chunk.count > room
+                    }
+                    if tooMuch { onOverflow(); break }
+                }
+#else
                 let fd = handle.fileDescriptor
                 var buffer = [UInt8](repeating: 0, count: 16 * 1024)
                 while !isStopped {
@@ -117,6 +133,7 @@ package enum CommandRunner {
                     }
                     if tooMuch { onOverflow(); break }
                 }
+#endif
             }
             thread.stackSize = 128 * 1024
             thread.name = "ironpet.pipe"

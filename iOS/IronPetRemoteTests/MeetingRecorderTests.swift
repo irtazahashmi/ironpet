@@ -15,6 +15,7 @@ private final class ScriptedMic: MicSource {
         return stream
     }
     func feed(seconds: Double) { continuation?.yield(Data(repeating: 3, count: Int(seconds * 32_000))) }
+    func feed(_ pcm: Data) { continuation?.yield(pcm) }
     func stop() { stopped = true; continuation?.finish() }
 }
 
@@ -29,8 +30,11 @@ private final class DeniedMic: MicSource {
 private final class FakeActivity: RecordingActivityControlling {
     private(set) var started: [Date] = []
     private(set) var ended = 0
-    func start(startedAt: Date) { started.append(startedAt) }
-    func end() { ended += 1 }
+    func start(startedAt: Date) -> Bool { started.append(startedAt); return true }
+    private(set) var updates: [MeetingRecordingAttributes.ContentState] = []
+    private(set) var last: MeetingRecordingAttributes.ContentState?
+    func update(_ content: MeetingRecordingAttributes.ContentState) { updates.append(content) }
+    func end(_ content: MeetingRecordingAttributes.ContentState) { ended += 1; last = content }
 }
 
 /// A Mac that keeps chunks by index, and is away until told otherwise.
@@ -55,6 +59,12 @@ private final class RecordingMac: MeetingRecordingTransport, MeetingUploadTransp
     func uploadStatus(id: String) async throws -> RemoteUploadStatus { throw ClientError.transport("unused") }
     func sendUploadPart(id: String, offset: Int64, data: Data) async throws -> RemoteUploadStatus { throw ClientError.transport("unused") }
     func completeUpload(id: String) async throws {}
+}
+
+/// A Mac that refuses every recording for good.
+private struct RefusingTransport: MeetingRecordingTransport {
+    func sendRecordingChunk(id: String, index: Int, data: Data) async throws { throw ClientError.api(status: 400, code: "invalid", message: "Too long") }
+    func completeRecording(id: String, count: Int, startedAt: Date) async throws { throw ClientError.api(status: 400, code: "invalid", message: "Too long") }
 }
 
 @MainActor
@@ -98,7 +108,8 @@ final class MeetingRecorderTests: XCTestCase {
         XCTAssertEqual(mac.completions, [3], "the last 10 s is the third chunk")
         XCTAssertEqual(mac.chunks.mapValues { MeetingRecordingFormat.wav(pcm: Data(repeating: 3, count: $0.count - 44)) == $0 }.values.filter { !$0 }.count, 0)
         XCTAssertEqual(recorder.state, .idle)
-        XCTAssertEqual(activity.ended, 1, "the Live Activity ends with the recording")
+        XCTAssertEqual(activity.ended, 0, "the Live Activity follows the recording to the Mac")
+        XCTAssertEqual(activity.updates.last?.phase, .queued)
         try await wait { queue.pending.isEmpty }
         XCTAssertEqual(queue.pending, [])
         XCTAssertGreaterThan(confirmed, 0, "the list of meetings reads again")
@@ -136,6 +147,96 @@ final class MeetingRecorderTests: XCTestCase {
         XCTAssertEqual(queue.pending.first?.stopped, true)
     }
 
+    // S4: the recorder feeds the throttle, so a burst of audio sends one level when the interval ends, and the activity follows the
+    // recording through the queue until the transport that works on it reports the last stage.
+    func testTheLiveActivityGetsTheLastLevelOfABurstAndFollowsTheRecordingToTheEnd() async throws {
+        let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
+        let mic = ScriptedMic()
+        let activity = FakeActivity()
+        var time = Date(timeIntervalSince1970: 1_000)
+        var timers: [@MainActor () -> Void] = []
+        let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: activity, now: { time }, schedule: { _, action in timers.append(action) })
+        recorder.start()
+        try await wait { recorder.state == .recording }
+        let loud = Data((0..<3_200).flatMap { _ in [UInt8(0x80), 0x3E] })
+        mic.feed(seconds: 0.05)
+        mic.feed(loud)
+        try await wait { !timers.isEmpty }
+        XCTAssertTrue(activity.updates.isEmpty, "the burst is held inside the interval")
+        time += 1.1
+        let due = timers
+        timers = []
+        for action in due { action() }
+        XCTAssertEqual(activity.updates.map(\.level), [VoiceActivityMapping.step(VoiceModel.level(of: loud))], "the newest level goes out when the interval ends")
+
+        let id = try XCTUnwrap(recorder.currentID)
+        recorder.stop()
+        try await wait { recorder.state == .idle }
+        XCTAssertEqual(activity.updates.last?.phase, .queued, "the recording is queued and the activity stays up")
+        XCTAssertEqual(activity.ended, 0)
+        recorder.processing("another", .saved, final: true)
+        XCTAssertEqual(activity.ended, 0, "a report for another recording changes nothing")
+        recorder.processing(id, .transcribingOnPhone, final: false)
+        XCTAssertEqual(activity.updates.last?.phase, .transcribingOnPhone)
+        recorder.processing(id, .saved, final: true)
+        XCTAssertEqual(activity.ended, 1)
+        XCTAssertEqual(activity.last?.phase, .saved)
+        recorder.processing(id, .sentToMac, final: true)
+        XCTAssertEqual(activity.ended, 1, "a recording ends its activity once")
+    }
+
+    // S4: the Mac gives no signal that it transcribes, so a recording that reached it shows as sent.
+    func testARecordingThatReachedTheMacShowsAsSent() async throws {
+        let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
+        let mic = ScriptedMic()
+        let activity = FakeActivity()
+        let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: activity)
+        recorder.start()
+        try await wait { recorder.state == .recording }
+        mic.feed(seconds: 1)
+        let id = try XCTUnwrap(recorder.currentID)
+        recorder.stop()
+        try await wait { recorder.state == .idle }
+        recorder.processing(id, .sentToMac, final: true)
+        XCTAssertEqual(activity.last?.phase, .sentToMac)
+    }
+
+    // S4: a recording with no audio is dropped by the queue and never reported, so its activity ends when the recording does.
+    func testARecordingWithNoAudioEndsItsActivityAtOnce() async throws {
+        let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
+        let mic = ScriptedMic()
+        let activity = FakeActivity()
+        let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: activity)
+        recorder.start()
+        try await wait { recorder.state == .recording }
+        recorder.stop()
+        try await wait { recorder.state == .idle }
+        XCTAssertEqual(activity.ended, 1)
+        XCTAssertEqual(activity.last?.phase, .failed)
+    }
+
+    // S4: the Mac refuses a recording for good. The queue keeps it with the reason, and the activity ends with that reason.
+    func testARecordingTheMacRefusedEndsItsActivityWithTheReason() async throws {
+        let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
+        let mic = ScriptedMic()
+        let activity = FakeActivity()
+        let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: activity)
+        recorder.start()
+        try await wait { recorder.state == .recording }
+        mic.feed(seconds: 1)
+        recorder.stop()
+        try await wait { recorder.state == .idle }
+        recorder.drained()
+        XCTAssertEqual(activity.ended, 0, "a recording that waits for the Mac keeps its activity")
+        let id = try XCTUnwrap(queue.pending.first?.id)
+        let refusing = RefusingTransport()
+        await queue.drain(using: refusing)
+        recorder.drained()
+        XCTAssertEqual(queue.pending.first(where: { $0.id == id })?.failure, "Too long")
+        XCTAssertEqual(activity.last?.phase, .failed)
+        XCTAssertEqual(activity.last?.detail, "Too long")
+    }
+
     func testADeniedMicrophoneShowsItsReasonAndLeavesNothingBehind() async throws {
         let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
         let activity = FakeActivity()
@@ -144,7 +245,9 @@ final class MeetingRecorderTests: XCTestCase {
         try await wait { recorder.message != nil }
         XCTAssertEqual(recorder.message, MicError.denied.errorDescription)
         XCTAssertEqual(recorder.state, .idle)
-        XCTAssertTrue(activity.started.isEmpty)
+        // The activity starts before the microphone, as an AudioRecordingIntent needs, and ends again when the start fails.
+        XCTAssertEqual(activity.started.count, 1)
+        XCTAssertEqual(activity.ended, 1)
         XCTAssertEqual(queue.pending, [])
     }
 

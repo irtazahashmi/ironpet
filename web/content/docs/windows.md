@@ -1,0 +1,59 @@
+---
+title: Windows app
+description: The ironpet desktop shell for Windows, with a tray icon, the pet on your desktop, one main window with chat, tasks, automations and settings, notifications and a global hotkey.
+section: Features
+order: 14.5
+---
+
+The Windows app shows your pet on the desktop and opens a main window with the chat, your tasks, your automations and the settings. It does not run the agent itself. It talks to the ironpet host on the same PC, the program that runs the agents and keeps your data.
+
+## What you see
+
+- **The pet.** A transparent window without a border that stays above other windows. It plays the idle animation of your pet's sprite sheet. Drag it to move it. Click it to open the chat. The window has no frame or shadow, so only the pet is visible.
+- **The tray icon.** Right-click it for Chat, Tasks, Automations, Show pet or Hide pet, and Quit. Quit closes the pet, every window and the tray icon.
+- **The main window.** One window with a sidebar on the left: Chat, Tasks and Automations, and Settings at the bottom. Click the pet, an entry of the tray menu, a notification or the hotkey and the window opens on the matching item, or switches to it when it is already open. The button at the top of the sidebar collapses it to a rail of icons, where Tasks shows its count as a badge on the icon. The app remembers the choice.
+- **Chat.** Click the message field and type. A blinking caret shows where the text goes, and the field takes the arrow keys, Home and End, selection with Shift, Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V and input methods. The new-task and hotkey fields work the same way. Press Enter to send. Chat starts the agent CLI you picked (`claude`, `codex` or `pi`) through an adapter that comes in the zip. The adapter runs on Node 22 or later when it is on your PATH, and otherwise on Node.js, which ironpet downloads for you. The host tries every `node` on the PATH in order and uses the first that is Node 22 or newer. When none is, the chat (and the sign-in step of the first start) says so and shows an Install Node.js button with the download size, 38 MB (94 MB once unpacked). Press it and the host downloads `node-v24.22.1-win-x64.zip` from nodejs.org, checks it against the published SHA-256, keeps only `node.exe` in its runtime folder, and sends your waiting message again. When the host asks the app to slow down, the status line says so and the app retries after the wait the host named. The reply appears as the agent writes it. Escape stops the running turn.
+- **Tasks.** It lists the tasks in the host's inbox, each with its due date and labels. Type a title in the field and press Enter to add a task. Done marks a task done and Delete removes it. Both leave the list, and the host and every other device see the change.
+- **Automations.** It lists each automation with its schedule, whether it is active or paused, its last run and its next run. Pause stops an automation and Resume starts it again. An automation that waits for your approval shows no button, because you approve it on the host.
+- **Settings.** Pick the agent and the pet, change the global hotkey, and see which host the app is paired with. Unpair makes the host forget this device and deletes the stored pairing. The app then needs a new pairing link.
+- **The first start.** Before the sidebar appears, the app lists the agent CLIs the host found on its PATH, with the state of each: found, needs sign-in, or signed in. Pick one, follow the sign-in steps for your system, then pick a pet. The screens do not come back once you finish them.
+- **Notifications.** When the pet shows a bubble on the host, the app shows a Windows notification with the same title and text, and clicking it opens the chat. When an automation needs your approval, the notification says so and clicking it opens Automations in the main window. On Windows the notification names PowerShell as its source until the installer ships. On a Mac the notification appears but a click does not open a window.
+- **The global hotkey.** Press `Ctrl+Alt+Space` in any app to open the main window on Chat and focus it. If the window is open, the hotkey brings it to the front. Change the combination under Settings, or with `--hotkey` as below.
+
+The pet's sprite sheet comes from the host, so the pet you chose on your Mac or in the host's settings is the one you see.
+
+## Download and start it
+
+A release that changes the Windows app has a file named `IronPet-<version>-windows-x64-unsigned.zip` on its GitHub Releases page. Unzip it anywhere and double-click `IronPet.cmd`. It starts `IronPetHost.exe` in the background and then the app, so you do not start the host yourself. The first start also pairs the app with the host. The host's output goes to `%LOCALAPPDATA%\IronPet\host.log`.
+
+The zip holds everything the two programs need, so it runs on a PC with no Swift or Visual C++ install. It is not signed, so Windows SmartScreen warns about it. Choose More info, then Run anyway. A release that changes only the Mac app has no Windows file, so the newest Windows download can be older than the newest Mac one.
+
+To stop ironpet, choose Quit in the tray menu, then end `IronPetHost.exe` in Task Manager.
+
+## Pair it once
+
+The first start needs the pairing link the host shows. Start the app with it:
+
+```
+ironpet.exe --pair "ironpet://pair?u=http://127.0.0.1:PORT&c=CODE"
+```
+
+You can set `IRONPET_PAIR_LINK` instead of the flag. The host asks you to allow the device. After you allow it, the app stores the pairing in `%APPDATA%\IronPet\desktop-pairing.json`, and later starts reconnect without a link. Windows encrypts the token in that file for your account, so the file does not work on another account or another PC. If the host forgets the device, the next start asks for a link again.
+
+The app only connects to a host on the same PC (`127.0.0.1`, `[::1]` or `localhost`, over plain HTTP). It refuses any other address.
+
+## Change the hotkey
+
+Type the combination under Settings and press Enter, or pass it with `--hotkey`, or set `IRONPET_HOTKEY`. The flag and the variable win over the saved setting:
+
+```
+ironpet.exe --hotkey "Ctrl+Shift+J"
+```
+
+Write modifiers and one key joined by `+`. The modifiers are `Ctrl`, `Alt`, `Shift` and `Win`. The key is a letter, a digit, `F1` to `F24`, or `Space`, `Enter`, `Tab`, `Esc`, `Backspace`, `Delete`, `Home`, `End`, `PageUp`, `PageDown` or an arrow (`Up`, `Down`, `Left`, `Right`). Case does not matter. A combination needs at least one modifier, so the hotkey never takes a plain key away from other apps.
+
+If the text does not parse, the app says why on its error output and uses `Ctrl+Alt+Space`. If another app already holds the combination, the app starts without a hotkey and says so. Pick a different one.
+
+## What is not in this version
+
+Signing the installer, and notifications that open the right window on a Mac, come later.

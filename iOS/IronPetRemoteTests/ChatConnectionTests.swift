@@ -116,6 +116,14 @@ final class ChatConnectionTests: XCTestCase {
         XCTAssertEqual(PlainError.message(for: NSError(domain: "x", code: 1)), "Something went wrong. Try again.")
     }
 
+    // S2
+    func testAPinMismatchIsNotReportedAsUnreachable() {
+        let text = "This code doesn't match your Mac. Make a new code on the Mac and scan it again."
+        XCTAssertEqual(PlainError.message(for: ClientError.certificateMismatch), text)
+        XCTAssertEqual(ClientError.certificateMismatch.errorDescription, text, "the pairing screen shows localizedDescription")
+        XCTAssertNotEqual(PlainError.message(for: ClientError.certificateMismatch), PlainError.unreachable)
+    }
+
     func testAFailedUserActionReportsToTheStripAndShowsNoRow() async {
         let network = NetworkHealth()
         let model = await started(network: network)

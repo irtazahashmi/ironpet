@@ -1,4 +1,5 @@
 import AppIntents
+import IronPetIntents
 import SwiftUI
 import WidgetKit
 
@@ -14,4 +15,14 @@ struct RoomRecordingControl: ControlWidget {
         .displayName("Start IronPet recording")
         .description("Records the room and sends the audio to your computer as a meeting.")
     }
+}
+
+/// Tells the control whether to show the switch on. Reads the flag the recorder keeps in the App Group.
+@available(iOS 18.0, *)
+struct RecordingControlValueProvider: ControlValueProvider {
+    var state = RecordingControlState()
+
+    var previewValue: Bool { false }
+
+    func currentValue() async throws -> Bool { state.isRecording }
 }

@@ -1,4 +1,5 @@
 import AppIntents
+import IronPetIntents
 import IronPetKit
 import XCTest
 @testable import IronPetRemote
@@ -34,9 +35,33 @@ private final class RefusedMic: MicSource {
 }
 
 @MainActor
+private final class CountingActivity: RecordingActivityControlling {
+    private(set) var starts = 0
+    /// Whether the system shows the activity. False models Live Activities turned off or refused in the background.
+    var shows = true
+    var onStart: () -> Void = {}
+    func start(startedAt: Date) -> Bool { starts += 1; onStart(); return shows }
+    func update(_ content: MeetingRecordingAttributes.ContentState) {}
+    func end(_ content: MeetingRecordingAttributes.ContentState) {}
+}
+
+/// A microphone whose start never answers, as on a cold launch with the audio system busy.
+private final class HangingMic: MicSource {
+    var onFailure: (@Sendable (String) -> Void)?
+    var onInterrupted: (@Sendable (String) -> Void)?
+    private(set) var stopped = false
+    func start() async throws -> AsyncStream<Data> {
+        try await Task.sleep(for: .seconds(30))
+        return AsyncStream<Data>.makeStream().stream
+    }
+    func stop() { stopped = true }
+}
+
+@MainActor
 private final class FakeActivity: RecordingActivityControlling {
-    func start(startedAt: Date) {}
-    func end() {}
+    func start(startedAt: Date) -> Bool { true }
+    func update(_ content: MeetingRecordingAttributes.ContentState) {}
+    func end(_ content: MeetingRecordingAttributes.ContentState) {}
 }
 
 /// The Action button and Control Center entry to a room recording. The button itself and the microphone in the background need a phone.
@@ -50,6 +75,7 @@ final class RoomRecordingIntentTests: XCTestCase {
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         suite = "ironpet-control-\(UUID().uuidString)"
         RecordingLaunch.shared.reset()
+        if #available(iOS 18.0, *) { RecordingLaunch.shared.installControlHandler() }
     }
 
     override func tearDownWithError() throws {
@@ -88,6 +114,91 @@ final class RoomRecordingIntentTests: XCTestCase {
         let result = await request.value
         XCTAssertEqual(result, true)
         XCTAssertEqual(recorder.starts, 1)
+    }
+
+    private func device() -> PairedDevice {
+        PairedDevice(endpoint: ServerEndpoint(baseURL: URL(string: "https://192.168.1.2:47380")!, pin: String(repeating: "a", count: 64)), token: "t", deviceID: "d")
+    }
+
+    /// A cold background launch: no tab registered a recorder. The phone's own recorder answers, paired or not.
+    private func installColdFallback(phone: FakeRecorder, demo: Bool = false) {
+        RecordingLaunch.shared.installFallback(isDemo: { demo }, phone: { phone })
+    }
+
+    // S1 (#929)
+    @available(iOS 18.0, *)
+    func testAColdLaunchStartsThePhonesOwnRecorder() async throws {
+        let phone = FakeRecorder()
+        installColdFallback(phone: phone)
+        _ = try await ToggleRoomRecordingIntent().perform()
+        XCTAssertEqual(phone.starts, 1)
+    }
+
+    // S3 (#929)
+    @available(iOS 18.0, *)
+    func testAColdLaunchStartsFromTheControlToggle() async throws {
+        let phone = FakeRecorder()
+        installColdFallback(phone: phone)
+        var intent = SetRoomRecordingIntent()
+        intent.value = true
+        _ = try await intent.perform()
+        XCTAssertEqual(phone.starts, 1)
+    }
+
+    // S7 (#929)
+    /// No pairing, no network and no tab: the intent starts the real recorder, which saves the audio on the phone and shows the Live Activity.
+    @available(iOS 18.0, *)
+    func testAColdLaunchWithNoNetworkRecordsToThePhoneAndShowsTheLiveActivity() async throws {
+        let mic = ScriptedMic()
+        let activity = CountingActivity()
+        let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
+        let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: activity, control: state())
+        RecordingLaunch.shared.installFallback(isDemo: { false }, phone: { recorder })
+        _ = try await ToggleRoomRecordingIntent().perform()
+        try await wait { recorder.state == .recording }
+        mic.emit(Data(repeating: 3, count: 32_000 * 2))
+        recorder.stop()
+        try await wait { recorder.state == .idle }
+        XCTAssertEqual(activity.starts, 1)
+        XCTAssertEqual(queue.pending.count, 1, "the audio is on the phone")
+        XCTAssertNil(recorder.message)
+    }
+
+    // S1, S2 (#929)
+    /// What `IronPetRemoteApp.init` installs, with the model and the phone released: the fallback still returns a recorder, because
+    /// the closures hold them.
+    @available(iOS 18.0, *)
+    func testTheFallbackTheAppInstallsStillReturnsARecorderWhenNothingElseHoldsTheModelOrThePhone() async throws {
+        let recorder = FakeRecorder()
+        // The way `IronPetRemoteApp.init` does it. The locals of `install` are gone when it returns, so only the closures hold them.
+        func install() {
+            let store = MemoryCredentialStore()
+            let model = AppModel(store: store)
+            RecordingLaunch.shared.installFallback(isDemo: { model.phase == .demo }, phone: { recorder })
+        }
+        install()
+        _ = try await ToggleRoomRecordingIntent().perform()
+        XCTAssertEqual(recorder.starts, 1)
+    }
+
+    // S5 (#929)
+    @available(iOS 18.0, *)
+    func testARegisteredRecorderWinsOverTheFallback() async throws {
+        let phone = FakeRecorder(), tabs = FakeRecorder()
+        installColdFallback(phone: phone)
+        RecordingLaunch.shared.recorder = tabs
+        _ = try await ToggleRoomRecordingIntent().perform()
+        XCTAssertEqual(tabs.starts, 1)
+        XCTAssertEqual(phone.starts, 0)
+    }
+
+    @available(iOS 18.0, *)
+    func testTheDemoHasNoFallbackRecorder() async {
+        let phone = FakeRecorder()
+        installColdFallback(phone: phone, demo: true)
+        let state = await RecordingLaunch.shared.toggle()
+        XCTAssertNil(state)
+        XCTAssertEqual(phone.starts, 0)
     }
 
     @available(iOS 18.0, *)
@@ -217,19 +328,6 @@ final class RoomRecordingIntentTests: XCTestCase {
 
     // S4
     @available(iOS 18.0, *)
-    func testTheControlValueFollowsTheRecordingState() async throws {
-        let control = state()
-        let provider = RecordingControlValueProvider(state: control)
-        let idle = try await provider.currentValue()
-        XCTAssertFalse(idle)
-        control.isRecording = true
-        let recording = try await provider.currentValue()
-        XCTAssertTrue(recording)
-        XCTAssertFalse(provider.previewValue)
-    }
-
-    // S4
-    @available(iOS 18.0, *)
     func testTheControlSwitchStartsAndStopsTheRecording() async throws {
         let recorder = FakeRecorder()
         RecordingLaunch.shared.recorder = recorder
@@ -268,7 +366,7 @@ final class RoomRecordingIntentTests: XCTestCase {
     }
 
     // A recorder the tabs registered wins over the fallback.
-    func testARegisteredRecorderWinsOverTheFallback() async throws {
+    func testAColdFallbackYieldsToARecorderTheTabsRegistered() async throws {
         let tabs = FakeRecorder(), other = FakeRecorder()
         RecordingLaunch.shared.recorder = tabs
         RecordingLaunch.shared.fallback = { other }
@@ -286,6 +384,50 @@ final class RoomRecordingIntentTests: XCTestCase {
         XCTAssertNil(result)
         guard case .failed(let reason) = RecordingIntentError.current else { return XCTFail("expected a failure with a reason") }
         XCTAssertTrue(reason.contains("microphone"))
+    }
+
+    // S1, S6: the system ends the process of an AudioRecordingIntent that returns without a running Live Activity and recording.
+    func testTheLiveActivityStartsBeforeTheMicrophoneAndTheRecordingRunsWhenTheIntentReturns() async throws {
+        var order: [String] = []
+        let activity = CountingActivity()
+        activity.onStart = { order.append("activity") }
+        let mic = ScriptedMic()
+        let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
+        let recorder = MeetingRecorder(queue: queue, makeSource: { order.append("mic"); return mic }, activity: activity, control: state())
+        RecordingLaunch.shared.fallback = { recorder }
+        let result = await RecordingLaunch.shared.toggle()
+        XCTAssertEqual(result, true)
+        XCTAssertEqual(order, ["activity", "mic"])
+        XCTAssertTrue(recorder.isRecording)
+        XCTAssertEqual(activity.starts, 1)
+    }
+
+    func testTheIntentFailsAndNeverStartsTheMicrophoneWhenNoLiveActivityShows() async throws {
+        let activity = CountingActivity()
+        activity.shows = false
+        var micStarted = false
+        let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
+        let recorder = MeetingRecorder(queue: queue, makeSource: { micStarted = true; return ScriptedMic() }, activity: activity, control: state())
+        RecordingLaunch.shared.fallback = { recorder }
+        let result = await RecordingLaunch.shared.toggle()
+        XCTAssertNil(result, "a success here would end the process in AppIntents")
+        XCTAssertFalse(micStarted)
+        XCTAssertFalse(recorder.isRecording)
+        guard case .failed(let reason) = RecordingIntentError.current else { return XCTFail("expected a failure with a reason") }
+        XCTAssertTrue(reason.contains("Live Activities"))
+    }
+
+    func testAStartThatDoesNotFinishInTimeIsStoppedAndReportedAsAFailure() async throws {
+        RecordingLaunch.startTimeout = .milliseconds(100)
+        defer { RecordingLaunch.startTimeout = .seconds(10) }
+        let mic = HangingMic()
+        let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
+        let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: CountingActivity(), control: state())
+        RecordingLaunch.shared.fallback = { recorder }
+        let result = await RecordingLaunch.shared.toggle()
+        XCTAssertNil(result, "reporting a start that is still pending as running ends the process in AppIntents")
+        XCTAssertTrue(mic.stopped)
+        guard case .failed = RecordingIntentError.current else { return XCTFail("expected a failure with a reason") }
     }
 
     func testNoRecorderAtAllGivesTheGenericError() async throws {

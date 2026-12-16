@@ -1,6 +1,6 @@
 import Foundation
 
-/// Serbian Cyrillic to Latin. Whisper writes Serbian in Cyrillic, and the dictation language "Serbian (Latin script)" promises Latin.
+/// Serbian Cyrillic to Latin. Whisper writes Serbian in Cyrillic, and the app writes Serbian in Latin script.
 /// The two scripts map letter for letter, so the conversion loses nothing. Characters outside the Serbian alphabet pass through.
 public enum SerbianScript {
     private static let letters: [Character: String] = [

@@ -2,7 +2,7 @@ import Foundation
 import IronPetKit
 
 /// The chat sessions of every device, as this Mac holds them (sync step 4): its own threads and those synced from paired devices, each
-/// with the device that runs it, and the chat each device has open. The session lists of the Mac and of remote mode read it.
+/// with the device that runs it, and the chat each device has open. The session lists of the Mac and of the phone read it.
 package final class ChatSessionsAPI: Sendable {
     package init() {}
 

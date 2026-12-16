@@ -110,6 +110,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var syncReview: (() -> Void)?
     private var desktop: DesktopService?
     private var desktopApprovals: DesktopApprovals?
+    /// The desktop agent: its own shortcut, recorder and loop, apart from the chat. Nil until desktop control is set up.
+    private var desktopAgent: DesktopAgentController?
     /// The tools of the other devices, offered to this Mac's agent through MCP.
     private var deviceTools: DeviceTools?
     /// Nil until the database is open, a moment after launch.
@@ -133,6 +135,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var voiceStore: VoiceStore?
     private var voiceKeys: VoiceKeyProvider?
     private var voiceSync: SyncVoices?
+    /// Logs the coding sessions the Agents views list, so a paired phone shows them with this Mac away.
+    private var codingSessionLog: CodingSessionLog?
+    /// Logs the open alerts and closes the ones a paired phone dismissed.
+    private var alertLog: AlertLog?
+    /// Logs the brief and the recap, so a paired phone shows Today with this Mac away.
+    private var todayLog: TodayLog?
     /// The Mac chat window's state, on top of `ChatAPI`. Built with the API.
     var chatModel: ChatViewModel!
     private lazy var logWindow = AutomationLogWindow(api: { [weak self] in self?.api?.automations })
@@ -199,6 +207,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         creation.onChange = { [weak self] state in self?.petCreationChanged(state) }
         return creation
     }()
+    private lazy var onboardingHost = FirstRunHost(spawner: platform.processes, creation: petCreation)
     private lazy var telegram = TelegramBridge(
         client: TelegramAPI(token: { [telegramTokens] in telegramTokens.load() }), host: api.chat, tokens: telegramTokens,
         storage: .init(
@@ -423,6 +432,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setUpAgents()
         // These read `api`, which `setUpAutomations()` builds.
         settingsModel.voice = api.voice
+        api.attach(telegram: telegram)
+        api.attach(speechModels: MacSpeechModels())
         telegram.onPairingRequest = { [weak self] request in
             self?.announcer.telegramPairing(request, allow: { self?.telegram.allow(request.id) },
                                             deny: { self?.telegram.deny(request.id) })
@@ -487,6 +498,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // The app's one database. Features add their migrations to this list, in version order.
         let database = Database.open(path: Paths.root.appendingPathComponent("ironpet.db"), migrations: AppMigrations.all).database
         UsageStore.shared = UsageStore(database: database)
+        // The word list is in the database and syncs. The old word-list.json is read into it once.
+        let words = WordListStore(database: database, legacyURL: WordListStore.defaultURL)
+        VoiceVocabulary.shared = VoiceVocabulary(wordList: words)
         // Chats and meetings are files: the change log logs them as they are saved, and catches up here on any it missed.
         let syncFiles = SyncFiles(database: database)
         SyncFiles.shared = syncFiles
@@ -496,10 +510,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let voiceStore, let voiceKeys {
             let sync = SyncVoices(database: database, store: voiceStore, catchUp: false)
             voiceSync = sync
-            voiceKeys.didLoad = { sync.catchUp() }
+            voiceKeys.didLoad = { sync.catchUp(); Task { @MainActor in VoiceVocabulary.shared.wordList.catchUp() } }
             if sync.needsCatchUp { voiceKeys.warm(allowingPrompt: false) }
         }
         syncFiles.scheduleCatchUp(threads: ThreadStore.directory, meetings: Paths.meetings)
+        let sessionLog = CodingSessionLog(database: database, store: self.store)
+        codingSessionLog = sessionLog
+        sessionLog.start()
+        let alertLog = AlertLog(database: database, store: signals)
+        self.alertLog = alertLog
+        alertLog.start()
         // Agent 1's chat restored its thread before the log was open, so the thread it shows is logged here (sync step 4).
         syncFiles.current(agent: chat.ownerAgentID, thread: chat.threadID)
         // The automation store read its file before the change log was open: this read logs what changed since the last launch.
@@ -530,6 +550,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         api.attach(memory: { [weak self] in self?.memoryServices })
         api.attach(records: RecordRefs(database: database))
         api.attach(sync: database)
+        api.attach(alertLog: alertLog)
+        let todayLog = TodayLog(database: database, today: api.today)
+        self.todayLog = todayLog
+        api.attach(todayLog: todayLog)
+        todayLog.start()
         api.attach(jobHost: database, thisName: { RemoteController.machineName(SettingsAPI.live.config.remote.machineName) })
         // After `attach(sync:)`. `--test-mode` keeps the peer tokens in memory, where a Keychain dialog would block an automated run.
         api.attach(syncClients: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets, database: database,
@@ -932,6 +957,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         journal = service
         let journalAPI = JournalAPI(store: store, service: service)
         api.attach(journal: journalAPI)
+        api.appIcons = { bundleId in
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else { return nil }
+            let icon = NSWorkspace.shared.icon(forFile: url.path)
+            let size = NSSize(width: 64, height: 64)
+            let image = NSImage(size: size)
+            image.lockFocus()
+            icon.draw(in: NSRect(origin: .zero, size: size))
+            image.unlockFocus()
+            guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
+            return rep.representation(using: .png, properties: [:])
+        }
+        api.attach(onboardingHost: onboardingHost)
         pet.journal = JournalTimelineModel(api: journalAPI)
         settingsModel.journal = journalAPI
         pet.onJournalSummary = { [weak self] text in self?.sendToChat(text, show: true, title: "Journal", busyBody: "Send the summary request to the chat?") }
@@ -1098,11 +1135,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         let service = DesktopService(dependencies)
         desktop = service
+        setUpDesktopAgent(dependencies)
         api.attach(desktop: service)
+        api.desktop?.runTask = { [weak self] task in await self?.desktopAgent?.runForChat(task) }
         registerLocalClient()
         settingsModel.desktopLog = { [weak self] in
             self?.activity?.events(in: DateInterval(start: Date().addingTimeInterval(-ActivityLog.retention), end: Date().addingTimeInterval(60)), kinds: [.desktopAction]).reversed() ?? []
         }
+        api.desktopLog = settingsModel.desktopLog
+    }
+
+    /// The desktop agent has its own `DesktopService`, so the refs of its reads never replace the ones an MCP agent holds. Its approvals go
+    /// to the pill instead of a bubble: the screen passes the question to the agent's loop, which asks there.
+    private func setUpDesktopAgent(_ shared: DesktopService.Dependencies) {
+        var dependencies = shared
+        dependencies.approve = { _ in false }
+        let screen = ServiceDesktopScreen(service: DesktopService(dependencies), launcher: LiveDesktopAppLauncher())
+        let controller = DesktopAgentController(screen: screen, keys: { BuiltinAgent.keys }, config: { ConfigStore.shared.config })
+        controller.voiceKey = voiceKey
+        controller.petFrame = { [weak self] in self?.pet.panel.frame ?? .zero }
+        controller.openSettings = { [weak self] in self?.showSettings(tab: "general") }
+        controller.quietReason = { [weak self] in self?.spokenMessages.quietReason() }
+        controller.onStateChange = { [weak self] in self?.pet.refreshMood() }
+        if DesktopAgentController.debugEntryEnabled { controller.installDebugEntry() }
+        desktopAgent = controller
+        controller.warmLive()
     }
 
     /// Offers the tools of the paired Macs and of the phones with an open tool channel to this Mac's agent. A call that needs approval
@@ -1265,7 +1322,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         pet.setAgentsTracked(new.integrations.trackAgents)
         if new.review != old.review || new.screenCapture.enabled != old.screenCapture.enabled { syncReview?() }
         if new.window.keepOnTop != old.window.keepOnTop { syncPetsOnTop(new.window.keepOnTop) }
-        if new.hotkeys != old.hotkeys || new.voice.enabled != old.voice.enabled || new.meetings.enabled != old.meetings.enabled { registerHotKeys() }
+        if new.hotkeys != old.hotkeys || new.voice.enabled != old.voice.enabled || new.meetings.enabled != old.meetings.enabled
+            || new.desktopControl.enabled != old.desktopControl.enabled { registerHotKeys() }
+        // Voice off ends a recording, not a task the chat started with `desktop_do`, which needs no voice.
+        if !new.desktopControl.enabled { desktopAgent?.stop("settings") } else if !new.voice.enabled { desktopAgent?.cancelRecording() }
         if new.telegram.enabled != old.telegram.enabled { telegram.setEnabled(new.telegram.enabled) }
         if !new.voice.enabled { chatModel.voice.cancel(); dictation.cancel(); spokenMessages.recorder.cancel() }
         if !new.meetings.enabled { meeting.dismiss() }
@@ -1355,6 +1415,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             if let shortcut = Shortcut(text) {
                 let hotKey = HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, id: 10) { [weak self] in
                     MainActor.assumeIsolated { self?.spokenMessages.press() }
+                }
+                if hotKey.isRegistered { hotKeys.append(hotKey) } else { failed.insert(text) }
+            } else {
+                failed.insert(text)
+            }
+        }
+        // The desktop agent: records a request and carries it out on screen. Only registered with desktop control and voice notes on.
+        if let text = DesktopAgentController.hotkey(in: config.config) {
+            if let shortcut = Shortcut(text) {
+                let hotKey = HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, id: DesktopAgentController.hotKeyID) { [weak self] in
+                    MainActor.assumeIsolated { self?.desktopAgent?.press() }
                 }
                 if hotKey.isRegistered { hotKeys.append(hotKey) } else { failed.insert(text) }
             } else {
@@ -1485,6 +1556,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// The drawing of an onboarding pet finished or failed. The user is told in a bubble even when the window is closed.
     private func petCreationChanged(_ state: PetCreation.State) {
         onboardingWindow?.petCreationChanged(state)
+        onboardingHost.record(state)
         switch state {
         case .ready(_, let name):
             announcer.automation(AutomationNotice(id: "pet-created", symbol: "sparkles", tint: .good, title: "Your new pet is ready",
@@ -1525,6 +1597,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationWillTerminate(_ notification: Notification) {
         WakeWordController.shared.listener.setEnabled(false)
         spokenMessages.recorder.cancel()
+        desktopAgent?.shutdown()
         meeting.prepareForQuit()
         agentPets?.stop()
         supervisor?.stopAll()
@@ -2242,9 +2315,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         login.state = LoginItem.isEnabled ? .on : .off
         let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: ",")
         for item in [system, login, settings] { item.target = self }
-        return [meetingMenuItem(), roomMenuItem(), captureMenuItem(), settings, automationsMenuItem(), integrationsMenuItem(), system, login]
+        return [meetingMenuItem(), roomMenuItem(), captureMenuItem(), newDesktopConversationMenuItem(), settings, automationsMenuItem(), integrationsMenuItem(), system, login]
             .compactMap { $0 } + versionMenuItems()
     }
+
+    /// "New conversation" for the desktop agent, shown while it remembers earlier requests.
+    private func newDesktopConversationMenuItem() -> NSMenuItem? {
+        guard let earlier = desktopAgent?.earlierRequests, earlier > 0 else { return nil }
+        let item = NSMenuItem(title: "New desktop conversation (remembers \(earlier) request\(earlier == 1 ? "" : "s"))",
+                              action: #selector(newDesktopConversation), keyEquivalent: "")
+        item.target = self
+        return item
+    }
+
+    @objc private func newDesktopConversation() { desktopAgent?.newConversation() }
 
     private static let appVersion = AppVersion(info: Bundle.main.infoDictionary)
 

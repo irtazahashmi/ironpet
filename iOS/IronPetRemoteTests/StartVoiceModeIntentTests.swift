@@ -32,9 +32,12 @@ private final class FakeMic: MicSource, @unchecked Sendable {
     var onFailure: (@Sendable (String) -> Void)?
     let error: Error?
     var onStart: () -> Void = {}
+    /// A start that does not answer for this long, as with a permission prompt or a busy audio session.
+    var delay: Duration?
     init(error: Error? = nil) { self.error = error }
     func start() async throws -> AsyncStream<Data> {
         onStart()
+        if let delay { try await Task.sleep(for: delay) }
         if let error { throw error }
         return AsyncStream<Data>.makeStream().stream
     }
@@ -55,9 +58,13 @@ private final class Idle: IdleTimerControl { var isIdleTimerDisabled = false }
 private final class FakeActivity: VoiceActivityControlling {
     var starts = 0
     var ends = 0
+    var contents: [VoiceListeningAttributes.ContentState] = []
+    var lastEnd: VoiceListeningAttributes.ContentState?
     var onStart: () -> Void = {}
-    func start() -> Bool { starts += 1; onStart(); return true }
-    func end() { ends += 1 }
+    var shows = true
+    func start() -> Bool { starts += 1; onStart(); return shows }
+    func update(_ content: VoiceListeningAttributes.ContentState) { contents.append(content) }
+    func end(_ content: VoiceListeningAttributes.ContentState) { ends += 1; lastEnd = content }
 }
 
 /// The Action button and lock screen entry to voice mode. What only a real phone can show (the button, the locked screen, the
@@ -103,6 +110,21 @@ final class StartVoiceModeIntentTests: XCTestCase {
         XCTAssertEqual(socket.starts, 1)
     }
 
+    // S4 (#929)
+    /// The Action button after a force close: the intent runs with no view and no model, and reads the pairing from the Keychain closure.
+    @available(iOS 18.0, *)
+    func testTheIntentOnAColdLaunchBuildsTheModelFromTheKeychainAndListens() async throws {
+        let socket = FakeChannel()
+        useModel(sockets: [socket])
+        var reads = 0
+        let device = try XCTUnwrap(VoiceLaunch.shared.credentials())
+        VoiceLaunch.shared.credentials = { reads += 1; return device }
+        _ = try await StartVoiceModeIntent().perform()
+        XCTAssertEqual(reads, 1, "the pairing came from the Keychain at the time of the request")
+        XCTAssertEqual(socket.starts, 1)
+        XCTAssertEqual(activity.starts, 1)
+    }
+
     // S1
     func testTheTabsAfterTheRequestShareTheModelTheRequestBuilt() async throws {
         useModel(sockets: [FakeChannel()])
@@ -120,7 +142,10 @@ final class StartVoiceModeIntentTests: XCTestCase {
         useModel(sockets: [stale, fresh])
         let failure = await VoiceLaunch.shared.start()
         XCTAssertNil(failure)
-        XCTAssertEqual(fresh.starts, 1)
+        let deadline = Date().addingTimeInterval(5)
+        while fresh.starts == 0, Date() < deadline { try? await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(fresh.starts, 1, "the phone listens at once and the new socket gets the start when it replaces the closed one")
+        await VoiceLaunch.shared.stop()
     }
 
     // S3
@@ -142,6 +167,54 @@ final class StartVoiceModeIntentTests: XCTestCase {
         useModel(sockets: [FakeChannel()], mic: mic)
         _ = await VoiceLaunch.shared.start()
         XCTAssertEqual(order, ["activity", "mic"], "iOS refuses a background recording session before the Live Activity shows")
+    }
+
+    func testAnIntentFailsWithoutAMicrophoneStartWhenNoLiveActivityShows() async {
+        activity.shows = false
+        var micStarted = false
+        let mic = FakeMic()
+        mic.onStart = { micStarted = true }
+        useModel(sockets: [FakeChannel()], mic: mic)
+        let failure = await VoiceLaunch.shared.start(requireActivity: true)
+        XCTAssertEqual(failure, .liveActivityUnavailable, "a success here would end the process in AppIntents")
+        XCTAssertFalse(micStarted)
+    }
+
+    func testAnIntentFailsWhenTheMicrophoneStartIsStillPendingAtTheTimeoutAndTurnsTheLateStartOff() async throws {
+        VoiceLaunch.startTimeout = .milliseconds(100)
+        defer { VoiceLaunch.startTimeout = .seconds(10) }
+        let mic = FakeMic()
+        mic.delay = .milliseconds(400)
+        useModel(sockets: [FakeChannel()], mic: mic)
+        let failure = await VoiceLaunch.shared.start(requireActivity: true)
+        XCTAssertNotNil(failure, "a success here, with the microphone still starting, would end the process in AppIntents")
+        XCTAssertEqual(activity.ends, 1)
+        // The start finishes after the request gave up, and voice mode goes off again.
+        try await Task.sleep(for: .milliseconds(800))
+        let device = try XCTUnwrap(VoiceLaunch.shared.credentials())
+        XCTAssertFalse(VoiceLaunch.shared.model(for: IronPetClient(endpoint: device.endpoint, token: device.token)).voiceModeOn)
+    }
+
+    func testATapOnThePetStillListensWithoutALiveActivity() async {
+        activity.shows = false
+        useModel(sockets: [FakeChannel()])
+        let failure = await VoiceLaunch.shared.start()
+        XCTAssertNil(failure)
+    }
+
+    func testTheSpeechModelsDoNotLoadWhileARequestStartsTheMicrophone() async {
+        var loads = 0
+        let model = VoiceModel(player: ReplyPlayer(engine: SilentEngine()), defaults: UserDefaults(suiteName: "gate-\(UUID().uuidString)")!,
+                               openChannel: { FakeChannel() }, makeMic: { FakeMic() }, idleTimer: Idle())
+        model.warmUp = { loads += 1 }
+        LaunchGate.shared.enter()
+        model.warmModels()
+        XCTAssertEqual(loads, 0)
+        LaunchGate.shared.leave()
+        model.warmModels()
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertEqual(loads, 1)
     }
 
     func testAFailedRequestEndsTheLiveActivity() async {
@@ -227,11 +300,14 @@ final class StartVoiceModeIntentTests: XCTestCase {
         XCTAssertEqual(failure, .notPaired)
     }
 
-    // S4
-    func testAMacThatDoesNotAnswerSaysItIsNotReachable() async {
+    // S1 (#932)
+    func testAMacThatDoesNotAnswerStillListensAndTheLiveActivityShowsConnecting() async {
         useModel(sockets: [FakeChannel(dead: true)])
         let failure = await VoiceLaunch.shared.start()
-        XCTAssertEqual(failure, .macUnreachable)
+        XCTAssertNil(failure)
+        XCTAssertTrue(activity.contents.contains { $0.phase == .connecting })
+        XCTAssertEqual(activity.ends, 0)
+        await VoiceLaunch.shared.stop()
     }
 
     // S4
@@ -266,6 +342,22 @@ final class StartVoiceModeIntentTests: XCTestCase {
         XCTAssertFalse(StartVoiceModeIntent.openAppWhenRun, "the intent must not unlock the phone")
         XCTAssertTrue(StartVoiceModeIntent() is any AudioRecordingIntent, "the system lets it record from the background")
         XCTAssertEqual(IronPetShortcuts.appShortcuts.count, 2, "voice mode and the room recording")
+    }
+
+    // S5: the second run stops voice mode, the third starts it again.
+    @available(iOS 18.0, *)
+    func testRunningTheIntentAgainStopsVoiceModeAndAThirdRunStartsItAgain() async throws {
+        useModel(sockets: [FakeChannel()])
+        _ = try await StartVoiceModeIntent().perform()
+        let device = try XCTUnwrap(VoiceLaunch.shared.credentials())
+        let model = VoiceLaunch.shared.model(for: IronPetClient(endpoint: device.endpoint, token: device.token))
+        XCTAssertTrue(model.voiceModeOn)
+        _ = try await StartVoiceModeIntent().perform()
+        XCTAssertFalse(model.voiceModeOn)
+        XCTAssertEqual(activity.ends, 1)
+        _ = try await StartVoiceModeIntent().perform()
+        XCTAssertTrue(model.voiceModeOn)
+        XCTAssertEqual(activity.starts, 2)
     }
 
     @available(iOS 18.0, *)
@@ -329,7 +421,6 @@ final class StartVoiceModeIntentTests: XCTestCase {
     func testATapThatCannotStartShowsTheReasonAndNeverListening() async {
         let cases: [(VoiceStartFailure, () -> Void)] = [
             (.microphoneDenied, { self.useModel(sockets: [FakeChannel()], mic: FakeMic(error: MicError.denied)) }),
-            (.macUnreachable, { self.useModel(sockets: [FakeChannel(dead: true)]) }),
             (.notPaired, { VoiceLaunch.shared.credentials = { nil } }),
         ]
         for (expected, arrange) in cases {

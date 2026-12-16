@@ -99,5 +99,41 @@ final class DeviceSessionsUITests: XCTestCase {
         XCTAssertTrue(element(app, "chat-session-device").appears(timeout: 5))
         XCTAssertTrue(element(app, "chat-session-title").labelContains("Fix outbox delete flake", timeout: 5))
         screenshot(app, "02-mac-session")
+
+        // #927 part 1b: the Chats list also starts a chat on the Mac and opens the Mac's own chat, with no session behind it.
+        // The menu of the session is still open, with Chats in it.
+        element(app, "threads-button").tap()
+        XCTAssertTrue(element(app, "standalone-history").appears(timeout: 5))
+        tapRow(app, "standalone-new-mac-chat-dev-a-mac")
+        XCTAssertTrue(element(app, "mac-own-chat").appears(timeout: 10), "a new chat on the Mac opens the Mac's own chat")
+        XCTAssertTrue(server.requests.contains { $0.method == "POST" && $0.path == "/v1/chat/new" }, "the Mac was asked for a new chat")
+        let ownInput = element(app, "chat-input")
+        XCTAssertTrue(ownInput.appears(timeout: 5))
+        ownInput.tap()
+        ownInput.typeText("Start from the naming group")
+        element(app, "send-button").tap()
+        XCTAssertTrue(app.staticTexts["Start from the naming group"].appears(timeout: 10), "the turn shows in the Mac's chat")
+
+        // Leave for the session, then come back to the Mac's own chat from the list.
+        openChats(app)
+        tapRow(app, "session-th-1")
+        XCTAssertTrue(element(app, "mac-session-chat").appears(timeout: 10))
+        XCTAssertTrue(element(app, "mac-own-chat").vanishes(timeout: 5))
+        openChats(app)
+        tapRow(app, "standalone-open-mac-chat-dev-a-mac")
+        XCTAssertTrue(element(app, "mac-own-chat").appears(timeout: 10), "the Mac's chat opens again from the list")
+        XCTAssertTrue(app.staticTexts["Start from the naming group"].appears(timeout: 10), "it is the same chat")
+    }
+
+    /// Taps a row of the Chats list, scrolling a bounded number of times until it can be hit.
+    private func tapRow(_ app: XCUIApplication, _ id: String) {
+        let row = element(app, id)
+        var swipes = 0
+        while !row.isHittable, swipes < 5 {
+            app.swipeUp()
+            swipes += 1
+        }
+        XCTAssertTrue(row.becomesHittable(timeout: 5), "\(id) is on the Chats list")
+        row.tap()
     }
 }

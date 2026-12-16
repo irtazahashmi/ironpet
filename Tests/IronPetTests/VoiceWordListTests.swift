@@ -17,7 +17,7 @@ final class VoiceWordListTests: XCTestCase {
         clip = dir.appendingPathComponent("clip.wav")
         let samples = (0..<(WAV.sampleRate * 3)).map { Int16(sin(Double($0) * 2 * .pi * 440 / Double(WAV.sampleRate)) * 3000) }
         try WAV.encode(samples).write(to: clip)
-        VoiceVocabulary.shared = VoiceVocabulary(wordList: WordListStore(url: dir.appendingPathComponent("words.json")), entityNames: { [] })
+        VoiceVocabulary.shared = VoiceVocabulary(wordList: WordListStore(database: nil), entityNames: { [] })
         StubProtocol.requests = []
         StubProtocol.bodies = []
         StubProtocol.respond = { _ in (200, Data(#"{"text":"check the prompts in length fuse"}"#.utf8), nil) }
@@ -79,7 +79,7 @@ final class WordCorrectionTests: XCTestCase {
         saved = VoiceVocabulary.shared
         dir = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-wc-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        VoiceVocabulary.shared = VoiceVocabulary(wordList: WordListStore(url: dir.appendingPathComponent("words.json")), entityNames: { [] })
+        VoiceVocabulary.shared = VoiceVocabulary(wordList: WordListStore(database: nil), entityNames: { [] })
     }
 
     override func tearDown() async throws {

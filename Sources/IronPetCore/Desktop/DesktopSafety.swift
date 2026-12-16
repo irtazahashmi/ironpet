@@ -104,6 +104,16 @@ extension ActivityEvent {
     }
 }
 
+/// The text of one row of the desktop action list.
+package enum DesktopLogText {
+    package static func line(_ event: ActivityEvent) -> String {
+        let key = ActivityEvent.DesktopKey.self
+        var parts = [event.extra[key.outcome] ?? "", event.extra[key.window].map { $0.isEmpty ? "" : "window: \($0)" } ?? ""]
+        if let note = event.extra[key.note], !note.isEmpty { parts.append(note) }
+        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
+    }
+}
+
 /// Asks the user through a bubble and waits for the answer. No answer within `timeout` is a no.
 @MainActor
 package final class DesktopApprovals {

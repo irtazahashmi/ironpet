@@ -54,15 +54,26 @@ final class MemoryModel: SocketModel {
         if let page = await run({ try await self.client.memoryPage(id: id) }) { pages[id] = page }
     }
 
+    /// With the Mac away, a pin or a forget writes to the phone's database at once and the next sync carries it to the Mac.
     func pin(_ fact: RemoteMemoryFact, on page: String) async {
-        guard !showsLocal else { return }
+        if showsLocal, let local {
+            local.pinFact(fact.id, pinned: !fact.pinned)
+            await loadPage(page)
+            await reload()
+            return
+        }
         guard await run({ try await self.client.pinMemoryFact(id: fact.id, pinned: !fact.pinned) }) != nil else { return }
         await loadPage(page)
         await reload()
     }
 
     func forget(_ fact: RemoteMemoryFact, on page: String) async {
-        guard !showsLocal else { return }
+        if showsLocal, let local {
+            local.forgetFact(fact.id)
+            await loadPage(page)
+            await reload()
+            return
+        }
         guard await run({ try await self.client.forgetMemoryFact(id: fact.id) }) != nil else { return }
         await loadPage(page)
         await reload()

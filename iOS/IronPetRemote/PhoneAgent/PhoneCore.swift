@@ -33,6 +33,8 @@ final class PhoneCore {
             // A limit another device set applies to this phone's audio.
             agent?.removeExpiredAudio()
         })
+        // A Mac that answers 401 to a chat has removed this phone. The pairing goes the way the sync loop's own 401 sends it.
+        agent.sessionChats.onUnauthorized = { [weak sync = self.sync] pairing in Task { await sync?.revoked(deviceID: pairing.deviceID) } }
         // Local housekeeping: at launch, so meetings recorded before the setting existed are covered, and then once a day while the app runs.
         agent.removeExpiredAudio()
         Task { @MainActor [weak agent] in
