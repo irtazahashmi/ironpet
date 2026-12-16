@@ -271,24 +271,43 @@ kbd {
 }
 
 .nav-links > a.nav-github {
-  border: 1px solid var(--line);
+  border: 1px solid color-mix(in srgb, var(--ink) 22%, var(--line));
   background: var(--surface-raised);
   color: var(--ink);
-  padding: 7px 13px;
+  padding: 7px 14px;
   font-size: 14.5px;
+  font-weight: 500;
+  line-height: 1.25;
+  gap: 7px;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
 }
 
 .nav-links > a.nav-github:hover {
-  border-color: var(--faint);
+  border-color: color-mix(in srgb, var(--ink) 45%, var(--line));
   background: var(--surface-sunken);
 }
 
+.nav-star-icon {
+  flex-shrink: 0;
+  transition: color 0.15s ease, fill 0.15s ease;
+}
+
+.nav-links > a.nav-github:hover .nav-star-icon {
+  color: #d97706;
+  fill: #f59e0b;
+}
+
+.nav-star-sep {
+  width: 1px;
+  height: 14px;
+  background: color-mix(in srgb, var(--ink) 18%, transparent);
+  margin: 0 1px;
+}
+
 .nav-stars {
-  padding-left: 6px;
-  margin-left: 2px;
-  border-left: 1px solid var(--line);
-  font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 14px;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
   color: var(--muted);
 }
 
@@ -622,9 +641,65 @@ kbd {
   background: var(--surface);
 }
 
+.hero-video-subtitle-wrap {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 15.2%;
+  display: flex;
+  justify-content: center;
+  padding: 0 20px;
+  pointer-events: none;
+}
+
+.hero-video-subtitle {
+  max-width: min(92%, 680px);
+  padding: 7px 16px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 92%);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid rgb(28 32 38 / 10%);
+  color: var(--ink);
+  font-size: clamp(11px, 1.3vw, 15px);
+  font-weight: 500;
+  line-height: 1.35;
+  text-align: center;
+  letter-spacing: -0.005em;
+  box-shadow: 0 4px 16px rgb(28 32 38 / 12%);
+  animation: hero-subtitle-in 0.22s ease;
+}
+
+@keyframes hero-subtitle-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-video-subtitle {
+    animation: none;
+  }
+}
+
 @media (max-width: 560px) {
   .hero-video-frame {
     border-radius: 14px;
+  }
+
+  .hero-video-subtitle-wrap {
+    bottom: 14.5%;
+    padding: 0 10px;
+  }
+
+  .hero-video-subtitle {
+    padding: 4px 11px;
+    border-radius: 10px;
   }
 }
 
