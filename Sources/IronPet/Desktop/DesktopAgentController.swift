@@ -79,6 +79,8 @@ final class DesktopAgentController {
     private var escRelease: Task<Void, Never>?
     /// Reads replies aloud with the voice mode's voice, speed and output device.
     private let voice = SpeechPlayer()
+    /// Goes quiet at the first sound of the user's voice, resumes when no words follow.
+    private var voiceCut = DesktopVoiceCut()
     /// The mode turned on or off. The app uses it so that voice mode and desktop mode never both hold the microphone.
     var onModeChange: (Bool) -> Void = { _ in }
     /// Voice mode holds the microphone, so desktop mode turns off.
@@ -164,7 +166,10 @@ final class DesktopAgentController {
         model.onSettings = { [weak self] in self?.openSettings() }
         model.onResume = { [weak self] in self?.agent.resume() }
         model.onOff = { [weak self] in self?.turnModeOff("the Off control") }
-        agent.onBargeIn = { [weak self] in self?.voice.stop() }
+        agent.onBargeIn = { [weak self] in
+            self?.voiceCut.confirmed()
+            self?.voice.stop()
+        }
         agent.locked = { WakeWordController.screenLocked() }
         // Every voice player writes what it says into the shared guard, so the chat's read-aloud and spoken updates are covered too.
         agent.echo = .shared
@@ -548,6 +553,21 @@ final class DesktopAgentController {
         }
     }
 
+    /// The first sound of his voice pauses the reply within one mic chunk. Words that follow stop it for good (`onBargeIn`). No words
+    /// resume it after 0.6 s. If the speakers keep pausing it, the cut gives up for this reply and says so in the log.
+    private func cutVoice(rms: Float, seconds: Double) {
+        let wasDisabled = voiceCut.disabled
+        switch voiceCut.feed(rms: rms, seconds: seconds, voicePlaying: voice.isPlayingAudio) {
+        case .pause: voice.pause()
+        case .resume: voice.resume()
+        case .none: break
+        }
+        if voiceCut.disabled, !wasDisabled {
+            Self.log.notice("Voice cut gave up for this reply: the reply paused itself \(DesktopVoiceCut.selfPauseLimit) times with no words after it, so its own sound reaches the microphone (level \(String(format: "%.3f", rms)))")
+            voice.resume()
+        }
+    }
+
     /// The loudness of a chunk, for the lantern's flame and the capsule's mic row. At most about 30 times a second, and only while the
     /// microphone is open.
     private func micLevel(_ samples: [Float]) {
@@ -555,6 +575,7 @@ final class DesktopAgentController {
         for value in samples { sum += value * value }
         let rms = samples.isEmpty ? 0 : (sum / Float(samples.count)).squareRoot()
         smoother.add(DesktopLantern.level(rms: rms), seconds: Double(samples.count) / 16_000)
+        cutVoice(rms: rms, seconds: Double(samples.count) / 16_000)
         let now = Date()
         guard now.timeIntervalSince(lastLevelAt) >= 0.033 else { return }
         lastLevelAt = now
@@ -893,6 +914,7 @@ final class DesktopAgentController {
     private func speak(_ line: String?) {
         guard let line, voice.isEnabled(), quietReason() == nil else { return }
         // The player writes the line into the echo guard when it starts reading and when it ends.
+        voiceCut.newReply()
         voice.speak(line, id: UUID())
     }
 

@@ -174,6 +174,14 @@ final class SpeechPlayer: ObservableObject {
         phase = .playing
     }
 
+    /// Whether a reply is being played now, so the user's voice can pause it.
+    var isPlayingAudio: Bool { phase == .playing }
+
+    /// Pauses the clip that plays, with a 40 ms fade. The reply stays queued where it is.
+    func pause() { player.pause() }
+
+    func resume() { player.resume() }
+
     func stop() {
         stopCount += 1
         draining?.cancel()
@@ -222,6 +230,7 @@ final class SpeechPlayer: ObservableObject {
 @MainActor
 final class ClipPlayer: NSObject, ClipPlaying, AVAudioPlayerDelegate {
     private var current: AVAudioPlayer?
+    private var held = false
     private var continuation: CheckedContinuation<Void, Error>?
 
     func play(_ audio: Data) async throws {
@@ -236,11 +245,32 @@ final class ClipPlayer: NSObject, ClipPlaying, AVAudioPlayerDelegate {
         current = player
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             self.continuation = continuation
+            if held { player.volume = 0; return }
             if !player.play() { end(player, throwing: SpeechError.noAudio) }
         }
     }
 
+    /// The user speaks: fade out over 40 ms, then hold. A clip that starts while held does not play until `resume()`.
+    func pause() {
+        held = true
+        guard let current else { return }
+        current.setVolume(0, fadeDuration: 0.04)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.045) { [weak self, weak current] in
+            guard let self, self.held, let current, current === self.current else { return }
+            current.pause()
+        }
+    }
+
+    func resume() {
+        guard held else { return }
+        held = false
+        guard let current else { return }
+        current.volume = 1
+        current.play()
+    }
+
     func stop() {
+        held = false
         guard let current else { return }
         current.stop()
         end(current, throwing: CancellationError())
