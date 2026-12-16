@@ -549,6 +549,7 @@ final class MockIronPetServer: @unchecked Sendable {
         let body = request.json
         let vector = (body["vector"] as? [String: Any])?.compactMapValues { ($0 as? NSNumber)?.int64Value } ?? [:]
         let stream = (body["stream"] as? String).flatMap(SyncStream.init(rawValue:)) ?? .records
+        syncLog.setSessions(agents)
         respond(connection, 200, syncLog.page(since: vector, limit: body["limit"] as? Int, stream: stream))
     }
 

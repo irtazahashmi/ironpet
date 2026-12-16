@@ -6,10 +6,10 @@ import IronPetKit
 /// not after the next 60 s run. A burst of events makes one request, after `debounce`.
 @MainActor
 final class SyncNudge {
-    /// The events that change a synced record: the inbox, automations, dashboards, meetings, and a chat turn that ended.
+    /// The events that change a synced record: the inbox, automations, dashboards, meetings, a chat turn that ended, and a coding session that changed.
     nonisolated static let kinds: Set<String> = [
         RemoteEvent.suggestionsChanged, RemoteEvent.automationsChanged, RemoteEvent.dashboardsChanged, RemoteEvent.meetingsChanged,
-        RemoteEvent.chatState,
+        RemoteEvent.chatState, RemoteEvent.agentsChanged,
     ]
 
     private let events: any EventSignalSource
