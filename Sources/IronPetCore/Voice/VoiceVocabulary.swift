@@ -23,7 +23,7 @@ package final class VoiceVocabulary {
 
     package init(wordList: WordListStore? = nil,
                  entityNames: (() -> [String])? = nil) {
-        self.wordList = wordList ?? WordListStore()
+        self.wordList = wordList ?? WordListStore(database: nil)
         self.entityNames = entityNames ?? { EntityMemoryStore.shared.entities().map(\.name) }
     }
 

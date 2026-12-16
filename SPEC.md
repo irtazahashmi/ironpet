@@ -527,6 +527,16 @@ Named speaker voices sync to every paired device, so a meeting a phone transcrib
 - **Settings text.** The Mac's Recognise speakers section and the iPhone's Meetings model rows say that voices sync to the user's paired devices and nowhere else.
 - **Tests.** `SyncVoicesTests` (IronPetCore) runs a Mac store and a phone store through the exchange: the voice and the labelling of a meeting, rename and delete in both directions, a delete after a rename, another model id, no plain voiceprint in the log rows or in any file of either device, and the same name on both devices.
 
+#### Word list (#944, #978)
+
+The voice word list syncs to every paired device. It used to be `~/.ironpet/word-list.json` and stayed on one Mac.
+
+- **Table and record.** Each device keeps the list in the `word_terms` table (migration 646, on the Mac and in `StandaloneDatabase`), one row per term under the lower-cased term, with `term`, `misheard` (a JSON array), `source` (`hand` or `agent`) and `updated`. In the change log a term is a `word_term` record (`SyncLog.wordTerm`) with one field, `value`, which holds all four as JSON text. One field means a conflict compares one version, so the newer write wins for the whole term. `word_term` is revivable (`SyncLog.revivable`), so a term can be added again after a delete.
+- **Sealed in the log.** `SyncSeal.covers` includes `word_term.value`, so `sync_changes` and `sync_versions` hold the term and its misheard forms only as AES-GCM text under the device's voice store key, as a voiceprint is. The wire carries the plain value over the pinned, authenticated connection and each receiver seals it again under its own key. While the key is not loaded, a local edit is kept in the table and logged later by `WordListStore.catchUp()` (which `AppDelegate` also calls once the voice key loads), and an incoming word list change is retried at the next sync (`SyncSeal.Unavailable`).
+- **Code.** `WordTerm` and `WordTerms` (table access, logging, `apply`) are in IronPetKit (`Voice/WordTerm.swift`, `Sync/SyncWordList.swift`), so the phone can use them. `SyncLog.merge` calls `WordTerms.apply` for the terms a batch touched, in the merge's transaction. `WordListStore` (IronPetCore) is the Mac's view of the table: the first start reads the old JSON file into it with source `hand` and renames the file to `word-list.json.imported`.
+- **Use.** `VoiceVocabulary` reads the store for dictation, voice mode and Mac meeting transcription. `Transcriber.withVocabulary()` sends the prompt and corrects each segment of a meeting chunk, in `MeetingController` and `MeetingRegenerator`. The `/v1/voice/words` routes stay desktop-only; the phone gets the list through sync.
+- **Settings.** Settings, Voice, Word list shows `WordTerm.marker` ("Added by an agent") next to an entry whose source is `agent`. Every entry can be edited and deleted. Tests: `WordListSyncTests`.
+
 #### Audio (7c, #764)
 
 Every device can play every meeting (#764). The audio of a meeting goes between paired devices as one compressed file, after the records, in both directions: Mac to phone, phone to Mac and Mac to Mac. Nothing of it is in the change log.

@@ -494,6 +494,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // The app's one database. Features add their migrations to this list, in version order.
         let database = Database.open(path: Paths.root.appendingPathComponent("ironpet.db"), migrations: AppMigrations.all).database
         UsageStore.shared = UsageStore(database: database)
+        // The word list is in the database and syncs. The old word-list.json is read into it once.
+        let words = WordListStore(database: database, legacyURL: WordListStore.defaultURL)
+        VoiceVocabulary.shared = VoiceVocabulary(wordList: words)
         // Chats and meetings are files: the change log logs them as they are saved, and catches up here on any it missed.
         let syncFiles = SyncFiles(database: database)
         SyncFiles.shared = syncFiles
@@ -503,7 +506,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let voiceStore, let voiceKeys {
             let sync = SyncVoices(database: database, store: voiceStore, catchUp: false)
             voiceSync = sync
-            voiceKeys.didLoad = { sync.catchUp() }
+            voiceKeys.didLoad = { sync.catchUp(); Task { @MainActor in VoiceVocabulary.shared.wordList.catchUp() } }
             if sync.needsCatchUp { voiceKeys.warm(allowingPrompt: false) }
         }
         syncFiles.scheduleCatchUp(threads: ThreadStore.directory, meetings: Paths.meetings)

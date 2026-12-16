@@ -78,7 +78,7 @@ final class MeetingController: ObservableObject {
     var meetingsRoot: URL = Paths.meetings
     lazy var makeTranscriber: () -> Transcriber = { [weak self] in
         let voice = ConfigStore.shared.config.voice
-        return Transcriber.configured(voice, apiKey: self?.keyCache.key(), usageFeature: .meetingTranscription)
+        return Transcriber.configured(voice, apiKey: self?.keyCache.key(), usageFeature: .meetingTranscription).withVocabulary()
     }
 
     typealias KeyCache = MeetingKeyCache
