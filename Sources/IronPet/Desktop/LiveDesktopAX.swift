@@ -505,14 +505,40 @@ final class LiveDesktopOpener: DesktopOpener {
             ?? running.first(where: { $0.1.lowercased().contains(wanted) }) ?? installed.first(where: { $0.1.lowercased().contains(wanted) })
     }
 
-    func navigate(_ url: URL, inBrowser bundleId: String) -> Bool {
-        // Browsers script their front tab, with "active tab" or "current tab" as the word. The first use asks the user for Automation access.
-        let address = url.absoluteString.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        for tab in ["active tab", "current tab"] {
-            var error: NSDictionary?
-            guard let script = NSAppleScript(source: "tell application id \"\(bundleId)\" to set URL of \(tab) of front window to \"\(address)\"") else { continue }
-            script.executeAndReturnError(&error)
-            if error == nil { return true }
+    func frontmostBrowserProcess() -> (bundleId: String, pid: Int32)? {
+        guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier, CaptureFloor.isBrowser(id) else { return nil }
+        return (id, app.processIdentifier)
+    }
+
+    func processes(ofBundle bundleId: String) -> [Int32] {
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).filter { !$0.isTerminated }.map(\.processIdentifier)
+    }
+
+    /// Sends "set URL of <tab> of window 1 to <address>" straight to the process id, as an Apple event, so the other process of the same
+    /// bundle never gets it. A script by application name or bundle id cannot tell two processes apart. The first use asks for Automation access.
+    func navigate(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool {
+        guard let running = NSRunningApplication(processIdentifier: pid), !running.isTerminated, running.bundleIdentifier == bundleId else { return false }
+        func code(_ text: String) -> OSType { text.utf8.reduce(0) { ($0 << 8) | OSType($1) } }
+        func specifier(want: String, form: String, data: NSAppleEventDescriptor, container: NSAppleEventDescriptor) -> NSAppleEventDescriptor? {
+            let record = NSAppleEventDescriptor.record()
+            record.setDescriptor(NSAppleEventDescriptor(typeCode: code(want)), forKeyword: AEKeyword(keyAEDesiredClass))
+            record.setDescriptor(NSAppleEventDescriptor(enumCode: code(form)), forKeyword: AEKeyword(keyAEKeyForm))
+            record.setDescriptor(data, forKeyword: AEKeyword(keyAEKeyData))
+            record.setDescriptor(container, forKeyword: AEKeyword(keyAEContainer))
+            return record.coerce(toDescriptorType: DescType(typeObjectSpecifier))
+        }
+        // Some browsers call the front tab "active tab", others "current tab".
+        for tabProperty in ["acTa", "cTab"] {
+            guard let window = specifier(want: "cwin", form: "indx", data: NSAppleEventDescriptor(int32: 1), container: .null()),
+                  let tab = specifier(want: "prop", form: "prop", data: NSAppleEventDescriptor(typeCode: code(tabProperty)), container: window),
+                  let address = specifier(want: "prop", form: "prop", data: NSAppleEventDescriptor(typeCode: code("URL ")), container: tab) else { continue }
+            let event = NSAppleEventDescriptor.appleEvent(withEventClass: AEEventClass(kAECoreSuite), eventID: AEEventID(kAESetData),
+                                                          targetDescriptor: NSAppleEventDescriptor(processIdentifier: pid),
+                                                          returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+            event.setParam(address, forKeyword: AEKeyword(keyDirectObject))
+            event.setParam(NSAppleEventDescriptor(string: url.absoluteString), forKeyword: AEKeyword(keyAEData))
+            guard let reply = try? event.sendEvent(options: [.waitForReply], timeout: 5) else { continue }
+            if (reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? 0) == 0 { return true }
         }
         return false
     }

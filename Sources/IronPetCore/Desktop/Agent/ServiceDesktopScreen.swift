@@ -230,6 +230,12 @@ package final class ServiceDesktopScreen: DesktopScreen {
         switch call.name {
         case "open_app":
             let name = args["name"] as? String ?? ""
+            // Several processes of one app: the one in front is the one meant, and with none in front nothing opens.
+            switch await service.processCheck(name) {
+            case .ambiguous(let message): return DesktopToolResult(text: "error: \(message)", isError: true)
+            case .inFront(let opened): return DesktopToolResult(text: "\(opened) is already in front", how: "already in front")
+            case .single: break
+            }
             switch await launcher.openResult(name) {
             case .opened(let opened):
                 service.recordAppOpen(requested: name, outcome: .done, note: "asked for \"\(name)\", opened \(opened)")
@@ -248,6 +254,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         case "open_url":
             var request: [String: Any] = ["url": args["url"] as? String ?? ""]
             if let browser = args["app"] as? String, !browser.isEmpty { request["browser"] = browser }
+            if let window = args["window"] as? String, !window.isEmpty { request["window"] = window }
             return await tool("desktop_open_url", request, done: "opened \(args["url"] as? String ?? "")")
         case "wait":
             let seconds = min(3, max(0, DesktopToolCall.number(args["seconds"]) ?? 1))

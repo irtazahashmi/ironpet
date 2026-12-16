@@ -152,8 +152,14 @@ package protocol DesktopOpener: AnyObject {
     func browser(matching query: String) -> (bundleId: String, name: String)?
     /// Opens the address in a new tab of the browser, or of the default browser when `bundleId` is nil.
     func open(_ url: URL, inBrowser bundleId: String?) -> Bool
-    /// Loads the address in the front tab of the browser's front window, without opening a tab. False when the browser cannot do it.
-    func navigate(_ url: URL, inBrowser bundleId: String) -> Bool
+    /// The frontmost app's bundle id and process id when it is a browser. Two processes can share a bundle id, such as two instances of
+    /// a browser with their own profiles, so the process id is what says which one is in front.
+    func frontmostBrowserProcess() -> (bundleId: String, pid: Int32)?
+    /// The process ids of the running instances of one bundle id.
+    func processes(ofBundle bundleId: String) -> [Int32]
+    /// Loads the address in the front tab of the front window of the process `pid`, without opening a tab. False when the address did
+    /// not reach exactly that process (it cannot be addressed by pid, the browser refused, or it has no window).
+    func navigate(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool
 }
 
 package final class IdleDesktopOpener: DesktopOpener {
@@ -162,5 +168,7 @@ package final class IdleDesktopOpener: DesktopOpener {
     package func frontmostBrowser() -> String? { nil }
     package func browser(matching query: String) -> (bundleId: String, name: String)? { nil }
     package func open(_ url: URL, inBrowser bundleId: String?) -> Bool { false }
-    package func navigate(_ url: URL, inBrowser bundleId: String) -> Bool { false }
+    package func frontmostBrowserProcess() -> (bundleId: String, pid: Int32)? { nil }
+    package func processes(ofBundle bundleId: String) -> [Int32] { [] }
+    package func navigate(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool { false }
 }

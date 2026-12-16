@@ -100,6 +100,10 @@ To stop, press the shortcut again or press <kbd>⎋</kbd> twice. Touching the ke
 
 Right after ironpet starts, its own window can be in front and no other app is remembered. The agent then works on the app that owns the topmost normal window behind ironpet, skipping the Dock, the login window, small overlays and any app the privacy rules exclude. When there is no such window at all, the request still runs: the model is told no app is in front, so opening an app or a page, listing windows, the menu bar and plain answers work, and only an action on a window returns an error.
 
+### Two processes of one app
+
+A browser can run twice with separate profiles, for example yours and one an automation tool started. ironpet then addresses the process in front by its process id, never the app by name. open_url with tab "current" goes to that process, or fails when it cannot be sure the address reached it, and so does a new tab while two processes run and none is chosen. Other tools that take an app by name use the process in front, and fail when several run and none is in front. Name the window you mean with `window` (a title from list_windows) to choose a process. Several windows with a matching title are refused and the agent asks which one.
+
 ### Other windows, displays and menu bar apps
 
 The model reads only the front window unless the request needs more, so a simple request such as "scroll down" costs what it did before. Four tools reach further, on demand:

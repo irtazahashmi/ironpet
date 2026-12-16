@@ -92,7 +92,8 @@ package enum DesktopMCP {
                 + "otherwise in the default browser. Other schemes (file, javascript, mailto and so on) are refused, and so are addresses on hosts ironpet never reads.\n\n" + guide,
              "inputSchema": ["type": "object",
                              "properties": ["url": text("A full address, such as https://example.com/path"), "browser": text("The browser, by name or bundle id. Default: the frontmost browser"),
-                                            "tab": ["type": "string", "enum": ["new", "current"], "description": "new opens a tab (default). current reuses the front tab"]],
+                                            "tab": ["type": "string", "enum": ["new", "current"], "description": "new opens a tab (default). current reuses the front tab"],
+                                            "window": text("A browser window by its title, when several are open (two browser profiles). Several matches are refused with the list")],
                              "required": ["url"]]],
             ["name": "desktop_select",
              "description": "Select an item. With text: pick the option with that text inside the element, such as an item of a popup button or combo box (it is opened for you), a row of a list, table or outline, a tab or a radio button. "

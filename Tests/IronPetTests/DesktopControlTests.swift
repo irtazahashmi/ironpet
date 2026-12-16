@@ -242,9 +242,19 @@ final class FakeOpener: DesktopOpener {
     }
 
     var navigated: [(URL, String)] = []
-    func navigate(_ url: URL, inBrowser bundleId: String) -> Bool {
+    /// The processes of each bundle id, and the browser process in front. By default one process of each browser, in front when `front` names it.
+    var processList: [String: [Int32]] = [:]
+    var frontPid: Int32?
+    var navigatedPids: [Int32] = []
+    func frontmostBrowserProcess() -> (bundleId: String, pid: Int32)? {
+        guard let front else { return nil }
+        return (front, frontPid ?? processList[front]?.first ?? 1)
+    }
+    func processes(ofBundle bundleId: String) -> [Int32] { processList[bundleId] ?? [1] }
+    func navigate(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool {
         guard works else { return false }
         navigated.append((url, bundleId))
+        navigatedPids.append(pid)
         return true
     }
 }

@@ -115,7 +115,7 @@ package final class DesktopService: @unchecked Sendable {
         case "desktop_click", "desktop_scroll":
             return await mouseCall(name, args)
         case "desktop_open_url":
-            return await onQueue { self.openURL(text("url"), browser: text("browser"), tab: text("tab")) }
+            return await onQueue { self.openURL(text("url"), browser: text("browser"), tab: text("tab"), window: text("window")) }
         case "desktop_press", "desktop_focus", "desktop_set_value", "desktop_type", "desktop_select", "desktop_check", "desktop_expand":
             guard let ref = text("ref") else { return .failure(Failure(message: "ref is required. Take it from desktop_snapshot or desktop_find.")) }
             let action: Action
@@ -161,12 +161,44 @@ package final class DesktopService: @unchecked Sendable {
         return nil
     }
 
+    /// The running app a tool names. When several processes share the name or bundle id (two instances of one browser), the one in front is used
+    /// by its process id, and when none of them is in front the call fails: a tool never acts on another process silently.
+    func findApp(_ query: String) -> (app: CaptureApp?, failure: Failure?) {
+        let wanted = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let same = wanted.isEmpty ? [] : deps.ax.runningApps().filter { $0.bundleId.lowercased() == wanted || $0.name.lowercased() == wanted }
+        if same.count > 1 {
+            if let front = deps.ax.frontmostApp(), let match = same.first(where: { $0.pid == front.pid }) { return (match, nil) }
+            let pids = same.map { String($0.pid) }.joined(separator: ", ")
+            return (nil, Failure(message: "\(same[0].name) runs as several processes (pids \(pids)) and none is in front. Bring the one you mean to the front, or choose its window by title with list_windows."))
+        }
+        if let one = same.first { return (one, nil) }
+        guard let app = deps.ax.runningApp(matching: query) else {
+            return (nil, Failure(message: "no running app matches \(query). Use its name or bundle id."))
+        }
+        return (app, nil)
+    }
+
+    /// Whether an app to open runs as several processes: then the one in front is used by its pid, and with none in front nothing opens.
+    package enum ProcessCheck: Equatable { case single, inFront(String), ambiguous(String) }
+
+    package func processCheck(_ name: String) async -> ProcessCheck {
+        await onQueue {
+            let lookup = self.findApp(name)
+            if let app = lookup.app {
+                let wanted = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                let same = self.deps.ax.runningApps().filter { $0.bundleId.lowercased() == wanted || $0.name.lowercased() == wanted }
+                return same.count > 1 ? .inFront(app.name) : .single
+            }
+            if let failure = lookup.failure, failure.message.contains("several processes") { return .ambiguous(failure.message) }
+            return .single
+        }
+    }
+
     /// Reads one window and registers its elements. `window` is a part of its title; without it the focused window is read.
     private func capture(app query: String, window wanted: String?) -> Result<Snapshot, Failure> {
         if let failure = ready() { return .failure(failure) }
-        guard let app = deps.ax.runningApp(matching: query) else {
-            return .failure(Failure(message: "no running app matches \(query). Use its name or bundle id."))
-        }
+        let lookup = findApp(query)
+        guard let app = lookup.app else { return .failure(lookup.failure ?? Failure(message: "no running app matches \(query).")) }
         if let failure = checkApp(app) { return .failure(failure) }
         let windows = deps.ax.windows(of: app)
         let chosen: DesktopWindowInfo?
@@ -744,9 +776,8 @@ private extension DesktopService {
     /// Everything that must hold before a key is posted: the app and window may be used and the focus is not a password field.
     func prepareKey(_ query: String, window wanted: String?, _ stroke: DesktopKeyStroke) -> Result<KeyPlan, Failure> {
         if let failure = ready() { return .failure(failure) }
-        guard let app = deps.ax.runningApp(matching: query) else {
-            return .failure(Failure(message: "no running app matches \(query). Use its name or bundle id."))
-        }
+        let lookup = findApp(query)
+        guard let app = lookup.app else { return .failure(lookup.failure ?? Failure(message: "no running app matches \(query).")) }
         func refuse(_ failure: Failure, window: String = "") -> Result<KeyPlan, Failure> {
             keyLog(app, window, stroke, Focus(), .refused, note: failure.message)
             return .failure(failure)
@@ -969,9 +1000,8 @@ private extension DesktopService {
             }
         case .point(let query, let wanted, let x, let y):
             if let failure = ready() { return .failure(failure) }
-            guard let found = ax.runningApp(matching: query) else {
-                return .failure(Failure(message: "no running app matches \(query). Use its name or bundle id."))
-            }
+            let lookup = findApp(query)
+            guard let found = lookup.app else { return .failure(lookup.failure ?? Failure(message: "no running app matches \(query).")) }
             switch capture(app: query, window: wanted) {
             case .failure(let failure): return refuse(failure, app: found, window: "")
             case .success(let shot):
@@ -1187,7 +1217,7 @@ private extension DesktopService {
         return bare && !userinfoHasColon ? "https://" + text : text
     }
 
-    func openURL(_ raw: String?, browser query: String?, tab: String?) -> Result<DesktopOutput, Failure> {
+    func openURL(_ raw: String?, browser query: String?, tab: String?, window title: String? = nil) -> Result<DesktopOutput, Failure> {
         guard let raw else { return .failure(Failure(message: "url is required")) }
         guard tab == nil || tab == "new" || tab == "current" else {
             return .failure(Failure(message: "tab must be \"new\" or \"current\"."))
@@ -1199,7 +1229,16 @@ private extension DesktopService {
         }
         let shownURL = deps.clean(CaptureURL.redact(url.absoluteString))
         var target: (bundleId: String, name: String)?
-        if let query {
+        /// The process of a window chosen by its title.
+        var chosenPid: Int32?
+        if let title, !title.isEmpty {
+            switch browserWindow(titled: title, browser: query) {
+            case .failure(let failure): return .failure(failure)
+            case .success(let listing):
+                chosenPid = listing.pid
+                target = deps.opener.browser(matching: listing.bundleId) ?? (listing.bundleId, listing.app)
+            }
+        } else if let query {
             guard let found = deps.opener.browser(matching: query) else {
                 return .failure(Failure(message: "no browser matches \(query). Use the name or bundle id of an installed browser."))
             }
@@ -1217,16 +1256,37 @@ private extension DesktopService {
             log(.refused, "\(skip)")
             return .failure(Failure(message: "ironpet does not open pages in \(name): \(skip)."))
         }
+        // Two processes can share one bundle id (two instances of a browser with their own profiles). The address must reach the one meant,
+        // never the other one, so it goes by process id, and without a certain process nothing is sent.
+        let running = target.map { deps.opener.processes(ofBundle: $0.bundleId) } ?? []
+        var pid = chosenPid
+        if pid == nil, let bundleId = target?.bundleId {
+            if let front = deps.opener.frontmostBrowserProcess(), front.bundleId == bundleId {
+                pid = front.pid
+            } else if running.count == 1 {
+                pid = running[0]
+            }
+        }
         if tab == "current" {
             guard let bundleId = target?.bundleId else {
                 return .failure(Failure(message: "tab \"current\" needs a browser. Name one with browser, or bring one to the front."))
             }
-            guard deps.opener.navigate(url, inBrowser: bundleId) else {
+            guard let pid, running.contains(pid) else {
+                log(.failed, running.isEmpty ? "the browser is not running" : "several processes, none chosen")
+                return .failure(Failure(message: running.isEmpty
+                    ? "\(name) is not running, so there is no current tab. Use tab \"new\"."
+                    : "\(name) runs as \(running.count) processes and none is in front. Bring the window you mean to the front, or name it with window (its title from list_windows)."))
+            }
+            guard deps.opener.navigate(url, inBrowser: bundleId, pid: pid) else {
                 log(.failed, "the browser did not navigate")
-                return .failure(Failure(message: "\(name) could not load the address in its current tab. It needs a window, and ironpet needs the user's permission to control it. Use tab \"new\" instead."))
+                return .failure(Failure(message: "\(name) could not load the address in its current tab, or it is not certain the address reached the right process. It needs a window, and ironpet needs the user's permission to control it. Use tab \"new\" instead."))
             }
             log(.done, "current tab")
             return .success(.value(["ok": true, "action": "open_url", "url": shownURL, "browser": name, "tab": "current"]))
+        }
+        if running.count > 1, pid == nil || chosenPid == nil {
+            log(.failed, "several processes, none chosen")
+            return .failure(Failure(message: "\(name) runs as \(running.count) processes, and a new tab could open in the wrong one. Name the window you mean with window (its title from list_windows), or bring it to the front."))
         }
         guard deps.opener.open(url, inBrowser: target?.bundleId) else {
             log(.failed, "the browser did not open it")
@@ -1234,6 +1294,22 @@ private extension DesktopService {
         }
         log(.done, "new tab")
         return .success(.value(["ok": true, "action": "open_url", "url": shownURL, "browser": name, "tab": "new"]))
+    }
+
+    /// The browser window whose title matches `title`, from the window list. Several good matches fail and say which, so the agent asks.
+    private func browserWindow(titled title: String, browser query: String?) -> Result<DesktopWindowListing, Failure> {
+        let all = DesktopWindowList.build(deps.ax.allWindows(), displays: deps.ax.displays(), allowed: windowAllowed)
+            .filter { CaptureFloor.isBrowser($0.bundleId) }
+        let browser = query.flatMap { deps.opener.browser(matching: $0) }
+        let pool = all.filter { browser == nil || $0.bundleId == browser?.bundleId }
+        switch DesktopNameMatch.resolve(title, candidates: pool.map { [$0.title] }) {
+        case .match(let index): return .success(pool[index])
+        case .ambiguous(let indexes):
+            let lines = indexes.map { "\"\(pool[$0].title)\" (\(pool[$0].app), pid \(pool[$0].pid))" }.joined(separator: "; ")
+            return .failure(Failure(message: "several browser windows match \"\(title)\": \(lines). Ask the user which one."))
+        case .none:
+            return .failure(Failure(message: "no browser window has a title like \"\(title)\". List the windows with list_windows."))
+        }
     }
 }
 
@@ -1343,9 +1419,8 @@ extension DesktopService {
         guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
         return await onQueue {
             if let failure = self.ready() { return .failure(failure) }
-            guard let app = self.deps.ax.runningApp(matching: query) else {
-                return .failure(Failure(message: "no running app matches \(query). Use its name or bundle id."))
-            }
+            let lookup = self.findApp(query)
+            guard let app = lookup.app else { return .failure(lookup.failure ?? Failure(message: "no running app matches \(query).")) }
             let shot: Snapshot
             switch self.capture(app: query, window: nil) {
             case .failure(let failure): return .failure(failure)
