@@ -9,6 +9,8 @@ public enum APIPath {
     public static func pairReveal(_ id: String) -> String { "/v1/pair/\(id)/reveal" }
     public static func pairStatus(_ id: String) -> String { "/v1/pair/\(id)" }
     public static let deviceMe = "/v1/devices/me"
+    /// `POST`: an already-paired device (an iPhone) requests a separate device token for an Apple Watch.
+    public static let devicesWatch = "/v1/devices/watch"
     /// The inbox. The routes keep the name they had when the inbox held suggestions for the task list, so a phone and a Mac on
     /// different versions still reach each other.
     public static let suggestions = "/v1/suggestions"

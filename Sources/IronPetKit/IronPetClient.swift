@@ -162,6 +162,12 @@ public final class IronPetClient: @unchecked Sendable {
     /// Unpairs this device on the Mac.
     public func revokeSelf() async throws { _ = try await perform(request("DELETE", APIPath.deviceMe)) }
 
+    /// Requests a separate device token for an Apple Watch from the paired Mac.
+    public func issueWatchDevice(deviceName: String = "Apple Watch") async throws -> WatchDeviceIssued {
+        let data = try encoder.encode(WatchDeviceRequest(deviceName: deviceName))
+        return try decode(WatchDeviceIssued.self, from: try await perform(request("POST", APIPath.devicesWatch, body: data)))
+    }
+
     /// Gives the Mac this client is paired to a token for this Mac, so it can call this one too (sync step 4, decision 4). Only a Mac
     /// may send it. A Mac before step 4 answers 404.
     public func offerPeerToken(_ offer: PeerTokenOffer) async throws {

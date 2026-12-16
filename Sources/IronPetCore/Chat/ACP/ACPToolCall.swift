@@ -174,7 +174,7 @@ package enum ApprovalRules {
     /// pattern of its own: no command is judged by its text. A chat does not use this, it shows a card for every request.
     package static func policy(for call: ACPToolCall) -> ApprovalPolicy {
         // Composio's rule comes before the kind, because an agent may label a Composio send as a "fetch" and the kind must not allow it.
-        if let mcp = call.mcp, let composio = ComposioApproval.policy(server: mcp.server, tool: mcp.tool, input: call.input) { return composio }
+        if let composio = ComposioApproval.policy(server: call.mcp?.server, tool: call.mcp?.tool ?? call.toolName ?? call.title, input: call.input) { return composio }
         switch call.kind {
         case "read", "search", "think", "fetch":
             return .allow

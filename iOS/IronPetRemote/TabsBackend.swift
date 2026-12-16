@@ -51,16 +51,6 @@ struct TabsBackend {
     /// The chat the phone saw last, shown at once before the Mac answers. The demo has nothing to remember.
     func chatCache(agentId: String? = nil) -> (any ChatCaching)? { isDemo ? nil : FileChatCache.forToken(client.token, agentId: agentId) }
 
-    /// Face ID or the passcode before meeting and screen text shows. The demo's text is invented, so it opens without asking.
-    var authenticator: any DeviceAuthenticating {
-        if isDemo { return DemoUnlock() }
-        #if DEBUG
-        // UI tests launch with `--auto-unlock`, because a simulator cannot answer the system prompt.
-        if ProcessInfo.processInfo.arguments.contains("--auto-unlock") { return AlwaysAllow() }
-        #endif
-        return LocalAuthenticator()
-    }
-
     /// The voice model. A paired phone shares it with the Action button's intent; the demo's is its own and talks to `DemoVoiceChannel`.
     func makeVoice() -> VoiceModel {
         guard let demo else { return VoiceLaunch.shared.model(for: client) }
@@ -69,9 +59,4 @@ struct TabsBackend {
         #endif
         return VoiceModel(player: ReplyPlayer(engine: AudioPlayerEngine()), openChannel: { DemoVoiceChannel(mac: demo) }, makeMic: { EngineMicSource(voiceProcessing: true) })
     }
-}
-
-/// Opens the demo's meeting and screen text without Face ID.
-struct DemoUnlock: DeviceAuthenticating {
-    func authenticate(reason: String) async -> Bool { true }
 }

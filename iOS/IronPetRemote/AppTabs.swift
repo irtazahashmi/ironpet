@@ -126,7 +126,6 @@ struct AppTabs: View {
         .onChange(of: tracksAgents) { _, tracks in if !tracks, tab == .agents { tab = .pet } }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { live?.becameActive() }
-            live?.screen.gate.scenePhaseChanged(phase)
         }
         .task {
             Self.openDefaultMacChat(phone: phone, pairing: live?.pairing)

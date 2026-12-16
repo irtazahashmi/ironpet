@@ -32,6 +32,17 @@ function safeGitHubUrl(url: string | undefined, fallbackUrl: string): string {
   return typeof url === "string" && url.startsWith(ALLOWED_GITHUB_PREFIX) ? url : fallbackUrl;
 }
 
+export function formatStarCount(count: number): string {
+  if (count < 1000) return String(count);
+  if (count < 10_000) {
+    const rounded = Math.round(count / 100) / 10;
+    return rounded >= 10 ? `${Math.round(rounded)}k` : `${Number.isInteger(rounded) ? rounded : rounded.toFixed(1)}k`;
+  }
+  if (count < 1_000_000) return `${Math.round(count / 1000)}k`;
+  const millions = Math.round(count / 100_000) / 10;
+  return `${Number.isInteger(millions) ? millions : millions.toFixed(1)}m`;
+}
+
 export function parseGitHubRelease(payload: GitHubReleasePayload, stars: number | null): Release {
   const assets = Array.isArray(payload.assets) ? payload.assets : [];
   const dmgs = assets.filter((a) => typeof a.name === "string" && a.name.endsWith(".dmg"));

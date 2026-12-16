@@ -31,6 +31,13 @@ package enum MCPEndpoint {
         "automations_history", "jobs_list", "jobs_get", "status_overview", "status_sessions",
     ]
 
+    /// The MCP servers every unrestricted session gets: ironpet's own stdio bridge, and nothing else. Composio's tools come through the
+    /// bridge, so no credential is in a server entry, in the arguments of a process or in an agent's environment.
+    package nonisolated static func defaultServers(executable: String, isolatedRoot: String?) -> [JSON] {
+        let env: [JSON] = isolatedRoot.map { [["name": "IRONPET_ROOT", "value": $0]] } ?? []
+        return [["name": "ironpet", "command": executable, "args": ["mcp"], "env": env]]
+    }
+
     /// `servers` with ironpet's own entry switched to the review scope.
     package nonisolated static func reviewScoped(_ servers: [JSON]) -> [JSON] { scoped(servers, "review") }
 
@@ -74,7 +81,7 @@ package enum MCPEndpoint {
                        notifications: NotificationsAPI? = nil, records: RecordResolver? = nil,
                        agentRecords: AgentRecordsAPI? = nil, agent: String? = nil, chat: ChatAPI? = nil,
                        dashboards: DashboardsAPI? = nil, journal: JournalAPI? = nil, devices: DeviceTools? = nil,
-                       wordList: WordListStore? = nil, author: String = "agent:mcp") async -> (status: String, body: Data) {
+                       wordList: WordListStore? = nil, composio: ComposioAPI? = nil, author: String = "agent:mcp") async -> (status: String, body: Data) {
         guard let message = (try? JSONSerialization.jsonObject(with: body)) as? [String: Any], let method = message["method"] as? String else {
             return ("400 Bad Request", encode(["jsonrpc": "2.0", "id": NSNull(), "error": ["code": -32700, "message": "parse error"]]))
         }
@@ -101,7 +108,7 @@ package enum MCPEndpoint {
             let own = jobScope ? tools.filter { !jobOnlyHidden.contains($0["name"] as? String ?? "") } : tools
             // The other devices' tools follow reachability: a device that does not answer has none in the list. A background job gets none.
             let others = jobScope ? [] : await devices?.list().tools ?? []
-            return reply(["tools": own + others])
+            return reply(["tools": own + others + (await composioTools(composio, besides: own + others))])
         case "tools/call":
             let params = message["params"] as? [String: Any] ?? [:]
             var name = params["name"] as? String ?? ""
@@ -229,6 +236,16 @@ package enum MCPEndpoint {
                 case .failure(let error): return toolResult(error.message, isError: true)
                 }
             }
+            // A COMPOSIO_ name ironpet does not know goes to Composio, which answers for its own tools (the approval rule keys on that prefix), with the credential ironpet holds.
+            if let composio, composio.isSignedIn, ComposioApproval.owns(server: nil, tool: name) {
+                do {
+                    let answer = try await composio.mcpRequest("tools/call", ["name": name, "arguments": arguments])
+                    if let result = answer["result"] as? [String: Any] { return reply(result) }
+                    return toolResult((answer["error"] as? [String: Any])?["message"] as? String ?? "Composio could not run \(name).", isError: true)
+                } catch {
+                    return toolResult(error.localizedDescription, isError: true)
+                }
+            }
             return ("200 OK", encode(["jsonrpc": "2.0", "id": id, "error": ["code": -32602, "message": "unknown tool \(name)"]]))
         default:
             return ("200 OK", encode(["jsonrpc": "2.0", "id": id, "error": ["code": -32601, "message": "method not found"]]))
@@ -248,6 +265,7 @@ package enum MCPEndpoint {
                                   dashboards: @escaping @MainActor () -> DashboardsAPI? = { nil },
                                   journal: @escaping @MainActor () -> JournalAPI? = { nil },
                                   devices: @escaping @MainActor () -> DeviceTools? = { nil },
+                                  composio: @escaping @MainActor () -> ComposioAPI? = { nil },
                                   respond: @escaping (String, Data) -> Void) {
         let path = request.path, body = request.body, caller = request.header(callerHeader), agent = request.header(agentHeader)
         Task { @MainActor in
@@ -258,7 +276,7 @@ package enum MCPEndpoint {
                                       memory: memory(), assistant: assistant(), caller: caller, jobScope: path == jobPath,
                                       reviewScope: path == reviewPath,
                                       notifications: notifications(), records: records(), agentRecords: agentRecords(),
-                                      agent: agent, chat: chat(), dashboards: dashboards(), journal: journal(), devices: devices())
+                                      agent: agent, chat: chat(), dashboards: dashboards(), journal: journal(), devices: devices(), composio: composio())
             case "/notifications":
                 guard let api = notifications() else { return respond("503 Service Unavailable", Data()) }
                 result = NotificationMCP.handleCLI(body, api: api)
@@ -274,6 +292,15 @@ package enum MCPEndpoint {
             }
             respond(result.status, result.body)
         }
+    }
+
+    /// Composio's tools, while signed in. A tool whose name ironpet already uses is left out, because ironpet's own tool answers that name.
+    private static func composioTools(_ composio: ComposioAPI?, besides taken: [[String: Any]]) async -> [[String: Any]] {
+        guard let composio, composio.isSignedIn,
+              let answer = try? await composio.mcpRequest("tools/list", [:]),
+              let listed = (answer["result"] as? [String: Any])?["tools"] as? [[String: Any]] else { return [] }
+        let names = Set(taken.compactMap { $0["name"] as? String })
+        return listed.filter { !names.contains($0["name"] as? String ?? "") }
     }
 
     package static func encode(_ object: Any) -> Data {

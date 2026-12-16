@@ -473,6 +473,18 @@ package final class RemoteServer {
             service.revoke(device.id)
             return Self.json(200, ["revoked": true])
         }
+        router.post("/v1/devices/watch") { request, context -> Response in
+            guard let caller = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+            let body = try await Self.object(request, context)
+            let name = body["device_name"] as? String ?? ""
+            switch service.issueWatchDevice(deviceName: name, requestedBy: caller) {
+            case .issued(let issued):
+                return Self.json(201, ["device_id": issued.deviceID, "token": issued.token, "name": issued.name])
+            case .invalid(let message): return Self.error(400, "invalid", message)
+            case .forbidden(let message): return Self.error(403, "forbidden", message)
+            case .failed(let message): return Self.error(500, "failed", message)
+            }
+        }
         // A request that reaches here without an upgrade, or whose upgrade the socket router refused.
         router.get("/v1/events") { _, context -> Response in
             guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }

@@ -67,6 +67,8 @@ struct ChatView: View {
     nonisolated(unsafe) static var blankRepairsForTesting = 0
     /// How many times a transcript row was built. Tests assert that a streamed update builds the changed row, not all of them.
     nonisolated(unsafe) static var rowBuildsForTesting = 0
+    /// Posted by a test to open or close every tool run, as a click on its header does.
+    static let toggleToolRunsForTesting = Notification.Name("IronPet.toggleToolRunsForTesting")
     /// How many times the reader reached the top of the loaded rows. Tests assert it grows when scrolled up and stays 0 at the end.
     nonisolated(unsafe) static var loadEarlierCallsForTesting = 0
 
@@ -1668,6 +1670,9 @@ private struct ToolSteps: View {
             }
         })
         .help(expanded ? "Hide steps" : "Show steps")
+        .onReceive(NotificationCenter.default.publisher(for: ChatView.toggleToolRunsForTesting)) { _ in
+            withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
+        }
         // The step holding the current match opens, so the highlight is visible. Collapsed steps still count.
         .onChange(of: finds.first { $0.1.current != nil }?.0) { _, id in
             if id != nil, !expanded { withAnimation(.easeInOut(duration: 0.15)) { expanded = true } }

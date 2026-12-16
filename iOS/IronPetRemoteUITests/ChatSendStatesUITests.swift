@@ -28,7 +28,7 @@ class ChatSendStatesUITests: XCTestCase {
             return
         }
         if failSends > 0 { server.brokenRoutes = ["/v1/chat/current/messages": 500] }
-        app.launchArguments = ["--reset-credentials", "--auto-unlock", "--network-strip-delay", "3", "--network-retry-ms", "100"] + (dark ? ["--force-dark"] : [])
+        app.launchArguments = ["--reset-credentials", "--network-strip-delay", "3", "--network-retry-ms", "100"] + (dark ? ["--force-dark"] : [])
         app.launch()
         let field = app.textFields["pairing-link-field"]
         XCTAssertTrue(field.appears(timeout: 10))

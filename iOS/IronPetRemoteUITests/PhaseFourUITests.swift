@@ -12,7 +12,7 @@ final class PhaseFourUITests: XCTestCase {
         server = MockIronPetServer()
         try server.start()
         app = XCUIApplication()
-        app.launchArguments = ["--reset-credentials", "--auto-unlock"]
+        app.launchArguments = ["--reset-credentials"]
     }
 
     override func tearDown() { server.stop() }
@@ -63,7 +63,6 @@ final class PhaseFourUITests: XCTestCase {
         pairAndOpenMore("more-meetings")
         XCTAssertTrue(any("standalone-meetings").appears(timeout: 10), "the phone's Meetings screen opens")
         XCTAssertTrue(any("standalone-record").exists, "the phone records its own meetings")
-        XCTAssertFalse(any("unlock-meetings").exists, "the text is on the phone, with no Mac to unlock it")
         attach("meetings")
     }
 }

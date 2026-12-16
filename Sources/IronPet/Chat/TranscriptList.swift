@@ -165,10 +165,13 @@ final class TranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableViewD
     private var lastMetrics: ScrollMetrics?
     private var lastWidth: CGFloat = 0
     private var snapshot: Anchor?
-    private var settling = false
+    /// True while the coordinator lays out the table itself. Internal so a test can hold a layout open.
+    var settling = false
     private var blankGuard = BlankViewportGuard()
     private var remeasure: Set<AnyHashable> = []
     private var remeasureScheduled = false
+    /// How often a row's change was held back by the window since its height last came out unchanged. Caps the retries.
+    private var deferrals: [AnyHashable: Int] = [:]
     private var target: (id: AnyHashable, anchor: TranscriptAnchor, until: Date)?
     private var resizeEnd: DispatchWorkItem?
     private var resizing = false
@@ -179,6 +182,10 @@ final class TranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableViewD
 
     /// Rows are measured this many viewports ahead of the visible area, so a scroll finds their real heights.
     private static let lookahead: CGFloat = 1
+    /// A change that lands within this many seconds of a measurement of the row is measured again once the window passes.
+    /// At most `maxDeferrals` times in a row, so a row that never settles cannot keep the table re-measuring.
+    private static let remeasureWindow: TimeInterval = 0.05
+    private static let maxDeferrals = 3
 
     private struct Anchor { var id: AnyHashable; var offset: CGFloat }
 
@@ -380,38 +387,68 @@ final class TranscriptCoordinator: NSObject, NSTableViewDataSource, NSTableViewD
 
     private func heightMayHaveChanged(_ id: AnyHashable) {
         remeasure.insert(id)
+        scheduleRemeasure(after: 0)
+    }
+
+    private func scheduleRemeasure(after delay: TimeInterval) {
         guard !remeasureScheduled else { return }
         remeasureScheduled = true
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            self.remeasureScheduled = false
-            let ids = self.remeasure
-            self.remeasure = []
-            guard self.width > 0, !self.settling else { return }
-            var changedRows = IndexSet()
-            for id in ids {
-                guard let row = self.index[id],
-                      let cell = self.table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TranscriptCell, cell.rowID == id else { continue }
-                // The invalidation that follows our own measuring or update of the row says nothing new.
-                if let last = self.measured[id], CACurrentMediaTime() - last.at < 0.05 { continue }
-                let height = max(1, ceil(cell.host.intrinsicContentSize.height))
-                self.measured[id] = Measured(height: height, width: self.width, version: self.versions[id, default: 0])
-                if abs(height - (self.reported[id] ?? -1)) > 0.5 { changedRows.insert(row) }
-            }
-            guard !changedRows.isEmpty else { return }
-            self.settling = true
-            let anchor = self.snapshot
-            self.withoutAnimation { self.table.noteHeightOfRows(withIndexesChanged: changedRows) }
-            self.settleLayout()
-            if self.isPinned() {
-                self.setOffset(self.contentHeight + self.scroll.contentInsets.bottom - self.scroll.contentView.bounds.height)
-            } else if let anchor {
-                self.restore(anchor)
-            }
-            self.settling = false
-            self.snapshot = self.captureAnchor()
-            self.reportMetrics(userDriven: false)
+        let run: @Sendable () -> Void = { [weak self] in
+            MainActor.assumeIsolated { self?.flushRemeasure() } // both branches below run this on DispatchQueue.main
         }
+        if delay > 0 {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: run)
+        } else {
+            DispatchQueue.main.async(execute: run)
+        }
+    }
+
+    /// Measures the rows whose content changed their height. A row that cannot be measured yet stays queued and is tried
+    /// again, so the last change of a row is never lost.
+    private func flushRemeasure() {
+        remeasureScheduled = false
+        guard width > 0 else { remeasure = []; return }
+        // Our own layout is running. It ends in the same turn of the run loop, so try again right after.
+        if settling {
+            scheduleRemeasure(after: 0.01)
+            return
+        }
+        let ids = remeasure
+        remeasure = []
+        var changedRows = IndexSet()
+        var retryAfter: TimeInterval = 0
+        for id in ids {
+            guard let row = index[id],
+                  let cell = table.view(atColumn: 0, row: row, makeIfNecessary: false) as? TranscriptCell, cell.rowID == id else { continue }
+            // The invalidation that follows our own measuring or update of the row says nothing new. A change that lands in
+            // this window is measured once the window has passed. Our own measuring then finds the same height and stops.
+            if let last = measured[id] {
+                let age = CACurrentMediaTime() - last.at
+                if age < Self.remeasureWindow, deferrals[id, default: 0] < Self.maxDeferrals {
+                    deferrals[id, default: 0] += 1
+                    remeasure.insert(id)
+                    retryAfter = max(retryAfter, Self.remeasureWindow - age + 0.005)
+                    continue
+                }
+            }
+            let height = max(1, ceil(cell.host.intrinsicContentSize.height))
+            measured[id] = Measured(height: height, width: width, version: versions[id, default: 0])
+            if abs(height - (reported[id] ?? -1)) > 0.5 { changedRows.insert(row) } else { deferrals[id] = nil }
+        }
+        if !remeasure.isEmpty { scheduleRemeasure(after: retryAfter) }
+        guard !changedRows.isEmpty else { return }
+        settling = true
+        let anchor = snapshot
+        withoutAnimation { table.noteHeightOfRows(withIndexesChanged: changedRows) }
+        settleLayout()
+        if isPinned() {
+            setOffset(contentHeight + scroll.contentInsets.bottom - scroll.contentView.bounds.height)
+        } else if let anchor {
+            restore(anchor)
+        }
+        settling = false
+        snapshot = captureAnchor()
+        reportMetrics(userDriven: false)
     }
 
     // MARK: Measuring

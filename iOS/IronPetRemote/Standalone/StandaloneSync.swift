@@ -189,7 +189,13 @@ struct DeviceRow: Identifiable, Equatable {
     var trailing: String?
 
     var isThisDevice: Bool { id == Self.thisDeviceID }
-    var symbol: String { kind == .phone ? "iphone" : "laptopcomputer" }
+    var symbol: String {
+        switch kind {
+        case .phone: return "iphone"
+        case .mac, .windows: return "laptopcomputer"
+        case .watch: return "applewatch"
+        }
+    }
 
     /// The phone's list: this phone, then each Mac in the Keychain, with its state from `sync_peers` (decision 5: reachable
     /// when the last success is under 2 minutes old). A Mac with no row yet has not synced.

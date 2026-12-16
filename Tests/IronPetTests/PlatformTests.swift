@@ -408,6 +408,22 @@ final class LaunchSecretReadTests: XCTestCase {
         XCTAssertEqual(reads.count, 2, "\(reads)")
         XCTAssertTrue(reads.allSatisfy { $0.contains("{") || $0.contains("VoiceKeyProvider(") }, "a secret read outside a closure: \(reads)")
     }
+
+    /// `settingsModel` builds the Telegram bridge, which reads `api.chat`. `api` is nil until `setUpAutomations()` runs, so touching either earlier traps at launch.
+    func testLaunchTouchesSettingsModelOnlyAfterTheAPIExists() throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let source = try String(contentsOf: root.appendingPathComponent("Sources/IronPet/App/AppDelegate.swift"), encoding: .utf8)
+        let launch = try XCTUnwrap(source.range(of: "func applicationDidFinishLaunching"))
+        let call = try XCTUnwrap(source.range(of: "\n        setUpAutomations()\n", range: launch.upperBound..<source.endIndex))
+        let setUp = try XCTUnwrap(source.range(of: "func setUpAutomations()", range: call.upperBound..<source.endIndex))
+        let assign = try XCTUnwrap(source.range(of: "api = IronPetAPI(", range: setUp.upperBound..<source.endIndex))
+        // The launch code before the call, then the start of `setUpAutomations()` up to the assignment.
+        let early = (source[launch.upperBound..<call.lowerBound] + "\n" + source[setUp.upperBound..<assign.lowerBound]).split(separator: "\n").filter {
+            !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//")
+                && ($0.contains("settingsModel") || ($0.contains("telegram") && !$0.contains("self.telegram.refreshToken()")))
+        }
+        XCTAssertEqual(early.map(String.init), [], "used before the API exists")
+    }
 }
 
 final class LogSinkTests: XCTestCase {

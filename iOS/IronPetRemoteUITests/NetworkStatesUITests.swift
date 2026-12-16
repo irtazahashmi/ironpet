@@ -19,7 +19,7 @@ final class NetworkStatesUITests: XCTestCase {
     override func tearDown() { server.stop() }
 
     private func launch() {
-        app.launchArguments = ["--reset-credentials", "--auto-unlock", "--network-strip-delay", "3", "--network-retry-ms", "100"]
+        app.launchArguments = ["--reset-credentials", "--network-strip-delay", "3", "--network-retry-ms", "100"]
         app.launch()
         app.enterPairingLink(server.pairingLink)
         app.tapPairAndCloseSummary()
