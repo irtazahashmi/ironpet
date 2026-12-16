@@ -114,6 +114,26 @@ package enum RemoteAuthResult: Equatable {
     case unavailable
 }
 
+/// What `POST /v1/devices/watch` returns when an already-paired device mints a separate token for an Apple Watch.
+package struct RemoteWatchDeviceIssued: Equatable, Sendable {
+    package var deviceID: String
+    package var token: String
+    package var name: String
+
+    package init(deviceID: String, token: String, name: String) {
+        self.deviceID = deviceID
+        self.token = token
+        self.name = name
+    }
+}
+
+package enum RemoteWatchIssueResult: Equatable, Sendable {
+    case issued(RemoteWatchDeviceIssued)
+    case invalid(String)
+    case forbidden(String)
+    case failed(String)
+}
+
 /// The rules of the remote API that do not depend on HTTP: pairing, device tokens, rate limits and open sockets. The server calls it from
 /// its own threads, so all state sits behind one lock. Nothing here reads a store of the app: the Mac side sets the closures below.
 package final class RemoteService: @unchecked Sendable {
@@ -257,7 +277,7 @@ package final class RemoteService: @unchecked Sendable {
         guard !code.isEmpty, code.count <= 128 else { return .unauthorized }
         guard !name.isEmpty else { return .invalid("device_name is required") }
         if let nodeID, !SyncPeerStore.isValidNodeID(nodeID) { return .invalid("node_id must be a node id") }
-        guard let deviceKind = kind.map(SyncPeerKind.init(rawValue:)) ?? .phone else { return .invalid("device_kind must be phone or mac") }
+        guard let deviceKind = kind.map(SyncPeerKind.init(rawValue:)) ?? .phone, deviceKind != .watch else { return .invalid("device_kind must be phone or mac") }
         if let peer, !(peer.isValid && deviceKind == .mac && nodeID != nil) { return .invalid("peer must be a token of a Mac that names its node") }
         // This Mac's own link pasted into itself: refused before a device and a peer row for this Mac's own node are made.
         if let nodeID, nodeID == store.nodeID { return .invalid("That is this Mac's own pairing link. Copy the link from the other Mac.") }
@@ -567,6 +587,28 @@ package final class RemoteService: @unchecked Sendable {
     // MARK: Devices
 
     package var devices: [RemoteDevice] { store.devices() }
+
+    /// Issues a separate device token for an Apple Watch on behalf of an already-paired device (such as the user's iPhone).
+    /// Only the token's SHA-256 hash is stored in `remote_devices`; the plaintext token is returned once and never logged.
+    package func issueWatchDevice(deviceName: String, requestedBy caller: RemoteDevice) -> RemoteWatchIssueResult {
+        guard caller.kind != .watch else {
+            return .forbidden("a watch cannot issue a token for another watch")
+        }
+        let name = Self.cleanName(deviceName)
+        guard !name.isEmpty else { return .invalid("device_name is required") }
+        let at = now()
+        let token = "ipt_" + RemoteHash.random(32)
+        let device = RemoteDevice(id: UUID().uuidString.lowercased(), name: name, created: at, kind: .watch)
+        do {
+            try store.add(device, tokenHash: RemoteHash.hex(token))
+        } catch {
+            NSLog("ironpet: watch device could not be saved: \(error.localizedDescription)")
+            return .failed("the watch device could not be saved")
+        }
+        activity?(ActivityEvent(at: at, kind: ActivityEvent.Kind("remote.paired"), ref: device.id, title: "Paired \(name)"))
+        onDevicesChanged?()
+        return .issued(RemoteWatchDeviceIssued(deviceID: device.id, token: token, name: device.name))
+    }
 
     @discardableResult
     package func revoke(_ id: String) -> Bool {
