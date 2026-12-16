@@ -279,7 +279,7 @@ private struct Transcript: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.ranOnLabels) private var ranOnLabels
     /// The list owns the scroll view and its follow state. `pinned` and `newBelow` mirror it for the "Jump to latest" button.
-    @State private var handle = VirtualListHandle()
+    @State private var handle = ChatListHandle()
     @State private var groups = TranscriptGroups()
     @State private var pinned = true
     @State private var newBelow = false
@@ -342,7 +342,7 @@ private struct Transcript: View {
         let context = TranscriptContext(expanded: expandedMessages, highlights: highlights, outbox: outbox, photos: model.sentPhotos.count,
                                         hasAvatar: avatar != nil, streamingItemID: streaming, showsAgentNames: showsAgentNames,
                                         ranOn: model.ranOnLabels != nil, accent: macAccent, imagesID: ObjectIdentifier(model.images))
-        VirtualList(rows: rows(items), context: context, handle: handle, accessibilityID: "transcript", followsEnd: !find.isOpen, obscuredFromY: obscuredFromY, movingRows: [TranscriptRow.olderID],
+        ChatList(rows: rows(items), context: context, handle: handle, accessibilityID: "transcript", followsEnd: !find.isOpen, obscuredFromY: obscuredFromY, movingRows: [TranscriptRow.olderID],
                     onWillShow: { id in if id == TranscriptRow.olderID { Task { await model.loadOlder() } } },
                     onFollowChange: { state in
                         if pinned != state.pinned { pinned = state.pinned }
@@ -1370,7 +1370,7 @@ private struct ThreadReader: View {
     @State private var hasOlder = false
     @State private var loadingOlder = false
     @State private var expandedMessages: Set<String> = []
-    @State private var handle = VirtualListHandle()
+    @State private var handle = ChatListHandle()
     @State private var groups = TranscriptGroups()
     @Environment(\.macAccent) private var macAccent
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -1391,7 +1391,7 @@ private struct ThreadReader: View {
     }
 
     var body: some View {
-        VirtualList(rows: rows(), context: ReaderContext(expanded: expandedMessages, accent: macAccent), handle: handle, accessibilityID: "thread-reader-transcript", movingRows: [TranscriptRow.olderID],
+        ChatList(rows: rows(), context: ReaderContext(expanded: expandedMessages, accent: macAccent), handle: handle, accessibilityID: "thread-reader-transcript", movingRows: [TranscriptRow.olderID],
                     onWillShow: { id in if id == TranscriptRow.olderID { Task { await loadOlder() } } }) { row in
             switch row {
             case .group(let group):

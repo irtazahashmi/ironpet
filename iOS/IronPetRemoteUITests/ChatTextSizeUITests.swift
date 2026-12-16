@@ -98,6 +98,8 @@ class ChatTextSizeUITests: XCTestCase {
         // The size is an app-wide choice made in the Mac tabs' Settings, which a single phone session does not show.
         if surface == .phone { throw XCTSkip("the text size picker is in Settings, outside the session") }
         seed()
+        // Long replies of wrapped paragraphs and lists between short messages, so the list has to scroll and measure rows on the way.
+        server.chat.items = Self.longReplies() + server.chat.items
         pair()
         // Defaults outlive a test run on the simulator, so start from the default explicitly.
         chooseSize("Default")
@@ -117,6 +119,70 @@ class ChatTextSizeUITests: XCTestCase {
         pair(reset: false)
         openChat()
         XCTAssertEqual(messageWidth(), extra, accuracy: 0.5, "the choice survives a relaunch")
+        // At the large size, scrolling the long replies leaves every block whole: no reply overlaps the next, and no reply or gap changes size.
+        openChat()
+        assertRepliesKeepTheirSizeWhileScrolling()
+    }
+
+    private static func longReplies() -> [RemoteChatItem] {
+        let paragraph = "A paragraph of a reply that wraps onto several lines of the phone chat, with `code` in it."
+        let list = "1. A numbered item that wraps onto three or four lines of the phone chat at the large text size, so its height depends on the width.\n2. A bullet-like second item that is long enough to wrap onto a second and a third line."
+        return (1...14).flatMap { number -> [RemoteChatItem] in
+            [RemoteChatItem(id: "ask-\(number)", kind: "user", date: Date(), text: "Question \(number)"),
+             RemoteChatItem(id: "long-\(number)", kind: "assistant", date: Date(), text: [paragraph, list].joined(separator: "\n\n"))]
+        }
+    }
+
+    /// The frames of the replies on screen by id. A reply that overlaps the next shows as one whose bottom is below the next one's top.
+    private func replyFrames() -> [(id: String, frame: CGRect)] {
+        let replies = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'bubble-long-' OR identifier BEGINSWITH 'bubble-ask-'"))
+        // A reply the list has not built has an empty frame.
+        // The frame of a row that is cut off at an edge is not where the row sits, so only rows that lie between the bars count.
+        let window = app.windows.firstMatch.frame
+        // The identifier and the frame come from one snapshot of the element. Read separately through the index, the list can scroll
+        // between the two reads and give one reply the frame of its neighbour.
+        return replies.allElementsBoundByIndex.compactMap { element -> (String, CGRect)? in
+            guard let snapshot = try? element.snapshot() else { return nil }
+            return (snapshot.identifier, snapshot.frame)
+        }
+            .filter { !$0.1.isEmpty && $0.1.minY > 130 && $0.1.maxY < window.height - 170 }.sorted { $0.1.minY < $1.1.minY }
+    }
+
+    private func assertRepliesKeepTheirSizeWhileScrolling() {
+        let transcript = app.descendants(matching: .any)["transcript"].firstMatch
+        XCTAssertTrue(transcript.appears(timeout: 20))
+        XCTAssertTrue(app.staticTexts.matching(NSPredicate(format: "identifier BEGINSWITH 'bubble-long-'")).firstMatch.appears(timeout: 20), "a long reply is on screen")
+        // Wait until two reads of the first reply a fifth of a second apart agree, so a list that is still opening is not measured.
+        var last = replyFrames().map(\.frame)
+        for _ in 0..<15 {
+            Thread.sleep(forTimeInterval: 0.2)
+            let next = replyFrames().map(\.frame)
+            if next == last { break }
+            last = next
+        }
+        var heights: [String: CGFloat] = [:]
+        var gaps: [String: CGFloat] = [:]
+        var compared = 0
+        // A bounded loop: each swipe moves the list up by most of a screen of replies.
+        for step in 1...12 {
+            for sample in 1...3 {
+                let frames = replyFrames()
+                for (id, frame) in frames {
+                    if let known = heights[id] { XCTAssertEqual(frame.height, known, accuracy: 1, "\(id) changed height in step \(step), sample \(sample)") } else { heights[id] = frame.height }
+                }
+                for (a, b) in zip(frames, frames.dropFirst()) {
+                    if a.frame.maxY > b.frame.minY + 0.5 { attach("overlap-step-\(step)-sample-\(sample)") }
+                    XCTAssertLessThanOrEqual(a.frame.maxY, b.frame.minY + 0.5, "\(a.id) \(a.frame) overlaps \(b.id) \(b.frame) in step \(step), sample \(sample); rows on screen: \(frames.map { "\($0.id) \(Int($0.frame.minY))-\(Int($0.frame.maxY))" })")
+                    let gap = b.frame.minY - a.frame.maxY
+                    if let known = gaps["\(a.id)>\(b.id)"] { XCTAssertEqual(gap, known, accuracy: 1, "the gap from \(a.id) to \(b.id) changed in step \(step), sample \(sample)"); compared += 1 } else { gaps["\(a.id)>\(b.id)"] = gap }
+                }
+                Thread.sleep(forTimeInterval: 0.25)
+            }
+            transcript.swipeDown()
+        }
+        XCTAssertGreaterThan(heights.count, 4, "the scroll passed several replies")
+        XCTAssertGreaterThan(compared, 0, "a gap was seen again after it was first measured")
+        attach("replies-after-scrolling")
     }
 
     // S3
