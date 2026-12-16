@@ -279,3 +279,43 @@ package struct DesktopShotMap: Equatable {
         return window.screenPoint(x: relative.x, y: relative.y)
     }
 }
+
+/// What a click or drag landed on, when that is a container and not the control or item the model meant. Calendar's week view gave
+/// "list Tuesday" under seven clicks, and the model repeated the same pixel each time.
+package enum DesktopLanding {
+    static let containers: Set<String> = ["list", "group", "scrollarea", "splitgroup", "window", "table", "outline", "webarea", "toolbar", "tabgroup", "unknown", "layoutarea"]
+
+    /// Nil when the element is a control or an item, or nothing is known about it.
+    package static func note(role: String, name: String, found: Bool) -> String? {
+        guard found else { return nil }
+        var kind = role.lowercased()
+        if kind.hasPrefix("ax") { kind.removeFirst(2) }
+        guard containers.contains(kind) else { return nil }
+        let shown = name.isEmpty ? kind : "\(kind) \"\(name)\""
+        return "It landed on a \(shown), a container, and not on a control or an item, so it probably missed what you meant. Do not repeat the same pixel. Take a new screenshot, or read the window and use the element id."
+    }
+}
+
+/// The picture of a window must be the window and nothing else, or a pixel of it cannot be placed on the screen.
+package enum DesktopShotFill {
+    /// The pixels to ask the capture for: the window's content in points times `SCContentFilter.pointPixelScale`. A fixed 2 on a display
+    /// with scale 1 drew the window in the top-left quarter of the picture.
+    package static func pixelSize(contentWidth: Double, contentHeight: Double, pointPixelScale: Double) -> (width: Int, height: Int) {
+        let scale = pointPixelScale > 0 ? pointPixelScale : 1
+        return (max(1, Int((contentWidth * scale).rounded())), max(1, Int((contentHeight * scale).rounded())))
+    }
+
+    /// Whether the content covers the picture. `opaque` tells for a cell of a 16 by 16 grid over the picture whether it holds window
+    /// pixels. A picture the window fills only in its top-left corner has about a quarter of the cells, so it is refused.
+    package static func fills(opaque: (_ column: Int, _ row: Int) -> Bool) -> Bool {
+        var count = 0
+        for row in 0..<16 { for column in 0..<16 where opaque(column, row) { count += 1 } }
+        return Double(count) / 256 >= 0.9
+    }
+
+    /// The same check for a picture of `width` by `height` pixels whose window pixels are reported by `isOpaque(x, y)`.
+    package static func fills(width: Int, height: Int, isOpaque: (Int, Int) -> Bool) -> Bool {
+        guard width > 0, height > 0 else { return false }
+        return fills { column, row in isOpaque(min(width - 1, (column * 2 + 1) * width / 32), min(height - 1, (row * 2 + 1) * height / 32)) }
+    }
+}

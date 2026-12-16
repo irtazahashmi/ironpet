@@ -330,7 +330,7 @@ package final class DesktopService: @unchecked Sendable {
                 return .failure(Failure(message: "ironpet has no Screen Recording access. The user allows it in System Settings > Privacy & Security > Screen Recording."))
             }
             guard shot.window.windowID != nil, let png = deps.ax.screenshot(of: shot.window, app: shot.app) else {
-                return .failure(Failure(message: "could not take a picture of that window. It may be off screen or minimized."))
+                return .failure(Failure(message: "could not take a picture of that window. It may be off screen, minimized or not fully drawn."))
             }
             lastShotFrame = deps.ax.frame(of: shot.window.element)
             return .success(.image(png, caption: "\(shot.app.name): \(shot.window.title ?? "window")"))
@@ -1102,8 +1102,9 @@ private extension DesktopService {
             return .failure(Failure(message: "the drag was stopped."))
         case .done:
             mouseLog(start, kind, .done, note: "sent, the pointer was put back; " + detail)
-            return .success(.value(["ok": true, "action": "drag", "app": app.name,
-                                    "note": "The drag was sent \(route). ironpet cannot tell whether the app accepted it. Look at the screenshot to see what changed."]))
+            var note = "The drag was sent \(route). ironpet cannot tell whether the app accepted it. Look at the screenshot to see what changed."
+            if pixels != nil, let landing = DesktopLanding.note(role: start.role, name: start.name, found: start.found) { note += " At the start: " + landing }
+            return .success(.value(["ok": true, "action": "drag", "app": app.name, "note": note]))
         }
     }
 
@@ -1172,6 +1173,7 @@ private extension DesktopService {
         out["element"] = now.found ? "\(now.role.lowercased())" + (now.name.isEmpty ? "" : " \"\(clip(now.name))\"") : "none found under the point"
         var notes: [String] = []
         if case .point = target, !now.found { notes.append("No element was found under the point, so ironpet could not check what it is.") }
+        if case .point = target, let landing = DesktopLanding.note(role: now.role, name: now.name, found: now.found) { notes.append(landing) }
         notes.append(moved ? "The real pointer moved to the point." : "The real pointer did not move.")
         if !kind.isClick { notes.append("Refs from before may be stale. Take a new desktop_snapshot before using one.") }
         out["note"] = notes.joined(separator: " ")
@@ -1587,7 +1589,7 @@ extension DesktopService {
                 return .failure(Failure(message: "ironpet has no Screen Recording access. The user allows it in System Settings > Privacy & Security > Screen Recording."))
             }
             guard let png = self.deps.ax.screenshot(of: chosen, app: app) else {
-                return .failure(Failure(message: "could not take a picture of that window. It may be off screen or minimized."))
+                return .failure(Failure(message: "could not take a picture of that window. It may be off screen, minimized or not fully drawn."))
             }
             self.setShotFrame(self.deps.ax.frame(of: chosen.element))
             return .success(png)

@@ -35,15 +35,39 @@ enum ScreenOCR {
             defer { done.signal() }
             guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
                   let window = content.windows.first(where: { $0.windowID == id && $0.owningApplication?.processID == pid && $0.frame.width > 1 }) else { return }
+            let filter = SCContentFilter(desktopIndependentWindow: window)
+            // The window's own size in points times the display's pixels per point. A fixed 2 drew the window in the top-left quarter
+            // of the picture on a display with scale 1.
+            // An empty contentRect would ask for a 1 by 1 picture, so the window's own frame stands in.
+            let rect = filter.contentRect.width > 1 && filter.contentRect.height > 1 ? filter.contentRect : window.frame
+            let size = DesktopShotFill.pixelSize(contentWidth: Double(rect.width), contentHeight: Double(rect.height),
+                                                 pointPixelScale: Double(filter.pointPixelScale))
             let configuration = SCStreamConfiguration()
-            configuration.width = Int(window.frame.width * 2)
-            configuration.height = Int(window.frame.height * 2)
+            configuration.width = size.width
+            configuration.height = size.height
             configuration.showsCursor = false
             configuration.ignoreShadowsSingleWindow = true // the picture is the window's frame, so a pixel maps to a point
-            box.image = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration)
+            guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration),
+                  filled(image) else { return }
+            box.image = image
         }
         guard done.wait(timeout: .now() + timeout) == .success else { return nil }
         return box.image
+    }
+
+    /// Whether the window fills the picture. A picture with blank margins would put every pixel at the wrong point, so it is refused.
+    static func filled(_ image: CGImage) -> Bool {
+        let side = 16
+        var bytes = [UInt8](repeating: 0, count: side * side * 4)
+        let drawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8, bytesPerRow: side * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard drawn else { return true }
+        return DesktopShotFill.fills { column, row in bytes[(row * side + column) * 4 + 3] >= 128 }
     }
 
     /// This app's own windows (the pet, the capsule, the agent's flame and outline) are never part of a picture of a display.
@@ -63,10 +87,15 @@ enum ScreenOCR {
             guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
                   let display = content.displays.first(where: { $0.displayID == id }) else { return }
             let configuration = SCStreamConfiguration()
-            configuration.width = max(1, CGDisplayPixelsWide(id))
-            configuration.height = max(1, CGDisplayPixelsHigh(id))
+            let filter = SCContentFilter(display: display, excludingWindows: ownOverlayWindows(in: content))
+            // The display's size in points times its pixels per point: native pixels on Retina and the plain size at scale 1.
+            let rect = filter.contentRect.width > 1 && filter.contentRect.height > 1 ? filter.contentRect : CGRect(x: 0, y: 0, width: display.width, height: display.height)
+            let size = DesktopShotFill.pixelSize(contentWidth: Double(rect.width), contentHeight: Double(rect.height),
+                                                 pointPixelScale: Double(filter.pointPixelScale))
+            configuration.width = size.width
+            configuration.height = size.height
             configuration.showsCursor = false
-            box.image = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, excludingWindows: ownOverlayWindows(in: content)), configuration: configuration)
+            box.image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
         }
         guard done.wait(timeout: .now() + timeout) == .success else { return nil }
         return box.image
