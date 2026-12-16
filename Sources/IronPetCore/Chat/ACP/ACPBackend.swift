@@ -217,8 +217,6 @@ package final class ACPBackend {
 
     /// MCP servers every unrestricted session gets, as ACP `mcpServers` entries. ironpet's own automation tools go here.
     package nonisolated(unsafe) static var defaultMCPServers: () -> [JSON] = { [] }
-    /// Runs before a session's MCP servers are read, so a sign-in that needs renewing is renewed first. The app sets Composio's renewal.
-    package nonisolated(unsafe) static var prepareMCPServers: () async -> Void = {}
 
     /// Names this session to ironpet's own MCP server when it is not the user's chat (`automation:<id>`), so a memory note it saves is
     /// marked as outside text and not filed under the chat that happens to be open.
@@ -734,7 +732,6 @@ package final class ACPBackend {
         reportedCost = nil
         costAccounted = nil
         costBaselineMissing = false
-        await Self.prepareMCPServers()
         var params: JSON = ["cwd": turn.workspace.path, "mcpServers": sessionMCPServers]
         if let meta = Self.toolRulesMeta(turn) { params["_meta"] = meta }
         let sessionCapabilities = capabilities["sessionCapabilities"] as? JSON ?? [:]
@@ -1002,7 +999,7 @@ package final class ACPBackend {
 
     /// Composio answers a call for an app that is not connected with a link to approve it. Show the link in the chat, once.
     private func announceConnectLinks(_ update: JSON, _ call: ACPToolCall) {
-        guard call.mcp?.server == ComposioApproval.server else { return }
+        guard ComposioApproval.owns(server: call.mcp?.server, tool: call.mcp?.tool ?? call.toolName ?? call.title) else { return }
         for link in ComposioConnectLink.find(inUpdate: update) where announcedLinks.insert(link.url).inserted {
             emitTranscript(.assistant(link.markdown + "\n\n"))
         }

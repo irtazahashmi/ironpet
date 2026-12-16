@@ -1327,13 +1327,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// The tools Ghost's chat agents get: ironpet's automations, tasks, screen captures and memory, over a stdio bridge to the loopback server.
     private func registerMCPServer() {
         guard let executable = Bundle.main.executablePath else { return }
-        var env: [JSON] = []
-        if Paths.isIsolated { env.append(["name": "IRONPET_ROOT", "value": Paths.root.path]) }
-        let entry: JSON = ["name": "ironpet", "command": executable, "args": ["mcp"], "env": env]
-        // Composio's server follows ironpet's, so every chat agent, job and automation session gets the same tools. `ACPBackend` is
-        // main-actor, and so is every caller of this closure.
-        ACPBackend.defaultMCPServers = { [entry] + MainActor.assumeIsolated { self.composio.mcpServers } }
-        ACPBackend.prepareMCPServers = { [composio] in await composio.renewIfNeeded() }
+        let servers = MCPEndpoint.defaultServers(executable: executable, isolatedRoot: Paths.isIsolated ? Paths.root.path : nil)
+        // Composio's tools come through this entry too: the server lists them and passes their calls on with the credential it holds,
+        // so no session is given the credential.
+        ACPBackend.defaultMCPServers = { servers }
         Task { [composio] in
             await composio.loadCredential()
             composio.scheduleRenewal()
@@ -1865,7 +1862,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                               desktop: { self?.api?.desktop }, memory: { self?.api?.memory }, assistant: { self?.api?.assistant },
                               notifications: { self?.api?.notifications }, records: { self?.api?.records }, agentRecords: { self?.api?.agentRecords },
                               chat: { self?.api?.chat }, dashboards: { self?.api?.dashboards }, journal: { self?.api?.journal },
-                              devices: { self?.deviceTools }, respond: respond)
+                              devices: { self?.deviceTools }, composio: { self?.composio }, respond: respond)
         }
         try server.start()
         self.server = server
