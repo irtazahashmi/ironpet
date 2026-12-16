@@ -8,8 +8,11 @@ let macDependencies: [Package.Dependency] = []
 let macTargets: [Target] = []
 let kitSpeechDependencies: [Target.Dependency] = []
 #else
-// IronPetKit runs the on-device speech models (FluidAudio, and WhisperKit for Whisper) on the iPhone and the Mac. Linux has neither, so the target never links it there.
-let kitSpeechDependencies: [Target.Dependency] = [.product(name: "FluidAudio", package: "FluidAudio"), .product(name: "WhisperKit", package: "WhisperKit")]
+// IronPetKit runs the on-device speech models (FluidAudio, and WhisperKit for Whisper) on the iPhone and the Mac. Linux and the watch have neither, so the target never links them there.
+let kitSpeechDependencies: [Target.Dependency] = [
+    .product(name: "FluidAudio", package: "FluidAudio", condition: .when(platforms: [.macOS, .iOS])),
+    .product(name: "WhisperKit", package: "WhisperKit", condition: .when(platforms: [.macOS, .iOS])),
+]
 let macDependencies: [Package.Dependency] = [
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.3"),
         // Whisper Large v3 Turbo, the second speech-to-text engine. Needs only swift-argument-parser, which resolves to a release that builds on Swift 6.1.
@@ -45,7 +48,7 @@ let serverDependencies: [Package.Dependency] = [
 
 let package = Package(
     name: "IronPet",
-    platforms: [.macOS(.v14), .iOS(.v17)],
+    platforms: [.macOS(.v14), .iOS(.v17), .watchOS("26.0")],
     products: [
         .library(name: "IronPetKit", targets: ["IronPetKit"]),
     ],
