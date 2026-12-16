@@ -370,6 +370,10 @@ final class DesktopAgentController {
             let loaded = (try? await engine.warmUpLive()) != nil
             self?.liveWarming = false
             self?.liveReady = loaded
+            if let self, self.model.title == Self.loadingSpeech {
+                self.model.title = loaded ? "Listening…" : self.model.title
+                if loaded { self.model.detail = ""; self.refresh() }
+            }
             Self.log.notice("Live transcription \(loaded ? "ready" : "did not load") after \(Int(Date().timeIntervalSince(started))) s.")
         }
     }
@@ -695,11 +699,15 @@ final class DesktopAgentController {
         onStateChange()
     }
 
+    private static let loadingSpeech = "Loading speech…"
+
     private func listening() {
         if !mode.isOn || agent.isRunning { armEscape() }
         model.mode = .listening
-        model.title = "Listening…"
-        model.detail = ""
+        // The speech model compiles on the first run after an install, which took minutes. Until it can transcribe, the pill says so
+        // instead of looking as if it listened.
+        model.title = liveWarming && !liveReady ? Self.loadingSpeech : "Listening…"
+        model.detail = liveWarming && !liveReady ? "Ready in a moment. What you say now is read once it is ready." : ""
         model.offersSettings = false
         refresh()
     }
