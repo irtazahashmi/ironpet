@@ -75,11 +75,11 @@ package final class DesktopAgent {
     package var now: () -> Date = { Date() }
     /// Sleeps for a number of seconds. A test replaces it to move `now` instead of waiting.
     package var sleeper: (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }
-    package var maxTurns = 12
+    package var maxTurns = 40
     /// Blind actions (drag and click_at) allowed before a screenshot shows what they did.
     package var blindLimit = 3
     /// Screenshots one request may take, asked for or owed.
-    package var screenshotLimit = 3
+    package var screenshotLimit = 30
 
     package private(set) var state: State = .idle {
         didSet { if state != oldValue { onState(state) } }
@@ -97,6 +97,14 @@ package final class DesktopAgent {
     private var blindSinceShot = 0
     private var screenshots = 0
     private var shotOwed = false
+    /// How the request that ran last ended, for the log, and what a "continue" picks up after the turn limit.
+    private var endReason = ""
+    private var turnsUsed = 0
+    private var finalLookGiven = false
+    private var repeatCount = 0
+    private var lastSignature = ""
+    private var limitNote: String?
+    private var finalLook = false
     /// The tree and the picture the model saw last, to tell it when an action changed neither.
     private var lastTreeShown: String?
     private var lastShot: Data?
@@ -172,6 +180,11 @@ package final class DesktopAgent {
         blindSinceShot = 0
         screenshots = 0
         shotOwed = false
+        endReason = ""
+        turnsUsed = 0
+        finalLookGiven = false
+        repeatCount = 0
+        lastSignature = ""
         lastTreeShown = nil
         lastShot = nil
         replayable = []
@@ -191,7 +204,7 @@ package final class DesktopAgent {
         }
         remember(transcript, result: result)
         logMidTask(result: result)
-        writeLog(timing.table(path: result.path, result: result.kind.rawValue))
+        writeTiming(timing, result: result)
         showMarker(nil)
         showTarget(nil)
         stopped = false
@@ -364,7 +377,14 @@ package final class DesktopAgent {
     /// Writes the timing table of a live request that ended without a model call.
     package func logLive(_ timing: DesktopTiming, request: String, result: DesktopAgentResult) {
         remember(request, result: result)
-        writeLog(timing.table(path: result.path, result: result.kind.rawValue))
+        writeTiming(timing, result: result)
+    }
+
+    /// The timing table in parts that each fit the system log's entry size (about 1 KB), with the turn count, the screenshots used and
+    /// why the request ended in the last one, so a long request keeps its end.
+    private func writeTiming(_ timing: DesktopTiming, result: DesktopAgentResult) {
+        let footer = "turns \(turnsUsed), screenshots \(screenshots), ended: \(endReason.isEmpty ? result.kind.rawValue : endReason)"
+        for part in timing.tableParts(path: result.path, result: result.kind.rawValue, footer: footer) { writeLog(part) }
     }
 
     /// Keeps a finished request for the next ones. A request nobody made (noise, a dropped guess) is not kept.
@@ -459,10 +479,17 @@ package final class DesktopAgent {
             if kind == .done { lastCalls = calls }
             return DesktopAgentResult(kind: kind, path: again ? "fast path (again)" : "fast path, no model call", summary: summary)
         }
-        let request = again && !lastRequest.isEmpty ? lastRequest : transcript
+        var request = again && !lastRequest.isEmpty ? lastRequest : transcript
+        // "continue" after the turn limit goes on with the request that stopped, from the screen as it is now.
+        var resumeNote = ""
+        if let note = limitNote, !lastRequest.isEmpty, ["continue", "go on", "keep going", "carry on"].contains(DesktopFastPath.normalize(transcript)) {
+            request = lastRequest
+            resumeNote = "\n\n" + note
+        }
+        limitNote = nil
         guard let provider = makeProvider() else { return DesktopAgentResult(kind: .failed, path: "error", summary: missingKey) }
         let path = provider.name
-        var sent = request
+        var sent = request + resumeNote
         if let earlier = conversation.earlier(at: now()) {
             sent += "\n\n" + earlier
             timing.add("conversation", ms: 0, note: "\(conversation.count(at: now())) earlier request(s) sent along")
@@ -477,6 +504,7 @@ package final class DesktopAgent {
         var lastText = ""
         let turnLimit = max(maxTurns, provider.turnLimit ?? 0)
         for turn in 1...turnLimit {
+            turnsUsed = turn
             await waitIfPaused()
             if stopped { return DesktopAgentResult(kind: .stopped, path: path, summary: "Stopped.") }
             turnResults = []
@@ -505,7 +533,19 @@ package final class DesktopAgent {
             // A sentence that arrived during this turn is read before the request can end.
             let said = takeSpoken()
             if said.isEmpty {
-                if let finished { lastRequest = request; lastCalls = replayable; return DesktopAgentResult(kind: .done, path: path, summary: finished) }
+                if let done = finished {
+                    // After acting on pixels the model has not seen the result yet. It gets one more turn with the picture before it reports.
+                    if shotOwed, !finalLookGiven, screenshots < screenshotLimit {
+                        finalLookGiven = true
+                        finished = nil
+                        finalLook = true
+                        timing.add("final look", ms: 0, note: "done was called after acting on pixels, one more turn with a picture")
+                    } else {
+                        endReason = "done"
+                        lastRequest = request; lastCalls = replayable
+                        return DesktopAgentResult(kind: .done, path: path, summary: done)
+                    }
+                }
                 if outcome.stopReason == "refusal" { return DesktopAgentResult(kind: .failed, path: path, summary: "The model declined this request.") }
                 if turnResults.isEmpty { return DesktopAgentResult(kind: .done, path: path, summary: lastText.isEmpty ? "Done." : lastText) }
             } else {
@@ -520,14 +560,34 @@ package final class DesktopAgent {
             }
             shotOwed = false
             noteUnchanged(tree: next.shown, shot: shot)
+            let treeBefore = lastTreeShown, shotBefore = lastShot
             lastTreeShown = next.shown
             if let shot { lastShot = shot }
-            let screenText = next.shown + (said.isEmpty ? "" : spokenNote(said))
+            var screenText = next.shown + (said.isEmpty ? "" : spokenNote(said))
+            if finalLook {
+                finalLook = false
+                screenText += "\n(You called done right after acting on the picture. Look at the new screenshot first. If the work is right, call done again. If not, fix it.)"
+            }
+            // The same calls again with nothing changing on screen is a loop, not progress.
+            let signature = outcome.calls.map { call in
+                call.name + call.args.keys.sorted().map { key in "\(key)=\(String(describing: call.args[key] ?? ""))" }.joined(separator: ",")
+            }.joined(separator: "|")
+            let unchanged = next.shown == treeBefore && (shot == nil || shot == shotBefore)
+            repeatCount = (!signature.isEmpty && signature == lastSignature && unchanged) ? repeatCount + 1 : 0
+            lastSignature = signature
+            if repeatCount >= 2 {
+                endReason = "the same actions repeated with nothing changing on screen"
+                limitNote = nil
+                return DesktopAgentResult(kind: .failed, path: path, summary: "I stopped because the same actions ran \(repeatCount + 1) times and nothing changed on screen. " + lastText)
+            }
             history.append(.assistant(text: outcome.text.isEmpty && outcome.calls.isEmpty ? "(no reply)" : outcome.text, calls: outcome.calls))
             // A turn with no calls has no results to carry, and an empty results message is not valid for the providers.
             history.append(turnResults.isEmpty ? .user(screenText) : .results(turnResults, screen: screenText, image: shot))
         }
-        return DesktopAgentResult(kind: .failed, path: path, summary: "Stopped after \(turnLimit) model turns. " + lastText)
+        endReason = "turn limit (\(turnLimit))"
+        lastRequest = request
+        limitNote = "You stopped earlier after \(turnLimit) steps. What you had said last: \(lastText.isEmpty ? "(nothing)" : lastText). Look at the screen as it is now, then do only what is left."
+        return DesktopAgentResult(kind: .failed, path: path, summary: "I stopped after \(turnLimit) steps. \(lastText.isEmpty ? "" : "Last I said: \(lastText) ")Say continue to go on from here.")
     }
 
     /// A press, click or hover that returned success while the tree and the picture stayed the same did not visibly do anything. The
@@ -589,8 +649,11 @@ package final class DesktopAgent {
         }
         if DesktopAgentTools.blind.contains(call.name), blindSinceShot >= blindLimit {
             timing.add("action \(call.name)", ms: 0, note: "skipped (blind limit \(blindLimit))")
-            return DesktopToolResult(text: "skipped: \(blindLimit) drag or click_at actions already ran without a screenshot. Look at the screenshot attached to these results, then continue.",
-                                     isError: true, how: "skipped")
+            // "Attached" is only true while a screenshot can still be taken for this turn.
+            let next = screenshots < screenshotLimit
+                ? "Look at the screenshot attached to these results, then continue."
+                : "No more screenshots can be taken in this request, so stop here and say what is done and what is left."
+            return DesktopToolResult(text: "skipped: \(blindLimit) drag or click_at actions already ran without a screenshot. " + next, isError: true, how: "skipped")
         }
         if call.name == "screenshot", screenshots >= screenshotLimit {
             timing.add("action screenshot", ms: 0, note: "skipped (limit \(screenshotLimit))")
