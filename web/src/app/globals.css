@@ -4456,6 +4456,9 @@ kbd {
   .showcase {
     grid-template-columns: 1fr;
   }
+  .showcase-preview {
+    position: static;
+  }
   .showcase-stage {
     min-height: 0;
   }
@@ -5499,63 +5502,16 @@ kbd {
 
 .companion-workspace {
   flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 20px;
-  padding: 20px 22px 22px;
-}
-
-.companion-window {
-  border-radius: 14px;
-  border: 1px solid rgb(28 32 38 / 10%);
-  background: rgb(255 255 255 / 86%);
-  overflow: hidden;
-  max-width: 380px;
-}
-
-.companion-win-bar {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  background: rgb(242 240 236 / 75%);
-  border-bottom: 1px solid rgb(28 32 38 / 8%);
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--muted);
-}
-
-.companion-win-lines {
   display: grid;
-  gap: 8px;
-  padding: 14px 14px 16px;
-}
-
-.companion-win-lines span {
-  display: block;
-  height: 8px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--line) 85%, transparent);
-}
-
-.companion-win-lines .is-w70 {
-  width: 70%;
-}
-
-.companion-win-lines .is-w92 {
-  width: 92%;
-}
-
-.companion-win-lines .is-w55 {
-  width: 55%;
+  place-items: center;
+  padding: 28px 24px;
 }
 
 .companion-pet-area {
   display: flex;
-  align-items: flex-end;
-  justify-content: flex-end;
-  gap: 14px;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
 }
 
 .companion-bubble {
@@ -5574,13 +5530,13 @@ kbd {
   content: "";
   position: absolute;
   right: -7px;
-  bottom: 24px;
+  top: 50%;
   width: 14px;
   height: 14px;
   background: #23262c;
   border-right: 1px solid rgb(255 255 255 / 10%);
   border-bottom: 1px solid rgb(255 255 255 / 10%);
-  transform: rotate(-45deg);
+  transform: translateY(-50%) rotate(-45deg);
 }
 
 .companion-bubble-title {

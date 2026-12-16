@@ -10,7 +10,6 @@ type CompanionState = {
   label: string;
   description: string;
   row: Row;
-  windowTitle: string;
   statusPill: string;
   statusTone: "neutral" | "blue" | "amber" | "green" | "red" | "teal";
   bubbleTitle: string;
@@ -23,7 +22,6 @@ const states: CompanionState[] = [
     label: "Idle",
     description: "Sits quietly beside your windows; eyes follow your cursor.",
     row: rows.idle,
-    windowTitle: "Today · All quiet",
     statusPill: "Standing by",
     statusTone: "neutral",
     bubbleTitle: "Quietly on standby",
@@ -34,7 +32,6 @@ const states: CompanionState[] = [
     label: "Working",
     description: "Reading a meeting, checking a watcher, or tracking an agent.",
     row: rows.working,
-    windowTitle: "Design Review · Summarizing",
     statusPill: "Working",
     statusTone: "blue",
     bubbleTitle: "Reading Design Review",
@@ -45,7 +42,6 @@ const states: CompanionState[] = [
     label: "Waiting for you",
     description: "Pauses with Allow / Deny right beside your pet.",
     row: rows.waiting,
-    windowTitle: "Claude Code · Waiting for approval",
     statusPill: "Needs you",
     statusTone: "amber",
     bubbleTitle: "Claude Code wants to run",
@@ -56,7 +52,6 @@ const states: CompanionState[] = [
     label: "Done",
     description: "Jumps to let you know a task or agent finished.",
     row: rows.jumping,
-    windowTitle: "Claude Code · Finished",
     statusPill: "Done",
     statusTone: "green",
     bubbleTitle: "All 24 tests passed",
@@ -67,7 +62,6 @@ const states: CompanionState[] = [
     label: "Alert",
     description: "Flags a failed CI run or changed watcher right away.",
     row: rows.failed,
-    windowTitle: "GitHub Watcher · CI failed",
     statusPill: "Alert",
     statusTone: "red",
     bubbleTitle: "CI failed on main (#142)",
@@ -78,7 +72,6 @@ const states: CompanionState[] = [
     label: "Break time",
     description: "Counts only active keyboard time; drinks water with you.",
     row: rows.drinking,
-    windowTitle: "Wellbeing · 45m active typing",
     statusPill: "Water break",
     statusTone: "teal",
     bubbleTitle: "Time for a glass of water",
@@ -181,22 +174,6 @@ export function CompanionStates() {
         </div>
 
         <div className="companion-workspace">
-          <div className="companion-window" aria-hidden="true">
-            <div className="companion-win-bar">
-              <span className="how-lights">
-                <i />
-                <i />
-                <i />
-              </span>
-              <span>{selected.windowTitle}</span>
-            </div>
-            <div className="companion-win-lines">
-              <span className="is-w70" />
-              <span className="is-w92" />
-              <span className="is-w55" />
-            </div>
-          </div>
-
           <div className="companion-pet-area" aria-live="polite">
             <div className="companion-bubble">
               {selected.id === "waiting" ? (
