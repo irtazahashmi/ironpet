@@ -92,15 +92,17 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
         var reader = AnthropicStream()
         var calls: [DesktopToolCall] = []
         var firstCall: TimeInterval?
+        var held: [DesktopToolCall] = []
         for try await line in answer.lines {
             try Task.checkCancellation()
             for event in try reader.feed(line) {
                 guard case .toolCall(let call) = event else { continue }
                 if firstCall == nil { firstCall = Date().timeIntervalSince(start) }
                 calls.append(call)
-                _ = await run(call)
+                if !held.isEmpty || DesktopAgentTools.afterStream.contains(call.name) { held.append(call) } else { _ = await run(call) }
             }
         }
+        for call in held { _ = await run(call) }
         return DesktopTurn(text: reader.text, calls: calls, stopReason: reader.stopReason, headers: headers, firstCall: firstCall,
                            total: Date().timeIntervalSince(start))
     }

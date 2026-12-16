@@ -24,6 +24,16 @@ final class FakeScreen: DesktopScreen {
     func appExists(_ name: String) -> Bool { apps.contains(name.lowercased()) }
     func reset() { resets += 1 }
     func readTree() async -> DesktopTree { reads += 1; return DesktopTree(text: tree, count: 3) }
+    /// What each text read returns, in order. The last one repeats.
+    var textReads: [DesktopLines?] = []
+    var textReadCount = 0
+    var onTextRead: (() -> Void)?
+    func readLines(app: String?) async -> DesktopLines? {
+        defer { textReadCount += 1 }
+        onTextRead?()
+        guard !textReads.isEmpty else { return nil }
+        return textReads[min(textReadCount, textReads.count - 1)]
+    }
     func target(of call: DesktopToolCall) async -> DesktopTarget {
         let id = call.elementID ?? 0
         return DesktopTarget(point: DesktopPoint(x: 10, y: 20), label: labels[id] ?? "", secure: secure.contains(id))

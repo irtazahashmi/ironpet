@@ -86,13 +86,19 @@ The ChatGPT plan runs `codex app-server` in the background with its shell, web s
 How a request runs:
 
 - Simple requests skip the model. "Scroll down", "go back", "new tab", "press command shift t", "open Safari", "open apple.com" and "again" run at once.
-- Anything else goes to the model with the window's elements, each with a stable id. The model calls tools (press, set value, focus, type, key, scroll, open app, open URL, click, click at a point, drag, screenshot, wait, done). Each call runs as soon as it finishes streaming, without waiting for the rest of the reply.
+- Anything else goes to the model with the window's elements, each with a stable id. The model calls tools (press, set value, focus, type, key, scroll, open app, open URL, click, click at a point, drag, screenshot, wait, wait for reply, done). Each call runs as soon as it finishes streaming, without waiting for the rest of the reply. Waiting for a reply is the exception: it and every call after it start once the model has finished its reply.
 - A screenshot is taken only after blind actions (a click at a point or a drag), at most 3 blind actions in a row and 3 screenshots per request.
 - An orange dot marks the element the agent is about to act on.
 
 Before anything that looks like sending, deleting, paying or typing a password, the dot appears and the pill asks. Say "yes" or press **Yes** to continue. Anything else, including silence, cancels the request. The model can also ask for a confirmation itself. A password field is never typed into: the desktop rules still refuse it after a yes.
 
-To stop, press the shortcut again or press <kbd>⎋</kbd> twice. Touching the keyboard, clicking, scrolling or moving the pointer a long way pauses the request, and the shortcut resumes it. Nothing pauses while a question waits.
+To stop, press the shortcut again or press <kbd>⎋</kbd> twice. Touching the keyboard, clicking, scrolling or moving the pointer a long way pauses the request, and the shortcut resumes it. Nothing pauses while a question waits, and the pointer is ignored for 2 seconds after you answer one, so moving to **Yes** does not pause the request. Typing still does.
+
+### Waiting for a reply
+
+For "ask the agent in the chat what the status is", the model sends the question and then calls `wait_for_reply`. ironpet reads the text of that window every 0.4 seconds, with no model call, until text that was not there before has appeared and stayed the same for 2 seconds. The wait lasts 60 seconds at most, or up to 180 seconds when the model asks for more. The model then gets the new text in full and answers from it. When nothing new appears, it gets a "no reply" result. Clocks and counters such as "12s" do not count as new text, and the wait stays on the app it started in.
+
+You can use the Mac during the wait, because the agent presses nothing and your input does not pause it. The shortcut, or <kbd>⎋</kbd> twice, ends the wait and the request. The same works when you talk and the agent starts acting while you speak.
 
 The same app, window, password and screen capture rules as the tools above apply, because the agent uses them.
 

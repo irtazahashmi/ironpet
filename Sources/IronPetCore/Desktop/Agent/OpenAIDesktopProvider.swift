@@ -86,11 +86,12 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
         var reader = OpenAIStream()
         var calls: [DesktopToolCall] = []
         var firstCall: TimeInterval?
+        var held: [DesktopToolCall] = []
         func execute(_ finished: [DesktopToolCall]) async {
             for call in finished {
                 if firstCall == nil { firstCall = Date().timeIntervalSince(start) }
                 calls.append(call)
-                _ = await run(call)
+                if !held.isEmpty || DesktopAgentTools.afterStream.contains(call.name) { held.append(call) } else { _ = await run(call) }
             }
         }
         for try await line in answer.lines {
@@ -98,6 +99,7 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
             await execute(try reader.feed(line))
         }
         await execute(reader.finish())
+        for call in held { _ = await run(call) }
         return DesktopTurn(text: reader.text, calls: calls, stopReason: reader.stopReason, headers: headers, firstCall: firstCall,
                            total: Date().timeIntervalSince(start))
     }

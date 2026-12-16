@@ -84,16 +84,36 @@ final class ChatParityUITests: XCTestCase {
 
     private var transcript: XCUIElement { any("transcript").firstMatch }
 
-    /// Scrolls the transcript towards older messages until `element` can be hit. The default chat text is one step bigger, so a row
-    /// can end up behind the composer at the top of the transcript. Fails with the element's identifier after 12 swipes.
+    /// Scrolls the transcript towards older messages until `element` can be hit, then until its centre, where a tap lands, lies clear of
+    /// both bars. XCUITest calls a row hittable when its centre is on screen, but the navigation bar at the top and the composer's glass
+    /// at the bottom float over the list, and a tap on a row under them lands on the bar or the composer. Judging the centre keeps a row
+    /// taller than the free area from bouncing between the two bars. Fails with the element's identifier when the centre is still under
+    /// a bar after 8 drags.
     private func scroll(to element: XCUIElement) {
         scrollUntilHittable(element, in: transcript, direction: .down)
-        // The row can stop at the top edge, under the navigation bar, where a tap does not reach it. Drag the list down until the row is clear of the bar.
-        let clearOfBar = app.navigationBars.firstMatch.frame.maxY + 60
-        for _ in 0..<3 where element.frame.minY < clearOfBar {
-            let window = app.windows.firstMatch
-            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55)))
+        // Margin between the tap point and a bar's edge. The composer's top edge sits about 42 pt above the message field.
+        let margin: CGFloat = 60
+        let clearOfBar = app.navigationBars.firstMatch.frame.maxY + margin
+        let input = app.textViews["chat-input"]
+        XCTAssertTrue(input.exists, "the message field is how the test finds the top of the composer")
+        let clearOfComposer = input.frame.minY - margin
+        let window = app.windows.firstMatch
+        func drag(from start: CGFloat, to end: CGFloat) {
+            window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: start)).press(forDuration: 0.05, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: end)))
         }
+        for _ in 0..<8 {
+            let centre = element.frame.midY
+            if centre < clearOfBar {
+                drag(from: 0.4, to: 0.55)  // Under the navigation bar: drag the list down.
+            } else if centre > clearOfComposer {
+                drag(from: 0.55, to: 0.4)  // Under the composer: drag the list up.
+            } else {
+                break
+            }
+        }
+        let frame = element.frame
+        XCTAssertTrue(frame.midY >= clearOfBar && frame.midY <= clearOfComposer,
+                      "\(element.identifier) is under a bar after scrolling: frame \(frame), free area \(clearOfBar) to \(clearOfComposer)")
     }
 
     // S1, S4. Light, then dark on a relaunch.

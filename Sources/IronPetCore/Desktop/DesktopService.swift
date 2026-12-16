@@ -1191,12 +1191,17 @@ extension DesktopService {
 
     package func frontApp() -> CaptureApp? { deps.ax.frontmostApp() }
 
-    package func readFront() async -> Result<DesktopFrontRead, Failure> {
+    /// Reads the front window, or the first window of `app` (a bundle id or name) when one is given.
+    package func readFront(app named: String? = nil) async -> Result<DesktopFrontRead, Failure> {
         guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
         return await onQueue {
             if let failure = self.ready() { return .failure(failure) }
-            guard let app = self.deps.ax.frontmostApp() else { return .failure(Failure(message: "No app is in front.")) }
-            switch self.capture(app: app.bundleId.isEmpty ? app.name : app.bundleId, window: nil) {
+            var query = named
+            if query == nil {
+                guard let app = self.deps.ax.frontmostApp() else { return .failure(Failure(message: "No app is in front.")) }
+                query = app.bundleId.isEmpty ? app.name : app.bundleId
+            }
+            switch self.capture(app: query ?? "", window: nil) {
             case .failure(let failure): return .failure(failure)
             case .success(let shot):
                 return .success(DesktopFrontRead(app: shot.app, windowTitle: self.deps.clean(shot.window.title ?? ""),
