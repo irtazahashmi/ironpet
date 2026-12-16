@@ -45,6 +45,12 @@ final class DesktopAgentController {
         }
     }
     var onStateChange: () -> Void = {}
+    /// Gives the desktop agent a way to ask the main chat agent (`ask_main_agent`).
+    func connectMainAgent(_ asker: DesktopMainAsker, name: @escaping () -> String) {
+        agent.mainAsker = asker
+        agent.mainAgentName = name
+    }
+    var isAskingMain: Bool { agent.askingMain }
     /// The pet follows this: its animation changes, it never moves.
     var onPresence: (DesktopPresence) -> Void = { _ in }
 
@@ -540,7 +546,10 @@ final class DesktopAgentController {
     /// The chat's `desktop_do` tool: runs a task like a spoken one and returns how it ended, or nil when a request or a recording is
     /// already going. The pill, the marker, the questions, pausing and stopping are the shortcut's.
     func runForChat(_ task: String) async -> DesktopAgentResult? {
-        guard !recorder.isActive, live == nil, let running = begin(task, timing: DesktopTiming()) else { return nil }
+        guard !recorder.isActive, live == nil else { return nil }
+        agent.startedByChat = true
+        defer { agent.startedByChat = false }
+        guard let running = begin(task, timing: DesktopTiming()) else { return nil }
         let result = await withTaskCancellationHandler {
             await running.value
         } onCancel: {

@@ -1519,6 +1519,10 @@ private struct UserBubble: View {
                     Image(systemName: "square.grid.2x2").scaledFont(9)
                     Text("Dashboard").scaledFont(10)
                 }
+                if source == ChatOrigin.desktopClient {
+                    Image(systemName: "cursorarrow.motionlines").scaledFont(9)
+                    Text("Desktop agent").scaledFont(10)
+                }
                 if source == ChatOrigin.iosClient || source == ChatOrigin.macClient {
                     Image(systemName: source == ChatOrigin.macClient ? SharedSymbols.sourceMac : SharedSymbols.sourceIPhone).scaledFont(9)
                     Text(ChatOrigin.badge(for: source, sender: sender)?.label ?? "").scaledFont(10)
@@ -1530,6 +1534,7 @@ private struct UserBubble: View {
             .help(source == ChatOrigin.telegramClient ? "Sent from Telegram" : source == ChatOrigin.automationClient ? "Sent by an automation"
                   : source == ChatOrigin.jobClient ? "Sent to a background job" : source == ChatOrigin.voiceClient ? "Said in voice mode"
                   : source == ChatOrigin.dashboardClient ? "Sent by a dashboard"
+                  : source == ChatOrigin.desktopClient ? "Asked by the desktop agent while it works on your Mac"
                   : ChatOrigin.badge(for: source, sender: sender)?.help ?? "")
         }
         .frame(maxWidth: .infinity, alignment: .trailing)

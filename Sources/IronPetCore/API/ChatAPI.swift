@@ -32,6 +32,8 @@ package struct ChatOrigin: Codable, Equatable, Hashable {
     package static let iosClient = "ios"
     /// Something the user sent from another Mac paired with this one (sync step 4).
     package static let macClient = "mac"
+    /// A question the desktop agent asked the chat (`ask_main_agent`).
+    package static let desktopClient = "desktop"
     /// A prompt a button on a dashboard sent. `ref` is the dashboard's id.
     package static let dashboardClient = "dashboard"
 

@@ -46,6 +46,16 @@ package final class DesktopAgent {
     package var showTarget: (DesktopHighlight?) -> Void = { _ in }
     /// What the agent is doing now, for the pet, the lantern and the capsule.
     package var onPresence: (DesktopPresence) -> Void = { _ in }
+    /// Asks the main chat agent. Nil when there is none, and the tool then says so.
+    package var mainAsker: DesktopMainAsker?
+    /// The main agent's name, for "Asking <name>…".
+    package var mainAgentName: () -> String = { "the main agent" }
+    /// The chat started this request (`desktop_do`) and waits for it, so it must not wait on that chat turn in return.
+    package var startedByChat = false
+    /// The last answer from the main agent, so text taken from it is typed only after a yes.
+    private var mainAnswer = ""
+    /// A question to the main agent is waiting.
+    package var askingMain: Bool { mainAsker?.pending == true }
     /// A short line for the pill while the request runs.
     package var onStatus: (String) -> Void = { _ in }
     package var onState: (State) -> Void = { _ in }
@@ -509,6 +519,7 @@ package final class DesktopAgent {
         if call.malformed { return DesktopToolResult(text: "error: tool input was not valid JSON", isError: true) }
         if replyUnread { return DesktopToolResult(text: "skipped: read the reply first, then decide", isError: true, how: "skipped") }
         if call.name == "wait_for_reply" { return await waitForReply(call) }
+        if call.name == "ask_main_agent" { return await askMain(call) }
         if call.name == "done" {
             let summary = (call.args["summary"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Done."
             finished = summary
@@ -534,11 +545,50 @@ package final class DesktopAgent {
             }
             approved = true
         }
+        if !approved, ["type_text", "set_value"].contains(call.name), let text = call.args["text"] as? String,
+           DesktopMainAsker.repeats(mainAnswer, in: text) {
+            guard await ask("Type text from \(mainAgentName())'s answer?") else {
+                return DesktopToolResult(text: "the user declined", isError: true, how: "declined", declined: true)
+            }
+            approved = true
+        }
         await waitIfPaused()
         if stopped { return DesktopToolResult(text: "stopped by the user", isError: true) }
         setRunning(.acting)
         onStatus(DesktopStepTitle.title(for: call, label: target.label, secure: target.secure))
         return await perform(call, label: "action \(call.name)", approved: approved, target: target)
+    }
+
+    /// `ask_main_agent`: sends the model's question to the main chat agent and waits for its answer. Only the question leaves: no screenshot,
+    /// window text or field content. A request the chat started cannot ask the chat, since that turn is waiting for this one.
+    private func askMain(_ call: DesktopToolCall) async -> DesktopToolResult {
+        guard !startedByChat else {
+            return DesktopToolResult(text: "error: the chat started this task and waits for it, so asking the chat would wait on itself. Answer from the screen or finish.", isError: true)
+        }
+        guard let asker = mainAsker else { return DesktopToolResult(text: "error: the main agent is not available", isError: true) }
+        let question = (call.args["question"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !question.isEmpty else { return DesktopToolResult(text: "error: question is required", isError: true) }
+        let name = mainAgentName()
+        setRunning(.acting)
+        onStatus("Asking \(name)\u{2026}")
+        onPresence(.onTheWay)
+        waiting = true
+        showMarker(nil)
+        showTarget(nil)
+        let started = now()
+        let outcome = await asker.ask(question, shouldStop: { [weak self] in self?.stopped ?? true }, progress: { [weak self] progress in
+            if progress == .queued { self?.onStatus("\(name) is busy, waiting\u{2026}") }
+        })
+        waiting = false
+        onStatus("Working")
+        let (text, isError) = DesktopMainAsker.resultText(outcome, name: name)
+        if case .answer(let answer) = outcome { mainAnswer = answer }
+        // Earlier requests keep the question and a short answer, in memory only.
+        var short = ""
+        if case .answer(let answer) = outcome { short = String(answer.replacingOccurrences(of: "\n", with: " ").prefix(120)) }
+        memoryActions.append("asked \(name): \(String(question.prefix(120)))" + (short.isEmpty ? "" : " (answer: \(short))"))
+        timing.add("action ask_main_agent", since: started, note: isError ? "no answer" : "answered")
+        return DesktopToolResult(text: text, isError: isError, how: "asked the main agent")
     }
 
     /// Watches the window for a reply with no model call. The state stays acting, and `waiting` keeps the user's input from pausing it.

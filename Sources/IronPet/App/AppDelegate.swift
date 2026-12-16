@@ -1126,6 +1126,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setUpDesktopAgent(dependencies)
         api.attach(desktop: service)
         api.desktop?.runTask = { [weak self] task in await self?.desktopAgent?.runForChat(task) }
+        api.desktop?.isAskingMain = { [weak self] in self?.desktopAgent?.isAskingMain ?? false }
+        let chat = api.chat
+        let origin = ChatOrigin(client: ChatOrigin.desktopClient, ref: "agent")
+        desktopAgent?.connectMainAgent(
+            DesktopMainAsker(send: { question in try await chat.send(SendChatRequest(text: question, origin: origin)).outcome },
+                             listen: { handler in chat.onTurn { who, event in if who == origin { handler(event) } } }),
+            name: { chat.agentName ?? "the main agent" })
         registerLocalClient()
         settingsModel.desktopLog = { [weak self] in
             self?.activity?.events(in: DateInterval(start: Date().addingTimeInterval(-ActivityLog.retention), end: Date().addingTimeInterval(60)), kinds: [.desktopAction]).reversed() ?? []
