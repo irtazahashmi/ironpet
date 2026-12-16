@@ -82,6 +82,8 @@ final class IronPetRemoteUITests: XCTestCase {
         XCTAssertTrue(app.buttons["dismiss-al-ci"].appears(timeout: 10), "an alert item opens Alerts behind More")
         attach("alerts")
         app.buttons["dismiss-al-ci"].tap()
+        XCTAssertTrue(app.buttons["dismiss-al-ci"].vanishes(timeout: 5), "the alert goes from the phone at once")
+        // The dismissal is the phone's own change. The Mac closes the alert when the next sync pushes it.
         let gone = NSPredicate { _, _ in self.server.alerts.map(\.id) == ["al-pr"] }
         wait(for: [XCTNSPredicateExpectation(predicate: gone, object: nil)], timeout: 10)
 

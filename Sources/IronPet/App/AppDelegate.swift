@@ -137,6 +137,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var voiceSync: SyncVoices?
     /// Logs the coding sessions the Agents views list, so a paired phone shows them with this Mac away.
     private var codingSessionLog: CodingSessionLog?
+    /// Logs the open alerts and closes the ones a paired phone dismissed.
+    private var alertLog: AlertLog?
     /// The Mac chat window's state, on top of `ChatAPI`. Built with the API.
     var chatModel: ChatViewModel!
     private lazy var logWindow = AutomationLogWindow(api: { [weak self] in self?.api?.automations })
@@ -513,6 +515,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let sessionLog = CodingSessionLog(database: database, store: self.store)
         codingSessionLog = sessionLog
         sessionLog.start()
+        let alertLog = AlertLog(database: database, store: signals)
+        self.alertLog = alertLog
+        alertLog.start()
         // Agent 1's chat restored its thread before the log was open, so the thread it shows is logged here (sync step 4).
         syncFiles.current(agent: chat.ownerAgentID, thread: chat.threadID)
         // The automation store read its file before the change log was open: this read logs what changed since the last launch.
@@ -543,6 +548,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         api.attach(memory: { [weak self] in self?.memoryServices })
         api.attach(records: RecordRefs(database: database))
         api.attach(sync: database)
+        api.attach(alertLog: alertLog)
         api.attach(jobHost: database, thisName: { RemoteController.machineName(SettingsAPI.live.config.remote.machineName) })
         // After `attach(sync:)`. `--test-mode` keeps the peer tokens in memory, where a Keychain dialog would block an automated run.
         api.attach(syncClients: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets, database: database,
