@@ -100,8 +100,22 @@ final class AnthropicDesktopProviderTests: XCTestCase {
         let result = try XCTUnwrap((messages[2]["content"] as? [[String: Any]])?.first)
         XCTAssertEqual(result["tool_use_id"] as? String, "t1")
         let parts = try XCTUnwrap(result["content"] as? [[String: Any]])
-        XCTAssertEqual(parts.map { $0["type"] as? String }, ["image", "text"], "the owed screenshot and the new screen")
-        XCTAssertTrue((parts[1]["text"] as? String ?? "").contains("New screen:\nFrontmost app: A"))
+        XCTAssertEqual(parts.map { $0["type"] as? String }, ["text"], "the result holds only its text and the new screen")
+        XCTAssertTrue((parts[0]["text"] as? String ?? "").contains("New screen:\nFrontmost app: A"))
+        let content = try XCTUnwrap(messages[2]["content"] as? [[String: Any]])
+        XCTAssertEqual(content.map { $0["type"] as? String }, ["tool_result", "image", "text"], "the screenshot follows the results")
+        XCTAssertTrue((content[2]["text"] as? String ?? "").contains("click_at and drag pixels refer to it"))
+    }
+
+    func testAnErrorResultDropsItsOwnImage() throws {
+        let call = DesktopToolCall(id: "t1", name: "press")
+        let failed = DesktopToolResult(text: "error: gone", image: Data([9]), isError: true)
+        let messages = AnthropicDesktopProvider.wire([.results([.init(call: call, outcome: failed)], screen: "s", image: Data([1]))])
+        let content = try XCTUnwrap(messages[0]["content"] as? [[String: Any]])
+        XCTAssertEqual(content.map { $0["type"] as? String }, ["tool_result", "image", "text"])
+        XCTAssertEqual(content[0]["is_error"] as? Bool, true)
+        let parts = try XCTUnwrap(content[0]["content"] as? [[String: Any]])
+        XCTAssertEqual(parts.map { $0["type"] as? String }, ["text"], "the error's own image is dropped")
     }
 
     func testAnErrorResultIsMarked() throws {

@@ -55,19 +55,19 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
                 var content: [[String: Any]] = []
                 for (index, result) in results.enumerated() {
                     var parts: [[String: Any]] = []
-                    if let picture = result.outcome.image { parts.append(image(picture)) }
+                    // The API rejects an image inside a tool_result with is_error.
+                    if let picture = result.outcome.image, !result.outcome.isError { parts.append(image(picture)) }
                     var text = result.outcome.text
-                    if index == results.count - 1 {
-                        if let shot {
-                            parts.append(image(shot))
-                            text += "\n\nThe image is a screenshot taken after your drag or click_at actions. click_at and drag pixels refer to it."
-                        }
-                        text += "\n\nNew screen:\n" + screen
-                    }
+                    if index == results.count - 1 { text += "\n\nNew screen:\n" + screen }
                     parts.append(["type": "text", "text": text])
                     var block: [String: Any] = ["type": "tool_result", "tool_use_id": result.call.id, "content": parts]
                     if result.outcome.isError { block["is_error"] = true }
                     content.append(block)
+                }
+                // The screenshot follows the results as its own blocks, since the last action may have failed.
+                if let shot {
+                    content.append(image(shot))
+                    content.append(["type": "text", "text": "The image is a screenshot taken after your drag or click_at actions. click_at and drag pixels refer to it."])
                 }
                 messages.append(["role": "user", "content": content])
             }
