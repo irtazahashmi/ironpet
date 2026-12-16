@@ -55,6 +55,7 @@ final class DesktopAgentController {
     /// The live request in progress, and its microphone. Nil when the recorder path runs.
     private var live: DesktopLiveSession?
     private var liveMic: LiveDesktopMic?
+    private var micStart = DesktopMicStart()
     /// Parakeet is loaded, so a press can listen live. False until the first warm-up ends, since the first load compiles the model.
     private var liveReady = false
     private var liveWarming = false
@@ -166,6 +167,7 @@ final class DesktopAgentController {
 
     /// Loads Parakeet in the background so the next press can listen live. A press before it is loaded uses the recorder.
     func warmLive() {
+        warmMic()
         guard !liveReady, !liveWarming, config().desktopControl.enabled, config().desktopControl.actWhileTalking,
               let engine = OnDeviceSpeech.shared.engine as? FluidSpeechEngine else { return }
         liveWarming = true
@@ -178,34 +180,78 @@ final class DesktopAgentController {
         }
     }
 
+    private var micWarmed = false
+
+    /// The first microphone start after a launch took about 5.5 s, so it is prepared early. This reads the input device and prepares an
+    /// engine on a background queue. It never starts the engine and never installs a tap, so the microphone indicator stays off.
+    private func warmMic() {
+        guard !micWarmed, config().desktopControl.enabled, config().desktopControl.actWhileTalking else { return }
+        micWarmed = true
+        Task {
+            if let seconds = await LiveDesktopMic.warmUp() {
+                Self.log.notice("Microphone prepared in \(String(format: "%.1f", seconds)) s, not started.")
+            } else {
+                // No permission yet: nothing is touched before the user has allowed the microphone.
+                micWarmed = false
+            }
+        }
+    }
+
     private func startLive() {
         if let reason = quietReason() {
             fail("Voice doesn't listen during \(reason).")
             return
         }
         let session = makeLiveSession()
+        micStart = DesktopMicStart()
+        startingMic()
+        let permissionAsked = Date()
         Task { [weak self] in
-            guard await VoiceController.microphoneAllowed() else {
+            let allowed = await VoiceController.microphoneAllowed()
+            if allowed, let self { self.micStart.permissionChecked(timing: self.timing, since: permissionAsked) }
+            guard allowed else {
                 self?.endLive()
                 self?.fail("ironpet can't use the microphone. Allow it under System Settings → Privacy & Security → Microphone, then try again.")
                 return
             }
             guard let self, self.live === session else { return }
             let mic = LiveDesktopMic()
-            mic.onSamples = { [weak session] samples in session?.feed(samples) }
+            mic.onSamples = { [weak self, weak session] samples in
+                self?.firstAudio()
+                session?.feed(samples)
+            }
             mic.onFailure = { [weak self] message in
                 self?.endLive()
                 self?.fail(message)
             }
+            let micBegan = Date()
             do { try mic.start() } catch {
                 endLive()
                 fail("The microphone would not start. Check the input device and try again.")
                 return
             }
             liveMic = mic
-            listening()
+            micStart.micStarted(timing: timing, began: micBegan)
             session.start()
         }
+    }
+
+    /// The shortcut was pressed and the microphone is starting. Esc works, and the pill says so until sound arrives.
+    private func startingMic() {
+        escape = HotKey(keyCode: kVK_Escape, modifiers: 0, id: Self.escapeHotKeyID) { [weak self] in
+            MainActor.assumeIsolated { self?.stop("Esc") } // the handler runs on the main thread
+        }
+        model.mode = .working
+        model.title = micStart.title
+        model.detail = ""
+        model.offersSettings = false
+        refresh()
+    }
+
+    /// Called for every buffer of the open microphone. The first one is the moment the pill may say "Listening…".
+    private func firstAudio() {
+        guard live != nil, micStart.audio(timing: timing, since: started) else { return }
+        listening()
     }
 
     private func makeLiveSession() -> DesktopLiveSession {
