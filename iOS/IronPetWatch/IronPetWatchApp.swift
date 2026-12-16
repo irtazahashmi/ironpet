@@ -22,11 +22,33 @@ struct IronPetWatchApp: App {
 
     var body: some Scene {
         WindowGroup {
-            LaunchView(state: connection.launchState)
-                .task {
-                    await connection.connect()
+            Group {
+                if connection.launchState == .paired, let payload = connection.payload {
+                    PairedWatchVoiceRoot(payload: payload)
+                } else {
+                    LaunchView(state: connection.launchState)
                 }
+            }
+            .task {
+                await connection.connect()
+            }
         }
+    }
+}
+
+private struct PairedWatchVoiceRoot: View {
+    @State private var audioEngine: WatchAudioEngine
+    @State private var session: WatchVoiceSession
+
+    init(payload: WatchPairingPayload) {
+        let engine = WatchAudioEngine()
+        let client = IronPetClient(endpoint: payload.endpoint, token: payload.token)
+        _audioEngine = State(initialValue: engine)
+        _session = State(initialValue: WatchVoiceSession(client: client, audio: engine))
+    }
+
+    var body: some View {
+        WatchVoiceView(session: session, audioEngine: audioEngine)
     }
 }
 
