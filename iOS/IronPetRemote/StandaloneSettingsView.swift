@@ -41,6 +41,7 @@ struct PhoneSettingsSections: View {
                                  pairSheet: { [database = agent.database, sync] in
                                      AnyView(PairDeviceSheet(nodeID: { database.nodeID }, paired: { try sync.add($0) }))
                                  })
+            if let device = app.device { WatchPairingSection(device: device) }
             // The sample Mac stays for App Review and for someone without a computer. It runs only while no computer is paired.
             if app.phase == .unpaired {
                 Section {
