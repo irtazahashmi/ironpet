@@ -27,6 +27,16 @@ export function HeroIntroVideo() {
     });
   }, [reducedMotion]);
 
+  const togglePlay = () => {
+    const el = videoRef.current;
+    if (!el) return;
+    if (el.paused) {
+      el.play().catch(() => {});
+    } else {
+      el.pause();
+    }
+  };
+
   return (
     <div className="hero-video-wrap">
       <div className="hero-video-frame">
@@ -37,15 +47,14 @@ export function HeroIntroVideo() {
           muted
           loop
           playsInline
-          controls
           preload="auto"
           poster="/videos/intro.jpg"
           width={1920}
-          height={1080}
-          aria-label="ironpet narrated intro video"
+          height={1200}
+          onClick={togglePlay}
+          aria-label="ironpet desktop preview showing Ghost reading local Memory, asking before sending a reply, and asking before running a Claude Code test command"
         >
           <source src="/videos/intro.mp4" type="video/mp4" />
-          <track kind="captions" src="/videos/intro.vtt" srcLang="en" label="English" />
         </video>
       </div>
     </div>

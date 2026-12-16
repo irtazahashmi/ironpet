@@ -588,7 +588,7 @@ kbd {
 
 .hero-video-frame {
   position: relative;
-  aspect-ratio: 16 / 9;
+  aspect-ratio: 16 / 10;
   width: 100%;
   border-radius: 20px;
   overflow: hidden;
@@ -607,6 +607,7 @@ kbd {
   height: 100%;
   object-fit: cover;
   border: 0;
+  cursor: pointer;
   background: var(--surface);
 }
 
