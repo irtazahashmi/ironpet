@@ -87,6 +87,39 @@ private final class ChatTableView: UITableView {
     var willLayout: (() -> Void)?
     var didLayout: (() -> Void)?
 
+    /// A table lists every row in its accessibility tree, built or not: a chat of 300 messages gave XCUI 2296 elements, and one query
+    /// took 13 s. The collection view this list replaces listed only the cells it had built (154 elements, 0.08 s), and so does this
+    /// table now. A reader moves on past the last cell by scrolling, which the scroll view does for VoiceOver, and the next cells join
+    /// the list as they scroll in.
+    private var exposedCells: [UITableViewCell] { (indexPathsForVisibleRows ?? []).sorted().compactMap { cellForRow(at: $0) } }
+    override func accessibilityElementCount() -> Int { exposedCells.count }
+    override func accessibilityElement(at index: Int) -> Any? {
+        let cells = exposedCells
+        return cells.indices.contains(index) ? cells[index] : nil
+    }
+    override func index(ofAccessibilityElement element: Any) -> Int {
+        guard let cell = element as? UITableViewCell else { return NSNotFound }
+        return exposedCells.firstIndex(of: cell) ?? NSNotFound
+    }
+
+    /// VoiceOver scrolls a page when the reader moves past the last cell it lists. `down` shows the rows below and `up` the rows above.
+    /// It answers false at an end, where there is nothing more to show.
+    override func accessibilityScroll(_ direction: UIAccessibilityScrollDirection) -> Bool {
+        let page = bounds.height - adjustedContentInset.top - adjustedContentInset.bottom
+        let top = -adjustedContentInset.top
+        let bottom = max(contentSize.height - bounds.height + adjustedContentInset.bottom, top)
+        let target: CGFloat
+        switch direction {
+        case .down: target = min(contentOffset.y + page * 0.9, bottom)
+        case .up: target = max(contentOffset.y - page * 0.9, top)
+        default: return false
+        }
+        guard abs(target - contentOffset.y) > 0.5 else { return false }
+        setContentOffset(CGPoint(x: contentOffset.x, y: target), animated: false)
+        UIAccessibility.post(notification: .pageScrolled, argument: nil)
+        return true
+    }
+
     override func layoutSubviews() {
         willLayout?()
         super.layoutSubviews()
@@ -387,10 +420,15 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
         return ceil(size.height)
     }
 
-    /// The rows from a screen above the visible area to a screen below it.
+    /// The rows to measure. A row measured while a finger drags the list moves the rows on screen, because the drag sets the offset
+    /// again on every touch move and drops the correction. A row takes about 1 ms to measure, so a chat of up to `measureAllUpTo` rows is
+    /// measured as it loads and nothing is measured under the finger. A longer one is measured from 20 screens above to 20 below.
+    private static var measureAllUpTo: Int { 600 }
+
     private func interestRows() -> Range<Int> {
         guard !order.isEmpty else { return 0..<0 }
-        let rect = CGRect(x: 0, y: table.contentOffset.y - table.bounds.height, width: table.bounds.width, height: table.bounds.height * 3)
+        if order.count <= Self.measureAllUpTo { return 0..<order.count }
+        let rect = CGRect(x: 0, y: table.contentOffset.y - table.bounds.height * 20, width: table.bounds.width, height: table.bounds.height * 41)
         let paths = table.indexPathsForRows(in: rect) ?? []
         guard let first = paths.map(\.row).min(), let last = paths.map(\.row).max() else { return max(order.count - 12, 0)..<order.count }
         return first..<(last + 1)

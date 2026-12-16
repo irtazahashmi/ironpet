@@ -82,6 +82,47 @@ final class ChatListTests: XCTestCase {
         XCTAssertEqual(list.contentOffset.y, ChatListHandle.bottomOffset(of: list), accuracy: 1)
     }
 
+    // The table lists only the cells it built to accessibility, as the collection view before it did. A table lists every row by default:
+    // 300 messages gave XCUI 2296 elements and 13 s per query. VoiceOver moves on past the last cell by scrolling, and the cells that
+    // scroll in take their place in the list.
+    func testAccessibilityListsTheBuiltCellsAndFollowsTheScroll() async throws {
+        let harness = await harness(rows(1...150))
+        let list = try scrollView(harness)
+        func exposed() -> [UITableViewCell] { (0..<list.accessibilityElementCount()).compactMap { list.accessibilityElement(at: $0) as? UITableViewCell } }
+        let first = exposed()
+        let table = try XCTUnwrap(list as? UITableView)
+        XCTAssertEqual(first.count, table.visibleCells.count)
+        XCTAssertGreaterThan(first.count, 3)
+        XCTAssertLessThan(first.count, 40, "\(first.count) of 150 rows listed")
+        XCTAssertEqual(first.map { $0.frame.minY }, first.map { $0.frame.minY }.sorted(), "the cells are listed from top to bottom")
+        for (position, cell) in first.enumerated() { XCTAssertEqual(list.index(ofAccessibilityElement: cell), position) }
+        XCTAssertNil(list.accessibilityElement(at: first.count), "the list ends at the last built cell")
+        XCTAssertEqual(list.index(ofAccessibilityElement: UITableViewCell()), NSNotFound)
+
+        func rowsListed() -> Set<Int> { Set(exposed().compactMap { table.indexPath(for: $0)?.row }) }
+        harness.handle.scroll(toRow: "r75")
+        await settle(0.8)
+        XCTAssertEqual(exposed().count, table.visibleCells.count)
+        // The path VoiceOver takes past the last cell: a page scroll in either direction moves the list, and the cells listed are the
+        // ones now on screen.
+        for direction in [UIAccessibilityScrollDirection.down, .up, .down, .up] {
+            let offset = list.contentOffset.y
+            let listed = rowsListed()
+            XCTAssertTrue(list.accessibilityScroll(direction), "the table scrolls for \(direction.rawValue)")
+            await settle(0.8)
+            XCTAssertNotEqual(list.contentOffset.y, offset, accuracy: 1, "a page scroll \(direction.rawValue) moved the list")
+            let now = rowsListed()
+            XCTAssertEqual(now, Set((table.indexPathsForVisibleRows ?? []).map(\.row)), "the cells listed are the ones on screen")
+            XCTAssertNotEqual(now, listed, "other cells are listed after the scroll \(direction.rawValue)")
+        }
+        harness.handle.scrollToEnd()
+        await settle(0.8)
+        let atEnd = list.contentOffset.y
+        XCTAssertFalse(list.accessibilityScroll(.down), "nothing is below the newest row")
+        XCTAssertTrue(list.accessibilityScroll(.up), "the rows above show")
+        XCTAssertLessThan(list.contentOffset.y, atEnd - 100, "a page scroll up moved the list up")
+    }
+
     // S9: the list follows the end while a reply streams, and stops when the reader scrolls up.
     func testTheListFollowsTheEndWhileAReplyStreamsAndStopsWhenTheReaderScrollsUp() async throws {
         let harness = await harness(rows(1...30))

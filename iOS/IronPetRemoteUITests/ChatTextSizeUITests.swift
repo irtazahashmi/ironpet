@@ -139,7 +139,12 @@ class ChatTextSizeUITests: XCTestCase {
         // A reply the list has not built has an empty frame.
         // The frame of a row that is cut off at an edge is not where the row sits, so only rows that lie between the bars count.
         let window = app.windows.firstMatch.frame
-        return replies.allElementsBoundByIndex.map { ($0.identifier, $0.frame) }
+        // The identifier and the frame come from one snapshot of the element. Read separately through the index, the list can scroll
+        // between the two reads and give one reply the frame of its neighbour.
+        return replies.allElementsBoundByIndex.compactMap { element -> (String, CGRect)? in
+            guard let snapshot = try? element.snapshot() else { return nil }
+            return (snapshot.identifier, snapshot.frame)
+        }
             .filter { !$0.1.isEmpty && $0.1.minY > 130 && $0.1.maxY < window.height - 170 }.sorted { $0.1.minY < $1.1.minY }
     }
 

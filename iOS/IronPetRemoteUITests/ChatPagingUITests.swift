@@ -49,9 +49,12 @@ class ChatPagingUITests: XCTestCase {
     private func someVisibleBubble() -> (id: String, frame: CGRect)? {
         let window = app.windows.firstMatch.frame
         let bubbles = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'bubble-'")).allElementsBoundByIndex
-        for bubble in bubbles where bubble.exists {
-            let frame = bubble.frame
-            if frame.minY > 150, frame.maxY < window.height - 200 { return (bubble.identifier, frame) }
+        // The identifier and the frame come from one snapshot. Read one after the other through the index, the list can scroll between the
+        // two reads and give a message the frame of another one.
+        for bubble in bubbles {
+            guard let snapshot = try? bubble.snapshot() else { continue }
+            let frame = snapshot.frame
+            if frame.minY > 150, frame.maxY < window.height - 200 { return (snapshot.identifier, frame) }
         }
         return nil
     }
@@ -59,7 +62,10 @@ class ChatPagingUITests: XCTestCase {
     /// Every row the transcript shows on screen: messages, the "Ran N commands" rows and image attachments, with their frames.
     private func visibleRows() -> [(id: String, frame: CGRect)] {
         let rows = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'bubble-' OR identifier BEGINSWITH 'tool-steps-' OR identifier BEGINSWITH 'photo-' OR identifier BEGINSWITH 'chip-'"))
-        return rows.allElementsBoundByIndex.compactMap { $0.exists && !$0.frame.isEmpty ? ($0.identifier, $0.frame) : nil }
+        return rows.allElementsBoundByIndex.compactMap { element -> (id: String, frame: CGRect)? in
+            guard let snapshot = try? element.snapshot(), !snapshot.frame.isEmpty else { return nil }
+            return (snapshot.identifier, snapshot.frame)
+        }
     }
 
     /// No row is drawn over another one. The frame of a row is where its content is drawn, so a cell that is too short for its row
