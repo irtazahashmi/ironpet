@@ -160,6 +160,7 @@ final class FakeAX: DesktopAX {
     var frontmost = true
     var activated: [String] = []
     var posted: [(DesktopKeyStroke, Int32)] = []
+    var onPost: (() -> Void)?
     var postWorks = true
     var focusedEl: FakeEl?
     /// Focus answers handed out one per call before `focusedEl` takes over, to move the focus between two reads.
@@ -181,6 +182,8 @@ final class FakeAX: DesktopAX {
     func post(_ stroke: DesktopKeyStroke, to app: CaptureApp) -> Bool {
         guard postWorks else { return false }
         posted.append((stroke, app.pid))
+        // Esc closes the menu a test opened.
+        if stroke.label == "escape" { if let onPost { onPost() } else { menuTree?.gone = true } }
         return true
     }
 

@@ -64,10 +64,15 @@ package protocol DesktopAX: AnyObject {
     /// Every window on every display, front window of the front app flagged. Nothing is filtered: the service applies the privacy rules.
     func allWindows() -> [DesktopWindowRef]
     func displays() -> [DesktopDisplay]
+    /// Every window on screen on any layer (panels, popovers), for painting over refused windows in a picture of a display. Defaults to
+    /// `allWindows()`.
+    func screenWindows() -> [DesktopWindowRef]
     /// The running regular and accessory apps (`DesktopAppFilter`).
     func runningApps() -> [CaptureApp]
     /// The status items of the menu bar, and the menus (File, Edit and so on) of `front`. Read on demand only.
     func menuBarItems(including front: CaptureApp?) -> [DesktopMenuBarItem]
+    /// The status items of one app only, so reading a front app that has no window does not ask every other app.
+    func statusItems(of app: CaptureApp) -> [DesktopMenuBarItem]
     /// Presses the item and returns its menu. The press may block while the menu is open, so a timeout counts as open. Nil when the
     /// item opened no menu (it may have opened a window instead).
     func openMenuBarItem(_ item: DesktopMenuBarItem) -> DesktopElement?
@@ -96,8 +101,12 @@ extension DesktopAX {
     package var pointerDriver: DesktopPointerDriver? { nil }
     package func allWindows() -> [DesktopWindowRef] { [] }
     package func displays() -> [DesktopDisplay] { [] }
+    package func screenWindows() -> [DesktopWindowRef] { allWindows() }
     package func runningApps() -> [CaptureApp] { [] }
     package func menuBarItems(including front: CaptureApp?) -> [DesktopMenuBarItem] { [] }
+    package func statusItems(of app: CaptureApp) -> [DesktopMenuBarItem] {
+        menuBarItems(including: nil).filter { $0.app.pid == app.pid && $0.kind == .status }
+    }
     package func openMenuBarItem(_ item: DesktopMenuBarItem) -> DesktopElement? { nil }
     package func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data? { nil }
 }

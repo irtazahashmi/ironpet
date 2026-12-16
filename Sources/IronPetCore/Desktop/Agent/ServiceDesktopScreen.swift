@@ -39,6 +39,8 @@ package final class ServiceDesktopScreen: DesktopScreen {
     /// picture of a display, which cannot be clicked.
     private var shotApp: String?
     private var shotTag: String?
+    /// The title of the window the last picture shows, so click_at and drag name that window and not the app's focused one.
+    private var shotWindow: String?
     /// The window each element id was read from, so an id from one window is never used as if it were in another.
     private var itemTag: [Int: String] = [:]
     private var listing: [Int: DesktopWindowListing] = [:]
@@ -61,6 +63,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         shot = nil
         shotApp = nil
         shotTag = nil
+        shotWindow = nil
         itemTag = [:]
         listing = [:]
         Task { [service] in await service.closeMenu() }
@@ -191,7 +194,9 @@ package final class ServiceDesktopScreen: DesktopScreen {
                 return fail("take a screenshot first")
             }
             guard let pixelApp = shotApp else { return fail("the last picture shows a whole display, so its pixels cannot be clicked. Take a picture of a window.") }
-            return await tool("desktop_click", ["app": pixelApp, "x": x, "y": y], done: "clicked")
+            var request: [String: Any] = ["app": pixelApp, "x": x, "y": y]
+            if let title = shotWindow { request["window"] = title }
+            return await tool("desktop_click", request, done: "clicked")
         case "drag":
             guard let from = dragEnd(args, "from"), let to = dragEnd(args, "to") else {
                 return fail("give from_id or from_x and from_y, and to_id or to_x and to_y. Pixels need a screenshot first.")
@@ -203,7 +208,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
             guard let pixelApp = shotApp ?? (pixelPair == nil ? app : nil) else {
                 return fail("the last picture shows a whole display, so its pixels cannot be dragged. Take a picture of a window.")
             }
-            return await tool(.drag(app: pixelApp, from: from, to: to, pixels: pixelPair), done: "drag sent. It is not confirmed that the app took it. Check the screenshot that follows.")
+            return await tool(.drag(app: pixelApp, window: pixelPair == nil ? nil : shotWindow, from: from, to: to, pixels: pixelPair), done: "drag sent. It is not confirmed that the app took it. Check the screenshot that follows.")
         case "screenshot":
             return await takeScreenshot(app: app)
         default:
@@ -220,11 +225,12 @@ package final class ServiceDesktopScreen: DesktopScreen {
             case .opened(let opened):
                 service.recordAppOpen(requested: name, outcome: .done, note: "asked for \"\(name)\", opened \(opened)")
                 return DesktopToolResult(text: "opened \(opened)", how: "opened app")
-            case .ambiguous(let options):
+            case .ambiguous(let all):
+                let options = all.filter { service.allowsAppName($0) }
                 service.recordAppOpen(requested: name, outcome: .refused, note: "several apps match: " + options.joined(separator: ", "))
                 return DesktopToolResult(text: "error: several apps match \"\(name)\": \(options.joined(separator: ", ")). Ask the user which one.", isError: true)
             case .notFound(let closest):
-                var near = closest
+                var near = closest.filter { service.allowsAppName($0) }
                 for suggestion in await service.suggestApps(for: name) where !near.contains(suggestion) { near.append(suggestion) }
                 service.recordAppOpen(requested: name, outcome: .failed, note: "no app matches" + (near.isEmpty ? "" : "; closest: " + near.joined(separator: ", ")))
                 return DesktopToolResult(text: "error: no app named \"\(name)\"." + (near.isEmpty ? "" : " The closest are: \(near.joined(separator: ", ")).")
@@ -261,8 +267,9 @@ package final class ServiceDesktopScreen: DesktopScreen {
     }
 
     /// Remembers how a picture maps to the screen, so click_at and drag pixels land in the window it shows. `app` is nil for a display.
-    private func finishShot(_ png: Data, frame: DesktopRect?, app: String?, tag: String?, what: String) async -> DesktopToolResult {
+    private func finishShot(_ png: Data, frame: DesktopRect?, app: String?, tag: String?, windowTitle: String? = nil, what: String) async -> DesktopToolResult {
         shotApp = nil
+        shotWindow = nil
         shotTag = tag
         shot = nil
         guard let size = Self.pngSize(png), let frame else {
@@ -278,6 +285,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         }
         shot = map
         shotApp = app
+        shotWindow = windowTitle.flatMap { $0.isEmpty ? nil : $0 }
         return DesktopToolResult(text: "Screenshot of \(what), \(note) pixels. click_at and drag use these pixel coordinates.", image: png, how: note)
     }
 
@@ -357,7 +365,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
             case .failure(let failure): return fail(failure.message)
             case .success(let png):
                 let app = window.bundleId.isEmpty ? window.app : window.bundleId
-                return await finishShot(png, frame: await service.screenshotFrame(), app: app, tag: Self.tag(CaptureApp(bundleId: window.bundleId, name: window.app, pid: window.pid), window.title), what: "window w\(window.handle)")
+                return await finishShot(png, frame: await service.screenshotFrame(), app: app, tag: Self.tag(CaptureApp(bundleId: window.bundleId, name: window.app, pid: window.pid), window.title), windowTitle: window.title, what: "window w\(window.handle)")
             }
         }
     }
@@ -375,7 +383,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
     private enum Call {
         case tool(String, [String: Any])
         case typeFocused(app: String, text: String)
-        case drag(app: String, from: DesktopDragEnd, to: DesktopDragEnd, pixels: (from: DesktopPoint, to: DesktopPoint)?)
+        case drag(app: String, window: String?, from: DesktopDragEnd, to: DesktopDragEnd, pixels: (from: DesktopPoint, to: DesktopPoint)?)
     }
 
     private func tool(_ name: String, _ args: [String: Any], done: String, how: String? = nil) async -> DesktopToolResult {
@@ -387,7 +395,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         switch call {
         case .tool(let name, let args): result = await service.call(name, args)
         case .typeFocused(let app, let text): result = await service.typeFocused(app: app, text: text)
-        case .drag(let app, let from, let to, let pixels): result = await service.drag(app: app, from: from, to: to, pixels: pixels)
+        case .drag(let app, let window, let from, let to, let pixels): result = await service.drag(app: app, window: window, from: from, to: to, pixels: pixels)
         }
         switch result {
         case .failure(let failure):

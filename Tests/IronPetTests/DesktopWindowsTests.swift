@@ -106,6 +106,26 @@ final class DesktopWindowsTests: XCTestCase {
         XCTAssertEqual(ax.posted.map(\.0.label), ["escape"])
     }
 
+    func testAMenuThatAlreadyClosedGetsNoEscAtTheEnd() async {
+        _ = await run("menu_bar", ["name": "walkingmate"])
+        ax.menuTree?.gone = true // a menu item ran and closed the menu
+        screen.reset()
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertTrue(ax.posted.isEmpty, "an Esc now would reach what the item opened")
+    }
+
+    func testEscClosesOneLevelAtATimeUntilTheMenuIsGone() async {
+        _ = await run("menu_bar", ["name": "walkingmate"])
+        var levels = 0
+        ax.onPost = { [unowned self] in
+            levels += 1
+            if levels >= 2 { ax.menuTree?.gone = true } // a submenu was open: the second Esc closes the menu
+        }
+        screen.reset()
+        for _ in 0..<100 where levels < 2 { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(ax.posted.count, 2)
+    }
+
     func testExcludedAppsAndPasswordManagersNeverAppearInTheMenuBarList() async {
         privacy.setExcluded(["fi.zendit.WalkingPad"])
         let list = await run("menu_bar")
@@ -194,6 +214,26 @@ final class DesktopWindowsTests: XCTestCase {
         _ = await run("screenshot", ["window": "w2"])
         let target = await screen.target(of: DesktopToolCall(name: "click_at", args: ["x": 400, "y": 225]))
         XCTAssertEqual(target.point, DesktopPoint(x: -800, y: 550), "the window's origin and size, not the front window's")
+    }
+
+    func testAClickInAPictureOfASecondWindowOfAnAppLandsInThatWindow() async {
+        let month = FakeEl(AXNode(role: "Window", title: "Month"))
+        month.frame = DesktopRect(x: -1500, y: 200, width: 1000, height: 600)
+        ax.otherApps[0].windows.append(DesktopWindowInfo(title: "Month", windowID: 21, focused: false, element: month))
+        ax.windowRefs.append(window(calendar, "Month", id: 21, display: 2, x: -1500))
+        let list = await run("list_windows")
+        let line = list.text.split(separator: "\n").first { $0.contains("Month") }.map(String.init) ?? ""
+        let handle = line.drop { $0 != "w" }.dropFirst().prefix { $0.isNumber }
+        // A 1000 x 600 point window shown in a 500 x 300 picture.
+        var png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
+        png += Data([0, 0, 1, 0xF4, 0, 0, 1, 0x2C])
+        ax.picture = png
+        let picture = await run("screenshot", ["window": "w\(handle)"])
+        XCTAssertFalse(picture.isError, picture.text)
+        let click = await run("click_at", ["x": 250, "y": 150])
+        XCTAssertFalse(click.isError, click.text)
+        let point = ax.mouseEvents.first?.0.point
+        XCTAssertEqual(point, DesktopPoint(x: -1000, y: 500), "the Month window, not the Calendar window that has the focus")
     }
 
     func testAPictureOfADisplayBlanksWhatThePrivacyRulesRefuse() async {

@@ -26,12 +26,15 @@ final class LiveDesktopAppLauncher: DesktopAppLauncher {
         }
         for running in NSWorkspace.shared.runningApplications {
             let policy: DesktopAppPolicy = running.activationPolicy == .regular ? .regular : running.activationPolicy == .accessory ? .accessory : .prohibited
-            guard DesktopAppFilter.accepts(bundleId: running.bundleIdentifier ?? "", policy: policy), let name = running.localizedName, let url = running.bundleURL else { continue }
+            guard DesktopAppFilter.accepts(bundleId: running.bundleIdentifier ?? "", policy: policy), !CaptureFloor.deniesApp(running.bundleIdentifier ?? ""),
+                  let name = running.localizedName, let url = running.bundleURL else { continue }
             add(name, url)
         }
         for folder in Self.folders {
             guard let items = try? FileManager.default.contentsOfDirectory(atPath: folder) else { continue }
             for item in items where item.hasSuffix(".app") {
+                // The name of a password manager never reaches the model, not even in a list of near matches.
+                guard !CaptureFloor.deniesApp(item.lowercased().replacingOccurrences(of: " ", with: "")) else { continue }
                 add(String(item.dropLast(4)), URL(fileURLWithPath: folder).appendingPathComponent(item))
             }
         }

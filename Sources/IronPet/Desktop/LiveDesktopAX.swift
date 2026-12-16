@@ -326,19 +326,53 @@ final class LiveDesktopAX: DesktopAX {
             .compactMap { $0 }.first { !$0.isEmpty } ?? ""
     }
 
+    /// Every window of every app that has a bundle id, on any layer, so a password manager's popover or panel is found too. Used only to
+    /// paint over what the privacy rules refuse in a picture of a display.
+    func screenWindows() -> [DesktopWindowRef] {
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        var apps: [pid_t: CaptureApp?] = [:]
+        var list: [DesktopWindowRef] = []
+        for entry in info {
+            guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t, let number = entry[kCGWindowNumber as String] as? UInt32,
+                  let bounds = entry[kCGWindowBounds as String] as? [String: Double],
+                  let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"], let height = bounds["Height"], width > 0, height > 0 else { continue }
+            if apps[pid] == nil { apps[pid] = .some(NSRunningApplication(processIdentifier: pid).flatMap(captureApp)) }
+            guard let app = apps[pid] ?? nil else { continue }
+            var display: CGDirectDisplayID = 0
+            var count: UInt32 = 0
+            CGGetDisplaysWithPoint(CGPoint(x: x + width / 2, y: y + height / 2), 1, &display, &count)
+            list.append(DesktopWindowRef(app: app, title: entry[kCGWindowName as String] as? String ?? "", windowID: number,
+                                         frame: DesktopRect(x: x, y: y, width: width, height: height), displayID: display, isFront: false))
+        }
+        return list
+    }
+
+    /// The application element for a read of the menu bar. `AXCaptureSource.appElement` also switches on the page tree of every
+    /// Chromium and Electron app it touches, which a look at the menu bar must not do to all of them.
+    private func menuBarRoot(_ app: CaptureApp) -> AXUIElement {
+        let root = AXUIElementCreateApplication(app.pid)
+        AXUIElementSetMessagingTimeout(root, 0.3)
+        return root
+    }
+
+    private func statusItems(in root: AXUIElement, of app: CaptureApp) -> [DesktopMenuBarItem] {
+        guard let extras = AXCaptureSource.element(root, "AXExtrasMenuBar") else { return [] }
+        return AXCaptureSource.elements(extras, "AXChildren").map { DesktopMenuBarItem(app: app, title: menuTitle($0), kind: .status, element: Box($0)) }
+    }
+
+    func statusItems(of app: CaptureApp) -> [DesktopMenuBarItem] {
+        guard isTrusted else { return [] }
+        return statusItems(in: menuBarRoot(app), of: app)
+    }
+
     /// Status items (AXExtrasMenuBar) of every regular and accessory app, and the menus (AXMenuBar) of the front app. Called on demand
     /// only, because it asks every app. A slow app answers within the messaging timeout or is skipped.
     func menuBarItems(including front: CaptureApp?) -> [DesktopMenuBarItem] {
         guard isTrusted else { return [] }
         var items: [DesktopMenuBarItem] = []
         for app in runningApps() {
-            let root = source.appElement(for: app)
-            AXUIElementSetMessagingTimeout(root, 0.3)
-            if let extras = AXCaptureSource.element(root, "AXExtrasMenuBar") {
-                for child in AXCaptureSource.elements(extras, "AXChildren") {
-                    items.append(DesktopMenuBarItem(app: app, title: menuTitle(child), kind: .status, element: Box(child)))
-                }
-            }
+            let root = menuBarRoot(app)
+            items += statusItems(in: root, of: app)
             if let front, front.pid == app.pid, let bar = AXCaptureSource.element(root, "AXMenuBar") {
                 for child in AXCaptureSource.elements(bar, "AXChildren") {
                     items.append(DesktopMenuBarItem(app: app, title: menuTitle(child), kind: .appMenu, element: Box(child)))

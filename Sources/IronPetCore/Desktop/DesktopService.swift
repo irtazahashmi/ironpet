@@ -88,6 +88,7 @@ package final class DesktopService: @unchecked Sendable {
     fileprivate var lastShotFrame: DesktopRect?
     fileprivate var menuItems: [DesktopMenuBarItem] = []
     fileprivate var openMenu: CaptureApp?
+    fileprivate var openMenuElement: DesktopElement?
     private static let maxEntries = 20_000
 
     package init(_ dependencies: Dependencies) { deps = dependencies }
@@ -1367,12 +1368,12 @@ extension DesktopService {
 
     /// Presses the left button at one end, moves to the other with the button held and lets go. Both ends follow the rules of a click,
     /// and the user is asked once when either end is risky.
-    package func drag(app query: String, from: DesktopDragEnd, to: DesktopDragEnd, pixels: (from: DesktopPoint, to: DesktopPoint)? = nil) async -> Result<DesktopOutput, Failure> {
+    package func drag(app query: String, window: String? = nil, from: DesktopDragEnd, to: DesktopDragEnd, pixels: (from: DesktopPoint, to: DesktopPoint)? = nil) async -> Result<DesktopOutput, Failure> {
         guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
         func target(_ end: DesktopDragEnd) -> MouseTarget {
             switch end {
             case .ref(let ref): return .ref(ref)
-            case .point(let x, let y): return .point(app: query, window: nil, x: x, y: y)
+            case .point(let x, let y): return .point(app: query, window: window, x: x, y: y)
             }
         }
         let click = MouseKind.click(button: .left, count: 1, flags: [], modifiers: [])
@@ -1509,7 +1510,7 @@ extension DesktopService {
             guard self.deps.ax.screenRecordingGranted else {
                 return .failure(Failure(message: "ironpet has no Screen Recording access. The user allows it in System Settings > Privacy & Security > Screen Recording."))
             }
-            let hidden = self.deps.ax.allWindows().filter { $0.displayID == display.id && !self.windowAllowed($0) }.map(\.frame)
+            let hidden = self.deps.ax.screenWindows().filter { $0.displayID == display.id && !self.windowAllowed($0) }.map(\.frame)
             guard let png = self.deps.ax.screenshot(ofDisplay: display.id, blanking: hidden) else {
                 return .failure(Failure(message: "could not take a picture of display \(number)."))
             }
@@ -1556,6 +1557,7 @@ extension DesktopService {
                                                      outcome: .done, note: "asked for \"\(query)\", opened \(item.app.name) - \(item.title)"))
                 let menu = self.deps.ax.openMenuBarItem(item)
                 self.openMenu = menu == nil ? nil : item.app
+                self.openMenuElement = menu
                 if let menu {
                     let info = DesktopWindowInfo(title: item.title, windowID: nil, focused: true, element: menu)
                     switch self.read(app: item.app, window: info, windows: []) {
@@ -1575,13 +1577,25 @@ extension DesktopService {
         }
     }
 
-    /// Closes the menu this service opened, with Esc. Does nothing when none is open.
+    /// Closes the menu this service opened, with Esc. Does nothing when it is already closed, because an Esc sent to the app after a
+    /// menu item ran would reach whatever that item opened. One Esc closes one level, so it repeats for open submenus.
     package func closeMenu() async {
         await onQueue {
-            guard let app = self.openMenu else { return }
+            guard let app = self.openMenu, let menu = self.openMenuElement else { return }
             self.openMenu = nil
-            if case .success(let stroke) = DesktopKeys.parse("esc") { _ = self.deps.ax.post(stroke, to: app) }
+            self.openMenuElement = nil
+            guard case .success(let stroke) = DesktopKeys.parse("esc") else { return }
+            for _ in 0..<4 {
+                guard self.deps.ax.attributes(of: menu) != nil else { return }
+                _ = self.deps.ax.post(stroke, to: app)
+                Thread.sleep(forTimeInterval: 0.05)
+            }
         }
+    }
+
+    /// Whether an app name may be shown to the model: not on the hard floor and not on the user's exclusion list.
+    package func allowsAppName(_ name: String) -> Bool {
+        checkApp(CaptureApp(bundleId: "", name: name, pid: 0)) == nil
     }
 
     /// The names of the running apps closest to `query`, for "no app named ...".
@@ -1600,7 +1614,7 @@ extension DesktopService {
 
     /// The front app has no window. A menu bar app shows its menu bar item, so the request goes on with that.
     fileprivate func readWithoutWindow(_ app: CaptureApp) -> Result<DesktopFrontRead, Failure> {
-        if let item = deps.ax.menuBarItems(including: nil).first(where: { $0.app.pid == app.pid && $0.kind == .status }) {
+        if let item = deps.ax.statusItems(of: app).first {
             let info = DesktopWindowInfo(title: item.title, windowID: nil, focused: true, element: item.element)
             if case .success(let shot) = read(app: app, window: info, windows: []) {
                 return .success(DesktopFrontRead(app: app, windowTitle: "menu bar item " + deps.clean(item.title), windowFrame: deps.ax.frame(of: item.element),
