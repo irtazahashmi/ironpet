@@ -153,6 +153,12 @@ final class DesktopAgentController {
             self?.noteTarget(highlight)
         }
         agent.writeLog = { Self.log.notice($0) }
+        if let service = agent.screen as? ServiceDesktopScreen {
+            service.drawSink = { [weak self] shapes, window, app in
+                MainActor.assumeIsolated { self?.drawing(shapes, window: window, app: app) }
+            }
+            service.drawAvoid = { [weak self] in MainActor.assumeIsolated { self?.pillArea() ?? [] } }
+        }
         agent.onStatus = { [weak self] status in self?.working(status) }
         agent.onPresence = { [weak self] presence in
             self?.stepPresence = presence
@@ -734,6 +740,7 @@ final class DesktopAgentController {
 
     /// Stops listening or acting. Nothing more runs, and a question that waits is answered no.
     func stop(_ reason: String) {
+        clearDrawing(reason)
         stopEpoch += 1
         voice.stop()
         closeFollowUp()
@@ -825,6 +832,7 @@ final class DesktopAgentController {
 
     private func begin(_ transcript: String, timing: DesktopTiming, gate: DesktopActionGate? = nil) -> Task<DesktopAgentResult, Never>? {
         guard let task = agent.start(transcript: transcript, timing: timing, gate: gate) else { return nil }
+        clearDrawing("next request")
         if followUp != nil { micWindow.runStarted() }
         stepPresence = nil
         model.compact = false
@@ -881,6 +889,7 @@ final class DesktopAgentController {
         }
         stepPresence = nil
         marker.hide()
+        drawingFinishedAt = Date()
         removeMonitor()
         if followUp != nil, !agent.isRunning { micWindow.runEnded(at: Date()) }
         // A sentence the model never read becomes the next request.
@@ -976,6 +985,63 @@ final class DesktopAgentController {
         model.heard = ""
         model.correction = nil
         onPresence(.idle)
+    }
+
+    // MARK: Drawing
+
+    private var drawLife: DesktopDrawLife?
+    private var drawWatch: Task<Void, Never>?
+    /// When the request that drew ended, so the hold starts after its answer is spoken.
+    private var drawingFinishedAt: Date?
+
+    /// The confirmation pill's area in screen points, which a drawing keeps out of.
+    private func pillArea() -> [DesktopRect] {
+        guard pill.panel.isVisible else { return [] }
+        let frame = pill.panel.frame
+        let height = NSScreen.screens.first?.frame.height ?? 0
+        return [DesktopRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height)]
+    }
+
+    /// The `draw` tool ran: show the shapes (or clear), and watch the window they are on. It never touches the microphone, the input guard
+    /// or the request, so listening goes on.
+    private func drawing(_ shapes: [DesktopDrawShape]?, window: DesktopRect?, app: String) {
+        guard let shapes else { return clearDrawing("draw clear") }
+        marker.drawShapes(shapes)
+        drawLife = DesktopDrawLife(window: window, app: app)
+        drawingFinishedAt = nil
+        Self.log.notice("drawing shown: \(shapes.count) shapes")
+        drawWatch?.cancel()
+        drawWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 500_000_000)
+                guard let self, !Task.isCancelled else { return }
+                await self.watchDrawing()
+            }
+        }
+    }
+
+    private func watchDrawing() async {
+        guard var life = drawLife else { return }
+        let now = Date()
+        // The hold starts when the reply has been said, or 1.5 s after the request ended when nothing is spoken.
+        if let ended = drawingFinishedAt, !agent.isRunning, !voice.isPlayingAudio, now.timeIntervalSince(ended) > 1.5 {
+            life.answerEnded(at: now)
+            drawLife = life
+            drawingFinishedAt = nil
+        }
+        let probe = await agent.screen.frontWindowProbe()
+        guard drawLife != nil, let reason = life.check(window: probe?.frame, frontApp: probe?.app, at: now) else { return }
+        clearDrawing(reason.rawValue)
+    }
+
+    private func clearDrawing(_ reason: String) {
+        drawWatch?.cancel()
+        drawWatch = nil
+        drawingFinishedAt = nil
+        guard drawLife != nil || marker.isDrawing else { return }
+        drawLife = nil
+        marker.clearDrawing()
+        Self.log.notice("drawing cleared: \(reason)")
     }
 
     // MARK: Questions

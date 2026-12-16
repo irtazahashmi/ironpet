@@ -73,11 +73,23 @@ package protocol DesktopScreen: AnyObject {
     func finish() async
     /// The user moved or pressed the mouse: a hover lets go of the pointer.
     func userTookMouse()
+    /// The app and window frame in front now, for a drawing that must go when its window moves, closes or loses the front. Nil when unknown.
+    func frontWindowProbe() async -> DesktopFrontProbe?
+}
+
+package struct DesktopFrontProbe: Equatable {
+    package var app: String
+    package var frame: DesktopRect?
+    package init(app: String, frame: DesktopRect?) {
+        self.app = app
+        self.frame = frame
+    }
 }
 
 extension DesktopScreen {
     /// The request ended. A screen that opened something (a menu) closes it.
     package func finish() async {}
     package func userTookMouse() {}
+    package func frontWindowProbe() async -> DesktopFrontProbe? { nil }
     package func appNameContinues(_ name: String) -> Bool { false }
 }

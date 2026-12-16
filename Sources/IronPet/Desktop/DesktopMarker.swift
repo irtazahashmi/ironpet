@@ -5,11 +5,18 @@ import IronPetCore
 /// takes focus, is left out of screenshots and capture, and is hidden (no timers, no display link) whenever nothing is shown.
 @MainActor
 final class DesktopMarker {
-    private var panel: NSPanel?
-    private let canvas = DesktopOverlayCanvas()
+    private(set) var panel: NSPanel?
+    let canvas = DesktopOverlayCanvas()
     private var origin = CGPoint.zero
     private var mainHeight: CGFloat { NSScreen.screens.first?.frame.height ?? 0 }
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// True while the flame or an outline is showing, so clearing a drawing does not hide the Lantern.
+    private(set) var lanternShown = false
+    var reduceMotionNow: Bool { reduceMotion }
+
+    func ensurePanelForDrawing() -> NSPanel { ensurePanel() }
+    func localRect(_ rect: DesktopRect) -> CGRect { local(rect) }
+    func localPoint(_ point: DesktopPoint) -> CGPoint { local(point) }
 
     /// Window numbers of this overlay, for the capture filter.
     var windowNumber: Int? { panel.flatMap { $0.windowNumber > 0 ? $0.windowNumber : nil } }
@@ -38,11 +45,11 @@ final class DesktopMarker {
         return panel
     }
 
-    private func local(_ point: DesktopPoint) -> CGPoint {
+    fileprivate func local(_ point: DesktopPoint) -> CGPoint {
         CGPoint(x: point.x - origin.x, y: mainHeight - point.y - origin.y)
     }
 
-    private func local(_ rect: DesktopRect) -> CGRect {
+    fileprivate func local(_ rect: DesktopRect) -> CGRect {
         CGRect(x: rect.x - origin.x, y: mainHeight - rect.y - rect.height - origin.y, width: rect.width, height: rect.height)
     }
 
@@ -50,6 +57,7 @@ final class DesktopMarker {
     func move(to point: DesktopPoint?) {
         guard let point else { return }
         let panel = ensurePanel()
+        lanternShown = true
         canvas.flyFlame(to: local(point), duration: reduceMotion ? 0 : 0.2, fade: reduceMotion)
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
@@ -64,6 +72,7 @@ final class DesktopMarker {
             case .ring(let point): return .ring(local(point))
             }
         }
+        lanternShown = true
         canvas.show(shape(highlight.shape), label: highlight.label, drop: highlight.drop.map(shape), effect: highlight.effect, calm: reduceMotion)
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
@@ -72,7 +81,9 @@ final class DesktopMarker {
 
     func hide() {
         canvas.reset()
-        panel?.orderOut(nil)
+        lanternShown = false
+        // A drawing outlives the request: it stays until its own rules clear it.
+        if !canvas.hasDrawing { panel?.orderOut(nil) }
     }
 }
 

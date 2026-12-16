@@ -36,6 +36,7 @@ package enum DesktopStepTitle {
         case "list_windows", "read_window": return "Looking at the windows"
         case "focus_window": return "Switching window"
         case "menu_bar": return "Opening a menu"
+        case "draw": return "Showing you where"
         case "wait", "wait_for_reply": return "Waiting"
         case "done": return "Finishing up"
         default: return fallback

@@ -41,6 +41,11 @@ package final class ServiceDesktopScreen: DesktopScreen {
     private var registry = DesktopIdRegistry()
     private var items: [Int: DesktopTreeText.Item] = [:]
     private var window: DesktopRect?
+    /// Shows the shapes of the `draw` tool on the overlay, or clears it (nil). It also gets the window they were drawn on and its app, so
+    /// the drawing can clear when that window moves or goes away.
+    package var drawSink: (([DesktopDrawShape]?, DesktopRect?, String) -> Void)?
+    /// Areas a drawing must stay out of, such as the confirmation pill.
+    package var drawAvoid: () -> [DesktopRect] = { [] }
     /// The last screenshot's size in pixels, to turn click_at's pixels into points.
     private var shot: DesktopShotMap?
     /// The app of the last window screenshot, so click_at and drag land in the window the picture shows, not the front one. Nil for a
@@ -109,6 +114,11 @@ package final class ServiceDesktopScreen: DesktopScreen {
     }
 
     package func userTookMouse() { service.userTookMouse() }
+
+    package func frontWindowProbe() async -> DesktopFrontProbe? {
+        guard let found = await service.frontWindowProbe() else { return nil }
+        return DesktopFrontProbe(app: found.app.bundleId.isEmpty ? found.app.name : found.app.bundleId, frame: found.frame)
+    }
 
     package func readLines(app: String?) async -> DesktopLines? {
         guard case .success(let front) = await service.readFront(app: app) else { return nil }
@@ -214,7 +224,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         }
         if let problem = windowMismatch(call) { return fail(problem) }
         guard let front = service.frontApp() else {
-            if ["press", "set_value", "focus", "type_text", "key", "scroll", "click", "click_at", "drag", "screenshot", "hover", "show_menu"].contains(call.name) {
+            if ["press", "set_value", "focus", "type_text", "key", "scroll", "click", "click_at", "drag", "screenshot", "hover", "show_menu", "draw"].contains(call.name) {
                 return fail(DesktopTargetApp.nothingToControl)
             }
             return await runWithoutFront(call)
@@ -227,6 +237,26 @@ package final class ServiceDesktopScreen: DesktopScreen {
                 return await tool(.action(action, ref: ref), done: "ran \(action) on [\(call.elementID ?? 0)]")
             }
             return await tool("desktop_press", ["ref": ref], done: "pressed [\(call.elementID ?? 0)]")
+        case "draw":
+            var frames: [Int: DesktopRect] = [:]
+            var secure = Set<Int>()
+            for id in DesktopDraw.ids(in: args) {
+                guard let item = items[id] else { continue }
+                if item.secure { secure.insert(id) }
+                if let frame = await service.frame(ofRef: item.ref) { frames[id] = frame }
+            }
+            let map = shot
+            let place = DesktopDraw.Place(frames: frames, secure: secure, pixel: { x, y in map?.screenPoint(x: x, y: y) }, avoid: drawAvoid())
+            switch DesktopDraw.resolve(args, in: place) {
+            case .clear:
+                drawSink?(nil, window, app)
+                return DesktopToolResult(text: "cleared the drawing", how: "draw")
+            case .failure(let message):
+                return fail(message)
+            case .draw(let shapes, let notes):
+                drawSink?(shapes, window, app)
+                return DesktopToolResult(text: "drew \(shapes.count) shape\(shapes.count == 1 ? "" : "s")." + (notes.isEmpty ? "" : " " + notes.joined(separator: " ")), how: "draw")
+            }
         case "show_menu":
             guard let ref = ref() else { return unknown() }
             return await tool(.showMenu(ref: ref), done: "opened the menu of [\(call.elementID ?? 0)]. If it is not in the next tree, take a screenshot")

@@ -1629,6 +1629,16 @@ extension DesktopService {
 
     package func frontApp() -> CaptureApp? { targetApp() }
 
+    /// The front app and the frame of its focused window, read lightly. It reads no tree.
+    package func frontWindowProbe() async -> (app: CaptureApp, frame: DesktopRect?)? {
+        await onQueue {
+            guard let app = self.targetApp() else { return nil }
+            let windows = self.deps.ax.windows(of: app)
+            let window = windows.first(where: \.focused) ?? windows.first
+            return (app, window.flatMap { self.deps.ax.frame(of: $0.element) })
+        }
+    }
+
     /// The app a request works on: the one in front or remembered, and right after a launch, with an ironpet window in front and nothing
     /// remembered, the app of the topmost normal window behind it.
     private func targetApp() -> CaptureApp? {

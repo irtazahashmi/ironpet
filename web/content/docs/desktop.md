@@ -233,3 +233,11 @@ With a speech server you set an address, a model name and a key (a key picked in
 The Anthropic and OpenAI APIs return tokens, not a cost. ironpet computes an estimate when it records the request, from a public price list, and shows it with a ~. The estimate is stored with the day of the list, so a later price change does not rewrite history. A model that is not on the list shows "no price" and its tokens, never 0. Costs that Claude Code or another agent reports stay as reported.
 
 The usage table holds no words you said and no screen text.
+
+## Drawing on the screen
+
+For "where do I change this?", "show me" and "what is this" questions the agent can draw on the screen while it answers. The `draw` tool takes up to 12 shapes: a box, circle, underline, arrow, freehand line or a short text label (at most 4 labels, 40 characters each, plain text). A shape sits at an element (its frame plus a little padding) or at pixels of the latest screenshot.
+
+The drawing is one pink line with a pale edge, so it reads on light and dark windows. It animates in unless Reduce Motion is on. It sits on the same transparent overlay as the Lantern, above all apps, on the display where the window is. The overlay ignores the mouse and never takes focus, so you click through it, and nothing is drawn into the app or document. The agent's own screenshots leave it out.
+
+It appears when the answer starts, stays while the answer is spoken and for about 5 seconds after (or after the request ends when replies are not spoken). It clears when your next request starts, on Esc, when desktop mode turns off, and when its window moves, resizes, closes or is no longer in front. Drawing never pauses listening. Nothing is drawn over a password field or over the confirmation pill. Drawing changes nothing on your Mac, so it asks for no approval.
