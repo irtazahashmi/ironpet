@@ -2,54 +2,28 @@ import IronPetKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Meetings: locked until Face ID or the passcode says yes. The views are `privacySensitive`, so the app switcher shows them blurred.
+/// Meetings. The views are `privacySensitive`, so the app switcher shows them blurred.
 struct MeetingsView: View {
     let model: MeetingsModel
     let uploads: MeetingUploadsModel
     let recorder: MeetingRecorder
     @State private var picking = false
-    @Environment(\.scenePhase) private var scenePhase
     @State private var deleting: RemoteMeeting?
-    /// The system prompt opens with the screen once. After Lock, or a refusal, the person taps Unlock.
-    @State private var prompted = false
 
     var body: some View {
-        Group {
-            if model.gate.isUnlocked { unlocked } else { locked }
-        }
+        content
         .navigationTitle("Meetings")
         .navigationBarTitleDisplayMode(.inline)
         .themedScreen()
         .fullPageLoadError(model)
         .privacySensitive()
-        .onChange(of: scenePhase) { _, phase in
-            model.gate.scenePhaseChanged(phase)
-            // Back after five minutes away: ask again at once, as the lock screen would.
-            if phase == .active, !model.gate.isUnlocked, prompted { Task { await model.unlock() } }
-        }
-        // Leaving the screen does not lock it: the five minutes in the background do. Opening it asks first.
         .task { model.start() }
     }
 
     /// What the picker offers. The Mac refuses anything that is not m4a, mp3 or wav in the same words, so a file picked by another route (all files) is still checked.
     private static let audioTypes: [UTType] = [.mpeg4Audio, .mp3, .wav, .audio]
 
-    private var locked: some View {
-        ContentUnavailableView {
-            Label("Meetings are locked", systemImage: "lock.fill")
-        } description: {
-            Text(model.gate.refused ? "Face ID or the passcode did not match." : "Meeting text is private. Unlock to read it.")
-        } actions: {
-            Button("Unlock") { Task { await model.unlock() } }.buttonStyle(.borderedProminent).accessibilityIdentifier("unlock-meetings")
-        }
-        .task {
-            guard !prompted else { return }
-            prompted = true
-            await model.unlock()
-        }
-    }
-
-    private var unlocked: some View {
+    private var content: some View {
         List {
             Group {
                 if let notice = model.notice {
@@ -94,7 +68,6 @@ struct MeetingsView: View {
         }
         .refreshable { await model.refresh() }
         .toolbar {
-            ToolbarItem(placement: .primaryAction) { Button("Lock") { model.gate.lock() }.accessibilityIdentifier("lock-meetings") }
             ToolbarItem(placement: .topBarLeading) { Button("Upload", systemImage: "square.and.arrow.up") { picking = true }.accessibilityIdentifier("upload-meeting") }
             ToolbarItem(placement: .topBarLeading) {
                 Button("Record", systemImage: "record.circle") { recorder.start() }
@@ -165,8 +138,6 @@ struct MeetingDetailView: View {
             Text("The audio goes to the voice server again. The old files stay on the Mac as .prev.md.")
         }
         .task(id: kind) { await load() }
-        // Locking drops the text from the model, so the screen drops its copy too.
-        .onChange(of: model.gate.isUnlocked) { _, unlocked in if !unlocked { text = nil } }
     }
 
     private func load() async {

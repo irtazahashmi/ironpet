@@ -39,8 +39,7 @@ final class MacLiveScreens {
         self.pet = pet
         today = TodayModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
         alerts = AlertsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
-        screen = ScreenModel(client: client, events: events, gate: TranscriptGate(authenticator: backend.authenticator, reason: "Show screen text"),
-                             network: network, onUnauthorized: unauthorized)
+        screen = ScreenModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
         settings = PhoneSettingsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
         voice = backend.makeVoice()
         let deviceID = pairing.deviceID
@@ -68,7 +67,6 @@ final class MacLiveScreens {
         voice.stop()
         network.stopPathMonitor()
         pet.stop(); today.stop(); alerts.stop(); screen.stop(); settings.stop()
-        screen.gate.lock()
     }
 
     /// The app came back to the front: reconnect the socket now instead of after the back-off.

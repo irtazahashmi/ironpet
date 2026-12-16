@@ -56,7 +56,7 @@ struct DemoTabs: View {
         _memory = State(initialValue: MemoryModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
         _alerts = State(initialValue: AlertsModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
         _automations = State(initialValue: AutomationsModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
-        _meetings = State(initialValue: MeetingsModel(client: client, events: events, gate: TranscriptGate(authenticator: backend.authenticator), network: network, onUnauthorized: unauthorized))
+        _meetings = State(initialValue: MeetingsModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
         let recorder = MeetingRecorder.shared(for: backend.recordings)
         let reported = MeetingProcessingReport(transport: client, place: .mac) { [weak recorder] id, stage, final in
             Task { @MainActor in recorder?.processing(id, stage, final: final) }
@@ -67,8 +67,7 @@ struct DemoTabs: View {
         uploads.onDrained = { [weak recorder] in recorder?.drained() }
         _meetingUploads = State(initialValue: uploads)
         _meetingRecorder = State(initialValue: recorder)
-        _screen = State(initialValue: ScreenModel(client: client, events: events, gate: TranscriptGate(authenticator: backend.authenticator, reason: "Show screen text"),
-                                                  network: network, onUnauthorized: unauthorized))
+        _screen = State(initialValue: ScreenModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
         _phoneSettings = State(initialValue: PhoneSettingsModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
         _dashboards = State(initialValue: DashboardsModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
         _voice = State(initialValue: backend.makeVoice())
@@ -140,11 +139,8 @@ struct DemoTabs: View {
         .environment(\.macAccent, pet.accent ?? .accentColor)
         // The alert count and the waiting approvals are on their tabs before the user opens it.
         .task { phoneSettings.start(); alerts.start(); dashboards.start(); chat.start(); chats.start(); pet.start(); automations.start(); startMeetingUploads(); voice.onTranscript = { [chat] text, mode in if mode == .draft { chat.insertDictation(text) } }; voice.onSend = { [chat] in chat.voiceEvent($0) }; chat.resendVoice = { [voice] in await voice.resend($0) }; chat.transcribeSaved = { [voice] in await voice.transcribeSaved($0, $1) }; voice.hasComposerContent = { [chat] in chat.hasComposerContent }; voice.hasEarlierMessages = { [chat] in chat.hasEarlierMessages }; voice.replyText = { [chat] id in chat.items.first { $0.id == id }?.text }; chat.isVoiceMode = { [voice] in voice.voiceModeOn } }
-        // The five minutes count from the app going to the background, whichever screen is open.
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { events.reconnectNow(); meetingUploads.retryNow() }
-            meetings.gate.scenePhaseChanged(phase)
-            screen.gate.scenePhaseChanged(phase)
         }
         // The tab bar loses Agents when the Mac turns tracking off; leave the tab first so the selection never points at nothing.
         .onChange(of: tracksAgents) { _, tracks in if !tracks, tab == .agents { tab = .pet } }
@@ -153,8 +149,6 @@ struct DemoTabs: View {
             meetingUploads.stop()
             voice.stop()
             inbox.stop(); pet.stop(); chat.stop(); chats.stop(); today.stop(); agents.stop(); alerts.stop(); automations.stop(); meetings.stop(); memory.stop(); screen.stop(); phoneSettings.stop(); dashboards.stop()
-            meetings.gate.lock()
-            screen.gate.lock()
         }
     }
 

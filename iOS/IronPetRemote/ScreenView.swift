@@ -27,45 +27,22 @@ extension View {
     func screenPrivacy() -> some View { privacySensitive().modifier(ScreenPrivacyCover()) }
 }
 
-/// Screen capture on the phone: locked until Face ID or the passcode says yes, and again after five minutes in the background.
+/// Screen capture on the phone. The views are `privacySensitive` and covered while the app is not active.
 struct ScreenView: View {
     let model: ScreenModel
-    @Environment(\.scenePhase) private var scenePhase
     @State private var query = ""
-    @State private var prompted = false
 
     var body: some View {
-        Group {
-            if model.gate.isUnlocked { unlocked } else { locked }
-        }
+        content
         .navigationTitle("Screen")
         .navigationBarTitleDisplayMode(.inline)
         .themedScreen()
         .fullPageLoadError(model)
         .screenPrivacy()
-        .onChange(of: scenePhase) { _, phase in
-            model.gate.scenePhaseChanged(phase)
-            if phase == .active, !model.gate.isUnlocked, prompted { Task { await model.unlock() } }
-        }
         .task { model.start() }
     }
 
-    private var locked: some View {
-        ContentUnavailableView {
-            Label("Screen text is locked", systemImage: "lock.fill")
-        } description: {
-            Text(model.gate.refused ? "Face ID or the passcode did not match." : "Text from your Mac's screen is private. Unlock to read it.")
-        } actions: {
-            Button("Unlock") { Task { await model.unlock() } }.buttonStyle(.borderedProminent).accessibilityIdentifier("unlock-screen")
-        }
-        .task {
-            guard !prompted else { return }
-            prompted = true
-            await model.unlock()
-        }
-    }
-
-    @ViewBuilder private var unlocked: some View {
+    @ViewBuilder private var content: some View {
         if model.forbidden {
             ContentUnavailableView {
                 Label("Screen text is off for this phone", systemImage: SharedSymbols.approval)
@@ -95,7 +72,6 @@ struct ScreenView: View {
         .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search screen text")
         .onSubmit(of: .search) { Task { await model.search(query) } }
         .onChange(of: query) { _, text in if text.isEmpty { model.clearSearch() } }
-        .toolbar { ToolbarItem(placement: .primaryAction) { Button("Lock") { model.gate.lock() }.accessibilityIdentifier("lock-screen") } }
     }
 
     @ViewBuilder private var statusSection: some View {
@@ -209,7 +185,7 @@ struct ScreenCaptureView: View {
                 } else if model.network.failingSince != nil {
                     LoadErrorView { await load() }
                 } else {
-                    Text("This capture is gone or the screen is locked.").foregroundStyle(.secondary)
+                    Text("This capture is gone.").foregroundStyle(.secondary)
                 }
             }
             .padding()
@@ -219,10 +195,7 @@ struct ScreenCaptureView: View {
         .themedScreen()
         .navigationBarTitleDisplayMode(.inline)
         .screenPrivacy()
-        // Runs again when the screen unlocks, so a capture opened before a lock loads again instead of staying empty.
-        .task(id: model.gate.isUnlocked) { await load() }
-        // Locking drops the text from the model, so the screen drops its copy too.
-        .onChange(of: model.gate.isUnlocked) { _, unlocked in if !unlocked { capture = nil } }
+        .task { await load() }
     }
 
     private func load() async {
