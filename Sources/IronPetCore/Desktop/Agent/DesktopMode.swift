@@ -75,51 +75,114 @@ package enum DesktopSpeechPolicy {
     package static func question(_ text: String, speakReplies: Bool) -> String? { speakReplies && !text.isEmpty ? text : nil }
 }
 
-/// The agent's own voice must never become a request, interrupt it or answer its question. While it speaks, and for a moment after, a
-/// sentence whose words are mostly the words being spoken is its echo.
-package struct DesktopEchoGuard {
+/// Everything the app says aloud must never become a request, an early command, an interruption or an answer. The guard remembers each
+/// spoken line with the time it played, and a sentence whose words mostly belong to a line that was playing when the sentence was heard
+/// is its echo. One shared instance is fed by every voice player (the desktop agent's, the chat's read-aloud, spoken updates), so the
+/// microphone paths ask one place.
+@MainActor
+package final class DesktopEchoGuard {
+    package static let shared = DesktopEchoGuard()
+    /// How long after a line ends the room still returns it.
     package static let tail: TimeInterval = 2
-    private var words: Set<String> = []
-    private var speaking = false
-    private var endedAt: Date?
+    /// How long after the audio a transcript may arrive. Decoding and the wait for a sentence's end both come after the sound.
+    package static let lag: TimeInterval = 1.5
+    /// The share of a sentence's words that belong to what was spoken. Words are matched loosely, because a room and a speaker garble them.
+    package static let threshold = 0.5
+    private static let keep: TimeInterval = 60
+
+    private struct Line {
+        var id: UUID
+        var words: Set<String>
+        var began: Date
+        var ended: Date?
+    }
+
+    private var lines: [Line] = []
+
+    /// One line per drop, without the words. The app writes it to its log.
+    package var log: (String) -> Void = { _ in }
 
     package init() {}
 
-    package mutating func began(_ text: String) {
-        // Words of an earlier line must not widen what counts as an echo of this one.
-        if !speaking { words = [] }
-        words.formUnion(Self.tokens(text))
-        speaking = true
-        endedAt = nil
+    /// A line starts playing.
+    @discardableResult
+    package func began(_ text: String, at now: Date = Date()) -> UUID {
+        lines.removeAll { ($0.ended ?? now).addingTimeInterval(Self.keep) < now }
+        let id = UUID()
+        lines.append(Line(id: id, words: Set(Self.tokens(text)), began: now, ended: nil))
+        return id
     }
 
-    package mutating func ended(at now: Date) {
-        speaking = false
-        endedAt = now
+    /// The lines in `ids` stopped playing, or every open line when `ids` is nil.
+    package func ended(_ ids: [UUID]? = nil, at now: Date = Date()) {
+        for index in lines.indices where lines[index].ended == nil && (ids?.contains(lines[index].id) ?? true) { lines[index].ended = now }
     }
 
-    package mutating func clear() {
-        words = []
-        speaking = false
-        endedAt = nil
-    }
+    package func clear() { lines = [] }
 
-    package var isSpeaking: Bool { speaking }
+    package var isSpeaking: Bool { lines.contains { $0.ended == nil } }
 
     /// The voice speaks, or spoke less than `tail` ago.
-    package func isActive(at now: Date) -> Bool {
-        speaking || endedAt.map { now.timeIntervalSince($0) <= Self.tail } == true
+    package func isActive(at now: Date) -> Bool { !overlapping(from: now, to: now).isEmpty }
+
+    private func overlapping(from: Date, to: Date) -> [Line] {
+        lines.filter { line in
+            let end = line.ended.map { $0.addingTimeInterval(Self.tail) } ?? .distantFuture
+            return line.began <= to && end >= from
+        }
     }
 
-    package func isEcho(_ heard: String, at now: Date) -> Bool {
-        guard speaking || endedAt.map({ now.timeIntervalSince($0) <= Self.tail }) == true else { return false }
+    /// Whether `heard`, whose audio was heard between `from` and `to`, is the app's own voice. A drop writes one log line with the path,
+    /// the share of matching words and the time, never the words.
+    package func isEcho(_ heard: String, from: Date, to: Date, path: String) -> Bool {
+        let playing = overlapping(from: from, to: to)
+        guard !playing.isEmpty else { return false }
         let said = Self.tokens(heard)
-        guard !said.isEmpty else { return true }
-        let matching = said.filter { words.contains($0) }.count
-        return Double(matching) / Double(said.count) >= 0.7
+        let score: Double
+        if said.isEmpty { score = 1 } else {
+            let words = playing.reduce(into: Set<String>()) { $0.formUnion($1.words) }
+            score = Double(said.filter { Self.matches($0, words) }.count) / Double(said.count)
+        }
+        guard score >= Self.threshold else { return false }
+        log(Self.logLine(path: path, score: score, at: to))
+        return true
+    }
+
+    package func isEcho(_ heard: String, at now: Date, path: String = "hear") -> Bool {
+        isEcho(heard, from: now.addingTimeInterval(-Self.lag), to: now, path: path)
+    }
+
+    package static func logLine(path: String, score: Double, at time: Date) -> String {
+        String(format: "Desktop agent dropped its own voice: path %@, %.0f%% of the words matched, at %.1f", path, score * 100, time.timeIntervalSince1970.truncatingRemainder(dividingBy: 100_000))
     }
 
     static func tokens(_ text: String) -> [String] {
         text.lowercased().split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init)
+    }
+
+    /// A word of the sentence belongs to the line when it is one of its words, or, from four letters up, a near miss of one (one letter off
+    /// in a short word, two in a long one, or the start of a longer word). Short words match exactly, because "add" and "and" are not the same.
+    static func matches(_ word: String, _ words: Set<String>) -> Bool {
+        if words.contains(word) { return true }
+        guard word.count >= 4 else { return false }
+        let limit = word.count >= 5 ? 2 : 1
+        return words.contains { other in
+            guard other.count >= 4 else { return false }
+            if other.hasPrefix(word) || word.hasPrefix(other) { return true }
+            guard abs(other.count - word.count) <= limit else { return false }
+            return distance(Array(word), Array(other)) <= limit
+        }
+    }
+
+    private static func distance(_ a: [Character], _ b: [Character]) -> Int {
+        var previous = Array(0...b.count)
+        for i in 1...a.count {
+            var row = [i] + Array(repeating: 0, count: b.count)
+            for j in 1...b.count {
+                row[j] = min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (a[i - 1] == b[j - 1] ? 0 : 1))
+            }
+            previous = row
+        }
+        return previous[b.count]
     }
 }

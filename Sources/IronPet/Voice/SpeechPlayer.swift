@@ -33,6 +33,8 @@ final class SpeechPlayer: ObservableObject {
     private var queued: [(id: UUID, audio: Task<Data, Error>)] = []
     private var draining: Task<Void, Never>?
     private(set) var stopCount = 0
+    /// The lines this player wrote into the echo guard and has not ended.
+    private var echoLines: [UUID] = []
     /// Silence before the first clip after the output went quiet, so a Bluetooth headset or a sleeping output device is awake by the
     /// time speech starts. The value is a guess until measured on a Mac with a Bluetooth headset.
     static let leadIn: Duration = .milliseconds(250)
@@ -61,6 +63,7 @@ final class SpeechPlayer: ObservableObject {
         guard !chunks.isEmpty else { return }
         speakingID = id
         phase = .preparing
+        echoLines.append(DesktopEchoGuard.shared.began(markdown))
         reading = Task { [weak self] in
             do {
                 try await self?.read(chunks)
@@ -79,6 +82,7 @@ final class SpeechPlayer: ObservableObject {
     func enqueue(_ text: String, id: UUID) {
         let synthesize = synthesize
         queued.append((id, Task { try await synthesize(text) }))
+        echoLines.append(DesktopEchoGuard.shared.began(text))
         if speakingID == nil {
             speakingID = id
             phase = .preparing
@@ -132,6 +136,7 @@ final class SpeechPlayer: ObservableObject {
         let chunks = SpeechText.chunks(of: markdown)
         guard !chunks.isEmpty else { return }
         phase = .preparing
+        echoLines.append(DesktopEchoGuard.shared.began(markdown))
         let task = Task<Void, Error> { [weak self] in try await self?.read(chunks) }
         saying = task
         defer {
@@ -148,6 +153,7 @@ final class SpeechPlayer: ObservableObject {
     func preview(_ text: String, using synthesizer: Synthesizer) async throws {
         stop()
         phase = .preparing
+        echoLines.append(DesktopEchoGuard.shared.began(text))
         let task = Task { [weak self] in
             let audio = try await synthesizer.speak(text)
             try Task.checkCancellation()
@@ -157,7 +163,7 @@ final class SpeechPlayer: ObservableObject {
         previewing = task
         defer {
             // A reply that started meanwhile owns the phase now.
-            if speakingID == nil { phase = .idle }
+            if speakingID == nil { phase = .idle; endEchoLines() }
         }
         try await task.value
     }
@@ -203,6 +209,12 @@ final class SpeechPlayer: ObservableObject {
         reader = nil
         speakingID = nil
         phase = .idle
+        endEchoLines()
+    }
+
+    private func endEchoLines() {
+        DesktopEchoGuard.shared.ended(echoLines)
+        echoLines = []
     }
 }
 

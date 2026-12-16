@@ -72,19 +72,19 @@ final class DesktopModeTests: XCTestCase {
     // MARK: The agent's own voice
 
     func testTheAgentDoesNotHearItselfButHearsTheUser() {
-        var guardrail = DesktopEchoGuard()
-        guardrail.began("Harbour walk is on Sunday at ten")
+        let guardrail = DesktopEchoGuard()
+        guardrail.began("Harbour walk is on Sunday at ten", at: t0)
         XCTAssertTrue(guardrail.isEcho("harbour walk is on sunday", at: t0), "its own words through the speakers")
         XCTAssertFalse(guardrail.isEcho("no open Calendar instead", at: t0), "the user talking over it")
         guardrail.ended(at: t0)
         XCTAssertTrue(guardrail.isEcho("walk is on Sunday", at: t0.addingTimeInterval(1)), "the tail of its voice")
-        XCTAssertFalse(guardrail.isEcho("walk is on Sunday", at: t0.addingTimeInterval(DesktopEchoGuard.tail + 1)), "long after, the same words are the user's")
+        XCTAssertFalse(guardrail.isEcho("walk is on Sunday", at: t0.addingTimeInterval(DesktopEchoGuard.tail + DesktopEchoGuard.lag + 1)), "long after, the same words are the user's")
     }
 
     func testTheEchoWindowCoversTheSpeechAndItsTail() {
-        var guardrail = DesktopEchoGuard()
+        let guardrail = DesktopEchoGuard()
         XCTAssertFalse(guardrail.isActive(at: t0))
-        guardrail.began("Wait, which one")
+        guardrail.began("Wait, which one", at: t0)
         XCTAssertTrue(guardrail.isActive(at: t0))
         guardrail.ended(at: t0)
         XCTAssertTrue(guardrail.isActive(at: t0.addingTimeInterval(1)))
@@ -92,12 +92,13 @@ final class DesktopModeTests: XCTestCase {
     }
 
     func testAnEarlierLineDoesNotWidenWhatEchoesTheNextOne() {
-        var guardrail = DesktopEchoGuard()
-        guardrail.began("Harbour walk is on Sunday")
-        guardrail.ended(at: t0)
-        guardrail.began("The file is saved")
-        XCTAssertFalse(guardrail.isEcho("harbour walk sunday", at: t0.addingTimeInterval(1)), "words of the first line are the user's now")
-        XCTAssertTrue(guardrail.isEcho("the file is saved", at: t0.addingTimeInterval(1)))
+        let guardrail = DesktopEchoGuard()
+        guardrail.began("Harbour walk is on Sunday", at: t0)
+        guardrail.ended(at: t0.addingTimeInterval(2))
+        let later = t0.addingTimeInterval(10)
+        guardrail.began("The file is saved", at: later)
+        XCTAssertFalse(guardrail.isEcho("harbour walk sunday", at: later.addingTimeInterval(1)), "words of a line that ended long ago are the user's now")
+        XCTAssertTrue(guardrail.isEcho("the file is saved", at: later.addingTimeInterval(1)))
     }
 
     func testTryAgainStopsBeingACommandOnceTheCapsuleIsGone() {

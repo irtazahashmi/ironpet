@@ -143,6 +143,10 @@ package final class DesktopLiveSession {
     /// microphone is not reopened every few seconds and a long silence costs no memory.
     package var keepsListening = false
 
+    /// What the app said aloud. Words of a line that was playing while they were heard are dropped with their audio, before they can
+    /// start an early command or a request.
+    package var echo: DesktopEchoGuard?
+
     private var samples: [Float] = []
     private var level = DesktopSpeechLevel()
     private var text = ""
@@ -233,6 +237,19 @@ package final class DesktopLiveSession {
         }
     }
 
+    /// The audio so far was the app's own voice: start again with nothing heard, and drop a request that began on it.
+    private func dropEcho() {
+        if let guess { drop(guess) }
+        samples = []
+        textSamples = 0
+        level = DesktopSpeechLevel()
+        text = ""
+        previousClauses = []
+        heardWords = false
+        lastChangeAudio = 0
+        onCaption("")
+    }
+
     /// One line for all the drops. The system log cuts a long entry, and the total is what shows how often the early request was wasted.
     private func logDrops() {
         guard droppedCount > 0, !droppedLogged else { return }
@@ -269,6 +286,11 @@ package final class DesktopLiveSession {
             let started = now()
             guard let heard = try? await transcriber.transcribe(samples) else { return }
             if ended { return }
+            if let echo, !DesktopFastPath.normalize(heard).isEmpty, ran.isEmpty,
+               echo.isEcho(heard, from: now().addingTimeInterval(-audioSeconds - 0.5), to: now(), path: "live") {
+                dropEcho()
+                return
+            }
             textSamples = count
             previousClauses = DesktopClauses.split(text)
             if DesktopFastPath.normalize(heard) != DesktopFastPath.normalize(text) {

@@ -149,6 +149,8 @@ package final class DesktopFollowUpListener {
     /// New words are being said (true) or the sentence ended (false). Sound with no words never sets it.
     package var onSpeaking: (Bool) -> Void = { _ in }
     package var now: () -> Date = { Date() }
+    /// What the app said aloud. Words of a line that was playing while they were heard are dropped with their audio.
+    package var echo: DesktopEchoGuard?
 
     package private(set) var speaking = false
     private var level = DesktopSpeechLevel()
@@ -221,6 +223,12 @@ package final class DesktopFollowUpListener {
         if decodeDue {
             let count = samples.count
             guard let heard = try? await transcriber.transcribe(samples), !ended else { return }
+            // The app's own voice: forget this audio, so it is neither a sentence, an early "stop" nor a barge-in.
+            if let echo, !DesktopFastPath.normalize(heard).isEmpty,
+               echo.isEcho(heard, from: now().addingTimeInterval(-audioSeconds - 0.5), to: now(), path: "follow-up") {
+                reset()
+                return
+            }
             textSamples = count
             if DesktopFastPath.normalize(heard) != DesktopFastPath.normalize(text) {
                 lastChange = Double(count) / 16_000
@@ -242,6 +250,8 @@ package final class DesktopFollowUpListener {
         let sentence = text
         let arrived = firstWords ?? now()
         reset()
+        // The words may have been decoded after the voice stopped, so the last check goes by when they were first heard.
+        if let echo, echo.isEcho(sentence, from: arrived.addingTimeInterval(-DesktopEchoGuard.lag), to: now(), path: "follow-up end") { return }
         if accepts(sentence) { onSentence(sentence, arrived) }
     }
 

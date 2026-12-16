@@ -79,7 +79,6 @@ final class DesktopAgentController {
     private var escRelease: Task<Void, Never>?
     /// Reads replies aloud with the voice mode's voice, speed and output device.
     private let voice = SpeechPlayer()
-    private var voiceListener: AnyCancellable?
     /// The mode turned on or off. The app uses it so that voice mode and desktop mode never both hold the microphone.
     var onModeChange: (Bool) -> Void = { _ in }
     /// Voice mode holds the microphone, so desktop mode turns off.
@@ -162,10 +161,9 @@ final class DesktopAgentController {
         model.onOff = { [weak self] in self?.turnModeOff("the Off control") }
         agent.onBargeIn = { [weak self] in self?.voice.stop() }
         agent.locked = { WakeWordController.screenLocked() }
-        voiceListener = voice.$phase.removeDuplicates().sink { [weak self] phase in
-            guard let self, phase == .idle, self.agent.echo.isSpeaking else { return }
-            self.agent.echo.ended(at: Date())
-        }
+        // Every voice player writes what it says into the shared guard, so the chat's read-aloud and spoken updates are covered too.
+        agent.echo = .shared
+        agent.echo.log = { Self.log.notice($0) }
         model.onRetry = { [weak self] in
             guard let self, !self.requestText.isEmpty else { return }
             self.startFollowUpRequest(self.requestText)
@@ -241,7 +239,6 @@ final class DesktopAgentController {
         escRelease?.cancel()
         escRelease = nil
         voice.stop()
-        agent.echo.clear()
         stop(reason)
         closeFollowUp(force: true)
         if live != nil { endLive() }
@@ -280,7 +277,6 @@ final class DesktopAgentController {
         modeWatch = nil
         escRelease?.cancel()
         escRelease = nil
-        agent.echo.clear()
         voice.stop()
         onModeChange(false)
     }
@@ -288,7 +284,6 @@ final class DesktopAgentController {
     private func suspendMode(_ reason: String) {
         closeFollowUp(force: true)
         if live != nil { endLive() }
-        agent.echo.clear()
         voice.stop()
         showIdleListening()
     }
@@ -447,6 +442,7 @@ final class DesktopAgentController {
 
     private func makeLiveSession() -> DesktopLiveSession {
         let session = DesktopLiveSession(transcriber: LiveParakeet(), timing: timing, parseFast: { [weak self] in self?.agent.parseFast($0) })
+        session.echo = agent.echo
         session.keepsListening = mode.isOn
         live = session
         session.canRunEarly = { [weak self] in self?.agent.canRunEarly($0) ?? true }
@@ -488,7 +484,8 @@ final class DesktopAgentController {
     private func speechEnded() {
         guard liveMic != nil, quietReason() == nil else { return stopLiveMic() }
         let listener = DesktopFollowUpListener(transcriber: LiveParakeet())
-        listener.onSentence = { [weak self] text, _ in self?.sentence(text) }
+        listener.echo = agent.echo
+        listener.onSentence = { [weak self] text, arrived in self?.sentence(text, heardAt: arrived) }
         listener.onEarly = { [weak self] kind in self?.early(kind) }
         listener.onSpeaking = { [weak self] speaking in self?.agent.speechInProgress = speaking }
         followUp = listener
@@ -560,8 +557,8 @@ final class DesktopAgentController {
     }
 
     /// A finished sentence from the open microphone.
-    private func sentence(_ text: String) {
-        let heard = agent.hear(text)
+    private func sentence(_ text: String, heardAt: Date) {
+        let heard = agent.hear(text, heardAt: heardAt, path: "sentence")
         if heard != .ignored {
             model.heard = text
             heardGeneration += 1
@@ -694,6 +691,8 @@ final class DesktopAgentController {
 
     private func heard(_ text: String) {
         if let since = transcribingSince { timing.add("transcribe", since: since) }
+        // The one-shot recording may have opened while a reply was still playing. Its words are never a request.
+        if agent.echo.isEcho(text, from: started, to: Date(), path: "recorder") { return recordingEnded() }
         model.detail = text
         run(text, timing: timing)
     }
@@ -888,10 +887,8 @@ final class DesktopAgentController {
     /// Says a line with the voice mode's voice. The agent's own voice is remembered so it is never heard as a request.
     private func speak(_ line: String?) {
         guard let line, voice.isEnabled(), quietReason() == nil else { return }
-        // `speak` stops what was being read first, which ends the echo window of that line. Remember the new line after it, and only
-        // when something is read (a line with no prose starts nothing, and no end would ever come).
+        // The player writes the line into the echo guard when it starts reading and when it ends.
         voice.speak(line, id: UUID())
-        if voice.phase != .idle { agent.echo.began(line) }
     }
 
     private func ask(_ question: String) async -> Bool {

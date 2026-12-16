@@ -197,11 +197,12 @@ package final class DesktopAgent {
 
     /// A sentence the user said. While a request runs, "stop" and "wait" act at once and anything else waits for the model's next step.
     /// While a question waits, only a clear yes or no answers it. With nothing running, the sentence is a new request.
-    package func hear(_ text: String) -> DesktopHeard {
+    /// `heardAt` is when its words were first heard, so a sentence that was decoded late is still judged by when it was said.
+    package func hear(_ text: String, heardAt: Date? = nil, path: String = "hear") -> DesktopHeard {
         speechInProgress = false
         let arrived = now()
-        // The agent's own voice through the speakers is never a request, an interruption or an answer.
-        if echo.isEcho(text, at: arrived) { return .ignored }
+        // The app's own voice through the speakers is never a request, an interruption or an answer.
+        if echo.isEcho(text, from: (heardAt ?? arrived).addingTimeInterval(-DesktopEchoGuard.lag), to: arrived, path: path) { return .ignored }
         guard !Self.phantoms.contains(DesktopFastPath.normalize(text)), acceptsSentence(text) else { return .ignored }
         // The user talks over the agent's voice: it stops at once.
         if echo.isSpeaking { onBargeIn() }
