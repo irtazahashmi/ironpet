@@ -1046,7 +1046,6 @@ enum PreviewRenderer {
         let apiError = model(voiceModels([:]))
         apiError.voiceSelection = .api
         apiError.apiURL = "https://api.openai.com/v1"
-        apiError.apiKey = "sk-wrong"
         apiError.apiError = "The transcription server returned HTTP 401 (check the API key): Incorrect API key"
         let halfway = voiceModels([.transcription: .downloading(fraction: 0.67), .speech: .ready])
         let downloading = model(halfway, answer: OnboardingVoice.onDeviceAnswer)

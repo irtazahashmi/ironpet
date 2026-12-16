@@ -13,16 +13,23 @@ package protocol SecretStore: Sendable {
     func set(_ value: Data, service: String, account: String) throws
     /// Removes the value. Removing a missing one is not an error.
     func delete(service: String, account: String) throws
+    /// The accounts stored under `service`, for moving items into the combined item. Reads names only, so it never asks the user.
+    func accounts(service: String) throws -> [String]
 }
 
 /// Why a secret store did not hand over a value without asking the user.
 package enum SecretStoreError: Error, Equatable {
     /// Reading needs the user to answer a system prompt, and the caller asked for no prompt.
     case interactionNeeded
+    /// The user refused the system prompt. The store does not ask again in this run.
+    case denied
 }
 
 extension SecretStore {
     package var isSupported: Bool { true }
+
+    /// Stores that cannot list their items answer none.
+    package func accounts(service: String) throws -> [String] { [] }
 
     /// Stores that never prompt ignore `allowingPrompt`.
     package func get(service: String, account: String, allowingPrompt: Bool) throws -> Data? {
@@ -41,8 +48,11 @@ extension SecretStore {
     package func save(text: String, service: String, account: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         do {
-            try delete(service: service, account: account)
-            guard !trimmed.isEmpty else { return true }
+            // `set` replaces the value in place. A failed write leaves the earlier value, where delete-then-add would lose it.
+            guard !trimmed.isEmpty else {
+                try delete(service: service, account: account)
+                return true
+            }
             try set(Data(trimmed.utf8), service: service, account: account)
             return true
         } catch {
@@ -61,4 +71,10 @@ package final class InMemorySecretStore: SecretStore, @unchecked Sendable { // `
     package func get(service: String, account: String) throws -> Data? { lock.withLock { values["\(service)\u{0}\(account)"] } }
     package func set(_ value: Data, service: String, account: String) throws { lock.withLock { values["\(service)\u{0}\(account)"] = value } }
     package func delete(service: String, account: String) throws { lock.withLock { _ = values.removeValue(forKey: "\(service)\u{0}\(account)") } }
+    package func accounts(service: String) throws -> [String] {
+        lock.withLock { values.keys.compactMap { key in
+            let parts = key.components(separatedBy: "\u{0}")
+            return parts.count == 2 && parts[0] == service ? parts[1] : nil
+        }.sorted() }
+    }
 }

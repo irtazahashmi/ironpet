@@ -120,6 +120,8 @@ package final class IronPetAPI {
     /// The prompts ironpet sends on its own, for Settings → Prompts. Mac app only for now: not in `session.hello`.
     package let prompts: PromptsAPI
     package let voice: VoiceAPI
+    /// The saved API keys and which feature uses which, for Settings → API keys and every key drop-down. `AppDelegate` sets the Mac one.
+    package var apiKeys = APIKeys.unsupported
     /// The writing rules reply drafts follow, for Settings → Writing style and learning. Mac app only for now: not in `session.hello`.
     package let writingStyle: WritingStyleAPI
     package let today: TodayAPI

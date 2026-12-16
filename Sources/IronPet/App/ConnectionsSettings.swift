@@ -19,8 +19,6 @@ struct ConnectionsSettings: View {
 
 struct ConnectionsBody: View {
     @ObservedObject var composio: ComposioAPI
-    @State private var apiKey = ""
-    @State private var showKey = false
     @State private var connecting: String?
     @State private var disconnecting: String?
     @State private var notice: String?
@@ -46,14 +44,7 @@ struct ConnectionsBody: View {
                     notice = nil
                     Task { await composio.signIn(browser: ComposioBrowserSignIn.browser()) }
                 }
-                DisclosureGroup("Use my own API key", isExpanded: $showKey) {
-                    SecureField("Composio API key", text: $apiKey)
-                    Button("Save key") {
-                        composio.saveAPIKey(apiKey)
-                        apiKey = ""
-                    }
-                    .disabled(apiKey.trimmingCharacters(in: .whitespaces).isEmpty)
-                }
+                APIKeyPicker(use: .composio, label: "Use my own API key")
             case .signingIn:
                 HStack {
                     ProgressView().controlSize(.small)
@@ -61,6 +52,7 @@ struct ConnectionsBody: View {
                 }
             case .signedIn(let account):
                 LabeledContent("Signed in as", value: account)
+                if composio.usesAPIKey { APIKeyPicker(use: .composio, label: "API key") }
                 Button("Sign out") { composio.signOut() }
             }
         } header: {

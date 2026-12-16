@@ -81,7 +81,7 @@ extension Platform {
     @MainActor
     static func mac(meetings: MeetingRecorder, speech: SpeechOutput, capture: CaptureControl = UnsupportedCaptureControl(),
                     presence: PresenceSource? = nil) -> Platform {
-        Platform(secrets: KeychainSecretStore(), processes: POSIXProcessSpawner(), log: OSLogLog(),
+        Platform(secrets: CombinedSecretStore(backing: KeychainSecretStore(), legacy: KeychainSecretStore()), processes: POSIXProcessSpawner(), log: OSLogLog(),
                  appInfo: MacAppInfo(), clock: SystemClock(), meetings: meetings, capture: capture, speech: speech,
                  pets: MacPetAssets(), files: MacFileIntake(), presence: presence ?? MacPresenceSource(), opener: MacURLOpener(),
                  audio: MacAudioTranscoder())

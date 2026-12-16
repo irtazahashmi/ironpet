@@ -44,17 +44,24 @@ package enum BuiltinAgentProvider: String, CaseIterable, Identifiable, Sendable 
 /// The built-in agent's API keys, kept in the secret store (service `ironpet.builtin-agent`, one account per provider). A key is
 /// never written to `~/.ironpet`, to the agent's folder or to a log. It reaches the agent as an environment variable.
 package struct BuiltinAgentKeys: Sendable {
-    package init(store: SecretStore) { self.store = store }
+    /// With `registry` a key is the one selected in Settings, API keys (or an older item that has not moved yet). Without it the key
+    /// is the item of earlier versions, as on a host with no Settings.
+    package init(store: SecretStore, registry: APIKeys? = nil) {
+        self.store = store
+        self.registry = registry
+    }
 
     package static let service = "ironpet.builtin-agent"
 
     package var store: SecretStore
+    package var registry: APIKeys?
 
     /// Keys that never find anything, for owners the app has not wired yet and for tests that need no key.
     package static var unsupported: BuiltinAgentKeys { BuiltinAgentKeys(store: UnsupportedSecretStore()) }
 
     package func load(_ provider: BuiltinAgentProvider) -> String? {
-        store.text(service: Self.service, account: provider.rawValue)
+        if let registry { return registry.value(for: .builtin(provider)) }
+        return store.text(service: Self.service, account: provider.rawValue)
     }
 
     package func isSet(_ provider: BuiltinAgentProvider) -> Bool { load(provider) != nil }
@@ -62,10 +69,12 @@ package struct BuiltinAgentKeys: Sendable {
     /// Stores `key`, replacing any earlier one. A blank key removes it. Returns false when the store refused.
     @discardableResult
     package func save(_ key: String, for provider: BuiltinAgentProvider) -> Bool {
-        store.save(text: key, service: Self.service, account: provider.rawValue)
+        if let registry { return registry.saveOnMain(key, for: .builtin(provider)) }
+        return store.save(text: key, service: Self.service, account: provider.rawValue)
     }
 
     package func delete(_ provider: BuiltinAgentProvider) {
+        if let registry { registry.clearOnMain(.builtin(provider)); return }
         try? store.delete(service: Self.service, account: provider.rawValue)
     }
 

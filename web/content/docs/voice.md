@@ -53,7 +53,7 @@ Turn on **Voice notes** under **Settings → Voice → Talk to …** (your pet's
 | Voice notes | `voice.enabled` | Default off |
 | Base URL | `voice.baseUrl` | Default `http://localhost:8000/v1`. Without `/audio/transcriptions` |
 | Transcription model | `voice.model` | Default `mlx-community/parakeet-tdt-0.6b-v3`. Sent as the `model` field |
-| API key | none | Optional. Stored in the Keychain (`ironpet.voice`), never in `~/.ironpet` |
+| API key | none | Optional. A drop-down of the keys in **Settings → API keys**, with **Add new key…**. The value stays in the Keychain, never in `~/.ironpet` |
 | Voice shortcut | `hotkeys.voice` | Default <kbd>⌥⌘V</kbd>. Registered only while voice notes are on |
 | Dictation shortcut | `hotkeys.dictation` | Default <kbd>⌃⌥Space</kbd>, empty turns it off. Any key combination with ⌘, ⌥ or ⌃, a function key, <kbd>§</kbd> alone or with modifiers, or `fn` for Fn hold-to-talk. Registered only while voice notes are on. See [Dictation in other apps](#dictation-in-other-apps) |
 | Hold to talk | `voice.holdToTalk` | Default on: hold the shortcut to record and release to transcribe. Off: press once to start and again to stop |
