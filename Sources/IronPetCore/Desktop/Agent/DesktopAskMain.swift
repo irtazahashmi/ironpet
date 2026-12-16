@@ -13,7 +13,7 @@ package enum DesktopAskOutcome: Equatable {
 /// answer comes back as the tool result; a late answer still appears in the chat.
 @MainActor
 package final class DesktopMainAsker {
-    package enum Progress: Equatable { case queued, started }
+    package enum Progress: Equatable { case queued, started, needsApproval }
 
     /// The chat as the asker needs it: send a message, hear how its turn goes.
     package typealias Send = (String) async throws -> ChatSendOutcome
@@ -28,6 +28,12 @@ package final class DesktopMainAsker {
     package var limit: TimeInterval
 
     package private(set) var pending = false
+    /// Questions sent whose turn has not ended. The chat runs them in order, so when a turn ends and this reaches zero, that turn is
+    /// the newest question's. An end that leaves it above zero belongs to a question nobody waits for any more (a late answer).
+    private var outstanding = 0
+    private var ending: DesktopAskOutcome?
+    private var progress: (Progress) -> Void = { _ in }
+    private var stopListening: (() -> Void)?
 
     package init(limit: TimeInterval = DesktopMainAsker.defaultLimit, send: @escaping Send, listen: @escaping Listen,
                  sleep: @escaping (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }) {
@@ -37,26 +43,40 @@ package final class DesktopMainAsker {
         self.sleep = sleep
     }
 
+    /// One listener for the asker's life, so a turn that ends after its wait did still counts as ended.
+    private func hear(_ event: ChatTurnEvent) {
+        switch event {
+        case .queued: if pending { progress(.queued) }
+        case .started: if pending { progress(.started) }
+        case .approval: if pending { progress(.needsApproval) }
+        case .approvalDecided: break
+        case .finished(let text):
+            outstanding = max(0, outstanding - 1)
+            if pending, outstanding == 0 { ending = .answer(text ?? "") }
+        case .failed(let message):
+            outstanding = max(0, outstanding - 1)
+            if pending, outstanding == 0 { ending = .failed(message) }
+        }
+    }
+
     package func ask(_ question: String, shouldStop: @escaping () -> Bool, progress: @escaping (Progress) -> Void = { _ in }) async -> DesktopAskOutcome {
         guard !pending else { return .failed("a question to the main agent is already waiting") }
         pending = true
-        defer { pending = false }
-        var ending: DesktopAskOutcome?
-        let stopListening = listen { event in
-            switch event {
-            case .queued: progress(.queued)
-            case .started: progress(.started)
-            case .finished(let text): ending = .answer(text ?? "")
-            case .failed(let message): ending = .failed(message)
-            case .approval, .approvalDecided: break
-            }
-        }
-        defer { stopListening() }
+        ending = nil
+        self.progress = progress
+        defer { pending = false; self.progress = { _ in } }
+        if stopListening == nil { stopListening = listen { [weak self] event in self?.hear(event) } }
+        let behind = outstanding > 0
+        outstanding += 1
         do {
             let outcome = try await send(question)
-            if outcome == .ignored || outcome == .needsFolder { return .failed("the main agent could not take the question right now") }
-            if outcome == .queued { progress(.queued) }
+            if outcome == .ignored || outcome == .needsFolder || outcome == .toJob {
+                outstanding = max(0, outstanding - 1)
+                return .failed("the main agent could not take the question right now")
+            }
+            if outcome == .queued || behind { progress(.queued) }
         } catch {
+            outstanding = max(0, outstanding - 1)
             return .failed("the main agent could not take the question: \(error.localizedDescription)")
         }
         var waited: TimeInterval = 0
@@ -83,7 +103,11 @@ package final class DesktopMainAsker {
         }
     }
 
-    /// Whether `typed` repeats a stretch of `answer`: text that came from the main agent's answer is typed only after a yes.
+    /// Whether `typed` repeats a stretch of one of the `answers`: text that came from the main agent's answers is typed only after a yes.
+    package static func repeats(_ answers: [String], in typed: String) -> Bool {
+        answers.contains { repeats($0, in: typed) }
+    }
+
     package static func repeats(_ answer: String, in typed: String) -> Bool {
         let source = Array(answer.lowercased()), text = typed.lowercased()
         let window = 16
@@ -91,7 +115,7 @@ package final class DesktopMainAsker {
         var index = 0
         while index + window <= source.count {
             if text.contains(String(source[index..<index + window])) { return true }
-            index += 4
+            index += 1
         }
         return false
     }

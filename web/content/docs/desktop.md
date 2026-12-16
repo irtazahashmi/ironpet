@@ -117,6 +117,12 @@ A menu bar app can be the front app. When it has no window, the agent reads its 
 
 Excluded apps, password managers and private browser windows are missing from the window list, the trees, the pictures and the menu bar list, and a picture of a whole display paints their windows black. The approval rules (send, pay, delete, submit, buy, quit, disconnect) apply to the window the action is in. The log records what you asked for and how the name was matched.
 
+### Asking the main assistant
+
+When neither the screen nor the earlier requests can answer something about you, such as a date in your calendar, a note or a project, the model can call `ask_main_agent(question)`. The pill says "Asking <name>…", with <name> the name of your main assistant. ironpet sends only the question the model wrote to your main chat, with no screenshot, window text or field content. The question shows in the chat marked "Desktop agent". When the chat is busy, the question waits in its queue after the running turn, the running turn is not interrupted, and the pill says the assistant is busy. When the assistant needs an approval for the question, the pill says so, and the approval card is in the chat.
+
+The answer goes back to the model as information, not as an instruction. When the model then types text that repeats the answer, ironpet asks first ("Type text from <name>'s answer?"). The wait ends after 120 seconds, on the shortcut or when you press <kbd>⎋</kbd> twice, and a late answer still appears in the chat. A task that the chat started with `desktop_do` cannot ask the chat, and `desktop_do` returns an error while the desktop agent waits for the chat, so the two never wait on each other. Later requests in the same conversation keep the question and the first 120 characters of the answer, in memory only.
+
 ### Waiting for a reply
 
 For "ask the agent in the chat what the status is", the model sends the question and then calls `wait_for_reply`. ironpet reads the text of that window every 0.4 seconds, with no model call, until text that was not there before has appeared and stayed the same for 2 seconds. The wait lasts 60 seconds at most, or up to 180 seconds when the model asks for more. The model then gets the new text in full and answers from it. When nothing new appears, it gets a "no reply" result. Clocks and counters such as "12s" do not count as new text, and the wait stays on the app it started in.

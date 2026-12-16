@@ -547,9 +547,10 @@ final class DesktopAgentController {
     /// already going. The pill, the marker, the questions, pausing and stopping are the shortcut's.
     func runForChat(_ task: String) async -> DesktopAgentResult? {
         guard !recorder.isActive, live == nil else { return nil }
+        // Set only once this call owns the request. A refused second call must not clear the flag of the request that is running.
+        guard let running = begin(task, timing: DesktopTiming()) else { return nil }
         agent.startedByChat = true
         defer { agent.startedByChat = false }
-        guard let running = begin(task, timing: DesktopTiming()) else { return nil }
         let result = await withTaskCancellationHandler {
             await running.value
         } onCancel: {

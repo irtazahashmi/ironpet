@@ -58,6 +58,7 @@ ironpet sends nothing anywhere on its own, except:
 - **Speaker recognition models.** Turning on speaker recognition downloads about 21 MB of models from Hugging Face once.
 - **The desktop agent**, only with desktop control and voice notes on. Each request sends what you said, the front window's text (redacted) and sometimes a screenshot of it to Anthropic, with the built-in agent's key.
   It also sends up to 5 earlier requests from the last 10 minutes: your words, a short line per action and the answer, with no screen text or screenshot. They are kept in memory only, never on disk, and are gone after 10 minutes without a request, when ironpet quits, or on **New desktop conversation** in the pet's menu. The log keeps only how many were sent.
+  When the model calls `ask_main_agent`, only the question it wrote goes to your main chat agent, which sends it to the model you picked for the chat. No screenshot, window text or field content goes with it. The question and the answer stay in the chat's saved thread, marked as coming from the desktop agent. The desktop agent keeps the question and the first 120 characters of the answer in memory only.
 - **Telegram**, only if you turn it on. ironpet long-polls Telegram's Bot API for your own bot, so messages to and from it pass through Telegram's servers.
 - **The remote API**, only if you turn it on. It opens a listener on the network address you pick, for your paired phone. On public Wi-Fi, keep it off.
 

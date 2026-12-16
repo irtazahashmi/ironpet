@@ -61,6 +61,32 @@ final class DesktopAskMainTests: XCTestCase {
         XCTAssertEqual(result, .stopped)
     }
 
+    func testALateAnswerToAnEarlierQuestionIsNotTakenForTheNextOne() async {
+        let asker = asker(limit: 1)
+        script = [.started]
+        let first = await asker.ask("first?", shouldStop: { false })
+        XCTAssertEqual(first, .timedOut)
+        // The first turn ends after its wait did, then the second question's turn ends.
+        script = [.finished("answer to the first"), .finished("answer to the second")]
+        let second = await asker.ask("second?", shouldStop: { false })
+        XCTAssertEqual(second, .answer("answer to the second"))
+        XCTAssertEqual(sent, ["first?", "second?"])
+    }
+
+    func testAnApprovalInTheChatIsShownAsWaiting() async {
+        script = [.started, .approval(id: UUID(), title: "Read a file", detail: ""), .finished("ok")]
+        var progress: [DesktopMainAsker.Progress] = []
+        let result = await asker().ask("q", shouldStop: { false }, progress: { progress.append($0) })
+        XCTAssertEqual(result, .answer("ok"))
+        XCTAssertTrue(progress.contains(.needsApproval), "the user is told the chat waits for them")
+    }
+
+    func testAQuestionFromTheDesktopAgentIsNotSteeredIntoARunningTurn() {
+        let question = ChatSession.QueuedMessage(text: "q", attachments: [], origin: ChatOrigin(client: ChatOrigin.desktopClient, ref: "agent"))
+        XCTAssertFalse(question.steerable, "it waits for its own turn, so the running turn is not changed and the answer is to this question")
+        XCTAssertTrue(ChatSession.QueuedMessage(text: "q", attachments: [], origin: ChatOrigin(client: ChatOrigin.iosClient, ref: "x")).steerable)
+    }
+
     func testAFailedTurnIsAnError() async {
         script = [.failed("no model key")]
         let result = await asker().ask("q", shouldStop: { false })
@@ -129,11 +155,22 @@ final class DesktopAskMainTests: XCTestCase {
     }
 
     func testTheQuestionAndAShortAnswerAreKeptInMemoryOnly() async {
-        _ = makeAgent([[call("ask_main_agent", ["question": "When is my dentist?"]), call("done", ["summary": "Thursday."])]])
+        let provider = makeAgent([[call("ask_main_agent", ["question": "When is my dentist?"]), call("done", ["summary": "Thursday."])]])
         script = [.finished("Thursday at 10.")]
         agent.mainAsker = asker()
         agent.mainAgentName = { "Ghost" }
         _ = await agent.run(transcript: "dentist", timing: DesktopTiming())
         XCTAssertEqual(agent.earlierRequests, 1)
+        provider.script = [[call("done", ["summary": "ok"])]]
+        _ = await agent.run(transcript: "and now", timing: DesktopTiming())
+        let seen = String(describing: provider.histories.last ?? [])
+        XCTAssertTrue(seen.contains("asked Ghost: When is my dentist?"), "the next request sees the question")
+        XCTAssertTrue(seen.contains("Thursday at 10."), "and a short answer")
+    }
+
+    func testTextFromAnEarlierAnswerStillNeedsAYes() {
+        let answers = ["the first answer is the door code 4471", "something else entirely, unrelated to it"]
+        XCTAssertTrue(DesktopMainAsker.repeats(answers, in: "the door code 4471, thanks"), "an answer from before the latest one counts too")
+        XCTAssertFalse(DesktopMainAsker.repeats(answers, in: "a note I wrote myself"))
     }
 }

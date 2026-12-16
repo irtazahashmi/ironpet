@@ -52,8 +52,8 @@ package final class DesktopAgent {
     package var mainAgentName: () -> String = { "the main agent" }
     /// The chat started this request (`desktop_do`) and waits for it, so it must not wait on that chat turn in return.
     package var startedByChat = false
-    /// The last answer from the main agent, so text taken from it is typed only after a yes.
-    private var mainAnswer = ""
+    /// The latest answers from the main agent, so text taken from them is typed only after a yes. In memory only.
+    private var mainAnswers: [String] = []
     /// A question to the main agent is waiting.
     package var askingMain: Bool { mainAsker?.pending == true }
     /// A short line for the pill while the request runs.
@@ -546,7 +546,7 @@ package final class DesktopAgent {
             approved = true
         }
         if !approved, ["type_text", "set_value"].contains(call.name), let text = call.args["text"] as? String,
-           DesktopMainAsker.repeats(mainAnswer, in: text) {
+           DesktopMainAsker.repeats(mainAnswers, in: text) {
             guard await ask("Type text from \(mainAgentName())'s answer?") else {
                 return DesktopToolResult(text: "the user declined", isError: true, how: "declined", declined: true)
             }
@@ -577,12 +577,16 @@ package final class DesktopAgent {
         showTarget(nil)
         let started = now()
         let outcome = await asker.ask(question, shouldStop: { [weak self] in self?.stopped ?? true }, progress: { [weak self] progress in
-            if progress == .queued { self?.onStatus("\(name) is busy, waiting\u{2026}") }
+            switch progress {
+            case .queued: self?.onStatus("\(name) is busy, waiting\u{2026}")
+            case .started: self?.onStatus("Asking \(name)\u{2026}")
+            case .needsApproval: self?.onStatus("\(name) needs your answer in the chat\u{2026}")
+            }
         })
         waiting = false
         onStatus("Working")
         let (text, isError) = DesktopMainAsker.resultText(outcome, name: name)
-        if case .answer(let answer) = outcome { mainAnswer = answer }
+        if case .answer(let answer) = outcome, !answer.isEmpty { mainAnswers = Array((mainAnswers + [answer]).suffix(5)) }
         // Earlier requests keep the question and a short answer, in memory only.
         var short = ""
         if case .answer(let answer) = outcome { short = String(answer.replacingOccurrences(of: "\n", with: " ").prefix(120)) }
