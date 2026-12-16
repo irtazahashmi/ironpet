@@ -43,6 +43,8 @@ package protocol DesktopScreen: AnyObject {
     var unavailable: String? { get }
     /// Whether an app with this name is installed or running.
     func appExists(_ name: String) -> Bool
+    /// Whether another app's name starts with `name` and is longer ("mail" on the way to "Mailspring"), so the name may be unfinished.
+    func appNameContinues(_ name: String) -> Bool
     /// A new request starts: forget the ids and the last screenshot.
     func reset()
     /// Reads the front window. Element ids stay the same for the whole request.
@@ -62,4 +64,5 @@ package protocol DesktopScreen: AnyObject {
 extension DesktopScreen {
     /// The request ended. A screen that opened something (a menu) closes it.
     package func finish() async {}
+    package func appNameContinues(_ name: String) -> Bool { false }
 }

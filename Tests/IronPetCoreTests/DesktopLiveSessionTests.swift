@@ -20,9 +20,15 @@ final class DesktopLiveSessionTests: XCTestCase {
     /// Seconds of audio fed so far.
     var heard = 0.0
 
-    private func makeSession(parse: ((String) -> [DesktopToolCall]?)? = nil, words: @escaping (Double) -> String) {
-        let fast = DesktopFastPath(appExists: { $0.lowercased() == "safari" })
-        session = DesktopLiveSession(transcriber: FakeLiveTranscriber(words), timing: timing, parseFast: parse ?? { fast.parse($0) })
+    private func makeSession(parse: ((String) -> [DesktopToolCall]?)? = nil, apps: Set<String> = ["safari"], words: @escaping (Double) -> String) {
+        var fast = DesktopFastPath(appExists: { apps.contains(DesktopFastPath.normalize($0)) })
+        fast.appNameContinues = { name in
+            let wanted = DesktopFastPath.normalize(name)
+            return apps.contains { $0.count > wanted.count && $0.hasPrefix(wanted) }
+        }
+        let known = fast
+        session = DesktopLiveSession(transcriber: FakeLiveTranscriber(words), timing: timing, parseFast: parse ?? { known.parse($0) })
+        session.canRunEarly = { calls in !calls.contains { $0.name == "open_app" && known.appNameContinues($0.args["name"] as? String ?? "") } }
         session.runEarly = { [unowned self] calls in early.append(calls.map { $0.name + ":" + "\($0.args["name"] ?? $0.args["direction"] ?? $0.args["combo"] ?? "")" }); return nil }
         session.startRequest = { [unowned self] text, gate in
             requests.append((text, gate))
@@ -155,6 +161,38 @@ final class DesktopLiveSessionTests: XCTestCase {
         XCTAssertFalse(requests[0].gate.released, "1 s is not enough when the sentence trails off")
         await feed(0.5, speech: false)
         XCTAssertTrue(requests[0].gate.released)
+    }
+
+    // MARK: S103, an unfinished app name
+
+    func testAPauseInsideAnAppNameOpensNothingAndTheFullNameOpensOnlyThatApp() async {
+        makeSession(apps: ["walking mate", "safari"]) { seconds in seconds < 0.8 ? "open walking" : "open walking mate" }
+        await feed(0.6, speech: true)
+        await feed(0.2, speech: false)
+        XCTAssertTrue(early.isEmpty, "walking is not an app, so nothing opens")
+        await feed(0.5, speech: true)
+        await feed(0.2, speech: false)
+        XCTAssertEqual(early, [["open_app:walking mate"]], "only WalkingMate, once, and only when the name is whole")
+    }
+
+    func testMailOnTheWayToMailspringWaitsThroughAShortPause() async {
+        makeSession(apps: ["mail", "mailspring"]) { seconds in seconds < 0.9 ? "open mail" : "open mailspring" }
+        await feed(0.6, speech: true)
+        await feed(0.2, speech: false)
+        XCTAssertTrue(early.isEmpty, "mail is the start of Mailspring, so a 0.2 s pause does not open Mail")
+        await feed(0.3, speech: true)
+        await feed(0.5, speech: false)
+        XCTAssertEqual(early.first, ["open_app:mailspring"])
+        XCTAssertEqual(early.count, 1, "Mail never opened")
+    }
+
+    func testMailThenKnownSilenceOpensMail() async {
+        makeSession(apps: ["mail", "mailspring"]) { _ in "open mail" }
+        await feed(0.6, speech: true)
+        await feed(0.25, speech: false)
+        XCTAssertTrue(early.isEmpty)
+        await feed(0.2, speech: false)
+        XCTAssertEqual(early, [["open_app:mail"]], "after knownSilence the name is taken as it is")
     }
 
     // MARK: Sound that is not words

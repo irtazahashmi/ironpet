@@ -60,6 +60,8 @@ final class DesktopAgentController {
     private var followUp: DesktopFollowUpListener?
     private var micWindow = DesktopMicWindow()
     private var micWatch: Task<Void, Never>?
+    /// Counts the stops (Esc, the shortcut, the x). A follow-up request that waited for the old run to end checks it before it starts.
+    private var stopEpoch = 0
     /// Parakeet is loaded, so a press can listen live. False until the first warm-up ends, since the first load compiles the model.
     private var liveReady = false
     private var liveWarming = false
@@ -81,6 +83,7 @@ final class DesktopAgentController {
         self.keys = keys
         self.config = config
         agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { [weak screen] in screen?.appExists($0) ?? false }))
+        agent.fastPath.appNameContinues = { [weak screen] in screen?.appNameContinues($0) ?? false }
         wire()
     }
 
@@ -263,6 +266,7 @@ final class DesktopAgentController {
     private func makeLiveSession() -> DesktopLiveSession {
         let session = DesktopLiveSession(transcriber: LiveParakeet(), timing: timing, parseFast: { [weak self] in self?.agent.parseFast($0) })
         live = session
+        session.canRunEarly = { [weak self] in self?.agent.canRunEarly($0) ?? true }
         agent.beginLive(timing: timing)
         session.runEarly = { [weak self] calls in await self?.agent.runEarly(calls) }
         session.startRequest = { [weak self] text, gate in await self?.startHeldRequest(text, gate: gate) ?? DesktopAgentResult(kind: .stopped, path: "stopped", summary: "Stopped.") }
@@ -365,14 +369,20 @@ final class DesktopAgentController {
         }
     }
 
-    /// A request from the open microphone, after the one that is winding down has ended.
+    /// A request from the open microphone, after the one that is winding down has ended. Esc, the shortcut and the x end it before it
+    /// starts: `stop` moves `stopEpoch`, and a request that waited through a stop is dropped.
     private func startFollowUpRequest(_ text: String) {
+        let epoch = stopEpoch
+        // The microphone stays open for the request that is about to start, so the watch cannot close it in the gap.
+        if followUp != nil { micWindow.runStarted() }
         Task { [weak self] in
-            for _ in 0..<150 where self?.agent.isRunning == true { try? await Task.sleep(nanoseconds: 20_000_000) }
-            guard let self, self.followUp != nil || self.agent.isRunning == false else { return }
+            for _ in 0..<150 where self?.agent.isRunning == true && self?.stopEpoch == epoch { try? await Task.sleep(nanoseconds: 20_000_000) }
+            guard let self, self.stopEpoch == epoch else { return }
             self.started = Date()
             self.timing = DesktopTiming(started: self.started)
             self.run(text, timing: self.timing)
+            // The agent was busy and the request never started, so the grace for the microphone starts now.
+            if self.followUp != nil, !self.agent.isRunning { self.micWindow.runEnded(at: Date()) }
         }
     }
 
@@ -405,6 +415,7 @@ final class DesktopAgentController {
 
     /// Stops listening or acting. Nothing more runs, and a question that waits is answered no.
     func stop(_ reason: String) {
+        stopEpoch += 1
         closeFollowUp()
         if recorder.isActive { recorder.cancel() }
         if live != nil { endLive() }
@@ -528,13 +539,15 @@ final class DesktopAgentController {
     private func finished(_ result: DesktopAgentResult) {
         marker.hide()
         removeMonitor()
-        if followUp != nil { micWindow.runEnded(at: Date()) }
+        if followUp != nil, !agent.isRunning { micWindow.runEnded(at: Date()) }
         // A sentence the model never read becomes the next request.
         if let leftover = agent.takeLeftover() { startFollowUpRequest(leftover) }
         switch result.kind {
         case .done:
             model.mode = .finished
         case .ignored:
+            // Nothing came of it, so the microphone does not stay open with no pill to show its sign.
+            closeFollowUp()
             pill.dismiss()
             return
         case .failed, .stopped, .declined:

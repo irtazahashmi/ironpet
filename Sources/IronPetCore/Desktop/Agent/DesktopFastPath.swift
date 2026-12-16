@@ -5,6 +5,9 @@ package struct DesktopFastPath {
     /// Whether an app with this name is installed or running, for "open Safari".
     package var appExists: (String) -> Bool
 
+    /// Another app's name starts with this one and is longer. A finished-looking "open mail" may be on the way to "Mailspring".
+    package var appNameContinues: (String) -> Bool = { _ in false }
+
     package init(appExists: @escaping (String) -> Bool = { _ in false }) { self.appExists = appExists }
 
     package static let again: Set<String> = ["again", "do it again", "repeat", "repeat that", "one more time", "once more"]

@@ -275,6 +275,17 @@ final class DesktopFollowUpTests: XCTestCase {
         XCTAssertEqual(screen.performed.count, 1)
     }
 
+    func testASentenceNobodyReadIsDroppedByAStopAndDoesNotBecomeARequest() async {
+        makeAgent([[call("press", ["id": 2]), call("press", ["id": 2])], [call("done")]])
+        screen.during = { [unowned self] _ in
+            XCTAssertEqual(agent.hear("fix the typo"), .queued)
+            agent.stop(reason: "Esc")
+        }
+        let result = await run()
+        XCTAssertEqual(result.kind, .stopped)
+        XCTAssertNil(agent.takeLeftover(), "Esc stops everything, so the queued sentence does not start a request")
+    }
+
     func testWaitPausesAndAWaitWithMoreWordsGoesToTheModel() async {
         makeAgent([[call("press", ["id": 2])], [call("done")]])
         var states: [DesktopHeard] = []

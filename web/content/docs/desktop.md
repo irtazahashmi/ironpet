@@ -133,6 +133,20 @@ With **Act while I talk** on, ironpet transcribes on the Mac while you speak and
 
 The first time, Parakeet loads in the background, and the first load on a Mac compiles the model, which can take minutes. Until it is loaded, and whenever Act while I talk is off, the shortcut records the request and waits out the end pause as described above.
 
+Until the first sound arrives, the pill says "Starting the microphone…" and then "Listening…". The first microphone start after a launch is prepared in the background once you have allowed the microphone, without starting it, so the microphone indicator stays off until you press the shortcut.
+
+### Talking while it works
+
+With **Act while I talk** on, the microphone stays open after you finish the request, while it runs and for 6 seconds after it ends. A red microphone in the pill shows it is open. Each sentence you say then goes to the agent without the shortcut.
+
+- "Stop", "cancel" or "never mind" at the start of a sentence stops the request at once. "Wait" or "hold on" pauses it, and the shortcut resumes it. "Stop that, open Calendar instead" stops, then runs the rest as a new request.
+- Any other sentence goes to the model before its next step. The model decides whether to continue, change course or stop. Actions that already ran stay done. While you are still saying new words, or a sentence has not been read yet, the next action waits for up to 5 seconds. Sound with no words holds nothing.
+- A question before sending, deleting or paying is answered by a clear "yes" or "no". Other speech does not answer it.
+- With nothing running, a sentence during the 6 seconds is a new request.
+- <kbd>⎋</kbd>, the shortcut and the x in the pill stop the request and close the microphone. A call or a meeting closes it too.
+
+The log has one row per mid-task sentence with the time the model took to see it and what followed. It does not contain the words.
+
 ### From the chat
 
 A chat agent can start the same loop with `desktop_do(task)`, for a multi-step task in the front window ("click Merge in the open PR"). The loop shows the same pill and marker, asks before sending, deleting or paying, pauses on your keyboard or mouse, and stops on <kbd>⎋</kbd> twice, or on the shortcut when Voice is on. The tool returns when the loop ends. A task you stop or refuse comes back as an error, so the agent cannot report it as done. A second call while the loop is running, or while the shortcut is recording, returns a busy error. It does not need Voice, only Desktop control and the model you picked for the desktop agent.

@@ -45,6 +45,15 @@ final class LiveDesktopAppLauncher: DesktopAppLauncher {
     /// so nothing opens while the user is still speaking.
     func exists(_ name: String) -> Bool { DesktopNameMatch.exact(Self.stripped(name), among: candidates().map(\.name)) != nil }
 
+    func nameContinues(_ name: String) -> Bool {
+        let wanted = DesktopNameMatch.normalize(Self.stripped(name))
+        guard !wanted.isEmpty else { return false }
+        return candidates().contains { candidate in
+            let other = DesktopNameMatch.normalize(candidate.name)
+            return other.count > wanted.count && other.hasPrefix(wanted)
+        }
+    }
+
     func openResult(_ name: String) async -> DesktopAppOpen {
         let all = candidates()
         switch DesktopNameMatch.resolve(Self.stripped(name), candidates: all.map { [$0.name] }) {

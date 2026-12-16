@@ -4,6 +4,8 @@ import Foundation
 @MainActor
 package protocol DesktopAppLauncher: AnyObject {
     func exists(_ name: String) -> Bool
+    /// Another app's normalized name starts with this one and is longer.
+    func nameContinues(_ name: String) -> Bool
     /// Opens or switches to the app and returns its name, or nil when there is none by that name.
     func open(_ name: String) async -> String?
     /// Like `open`, but says why nothing opened: several apps match the name, or none does and these are the closest.
@@ -17,6 +19,7 @@ package enum DesktopAppOpen: Equatable {
 }
 
 extension DesktopAppLauncher {
+    package func nameContinues(_ name: String) -> Bool { false }
     package func openResult(_ name: String) async -> DesktopAppOpen {
         if let opened = await open(name) { return .opened(opened) }
         return .notFound(closest: [])
@@ -55,6 +58,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
     package var unavailable: String? { service.accessibilityProblem }
 
     package func appExists(_ name: String) -> Bool { launcher.exists(name) }
+    package func appNameContinues(_ name: String) -> Bool { launcher.nameContinues(name) }
 
     package func reset() {
         registry = DesktopIdRegistry()

@@ -290,6 +290,11 @@ package final class DesktopAgent {
     /// The calls for a spoken clause when it is a fast-path phrase, with "again" repeating the last request.
     package func parseFast(_ text: String) -> [DesktopToolCall]? { fastPath.parse(text, last: lastCalls) }
 
+    /// Whether the calls may run before the user is sure to be done. An open_app whose name another app's name continues waits.
+    package func canRunEarly(_ calls: [DesktopToolCall]) -> Bool {
+        !calls.contains { $0.name == "open_app" && fastPath.appNameContinues($0.args["name"] as? String ?? "") }
+    }
+
     /// Runs the calls of clauses the user finished while still talking, on the front window. They go through the same checks as any
     /// call (the marker, the question, pausing, stopping). Returns the first failure, or nil. Runs nothing and returns an error while a request runs.
     package func runEarly(_ calls: [DesktopToolCall]) async -> String? {
@@ -361,6 +366,9 @@ package final class DesktopAgent {
     package func stop(reason: String) {
         guard state != .idle else { return }
         stopped = true
+        // A sentence the model never read is dropped with the request, so it does not come back as a new request after the stop.
+        for index in midTask.indices where midTask[index].outcome == nil && midTask[index].seen == nil { midTask[index].outcome = "dropped by the stop" }
+        spoken = []
         task?.cancel()
         dismissConfirmation()
         showMarker(nil)

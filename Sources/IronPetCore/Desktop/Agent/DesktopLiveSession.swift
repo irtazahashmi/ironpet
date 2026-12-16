@@ -169,6 +169,9 @@ package final class DesktopLiveSession {
         init(text: String) { self.text = text }
     }
 
+    /// False for calls that must wait for the user to finish, such as open_app on a name that is the start of another app's name.
+    package var canRunEarly: ([DesktopToolCall]) -> Bool = { _ in true }
+
     package init(transcriber: any DesktopLiveTranscribing, timing: DesktopTiming, parseFast: @escaping (String) -> [DesktopToolCall]?) {
         self.transcriber = transcriber
         self.timing = timing
@@ -293,7 +296,7 @@ package final class DesktopLiveSession {
         // "again" inside a longer sentence means something else.
         if clauses.count > 1, DesktopFastPath.isAgain(clause) { return }
         let known = settled && level.silence(atLeast: Self.knownSilence)
-        guard known || (finished && calls.allSatisfy(Self.safeEarly)) else { return }
+        guard known || (finished && calls.allSatisfy(Self.safeEarly) && canRunEarly(calls)) else { return }
         run(clause, calls)
     }
 
