@@ -131,6 +131,25 @@ final class DesktopOverlayCanvas: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    /// Text and images follow the screen's scale, now and after the window moves to another display or the resolution changes.
+    private var screenScale: CGFloat { window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2 }
+
+    private func applyScale() {
+        let scale = screenScale
+        layer?.contentsScale = scale
+        for item in [label, flame, outline, dropOutline] as [CALayer] { item.contentsScale = scale }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        applyScale()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyScale()
+    }
+
     private func path(for shape: Shape) -> (CGPath, CGRect) {
         switch shape {
         case .outline(let rect):
@@ -156,6 +175,7 @@ final class DesktopOverlayCanvas: NSView {
         }
         if effect == .drag { outline.lineDashPattern = [6, 4]; outline.fillColor = nil } else { outline.lineDashPattern = nil; outline.fillColor = orange.withAlphaComponent(0.10).cgColor }
         let width = min(260, CGFloat(text.count) * 7 + 18)
+        applyScale()
         label.string = text
         label.frame = CGRect(x: 9, y: 4, width: width - 18, height: 16)
         labelBack.bounds = CGRect(x: 0, y: 0, width: width, height: 24)

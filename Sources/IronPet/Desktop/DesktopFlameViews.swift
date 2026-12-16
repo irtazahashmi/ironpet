@@ -58,9 +58,11 @@ struct LanternDrawing: View {
     var flameHeight: Double
     var lit: Bool
     var blue = false
+    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        let metal = Color(white: 0.2)
+        // Dark metal on a light wallpaper, light metal on a dark one, and a thin outline of the other tone so it reads on any background.
+        let metal = scheme == .dark ? Color(white: 0.86) : Color(white: 0.2)
         ZStack {
             // Handle
             Path { path in
