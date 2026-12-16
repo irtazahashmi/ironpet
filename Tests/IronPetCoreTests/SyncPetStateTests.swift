@@ -96,7 +96,7 @@ final class SyncPetStateTests: XCTestCase {
         XCTAssertNil(state.bubbles.first?.expires)
     }
 
-    /// A bubble whose buttons only the Mac may press keeps its text and says so, with no buttons.
+    /// A bubble whose buttons only the Mac may press keeps its title and subtitle and says so, with no buttons, body or lines.
     func testABubbleOnlyTheMacMayAnswerKeepsNoButtons() async throws {
         let mac = try Mac(root: directory)
         show(bubble("m1", macOnly: true), on: mac)
@@ -106,6 +106,8 @@ final class SyncPetStateTests: XCTestCase {
         let state = try XCTUnwrap(phoneState(phone, of: mac))
         XCTAssertEqual(state.bubbles.first?.macOnly, true)
         XCTAssertEqual(state.bubbles.first?.actions, [])
+        XCTAssertNil(state.bubbles.first?.body, "a permission request's detail can hold a command")
+        XCTAssertEqual(state.bubbles.first?.lines, [])
     }
 
     func testAPhoneThatNeverSyncedHasNoStateAndNeverShowsAnotherMacs() async throws {
@@ -179,7 +181,7 @@ final class SyncPetStateTests: XCTestCase {
     // MARK: Bounds and privacy
 
     /// The state is cut to `maxPetBubbles` bubbles and each text to a length, and only what a card draws is part of it.
-    func testTheRecordIsBoundedAndCarriesOnlyWhatTheScreenDraws() {
+    func testTheRecordIsBoundedAndCarriesOnlyWhatTheScreenDraws() async {
         let long = String(repeating: "x", count: 5000)
         let bubbles = (0..<30).map {
             RemoteBubble(id: "b\($0)", title: long, subtitle: long, body: long, lines: Array(repeating: long, count: 20),

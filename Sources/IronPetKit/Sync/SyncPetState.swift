@@ -47,7 +47,8 @@ extension SyncLog {
         func cut(_ text: String, _ limit: Int = petTextLimit) -> String { String(text.prefix(limit)) }
         let bubbles = state.bubbles.prefix(maxPetBubbles).map { bubble in
             RemoteBubble(id: cut(bubble.id, 200), symbol: cut(bubble.symbol, 100), title: cut(bubble.title), subtitle: bubble.subtitle.map { cut($0) },
-                         body: bubble.body.map { cut($0) }, lines: bubble.lines.prefix(maxPetBubbleLines).map { cut($0) },
+                         body: bubble.macOnly ? nil : bubble.body.map { cut($0) },
+                         lines: bubble.macOnly ? [] : bubble.lines.prefix(maxPetBubbleLines).map { cut($0) },
                          actions: bubble.actions.prefix(maxPetBubbleActions).map { RemoteBubbleAction(id: cut($0.id, 200), title: cut($0.title, 100), style: cut($0.style, 20)) },
                          macOnly: bubble.macOnly)
         }
