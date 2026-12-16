@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { AppStoreBadge } from "@/components/AppStoreBadge";
 import { useRelease } from "@/components/ReleaseProvider";
@@ -210,17 +209,6 @@ export function InstallSection({ release: initialRelease }: { release: Release }
 
           <p className="install-note">Requires Xcode command line tools, Bun, and npm.</p>
         </article>
-      </div>
-
-      <div className="install-footer-links">
-        <Link className="install-footer-pill" href="/download/">
-          <span>All download options &amp; checksums</span>
-          <span aria-hidden="true">→</span>
-        </Link>
-        <Link className="install-footer-pill" href="/docs/getting-started/">
-          <span>Two-minute getting started guide</span>
-          <span aria-hidden="true">→</span>
-        </Link>
       </div>
     </div>
   );
