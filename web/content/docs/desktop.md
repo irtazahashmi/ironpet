@@ -118,6 +118,14 @@ The first time, Parakeet loads in the background, and the first load on a Mac co
 
 A chat agent can start the same loop with `desktop_do(task)`, for a multi-step task in the front window ("click Merge in the open PR"). The loop shows the same pill and marker, asks before sending, deleting or paying, pauses on your keyboard or mouse, and stops on <kbd>⎋</kbd> twice, or on the shortcut when Voice is on. The tool returns when the loop ends. A task you stop or refuse comes back as an error, so the agent cannot report it as done. A second call while the loop is running, or while the shortcut is recording, returns a busy error. It does not need Voice, only Desktop control and the model you picked for the desktop agent.
 
+### Earlier requests
+
+"No, the other one" and "an hour later" work because each request carries up to 5 earlier ones from the last 10 minutes. For each earlier request ironpet sends your words, a short line per action it took (such as `press "Cancel"` or `open_url "https://example.com/a"`) and the answer it gave. It sends no screen text and no screenshot from an earlier request, and it never sends typed text, password field names or the query part of a web address. A request that waited for a reply is kept as "waited for the reply", with the answer it gave, not the reply text.
+
+This applies to every model you can pick, to requests you speak and to `desktop_do`. A phrase that skips the model, such as "scroll down", is kept too. Noise and a request you talked over are not.
+
+The conversation ends when you stop talking to the agent for 10 minutes, when ironpet quits, or when you choose **New desktop conversation** in the pet's menu. That item shows how many requests it remembers, and is hidden when there are none. Voice mode and the chat have their own memory and do not use this one.
+
 ### The timing table
 
 Every request writes one table to the log, with a row per step (listen, transcribe, tree read, each model turn, each action) and two totals, from the shortcut and from your last word. Read it with:
@@ -125,6 +133,8 @@ Every request writes one table to the log, with a row per step (listen, transcri
 ```sh
 log show --last 5m --predicate 'subsystem == "com.ironpet" && category == "desktop-agent"'
 ```
+
+When earlier requests are sent along, the table has one more row, `conversation`, with how many. It holds only that count.
 
 A request that listened live has these rows in place of listen and transcribe:
 
