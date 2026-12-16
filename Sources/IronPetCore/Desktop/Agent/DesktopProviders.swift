@@ -2,7 +2,7 @@ import Foundation
 
 /// Where the desktop agent's model comes from.
 package enum DesktopAgentProvider: String, Codable, CaseIterable, Identifiable, Sendable {
-    /// The Anthropic Messages API with the key from Settings, General, Built-in agent.
+    /// The Anthropic Messages API with the key picked in Settings (the built-in agent's key when none is picked).
     case anthropic
     /// OpenAI Chat Completions with the OpenAI key from the same place.
     case openai
@@ -62,11 +62,11 @@ package struct DesktopProviders: Sendable {
         case .anthropic:
             guard hasKey(.anthropic) else { return .missing(Self.missingAnthropicKey) }
             let keys = keys
-            return .ready(AnthropicDesktopProvider(model: model, key: { keys.load(.anthropic) }, transport: transport))
+            return .ready(AnthropicDesktopProvider(model: model, key: { keys.desktopKey(.anthropic) }, transport: transport))
         case .openai:
             guard hasKey(.openai) else { return .missing(Self.missingOpenAIKey) }
             let keys = keys
-            return .ready(OpenAIDesktopProvider(model: model, key: { keys.load(.openai) }, transport: transport))
+            return .ready(OpenAIDesktopProvider(model: model, key: { keys.desktopKey(.openai) }, transport: transport))
         case .chatgpt:
             guard let codex, codex.isInstalled else { return .missing(Self.missingCodex) }
             return .ready(CodexDesktopProvider(model: model, server: codex))
@@ -74,6 +74,13 @@ package struct DesktopProviders: Sendable {
     }
 
     private func hasKey(_ provider: BuiltinAgentProvider) -> Bool {
-        keys.load(provider).map { !$0.isEmpty } ?? false
+        keys.desktopKey(provider).map { !$0.isEmpty } ?? false
+    }
+}
+
+extension BuiltinAgentKeys {
+    /// The key the desktop agent uses for `provider`: the one picked in its own settings, else the built-in agent's key for it.
+    package func desktopKey(_ provider: BuiltinAgentProvider) -> String? {
+        registry?.selectedValue(for: .desktopAgent) ?? load(provider)
     }
 }

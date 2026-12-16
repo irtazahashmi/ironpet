@@ -24,6 +24,10 @@ final class DashboardsModel: SocketModel {
     /// What the last Approve or Deny said went wrong, in the Mac's words. A conflict means the request changed after it was shown.
     private(set) var decisionNotice: String?
 
+    /// The client of the Mac that runs a dashboard, when that is not the Mac this list talks to. An Approve or Deny goes there and is
+    /// saved there: only the host's approvals count. Nil keeps the list's own client.
+    @ObservationIgnored var hostClient: (RemoteDashboard) -> IronPetClient? = { _ in nil }
+
     override func reload() async {
         if localOnly, let local {
             dashboards = (try? local.list()) ?? []
@@ -51,14 +55,20 @@ final class DashboardsModel: SocketModel {
     }
 
     /// Approves exactly what the dashboard showed. The Mac refuses a list that is no longer the pending one, and the phone then shows the new one.
-    func approve(_ dashboard: RemoteDashboard) async { await decide(dashboard) { try await self.client.approveDashboard(id: dashboard.id, tokens: dashboard.pendingTokens) } }
+    func approve(_ dashboard: RemoteDashboard) async {
+        let target = hostClient(dashboard) ?? client
+        await decide(dashboard) { try await target.approveDashboard(id: dashboard.id, tokens: dashboard.pendingTokens) }
+    }
 
-    func deny(_ dashboard: RemoteDashboard) async { await decide(dashboard) { try await self.client.denyDashboard(id: dashboard.id, tokens: dashboard.pendingTokens) } }
+    func deny(_ dashboard: RemoteDashboard) async {
+        let target = hostClient(dashboard) ?? client
+        await decide(dashboard) { try await target.denyDashboard(id: dashboard.id, tokens: dashboard.pendingTokens) }
+    }
 
     private func decide(_ dashboard: RemoteDashboard, _ call: @escaping () async throws -> RemoteDashboard) async {
         decisionNotice = nil
-        // A decision is the Mac's, and cannot sync. With the Mac away nothing is sent and nothing changes.
-        guard !showsLocal else { decisionNotice = NeedsMac.message; return }
+        // A decision is the host's, and cannot sync. With the host away nothing is sent and nothing changes.
+        guard !showsLocal || hostClient(dashboard) != nil else { decisionNotice = NeedsMac.message; return }
         var conflict = false
         let result = await run { () async throws -> RemoteDashboard? in
             do { return try await call() } catch ClientError.api(let status, _, _) where status == 409 { conflict = true; return nil }
@@ -92,6 +102,8 @@ final class DashboardViewModel: SocketModel {
     private(set) var showsLocal = false
     /// The phone's tabs read only the synced copy: the view never asks a Mac.
     @ObservationIgnored var localOnly = false
+    /// The name of the Mac that runs this dashboard, for "Runs on <name>, not reachable". Nil when the phone does not know it.
+    @ObservationIgnored var hostName: String?
     /// What the last tap said went wrong, in the Mac's words.
     var notice: String?
     /// The chat tab opens when a tap sent the pet a prompt.
@@ -140,12 +152,21 @@ final class DashboardViewModel: SocketModel {
 
     /// The person answered the question the script waits on. The Mac carries on and tells this screen what changed.
     func answer(_ question: DashboardConfirm, yes: Bool) async {
+        guard hostNotice == nil else { return }
         view?.confirm = nil
         _ = await run({ try await self.client.dashboardAnswer(id: self.id, confirm: question.id, yes: yes) })
     }
 
+    /// "Runs on <name>, not reachable" while the view is a saved copy of a dashboard whose host the phone knows, or the Mac that
+    /// answered said so itself (`RemoteDashboardView.notice`). Taps do nothing then and nothing is queued.
+    var hostNotice: String? {
+        if let notice = view?.notice { return notice }
+        guard showsLocal else { return nil }
+        return (hostName ?? view?.dashboard.hostName).map(RemoteDashboardView.notReachable)
+    }
+
     /// True while the Mac's script can go back, so the screen's back gestures call `back()` instead of leaving. Never from the phone's copy.
-    var canGoBack: Bool { view?.canGoBack == true && !showsLocal }
+    var canGoBack: Bool { view?.canGoBack == true && !showsLocal && view?.notice == nil }
 
     /// The back button or the edge swipe on a dashboard that can go back: the Mac runs the script's `back(cx)` and the screen draws the list again.
     func back() async {
@@ -157,6 +178,7 @@ final class DashboardViewModel: SocketModel {
 
     func tap(_ handler: String, value: String? = nil) async {
         // The copy of a view has no Mac behind it. A tap sends no request, changes nothing and says it needs the Mac.
+        guard hostNotice == nil else { return }
         guard !showsLocal else { notice = NeedsMac.message; return }
         guard let result = await run({ try await self.client.dashboardClick(id: self.id, handler: handler, value: value) }) else { return }
         notice = result.error

@@ -99,7 +99,6 @@ final class OnboardingModel: ObservableObject {
     /// The card the user has highlighted and not confirmed yet.
     @Published var voiceSelection: VoiceChoice?
     @Published var apiURL = ""
-    @Published var apiKey = ""
     @Published var apiChecking = false
     @Published var apiError: String?
     @Published var tryingVoice = false

@@ -331,6 +331,9 @@ public protocol SpeechModelProviding: Sendable {
 public protocol SpeechTranscribing: Sendable {
     /// 16 kHz mono samples in the range -1 to 1. Segment times are seconds from the first sample.
     func transcribe(samples: [Float]) async throws -> [TimedSegment]
+    /// The same with a prompt that names the terms to spell (`SpokenVocabulary.prompt`). A model that takes no prompt ignores it, and
+    /// the text is corrected afterwards either way. The default ignores it.
+    func transcribe(samples: [Float], prompt: String?) async throws -> [TimedSegment]
     /// Loads the model, so the first `transcribe` does not wait for it. A call while a load runs joins it. The default does nothing.
     func warmUp() async throws
     /// Drops the loaded model and its memory. The next `transcribe` or `warmUp` loads it again. The default does nothing.
@@ -338,6 +341,7 @@ public protocol SpeechTranscribing: Sendable {
 }
 
 extension SpeechTranscribing {
+    public func transcribe(samples: [Float], prompt: String?) async throws -> [TimedSegment] { try await transcribe(samples: samples) }
     public func warmUp() async throws {}
     public func unload() async {}
 }

@@ -1215,7 +1215,7 @@ package final class ChatSession {
             var built = Self.preambleBuilder(workspace, prompt)
             if let handoff, let notes = built { built = SessionHandoff.insert(handoff, into: notes) }
             if let devices = ChatDevices.shared?.current() { built = [built, devices.agentBlock].compactMap { $0 }.joined(separator: "\n\n") }
-            return Self.withInstructions(self.instructions, built)
+            return Self.withWordList(Self.withInstructions(self.instructions, built))
         } : nil
         var preamble: String?
         if client == nil { preamble = buildPreamble?() }
@@ -1232,7 +1232,8 @@ package final class ChatSession {
         // Pending notices go with this turn once. What the user, a client or a tool wrote cannot contain a genuine meta tag.
         for index in items.indices where items[index].meta != nil && items[index].metaSent != true { items[index].metaSent = true }
         let sent = MetaTag.escape(Self.outgoingPrompt(text: prompt, reply: reply, selection: selection))
-        var text = silent ? MetaTag.triggerLead : ReplySpeech.prompt(sent, on: turnSpeaks || turnReadAloudBySender)
+        // A dictated or voice-mode message ends with the spoken marker, so the agent knows a misheard word may be the transcript's.
+        var text = silent ? MetaTag.triggerLead : ReplySpeech.prompt(WordListAgent.marked(sent, spoken: spokenTurn), on: turnSpeaks || turnReadAloudBySender)
         if !pendingMeta.isEmpty { text += "\n\n" + MetaTag.block(pendingMeta) }
         run(ACPTurn(prompt: text, preamble: preamble, workspace: workspace, resume: agentSessionID, model: modelForTurn,
                     images: shots.filter(FolderFileIntake.isImageFile), files: shots.filter { !FolderFileIntake.isImageFile($0) }),
@@ -1253,6 +1254,12 @@ package final class ChatSession {
         let block = "<agent_instructions>\n\(text)\n</agent_instructions>"
         guard let preamble, !preamble.isEmpty else { return block }
         return preamble + "\n\n" + block
+    }
+
+    /// `preamble` with the word list instruction after it. Only a chat session gets it, not a job or an automation.
+    package nonisolated static func withWordList(_ preamble: String?) -> String? {
+        guard let preamble, !preamble.isEmpty else { return WordListAgent.instructions }
+        return preamble + "\n\n" + WordListAgent.instructions
     }
 
     /// Builds the memory notes for a new agent session. A test replaces it to make the build slow.

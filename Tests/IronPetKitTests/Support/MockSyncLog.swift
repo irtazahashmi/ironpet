@@ -94,6 +94,82 @@ final class MockSyncLog: @unchecked Sendable {
                 "summary": text(agent.summary), "updated": String(agent.updated.timeIntervalSince1970)]
     }
 
+    /// The alerts the Mac has open, as it logs them: a record `<node>/<id>` for each, with the fields the Alerts screen draws, only for what
+    /// changed since the last call, and a delete for an alert that closed.
+    func setAlerts(_ alerts: [RemoteAlert]) {
+        lock.lock(); defer { lock.unlock() }
+        for alert in alerts {
+            let fields = Self.alertFields(alert)
+            let known = loggedAlerts[alert.id]
+            for (field, value) in fields where known?[field] != value { changes.append(make("alert", "\(node)/\(alert.id)", field, .set, value: value)) }
+            loggedAlerts[alert.id] = fields
+        }
+        for id in loggedAlerts.keys.sorted() where !alerts.contains(where: { $0.id == id }) {
+            changes.append(make("alert", "\(node)/\(id)", "", .delete, value: "null"))
+            loggedAlerts[id] = nil
+        }
+    }
+
+    private var loggedAlerts: [String: [String: String]] = [:]
+
+    /// The brief and the recap the Mac shows, as it logs them: a record `<node>/<kind>` for each, with only the fields that changed since
+    /// the last call. Nothing deletes one.
+    func setToday(_ lists: [RemoteToday]) {
+        lock.lock(); defer { lock.unlock() }
+        for list in lists {
+            let fields = Self.todayFields(list)
+            let known = loggedToday[list.kind]
+            for (field, value) in fields.sorted(by: { $0.key < $1.key }) where known?[field] != value {
+                changes.append(make("today", "\(node)/\(list.kind)", field, .set, value: value))
+            }
+            loggedToday[list.kind] = fields
+        }
+    }
+
+    /// The fields of a `today` record: the title, the bubble lines and the rows as JSON text, each as a JSON string.
+    static func todayFields(_ list: RemoteToday) -> [String: String] {
+        func text(_ value: String) -> String { (try? JSONEncoder().encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "null" }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        func json<T: Encodable>(_ value: T) -> String { (try? encoder.encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]" }
+        return ["title": text(list.title), "lines": text(json(list.lines)), "sections": text(json(list.sections))]
+    }
+
+    private var loggedToday: [String: [String: String]] = [:]
+
+    /// The pet the Mac shows, as it logs it: one `pet_state` record under its node id, with only the fields that changed since the last
+    /// call. Nothing deletes it.
+    func setPetState(_ pet: RemotePet, bubbles: [RemoteBubble], spriteHash: String?, backgroundHash: String?) {
+        lock.lock(); defer { lock.unlock() }
+        let fields = Self.petStateFields(pet, bubbles: bubbles, spriteHash: spriteHash, backgroundHash: backgroundHash)
+        for (field, value) in fields.sorted(by: { $0.key < $1.key }) where loggedPetState[field] != value {
+            changes.append(make("pet_state", node, field, .set, value: value))
+        }
+        loggedPetState = fields
+    }
+
+    /// The fields of a `pet_state` record, each as the JSON text the log holds. A bubble keeps only what its card draws.
+    static func petStateFields(_ pet: RemotePet, bubbles: [RemoteBubble], spriteHash: String?, backgroundHash: String?) -> [String: String] {
+        func text(_ value: String?) -> String { value.flatMap { (try? JSONEncoder().encode($0)).flatMap { String(data: $0, encoding: .utf8) } } ?? "null" }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        func json<T: Encodable>(_ value: T) -> String { (try? encoder.encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]" }
+        let drawn = bubbles.map { RemoteBubble(id: $0.id, symbol: $0.symbol, title: $0.title, subtitle: $0.subtitle, body: $0.body, lines: $0.lines, actions: $0.actions, macOnly: $0.macOnly) }
+        return ["name": text(pet.name), "mood": text(pet.mood), "badge": "\(pet.badge)", "tricks": text(json(pet.tricks)), "background": text(pet.background),
+                "accent": text(pet.accent), "accent_dark": text(pet.accentDark), "sprite_hash": text(spriteHash), "background_hash": text(backgroundHash),
+                "bubbles": text(json(drawn))]
+    }
+
+    private var loggedPetState: [String: String] = [:]
+
+    private static func alertFields(_ alert: RemoteAlert) -> [String: String] {
+        func text(_ value: String?) -> String {
+            value.flatMap { (try? JSONEncoder().encode($0)).flatMap { String(data: $0, encoding: .utf8) } } ?? "null"
+        }
+        return ["title": text(alert.title), "subtitle": text(alert.subtitle), "label": text(alert.label), "symbol": text(alert.symbol), "mood": text(alert.mood),
+                "date": String(alert.date.timeIntervalSince1970), "can_ask": alert.canAsk ? "1" : "0", "url": text(alert.url)]
+    }
+
     /// Adds a line to a session of the Mac, as a turn that ended there.
     func addLine(_ line: Line, to session: String) {
         lock.lock(); defer { lock.unlock() }

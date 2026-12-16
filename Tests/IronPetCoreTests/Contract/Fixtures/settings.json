@@ -11,6 +11,14 @@
         "id" : 1,
         "jsonrpc" : "2.0",
         "result" : {
+          "apiKeys" : {
+            "keys" : [
+
+            ],
+            "selected" : {
+
+            }
+          },
           "automations" : {
             "autoApprove" : false,
             "autoApproveBubbles" : true,
@@ -237,6 +245,14 @@
         "id" : 2,
         "jsonrpc" : "2.0",
         "result" : {
+          "apiKeys" : {
+            "keys" : [
+
+            ],
+            "selected" : {
+
+            }
+          },
           "automations" : {
             "autoApprove" : false,
             "autoApproveBubbles" : true,
@@ -460,6 +476,14 @@
         "id" : 3,
         "jsonrpc" : "2.0",
         "result" : {
+          "apiKeys" : {
+            "keys" : [
+
+            ],
+            "selected" : {
+
+            }
+          },
           "automations" : {
             "autoApprove" : false,
             "autoApproveBubbles" : true,

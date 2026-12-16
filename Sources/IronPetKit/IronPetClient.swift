@@ -377,8 +377,8 @@ public final class IronPetClient: @unchecked Sendable {
 
     /// Sends a message into the chat the Mac has open. `uploadIDs` come from `upload`. `clientID` is a UUID the phone made for this message.
     @discardableResult
-    public func sendMessage(text: String, uploadIDs: [String] = [], reply: RemoteReplyRef? = nil, clientID: String? = nil, agentId: String? = nil, spoken: Bool = false) async throws -> RemoteSendResult {
-        let body = Self.messageBody(text: text, uploadIDs: uploadIDs, reply: reply, clientID: clientID, spoken: spoken)
+    public func sendMessage(text: String, uploadIDs: [String] = [], reply: RemoteReplyRef? = nil, clientID: String? = nil, agentId: String? = nil, spoken: Bool = false, voiceInput: Bool = false) async throws -> RemoteSendResult {
+        let body = Self.messageBody(text: text, uploadIDs: uploadIDs, reply: reply, clientID: clientID, spoken: spoken, voiceInput: voiceInput)
         return try await post(RemoteSendResult.self, APIPath.chatSend, query: Self.agentQuery(agentId), json: body)
     }
 
@@ -387,8 +387,8 @@ public final class IronPetClient: @unchecked Sendable {
     /// A session the Mac does not run is 403 `read_only`. `clientID` makes a resend create nothing.
     @discardableResult
     public func sendMessage(threadID: String, text: String, uploadIDs: [String] = [], reply: RemoteReplyRef? = nil, clientID: String? = nil,
-                            spoken: Bool = false) async throws -> RemoteSendResult {
-        let body = Self.messageBody(text: text, uploadIDs: uploadIDs, reply: reply, clientID: clientID, spoken: spoken)
+                            spoken: Bool = false, voiceInput: Bool = false) async throws -> RemoteSendResult {
+        let body = Self.messageBody(text: text, uploadIDs: uploadIDs, reply: reply, clientID: clientID, spoken: spoken, voiceInput: voiceInput)
         return try await post(RemoteSendResult.self, APIPath.chatThreadMessages(threadID), json: body)
     }
 
@@ -404,9 +404,10 @@ public final class IronPetClient: @unchecked Sendable {
         try await downloadChatImage(threadID: image.session, itemID: image.item)
     }
 
-    private static func messageBody(text: String, uploadIDs: [String], reply: RemoteReplyRef?, clientID: String?, spoken: Bool) -> [String: Any] {
+    private static func messageBody(text: String, uploadIDs: [String], reply: RemoteReplyRef?, clientID: String?, spoken: Bool, voiceInput: Bool) -> [String: Any] {
         var body: [String: Any] = ["text": text]
         if spoken { body["spoken"] = true }
+        if voiceInput { body["voice_input"] = true }
         // The Mac dedupes on the client id, so a send that is repeated over HTTPS after the socket lost its ack creates one message.
         if let clientID { body["client_id"] = clientID }
         if !uploadIDs.isEmpty { body["upload_ids"] = uploadIDs }

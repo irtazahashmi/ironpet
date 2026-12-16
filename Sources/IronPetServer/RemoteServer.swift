@@ -764,6 +764,11 @@ package final class RemoteServer {
             let id = Self.parameter(context, "id")
             return await self.phoneFour(context) { api, _ in RemoteDashboards(api: api).close(id); return [String: Any]() }
         }
+        router.post("/v1/dashboards/:id/post") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.phoneFour(context) { api, _ in try RemoteDashboards(api: api).post(id, body) }
+        }
         router.post("/v1/dashboards/:id/approve") { [self] request, context in
             let id = Self.parameter(context, "id")
             let body = try await Self.object(request, context)
@@ -1691,7 +1696,7 @@ package final class RemoteServer {
     /// means a phone that sent `since` hears `resumed` after the replayed events, or `resync` when the Mac cannot replay.
     nonisolated static let socketCapabilities = ["chat.send", "events.resume"]
 
-    /// The frame when `text` is a `chat.send` frame: `{"kind":"chat.send","client_id","text","reply"?,"spoken"?,"agent_id"?,"thread_id"?}`.
+    /// The frame when `text` is a `chat.send` frame: `{"kind":"chat.send","client_id","text","reply"?,"spoken"?,"voice_input"?,"agent_id"?,"thread_id"?}`.
     /// `agent_id` names the agent whose open chat takes it, agent 1 when left out. `thread_id` sends it into that session instead, as
     /// `POST /v1/chat/threads/:id/messages` does.
     private nonisolated static func chatSendFrame(_ text: String) -> [String: Any]? {
@@ -1706,6 +1711,7 @@ package final class RemoteServer {
         var body: [String: Any] = ["text": frame["text"] as? String ?? ""]
         if let reply = frame["reply"] { body["reply"] = reply }
         if frame["spoken"] as? Bool == true { body["spoken"] = true }
+        if frame["voice_input"] as? Bool == true { body["voice_input"] = true }
         let agentId = frame["agent_id"] as? String ?? frame["agentId"] as? String
         let thread = frame["thread_id"] as? String
         let sender = Self.sender(device)

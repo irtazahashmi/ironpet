@@ -80,10 +80,10 @@ package final class DesktopAgent {
     package var blindLimit = 3
     /// Screenshots one request may take, asked for or owed.
     package var screenshotLimit = 30
-    /// Pictures kept in the history of one request. Older ones are dropped, and the tree text of their turn stays. Dropping one changes
-    /// the start of the prompt, so the provider's prompt cache is rewritten from there: a low number costs more, not less (REPORT.md,
-    /// S155). This only keeps a long canvas request inside the context window.
-    package var pictureHistoryLimit = 12
+    /// Pictures kept in the history of one request. Dropping one changes the start of the prompt, so the provider's prompt cache is
+    /// rewritten from there. 30 equals `screenshotLimit`, so nothing is dropped within a request (REPORT.md, S155). At about 2,100
+    /// tokens a picture, 30 pictures and the text are about 110 k tokens, inside a 200 k context window.
+    package var pictureHistoryLimit = 30
 
     package private(set) var state: State = .idle {
         didSet { if state != oldValue { onState(state) } }

@@ -138,6 +138,8 @@ Each `editors` entry has a `name`, a `bundleId` and an optional `urlTemplate`. E
 - `integrations.shareMCPSignIns` (off by default) copies your MCP sign-ins into each chat's folder. See [Chat](/docs/chat/#mcp-servers).
 - **Telegram** (`telegram`) is covered in [Telegram](/docs/telegram/). The bot token is not in this file; it's stored in the Keychain.
 
+- **API keys** (`apiKeys`): `keys` lists each saved key's `id` and `title`, and `selected` maps a feature (`voice`, `builtinAnthropic`, `builtinOpenAI`, `builtinOpenRouter`, `desktopAgent`, `composio`) to a key id. Never a key value. Manage them in Settings → API keys; see [API keys](/docs/api-keys/).
+
 ## Updates
 
 `updates.checkAutomatically` (on) asks GitHub once a day whether a newer release exists. `updates.installAutomatically` (on) downloads it in the background and installs it when no agent turn, voice note or meeting recording is running, or when you click the arrow badge on the pet. Both are in Settings → General → Updates, with **Check now**. A build from `scripts/install.sh` never updates. See [SECURITY.md](https://github.com/irtazahashmi/ironpet/blob/main/SECURITY.md).

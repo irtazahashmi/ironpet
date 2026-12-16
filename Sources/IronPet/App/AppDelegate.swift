@@ -15,16 +15,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var awayPresence = MacPresenceSource(ignoredMicApps: { ConfigStore.shared.config.meetings.ignoredMicApps })
     /// Every client connected to the core: this app as the local client, and each paired phone with its event socket open.
     private let clients = ClientRegistry()
-    private lazy var voiceKey = VoiceKey(store: platform.secrets)
+    /// The saved API keys: ids and titles in the config, values in the secret store. Memory in `--test-mode`, like the other key stores.
+    lazy var apiKeys = APIKeys(secrets: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets, config: ConfigStore.shared)
+    private lazy var voiceKey = VoiceKey(store: platform.secrets, keys: apiKeys)
     /// The Composio sign-in. Memory in `--test-mode`, where a Keychain approval dialog would block an automated run.
     lazy var composio = ComposioAPI(
-        store: ComposioCredentialStore(store: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets),
+        store: ComposioCredentialStore(store: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets, keys: apiKeys),
         transport: { request in
             let (data, response) = try await URLSession.shared.data(for: request)
             return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
         })
     /// The bot token's store. Memory in `--test-mode`, where a Keychain approval dialog would block an automated run.
-    private lazy var telegramTokens: TelegramTokenStore = TelegramAPI.testMode ? MemoryTokenStore() : TelegramToken(secrets: platform.secrets)
+    private lazy var telegramTokens: TelegramTokenStore = TelegramAPI.testMode ? MemoryTokenStore() : TelegramToken(secrets: platform.secrets, keys: apiKeys)
     let store = SessionStore()
     let signals = SignalStore()
     /// Permission requests from background jobs and automation sessions.
@@ -137,6 +139,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var voiceSync: SyncVoices?
     /// Logs the coding sessions the Agents views list, so a paired phone shows them with this Mac away.
     private var codingSessionLog: CodingSessionLog?
+    /// Logs the open alerts and closes the ones a paired phone dismissed.
+    private var alertLog: AlertLog?
+    /// Logs the brief and the recap, so a paired phone shows Today with this Mac away.
+    private var todayLog: TodayLog?
+    /// Logs the pet's mood, bubbles and look, so a paired phone shows the Pet screen with this Mac away.
+    private var petStateLog: PetStateLog?
     /// The Mac chat window's state, on top of `ChatAPI`. Built with the API.
     var chatModel: ChatViewModel!
     private lazy var logWindow = AutomationLogWindow(api: { [weak self] in self?.api?.automations })
@@ -298,7 +306,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         notifier.start()
         // Resolving the login-shell PATH runs the user's shell, so do it before the first chat needs it.
         LoginShell.prepare(spawner: platform.processes)
-        BuiltinAgent.keys = BuiltinAgentKeys(store: platform.secrets)
+        BuiltinAgent.keys = BuiltinAgentKeys(store: platform.secrets, registry: apiKeys)
+        // A key that is replaced or picked changes what Composio signs in with, so it reads its credential again.
+        apiKeys.didChange = { [weak self] in
+            guard let self else { return }
+            Task { await self.composio.reloadCredential() }
+            self.telegram.refreshToken()
+        }
+        if let combined = platform.secrets as? CombinedSecretStore, !TelegramAPI.testMode {
+            settingsModel.keychainAccess.attach(combined)
+            settingsModel.keychainAccess.onUnlocked = { [weak self] in
+                guard let self else { return }
+                await self.telegram.grantKeychainAccess()
+                await self.api.syncClients?.grantKeychainAccess()
+                _ = await self.apiKeys.migrate()
+                await self.composio.reloadCredential()
+            }
+            // One Keychain item holds every secret. This reads it without a prompt and moves what earlier versions saved one by one
+            // into it. An old item is deleted only after the combined item reads back. What needs the user waits for the button.
+            Task.detached { combined.migrateLegacy(allowingPrompt: false) }
+        }
+        // Moves the keys of earlier versions into the list. A key is deleted from its old place only after the new copy reads back.
+        Task { [apiKeys] in _ = await apiKeys.migrate() }
         BuiltinAgentSetup.shared.spawner = platform.processes
         ChatGPTAccount.shared.configure(
             store: ChatGPTCredentialStore(store: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets),
@@ -513,6 +542,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let sessionLog = CodingSessionLog(database: database, store: self.store)
         codingSessionLog = sessionLog
         sessionLog.start()
+        let alertLog = AlertLog(database: database, store: signals)
+        self.alertLog = alertLog
+        alertLog.start()
         // Agent 1's chat restored its thread before the log was open, so the thread it shows is logged here (sync step 4).
         syncFiles.current(agent: chat.ownerAgentID, thread: chat.threadID)
         // The automation store read its file before the change log was open: this read logs what changed since the last launch.
@@ -543,6 +575,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         api.attach(memory: { [weak self] in self?.memoryServices })
         api.attach(records: RecordRefs(database: database))
         api.attach(sync: database)
+        api.attach(alertLog: alertLog)
+        let todayLog = TodayLog(database: database, today: api.today)
+        self.todayLog = todayLog
+        api.attach(todayLog: todayLog)
+        todayLog.start()
+        let petStateLog = PetStateLog(database: database, api: api, events: events)
+        self.petStateLog = petStateLog
+        petStateLog.start()
         api.attach(jobHost: database, thisName: { RemoteController.machineName(SettingsAPI.live.config.remote.machineName) })
         // After `attach(sync:)`. `--test-mode` keeps the peer tokens in memory, where a Keychain dialog would block an automated run.
         api.attach(syncClients: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets, database: database,
@@ -566,6 +606,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         chatModel.voice.isEnabled = { [weak self] in ConfigStore.shared.config.voice.enabled && !(self?.dictation.voice.isBusy ?? false) }
         api.voice.voiceKey = voiceKey
+        api.apiKeys = apiKeys
+        APIKeys.live = apiKeys
+        settingsModel.apiKeys = apiKeys
         api.voice.transcoder = platform.audio
         // The settings model needs the API (through the Telegram bridge), so it is wired here and not in `wirePlatform`.
         settingsModel.platform = platform

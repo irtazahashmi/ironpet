@@ -1,4 +1,4 @@
-#if canImport(SwiftUI)
+#if canImport(SwiftUI) && !os(watchOS)
 import SwiftUI
 
 /// The form controls of a dashboard: `toggle`, `picker`, `datepicker`, `stepper` and `slider`. Each keeps what the person set as view

@@ -6,8 +6,6 @@ import SwiftUI
 struct TelegramIntegration: View {
     @ObservedObject var bridge: TelegramBridge
     @ObservedObject private var store = SettingsAPI.live
-    @State private var token = ""
-    @State private var tokenError = false
     @State private var testing = false
     @State private var testResult: (ok: Bool, text: String)?
     @State private var newUser = ""
@@ -22,22 +20,14 @@ struct TelegramIntegration: View {
         ) {
             Text("Off by default. When on, ironpet asks Telegram for new messages every few seconds through your own bot. A message from an allowed user goes into the chat that is open on this Mac, and the answer comes back to Telegram. Turns you start on the Mac stay on the Mac.")
                 .font(.caption).foregroundStyle(.secondary)
-            if bridge.keychainAccessNeeded { KeychainAccessRow { Task { await bridge.grantKeychainAccess() } } }
-            HStack {
-                SecureField(bridge.hasToken ? "Saved in Keychain" : "Bot token from BotFather", text: $token)
-                    .onSubmit(saveToken)
-                if !token.isEmpty { Button("Save", action: saveToken) }
-                if bridge.hasToken && token.isEmpty {
-                    Button("Remove") {
-                        bridge.saveToken("")
-                        testResult = nil
-                    }
-                }
-                if testing { ProgressView().controlSize(.small) }
-                Button("Test", action: test).disabled(testing || (!bridge.hasToken && token.isEmpty))
+            if bridge.keychainAccessNeeded {
+                Label("Keychain access needed. Use Allow Keychain access at the top of Settings.", systemImage: "key.fill")
+                    .font(.caption).foregroundStyle(.orange)
             }
-            if tokenError {
-                Text("Could not save the token to the Keychain.").font(.caption).foregroundStyle(.red)
+            HStack {
+                APIKeyPicker(use: .telegram, label: "Bot token")
+                if testing { ProgressView().controlSize(.small) }
+                Button("Test", action: test).disabled(testing || !bridge.hasToken)
             }
             if let testResult {
                 Text(testResult.text)
@@ -81,15 +71,10 @@ struct TelegramIntegration: View {
             Text("Only these Telegram users can reach the chat. Anyone else is ignored.")
                 .font(.caption).foregroundStyle(.secondary)
             Text("Set up").font(.subheadline.weight(.semibold))
-            Text("1. In Telegram, open @BotFather and send /newbot.\n2. Paste the token it gives you above, press Save, then Test.\n3. Turn on the switch.\n4. Message your new bot /start, then press Allow in the bubble that appears next to the pet.\n\nPhotos, files and voice messages work too. Voice messages need voice notes turned on in Settings → Voice. Tool approvals arrive in Telegram with Approve and Reject buttons.")
+            Text("1. In Telegram, open @BotFather and send /newbot.\n2. Pick Add new key… in the Bot token list, paste the token it gives you, then press Test.\n3. Turn on the switch.\n4. Message your new bot /start, then press Allow in the bubble that appears next to the pet.\n\nPhotos, files and voice messages work too. Voice messages need voice notes turned on in Settings → Voice. Tool approvals arrive in Telegram with Approve and Reject buttons.")
                 .font(.caption).foregroundStyle(.secondary)
         }
         .onAppear { bridge.refreshToken() }
-    }
-
-    private func saveToken() {
-        tokenError = !bridge.saveToken(token)
-        if !tokenError { token = "" }
     }
 
     private func addUser() {
@@ -99,8 +84,6 @@ struct TelegramIntegration: View {
     }
 
     private func test() {
-        if !token.isEmpty { saveToken() }
-        guard !tokenError else { return }
         testing = true
         testResult = nil
         Task {
@@ -123,7 +106,7 @@ struct TelegramIntegration: View {
         case .off:
             if !enabled { return .init(label: "Off", color: .secondary) }
             if keychainAccessNeeded {
-                return .init(label: "Keychain access needed", color: .orange, detail: "Press Allow Keychain access to let ironpet read the saved bot token.")
+                return .init(label: "Keychain access needed", color: .orange, detail: "Use Allow Keychain access at the top of Settings to let ironpet read the saved bot token.")
             }
             if !hasToken { return .init(label: "Failed", color: .red, detail: "No bot token saved. Paste the token from BotFather.") }
             return .init(label: "Connecting", color: .secondary)
@@ -138,9 +121,10 @@ struct TelegramIntegration: View {
     }
 }
 
-/// Shown when the Keychain would ask the user before it hands over the saved bot token. The button reads the token, and the prompt appears then.
+/// Shown at the top of Settings when the Keychain would ask the user before it hands over ironpet's secrets. One button reads the one
+/// Keychain item, and the prompt appears then. Telegram and sync start by themselves afterwards.
 struct KeychainAccessRow: View {
-    var detail = "macOS asks again after an update. ironpet waits to read the saved bot token until you press the button, so the pet starts without the prompt."
+    var detail = "macOS asks again after an update. ironpet waits to read its saved keys, tokens and sign-ins until you press the button, so it starts without the prompt. Until then Telegram, sync with other Macs and features that need a key wait."
     var allow: () -> Void
 
     var body: some View {

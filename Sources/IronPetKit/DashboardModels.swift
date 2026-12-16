@@ -135,17 +135,25 @@ public struct RemoteDashboard: Codable, Equatable, Hashable, Identifiable, Senda
     public var pendingTokens: [String]
     /// False until the user was asked once: the request is to add the dashboard. True: an edit asks for more.
     public var decided: Bool
+    /// The node (`node_...`) of the Mac that runs the dashboard: its script, timers and storage. Nil from a Mac older than the host
+    /// field, and for a dashboard whose host is not set yet, which runs where it is.
+    public var host: String?
+    /// The host's name for a viewer's notice. Nil when this Mac is the host or does not know the name.
+    public var hostName: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, title, icon, color, count, approval, capabilities, decided
+        case id, title, icon, color, count, approval, capabilities, decided, host
         case showsCount = "shows_count"
         case pendingTokens = "pending_tokens"
+        case hostName = "host_name"
     }
 
     public init(id: String, title: String, icon: String, color: String = "blue", showsCount: Bool = false, count: Int? = nil,
-                approval: String = "approved", capabilities: [RemoteDashboardCapability] = [], pendingTokens: [String] = [], decided: Bool = true) {
+                approval: String = "approved", capabilities: [RemoteDashboardCapability] = [], pendingTokens: [String] = [], decided: Bool = true,
+                host: String? = nil, hostName: String? = nil) {
         self.id = id; self.title = title; self.icon = icon; self.color = color; self.showsCount = showsCount; self.count = count
         self.approval = approval; self.capabilities = capabilities; self.pendingTokens = pendingTokens; self.decided = decided
+        self.host = host; self.hostName = hostName
     }
 
     /// A Mac older than this phone sends neither field. Its list is then not decidable here.
@@ -161,6 +169,8 @@ public struct RemoteDashboard: Codable, Equatable, Hashable, Identifiable, Senda
         capabilities = try c.decode([RemoteDashboardCapability].self, forKey: .capabilities)
         pendingTokens = try c.decodeIfPresent([String].self, forKey: .pendingTokens) ?? []
         decided = try c.decodeIfPresent(Bool.self, forKey: .decided) ?? true
+        host = try c.decodeIfPresent(String.self, forKey: .host)
+        hostName = try c.decodeIfPresent(String.self, forKey: .hostName)
     }
 
     /// The phone may offer Approve and Deny: something is pending and the Mac sent the list to decide on.
@@ -192,16 +202,23 @@ public struct RemoteDashboardView: Codable, Equatable, Sendable {
     /// True while a class dashboard's `canGoBack()` says it is in a detail state. A client then sends `dashboards.back` for its back
     /// gesture instead of leaving the dashboard. Nil from an older Mac and for a dashboard that cannot go back.
     public var canGoBack: Bool?
+    /// Set when the dashboard runs on another Mac that cannot be reached: `root` is the last view that Mac logged, taps do nothing, and
+    /// the text is "Runs on <name>, not reachable". Nil for a live view.
+    public var notice: String?
 
     enum CodingKeys: String, CodingKey {
-        case dashboard, root, error, updated, confirm
+        case dashboard, root, error, updated, confirm, notice
         case canGoBack = "can_go_back"
     }
 
     public init(dashboard: RemoteDashboard, root: DashboardNode? = nil, error: String? = nil, updated: Date? = nil, confirm: DashboardConfirm? = nil,
-                canGoBack: Bool? = nil) {
+                canGoBack: Bool? = nil, notice: String? = nil) {
         self.dashboard = dashboard; self.root = root; self.error = error; self.updated = updated; self.confirm = confirm; self.canGoBack = canGoBack
+        self.notice = notice
     }
+
+    /// "Runs on <name>, not reachable". Every client words it the same.
+    public static func notReachable(_ hostName: String) -> String { "Runs on \(hostName), not reachable" }
 }
 
 /// What a click did. The Mac already carried out a prompt and a data change. A client carries out the rest it can.

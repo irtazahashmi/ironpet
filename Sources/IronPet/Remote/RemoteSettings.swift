@@ -153,9 +153,8 @@ private struct RemoteSettingsBody: View {
     private var devicesSection: some View {
         Section("Devices paired with \(remote.machineName)") {
             if remote.keychainAccessNeeded {
-                KeychainAccessRow(detail: "macOS asks again after an update. ironpet waits to read the tokens of the other Macs until you press the button, so it starts without the prompt. Until then it does not sync with the Macs this Mac paired to, and cannot chat in the sessions of a Mac that paired to it.") {
-                    remote.grantKeychainAccess()
-                }
+                Label("Keychain access needed. Use Allow Keychain access at the top of Settings. Until then this Mac does not sync with the Macs it paired to, and cannot chat in the sessions of a Mac that paired to it.", systemImage: "key.fill")
+                    .font(.caption).foregroundStyle(.orange)
             }
             if remote.rows.isEmpty { Text("No devices are paired.").foregroundStyle(.secondary) }
             ForEach(remote.rows) { row in

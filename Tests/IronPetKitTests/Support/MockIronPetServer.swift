@@ -485,6 +485,8 @@ final class MockIronPetServer: @unchecked Sendable {
         case ("dashboards", 4) where post && parts[3] == "click": respond(connection, 200, RemoteDashboardClick())
         case ("dashboards", 4) where post && parts[3] == "back": respond(connection, 200, RemoteDashboardClick())
         case ("dashboards", 4) where post && parts[3] == "answer": respond(connection, 200, Data(#"{"accepted":true}"#.utf8))
+        case ("dashboards", 4) where post && (parts[3] == "approve" || parts[3] == "deny"):
+            respond(connection, 200, RemoteDashboard(id: parts[2], title: "Work", icon: "chart.bar"))
         case ("alerts", 2) where get: respond(connection, 200, AlertListResponse(alerts: alerts))
         case ("alerts", 3) where post && parts[2] == "dismiss-all":
             lock.lock(); _alerts = []; lock.unlock()
@@ -550,12 +552,22 @@ final class MockIronPetServer: @unchecked Sendable {
         let vector = (body["vector"] as? [String: Any])?.compactMapValues { ($0 as? NSNumber)?.int64Value } ?? [:]
         let stream = (body["stream"] as? String).flatMap(SyncStream.init(rawValue:)) ?? .records
         syncLog.setSessions(agents)
+        syncLog.setAlerts(alerts)
+        lock.lock(); let today = Array(_today.values); lock.unlock()
+        syncLog.setToday(today)
+        lock.lock()
+        let petState = (pet: _pet, bubbles: _bubbles, sprite: _assets.first { $0.id == "pet.sprite" }?.sha256, background: _assets.first { $0.id == "chat.background" }?.sha256)
+        lock.unlock()
+        syncLog.setPetState(petState.pet, bubbles: petState.bubbles, spriteHash: petState.sprite, backgroundHash: petState.background)
         respond(connection, 200, syncLog.page(since: vector, limit: body["limit"] as? Int, stream: stream))
     }
 
     private func syncPush(_ request: Recorded, _ connection: NWConnection) {
         guard let push = try? WireJSON.makeDecoder().decode(SyncPush.self, from: request.body) else { return fail(connection, 400, "invalid", "not a push") }
         guard let result = syncLog.push(push) else { return fail(connection, 409, "conflict", "the batch would leave a gap") }
+        // The Mac closes an alert the phone dismissed when it applies the delete.
+        let dismissed = Set(push.changes.filter { $0.recordType == "alert" && $0.op == .delete }.compactMap { $0.recordID.split(separator: "/", maxSplits: 1).last.map(String.init) })
+        if !dismissed.isEmpty { lock.lock(); _alerts.removeAll { dismissed.contains($0.id) }; lock.unlock() }
         respond(connection, 200, result)
     }
 

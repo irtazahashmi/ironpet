@@ -105,6 +105,8 @@ package final class IronPetAPI {
     package let agents: AgentsAPI
     /// The agents as records, with agent 1 the chat agent. Nil where there is no database to keep them.
     package let agentRecords: AgentRecordsAPI?
+    private var alertLog: AlertLog?
+    private var todayLog: TodayLog?
     /// The live Needs you list at the top of the Inbox: agents that wait for the user and the user's pull requests that wait. Mac app only for now: not in `session.hello`.
     package let needsYou: NeedsYouAPI
     /// Agent 1's chat, the one the Mac window and Telegram always used. `chats` finds any other agent's.
@@ -118,6 +120,8 @@ package final class IronPetAPI {
     /// The prompts ironpet sends on its own, for Settings → Prompts. Mac app only for now: not in `session.hello`.
     package let prompts: PromptsAPI
     package let voice: VoiceAPI
+    /// The saved API keys and which feature uses which, for Settings → API keys and every key drop-down. `AppDelegate` sets the Mac one.
+    package var apiKeys = APIKeys.unsupported
     /// The writing rules reply drafts follow, for Settings → Writing style and learning. Mac app only for now: not in `session.hello`.
     package let writingStyle: WritingStyleAPI
     package let today: TodayAPI
@@ -268,14 +272,14 @@ package final class IronPetAPI {
         dashboardsAPI.sources.search = { [weak self] name, query in self?.dashboardSearch(name, query) ?? [] }
         stores.automations.dashboards = dashboardsAPI
         // What a script reads can change without the dashboard changing, so the sidebar numbers follow these too.
-        dashboardMirror = events.subscribe { [weak dashboardsAPI] event in
+        dashboardMirror = events.subscribe { [weak dashboardsAPI, weak self] event in
             switch event.kind {
             case .suggestionsChanged: dashboardsAPI?.sourceChanged("inbox")
             case .alertsChanged: dashboardsAPI?.sourceChanged("alerts")
             case .agentsChanged: dashboardsAPI?.sourceChanged("agents")
             case .notificationsChanged: dashboardsAPI?.sourceChanged("notifications")
             case .automationsChanged: dashboardsAPI?.sourceChanged("automations")
-            case .meetingsChanged: dashboardsAPI?.sourceChanged("meetings")
+            case .meetingsChanged: dashboardsAPI?.sourceChanged("meetings"); self?.todayLog?.touch()
             default: break
             }
         }
@@ -347,6 +351,16 @@ package final class IronPetAPI {
         applySyncedFiles()
     }
 
+    /// The alert log closes the alerts a paired phone dismissed once a sync applied its deletes, through the same call as a dismissal from
+    /// the phone's live screen, so a permission alert still refuses its request.
+    package func attach(alertLog log: AlertLog) {
+        log.dismiss = { [weak self] id in try? self?.alerts.dismiss(id) }
+        alertLog = log
+    }
+
+    /// The Today log rebuilds the brief and the recap when a meeting changes, which `TodayAPI.changes` does not cover.
+    package func attach(todayLog log: TodayLog) { todayLog = log }
+
     /// The job host is a synced setting, so the app attaches it with the database.
     package func attach(jobHost database: Database, thisName: @escaping () -> String) {
         jobHost = JobHostAPI(database: database, thisName: thisName)
@@ -402,6 +416,7 @@ package final class IronPetAPI {
 
     /// Changes from another node were applied: the stores read their tables again.
     private func syncedChanges() {
+        alertLog?.applyDismissals()
         automations.syncedInboxItemsArrived(tasks.reloadSynced())
         // A limit another device set applies to this Mac's audio.
         meetings.removeExpiredAudio()

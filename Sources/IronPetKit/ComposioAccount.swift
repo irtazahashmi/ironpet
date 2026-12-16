@@ -55,6 +55,17 @@ public final class ComposioAccount {
         await loading?.value
     }
 
+    /// Reads the credential again, off the main thread, after the key it uses was replaced or another was picked.
+    public func reloadCredential() async {
+        let store = store
+        let loaded = await Task.detached { store.load() }.value
+        guard loaded != credential else { return }
+        touched = true
+        credential = loaded
+        apps = []
+        state = Self.state(for: loaded)
+    }
+
     public private(set) var state: State = .signedOut { didSet { onChange() } }
     public private(set) var apps: [ComposioApp] = [] { didSet { onChange() } }
     public private(set) var error: String? { didSet { onChange() } }

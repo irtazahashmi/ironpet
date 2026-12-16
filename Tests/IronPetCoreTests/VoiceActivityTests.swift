@@ -229,4 +229,127 @@ final class VoiceActivityTests: XCTestCase {
         XCTAssertEqual(activity.startLevel, VoiceActivity.Tuning.wakeWord.minStartLevel, accuracy: 0.0001)
         XCTAssertEqual(feed(&activity, level: level(db: -40), seconds: 0.5), [.started])
     }
+
+    // MARK: Steady room noise (#1003)
+
+    /// A seeded generator, so a failure reproduces.
+    private struct Seeded: RandomNumberGenerator {
+        var state: UInt64
+        mutating func next() -> UInt64 {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return state >> 11 ^ state << 7
+        }
+    }
+
+    /// Room noise at `db` with +-2 dB of jitter, a phrase `over` dB above it in 0.25 s words with 0.08 s gaps.
+    private struct Room {
+        var rng = Seeded(state: 1003)
+        func noise(_ db: Float, _ rng: inout Seeded) -> Float { level(db + Float.random(in: -2...2, using: &rng)) }
+        func level(_ db: Float) -> Float { max(0, min(1, (db + 50) / 50)) }
+    }
+
+    private struct Run {
+        var activity: VoiceActivity
+        var room = Room()
+        var rng = Seeded(state: 1003)
+        var events: [(at: TimeInterval, event: VoiceActivity.Event)] = []
+        var clock: TimeInterval = 0
+        let frame: TimeInterval = 0.02
+
+        init(tuning: VoiceActivity.Tuning = .wakeWord) { activity = VoiceActivity(tuning: tuning) }
+
+        mutating func noise(db: Float, seconds: TimeInterval) {
+            for _ in 0..<Int((seconds / frame).rounded()) { step(room.noise(db, &rng)) }
+        }
+
+        /// Words with short gaps, each frame `over` dB above `roomDB` with its own jitter.
+        mutating func phrase(over: Float, roomDB: Float, seconds: TimeInterval) {
+            let frames = Int((seconds / frame).rounded())
+            for index in 0..<frames {
+                let inGap = index % 17 >= 13  // 0.08 s gap after each 0.26 s word
+                let speech = roomDB + over + Float.random(in: -4...4, using: &rng)
+                step(inGap ? room.noise(roomDB, &rng) : max(room.level(speech), room.noise(roomDB, &rng)))
+            }
+        }
+
+        mutating func step(_ level: Float) {
+            clock += frame
+            if let event = activity.feed(level: level, duration: frame) { events.append((clock, event)) }
+        }
+
+        var ends: [(at: TimeInterval, voiced: TimeInterval)] {
+            events.compactMap { if case .ended(let voiced) = $0.event { return ($0.at, voiced) } else { return nil } }
+        }
+    }
+
+    private func assertOneUtterance(room: Float, over: Float, floorKnown: Bool = true, file: StaticString = #filePath, line: UInt = #line) {
+        var run = Run()
+        run.noise(db: room, seconds: floorKnown ? 20 : 0.5)
+        let before = run.ends.count
+        XCTAssertFalse(run.activity.isSpeaking, "the floor is learned before the phrase", file: file, line: line)
+        run.phrase(over: over, roomDB: room, seconds: 1.8)
+        let lastWord = run.clock
+        run.noise(db: room, seconds: 3)
+        let ends = Array(run.ends.dropFirst(before))
+        XCTAssertEqual(ends.count, 1, "room \(room) dB, phrase +\(over) dB: \(run.events)", file: file, line: line)
+        guard let end = ends.first else { return }
+        XCTAssertLessThan(end.at - lastWord, 1.1, "ends about a second after the last word, room \(room) dB", file: file, line: line)
+        XCTAssertTrue((0.4...15).contains(end.voiced), "within the listener's limits: \(end.voiced) s", file: file, line: line)
+        XCTAssertFalse(run.activity.isSpeaking, file: file, line: line)
+    }
+
+    func testThePhraseEndsAboutASecondAfterTheLastWordInSteadyNoise() {
+        for room: Float in [-55, -52, -48, -45, -42, -38, -34, -30] {
+            assertOneUtterance(room: room, over: max(10, -25 - room))
+        }
+        assertOneUtterance(room: -42, over: 17)  // the issue: room -42 dB, phrase -25 dB
+        assertOneUtterance(room: -52, over: 17)  // the issue: room -52 dB, phrase -35 dB
+    }
+
+    func testAMicrophoneOpenedInANoisyRoomLeavesSpeechAndHearsThePhrase() {
+        var run = Run()
+        run.noise(db: -32, seconds: 12)  // the floor starts at -45 dB and was never learned
+        XCTAssertFalse(run.activity.isSpeaking, "stuck in speech: \(run.events)")
+        XCTAssertLessThan(run.ends.last?.voiced ?? 0, 8, "the false start ends within a few seconds")
+        let before = run.ends.count
+        run.phrase(over: 12, roomDB: -32, seconds: 1.8)
+        run.noise(db: -32, seconds: 3)
+        XCTAssertEqual(run.ends.count - before, 1)
+        XCTAssertFalse(run.activity.isSpeaking)
+    }
+
+    func testARoomThatGetsLouderDuringSpeechReturnsToListening() {
+        var run = Run()
+        run.noise(db: -50, seconds: 20)
+        run.phrase(over: 15, roomDB: -50, seconds: 1)
+        let fanStarts = run.clock
+        run.noise(db: -30, seconds: 10)  // a fan starts and stays on
+        XCTAssertFalse(run.activity.isSpeaking, "stuck in speech: \(run.events)")
+        XCTAssertLessThan((run.ends.last?.at ?? 99) - fanStarts, 6)
+        let before = run.ends.count
+        run.phrase(over: 12, roomDB: -30, seconds: 1.8)
+        run.noise(db: -30, seconds: 3)
+        XCTAssertEqual(run.ends.count - before, 1)
+    }
+
+    func testAPhraseAfterOtherTalkingStillEndsOnItsOwnPause() {
+        var run = Run()
+        run.noise(db: -45, seconds: 20)
+        run.phrase(over: 14, roomDB: -45, seconds: 6)
+        run.noise(db: -45, seconds: 0.3)  // a breath, shorter than the hangover
+        run.phrase(over: 20, roomDB: -45, seconds: 1.5)
+        run.noise(db: -45, seconds: 3)
+        XCTAssertEqual(run.ends.count, 1)
+        XCTAssertEqual(run.ends.first?.voiced ?? 0, 7.8, accuracy: 0.6, "one utterance, ending only after the phrase")
+    }
+
+    func testTheConversationAndDesktopTuningsKeepTheirValues() {
+        let normal = VoiceActivity.Tuning()
+        XCTAssertNil(normal.pauseAboveFloor)
+        XCTAssertEqual(normal.endDrop, 0.08)
+        XCTAssertEqual(normal.startMargin, 0.18)
+        XCTAssertEqual(normal.minStartLevel, 0.36)
+        XCTAssertEqual(VoiceActivity.Tuning.wakeWord.startMargin, 0.06)
+        XCTAssertEqual(VoiceActivity.Tuning.wakeWord.minStartLevel, 0.14)
+    }
 }

@@ -50,4 +50,11 @@ extension IronPetClient {
         let data = try JSONSerialization.data(withJSONObject: change)
         return try decode(RemoteDashboard.self, from: try await perform(request("PATCH", APIPath.dashboard(id), body: data)))
     }
+
+    /// Merges `data` (a JSON object) into the dashboard's saved data on the Mac that runs it. An agent or automation on another Mac
+    /// posts this way (`dashboards_post`).
+    public func postDashboard(id: String, data: [String: Any]) async throws {
+        let body = try JSONSerialization.data(withJSONObject: ["data": data])
+        _ = try await perform(request("POST", APIPath.dashboardPost(id), body: body))
+    }
 }
