@@ -157,6 +157,9 @@ package protocol DesktopOpener: AnyObject {
     func frontmostBrowserProcess() -> (bundleId: String, pid: Int32)?
     /// The process ids of the running instances of one bundle id.
     func processes(ofBundle bundleId: String) -> [Int32]
+    /// Opens the address in a new tab of the front window of the process `pid`, for when two processes share the bundle id and
+    /// `open(_:inBrowser:)` could pick the wrong one. False when it did not reach exactly that process.
+    func openTab(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool
     /// Loads the address in the front tab of the front window of the process `pid`, without opening a tab. False when the address did
     /// not reach exactly that process (it cannot be addressed by pid, the browser refused, or it has no window).
     func navigate(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool
@@ -171,4 +174,5 @@ package final class IdleDesktopOpener: DesktopOpener {
     package func frontmostBrowserProcess() -> (bundleId: String, pid: Int32)? { nil }
     package func processes(ofBundle bundleId: String) -> [Int32] { [] }
     package func navigate(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool { false }
+    package func openTab(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool { false }
 }

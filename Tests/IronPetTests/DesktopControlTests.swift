@@ -251,6 +251,12 @@ final class FakeOpener: DesktopOpener {
         return (front, frontPid ?? processList[front]?.first ?? 1)
     }
     func processes(ofBundle bundleId: String) -> [Int32] { processList[bundleId] ?? [1] }
+    var tabPids: [Int32] = []
+    func openTab(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool {
+        guard works else { return false }
+        tabPids.append(pid)
+        return true
+    }
     func navigate(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool {
         guard works else { return false }
         navigated.append((url, bundleId))

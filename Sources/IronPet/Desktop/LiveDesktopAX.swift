@@ -514,33 +514,69 @@ final class LiveDesktopOpener: DesktopOpener {
         NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).filter { !$0.isTerminated }.map(\.processIdentifier)
     }
 
+    private static func code(_ text: String) -> OSType { text.utf8.reduce(0) { ($0 << 8) | OSType($1) } }
+
+    private static func specifier(want: String, form: String, data: NSAppleEventDescriptor, container: NSAppleEventDescriptor) -> NSAppleEventDescriptor? {
+        let record = NSAppleEventDescriptor.record()
+        record.setDescriptor(NSAppleEventDescriptor(typeCode: code(want)), forKeyword: AEKeyword(keyAEDesiredClass))
+        record.setDescriptor(NSAppleEventDescriptor(enumCode: code(form)), forKeyword: AEKeyword(keyAEKeyForm))
+        record.setDescriptor(data, forKeyword: AEKeyword(keyAEKeyData))
+        record.setDescriptor(container, forKeyword: AEKeyword(keyAEContainer))
+        return record.coerce(toDescriptorType: DescType(typeObjectSpecifier))
+    }
+
+    private static func frontWindow() -> NSAppleEventDescriptor? {
+        specifier(want: "cwin", form: "indx", data: NSAppleEventDescriptor(int32: 1), container: .null())
+    }
+
+    /// Sends the event to the process id and reports whether the app answered without an error number.
+    private static func send(_ event: NSAppleEventDescriptor) -> Bool {
+        guard let reply = try? event.sendEvent(options: [.waitForReply], timeout: 5) else { return false }
+        return (reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? 0) == 0
+    }
+
+    private static func event(_ id: OSType, pid: Int32) -> NSAppleEventDescriptor {
+        NSAppleEventDescriptor.appleEvent(withEventClass: AEEventClass(kAECoreSuite), eventID: AEEventID(id),
+                                          targetDescriptor: NSAppleEventDescriptor(processIdentifier: pid),
+                                          returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+    }
+
+    private static func isProcess(_ pid: Int32, _ bundleId: String) -> Bool {
+        guard let running = NSRunningApplication(processIdentifier: pid), !running.isTerminated else { return false }
+        return running.bundleIdentifier == bundleId
+    }
+
     /// Sends "set URL of <tab> of window 1 to <address>" straight to the process id, as an Apple event, so the other process of the same
     /// bundle never gets it. A script by application name or bundle id cannot tell two processes apart. The first use asks for Automation access.
     func navigate(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool {
-        guard let running = NSRunningApplication(processIdentifier: pid), !running.isTerminated, running.bundleIdentifier == bundleId else { return false }
-        func code(_ text: String) -> OSType { text.utf8.reduce(0) { ($0 << 8) | OSType($1) } }
-        func specifier(want: String, form: String, data: NSAppleEventDescriptor, container: NSAppleEventDescriptor) -> NSAppleEventDescriptor? {
-            let record = NSAppleEventDescriptor.record()
-            record.setDescriptor(NSAppleEventDescriptor(typeCode: code(want)), forKeyword: AEKeyword(keyAEDesiredClass))
-            record.setDescriptor(NSAppleEventDescriptor(enumCode: code(form)), forKeyword: AEKeyword(keyAEKeyForm))
-            record.setDescriptor(data, forKeyword: AEKeyword(keyAEKeyData))
-            record.setDescriptor(container, forKeyword: AEKeyword(keyAEContainer))
-            return record.coerce(toDescriptorType: DescType(typeObjectSpecifier))
-        }
+        guard Self.isProcess(pid, bundleId) else { return false }
         // Some browsers call the front tab "active tab", others "current tab".
         for tabProperty in ["acTa", "cTab"] {
-            guard let window = specifier(want: "cwin", form: "indx", data: NSAppleEventDescriptor(int32: 1), container: .null()),
-                  let tab = specifier(want: "prop", form: "prop", data: NSAppleEventDescriptor(typeCode: code(tabProperty)), container: window),
-                  let address = specifier(want: "prop", form: "prop", data: NSAppleEventDescriptor(typeCode: code("URL ")), container: tab) else { continue }
-            let event = NSAppleEventDescriptor.appleEvent(withEventClass: AEEventClass(kAECoreSuite), eventID: AEEventID(kAESetData),
-                                                          targetDescriptor: NSAppleEventDescriptor(processIdentifier: pid),
-                                                          returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+            guard let window = Self.frontWindow(),
+                  let tab = Self.specifier(want: "prop", form: "prop", data: NSAppleEventDescriptor(typeCode: Self.code(tabProperty)), container: window),
+                  let address = Self.specifier(want: "prop", form: "prop", data: NSAppleEventDescriptor(typeCode: Self.code("URL ")), container: tab) else { continue }
+            let event = Self.event(kAESetData, pid: pid)
             event.setParam(address, forKeyword: AEKeyword(keyDirectObject))
             event.setParam(NSAppleEventDescriptor(string: url.absoluteString), forKeyword: AEKeyword(keyAEData))
-            guard let reply = try? event.sendEvent(options: [.waitForReply], timeout: 5) else { continue }
-            if (reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? 0) == 0 { return true }
+            if Self.send(event) { return true }
         }
         return false
+    }
+
+    /// Sends "make new tab at end of tabs of window 1 with properties {URL: <address>}" to the process id.
+    func openTab(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool {
+        guard Self.isProcess(pid, bundleId), let window = Self.frontWindow(),
+              let tabs = Self.specifier(want: "ctab", form: "indx", data: NSAppleEventDescriptor(enumCode: Self.code("all ")), container: window) else { return false }
+        let event = Self.event(kAECreateElement, pid: pid)
+        event.setParam(NSAppleEventDescriptor(typeCode: Self.code("ctab")), forKeyword: AEKeyword(keyAEObjectClass))
+        let place = NSAppleEventDescriptor.record()
+        place.setDescriptor(NSAppleEventDescriptor(enumCode: Self.code("end ")), forKeyword: AEKeyword(keyAEPosition))
+        place.setDescriptor(tabs, forKeyword: AEKeyword(keyAEObject))
+        event.setParam(place.coerce(toDescriptorType: DescType(typeInsertionLoc)) ?? place, forKeyword: AEKeyword(keyAEInsertHere))
+        let properties = NSAppleEventDescriptor.record()
+        properties.setDescriptor(NSAppleEventDescriptor(string: url.absoluteString), forKeyword: AEKeyword(Self.code("URL ")))
+        event.setParam(properties, forKeyword: AEKeyword(keyAEPropData))
+        return Self.send(event)
     }
 
     func open(_ url: URL, inBrowser bundleId: String?) -> Bool {

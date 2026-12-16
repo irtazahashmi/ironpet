@@ -1284,9 +1284,18 @@ private extension DesktopService {
             log(.done, "current tab")
             return .success(.value(["ok": true, "action": "open_url", "url": shownURL, "browser": name, "tab": "current"]))
         }
-        if running.count > 1, pid == nil || chosenPid == nil {
-            log(.failed, "several processes, none chosen")
-            return .failure(Failure(message: "\(name) runs as \(running.count) processes, and a new tab could open in the wrong one. Name the window you mean with window (its title from list_windows), or bring it to the front."))
+        if running.count > 1 {
+            // A new tab must not open in the other process: it goes to the front (or chosen) process by pid, and without one nothing opens.
+            guard let pid, let bundleId = target?.bundleId else {
+                log(.failed, "several processes, none in front")
+                return .failure(Failure(message: "\(name) runs as \(running.count) processes and none is in front, so a new tab could open in the wrong one. Bring the window you mean to the front, or name it with window (its title from list_windows)."))
+            }
+            guard deps.opener.openTab(url, inBrowser: bundleId, pid: pid) else {
+                log(.failed, "the new tab did not open")
+                return .failure(Failure(message: "\(name) did not open the address in a new tab of the process in front, or it is not certain it reached that process."))
+            }
+            log(.done, "new tab, by pid")
+            return .success(.value(["ok": true, "action": "open_url", "url": shownURL, "browser": name, "tab": "new"]))
         }
         guard deps.opener.open(url, inBrowser: target?.bundleId) else {
             log(.failed, "the browser did not open it")

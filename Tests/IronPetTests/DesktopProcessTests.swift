@@ -70,10 +70,18 @@ final class DesktopProcessTests: XCTestCase {
         XCTAssertFalse(message(result).isEmpty, "an error, not ok")
     }
 
-    func testANewTabWithTwoProcessesAndNoChosenWindowIsRefused() async {
+    func testANewTabWithTwoProcessesGoesToTheFrontProcessByPid() async {
         let result = await call("desktop_open_url", ["url": "https://example.com", "tab": "new"])
-        XCTAssertTrue(message(result).contains("wrong one"), message(result))
-        XCTAssertTrue(opener.opened.isEmpty)
+        XCTAssertEqual(message(result), "")
+        XCTAssertEqual(opener.tabPids, [100], "the front process, not the other one")
+        XCTAssertTrue(opener.opened.isEmpty, "not through the bundle id, which could pick either process")
+    }
+
+    func testANewTabWithTwoProcessesAndNoneInFrontIsRefused() async {
+        opener.front = nil
+        let result = await call("desktop_open_url", ["url": "https://example.com", "tab": "new", "browser": "Google Chrome"])
+        XCTAssertTrue(message(result).contains("none is in front"), message(result))
+        XCTAssertTrue(opener.opened.isEmpty && opener.tabPids.isEmpty)
     }
 
     func testOneProcessStillWorksAsBefore() async {
