@@ -23,8 +23,8 @@ public struct ComposioApp: Codable, Equatable, Identifiable, Sendable {
     }
 }
 
-/// The small part of MCP over HTTP that Settings needs: call one Composio tool and read its text. The agents talk to Composio
-/// themselves; this exists to list connected apps and to ask for a connect link outside a chat. The network goes through `transport`.
+/// The small part of MCP over HTTP that Settings needs: call one Composio tool and read its text. ironpet's MCP server
+/// passes the agents' Composio calls on through `request`; `call` lists connected apps and asks for a connect link outside a chat. The network goes through `transport`.
 public struct ComposioMCPClient: Sendable {
     public typealias Transport = @Sendable (URLRequest) async throws -> (Data, Int)
 
@@ -53,6 +53,13 @@ public struct ComposioMCPClient: Sendable {
         let text = (result["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }.joined(separator: "\n")
         if result["isError"] as? Bool == true { throw Failure(message: text.isEmpty ? "Composio could not run \(tool)." : text) }
         return text
+    }
+
+    /// Sends one JSON-RPC request (`tools/list`, `tools/call`) and returns the whole reply, `result` or `error` included. ironpet's own
+    /// MCP server uses it to pass an agent's Composio calls on with the credential it holds.
+    public func request(_ method: String, _ params: [String: Any]) async throws -> [String: Any] {
+        try await initialize()
+        return try await post(["jsonrpc": "2.0", "id": 2, "method": method, "params": params])
     }
 
     /// The apps IronPet lists in Settings. `COMPOSIO_MANAGE_CONNECTIONS` takes explicit toolkit slugs and has no "list all" form,

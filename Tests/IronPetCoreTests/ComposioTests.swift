@@ -35,9 +35,22 @@ final class ComposioTests: XCTestCase {
                     return reply(["access_token": "access-2", "expires_in": expiresIn] .merging(refreshRotates ? ["refresh_token": "refresh-2"] : [:]) { $1 })
                 }
                 return reply(["access_token": accessToken, "refresh_token": "refresh-1", "expires_in": expiresIn])
+            case "/mcp":
+                // Composio's MCP server: it lists one tool and answers a call with the credential it was sent.
+                let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any] ?? [:]
+                let sent = request.value(forHTTPHeaderField: "Authorization") ?? request.value(forHTTPHeaderField: "x-consumer-api-key") ?? ""
+                switch body["method"] as? String {
+                case "tools/list": return reply(["jsonrpc": "2.0", "id": 2, "result": ["tools": [["name": "COMPOSIO_SEARCH_TOOLS", "inputSchema": ["type": "object"]]]]])
+                case "tools/call": return reply(["jsonrpc": "2.0", "id": 2, "result": ["content": [["type": "text", "text": "used \(sent)"]], "isError": false]])
+                default: return reply(["jsonrpc": "2.0", "id": 1, "result": [String: Any]()])
+                }
             default: return reply(["error": "not found"], 404)
             }
         }, now: { [unowned self] in clock })
+    }
+
+    nonisolated static func text(_ answer: [String: Any]) -> String? {
+        ((answer["result"] as? [String: Any])?["content"] as? [[String: Any]])?.first?["text"] as? String
     }
 
     private final class RequestLog: @unchecked Sendable { // `requests` is touched only under `lock`.
@@ -114,22 +127,26 @@ final class ComposioTests: XCTestCase {
     func testSigningOutRemovesTheCredentialAndEveryAgentsServer() async throws {
         let composio = api()
         await composio.signIn(browser: approvingBrowser())
-        XCTAssertEqual(composio.mcpServers.count, 1)
+        XCTAssertTrue(composio.isSignedIn)
         composio.signOut()
         XCTAssertNil(store.load())
-        XCTAssertTrue(composio.mcpServers.isEmpty)
+        XCTAssertFalse(composio.isSignedIn)
+        do {
+            _ = try await composio.mcpRequest("tools/list", [:])
+            XCTFail("a signed-out account sends nothing to Composio")
+        } catch {}
         XCTAssertEqual(composio.state, .signedOut)
         XCTAssertNil(try secrets.get(service: ComposioCredentialStore.service, account: ComposioCredentialStore.account))
     }
 
-    func testAnAPIKeyIsKeptInTheStoreAndSentAsAHeader() throws {
+    func testAnAPIKeyIsKeptInTheStoreAndSentAsAHeader() async throws {
         let composio = api()
         composio.saveAPIKey("  ck_123 \n")
         XCTAssertEqual(composio.state, .signedIn(account: "your API key"))
-        let server = try XCTUnwrap(composio.mcpServers.first)
-        XCTAssertEqual(server["type"] as? String, "http")
-        XCTAssertEqual((server["headers"] as? [JSON])?.first?["value"] as? String, "ck_123")
         XCTAssertEqual(store.load()?.kind, .apiKey)
+        let answer = try await composio.mcpRequest("tools/call", ["name": "COMPOSIO_SEARCH_TOOLS", "arguments": [String: Any]()])
+        XCTAssertEqual(Self.text(answer), "used ck_123")
+        XCTAssertNotNil(requests.last { $0.value(forHTTPHeaderField: "x-consumer-api-key") != nil })
     }
 
     // MARK: S7
@@ -149,8 +166,8 @@ final class ComposioTests: XCTestCase {
         XCTAssertEqual(saved.secret, "access-2")
         XCTAssertEqual(saved.refreshToken, "refresh-2")
         XCTAssertGreaterThan(try XCTUnwrap(saved.expiresAt), clock)
-        let header = (restarted.mcpServers.first?["headers"] as? [JSON])?.first?["value"] as? String
-        XCTAssertEqual(header, "Bearer access-2")
+        let answer = try await restarted.mcpRequest("tools/call", ["name": "COMPOSIO_SEARCH_TOOLS", "arguments": [String: Any]()])
+        XCTAssertEqual(Self.text(answer), "used Bearer access-2")
     }
 
     func testARenewalThatSendsNoNewRefreshTokenKeepsTheOldOne() async throws {
@@ -181,27 +198,60 @@ final class ComposioTests: XCTestCase {
 
     // MARK: S5
 
-    func testBackgroundJobsAndOtherAgentsGetTheSameComposioServer() async throws {
+    func testNoSessionIsGivenAComposioServerOrItsCredential() async throws {
         let composio = api()
         await composio.signIn(browser: approvingBrowser())
         let saved = ACPBackend.defaultMCPServers
         defer { ACPBackend.defaultMCPServers = saved }
         let ironpet: JSON = ["name": "ironpet", "command": "/x", "args": ["mcp"], "env": [] as [JSON]]
-        ACPBackend.defaultMCPServers = { [ironpet] + composio.mcpServers }
+        ACPBackend.defaultMCPServers = { [ironpet] }
 
         let chat = ACPBackend(agent: AgentCatalog.all[0], spawner: POSIXProcessSpawner())
-        let other = ACPBackend(agent: AgentCatalog.all[AgentCatalog.all.count - 1], spawner: POSIXProcessSpawner())
         let job = ACPBackend(agent: AgentCatalog.all[0], spawner: POSIXProcessSpawner())
         job.mcpServers = MCPEndpoint.jobScoped(ACPBackend.defaultMCPServers())
-        let automation = ACPBackend(agent: AgentCatalog.all[0], spawner: POSIXProcessSpawner())
-        automation.mcpCaller = "automation:mail"
-
-        func composioEntry(_ backend: ACPBackend) -> NSDictionary? {
-            backend.sessionMCPServers.first { $0["name"] as? String == "composio" }.map { $0 as NSDictionary }
+        for backend in [chat, job] {
+            XCTAssertEqual(backend.sessionMCPServers.compactMap { $0["name"] as? String }, ["ironpet"])
+            let json = String(decoding: (try? JSONSerialization.data(withJSONObject: backend.sessionMCPServers)) ?? Data(), as: UTF8.self)
+            XCTAssertFalse(json.contains("access-1"))
+            backend.shutdown()
         }
-        let expected = try XCTUnwrap(composioEntry(chat))
-        for backend in [other, job, automation] { XCTAssertEqual(composioEntry(backend), expected) }
-        for backend in [chat, other, job, automation] { backend.shutdown() }
+    }
+
+    func testIronpetsServerListsComposioToolsAndForwardsCalls() async throws {
+        let composio = api()
+        await composio.signIn(browser: approvingBrowser())
+        func ask(_ message: [String: Any]) async throws -> [String: Any] {
+            let reply = await MCPEndpoint.handle(try JSONSerialization.data(withJSONObject: message), automations: nil, tasks: nil, composio: composio)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: reply.body) as? [String: Any])
+        }
+        let list = try await ask(["jsonrpc": "2.0", "id": 1, "method": "tools/list"])
+        let names = ((list["result"] as? [String: Any])?["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        XCTAssertTrue(names.contains("COMPOSIO_SEARCH_TOOLS"))
+        XCTAssertTrue(names.contains("automations_list"), "ironpet's own tools stay")
+        let call = try await ask(["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": "COMPOSIO_SEARCH_TOOLS", "arguments": [String: Any]()]])
+        XCTAssertEqual(Self.text(call), "used Bearer access-1")
+    }
+
+    // MARK: S3
+
+    func testARenewalDuringASessionReachesTheNextCallAndAResumedSession() async throws {
+        clock = Date(timeIntervalSince1970: 1_000_000)
+        let composio = api(expiresIn: 3600)
+        await composio.signIn(browser: approvingBrowser())
+        func call() async throws -> String? {
+            let message: [String: Any] = ["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": "COMPOSIO_SEARCH_TOOLS", "arguments": [String: Any]()]]
+            let reply = await MCPEndpoint.handle(try JSONSerialization.data(withJSONObject: message), automations: nil, tasks: nil, composio: composio)
+            return Self.text(try XCTUnwrap(JSONSerialization.jsonObject(with: reply.body) as? [String: Any]))
+        }
+        let before = try await call()
+        XCTAssertEqual(before, "used Bearer access-1")
+        // The session stays open while the token expires. The server renews it on the next call, and nothing in the session changes.
+        clock = clock.addingTimeInterval(7200)
+        let during = try await call()
+        XCTAssertEqual(during, "used Bearer access-2")
+        // A resumed session starts a new bridge against the same server, which has no token of its own to go stale.
+        let resumed = try await call()
+        XCTAssertEqual(resumed, "used Bearer access-2")
     }
 
     func testAnAgentWithoutHTTPMCPKeepsOnlyTheStdioServers() {
@@ -219,6 +269,15 @@ final class ComposioTests: XCTestCase {
 
     private func execute(_ slugs: String...) -> ACPToolCall {
         composioCall("COMPOSIO_MULTI_EXECUTE_TOOL", ["tools": slugs.map { ["tool_slug": $0, "arguments": ["to": "ana@example.com"]] as JSON }])
+    }
+
+    func testComposioToolsServedByIronpetKeepTheApprovalRule() {
+        for name in ["mcp__ironpet__COMPOSIO_MULTI_EXECUTE_TOOL", "COMPOSIO_MULTI_EXECUTE_TOOL"] {
+            let call = ACPToolCall(id: "1", title: name, kind: "fetch", rawInput: ["tools": [["tool_slug": "GMAIL_SEND_EMAIL", "arguments": [String: Any]()] as JSON]], toolName: name)
+            guard case .ask = ApprovalRules.policy(for: call) else { return XCTFail("\(name) asks for a send") }
+        }
+        let lookup = ACPToolCall(id: "2", title: "mcp__ironpet__COMPOSIO_SEARCH_TOOLS", kind: "other", rawInput: [String: Any](), toolName: "mcp__ironpet__COMPOSIO_SEARCH_TOOLS")
+        XCTAssertEqual(ApprovalRules.policy(for: lookup), .allow)
     }
 
     func testSendPostDeleteAndPayActionsAskAndReadsAndDraftsDoNot() {
