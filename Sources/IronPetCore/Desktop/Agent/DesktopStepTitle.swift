@@ -29,6 +29,8 @@ package enum DesktopStepTitle {
             let direction = (call.args["direction"] as? String) ?? "down"
             return "Scrolling \(["up", "down", "left", "right"].contains(direction) ? direction : "down")"
         case "click_at": return "Clicking on the screen"
+        case "hover": return shown.isEmpty ? "Pointing at something" : "Pointing at \u{201C}\(shown)\u{201D}"
+        case "show_menu": return shown.isEmpty ? "Opening a menu" : "Opening the menu of \u{201C}\(shown)\u{201D}"
         case "drag": return "Dragging"
         case "screenshot": return "Looking at the screen"
         case "list_windows", "read_window": return "Looking at the windows"

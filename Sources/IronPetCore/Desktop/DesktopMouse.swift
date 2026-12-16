@@ -305,6 +305,15 @@ package enum DesktopShotFill {
         return (max(1, Int((contentWidth * scale).rounded())), max(1, Int((contentHeight * scale).rounded())))
     }
 
+    /// Whether the captured picture has the size that was asked for (the window's content in points times the scale). A picture of another
+    /// size has margins or was resampled, and an opaque blank margin passes the transparency check, so the size is checked too. One percent
+    /// or 2 pixels of rounding is allowed.
+    package static func sizeMatches(expected: (width: Int, height: Int), actual: (width: Int, height: Int)) -> Bool {
+        guard expected.width > 0, expected.height > 0, actual.width > 0, actual.height > 0 else { return false }
+        func close(_ a: Int, _ b: Int) -> Bool { abs(a - b) <= max(2, Int(Double(max(a, b)) * 0.01)) }
+        return close(expected.width, actual.width) && close(expected.height, actual.height)
+    }
+
     /// Whether the content covers the picture. `opaque` tells for a cell of a 16 by 16 grid over the picture whether it holds window
     /// pixels. A picture the window fills only in its top-left corner has about a quarter of the cells, so it is refused.
     package static func fills(opaque: (_ column: Int, _ row: Int) -> Bool) -> Bool {

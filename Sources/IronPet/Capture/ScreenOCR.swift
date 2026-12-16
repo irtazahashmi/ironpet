@@ -76,6 +76,10 @@ enum ScreenOCR {
                 setProblem("the capture call failed")
                 return
             }
+            guard DesktopShotFill.sizeMatches(expected: size, actual: (image.width, image.height)) else {
+                setProblem("the picture is \(image.width) by \(image.height) pixels and the window needs \(size.width) by \(size.height), so its pixels would sit at the wrong place")
+                return
+            }
             guard filled(image) else { setProblem("the window is only partly drawn, so the picture would put pixels at the wrong place"); return }
             box.image = image
         }

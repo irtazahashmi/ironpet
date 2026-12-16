@@ -41,7 +41,8 @@ package enum DesktopHighlightPlan {
     package static func plan(call: DesktopToolCall, target: DesktopTarget, frame: DesktopRect?, dropFrame: DesktopRect? = nil, dropPoint: DesktopPoint? = nil) -> DesktopHighlight? {
         let effect: DesktopHighlight.Effect
         switch call.name {
-        case "press", "click", "click_at", "focus": effect = .click
+        case "press", "click", "click_at", "focus", "show_menu": effect = .click
+        case "hover": effect = .none
         case "set_value", "type_text": effect = .typing
         case "drag": effect = .drag
         case "scroll": effect = .none

@@ -75,14 +75,17 @@ package final class ServiceDesktopScreen: DesktopScreen {
         shotWindow = nil
         itemTag = [:]
         listing = [:]
-        Task { [service] in await service.closeMenu() }
+        Task { [service] in
+            await service.closeMenu()
+            await service.endHover()
+        }
     }
 
     /// An element's window: its app and window title as read.
     private static func tag(_ app: CaptureApp, _ title: String) -> String { "\(app.pid)|\(title)" }
 
     package func readTree() async -> DesktopTree {
-        switch await service.readFront() {
+        switch await service.readFront(withActions: true) {
         case .failure(let failure):
             if failure.message == DesktopTargetApp.nothingToControl {
                 return DesktopTree(text: "No app is in front, so there is no window to read. open_app, open_url, list_windows, menu_bar and answers work. "
@@ -100,7 +103,12 @@ package final class ServiceDesktopScreen: DesktopScreen {
         }
     }
 
-    package func finish() async { await service.closeMenu() }
+    package func finish() async {
+        await service.closeMenu()
+        await service.endHover()
+    }
+
+    package func userTookMouse() { service.userTookMouse() }
 
     package func readLines(app: String?) async -> DesktopLines? {
         guard case .success(let front) = await service.readFront(app: app) else { return nil }
@@ -109,7 +117,9 @@ package final class ServiceDesktopScreen: DesktopScreen {
 
     package func target(of call: DesktopToolCall) async -> DesktopTarget {
         switch call.name {
-        case "press", "click", "set_value", "focus":
+        case "hover" where call.elementID == nil:
+            return DesktopTarget(point: screenPoint(x: DesktopToolCall.number(call.args["x"]), y: DesktopToolCall.number(call.args["y"])))
+        case "press", "click", "set_value", "focus", "hover", "show_menu":
             guard let id = call.elementID, let item = items[id] else { return DesktopTarget() }
             let frame = await service.frame(ofRef: item.ref)
             return DesktopTarget(point: frame?.center, label: item.label, secure: item.secure, frame: frame)
@@ -182,7 +192,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         }
         if let problem = windowMismatch(call) { return fail(problem) }
         guard let front = service.frontApp() else {
-            if ["press", "set_value", "focus", "type_text", "key", "scroll", "click", "click_at", "drag", "screenshot"].contains(call.name) {
+            if ["press", "set_value", "focus", "type_text", "key", "scroll", "click", "click_at", "drag", "screenshot", "hover", "show_menu"].contains(call.name) {
                 return fail(DesktopTargetApp.nothingToControl)
             }
             return await runWithoutFront(call)
@@ -191,7 +201,23 @@ package final class ServiceDesktopScreen: DesktopScreen {
         switch call.name {
         case "press":
             guard let ref = ref() else { return unknown() }
+            if let action = (args["action"] as? String)?.trimmingCharacters(in: .whitespaces), !action.isEmpty {
+                return await tool(.action(action, ref: ref), done: "ran \(action) on [\(call.elementID ?? 0)]")
+            }
             return await tool("desktop_press", ["ref": ref], done: "pressed [\(call.elementID ?? 0)]")
+        case "show_menu":
+            guard let ref = ref() else { return unknown() }
+            return await tool(.showMenu(ref: ref), done: "opened the menu of [\(call.elementID ?? 0)]. If it is not in the next tree, take a screenshot")
+        case "hover":
+            if let ref = ref() {
+                return await tool(.hover(ref: ref), done: "pointer is over [\(call.elementID ?? 0)]")
+            }
+            if args["id"] != nil { return unknown() }
+            guard let (x, y) = windowPoint(x: DesktopToolCall.number(args["x"]), y: DesktopToolCall.number(args["y"])) else {
+                return fail("give id, or x and y of a screenshot (take one first).")
+            }
+            guard let pixelApp = shotApp else { return fail("the last picture shows a whole display, so its pixels cannot be hovered. Take a picture of a window.") }
+            return await tool(.hoverPoint(app: pixelApp, window: shotWindow, x: x, y: y), done: "pointer is over the pixel")
         case "click":
             guard let ref = ref() else { return unknown() }
             return await tool("desktop_click", ["ref": ref], done: "clicked [\(call.elementID ?? 0)]")
@@ -458,6 +484,10 @@ package final class ServiceDesktopScreen: DesktopScreen {
         case tool(String, [String: Any])
         case typeFocused(app: String, text: String)
         case drag(app: String, window: String?, from: DesktopDragEnd, to: DesktopDragEnd, pixels: (from: DesktopPoint, to: DesktopPoint)?)
+        case action(String, ref: String)
+        case showMenu(ref: String)
+        case hover(ref: String)
+        case hoverPoint(app: String, window: String?, x: Double, y: Double)
     }
 
     private func tool(_ name: String, _ args: [String: Any], done: String, how: String? = nil) async -> DesktopToolResult {
@@ -470,6 +500,10 @@ package final class ServiceDesktopScreen: DesktopScreen {
         case .tool(let name, let args): result = await service.call(name, args)
         case .typeFocused(let app, let text): result = await service.typeFocused(app: app, text: text)
         case .drag(let app, let window, let from, let to, let pixels): result = await service.drag(app: app, window: window, from: from, to: to, pixels: pixels)
+        case .action(let name, let ref): result = await service.perform(action: name, ref: ref)
+        case .showMenu(let ref): result = await service.showMenu(ref: ref)
+        case .hover(let ref): result = await service.hover(ref: ref)
+        case .hoverPoint(let app, let window, let x, let y): result = await service.hover(app: app, window: window, x: x, y: y)
         }
         switch result {
         case .failure(let failure):

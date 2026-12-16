@@ -97,6 +97,12 @@ package final class DesktopService: @unchecked Sendable {
     /// A system-wide Cmd+Tab or Cmd+backtick may have changed the front app, so the next action reads it first.
     private let switchLock = NSLock()
     private var switchPending = false
+    /// The agent's read asks for the actions of the elements it lists. Only set on the queue, around such a read.
+    fileprivate var readsActions = false
+    /// The real pointer held over an element by `hover`, and where it was before. Guarded by `hoverLock`: the input guard clears it from
+    /// the main thread.
+    fileprivate let hoverLock = NSLock()
+    fileprivate var hoverHold: HoverHold?
 
     package init(_ dependencies: Dependencies) { deps = dependencies }
 
@@ -108,6 +114,7 @@ package final class DesktopService: @unchecked Sendable {
             return .failure(Failure(message: "Desktop control is off. The user turns it on in ironpet Settings under Screen."))
         }
         if let failure = frontAfterSwitchFailure() { return .failure(failure) }
+        checkHover()
         switch name {
         case "desktop_snapshot":
             return await onQueue { self.snapshot(app: text("app"), window: text("window"), root: text("root"), role: text("role"), text: text("text"),
@@ -264,12 +271,25 @@ package final class DesktopService: @unchecked Sendable {
         entries = entries.filter { $0.value.app.pid != app.pid || $0.value.windowTitle != title }
         if entries.count > Self.maxEntries { entries.removeAll() }
         var counts: [String: Int] = [:]
+        var actionBudget = Self.maxActionReads
+        var staticBudget = Self.maxStaticActionReads
+        // Each read is a call into the app, and a slow app answers each one only at the messaging timeout, so the whole pass has a time limit.
+        let actionDeadline = DispatchTime.now().uptimeNanoseconds + Self.maxActionReadNanos
+        // A menu names the windows of its app. Those of a private window or an excluded app, and every window of a browser, stay unnamed.
+        let shownTree = page ? prepared.tree : scrubWindowItems(prepared.tree, app: app)
         func walk(_ raw: AXNode, _ node: AXNode, index: Int) -> AXNode {
             var out = node
             let hash = node.ref
             let seen = counts[hash, default: 0]
             counts[hash] = seen + 1
             out.ref = seen == 0 ? hash : "\(hash)~\(seen + 1)"
+            if readsActions, actionBudget > 0, index < live.elements.count, !node.isSecure, DesktopTreeText.wantsActions(node),
+               node.role != "StaticText" || staticBudget > 0, DispatchTime.now().uptimeNanoseconds < actionDeadline {
+                actionBudget -= 1
+                if node.role == "StaticText" { staticBudget -= 1 }
+                out.actions = deps.ax.actions(of: live.elements[index]).map { $0.hasPrefix("AX") ? String($0.dropFirst(2)) : $0 }
+                if node.role == "StaticText" { out.selectable = deps.ax.isSettable("AXSelected", on: live.elements[index]) }
+            }
             if index < live.elements.count {
                 var shown = [node.title, node.description].compactMap { $0 }
                 if !CaptureTree.isInput(node) { shown += [node.value].compactMap { $0 } }
@@ -289,9 +309,16 @@ package final class DesktopService: @unchecked Sendable {
             out.children = children
             return out
         }
-        let tree = walk(live.root, prepared.tree, index: 0)
+        let tree = walk(live.root, shownTree, index: 0)
         return .success(Snapshot(app: app, window: window, windows: windows, tree: tree, elements: prepared.elements))
     }
+
+    /// The most elements one read asks for actions: the tree lists about 260 lines, and each ask is a call into the app.
+    private static let maxActionReads = 300
+    /// Static texts are many and rarely act, so they get a smaller share of the budget (a day grid has about 42).
+    private static let maxStaticActionReads = 80
+    /// The longest a read spends asking elements for their actions. The tree is complete without them.
+    private static let maxActionReadNanos: UInt64 = 1_000_000_000
 
     private static func size(_ node: AXNode) -> Int { 1 + node.children.reduce(0) { $0 + size($1) } }
 
@@ -371,6 +398,8 @@ package final class DesktopService: @unchecked Sendable {
 
     package enum Action {
         case press, focus
+        /// One named Accessibility action of the element, such as "ShowMenu" or "Increment".
+        case named(String)
         case setValue(String)
         case type(String)
         /// Pick the option with this text inside the element, or select the element itself when there is no text.
@@ -381,6 +410,7 @@ package final class DesktopService: @unchecked Sendable {
         package var label: String {
             switch self {
             case .press: return "press"
+            case .named(let name): return name.hasPrefix("AX") ? name : "AX" + name
             case .focus: return "focus"
             case .setValue: return "set_value"
             case .type: return "type"
@@ -393,6 +423,8 @@ package final class DesktopService: @unchecked Sendable {
         /// Text the agent supplied that decides what the action touches, so it counts for approval like the element's own text.
         package var approvalTexts: [String] {
             if case .select(let text?) = self { return [text] }
+            // The action's own name counts: a custom action called Delete or Send on a row must ask like a button with that label.
+            if case .named(let name) = self { return [name] }
             return []
         }
     }
@@ -487,6 +519,16 @@ package final class DesktopService: @unchecked Sendable {
             }
             guard ax.perform(name, on: entry.element) else { return fail("the app refused \(name).") }
             done = name
+        case .named(let name):
+            let available = ax.actions(of: entry.element)
+            // A custom action is listed by its name only ("Name:Delete\nTarget:..." in the system), so the plain name matches it too.
+            let wanted = [name, "AX" + name].first { available.contains($0) }
+                ?? available.first { DesktopTreeText.customActionName($0) == name } ?? (name.hasPrefix("AX") ? name : "AX" + name)
+            guard available.contains(wanted) else {
+                return fail("this element has no \(wanted) action (it has \(available.isEmpty ? "none" : available.joined(separator: ", "))).")
+            }
+            guard ax.perform(wanted, on: entry.element) else { return fail("the app refused \(wanted).") }
+            done = wanted
         case .focus:
             guard ax.focus(entry.element) else { return fail("the element could not be focused.") }
             done = "focus"
@@ -897,9 +939,12 @@ private extension DesktopService {
         case scroll(DesktopScrollDirection, lines: Int)
         /// A drag from the target to this point.
         case drag(to: DesktopPoint)
+        /// The real pointer rests over the target and presses nothing.
+        case hover
 
         var label: String {
             switch self {
+            case .hover: return "hover"
             case .click(let button, let count, _, let modifiers): return DesktopMouse.label(button: button, count: count, modifiers: modifiers)
             case .scroll(let direction, let lines): return "scroll \(direction.rawValue) \(lines)"
             case .drag: return "drag"
@@ -907,7 +952,12 @@ private extension DesktopService {
         }
 
         /// A kind that presses something, so it asks about risky targets and raises the window. A scroll presses nothing.
-        var isClick: Bool { if case .scroll = self { return false } else { return true } }
+        var isClick: Bool {
+            switch self {
+            case .scroll, .hover: return false
+            case .click, .drag: return true
+            }
+        }
     }
 
     enum MouseTarget {
@@ -1198,8 +1248,8 @@ private extension DesktopService {
             outcome = ax.post(DesktopMouse.events(button: button, count: count, flags: flags, at: now.point), to: app)
         case .scroll(let direction, let lines):
             outcome = ax.scroll(direction, lines: lines, at: now.point, to: app)
-        case .drag:
-            return .failure(Failure(message: "a drag is sent by sendDrag.")) // never reached: drags use the real pointer
+        case .drag, .hover:
+            return .failure(Failure(message: "a drag or a hover is sent with the real pointer.")) // never reached
         }
         guard case .posted(let moved) = outcome else {
             mouseLog(now, kind, .failed, note: "the events could not be posted")
@@ -1438,10 +1488,14 @@ extension DesktopService {
     package func screenshotFrame() async -> DesktopRect? { await onQueue { self.lastShotFrame } }
 
     /// Reads the front window, or the first window of `app` (a bundle id or name) when one is given.
-    package func readFront(app named: String? = nil) async -> Result<DesktopFrontRead, Failure> {
+    /// `withActions` also reads the actions of the elements the agent's tree may list (`AXNode.actions`).
+    package func readFront(app named: String? = nil, withActions: Bool = false) async -> Result<DesktopFrontRead, Failure> {
         guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
         if let failure = frontAfterSwitchFailure() { return .failure(failure) }
+        checkHover()
         return await onQueue {
+            self.readsActions = withActions
+            defer { self.readsActions = false }
             if let failure = self.ready() { return .failure(failure) }
             var query = named
             if query == nil {
@@ -1474,6 +1528,7 @@ extension DesktopService {
     package func typeFocused(app query: String, text: String) async -> Result<DesktopOutput, Failure> {
         guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
         if let failure = frontAfterSwitchFailure() { return .failure(failure) }
+        checkHover()
         return await onQueue {
             if let failure = self.ready() { return .failure(failure) }
             let lookup = self.findApp(query)
@@ -1511,6 +1566,7 @@ extension DesktopService {
     package func drag(app query: String, window: String? = nil, from: DesktopDragEnd, to: DesktopDragEnd, pixels: (from: DesktopPoint, to: DesktopPoint)? = nil) async -> Result<DesktopOutput, Failure> {
         guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
         if let failure = frontAfterSwitchFailure() { return .failure(failure) }
+        checkHover()
         func target(_ end: DesktopDragEnd) -> MouseTarget {
             switch end {
             case .ref(let ref): return .ref(ref)
@@ -1663,7 +1719,10 @@ extension DesktopService {
     /// Reads another window without bringing it to the front. The element refs belong to that window.
     package func readWindow(_ listing: DesktopWindowListing) async -> Result<DesktopFrontRead, Failure> {
         guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        checkHover()
         return await onQueue {
+            self.readsActions = true
+            defer { self.readsActions = false }
             if let failure = self.ready() { return .failure(failure) }
             guard let app = self.deps.ax.runningApps().first(where: { $0.pid == listing.pid }) ?? self.deps.ax.runningApp(matching: listing.bundleId),
                   app.pid == listing.pid else {
@@ -1748,7 +1807,10 @@ extension DesktopService {
     /// Opens a menu bar item by a tolerant name and reads its menu, or the popover it opened. When several items match, nothing opens.
     package func openMenuBarItem(named query: String) async -> Result<DesktopFrontRead, Failure> {
         guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        checkHover()
         return await onQueue {
+            self.readsActions = true
+            defer { self.readsActions = false }
             if let failure = self.ready() { return .failure(failure) }
             let items = self.allowedMenuItems()
             self.menuItems = items
@@ -1859,4 +1921,210 @@ extension DesktopService {
     }
 
     fileprivate func setShotFrame(_ frame: DesktopRect?) { lastShotFrame = frame }
+}
+
+
+// MARK: Named actions, show menu, hover
+
+/// The real pointer held over an element.
+struct HoverHold {
+    /// Where the pointer was before the first hover of the request.
+    var home: DesktopPoint
+    /// Where the hover put it.
+    var point: DesktopPoint
+}
+
+extension DesktopService {
+    /// How far the pointer may be from the hover point and still count as held. The system rounds a position to a pixel.
+    static let hoverSlack = 6.0
+    /// The wait after the pointer arrives, so the page can show what it shows on hover.
+    static let hoverSettle = 0.4
+
+    /// Runs one named Accessibility action of an element, such as "ShowMenu" or "Increment". The element's own text decides approval, as for a press.
+    package func perform(action name: String, ref: String) async -> Result<DesktopOutput, Failure> {
+        guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        if let failure = frontAfterSwitchFailure() { return .failure(failure) }
+        checkHover()
+        return await act(.named(name), ref: ref)
+    }
+
+    /// Opens the element's context menu: its own AXShowMenu action when it offers one, else a real right click at its centre. A user who
+    /// declined the first is not asked again with the second.
+    package func showMenu(ref: String) async -> Result<DesktopOutput, Failure> {
+        guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        if let failure = frontAfterSwitchFailure() { return .failure(failure) }
+        checkHover()
+        let offered = await onQueue { self.lookup(ref).map { self.deps.ax.actions(of: $0.element).contains("AXShowMenu") } ?? false }
+        if offered {
+            let result = await act(.named("AXShowMenu"), ref: ref)
+            if case .success = result { return result }
+            if case .failure(let failure) = result, failure.message.contains("declined") { return result }
+        }
+        return await mouse(.ref(ref), .click(button: .right, count: 1, flags: [], modifiers: []))
+    }
+
+    /// Moves the real pointer over an element and keeps it there. The same app, window, password and address rules as a click apply, and
+    /// a hover never asks, because it presses nothing.
+    package func hover(ref: String) async -> Result<DesktopOutput, Failure> { await hover(.ref(ref)) }
+
+    /// The same for a point, in points from the window's top-left corner.
+    package func hover(app: String, window: String?, x: Double, y: Double) async -> Result<DesktopOutput, Failure> {
+        await hover(.point(app: app, window: window, x: x, y: y))
+    }
+
+    private func hover(_ target: MouseTarget) async -> Result<DesktopOutput, Failure> {
+        guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        if let failure = frontAfterSwitchFailure() { return .failure(failure) }
+        checkHover()
+        let planned: MouseAim
+        switch await onQueue({ self.aim(target, .hover) }) {
+        case .failure(let failure): return .failure(failure)
+        case .success(let value): planned = value
+        }
+        guard let driver = deps.ax.pointerDriver else {
+            return .failure(Failure(message: "ironpet cannot move the pointer on this Mac."))
+        }
+        return await onQueue { self.sendHover(target, planned: planned, driver: driver) }
+    }
+
+    private func sendHover(_ target: MouseTarget, planned: MouseAim, driver: DesktopPointerDriver) -> Result<DesktopOutput, Failure> {
+        let ax = deps.ax
+        let app = planned.app
+        // The real pointer works on what is under it, so the window comes to the front first.
+        if !ax.isFrontmost(app) || !planned.window.focused {
+            ax.activate(app)
+            _ = ax.focus(planned.window.element)
+            for _ in 0..<10 where !ax.isFrontmost(app) { driver.pause(0.1) }
+        }
+        let now: MouseAim
+        switch aim(target, .hover) {
+        case .failure(let failure): return .failure(failure)
+        case .success(let value): now = value
+        }
+        guard Self.sameTarget(planned, now, target: target, asked: false) else {
+            mouseLog(planned, .hover, .refused, note: "the target changed")
+            return .failure(Failure(message: "what is at that place changed while the hover was prepared. Take a new tree and try again."))
+        }
+        let point = now.point
+        hoverLock.lock()
+        let home = hoverHold?.home ?? driver.location() ?? point
+        hoverLock.unlock()
+        // The hold is recorded before the pointer moves, so a failure half way, a stop or a read that ends the request still puts it back.
+        hoverLock.lock()
+        hoverHold = HoverHold(home: home, point: point)
+        hoverLock.unlock()
+        // A short approach, so the page sees the pointer arrive and not only appear.
+        let approach = DesktopPoint(x: point.x - 8, y: point.y)
+        for step in [approach, point] {
+            let event = DesktopMouseEvent(phase: .move, button: .left, clickState: 0, flags: [], point: step)
+            guard driver.post(event) else {
+                hoverLock.lock()
+                hoverHold = nil
+                hoverLock.unlock()
+                driver.warp(to: home)
+                mouseLog(now, .hover, .failed, note: "the pointer events could not be posted")
+                return .failure(Failure(message: "the pointer could not be moved over the element."))
+            }
+            driver.pause(0.03)
+        }
+        // A posted move can land a pixel off or be ignored by the system. The pointer must be where the hover is.
+        if let at = driver.location(), abs(at.x - point.x) > Self.hoverSlack || abs(at.y - point.y) > Self.hoverSlack { driver.warp(to: point) }
+        driver.pause(Self.hoverSettle)
+        mouseLog(now, .hover, .done, note: "at (\(Self.shown(point.x)), \(Self.shown(point.y))), held until the request ends")
+        let out: [String: Any] = ["ok": true, "action": "hover", "app": app.name, "screen_point": ["x": point.x, "y": point.y],
+                                  "element": now.found ? "\(now.role.lowercased())" + (now.name.isEmpty ? "" : " \"\(clip(now.name))\"") : "none found under the point",
+                                  "note": "The pointer rests over it until the request ends or the user moves the mouse."]
+        return .success(.value(out))
+    }
+
+    /// Runs before every read and action. A pointer that is no longer where the hover put it was moved by the user, so nothing holds it
+    /// any more and it is left where the user put it.
+    fileprivate func checkHover() {
+        hoverLock.lock()
+        guard let hold = hoverHold else { hoverLock.unlock(); return }
+        let here = deps.ax.pointerDriver?.location()
+        if let here, abs(here.x - hold.point.x) <= Self.hoverSlack, abs(here.y - hold.point.y) <= Self.hoverSlack {
+            hoverLock.unlock()
+            return
+        }
+        hoverHold = nil
+        hoverLock.unlock()
+        deps.record(DesktopActionRecord(at: deps.now(), app: "", window: "", role: "", name: "", action: "hover", outcome: .done,
+                                        note: "stopped holding: the pointer was moved"))
+    }
+
+    /// Whether a hover is held now.
+    package var isHovering: Bool { hoverLock.lock(); defer { hoverLock.unlock() }; return hoverHold != nil }
+
+    /// The user moved or pressed the mouse, so the hover lets go and the pointer stays where the user has it. Called by the input guard.
+    package func userTookMouse() {
+        hoverLock.lock()
+        let was = hoverHold != nil
+        hoverHold = nil
+        hoverLock.unlock()
+        if was {
+            deps.record(DesktopActionRecord(at: deps.now(), app: "", window: "", role: "", name: "", action: "hover", outcome: .done,
+                                            note: "stopped holding: the user moved the mouse"))
+        }
+    }
+
+    /// The request ended: the pointer goes back to where it was before the first hover, unless the user has moved it since.
+    package func endHover() async {
+        await onQueue {
+            self.hoverLock.lock()
+            let hold = self.hoverHold
+            self.hoverHold = nil
+            self.hoverLock.unlock()
+            guard let hold, let driver = self.deps.ax.pointerDriver else { return }
+            if let here = driver.location(), abs(here.x - hold.point.x) > Self.hoverSlack || abs(here.y - hold.point.y) > Self.hoverSlack { return }
+            driver.warp(to: hold.home)
+        }
+    }
+
+    // MARK: Menus that name windows
+
+    /// A menu names the windows of its app. A window the privacy rules refuse (a private browser window, an excluded app's window) is shown
+    /// as "a private window". A browser cannot be trusted to mark its private windows in the title, so every window item of a browser's
+    /// Window menu loses its title. The text of the items below is dropped with it, and the changed element no longer matches its ref.
+    func scrubWindowItems(_ root: AXNode, app: CaptureApp) -> AXNode {
+        let all = deps.ax.allWindows()
+        let refused = Set(all.filter { !windowAllowed($0) }.compactMap(\.title).map(Self.normalized).filter { !$0.isEmpty })
+        let isBrowser = CaptureFloor.isBrowser(app.bundleId) || app.bundleId.lowercased().contains("browser")
+        let own = Set((deps.ax.windows(of: app).compactMap(\.title) + all.filter { $0.app.pid == app.pid }.compactMap(\.title))
+            .map(Self.normalized).filter { !$0.isEmpty })
+        func blank(_ node: AXNode, _ label: String) -> AXNode {
+            var out = node
+            out.title = label
+            out.value = nil
+            out.description = nil
+            out.children = node.children.map { blank($0, "") }
+            return out
+        }
+        func walk(_ node: AXNode, inWindowMenu: Bool) -> AXNode {
+            var out = node
+            let windowMenu = inWindowMenu || (["Menu", "MenuBarItem"].contains(node.role) && Self.normalized(node.title ?? "") == "window")
+            // Window items sit under the last separator of the menu, a menu item with no title.
+            let lastSeparator = node.children.lastIndex { $0.role == "MenuItem" && ($0.title ?? "").isEmpty && ($0.description ?? "").isEmpty }
+            out.children = node.children.enumerated().map { index, child in
+                guard child.role == "MenuItem" else { return walk(child, inWindowMenu: windowMenu) }
+                let title = Self.normalized(child.title ?? "")
+                if !title.isEmpty, refused.contains(title) { return blank(child, DesktopMenuScrub.privateLabel) }
+                // The Window menu's name is localised, so a browser's own window title is blanked in any menu. Position below the last
+                // separator is the second sign, and only in a menu named Window.
+                if isBrowser, !title.isEmpty, own.contains(title) || (windowMenu && lastSeparator.map({ index > $0 }) == true) {
+                    return blank(child, DesktopMenuScrub.browserLabel)
+                }
+                return walk(child, inWindowMenu: windowMenu)
+            }
+            return out
+        }
+        return walk(root, inWindowMenu: false)
+    }
+
+    private static func normalized(_ title: String) -> String { title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+}
+
+package enum DesktopMenuScrub {
+    package static let privateLabel = "a private window"
+    package static let browserLabel = "a browser window"
 }

@@ -38,14 +38,17 @@ final class FakePointer: DesktopPointerDriver {
     var home = DesktopPoint(x: 1, y: 2)
     var failOnEvent: Int?
     var onPost: ((DesktopMouseEvent) -> Void)?
-    func location() -> DesktopPoint? { home }
+    /// Where the pointer is now. A drag starts at `home` and a hover moves it, so a test can also move it as the user would.
+    var current: DesktopPoint?
+    func location() -> DesktopPoint? { current ?? home }
     func post(_ event: DesktopMouseEvent) -> Bool {
         if let failOnEvent, events.count == failOnEvent { self.failOnEvent = nil; return false }
         events.append(event)
+        if event.phase == .move { current = event.point }
         onPost?(event)
         return true
     }
-    func warp(to point: DesktopPoint) { warps.append(point) }
+    func warp(to point: DesktopPoint) { warps.append(point); current = point }
     func pause(_ seconds: TimeInterval) {}
     var displayInfo: DesktopDisplay? = DesktopDisplay(id: 2, frame: DesktopRect(x: -1440, y: 0, width: 1440, height: 900), scale: 2)
     func display(at point: DesktopPoint) -> DesktopDisplay? { displayInfo }
@@ -134,9 +137,12 @@ final class FakeAX: DesktopAX {
         return node
     }
 
-    func actions(of element: DesktopElement) -> [String] { el(element)?.actions ?? [] }
+    /// Actions the app lists but then refuses to run.
+    var refuses: Set<String> = []
+    var actionReads = 0
+    func actions(of element: DesktopElement) -> [String] { actionReads += 1; return el(element)?.actions ?? [] }
     func perform(_ action: String, on element: DesktopElement) -> Bool {
-        guard let e = el(element), e.actions.contains(action) else { return false }
+        guard let e = el(element), e.actions.contains(action), !refuses.contains(action) else { return false }
         performed.append((action, e.node.title ?? e.node.role))
         e.onPerform?(action)
         return true
@@ -228,7 +234,9 @@ final class FakeAX: DesktopAX {
     var scrolls: [(direction: DesktopScrollDirection, lines: Int, point: DesktopPoint, pid: Int32)] = []
     var cursorMoves = false
     let pointer = FakePointer()
-    var pointerDriver: DesktopPointerDriver? { pointer }
+    /// False for a Mac whose pointer cannot be driven.
+    var hasPointer = true
+    var pointerDriver: DesktopPointerDriver? { hasPointer ? pointer : nil }
     func frame(of element: DesktopElement) -> DesktopRect? { el(element)?.frame }
     func element(at point: DesktopPoint, in app: CaptureApp) -> DesktopElement? { hitTest(point) }
     func post(_ events: [DesktopMouseEvent], to app: CaptureApp) -> DesktopMouseOutcome {

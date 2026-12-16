@@ -26,6 +26,8 @@ package enum DesktopTreeText {
         package var role: String
         package var label: String
         package var secure: Bool
+        /// The element's other actions (see `extraActions`), such as "ShowMenu".
+        package var actions: [String] = []
     }
 
     package struct Rendered {
@@ -63,12 +65,14 @@ package enum DesktopTreeText {
                 if acts || context.contains(role) {
                     var text = label
                     if role == "StaticText" || role == "Heading" { text = clip(node.value ?? label, 120) }
+                    // A static text that takes a press or can be selected is a control in disguise (a day cell), so it is always listed.
+                    let hot = role == "StaticText" && isHot(node)
                     // A grid of bare day numbers says nothing a label does not, and would use up the budget before the content.
-                    let bareNumber = role == "StaticText" && collapseNumbers && isBareNumber(text)
-                    let skipText = role == "StaticText" && (text.isEmpty || text == parentLabel || staticCount > maxStatic || bareNumber
-                                                             || perContainer[container, default: 0] >= maxPerContainer)
+                    let bareNumber = role == "StaticText" && !hot && collapseNumbers && isBareNumber(text)
+                    let skipText = role == "StaticText" && (text.isEmpty || text == parentLabel || (!hot && staticCount > maxStatic) || bareNumber
+                                                             || (!hot && perContainer[container, default: 0] >= maxPerContainer))
                     // A text dropped for the cap is a text the model never sees, so the tree says it was trimmed.
-                    if role == "StaticText", !text.isEmpty, !bareNumber, text != parentLabel, perContainer[container, default: 0] >= maxPerContainer { truncated = true }
+                    if role == "StaticText", !hot, !text.isEmpty, !bareNumber, text != parentLabel, perContainer[container, default: 0] >= maxPerContainer { truncated = true }
                     let skipBare = !acts && text.isEmpty && !["ScrollArea", "WebArea", "TabGroup"].contains(role)
                     if !skipText, !skipBare {
                         if role == "StaticText" { staticCount += 1; perContainer[container, default: 0] += 1 }
@@ -82,8 +86,13 @@ package enum DesktopTreeText {
                         if !text.isEmpty { line += " \"\(text)\"" }
                         if acts, let value, !value.isEmpty, value != label { line += " value=\"\(clip(value, 80))\"" }
                         if node.focused { line += " (focused)" }
+                        let extra = secure ? [] : extraActions(node.actions)
+                        var hints: [String] = []
+                        if hot { hints.append("actionable") }
+                        if !extra.isEmpty { hints.append("actions: " + extra.joined(separator: ", ")) }
+                        if !hints.isEmpty { line += " (" + hints.joined(separator: "; ") + ")" }
                         lines.append(line)
-                        items[id] = Item(id: id, ref: node.ref, role: secure ? "SecureTextField" : role, label: text, secure: secure)
+                        items[id] = Item(id: id, ref: node.ref, role: secure ? "SecureTextField" : role, label: text, secure: secure, actions: extra)
                         listed = true
                     }
                 }
@@ -91,7 +100,7 @@ package enum DesktopTreeText {
                 truncated = true
             }
             if listed, leaves.contains(role) { return }
-            let numbers = node.children.filter { $0.role == "StaticText" && isBareNumber(clip($0.value ?? $0.title ?? "", 120)) }.count
+            let numbers = node.children.filter { $0.role == "StaticText" && !isHot($0) && isBareNumber(clip($0.value ?? $0.title ?? "", 120)) }.count
             let collapse = numbers >= 7
             if collapse, lines.count < maxLines {
                 lines.append(String(repeating: " ", count: min(indent + (listed ? 1 : 0), 12)) + "(\(numbers) bare numbers left out)")
@@ -107,6 +116,38 @@ package enum DesktopTreeText {
             ? head + "(no readable elements; take a screenshot if you need to see the window)"
             : head + lines.joined(separator: "\n") + (truncated ? "\n(tree trimmed)" : "")
         return Rendered(text: text, items: items, lineCount: lines.count)
+    }
+
+    /// Whether the service reads this element's actions: an element the tree may list, and a static text that has a name.
+    package static func wantsActions(_ node: AXNode) -> Bool {
+        if node.role == "StaticText" { return !(node.value ?? node.title ?? "").isEmpty }
+        return actionable.contains(node.role) || node.subrole == "SearchField" || node.subrole == "TabButton"
+    }
+
+    /// A static text that has a press action or can be selected.
+    static func isHot(_ node: AXNode) -> Bool { node.selectable || node.actions.contains("Press") }
+
+    /// The name inside a custom action ("Name:Delete\nTarget:0x1\nSelector:(null)" gives "Delete"), or nil for a standard action.
+    package static func customActionName(_ raw: String) -> String? {
+        let bare = raw.hasPrefix("AX") ? String(raw.dropFirst(2)) : raw
+        guard bare.hasPrefix("Name:") else { return nil }
+        return String(bare.dropFirst(5).prefix { $0 != "\n" }).trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Actions worth telling the model about: not the ones `press` already uses, not the ones about windows or hidden controls, and for
+    /// a web page's own actions only their names. Names without the `AX` prefix, at most four.
+    static func extraActions(_ actions: [String]) -> [String] {
+        let plain: Set<String> = ["Press", "Confirm", "Pick", "Open", "Raise", "ShowAlternateUI", "ShowDefaultUI", "ScrollToVisible"]
+        var out: [String] = []
+        for raw in actions {
+            var name = raw.hasPrefix("AX") ? String(raw.dropFirst(2)) : raw
+            if let custom = customActionName(name) { name = custom }
+            name = clip(name, 24)
+            if name.isEmpty || plain.contains(name) || out.contains(name) { continue }
+            out.append(name)
+            if out.count == 4 { break }
+        }
+        return out
     }
 
     /// One or two digits and nothing else: a day of a month grid, a page number.

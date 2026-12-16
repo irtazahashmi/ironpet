@@ -77,10 +77,13 @@ package enum DesktopAgentTools {
 
     /// Actions that act on pixel coordinates. The tree cannot show what they hit, so a screenshot follows them.
     package static let blind: Set<String> = ["drag", "click_at"]
+    /// Actions that show something and change nothing the tree lists. A tree that did not change after them is told to the model.
+    package static let showsOnly: Set<String> = ["hover", "show_menu"]
 
     package static let all: [DesktopToolDef] = [
-        DesktopToolDef(name: "press", description: "Press a button, link, tab, menu item, checkbox or row by id.",
-                       properties: ["id": elementID, "needs_confirmation": confirm], required: ["id"]),
+        DesktopToolDef(name: "press", description: "Press a button, link, tab, menu item, checkbox or row by id. action runs one of the element's other actions instead, as listed in the tree after \"actions:\" (for example Increment). When nothing on screen changed afterwards the result says so.",
+                       properties: ["id": elementID, "action": ["type": "string", "description": "another action of the element, such as Increment"], "needs_confirmation": confirm],
+                       required: ["id"]),
         DesktopToolDef(name: "set_value", description: "Put text into a text field by id, replacing its contents. submit=true presses Return after.",
                        properties: ["id": elementID, "text": ["type": "string"], "submit": ["type": "boolean"], "needs_confirmation": confirm],
                        required: ["id", "text"]),
@@ -98,6 +101,10 @@ package enum DesktopAgentTools {
         DesktopToolDef(name: "open_url", description: "Open a web address. app is the browser to use (default: the frontmost browser, else the default browser). window is a browser window by its title when several are open, such as two browser profiles; with several matches ask the user.",
                        properties: ["url": ["type": "string"], "app": ["type": "string"], "window": ["type": "string"]], required: ["url"]),
         DesktopToolDef(name: "click", description: "Fallback: real mouse click at the center of an element by id, when press does not work.",
+                       properties: ["id": elementID, "needs_confirmation": confirm], required: ["id"]),
+        DesktopToolDef(name: "hover", description: "Move the real pointer over an element by id, or over pixel x,y of the latest screenshot, and keep it there while the next tree and screenshot are read, so controls that only show on hover appear (a reaction button, row actions, a tooltip menu). The pointer goes back when the request ends. Prefer show_menu when an element lists ShowMenu in its actions.",
+                       properties: ["id": elementID, "x": ["type": "number"], "y": ["type": "number"]], required: []),
+        DesktopToolDef(name: "show_menu", description: "Open an element's context menu by id: its own ShowMenu action when the tree lists it, else a real right click. The new tree shows the menu; press its items by id. Use it instead of hover when an element offers ShowMenu.",
                        properties: ["id": elementID, "needs_confirmation": confirm], required: ["id"]),
         DesktopToolDef(name: "click_at", description: "Fallback: real mouse click at pixel x,y of the latest screenshot. A new screenshot follows; at most 3 drag/click_at per screenshot.",
                        properties: ["x": ["type": "number"], "y": ["type": "number"], "needs_confirmation": confirm], required: ["x", "y"]),
@@ -152,6 +159,8 @@ package enum DesktopAgentPrompt {
     - To bring a window to the front use focus_window with its handle from list_windows. "My other window" of an app with exactly two windows is the one not in front: \
     use focus_window with other_of, no question. Listed titles include the browser profile. open_app for a whole app. cmd+tab and cmd+` through key only when asked for them.
     - When open_app or focus_window fails, say plainly in done that it did not open or switch, and why. Never report it as done.
+    - A control that only shows on hover: hover over its row or element, then read the new tree. A context menu: show_menu. An element may list \"actions:\" such as ShowMenu or Increment.
+    - When a result says nothing changed on screen, the press or click did not work. Try another way or tell the user, do not report it as done.
     - Use screenshot only when the tree cannot tell you what you need. click and click_at are fallbacks for when press fails.
     - Set needs_confirmation=true on any action that sends a message or email, deletes something, pays or buys, or types a password. \
     The user will be asked first.

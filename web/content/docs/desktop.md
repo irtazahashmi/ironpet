@@ -89,13 +89,22 @@ The ChatGPT plan runs `codex app-server` in the background with its shell, web s
 How a request runs:
 
 - Simple requests skip the model. "Scroll down", "go back", "new tab", "press command shift t", "open Safari", "open apple.com" and "again" run at once.
-- Anything else goes to the model with the window's elements, each with a stable id. The model calls tools (press, set value, focus, type, key, scroll, open app, focus window, open URL, click, click at a point, drag, screenshot, wait, wait for reply, done). Each call runs as soon as it finishes streaming, without waiting for the rest of the reply. Waiting for a reply is the exception: it and every call after it start once the model has finished its reply.
+- Anything else goes to the model with the window's elements, each with a stable id. The model calls tools (press, set value, focus, type, key, scroll, open app, focus window, open URL, click, click at a point, drag, hover, show menu, screenshot, wait, wait for reply, done). Each call runs as soon as it finishes streaming, without waiting for the rest of the reply. Waiting for a reply is the exception: it and every call after it start once the model has finished its reply.
 - A screenshot is taken only after blind actions (a click at a point or a drag), at most 3 blind actions in a row and 3 screenshots per request.
 - A glowing orange outline with a short label marks the element the agent is about to act on, or a ring when only a point is known. A small flame flies there from a lantern beside the pet, which stays where it is. With Reduce Motion on, nothing flies and the outline only fades. The outline and flame never take clicks and never appear in the agent's screenshots.
 
 Before anything that looks like sending, deleting, paying or typing a password, the outline appears and the capsule asks. Say "yes" or press **Yes** to continue. Anything else, including silence, cancels the request. The model can also ask for a confirmation itself. A password field is never typed into: the desktop rules still refuse it after a yes.
 
 To stop, press the shortcut again or press <kbd>⎋</kbd> twice. Touching the keyboard, clicking, scrolling or moving the pointer a long way pauses the request, and the shortcut resumes it. Nothing pauses while a question waits, and the pointer is ignored for 2 seconds after you answer one, so moving to **Yes** does not pause the request. Typing still does.
+
+### Hover, context menus and other actions
+
+- `hover(id)` or `hover(x, y)` moves your real pointer over an element, or over a pixel of the latest screenshot, waits 0.4 seconds, and keeps it there while the next tree and screenshot are read and the next action runs. Controls that only show on hover, such as a reaction button or the actions of a list row, then appear in the new tree. The same app, window, password and address rules apply as for a click, and a hover never asks, because it presses nothing. The pointer goes back to where it was when the request ends. When you move or click the mouse yourself, the hover lets go at once and the pointer stays where you put it. Its events are marked, so they do not pause the request.
+- `show_menu(id)` opens an element's context menu. It uses the element's own `ShowMenu` action when the tree lists it, and otherwise sends a real right click at the element. The agent prefers it over hover when an element offers `ShowMenu`.
+- The tree lists an element's other Accessibility actions after its name, for example `(actions: ShowMenu, Increment)`. Plain `Press` is not listed, and the actions are read only for the elements the tree lists, at most 300 per read. `press(id, action)` runs one of them.
+- A static text that has a press action or can be selected, such as a day in a calendar grid, is marked `(actionable)`. It is not dropped by the bare-number rule or the cap per container.
+- When a press, click or hover returns success but the tree (and the picture, when one was taken) is the same as before, the result says nothing changed, so the agent does not report it as done.
+- A menu that names windows, such as a browser's Window menu, shows a private window or an excluded app's window as "a private window". Every window item of a browser's Window menu is shown as "a browser window", because a browser does not mark its private windows reliably.
 
 ### When no app is in front
 

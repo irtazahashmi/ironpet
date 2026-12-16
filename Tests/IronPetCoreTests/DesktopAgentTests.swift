@@ -24,6 +24,8 @@ final class FakeScreen: DesktopScreen {
 
     func appExists(_ name: String) -> Bool { apps.contains(name.lowercased()) }
     func reset() { resets += 1 }
+    var mouseTaken = 0
+    func userTookMouse() { mouseTaken += 1 }
     func readTree() async -> DesktopTree { reads += 1; return DesktopTree(text: tree, count: 3) }
     /// What each text read returns, in order. The last one repeats.
     var textReads: [DesktopLines?] = []

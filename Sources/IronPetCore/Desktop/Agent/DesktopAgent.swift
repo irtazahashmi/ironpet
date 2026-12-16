@@ -95,6 +95,9 @@ package final class DesktopAgent {
     private var blindSinceShot = 0
     private var screenshots = 0
     private var shotOwed = false
+    /// The tree and the picture the model saw last, to tell it when an action changed neither.
+    private var lastTreeShown: String?
+    private var lastShot: Data?
     private var timing = DesktopTiming()
     private var turnResults: [DesktopMessage.Result] = []
     private var finished: String?
@@ -167,6 +170,8 @@ package final class DesktopAgent {
         blindSinceShot = 0
         screenshots = 0
         shotOwed = false
+        lastTreeShown = nil
+        lastShot = nil
         replayable = []
         finished = nil
         actionLog = []
@@ -373,6 +378,12 @@ package final class DesktopAgent {
     /// `userData` is the event's user-data field. An event ironpet posted itself carries `DesktopInputGuard.ownEventMarker` and is ignored.
     package func receive(_ event: DesktopInputGuard.Event, userData: Int64 = 0) {
         if userData == DesktopInputGuard.ownEventMarker { return }
+        // A hover holds the pointer until the user takes it. The agent's own pointer events carry the marker and never get here.
+        switch event {
+        case .mouseMoved(let distance): if distance > Self.userMouseTravel { screen.userTookMouse() }
+        case .mouseDown, .scroll: screen.userTookMouse()
+        case .key: break
+        }
         switch input.handle(event, at: now(), running: state == .thinking || state == .acting || state == .paused, confirming: state == .confirming,
                             waiting: waiting) {
         case .none: break
@@ -380,6 +391,9 @@ package final class DesktopAgent {
         case .stop: stop(reason: "Esc twice")
         }
     }
+
+    /// Smaller moves are a jostled mouse, which the pointer's own rounding can also cause.
+    private static let userMouseTravel = 4.0
 
     package func pause() {
         guard state == .thinking || state == .acting else { return }
@@ -453,6 +467,7 @@ package final class DesktopAgent {
         var history: [DesktopMessage] = []
         let tree = await readTree(label: "tree read")
         if let failure = tree.failure, !tree.noApp { return DesktopAgentResult(kind: .failed, path: path, summary: failure) }
+        lastTreeShown = tree.shown
         history.append(.user(DesktopAgentPrompt.firstMessage(request: sent, screen: tree.text, now: now())))
         var lastText = ""
         let turnLimit = max(maxTurns, provider.turnLimit ?? 0)
@@ -499,12 +514,38 @@ package final class DesktopAgent {
                 shot = result.image
             }
             shotOwed = false
+            noteUnchanged(tree: next.shown, shot: shot)
+            lastTreeShown = next.shown
+            if let shot { lastShot = shot }
             let screenText = next.shown + (said.isEmpty ? "" : spokenNote(said))
             history.append(.assistant(text: outcome.text.isEmpty && outcome.calls.isEmpty ? "(no reply)" : outcome.text, calls: outcome.calls))
             // A turn with no calls has no results to carry, and an empty results message is not valid for the providers.
             history.append(turnResults.isEmpty ? .user(screenText) : .results(turnResults, screen: screenText, image: shot))
         }
         return DesktopAgentResult(kind: .failed, path: path, summary: "Stopped after \(turnLimit) model turns. " + lastText)
+    }
+
+    /// A press, click or hover that returned success while the tree and the picture stayed the same did not visibly do anything. The
+    /// model is told, so it does not report the action as done. A turn with another action is left alone: that action may be what changed it.
+    private func noteUnchanged(tree: String, shot: Data?) {
+        let watched: Set<String> = ["press", "click", "click_at", "hover", "show_menu"]
+        let quiet: Set<String> = ["done", "wait", "screenshot", "list_windows", "read_window"]
+        let ran = turnResults.filter { !$0.outcome.isError }
+        let actions = ran.filter { watched.contains($0.call.name) }
+        guard !actions.isEmpty, ran.allSatisfy({ watched.contains($0.call.name) || quiet.contains($0.call.name) }) else { return }
+        guard tree == lastTreeShown else { return }
+        // A picture is compared when both exist. A pixel click cannot be judged from the tree alone.
+        if let shot, let last = lastShot, shot != last { return }
+        if actions.contains(where: { DesktopAgentTools.blind.contains($0.call.name) }), shot == nil || lastShot == nil { return }
+        for index in turnResults.indices where watched.contains(turnResults[index].call.name) && !turnResults[index].outcome.isError {
+            let name = turnResults[index].call.name
+            let treeOnly = shot == nil || lastShot == nil
+            let same = treeOnly ? "the tree is the same, and no picture was compared" : "the tree and the picture are the same"
+            turnResults[index].outcome.text += DesktopAgentTools.showsOnly.contains(name)
+                ? (treeOnly ? " Nothing new appeared in the tree after this (no picture was compared; take a screenshot if the page draws it itself)."
+                            : " Nothing new appeared on screen after this: \(same).")
+                : " Nothing on the screen changed after this: \(same). The \(name == "press" ? "press" : "click") may not have done anything. Try another way or tell the user it did not work; do not report it as done."
+        }
     }
 
     private func readTree(label: String) async -> DesktopTree {

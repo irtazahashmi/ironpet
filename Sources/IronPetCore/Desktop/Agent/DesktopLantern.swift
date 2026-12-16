@@ -8,7 +8,7 @@ package enum DesktopPresence: String, CaseIterable, Equatable {
     /// The presence while a tool call runs.
     package static func acting(_ call: DesktopToolCall) -> DesktopPresence {
         switch call.name {
-        case "press", "click", "click_at", "focus": return .clicking
+        case "press", "click", "click_at", "focus", "show_menu": return .clicking
         case "type_text", "set_value": return .typing
         case "drag": return .dragging
         default: return .onTheWay
