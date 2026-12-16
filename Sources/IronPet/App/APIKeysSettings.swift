@@ -23,7 +23,7 @@ struct APIKeyPicker: View {
                 if id == Self.addTag { adding = true } else { keys.select(use, id.isEmpty ? nil : id) }
             })) {
             Text("No key selected").tag("")
-            ForEach(keys.keys) { Text($0.title).tag($0.id) }
+            ForEach(keys.choices(for: use)) { Text($0.title).tag($0.id) }
             Divider()
             Text("Add new key…").tag(Self.addTag)
         }

@@ -12,6 +12,8 @@ package enum APIKeyUse: String, CaseIterable, Identifiable, Sendable {
     /// The desktop agent's own key. With none selected it uses the built-in agent's key for the same provider.
     case desktopAgent
     case composio
+    /// The Telegram bot token. Only Telegram uses it: no other feature's drop-down lists it.
+    case telegram
 
     package var id: String { rawValue }
 
@@ -23,6 +25,9 @@ package enum APIKeyUse: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    /// A feature whose key no other feature may use, and that may use no other feature's key.
+    package var isPrivate: Bool { self == .telegram }
+
     /// How the confirmation before a removal names the feature.
     package var featureName: String {
         switch self {
@@ -32,6 +37,7 @@ package enum APIKeyUse: String, CaseIterable, Identifiable, Sendable {
         case .builtinOpenRouter: return "Built-in agent (OpenRouter)"
         case .desktopAgent: return "Desktop agent"
         case .composio: return "Composio"
+        case .telegram: return "Telegram"
         }
     }
 
@@ -44,6 +50,7 @@ package enum APIKeyUse: String, CaseIterable, Identifiable, Sendable {
         case .builtinOpenRouter: return "OpenRouter (built-in agent)"
         case .desktopAgent: return "Desktop agent"
         case .composio: return "Composio"
+        case .telegram: return "Telegram bot"
         }
     }
 
@@ -56,6 +63,7 @@ package enum APIKeyUse: String, CaseIterable, Identifiable, Sendable {
         case .builtinOpenRouter: return (BuiltinAgentKeys.service, BuiltinAgentProvider.openrouter.rawValue)
         case .desktopAgent: return nil
         case .composio: return (ComposioCredentialStore.service, ComposioCredentialStore.account)
+        case .telegram: return (TelegramToken.service, TelegramToken.account)
         }
     }
 }
@@ -181,6 +189,30 @@ package final class APIKeys: @unchecked Sendable { // Its fields are immutable. 
     /// so a migration that failed leaves the feature working.
     package func value(for use: APIKeyUse) -> String? { selectedValue(for: use) ?? legacyValue(use) }
 
+    /// The keys `use` may pick: for Telegram those no other feature uses, for any other feature those Telegram does not use.
+    package func choices(for use: APIKeyUse) -> [Config.APIKeyList.Entry] {
+        keys.filter { entry in
+            let users = uses(of: entry.id)
+            return use.isPrivate ? users.allSatisfy { $0 == use } : !users.contains(where: \.isPrivate)
+        }
+    }
+
+    /// The value of the key `use` has selected, or the older item, read with the Keychain's prompt policy. Nil is "no key". A store
+    /// that needs the user throws `SecretStoreError.interactionNeeded`, which is not "no key".
+    package func read(_ use: APIKeyUse, allowingPrompt: Bool) throws -> String? {
+        let data: Data?
+        if let id = selectedID(for: use) {
+            data = try secrets.get(service: Self.service, account: id, allowingPrompt: allowingPrompt)
+        } else if let legacy = use.legacy, use != .composio {
+            data = try secrets.get(service: legacy.service, account: legacy.account, allowingPrompt: allowingPrompt)
+        } else {
+            data = nil
+        }
+        guard let data else { return nil }
+        let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? nil : text
+    }
+
     /// A key for display: prefix, bullets and the last 4 characters.
     package func masked(_ id: String) -> String? {
         secrets.text(service: Self.service, account: id).map(BuiltinAgentKeys.masked)
@@ -243,7 +275,7 @@ package final class APIKeys: @unchecked Sendable { // Its fields are immutable. 
 
     @MainActor
     package func select(_ use: APIKeyUse, _ id: String?) {
-        if let id, title(of: id) == nil { return }
+        if let id, !choices(for: use).contains(where: { $0.id == id }) { return }
         changing { config.update { if let id { $0.apiKeys.selected[use.rawValue] = id } else { $0.apiKeys.selected[use.rawValue] = nil } } }
     }
 

@@ -20,7 +20,7 @@ How you remove ironpet depends on how you installed it. Each way removes only ir
 4. Delete the Keychain items ironpet saved, if any, and the stored voiceprints:
 
    ```bash
-   for name in ironpet.sentry ironpet.voice ironpet.voiceprints ironpet.telegram ironpet.sync-peer ironpet.sync-peer.forget; do
+   for name in ironpet ironpet.sentry ironpet.api-keys ironpet.builtin-agent ironpet.composio ironpet.voice ironpet.voiceprints ironpet.telegram ironpet.sync-peer ironpet.sync-peer.forget; do
      while security delete-generic-password -s "$name" >/dev/null 2>&1; do :; done
    done
    rm -rf ~/Library/Application\ Support/IronPet
@@ -66,9 +66,8 @@ All of ironpet's data is in `~/.ironpet`. Delete the folder to erase it. See [Yo
 
 To stop watching agents without uninstalling, turn off **Track coding agents** in Settings → General. That removes ironpet's hooks from every agent.
 
-Keychain items for a Telegram bot token or a voice API key can be removed in Settings → Integrations and Settings → Voice, or from the terminal:
+ironpet keeps every key and token in one Keychain item. Remove a single key in Settings → API keys, or all of them from the terminal:
 
 ```bash
-security delete-generic-password -s ironpet.telegram
-security delete-generic-password -s ironpet.voice
+security delete-generic-password -s ironpet
 ```

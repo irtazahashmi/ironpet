@@ -26,7 +26,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
         })
     /// The bot token's store. Memory in `--test-mode`, where a Keychain approval dialog would block an automated run.
-    private lazy var telegramTokens: TelegramTokenStore = TelegramAPI.testMode ? MemoryTokenStore() : TelegramToken(secrets: platform.secrets)
+    private lazy var telegramTokens: TelegramTokenStore = TelegramAPI.testMode ? MemoryTokenStore() : TelegramToken(secrets: platform.secrets, keys: apiKeys)
     let store = SessionStore()
     let signals = SignalStore()
     /// Permission requests from background jobs and automation sessions.
@@ -305,8 +305,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         BuiltinAgent.keys = BuiltinAgentKeys(store: platform.secrets, registry: apiKeys)
         // A key that is replaced or picked changes what Composio signs in with, so it reads its credential again.
         apiKeys.didChange = { [weak self] in
-            guard let composio = self?.composio else { return }
-            Task { await composio.reloadCredential() }
+            guard let self else { return }
+            Task { await self.composio.reloadCredential() }
+            self.telegram.refreshToken()
+        }
+        if let combined = platform.secrets as? CombinedSecretStore, !TelegramAPI.testMode {
+            settingsModel.keychainAccess.attach(combined)
+            settingsModel.keychainAccess.onUnlocked = { [weak self] in
+                guard let self else { return }
+                await self.telegram.grantKeychainAccess()
+                await self.api.syncClients?.grantKeychainAccess()
+                _ = await self.apiKeys.migrate()
+                await self.composio.reloadCredential()
+            }
+            // One Keychain item holds every secret. This reads it without a prompt and moves what earlier versions saved one by one
+            // into it. An old item is deleted only after the combined item reads back. What needs the user waits for the button.
+            Task.detached { combined.migrateLegacy(allowingPrompt: false) }
         }
         // Moves the keys of earlier versions into the list. A key is deleted from its old place only after the new copy reads back.
         Task { [apiKeys] in _ = await apiKeys.migrate() }

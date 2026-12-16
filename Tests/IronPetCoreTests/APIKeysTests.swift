@@ -314,4 +314,53 @@ final class APIKeysTests: XCTestCase {
         XCTAssertEqual(list.keys, [.init(id: "a", title: "One")])
         XCTAssertEqual(list.selected, ["voice": "a"])
     }
+
+    // MARK: Telegram (S17)
+
+    func testTheTelegramTokenIsListedWithTelegramAndOfferedOnlyToTelegram() async throws {
+        let secrets = FakeSecrets()
+        let (keys, _, _) = make(secrets)
+        let token = TelegramToken(secrets: secrets, keys: keys)
+        XCTAssertTrue(token.save("123:telegram-test"))
+        let id = try XCTUnwrap(keys.selectedID(for: .telegram))
+        XCTAssertEqual(keys.title(of: id), "Telegram bot")
+        XCTAssertEqual(keys.usage(of: id), "Telegram")
+        let other = try keys.add(title: "OpenAI", value: "sk-test-open", use: .builtinOpenAI)
+        for use in APIKeyUse.allCases where use != .telegram {
+            XCTAssertFalse(keys.choices(for: use).contains { $0.id == id }, "\(use) must not list the bot token")
+        }
+        XCTAssertEqual(keys.choices(for: .telegram).map(\.id), [id], "Telegram lists no key another feature uses")
+        keys.select(.voice, id)
+        XCTAssertNil(keys.selectedID(for: .voice), "the logic refuses it too, not only the drop-down")
+        keys.select(.telegram, other.id)
+        XCTAssertEqual(keys.selectedID(for: .telegram), id)
+        guard case .found(let value) = token.read(allowingPrompt: false) else { return XCTFail("the token is found") }
+        XCTAssertEqual(value, "123:telegram-test")
+    }
+
+    func testTheTelegramTokenOfAnEarlierVersionMovesAndStaysSelected() async throws {
+        let secrets = FakeSecrets()
+        XCTAssertTrue(secrets.save(text: "123:old-token", service: TelegramToken.service, account: TelegramToken.account))
+        let (keys, _, _) = make(secrets)
+        let token = TelegramToken(secrets: secrets, keys: keys)
+        guard case .found(let before) = token.read(allowingPrompt: false) else { return XCTFail("found before the move") }
+        XCTAssertEqual(before, "123:old-token")
+        let report = await keys.migrate()
+        XCTAssertEqual(report.migrated, [.telegram])
+        XCTAssertEqual(keys.selectedTitle(for: .telegram), "Telegram bot")
+        guard case .found(let after) = token.read(allowingPrompt: false) else { return XCTFail("found after the move") }
+        XCTAssertEqual(after, "123:old-token")
+        XCTAssertNil(secrets.text(service: TelegramToken.service, account: TelegramToken.account))
+    }
+
+    func testALockedKeychainIsNotNoTelegramToken() async throws {
+        struct Locked: SecretStore {
+            func get(service: String, account: String) throws -> Data? { throw SecretStoreError.interactionNeeded }
+            func get(service: String, account: String, allowingPrompt: Bool) throws -> Data? { throw SecretStoreError.interactionNeeded }
+            func set(_ value: Data, service: String, account: String) throws {}
+            func delete(service: String, account: String) throws {}
+        }
+        let (keys, _, _) = make(Locked())
+        guard case .interactionNeeded = TelegramToken(secrets: Locked(), keys: keys).read(allowingPrompt: false) else { return XCTFail("locked, not missing") }
+    }
 }

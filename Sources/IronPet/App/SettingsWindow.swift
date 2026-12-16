@@ -20,6 +20,8 @@ final class SettingsModel: ObservableObject {
     var platform: Platform = .unsupported
     /// The saved API keys. `AppDelegate` sets the real list; the default finds no key.
     var apiKeys = APIKeys.unsupported
+    /// The one Keychain unlock state. `AppDelegate` attaches the store.
+    let keychainAccess = KeychainAccessModel()
     var voiceKey: VoiceKey { VoiceKey(store: platform.secrets, keys: apiKeys) }
     /// The Composio sign-in, for Settings → Connections. Nil in preview renders.
     var composio: ComposioAPI?
@@ -213,7 +215,12 @@ struct SettingsView: View {
                         .scrollContentBackground(.hidden)
                         .padding(.horizontal, 10)
                         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                        .safeAreaInset(edge: .top, spacing: 0) { SettingsHeader(title: Self.page(model.tab)?.title ?? "Settings") }
+                        .safeAreaInset(edge: .top, spacing: 0) {
+                            VStack(spacing: 0) {
+                                SettingsHeader(title: Self.page(model.tab)?.title ?? "Settings")
+                                KeychainAccessBanner(access: model.keychainAccess)
+                            }
+                        }
                     Divider()
                     footer
                 }

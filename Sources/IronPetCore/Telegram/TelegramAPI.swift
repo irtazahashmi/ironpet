@@ -433,10 +433,17 @@ package final class TelegramToken: TelegramTokenStore, @unchecked Sendable {
 
     private let secrets: SecretStore
 
-    package init(secrets: SecretStore) { self.secrets = secrets }
+    /// With `keys` the token is the key Telegram has selected in Settings, API keys (or the older item that has not moved yet).
+    package init(secrets: SecretStore, keys: APIKeys? = nil) {
+        self.secrets = secrets
+        self.keys = keys
+    }
+
+    private let keys: APIKeys?
 
     package func read(allowingPrompt: Bool) -> TelegramTokenRead {
         do {
+            if let keys { return try keys.read(.telegram, allowingPrompt: allowingPrompt).map(TelegramTokenRead.found) ?? .missing }
             guard let data = try secrets.get(service: Self.service, account: Self.account, allowingPrompt: allowingPrompt) else { return .missing }
             let text = String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
             return text.isEmpty ? .missing : .found(text)
@@ -448,5 +455,8 @@ package final class TelegramToken: TelegramTokenStore, @unchecked Sendable {
     }
 
     /// Stores `token`, replacing any earlier one. An empty token removes it.
-    package func save(_ token: String) -> Bool { secrets.save(text: token, service: Self.service, account: Self.account) }
+    package func save(_ token: String) -> Bool {
+        if let keys { return keys.saveOnMain(token, for: .telegram) }
+        return secrets.save(text: token, service: Self.service, account: Self.account)
+    }
 }

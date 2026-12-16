@@ -456,6 +456,58 @@ final class TelegramTests: XCTestCase {
         bridge.stop()
     }
 
+    /// An in-memory Keychain that, once `needsUser` is set, refuses reads that forbid a prompt and counts the ones that prompt.
+    private final class PromptingBacking: SecretStore, @unchecked Sendable { // The fields are touched only under `lock`.
+        private let lock = NSLock()
+        private var items: [String: Data] = [:]
+        private var asked = 0
+        var needsUser = false
+        var prompts: Int { lock.withLock { asked } }
+        func get(service: String, account: String) throws -> Data? { try get(service: service, account: account, allowingPrompt: true) }
+        func get(service: String, account: String, allowingPrompt: Bool) throws -> Data? {
+            try lock.withLock {
+                if needsUser {
+                    if !allowingPrompt { throw SecretStoreError.interactionNeeded }
+                    asked += 1
+                }
+                return items["\(service)\u{0}\(account)"]
+            }
+        }
+        func set(_ value: Data, service: String, account: String) throws { lock.withLock { items["\(service)\u{0}\(account)"] = value } }
+        func delete(service: String, account: String) throws { lock.withLock { items["\(service)\u{0}\(account)"] = nil } }
+    }
+
+    /// S16: Telegram and sync wait on a locked Keychain. The one unlock reads it once, and both start without another button.
+    func testOneUnlockStartsTelegramAndOtherWaitingFeaturesWithOnePrompt() async throws {
+        let backing = PromptingBacking()
+        try CombinedSecretStore(backing: backing, onMainThread: { false })
+            .set(Data("123:abc".utf8), service: TelegramToken.service, account: TelegramToken.account)
+        backing.needsUser = true
+        let combined = CombinedSecretStore(backing: backing, onMainThread: { false })
+        let access = KeychainAccessModel()
+        access.attach(combined)
+        let bridge = TelegramBridge(
+            client: client, host: chatAPI, tokens: TelegramToken(secrets: combined),
+            storage: .init(users: { [] }, add: { _ in }, remove: { _ in }, offset: { 0 }, setOffset: { _ in }),
+            sleep: { _ in try await Task.sleep(nanoseconds: 60_000_000_000) })
+        var syncStarted = false
+        access.onUnlocked = {
+            await bridge.grantKeychainAccess()
+            syncStarted = true
+        }
+        bridge.setEnabled(true)
+        await waitFor { bridge.keychainAccessNeeded }
+        XCTAssertTrue(access.needsUnlock, "one state for every feature")
+        XCTAssertEqual(backing.prompts, 0)
+        access.unlock()
+        await waitFor { bridge.isRunning && syncStarted }
+        XCTAssertTrue(bridge.isRunning, "Telegram started by itself")
+        XCTAssertTrue(syncStarted, "so did the other waiting feature")
+        XCTAssertFalse(access.needsUnlock)
+        XCTAssertEqual(backing.prompts, 1, "one prompt for both")
+        bridge.stop()
+    }
+
     func testSettingsOpeningReadsWithoutAPromptAndShowsTheRow() async {
         let keychain = NeedsUserKeychain()
         let bridge = TelegramBridge(
