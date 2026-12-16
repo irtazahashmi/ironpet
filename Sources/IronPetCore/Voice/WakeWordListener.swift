@@ -51,6 +51,9 @@ package final class WakeWordListener: ObservableObject {
     package var conversationActive: () -> Bool = { false }
     /// Turns an utterance into text without a server. Throws when the on-device model is not ready.
     package var transcribe: (Data) async throws -> String = { _ in throw OnDeviceSpeechError.notSetUp }
+    /// Called when an utterance was too long to transcribe, with its length and its peak and average loudness in dB. It carries no
+    /// text, since nothing was transcribed. The app logs it.
+    package var onDroppedForLength: (_ seconds: TimeInterval, _ peakDB: Double, _ averageDB: Double) -> Void = { _, _, _ in }
     /// The phrase was heard. `rest` is what came after it in the same breath, or "". The microphone is already closed.
     package var onWake: (_ rest: String) -> Void = { _ in }
     package var quietCheckInterval: TimeInterval = 2
@@ -192,7 +195,7 @@ package final class WakeWordListener: ObservableObject {
         case .piece(let wav):
             pieces.append(wav)
         case .utterance(let wav):
-            let all = pieces + [wav]
+            let all = Self.newest(pieces + [wav], within: speechLimits.upperBound)
             pieces = []
             recognize(Self.joined(all))
         case .discarded:
@@ -203,7 +206,14 @@ package final class WakeWordListener: ObservableObject {
     }
 
     private func recognize(_ wav: Data) {
-        guard let seconds = WAV.duration(of: wav), speechLimits.contains(seconds) else { return }
+        guard let seconds = WAV.duration(of: wav) else { return }
+        guard speechLimits.contains(seconds) else {
+            if seconds > speechLimits.upperBound {
+                let levels = Self.decibels(of: wav)
+                onDroppedForLength(seconds, levels.peak, levels.average)
+            }
+            return
+        }
         // Two waiting at most: the newest ones matter, and a busy model must not pile up audio in memory.
         queue.append(wav)
         if queue.count > 2 { queue.removeFirst() }
@@ -247,6 +257,30 @@ package final class WakeWordListener: ObservableObject {
     private static func message(for error: Error) -> String {
         if let known = error as? OnDeviceSpeechError { return known.errorDescription ?? "On-device speech is not ready." }
         return "Listening for the wake phrase failed: \(error.localizedDescription)"
+    }
+
+    /// The last parts that fit in `limit` seconds. Talking in the room before the phrase can fill an utterance past the limit, and
+    /// the phrase is at the end of it. Parts end at quiet moments, so what is kept starts between words.
+    nonisolated static func newest(_ parts: [Data], within limit: TimeInterval) -> [Data] {
+        var kept: [Data] = []
+        var total: TimeInterval = 0
+        for part in parts.reversed() {
+            let seconds = WAV.duration(of: part) ?? 0
+            if !kept.isEmpty, total + seconds > limit { break }
+            kept.insert(part, at: 0)
+            total += seconds
+        }
+        return kept
+    }
+
+    /// Peak and RMS of a WAV in dB relative to full scale, -100 for silence.
+    nonisolated static func decibels(of wav: Data) -> (peak: Double, average: Double) {
+        let samples = WAV.samples(of: wav)
+        guard !samples.isEmpty else { return (-100, -100) }
+        func db(_ value: Double) -> Double { value <= 0 ? -100 : max(-100, 20 * log10(value / 32768)) }
+        let peak = samples.map { abs(Double($0)) }.max() ?? 0
+        let mean = samples.reduce(0.0) { $0 + Double($1) * Double($1) } / Double(samples.count)
+        return (db(peak), db(mean.squareRoot()))
     }
 
     /// One WAV from the pieces of a long utterance and the rest that ended it.
