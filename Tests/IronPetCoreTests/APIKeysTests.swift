@@ -29,14 +29,14 @@ final class APIKeysTests: XCTestCase {
 
     // MARK: S1, S2
 
-    func testAnAddedKeyIsListedByTitleForEveryDropDown() throws {
+    func testAnAddedKeyIsListedByTitleForEveryDropDown() async throws {
         let (keys, _, _) = make()
         try keys.add(title: "Work OpenAI", value: "sk-test-1111")
         XCTAssertEqual(keys.keys.map(\.title), ["Work OpenAI"])
         for use in APIKeyUse.allCases { XCTAssertNil(keys.selectedID(for: use), "adding alone selects nothing") }
     }
 
-    func testAddingFromADropDownSelectsTheKeyThereAndListsIt() throws {
+    func testAddingFromADropDownSelectsTheKeyThereAndListsIt() async throws {
         let (keys, _, _) = make()
         let entry = try keys.add(title: "Voice key", value: "sk-test-2222", use: .voice)
         XCTAssertEqual(keys.selectedID(for: .voice), entry.id)
@@ -48,7 +48,7 @@ final class APIKeysTests: XCTestCase {
 
     // MARK: S3
 
-    func testReplacingAValueReachesEveryFeatureThatSharesTheKey() throws {
+    func testReplacingAValueReachesEveryFeatureThatSharesTheKey() async throws {
         let (keys, _, _) = make()
         let entry = try keys.add(title: "Shared", value: "sk-test-old", use: .builtinOpenAI)
         keys.select(.desktopAgent, entry.id)
@@ -59,7 +59,7 @@ final class APIKeysTests: XCTestCase {
         XCTAssertEqual(keys.value(for: .desktopAgent), "sk-test-new")
     }
 
-    func testTheBuiltinAgentAndTheDesktopAgentReadTheSelectedKey() throws {
+    func testTheBuiltinAgentAndTheDesktopAgentReadTheSelectedKey() async throws {
         let secrets = FakeSecrets()
         let (keys, _, _) = make(secrets)
         let builtin = BuiltinAgentKeys(store: secrets, registry: keys)
@@ -74,7 +74,7 @@ final class APIKeysTests: XCTestCase {
         _ = entry
     }
 
-    func testComposioUsesTheSelectedKeyAsItsCredential() throws {
+    func testComposioUsesTheSelectedKeyAsItsCredential() async throws {
         let secrets = FakeSecrets()
         let (keys, _, _) = make(secrets)
         let store = ComposioCredentialStore(store: secrets, keys: keys)
@@ -88,7 +88,7 @@ final class APIKeysTests: XCTestCase {
 
     // MARK: S4
 
-    func testRemovingAKeyNamesTheFeaturesAndLeavesThemWithNoKey() throws {
+    func testRemovingAKeyNamesTheFeaturesAndLeavesThemWithNoKey() async throws {
         let (keys, _, secrets) = make()
         let entry = try keys.add(title: "Shared", value: "sk-test-3333", use: .voice)
         keys.select(.builtinOpenAI, entry.id)
@@ -106,7 +106,7 @@ final class APIKeysTests: XCTestCase {
         XCTAssertNil(try secrets.get(service: APIKeys.service, account: entry.id), "the value is deleted from the Keychain")
     }
 
-    func testAKeyNothingUsesSaysSoWhenRemoved() throws {
+    func testAKeyNothingUsesSaysSoWhenRemoved() async throws {
         let (keys, _, _) = make()
         let entry = try keys.add(title: "Spare", value: "sk-test-4444")
         XCTAssertTrue(keys.removalPrompt(for: entry.id).contains("No feature uses it"))
@@ -228,7 +228,7 @@ final class APIKeysTests: XCTestCase {
 
     // MARK: S6
 
-    func testTheConfigHoldsIdsAndTitlesNeverAValue() throws {
+    func testTheConfigHoldsIdsAndTitlesNeverAValue() async throws {
         let (keys, config, _) = make()
         try keys.add(title: "Work", value: "sk-secret-value-9999", use: .voice)
         let json = String(decoding: try JSONEncoder().encode(config.config), as: UTF8.self)
@@ -242,7 +242,7 @@ final class APIKeysTests: XCTestCase {
 
     // MARK: S7
 
-    func testValidationRefusesAnEmptyTitleAnEmptyValueAndADuplicateAndSavesNothing() throws {
+    func testValidationRefusesAnEmptyTitleAnEmptyValueAndADuplicateAndSavesNothing() async throws {
         let (keys, config, secrets) = make()
         try keys.add(title: "Work", value: "sk-test-5555")
         XCTAssertThrowsError(try keys.add(title: "  ", value: "sk-test-6666")) { XCTAssertEqual($0 as? APIKeyError, .emptyTitle) }
@@ -258,7 +258,7 @@ final class APIKeysTests: XCTestCase {
         try keys.rename(id, to: "Work")
     }
 
-    func testAStoreThatRefusesSavesNothing() throws {
+    func testAStoreThatRefusesSavesNothing() async throws {
         let secrets = FakeSecrets()
         secrets.refuseListWrites = true
         let (keys, _, _) = make(secrets)
@@ -268,7 +268,7 @@ final class APIKeysTests: XCTestCase {
 
     // MARK: S8 and setting a key for one feature
 
-    func testSettingAFeatureKeyReplacesItsOwnKeyAndNeverTheSharedOne() throws {
+    func testSettingAFeatureKeyReplacesItsOwnKeyAndNeverTheSharedOne() async throws {
         let (keys, _, _) = make()
         XCTAssertTrue(keys.save("sk-test-a", for: .voice))
         let first = try XCTUnwrap(keys.selectedID(for: .voice))
@@ -283,7 +283,7 @@ final class APIKeysTests: XCTestCase {
         XCTAssertEqual(Set(keys.keys.map(\.title)).count, keys.keys.count)
     }
 
-    func testClearingAFeatureRemovesItsOwnKeyOnly() throws {
+    func testClearingAFeatureRemovesItsOwnKeyOnly() async throws {
         let (keys, _, _) = make()
         XCTAssertTrue(keys.save("sk-test-a", for: .voice))
         keys.clear(.voice)
@@ -295,7 +295,7 @@ final class APIKeysTests: XCTestCase {
         XCTAssertEqual(keys.value(for: .builtinOpenAI), "sk-test-d")
     }
 
-    func testTheSettingsHandlersOfThePhoneKeepWorkingThroughTheStructs() throws {
+    func testTheSettingsHandlersOfThePhoneKeepWorkingThroughTheStructs() async throws {
         let secrets = FakeSecrets()
         let (keys, _, _) = make(secrets)
         XCTAssertTrue(BuiltinAgentKeys(store: secrets, registry: keys).save("sk-test-e", for: .openai))
@@ -307,7 +307,7 @@ final class APIKeysTests: XCTestCase {
         XCTAssertTrue(VoiceKey(store: secrets, keys: keys).isSet)
     }
 
-    func testConfigSanitizingDropsAChoiceThatNamesAMissingKeyOrFeature() {
+    func testConfigSanitizingDropsAChoiceThatNamesAMissingKeyOrFeature() async {
         var list = Config.APIKeyList(keys: [.init(id: "a", title: " One "), .init(id: "a", title: "Two"), .init(id: "b", title: "one"), .init(id: "c", title: "")],
                                      selected: ["voice": "a", "composio": "zzz", "unknown": "a"])
         list = list.sanitized()
