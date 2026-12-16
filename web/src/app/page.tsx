@@ -5,7 +5,6 @@ import { DownloadButtons } from "@/components/DownloadButtons";
 import { GhostDemo } from "@/components/ghost/GhostDemo";
 import { HeroIntroVideo } from "@/components/HeroIntroVideo";
 import { HowItWorks } from "@/components/HowItWorks";
-import { StoryVignettes } from "@/components/StoryVignettes";
 import { UseCaseShowcase } from "@/components/UseCaseShowcase";
 import { formatPercent, getBenchmarks, poisonedMemoryCount } from "@/lib/benchmarks";
 import { getFaq } from "@/lib/content";
@@ -32,29 +31,6 @@ const fallbackGuarantees = [
     figure: "You",
     label: "stay in charge",
     detail: "Risky actions wait for Allow / Deny right beside your pet, never behind your back.",
-  },
-];
-
-const memoryPoints = [
-  {
-    step: "01",
-    title: "Tell it once",
-    body: "Say Maya leads the Q3 launch or you prefer short summaries, and your pet remembers from then on.",
-  },
-  {
-    step: "02",
-    title: "Every note, visible",
-    body: "Open Memory anytime to read, edit, rename, merge or delete any page. Each note links back to where it came from.",
-  },
-  {
-    step: "03",
-    title: "Ready before you ask",
-    body: "Every new chat starts with what matters about you, your projects and the people you work with.",
-  },
-  {
-    step: "04",
-    title: "Private to your Mac",
-    body: "Stored in one local database on your device, never synced to an ironpet cloud.",
   },
 ];
 
@@ -211,58 +187,15 @@ export default async function Home() {
         </div>
       </section>
 
-      {/* 3. Connected workday story */}
-      <section className="section" aria-labelledby="story-title">
+      {/* What you can hand over — consolidated interactive showcase */}
+      <section className="section" id="use-cases" aria-labelledby="use-cases-title">
         <div className="section-intro">
-          <h2 id="story-title" className="section-title">
-            A day with your personal superhero
+          <h2 id="use-cases-title" className="section-title">
+            What you can hand over
           </h2>
           <p className="section-sub">
-            It stays quietly on standby beside your windows, steps in the moment you need a hand, and always asks
-            before it acts.
-          </p>
-        </div>
-        <StoryVignettes />
-      </section>
-
-      {/* 4. Dedicated Memory section */}
-      <section className="section memory-section" aria-labelledby="memory-title">
-        <div className="section-intro">
-          <h2 id="memory-title" className="section-title">
-            Remembers what matters. Hides nothing.
-          </h2>
-          <p className="section-sub">
-            A great superhero knows your world. As you chat and finish meetings, ironpet builds clear pages for every
-            person, project and preference, all editable on your Mac.
-          </p>
-        </div>
-
-        <ol className="memory-grid">
-          {memoryPoints.map((point) => (
-            <li key={point.step} className="memory-card">
-              <span className="memory-num">{point.step}</span>
-              <h3>{point.title}</h3>
-              <p>{point.body}</p>
-            </li>
-          ))}
-        </ol>
-
-        <div className="trust-links">
-          <Link className="text-link" href="/docs/memory/">
-            Explore Memory
-          </Link>
-        </div>
-      </section>
-
-      {/* 5. Everyday jobs showcase */}
-      <section className="section" aria-labelledby="jobs-title">
-        <div className="section-intro">
-          <h2 id="jobs-title" className="section-title">
-            Whatever you need, just hand it over
-          </h2>
-          <p className="section-sub">
-            From meeting notes and voice chats to screen help, custom boards and daily briefs. Start with one job and
-            hand over more whenever you like.
+            From call briefs, meeting notes and screen help to background watchers, mini dashboards and coding agents.
+            Click any job to see it in action.
           </p>
         </div>
         <UseCaseShowcase />
@@ -476,24 +409,6 @@ export default async function Home() {
               </svg>
             </Link>
           </div>
-        </div>
-      </section>
-
-      {/* 8. Clean developer bridge banner */}
-      <section className="section dev-banner-section" aria-labelledby="dev-banner-title">
-        <div className="dev-banner">
-          <div className="dev-banner-copy">
-            <span className="dev-banner-tag">For developers</span>
-            <h2 id="dev-banner-title">Also run coding agents?</h2>
-            <p>
-              ironpet watches Cursor, Claude Code, Codex, Gemini CLI, Copilot and Pi in the background, surfaces every
-              command approval right beside your pet, catches CI and Sentry alerts, and lets you run parallel pets for
-              parallel tasks.
-            </p>
-          </div>
-          <Link className="button" href="/docs/agents/">
-            Read the agents guide
-          </Link>
         </div>
       </section>
 
