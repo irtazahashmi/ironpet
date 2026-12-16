@@ -3194,17 +3194,17 @@ kbd {
   margin: 0;
   padding: 0;
   display: grid;
-  gap: 8px;
+  gap: 6px;
 }
 
 .showcase-tab {
   width: 100%;
   display: grid;
-  grid-template-columns: 32px 1fr;
-  gap: 12px;
+  grid-template-columns: 30px 1fr;
+  gap: 11px;
   align-items: start;
-  padding: 13px 15px;
-  border-radius: 15px;
+  padding: 11px 13px;
+  border-radius: 14px;
   border: 1px solid transparent;
   background: transparent;
   text-align: left;
@@ -3265,6 +3265,8 @@ kbd {
 }
 
 .showcase-preview {
+  position: sticky;
+  top: 84px;
   display: grid;
   gap: 14px;
   min-width: 0;
@@ -3596,6 +3598,337 @@ kbd {
 .sc-bubble-badge.is-teal {
   background: #e0f2fe;
   color: #0284c7;
+}
+
+.sc-bubble-badge.is-violet {
+  background: #ede9fe;
+  color: #7c3aed;
+}
+
+.sc-bubble-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+/* Custom interactive macOS windows for Voice mode & Quick draft reply */
+.sc-custom-window {
+  position: absolute;
+  top: 44px;
+  left: 50%;
+  width: min(84%, 520px);
+  border-radius: 14px;
+  overflow: hidden;
+  background: rgb(255 255 255 / 96%);
+  backdrop-filter: blur(14px);
+  border: 1px solid rgb(28 32 38 / 12%);
+  box-shadow:
+    0 2px 8px rgb(15 23 42 / 8%),
+    0 24px 52px -14px rgb(15 23 42 / 26%);
+  transform: translate(-50%, 16px) scale(0.93);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 3;
+  transition:
+    transform 0.46s cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 0.32s ease;
+}
+
+.sc-custom-window.is-visible {
+  transform: translate(-50%, 0) scale(1);
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.sc-win-bar {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 10px 14px;
+  background: #f5f6f8;
+  border-bottom: 1px solid rgb(28 32 38 / 8%);
+}
+
+.sc-win-lights {
+  display: inline-flex;
+  gap: 5px;
+}
+
+.sc-win-lights i {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #ff5f57;
+}
+
+.sc-win-lights i:nth-child(2) {
+  background: #febc2e;
+}
+
+.sc-win-lights i:nth-child(3) {
+  background: #28c840;
+}
+
+.sc-win-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1f2937;
+}
+
+.sc-win-chip {
+  margin-left: auto;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #ffffff;
+  border: 1px solid rgb(28 32 38 / 10%);
+  font-size: 11px;
+  font-weight: 600;
+  color: #4b5563;
+}
+
+/* Voice mode window */
+.sc-voice-body {
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+}
+
+.sc-voice-user {
+  justify-self: end;
+  max-width: 84%;
+  padding: 10px 14px;
+  border-radius: 14px 14px 4px 14px;
+  background: #2563eb;
+  color: #ffffff;
+  display: grid;
+  gap: 2px;
+}
+
+.sc-voice-user span {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  opacity: 0.8;
+}
+
+.sc-voice-user p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.sc-voice-reply {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: #f8fafc;
+  border: 1px solid rgb(28 32 38 / 8%);
+  display: grid;
+  gap: 7px;
+}
+
+.sc-voice-reply-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: #111827;
+}
+
+.sc-voice-reply-head img {
+  border-radius: 5px;
+}
+
+.sc-voice-reply p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.45;
+  color: #334155;
+}
+
+.sc-voice-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid rgb(28 32 38 / 7%);
+  font-size: 11.5px;
+  color: #64748b;
+}
+
+.sc-voice-kbd {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  color: #1e293b;
+}
+
+/* Live audio waveform bars */
+.sc-wave {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 16px;
+}
+
+.sc-wave i {
+  display: block;
+  width: 3px;
+  height: 6px;
+  border-radius: 999px;
+  background: #7c3aed;
+  animation: sc-wave-pulse 0.85s ease-in-out infinite;
+}
+
+.sc-wave i:nth-child(2) {
+  animation-delay: 0.14s;
+}
+
+.sc-wave i:nth-child(3) {
+  animation-delay: 0.28s;
+}
+
+.sc-wave i:nth-child(4) {
+  animation-delay: 0.42s;
+}
+
+.sc-wave i:nth-child(5) {
+  animation-delay: 0.56s;
+}
+
+.sc-wave.is-small {
+  height: 13px;
+  gap: 2.5px;
+}
+
+.sc-wave.is-small i {
+  width: 2.5px;
+}
+
+@keyframes sc-wave-pulse {
+  0%,
+  100% {
+    height: 4px;
+    opacity: 0.55;
+  }
+  50% {
+    height: 15px;
+    opacity: 1;
+  }
+}
+
+/* Quick draft reply (Fill this field ⌃⌥R) in Mail */
+.sc-mail-window {
+  top: 40px;
+}
+
+.sc-mail-body {
+  padding: 15px;
+  display: grid;
+  gap: 12px;
+}
+
+.sc-mail-incoming {
+  padding: 10px 13px;
+  border-radius: 12px;
+  background: #f3f5f8;
+  display: grid;
+  gap: 3px;
+}
+
+.sc-mail-incoming span {
+  font-size: 11px;
+  font-weight: 600;
+  color: #64748b;
+}
+
+.sc-mail-incoming p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.42;
+  color: #1f2937;
+}
+
+.sc-mail-composer {
+  min-height: 62px;
+  padding: 11px 13px;
+  border-radius: 12px;
+  background: #ffffff;
+  border: 1.5px solid rgb(28 32 38 / 12%);
+  font-size: 13px;
+  line-height: 1.45;
+  color: #111827;
+  display: flex;
+  align-items: center;
+  transition: border-color 0.28s ease, box-shadow 0.28s ease;
+}
+
+.sc-mail-composer.is-tracing {
+  border-color: #f97316;
+  box-shadow: 0 0 0 4px rgb(249 115 22 / 18%);
+}
+
+.sc-mail-composer.is-filled {
+  border-color: #2563eb;
+  box-shadow: 0 0 0 3px rgb(37 99 235 / 12%);
+}
+
+.sc-mail-working {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #c2410c;
+  font-weight: 600;
+  font-size: 12.5px;
+}
+
+.sc-mail-spinner {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 2px solid rgb(249 115 22 / 25%);
+  border-top-color: #f97316;
+  animation: sc-spin 0.75s linear infinite;
+}
+
+.sc-mail-draft {
+  animation: sc-subtitle-in 0.3s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.sc-mail-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.sc-mail-rule {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #64748b;
+}
+
+.sc-mail-send {
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: #64748b;
+  font-size: 12px;
+  font-weight: 600;
+  transition: background 0.25s ease, color 0.25s ease;
+}
+
+.sc-mail-send.is-ready {
+  background: #2563eb;
+  color: #ffffff;
+}
+
+@keyframes sc-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 .sc-bubble-body {

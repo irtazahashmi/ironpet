@@ -4,7 +4,17 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { rows, sheet, type Row } from "@/components/ghost/atlas";
 
-type UseCaseId = "prep" | "meetings" | "chat" | "alerts" | "dashboards" | "agents" | "breaks";
+type UseCaseId =
+  | "prep"
+  | "meetings"
+  | "voice"
+  | "reply"
+  | "chat"
+  | "alerts"
+  | "dashboards"
+  | "agents"
+  | "breaks";
+
 type Phase = "notify" | "gliding" | "clicking" | "open";
 
 type UseCase = {
@@ -14,8 +24,8 @@ type UseCase = {
   summary: string;
   href: string;
   docLabel: string;
-  badgeTone: "blue" | "amber" | "red" | "green" | "teal";
-  badgeIcon: "brain" | "inbox" | "chat" | "alert" | "board" | "agents" | "water";
+  badgeTone: "blue" | "amber" | "red" | "green" | "teal" | "violet";
+  badgeIcon: "brain" | "inbox" | "mic" | "pen" | "chat" | "alert" | "board" | "agents" | "water";
   notifyTitle: string;
   notifyBody: string;
   notifyAction: string;
@@ -23,9 +33,11 @@ type UseCase = {
   openRow: Row;
   screenshot?: string;
   screenshotAlt?: string;
+  step1Label?: string;
+  step2Label?: string;
   notifySubtitle: string;
   openSubtitle: string;
-  isBreak?: boolean;
+  kind?: "screenshot" | "voice" | "reply" | "break";
 };
 
 const useCases: UseCase[] = [
@@ -68,8 +80,48 @@ const useCases: UseCase[] = [
     openSubtitle: "Clicking the bubble opens Inbox with meeting promises and watcher items grouped cleanly.",
   },
   {
-    id: "chat",
+    id: "voice",
     num: "03",
+    title: "Talk hands-free in Voice mode",
+    summary: "Press ⌃⇧V or say \"Hey Ghost\" to speak and hear replies out loud on local Mac models.",
+    href: "/docs/voice/",
+    docLabel: "Voice mode guide",
+    badgeTone: "violet",
+    badgeIcon: "mic",
+    notifyTitle: "Listening · Hey Ghost",
+    notifyBody: "\"What's blocking the Lighthouse release this week?\"",
+    notifyAction: "Hear reply",
+    notifyRow: rows.waving,
+    openRow: rows.working,
+    step1Label: "1. Voice wake",
+    step2Label: "2. Ghost replies",
+    notifySubtitle: "Press ⌃⇧V or say \"Hey Ghost\" to talk hands-free with on-device Parakeet speech recognition.",
+    openSubtitle: "Ghost answers out loud with Kokoro voice while keeping the live transcript in Chat.",
+    kind: "voice",
+  },
+  {
+    id: "reply",
+    num: "04",
+    title: "Quick draft replies in any app",
+    summary: "Press ⌃⌥R in Mail, Slack or any text box to draft in your own tone. Never auto-sends.",
+    href: "/docs/using-ironpet/#fill-this-field",
+    docLabel: "Fill this field",
+    badgeTone: "amber",
+    badgeIcon: "pen",
+    notifyTitle: "Drafting in your voice",
+    notifyBody: "Using Mail rules · Short & direct · No greeting.",
+    notifyAction: "Insert draft",
+    notifyRow: rows.working,
+    openRow: rows.jumping,
+    step1Label: "1. Press ⌃⌥R",
+    step2Label: "2. Draft inserted",
+    notifySubtitle: "Press ⌃⌥R in Mail, Slack or any field. A glowing border traces the box while Ghost writes.",
+    openSubtitle: "The reply lands right inside the field in your voice and writing rules. ironpet never presses Send.",
+    kind: "reply",
+  },
+  {
+    id: "chat",
+    num: "05",
     title: "Chat and approve edits inline",
     summary: "Ask Ghost in chat, inspect what it read, and approve edits before anything runs.",
     href: "/docs/chat/",
@@ -88,7 +140,7 @@ const useCases: UseCase[] = [
   },
   {
     id: "alerts",
-    num: "04",
+    num: "06",
     title: "Catch alerts and watchers quietly",
     summary: "Flags failed CI, PR reviews and scheduled watchers with one-click Ask Ghost.",
     href: "/docs/alerts/",
@@ -107,7 +159,7 @@ const useCases: UseCase[] = [
   },
   {
     id: "dashboards",
-    num: "05",
+    num: "07",
     title: "Build a mini dashboard in plain English",
     summary: "Ask for a custom sidebar board and ironpet builds a native view with saved local state.",
     href: "/docs/dashboards/",
@@ -126,7 +178,7 @@ const useCases: UseCase[] = [
   },
   {
     id: "agents",
-    num: "06",
+    num: "08",
     title: "Supervise coding agents",
     summary: "Watches Claude Code, Cursor and Codex live in one window, most urgent first.",
     href: "/docs/agents/",
@@ -145,7 +197,7 @@ const useCases: UseCase[] = [
   },
   {
     id: "breaks",
-    num: "07",
+    num: "09",
     title: "Take breaks that respect your focus",
     summary: "Active-keyboard water and stretch reminders where Ghost drinks along with you.",
     href: "/docs/automations/",
@@ -157,9 +209,10 @@ const useCases: UseCase[] = [
     notifyAction: "Done",
     notifyRow: rows.drinking,
     openRow: rows.waving,
+    step2Label: "2. Break logged",
     notifySubtitle: "After 45 min of active typing, Ghost drinks water with you. Click Done to log your break.",
     openSubtitle: "Break logged. Ghost waves and resets the active-typing timer without interrupting calls.",
-    isBreak: true,
+    kind: "break",
   },
 ];
 
@@ -174,6 +227,17 @@ function BubbleBadge({ icon, tone }: { icon: UseCase["badgeIcon"]; tone: UseCase
       {icon === "inbox" && (
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
           <path d="M2.25 8.75h3l1.25 2h3l1.25-2h3M3.5 3.25h9l1.25 5.5v4H2.25v-4l1.25-5.5Z" />
+        </svg>
+      )}
+      {icon === "mic" && (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="6" y="2.25" width="4" height="6.5" rx="2" />
+          <path d="M3.75 7.5a4.25 4.25 0 0 0 8.5 0M8 11.75v2" />
+        </svg>
+      )}
+      {icon === "pen" && (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+          <path d="m10.75 2.75 2.5 2.5-7 7H3.75v-2.5l7-7Z" />
         </svg>
       )}
       {icon === "chat" && (
@@ -270,6 +334,7 @@ export function UseCaseShowcase() {
   const [reducedMotion, setReducedMotion] = useState(false);
 
   const active = useCases.find((u) => u.id === activeId) ?? useCases[0];
+  const kind = active.kind ?? "screenshot";
 
   useEffect(() => {
     const query = window.matchMedia("(prefers-reduced-motion: reduce)");
@@ -279,10 +344,10 @@ export function UseCaseShowcase() {
     return () => query.removeEventListener("change", onChange);
   }, []);
 
-  // Auto-choreograph: show pet notification -> glide pointer onto button -> click -> open real ironpet window
+  // Auto-choreograph: show pet notification -> glide pointer onto button -> click -> open window/result
   useEffect(() => {
     if (reducedMotion) {
-      setPhase(active.isBreak ? "notify" : "open");
+      setPhase(kind === "break" ? "notify" : "open");
       return;
     }
 
@@ -296,7 +361,7 @@ export function UseCaseShowcase() {
       clearTimeout(tClick);
       clearTimeout(tOpen);
     };
-  }, [active.id, active.isBreak, runId, reducedMotion]);
+  }, [active.id, kind, runId, reducedMotion]);
 
   function selectCase(id: UseCaseId) {
     setActiveId(id);
@@ -317,6 +382,7 @@ export function UseCaseShowcase() {
 
   const isOpen = phase === "open";
   const subtitle = isOpen ? active.openSubtitle : active.notifySubtitle;
+  const menubarApp = kind === "reply" ? "Mail" : "ironpet";
 
   return (
     <div className="showcase-wrap">
@@ -379,7 +445,7 @@ export function UseCaseShowcase() {
           </div>
 
           {/* 60fps interactive macOS desktop stage */}
-          <div className={`sc-desktop is-${phase}${active.isBreak ? " is-break" : ""}`}>
+          <div className={`sc-desktop is-${phase} is-kind-${kind}`}>
             {/* Serene misty-sage hills wallpaper */}
             <svg
               className="sc-desktop-wallpaper"
@@ -408,7 +474,7 @@ export function UseCaseShowcase() {
             {/* Real macOS menu bar */}
             <div className="sc-menubar" aria-hidden="true">
               <div className="sc-menubar-left">
-                <strong>ironpet</strong>
+                <strong>{menubarApp}</strong>
                 <span>File</span>
                 <span>Edit</span>
                 <span>View</span>
@@ -420,8 +486,8 @@ export function UseCaseShowcase() {
               </div>
             </div>
 
-            {/* Real ironpet Mac window (springs open when notification is clicked) */}
-            {!active.isBreak && active.screenshot && (
+            {/* Real ironpet Mac window (for screenshot cases) */}
+            {kind === "screenshot" && active.screenshot && (
               <div className={`sc-app-window${isOpen ? " is-visible" : ""}`}>
                 <img
                   src={active.screenshot}
@@ -431,8 +497,89 @@ export function UseCaseShowcase() {
               </div>
             )}
 
-            {/* Break logged confirmation card (for step 07 after clicking Done) */}
-            {active.isBreak && (
+            {/* Voice mode interactive Mac window */}
+            {kind === "voice" && (
+              <div className={`sc-custom-window sc-voice-window${isOpen ? " is-visible" : ""}`}>
+                <div className="sc-win-bar">
+                  <span className="sc-win-lights" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  <span className="sc-win-title">ironpet · Voice mode</span>
+                  <span className="sc-win-chip">On-device · Kokoro</span>
+                </div>
+                <div className="sc-voice-body">
+                  <div className="sc-voice-user">
+                    <span>You spoke</span>
+                    <p>&ldquo;What&apos;s blocking the Lighthouse release this week?&rdquo;</p>
+                  </div>
+                  <div className="sc-voice-reply">
+                    <div className="sc-voice-reply-head">
+                      <img src="/icon.png" alt="" width={20} height={20} />
+                      <strong>Ghost is speaking</strong>
+                      <span className="sc-wave" aria-hidden="true">
+                        <i />
+                        <i />
+                        <i />
+                        <i />
+                        <i />
+                      </span>
+                    </div>
+                    <p>
+                      Maya is waiting on the revised Q3 timeline before Friday, and PR #412 has one failing snapshot
+                      test. Want me to fix the test first?
+                    </p>
+                  </div>
+                  <div className="sc-voice-foot">
+                    <span>Parakeet STT · Kokoro TTS · Zero cloud audio</span>
+                    <span className="sc-voice-kbd">⌃⇧V to stop</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Quick draft reply (Fill this field ⌃⌥R) in Mail */}
+            {kind === "reply" && (
+              <div className="sc-custom-window sc-mail-window is-visible">
+                <div className="sc-win-bar">
+                  <span className="sc-win-lights" aria-hidden="true">
+                    <i />
+                    <i />
+                    <i />
+                  </span>
+                  <span className="sc-win-title">Mail · Sam Rivera · Q4 budget</span>
+                  <span className="sc-win-chip">⌃⌥R Fill this field</span>
+                </div>
+                <div className="sc-mail-body">
+                  <div className="sc-mail-incoming">
+                    <span>Sam Rivera · 9:18 AM</span>
+                    <p>Does Friday afternoon work to lock the Q4 budget numbers before finance closes?</p>
+                  </div>
+                  <div className={`sc-mail-composer${!isOpen ? " is-tracing" : " is-filled"}`}>
+                    {!isOpen ? (
+                      <span className="sc-mail-working">
+                        <span className="sc-mail-spinner" aria-hidden="true" />
+                        <span>Writing reply in your Mail style…</span>
+                      </span>
+                    ) : (
+                      <span className="sc-mail-draft">
+                        Friday afternoon works well. I&apos;ll send the updated Q3 timeline ahead of the call.
+                      </span>
+                    )}
+                  </div>
+                  <div className="sc-mail-foot">
+                    <span className="sc-mail-rule">
+                      {isOpen ? "Draft inserted · Never presses Send" : "Rule: Short & direct · No greeting"}
+                    </span>
+                    <span className={`sc-mail-send${isOpen ? " is-ready" : ""}`}>Send</span>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Break logged confirmation card (for step 09 after clicking Done) */}
+            {kind === "break" && (
               <div className={`sc-break-logged${isOpen ? " is-visible" : ""}`}>
                 <span className="sc-break-check" aria-hidden="true">
                   ✓
@@ -448,11 +595,11 @@ export function UseCaseShowcase() {
             )}
 
             {/* Ghost + macOS speech-bubble notification */}
-            <div className={`sc-pet-cluster${isOpen && !active.isBreak ? " is-docked" : ""}`}>
-              {(!isOpen || active.isBreak) && (
+            <div className={`sc-pet-cluster${isOpen && kind !== "break" ? " is-docked" : ""}`}>
+              {(!isOpen || kind === "break") && (
                 <div
                   className={`sc-pet-bubble${phase === "clicking" ? " is-pressed" : ""}${
-                    active.isBreak && isOpen ? " is-hidden" : ""
+                    kind === "break" && isOpen ? " is-hidden" : ""
                   }`}
                   role="button"
                   tabIndex={0}
@@ -466,7 +613,17 @@ export function UseCaseShowcase() {
                 >
                   <BubbleBadge icon={active.badgeIcon} tone={active.badgeTone} />
                   <div className="sc-bubble-body">
-                    <strong>{active.notifyTitle}</strong>
+                    <div className="sc-bubble-title-row">
+                      <strong>{active.notifyTitle}</strong>
+                      {kind === "voice" && (
+                        <span className="sc-wave is-small" aria-hidden="true">
+                          <i />
+                          <i />
+                          <i />
+                          <i />
+                        </span>
+                      )}
+                    </div>
                     <p>{active.notifyBody}</p>
                     <div className="sc-bubble-actions">
                       <span className={`sc-bubble-btn is-primary${phase === "clicking" ? " is-clicked" : ""}`}>
@@ -488,7 +645,7 @@ export function UseCaseShowcase() {
                           </svg>
                         )}
                       </span>
-                      {active.isBreak && <span className="sc-bubble-btn">Snooze 10 min</span>}
+                      {kind === "break" && <span className="sc-bubble-btn">Snooze 10 min</span>}
                     </div>
                   </div>
                 </div>
@@ -503,7 +660,7 @@ export function UseCaseShowcase() {
               >
                 <StagePet
                   row={isOpen ? active.openRow : active.notifyRow}
-                  size={isOpen && !active.isBreak ? "compact" : "normal"}
+                  size={isOpen && kind !== "break" ? "compact" : "normal"}
                   reducedMotion={reducedMotion}
                 />
               </button>
@@ -521,7 +678,7 @@ export function UseCaseShowcase() {
                 onClick={showNotification}
               >
                 <span className="sc-step-dot" aria-hidden="true" />
-                <span>1. Pet notifies</span>
+                <span>{active.step1Label ?? "1. Pet notifies"}</span>
               </button>
               <button
                 type="button"
@@ -531,7 +688,7 @@ export function UseCaseShowcase() {
                 onClick={openNow}
               >
                 <span className="sc-step-dot" aria-hidden="true" />
-                <span>{active.isBreak ? "2. Break logged" : "2. Window opens"}</span>
+                <span>{active.step2Label ?? "2. Window opens"}</span>
               </button>
             </div>
             <p key={`${active.id}-${isOpen ? "open" : "notify"}`} className="sc-subtitle-text">
