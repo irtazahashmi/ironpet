@@ -106,6 +106,7 @@ package final class IronPetAPI {
     /// The agents as records, with agent 1 the chat agent. Nil where there is no database to keep them.
     package let agentRecords: AgentRecordsAPI?
     private var alertLog: AlertLog?
+    private var todayLog: TodayLog?
     /// The live Needs you list at the top of the Inbox: agents that wait for the user and the user's pull requests that wait. Mac app only for now: not in `session.hello`.
     package let needsYou: NeedsYouAPI
     /// Agent 1's chat, the one the Mac window and Telegram always used. `chats` finds any other agent's.
@@ -269,14 +270,14 @@ package final class IronPetAPI {
         dashboardsAPI.sources.search = { [weak self] name, query in self?.dashboardSearch(name, query) ?? [] }
         stores.automations.dashboards = dashboardsAPI
         // What a script reads can change without the dashboard changing, so the sidebar numbers follow these too.
-        dashboardMirror = events.subscribe { [weak dashboardsAPI] event in
+        dashboardMirror = events.subscribe { [weak dashboardsAPI, weak self] event in
             switch event.kind {
             case .suggestionsChanged: dashboardsAPI?.sourceChanged("inbox")
             case .alertsChanged: dashboardsAPI?.sourceChanged("alerts")
             case .agentsChanged: dashboardsAPI?.sourceChanged("agents")
             case .notificationsChanged: dashboardsAPI?.sourceChanged("notifications")
             case .automationsChanged: dashboardsAPI?.sourceChanged("automations")
-            case .meetingsChanged: dashboardsAPI?.sourceChanged("meetings")
+            case .meetingsChanged: dashboardsAPI?.sourceChanged("meetings"); self?.todayLog?.touch()
             default: break
             }
         }
@@ -354,6 +355,9 @@ package final class IronPetAPI {
         log.dismiss = { [weak self] id in try? self?.alerts.dismiss(id) }
         alertLog = log
     }
+
+    /// The Today log rebuilds the brief and the recap when a meeting changes, which `TodayAPI.changes` does not cover.
+    package func attach(todayLog log: TodayLog) { todayLog = log }
 
     /// The job host is a synced setting, so the app attaches it with the database.
     package func attach(jobHost database: Database, thisName: @escaping () -> String) {

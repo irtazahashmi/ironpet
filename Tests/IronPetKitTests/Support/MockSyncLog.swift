@@ -112,6 +112,31 @@ final class MockSyncLog: @unchecked Sendable {
 
     private var loggedAlerts: [String: [String: String]] = [:]
 
+    /// The brief and the recap the Mac shows, as it logs them: a record `<node>/<kind>` for each, with only the fields that changed since
+    /// the last call. Nothing deletes one.
+    func setToday(_ lists: [RemoteToday]) {
+        lock.lock(); defer { lock.unlock() }
+        for list in lists {
+            let fields = Self.todayFields(list)
+            let known = loggedToday[list.kind]
+            for (field, value) in fields.sorted(by: { $0.key < $1.key }) where known?[field] != value {
+                changes.append(make("today", "\(node)/\(list.kind)", field, .set, value: value))
+            }
+            loggedToday[list.kind] = fields
+        }
+    }
+
+    /// The fields of a `today` record: the title, the bubble lines and the rows as JSON text, each as a JSON string.
+    static func todayFields(_ list: RemoteToday) -> [String: String] {
+        func text(_ value: String) -> String { (try? JSONEncoder().encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "null" }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        func json<T: Encodable>(_ value: T) -> String { (try? encoder.encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]" }
+        return ["title": text(list.title), "lines": text(json(list.lines)), "sections": text(json(list.sections))]
+    }
+
+    private var loggedToday: [String: [String: String]] = [:]
+
     private static func alertFields(_ alert: RemoteAlert) -> [String: String] {
         func text(_ value: String?) -> String {
             value.flatMap { (try? JSONEncoder().encode($0)).flatMap { String(data: $0, encoding: .utf8) } } ?? "null"
