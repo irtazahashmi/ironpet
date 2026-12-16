@@ -394,14 +394,15 @@ final class DesktopAgentController {
         timing = DesktopTiming(started: started)
         transcribingSince = nil
         applyTranscriptionChoice()
-        if let problem = DesktopSTT.problem(engine, parakeet: parakeetState, hasKeyIfRequired: true), case .server = engine {
+        let hasKey = DesktopSpeechKey.load(picked: APIKeys.live.selectedValue(for: .desktopSpeech), voiceKey: voiceKey) != nil
+        if let problem = DesktopSTT.problem(engine, parakeet: parakeetState, hasKeyIfRequired: hasKey), case .server = engine {
             modeFailed()
             return fail(problem)
         }
         switch listenMode() {
         case .live: startLive()
         case .recorder:
-            pendingNotice = DesktopSTT.problem(engine, parakeet: parakeetState)
+            pendingNotice = DesktopSTT.pillNotice(engine, parakeet: parakeetState)
             // Live transcription went away while the mode was on: the mode cannot listen, so it ends and this is one request.
             if mode.isOn { modeFailed() }
             warmLive()

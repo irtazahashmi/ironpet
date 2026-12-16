@@ -66,8 +66,11 @@ package enum DesktopSTT {
         switch engine {
         case .server(let url, _):
             if url.isEmpty { return "Set the speech server address in Settings, Desktop agent." }
-            if URL(string: url)?.host == nil { return "The speech server address is not a web address: \(url)" }
-            return hasKeyIfRequired ? nil : "The speech server needs an API key. Add it under Settings, Voice."
+            let parsed = URL(string: url)
+            if parsed?.host == nil || !["http", "https"].contains(parsed?.scheme?.lowercased() ?? "") {
+                return "The speech server address needs http:// or https:// at the start: \(url)"
+            }
+            return hasKeyIfRequired ? nil : "No API key for the speech server. Pick one under Settings, Desktop agent, Speech to text, or set the Voice key."
         case .device:
             switch parakeet {
             case .ready: return nil
@@ -76,6 +79,30 @@ package enum DesktopSTT {
             case .preparing: return "Preparing\u{2026}"
             case .failed(let message): return "The speech model failed to download: \(message)"
             }
+        }
+    }
+
+    /// The short line the pill shows when listening starts on the recorder because Parakeet is not ready. Nil when there is nothing to say.
+    package static func pillNotice(_ engine: Engine, parakeet: ParakeetState) -> String? {
+        guard case .device = engine else { return nil }
+        switch parakeet {
+        case .missing: return "Speech model not downloaded, using the slower recorder"
+        case .downloading: return "Speech model still downloading, using the slower recorder"
+        case .failed: return "Speech model failed to download, using the slower recorder"
+        case .preparing, .ready: return nil
+        }
+    }
+
+    /// A failed request to the speech server, with the plain cause for a connection problem.
+    package static func serverFailure(_ error: Error) -> String {
+        guard let url = error as? URLError else { return serverFailure(error.localizedDescription) }
+        switch url.code {
+        case .cannotFindHost, .dnsLookupFailed: return "Cannot find the speech server. Check the address under Settings, Desktop agent."
+        case .cannotConnectToHost, .networkConnectionLost, .notConnectedToInternet:
+            return "Cannot connect to the speech server. Check the address and that it is running."
+        case .timedOut: return "The speech server did not answer in time."
+        case .unsupportedURL: return "The speech server address needs http:// or https:// at the start."
+        default: return serverFailure(error.localizedDescription)
         }
     }
 
@@ -119,7 +146,7 @@ package final class DesktopServerTranscriber: DesktopLiveTranscribing, @unchecke
         guard Self.tailSilent(samples, seconds: silence, threshold: threshold, rate: sampleRate) else { return held }
         let text: String
         do { text = try await send(samples) } catch {
-            onError(DesktopSTT.serverFailure(error.localizedDescription))
+            onError(DesktopSTT.serverFailure(error))
             lock.lock(); sentCount = samples.count; lock.unlock()
             return held
         }
