@@ -1,5 +1,4 @@
 import Link from "next/link";
-import { AppStoreBadge } from "@/components/AppStoreBadge";
 import { CompanionStates } from "@/components/CompanionStates";
 import { ComparisonSection } from "@/components/ComparisonSection";
 import { DownloadButtons } from "@/components/DownloadButtons";
@@ -7,6 +6,7 @@ import { GhostDemo } from "@/components/ghost/GhostDemo";
 import { HeroIntroVideo } from "@/components/HeroIntroVideo";
 import { HowItWorks } from "@/components/HowItWorks";
 import { InstallSection } from "@/components/InstallSection";
+import { IphoneShowcase } from "@/components/IphoneShowcase";
 import { RepoProofCard } from "@/components/RepoProofCard";
 import { UseCaseShowcase } from "@/components/UseCaseShowcase";
 import { WorksWithStrip } from "@/components/WorksWithStrip";
@@ -35,25 +35,6 @@ const fallbackGuarantees = [
     figure: "You",
     label: "stay in charge",
     detail: "Risky actions wait for Allow / Deny right beside your pet, never behind your back.",
-  },
-];
-
-const iphonePoints = [
-  {
-    title: "Approvals",
-    body: "Allow or Deny agent commands and answer their questions wherever you are.",
-  },
-  {
-    title: "Chat and voice",
-    body: "Pick up the chat that's open on your Mac, or talk hands-free from the Action button.",
-  },
-  {
-    title: "Inbox and meetings",
-    body: "Clear follow-ups, read summaries and record in-person meetings from your phone.",
-  },
-  {
-    title: "Widgets and Live Activities",
-    body: "See whether your agents need you without opening the app.",
   },
 ];
 
@@ -222,155 +203,7 @@ export default async function Home() {
 
       {/* 6. iPhone app */}
       <section className="section" id="iphone" aria-labelledby="iphone-title">
-        <div className="iphone-banner">
-          <div className="iphone-copy">
-            <span className="dev-banner-tag">New on the App Store</span>
-            <h2 id="iphone-title">Your companion, now in your pocket</h2>
-            <p className="iphone-lede">
-              The ironpet iPhone app keeps you connected to your pet when you step away from your desk. It talks only
-              to your own Mac, over your Wi-Fi or Tailscale. No ironpet cloud, no account.
-            </p>
-            <ul className="iphone-points">
-              {iphonePoints.map((point) => (
-                <li key={point.title}>
-                  <strong>{point.title}</strong>
-                  <span>{point.body}</span>
-                </li>
-              ))}
-            </ul>
-            <div className="iphone-actions">
-              <AppStoreBadge />
-              <Link className="text-link" href="/docs/iphone/">
-                How pairing works
-              </Link>
-            </div>
-            <p className="iphone-note">
-              Pairs with ironpet on your Mac. No Mac yet? Tap Try the demo in the app to explore it with sample data.
-            </p>
-          </div>
-
-          <div className="iphone-visual" aria-hidden="true">
-            <div className="iphone-frame">
-              <span className="iphone-button is-action" />
-              <span className="iphone-button is-volume-up" />
-              <span className="iphone-button is-volume-down" />
-              <span className="iphone-button is-side" />
-              <span className="iphone-button is-camera" />
-              <div className="iphone-screen">
-                <div className="iphone-status">
-                  <span>9:41</span>
-                  <span className="iphone-status-icons">
-                    <svg viewBox="0 0 18 12" width="17" height="11">
-                      <rect x="0" y="8" width="3" height="4" rx="1" />
-                      <rect x="5" y="5.5" width="3" height="6.5" rx="1" />
-                      <rect x="10" y="3" width="3" height="9" rx="1" />
-                      <rect x="15" y="0" width="3" height="12" rx="1" />
-                    </svg>
-                    <svg viewBox="0 0 26 12" width="24" height="11">
-                      <rect x="0.5" y="0.5" width="22" height="11" rx="3.5" fill="none" stroke="currentColor" opacity="0.4" />
-                      <rect x="2" y="2" width="17" height="8" rx="2" />
-                      <rect x="24" y="4" width="1.5" height="4" rx="0.75" opacity="0.4" />
-                    </svg>
-                  </span>
-                </div>
-                <div className="iphone-island" />
-                <div className="iphone-app-head">
-                  <img src="/icon.png" alt="" width={30} height={30} />
-                  <div>
-                    <strong>Ghost</strong>
-                    <span>1 agent needs you</span>
-                  </div>
-                </div>
-                <div className="iphone-card">
-                  <span className="iphone-card-label">Claude Code wants to run</span>
-                  <code>npm test -- --watch=false</code>
-                  <div className="iphone-card-buttons">
-                    <span className="is-deny">Deny</span>
-                    <span className="is-allow">Allow</span>
-                  </div>
-                </div>
-                <span className="iphone-group-title">Today</span>
-                <div className="iphone-list">
-                  <div className="iphone-row">
-                    <span className="iphone-dot" />
-                    <div>
-                      <strong>Reply to Maya</strong>
-                      <span>From your Q3 launch meeting</span>
-                    </div>
-                  </div>
-                  <div className="iphone-row">
-                    <span className="iphone-dot is-green" />
-                    <div>
-                      <strong>CI passed on main</strong>
-                      <span>Watcher · 2 min ago</span>
-                    </div>
-                  </div>
-                  <div className="iphone-row">
-                    <span className="iphone-dot is-orange" />
-                    <div>
-                      <strong>Design review at 14:00</strong>
-                      <span>Brief ready</span>
-                    </div>
-                  </div>
-                </div>
-                <span className="iphone-group-title">Agents</span>
-                <div className="iphone-list">
-                  <div className="iphone-row">
-                    <span className="iphone-dot is-orange" />
-                    <div>
-                      <strong>Claude Code · ironpet</strong>
-                      <span>Waiting for you</span>
-                    </div>
-                  </div>
-                  <div className="iphone-row">
-                    <span className="iphone-dot is-green" />
-                    <div>
-                      <strong>Codex · web</strong>
-                      <span>Editing page.tsx</span>
-                    </div>
-                  </div>
-                </div>
-                <div className="iphone-tabs">
-                  <span className="is-active">
-                    <svg viewBox="0 0 24 24">
-                      <circle cx="12" cy="13" r="7" />
-                      <path d="M6.5 8 5 3.5l4.5 2.5M17.5 8 19 3.5l-4.5 2.5" />
-                    </svg>
-                    Pet
-                  </span>
-                  <span>
-                    <svg viewBox="0 0 24 24">
-                      <path d="M4 5.5h16v10H10l-4.5 3.5v-3.5H4z" />
-                    </svg>
-                    Chat
-                  </span>
-                  <span>
-                    <svg viewBox="0 0 24 24">
-                      <path d="M3.5 13.5 6 5h12l2.5 8.5V19h-17zM3.5 13.5h5l1 2.5h5l1-2.5h5" />
-                    </svg>
-                    Inbox
-                  </span>
-                  <span>
-                    <svg viewBox="0 0 24 24">
-                      <rect x="3.5" y="4.5" width="17" height="15" rx="2.5" />
-                      <path d="m7.5 9.5 3 2.5-3 2.5M12.5 15h4" />
-                    </svg>
-                    Agents
-                  </span>
-                  <span>
-                    <svg viewBox="0 0 24 24">
-                      <circle cx="5.5" cy="12" r="1.2" />
-                      <circle cx="12" cy="12" r="1.2" />
-                      <circle cx="18.5" cy="12" r="1.2" />
-                    </svg>
-                    More
-                  </span>
-                </div>
-                <div className="iphone-home-indicator" />
-              </div>
-            </div>
-          </div>
-        </div>
+        <IphoneShowcase />
       </section>
 
       {/* 7. Why ironpet? Comparison */}
