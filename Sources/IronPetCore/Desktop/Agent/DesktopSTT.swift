@@ -26,8 +26,9 @@ package struct DesktopSpeechChoice: Codable, Equatable {
 /// The key lookup for the desktop agent's speech server, in one place. Until the shared key picker (#1002) lands it is the key Voice
 /// holds for its server; #1002 swaps this one function.
 package enum DesktopSpeechKey {
-    package static func load(voiceKey: VoiceKey) -> String? { voiceKey.load() }
-    package static func isSet(voiceKey: VoiceKey) -> Bool { voiceKey.isSet }
+    /// The key picked for this feature, else the Voice key. One place, so a later change touches only this function.
+    package static func load(picked: String?, voiceKey: VoiceKey) -> String? { picked ?? voiceKey.load() }
+    package static func isSet(picked: String?, voiceKey: VoiceKey) -> Bool { picked != nil || voiceKey.isSet }
 }
 
 package enum DesktopSTT {

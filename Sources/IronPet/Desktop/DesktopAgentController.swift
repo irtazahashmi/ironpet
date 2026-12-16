@@ -363,7 +363,7 @@ final class DesktopAgentController {
     /// The transcriber for live listening: Parakeet on this Mac, or the speech server with no other engine behind it.
     private func makeTranscriber() -> DesktopLiveTranscribing {
         guard case .server(let baseURL, let modelName) = engine else { return LiveParakeet() }
-        let key = DesktopSpeechKey.load(voiceKey: voiceKey)
+        let key = DesktopSpeechKey.load(picked: APIKeys.live.selectedValue(for: .desktopSpeech), voiceKey: voiceKey)
         return DesktopServerTranscriber(send: { samples in
             let pcm = samples.map { Int16(max(-1, min(1, $0)) * 32_767) }
             return try await Transcriber(baseURL: baseURL, model: modelName, apiKey: key, timeout: 30).transcribe(wav: WAV.encode(pcm))
@@ -376,7 +376,7 @@ final class DesktopAgentController {
     private func applyTranscriptionChoice() {
         guard config().desktopControl.speech != nil else { return }
         let engine = engine
-        let key = DesktopSpeechKey.load(voiceKey: voiceKey)
+        let key = DesktopSpeechKey.load(picked: APIKeys.live.selectedValue(for: .desktopSpeech), voiceKey: voiceKey)
         let transcribe: (Data) async throws -> String = { wav in
             switch engine {
             case .device:

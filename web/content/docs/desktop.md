@@ -66,7 +66,7 @@ When an ironpet window such as the chat or Settings is in front, a request works
 
 A shortcut that does a task on your Mac from one spoken sentence. Press <kbd>⌃⌥D</kbd>, say "scroll down" or "approve this pull request", and stop talking. ironpet ends the recording after 0.9 seconds of quiet, transcribes it and hands the text to a small agent loop that works from the front window's Accessibility tree. The loop is separate from the chat agent and keeps its own short context.
 
-It needs Desktop control and Voice on, and a model. Pick one under **Settings → Screen → Desktop control → Desktop agent → Model**:
+It needs Desktop control and Voice on, and a model. Pick one under **Settings → Desktop agent → Model**:
 
 | Model | Needs | Default model |
 |---|---|---|
@@ -80,7 +80,7 @@ The ChatGPT plan runs `codex app-server` in the background with its shell, web s
 
 | Setting | Key | Notes |
 |---|---|---|
-| Shortcut | `hotkeys.desktopAgent` | Default <kbd>⌃⌥D</kbd>. Empty turns it off. Settings → Screen → Desktop control → Desktop agent. |
+| Shortcut | `hotkeys.desktopAgent` | Default <kbd>⌃⌥D</kbd>. Empty turns it off. Settings → Desktop agent. |
 | Act while I talk | `desktopControl.actWhileTalking` | Default on. See [Acting while you talk](#acting-while-you-talk). |
 | Speak replies | `desktopControl.speakReplies` | Default on. See [Speaking replies](#speaking-replies). |
 | End of message pause | `desktopControl.agentEndPauseSeconds` | Default 0.9 seconds, 0.3 to 5. How long you stay quiet before the request starts. It applies only when Act while I talk is off or the speech model is still loading. Chat's own pause is separate. |
@@ -219,3 +219,9 @@ The table never contains what you said, typed text or element names.
 ## The log
 
 Every action is logged with its time, app, window, element role and name, action and outcome. **Settings → Screen → Desktop control** lists the latest ones. The log is the `desktop.action` kind of the activity log in `~/.ironpet/ironpet.db`, and it's kept for 30 days.
+
+## Speech to text for the agent
+
+**Settings → Desktop agent → Speech to text** has its own choice, and changing it never changes Voice. On this Mac (the default) the agent transcribes with Parakeet, and the section shows the same download row as Settings → Voice. Nothing downloads until you click. While the model compiles the pill says "Loading speech…".
+
+With a speech server you set an address, a model name and a key (a key picked in the section, else the Voice key). ironpet finds the end of each sentence on this Mac and sends that sentence once. Silence and noise are never sent, so Act while I talk is unavailable. A missing key, a wrong address or a failed request appears in the pill, and ironpet does not fall back to another engine. The section says your speech goes to that server.

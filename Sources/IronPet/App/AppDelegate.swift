@@ -1193,7 +1193,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let controller = DesktopAgentController(screen: screen, keys: { BuiltinAgent.keys }, config: { ConfigStore.shared.config })
         controller.voiceKey = voiceKey
         controller.petFrame = { [weak self] in self?.pet.panel.frame ?? .zero }
-        controller.openSettings = { [weak self] in self?.showSettings(tab: "general") }
+        controller.openSettings = { [weak self] in self?.showSettings(tab: "desktop") }
         controller.quietReason = { [weak self] in
             if WakeWordController.screenLocked() { return "a locked screen" }
             return self?.spokenMessages.quietReason()

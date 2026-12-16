@@ -181,6 +181,7 @@ struct SettingsView: View {
         Page(tag: "meetings", title: "Meetings", symbol: "person.2.wave.2"),
         Page(tag: "usage", title: "Usage", symbol: "chart.bar"),
         Page(tag: "screen", title: "Screen", symbol: SharedSymbols.screen),
+        Page(tag: "desktop", title: "Desktop agent", symbol: "cursorarrow.motionlines"),
         Page(tag: "devices", title: "Devices", symbol: "iphone.gen3"),
     ]
     static let sidebarWidth: CGFloat = 180
@@ -246,6 +247,7 @@ struct SettingsView: View {
         case "meetings": MeetingSettings(model: model)
         case "usage": UsageSettings()
         case "screen": ScreenSettings(model: model)
+        case "desktop": DesktopAgentSettings(model: model)
         case "devices": RemoteSettings(model: model)
         default: GeneralSettings(model: model)
         }
