@@ -223,7 +223,7 @@ final class DesktopAgentController {
 
     /// The shortcut turns desktop mode on when the microphone can listen live. Without live transcription it is one request per press, as before.
     private func turnModeOn() {
-        guard config().desktopControl.enabled, case .live = DesktopListenMode.choose(actWhileTalking: config().desktopControl.actWhileTalking, parakeetLoaded: liveReady) else {
+        guard config().desktopControl.enabled, listenMode() == .live else {
             return startListening()
         }
         // Voice mode holds the microphone: starting desktop mode ends it.
@@ -340,13 +340,68 @@ final class DesktopAgentController {
         }
     }
 
+    private var engine: DesktopSTT.Engine { DesktopSTT.engine(for: config().desktopControl) }
+    /// What is wrong with the chosen speech engine, said when the shortcut is pressed so it never fails silently.
+    private var pendingNotice: String?
+
+    private var parakeetState: DesktopSTT.ParakeetState {
+        if liveWarming || OnDeviceVoiceModels.shared.desktopPreparing { return .preparing }
+        switch OnDeviceVoiceModels.shared.state(.transcription) {
+        case .ready: return .ready
+        case .downloading: return .downloading
+        case .failed(let message): return .failed(message)
+        case .notDownloaded: return .missing
+        }
+    }
+
+    /// With a speech server the mic still stays open and listens live: speech detection runs here and each finished sentence is sent once.
+    private func listenMode() -> DesktopListenMode {
+        if case .server = engine { return .live }
+        return DesktopListenMode.choose(actWhileTalking: config().desktopControl.actWhileTalking, parakeetLoaded: liveReady)
+    }
+
+    /// The transcriber for live listening: Parakeet on this Mac, or the speech server with no other engine behind it.
+    private func makeTranscriber() -> DesktopLiveTranscribing {
+        guard case .server(let baseURL, let modelName) = engine else { return LiveParakeet() }
+        let key = DesktopSpeechKey.load(voiceKey: voiceKey)
+        return DesktopServerTranscriber(send: { samples in
+            let pcm = samples.map { Int16(max(-1, min(1, $0)) * 32_767) }
+            return try await Transcriber(baseURL: baseURL, model: modelName, apiKey: key, timeout: 30).transcribe(wav: WAV.encode(pcm))
+        }, onError: { [weak self] message in
+            Task { @MainActor in self?.fail(message) }
+        })
+    }
+
+    /// An engine chosen in the Desktop agent section also decides the recorder path and the spoken yes or no. Not chosen: as before.
+    private func applyTranscriptionChoice() {
+        guard config().desktopControl.speech != nil else { return }
+        let engine = engine
+        let key = DesktopSpeechKey.load(voiceKey: voiceKey)
+        let transcribe: (Data) async throws -> String = { wav in
+            switch engine {
+            case .device:
+                return try await Transcriber(baseURL: "", model: "", apiKey: nil, timeout: 30, onDevice: OnDeviceSpeech.shared, onDeviceModel: .parakeetUltra).transcribe(wav: wav)
+            case .server(let baseURL, let modelName):
+                return try await Transcriber(baseURL: baseURL, model: modelName, apiKey: key, timeout: 30).transcribe(wav: wav)
+            }
+        }
+        recorder.transcribe = transcribe
+        answer.transcribe = transcribe
+    }
+
     private func startListening() {
         started = Date()
         timing = DesktopTiming(started: started)
         transcribingSince = nil
-        switch DesktopListenMode.choose(actWhileTalking: config().desktopControl.actWhileTalking, parakeetLoaded: liveReady) {
+        applyTranscriptionChoice()
+        if let problem = DesktopSTT.problem(engine, parakeet: parakeetState, hasKeyIfRequired: true), case .server = engine {
+            modeFailed()
+            return fail(problem)
+        }
+        switch listenMode() {
         case .live: startLive()
         case .recorder:
+            pendingNotice = DesktopSTT.problem(engine, parakeet: parakeetState)
             // Live transcription went away while the mode was on: the mode cannot listen, so it ends and this is one request.
             if mode.isOn { modeFailed() }
             warmLive()
@@ -364,10 +419,12 @@ final class DesktopAgentController {
         guard !liveReady, !liveWarming, config().desktopControl.enabled,
               let engine = OnDeviceSpeech.shared.engine as? FluidSpeechEngine else { return }
         liveWarming = true
+        OnDeviceVoiceModels.shared.desktopPreparing = true
         Task { [weak self] in
             let started = Date()
             let loaded = (try? await engine.warmUpLive()) != nil
             self?.liveWarming = false
+            OnDeviceVoiceModels.shared.desktopPreparing = false
             self?.liveReady = loaded
             if let self, self.model.title == Self.loadingSpeech {
                 self.model.title = loaded ? "Listening…" : self.model.title
@@ -454,7 +511,11 @@ final class DesktopAgentController {
     }
 
     private func makeLiveSession() -> DesktopLiveSession {
-        let session = DesktopLiveSession(transcriber: LiveParakeet(), timing: timing, parseFast: { [weak self] in self?.agent.parseFast($0) })
+        // With a speech server there is no text while the user talks, so nothing runs early: actions start once the sentence is sent.
+        var serverEngine = false
+        if case .server = engine { serverEngine = true }
+        let session = DesktopLiveSession(transcriber: makeTranscriber(), timing: timing,
+                                         parseFast: serverEngine ? { _ in nil } : { [weak self] in self?.agent.parseFast($0) })
         session.echo = agent.echo
         session.keepsListening = mode.isOn
         live = session
@@ -496,7 +557,7 @@ final class DesktopAgentController {
     /// The first request is fully said. The microphone stays open so the user can talk to the agent while it works.
     private func speechEnded() {
         guard liveMic != nil, quietReason() == nil else { return stopLiveMic() }
-        let listener = DesktopFollowUpListener(transcriber: LiveParakeet())
+        let listener = DesktopFollowUpListener(transcriber: makeTranscriber())
         listener.echo = agent.echo
         listener.onSentence = { [weak self] text, arrived in self?.sentence(text, heardAt: arrived) }
         listener.onEarly = { [weak self] kind in self?.early(kind) }
@@ -705,8 +766,10 @@ final class DesktopAgentController {
         model.mode = .listening
         // The speech model compiles on the first run after an install, which took minutes. Until it can transcribe, the pill says so
         // instead of looking as if it listened.
-        model.title = liveWarming && !liveReady ? Self.loadingSpeech : "Listening…"
-        model.detail = liveWarming && !liveReady ? "Ready in a moment. What you say now is read once it is ready." : ""
+        let loading = liveWarming && !liveReady
+        model.title = loading ? Self.loadingSpeech : "Listening…"
+        model.detail = loading ? "Ready in a moment. What you say now is read once it is ready." : (pendingNotice ?? "")
+        pendingNotice = nil
         model.offersSettings = false
         refresh()
     }
