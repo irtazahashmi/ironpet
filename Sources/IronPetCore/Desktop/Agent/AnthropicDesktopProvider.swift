@@ -1,0 +1,160 @@
+import Foundation
+
+/// The desktop agent's model on the Anthropic Messages API: streamed over server-sent events, with each tool call run as soon as its
+/// arguments finish (`eager_input_streaming`). Haiku with thinking off and low effort is the fast setting.
+package struct AnthropicDesktopProvider: DesktopModelProvider {
+    package static let defaultModel = "claude-haiku-5-5"
+    package static let endpoint = URL(string: "https://api.anthropic.com/v1/messages")!
+    package static let version = "2026-10-21"
+
+    package let model: String
+    private let key: @Sendable () -> String?
+    private let transport: DesktopModelTransport
+
+    /// `key` is read for every turn.
+    package init(model: String = AnthropicDesktopProvider.defaultModel, key: @escaping @Sendable () -> String?, transport: DesktopModelTransport) {
+        self.model = model
+        self.key = key
+        self.transport = transport
+    }
+
+    package var name: String { "Anthropic \(model)" }
+
+    package func warm() async { await transport.warm(Self.endpoint) }
+
+    /// The request body for a turn. Public to the module so a test can read it.
+    package func body(history: [DesktopMessage], system: String, tools: [DesktopToolDef]) throws -> Data {
+        var body: [String: Any] = [
+            "model": model, "max_tokens": 4096, "stream": true,
+            "tools": tools.map { ["name": $0.name, "description": $0.description, "input_schema": $0.schema, "eager_input_streaming": true] as [String: Any] },
+            "messages": Self.wire(history),
+            "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]],
+            "output_config": ["effort": "low"],
+        ]
+        // Haiku accepts thinking off at low effort, and that is its fastest setting.
+        if model.hasPrefix("claude-haiku-5") { body["thinking"] = ["type": "disabled"] }
+        return try JSONSerialization.data(withJSONObject: body)
+    }
+
+    /// The history as Messages API messages.
+    package static func wire(_ history: [DesktopMessage]) -> [[String: Any]] {
+        func image(_ data: Data) -> [String: Any] {
+            ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": data.base64EncodedString()]]
+        }
+        var messages: [[String: Any]] = []
+        for message in history {
+            switch message {
+            case .user(let text):
+                messages.append(["role": "user", "content": text])
+            case .assistant(let text, let calls):
+                var content: [[String: Any]] = []
+                if !text.isEmpty { content.append(["type": "text", "text": text]) }
+                for call in calls { content.append(["type": "tool_use", "id": call.id, "name": call.name, "input": call.args]) }
+                messages.append(["role": "assistant", "content": content])
+            case .results(let results, let screen, let shot):
+                var content: [[String: Any]] = []
+                for (index, result) in results.enumerated() {
+                    var parts: [[String: Any]] = []
+                    // The API rejects an image inside a tool_result with is_error.
+                    if let picture = result.outcome.image, !result.outcome.isError { parts.append(image(picture)) }
+                    var text = result.outcome.text
+                    if index == results.count - 1 { text += "\n\nNew screen:\n" + screen }
+                    parts.append(["type": "text", "text": text])
+                    var block: [String: Any] = ["type": "tool_result", "tool_use_id": result.call.id, "content": parts]
+                    if result.outcome.isError { block["is_error"] = true }
+                    content.append(block)
+                }
+                // The screenshot follows the results as its own blocks, since the last action may have failed.
+                if let shot {
+                    content.append(image(shot))
+                    content.append(["type": "text", "text": "The image is a screenshot taken after your drag or click_at actions. click_at and drag pixels refer to it."])
+                }
+                messages.append(["role": "user", "content": content])
+            }
+        }
+        return messages
+    }
+
+    package func turn(history: [DesktopMessage], system: String, tools: [DesktopToolDef],
+                      run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
+        guard let key = key(), !key.isEmpty else { throw DesktopProviderError("There is no Anthropic key.") }
+        let request = DesktopHTTPRequest(url: Self.endpoint,
+                                         headers: ["content-type": "application/json", "x-api-key": key, "anthropic-version": Self.version],
+                                         body: try body(history: history, system: system, tools: tools))
+        let start = Date()
+        let answer = try await transport.stream(request)
+        let headers = Date().timeIntervalSince(start)
+        guard answer.status == 200 else {
+            var text = ""
+            do { for try await line in answer.lines { text += line; if text.count > 2_000 { break } } } catch {}
+            throw DesktopProviderError("Anthropic HTTP \(answer.status): \(AnthropicStream.errorMessage(in: text) ?? String(text.prefix(300)))")
+        }
+        var reader = AnthropicStream()
+        var calls: [DesktopToolCall] = []
+        var firstCall: TimeInterval?
+        for try await line in answer.lines {
+            try Task.checkCancellation()
+            for event in try reader.feed(line) {
+                guard case .toolCall(let call) = event else { continue }
+                if firstCall == nil { firstCall = Date().timeIntervalSince(start) }
+                calls.append(call)
+                _ = await run(call)
+            }
+        }
+        return DesktopTurn(text: reader.text, calls: calls, stopReason: reader.stopReason, headers: headers, firstCall: firstCall,
+                           total: Date().timeIntervalSince(start))
+    }
+}
+
+/// Reads the server-sent events of a Messages API stream one line at a time.
+package struct AnthropicStream {
+    package enum Event: @unchecked Sendable {
+        /// A tool call whose arguments are complete.
+        case toolCall(DesktopToolCall)
+    }
+
+    private var blocks: [Int: [String: Any]] = [:]
+    private var partial: [Int: String] = [:]
+    package private(set) var text = ""
+    package private(set) var stopReason = ""
+
+    package init() {}
+
+    package static func json(_ text: String) -> [String: Any]? {
+        (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
+    }
+
+    package static func errorMessage(in body: String) -> String? {
+        (json(body)?["error"] as? [String: Any])?["message"] as? String
+    }
+
+    package mutating func feed(_ line: String) throws -> [Event] {
+        guard line.hasPrefix("data:"), let event = Self.json(String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)) else { return [] }
+        let index = event["index"] as? Int ?? 0
+        switch event["type"] as? String {
+        case "content_block_start":
+            blocks[index] = event["content_block"] as? [String: Any] ?? [:]
+        case "content_block_delta":
+            guard let delta = event["delta"] as? [String: Any] else { break }
+            switch delta["type"] as? String {
+            case "text_delta": text += delta["text"] as? String ?? ""
+            case "input_json_delta": partial[index, default: ""] += delta["partial_json"] as? String ?? ""
+            default: break
+            }
+        case "content_block_stop":
+            guard let block = blocks[index], block["type"] as? String == "tool_use" else { break }
+            let raw = partial[index] ?? ""
+            let input: [String: Any]? = raw.isEmpty ? [:] : Self.json(raw)
+            var call = DesktopToolCall(id: block["id"] as? String ?? "", name: block["name"] as? String ?? "", args: input ?? [:])
+            call.malformed = input == nil
+            return [.toolCall(call)]
+        case "message_delta":
+            if let delta = event["delta"] as? [String: Any], let reason = delta["stop_reason"] as? String { stopReason = reason }
+        case "error":
+            throw DesktopProviderError("Anthropic: \((event["error"] as? [String: Any])?["message"] as? String ?? "stream error")")
+        default:
+            break
+        }
+        return []
+    }
+}

@@ -67,6 +67,33 @@ final class MockSyncLog: @unchecked Sendable {
         }
     }
 
+    /// The coding sessions the Mac lists, as it logs them: a record `<node>/<id>` for each, with the fields the Agents tab draws, only for
+    /// what changed since the last call, and a delete for a session that left the list. A session that comes back is logged whole again.
+    func setSessions(_ agents: [RemoteAgent]) {
+        lock.lock(); defer { lock.unlock() }
+        for agent in agents {
+            let fields = Self.sessionFields(agent)
+            let known = loggedSessions[agent.id]
+            for (field, value) in fields where known?[field] != value { changes.append(make("coding_session", "\(node)/\(agent.id)", field, .set, value: value)) }
+            loggedSessions[agent.id] = fields
+        }
+        for id in loggedSessions.keys.sorted() where !agents.contains(where: { $0.id == id }) {
+            changes.append(make("coding_session", "\(node)/\(id)", "", .delete, value: "null"))
+            loggedSessions[id] = nil
+        }
+    }
+
+    private var loggedSessions: [String: [String: String]] = [:]
+
+    private static func sessionFields(_ agent: RemoteAgent) -> [String: String] {
+        func text(_ value: String?) -> String {
+            value.flatMap { (try? JSONEncoder().encode($0)).flatMap { String(data: $0, encoding: .utf8) } } ?? "null"
+        }
+        return ["source": text(agent.source), "source_name": text(agent.sourceName), "status": text(agent.status.rawValue), "status_label": text(agent.statusLabel),
+                "workspace": text(agent.workspace), "prompt": text(agent.prompt), "detail": text(agent.status == .needsInput ? agent.detail : nil),
+                "summary": text(agent.summary), "updated": String(agent.updated.timeIntervalSince1970)]
+    }
+
     /// Adds a line to a session of the Mac, as a turn that ended there.
     func addLine(_ line: Line, to session: String) {
         lock.lock(); defer { lock.unlock() }

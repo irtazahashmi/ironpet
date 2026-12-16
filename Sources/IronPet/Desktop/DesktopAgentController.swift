@@ -1,0 +1,370 @@
+import AppKit
+import Carbon
+import Combine
+import IronPetCore
+import IronPetKit
+
+/// The desktop agent's shortcut on the Mac. One press records a request, the transcript goes straight to `DesktopAgent` and the agent
+/// carries it out on screen. It is separate from the chat: no chat turn, no agent process. While it works, the pill shows what it does
+/// and asks before anything risky, the marker shows where it acts, the user's own keyboard or mouse pauses it, and Esc twice stops it.
+@MainActor
+final class DesktopAgentController {
+    let recorder = SpokenMessageRecorder()
+    let agent: DesktopAgent
+
+    private let model = DesktopAgentPillModel()
+    private lazy var pill = DesktopAgentPillPanel(model: model)
+    private let marker = DesktopMarker()
+    /// Records the spoken yes or no to a question.
+    private let answer = SpokenMessageRecorder()
+    private let transport = URLSessionDesktopTransport()
+    private let keys: () -> BuiltinAgentKeys
+    private let codex = DesktopCodexServer(launcher: ProcessDesktopCodexLauncher())
+    private let config: () -> Config
+    /// Builds the model for the provider chosen in Settings. Reads the keys when it is used, so a key saved later works.
+    private var providers: DesktopProviders { DesktopProviders(keys: keys(), transport: transport, codex: codex) }
+
+    /// The pet's frame, to place the pill next to it.
+    var petFrame: () -> CGRect = { .zero }
+    /// Opens Settings on the page with the model key.
+    var openSettings: () -> Void = {}
+    /// Why the pet must not listen right now ("a call", "a meeting recording"), or nil.
+    var quietReason: () -> String? = { nil } {
+        didSet {
+            recorder.quietReason = quietReason
+            answer.quietReason = quietReason
+        }
+    }
+    var voiceKey = VoiceKey.unsupported {
+        didSet {
+            recorder.voiceKey = voiceKey
+            answer.voiceKey = voiceKey
+        }
+    }
+    var onStateChange: () -> Void = {}
+
+    private var timing = DesktopTiming()
+    private var started = Date()
+    private var transcribingSince: Date?
+    private var escape: HotKey?
+    private var monitor: Any?
+    private var pending: CheckedContinuation<Bool, Never>?
+    private var pendingTimeout: Task<Void, Never>?
+    private var cancellables: Set<AnyCancellable> = []
+    private var lastMouse: CGPoint?
+    private static let log = Log(subsystem: "com.ironpet", category: "desktop-agent")
+
+    static let escapeHotKeyID: UInt32 = 16
+    static let hotKeyID: UInt32 = 15
+    /// A yes or no that nobody answers is a no.
+    static let answerTimeout: TimeInterval = 30
+
+    /// The desktop agent's shortcut to register: nil unless desktop control and voice notes are on and the shortcut is set. The agent
+    /// operates other apps and transcribes with the voice server, so a feature that is off owns no key.
+    nonisolated static func hotkey(in config: Config) -> String? {
+        guard config.desktopControl.enabled, config.voice.enabled, !config.hotkeys.desktopAgent.isEmpty else { return nil }
+        return config.hotkeys.desktopAgent
+    }
+
+    init(screen: DesktopScreen, keys: @escaping () -> BuiltinAgentKeys, config: @escaping () -> Config) {
+        self.keys = keys
+        self.config = config
+        agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { [weak screen] in screen?.appExists($0) ?? false }))
+        wire()
+    }
+
+    private func wire() {
+        for recorder in [recorder, answer] {
+            recorder.microphoneAllowed = { await VoiceController.microphoneAllowed() }
+            recorder.makeMic = { ConversationMic() }
+            recorder.endsAfterMessage = true
+            recorder.endPauseSeconds = { [weak self] in self?.config().desktopControl.agentEndPauseSeconds ?? Config.DesktopControl.defaultAgentEndPauseSeconds }
+        }
+        recorder.onStarted = { [weak self] in self?.listening() }
+        recorder.onEnded = { [weak self] in self?.recordingEnded() }
+        recorder.onStartFailed = { [weak self] in self?.pill.dismiss() }
+        recorder.onMessage = { [weak self] text in self?.heard(text) }
+        recorder.onFailure = { [weak self] message in self?.fail(message) }
+        recorder.$state.removeDuplicates().sink { [weak self] state in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.recorderState(state) } } // the handler runs on the main thread
+        }.store(in: &cancellables)
+        answer.onMessage = { [weak self] text in self?.resolve(DesktopAnswer.isYes(text)) }
+        answer.onEnded = { [weak self] in self?.resolve(false) }
+        answer.onFailure = { _ in }
+
+        agent.makeProvider = { [weak self] in self?.makeProvider() }
+        agent.confirm = { [weak self] question in await self?.ask(question) ?? false }
+        agent.dismissConfirmation = { [weak self] in self?.resolve(false) }
+        agent.showMarker = { [weak self] point in self?.marker.move(to: point) }
+        agent.writeLog = { Self.log.notice($0) }
+        agent.onStatus = { [weak self] status in self?.working(status) }
+        agent.onState = { [weak self] state in self?.agentState(state) }
+        model.onYes = { [weak self] in self?.resolve(true) }
+        model.onNo = { [weak self] in self?.resolve(false) }
+        model.onStop = { [weak self] in self?.stop("pill") }
+        model.onSettings = { [weak self] in self?.openSettings() }
+    }
+
+    /// The model the Settings choice names, or nil with the reason in `agent.missingKey`, so no request is sent.
+    private func makeProvider() -> DesktopModelProvider? {
+        switch providers.resolve(config().desktopControl) {
+        case .ready(let provider):
+            return provider
+        case .missing(let problem):
+            agent.missingKey = problem
+            return nil
+        }
+    }
+
+    /// Quits the Codex app-server, so no child process outlives the app.
+    func shutdown() {
+        stop("quit")
+        let codex = codex
+        Task { await codex.shutdown() }
+    }
+
+    var isActive: Bool { recorder.isActive || agent.isRunning }
+
+    // MARK: Shortcut
+
+    /// The shortcut: starts recording a request, ends the recording, resumes a paused request, or stops a running one.
+    func press() {
+        if agent.state == .paused { return agent.resume() }
+        if agent.isRunning { return stop("shortcut") }
+        if recorder.isActive { return recorder.press() }
+        startListening()
+    }
+
+    private func startListening() {
+        started = Date()
+        timing = DesktopTiming(started: started)
+        transcribingSince = nil
+        recorder.start()
+        if let provider = makeProvider() { Task { await provider.warm() } }
+    }
+
+    /// Drops a recording that has not become a request yet. A request that is running goes on.
+    func cancelRecording() {
+        guard recorder.isActive else { return }
+        recorder.cancel()
+        if !agent.isRunning { pill.dismiss() }
+        resolve(false)
+    }
+
+    /// Stops listening or acting. Nothing more runs, and a question that waits is answered no.
+    func stop(_ reason: String) {
+        if recorder.isActive { recorder.cancel() }
+        agent.stop(reason: reason)
+        resolve(false)
+        if !agent.isRunning { pill.dismiss() }
+        marker.hide()
+    }
+
+    // MARK: Recording
+
+    private func recorderState(_ state: SpokenMessageRecorder.State) {
+        if state == .transcribing {
+            transcribingSince = Date()
+            let pause = config().desktopControl.agentEndPauseSeconds
+            timing.add("listen", since: started, note: "includes the \(String(format: "%.1f", pause)) s end pause")
+            timing.lastWord = Date().addingTimeInterval(-pause)
+            model.mode = .working
+            model.title = Self.gotIt
+            refresh()
+        }
+        onStateChange()
+    }
+
+    private func listening() {
+        escape = HotKey(keyCode: kVK_Escape, modifiers: 0, id: Self.escapeHotKeyID) { [weak self] in
+            MainActor.assumeIsolated { self?.stop("Esc") } // the handler runs on the main thread
+        }
+        model.mode = .listening
+        model.title = "Listening…"
+        model.detail = ""
+        model.offersSettings = false
+        refresh()
+    }
+
+    private func recordingEnded() {
+        escape = nil
+        if !agent.isRunning, showsRecording { pill.dismiss() }
+        onStateChange()
+    }
+
+    /// The pill still shows "Listening…" or "Got it…", so nothing came of the recording and the pill goes.
+    private var showsRecording: Bool { model.mode == .listening || (model.mode == .working && model.title == Self.gotIt) }
+
+    private static let gotIt = "Got it…"
+
+    private func heard(_ text: String) {
+        if let since = transcribingSince { timing.add("transcribe", since: since) }
+        model.detail = text
+        run(text, timing: timing)
+    }
+
+    /// Hands a transcript to the agent. The voice shortcut calls it, and so does the debug entry. The chat's `desktop_do` tool uses `runForChat` instead, and a later part's voice router will call this.
+    func run(_ transcript: String, timing: DesktopTiming = DesktopTiming()) {
+        guard let task = begin(transcript, timing: timing) else {
+            fail("The desktop agent is busy.")
+            return
+        }
+        Task { [weak self] in
+            let result = await task.value
+            self?.finished(result)
+        }
+    }
+
+    /// The chat's `desktop_do` tool: runs a task like a spoken one and returns how it ended, or nil when a request or a recording is
+    /// already going. The pill, the marker, the questions, pausing and stopping are the shortcut's.
+    func runForChat(_ task: String) async -> DesktopAgentResult? {
+        guard !recorder.isActive, let running = begin(task, timing: DesktopTiming()) else { return nil }
+        let result = await withTaskCancellationHandler {
+            await running.value
+        } onCancel: {
+            Task { @MainActor [weak self] in self?.agent.stop(reason: "the chat request ended") }
+        }
+        finished(result)
+        return result
+    }
+
+    private func begin(_ transcript: String, timing: DesktopTiming) -> Task<DesktopAgentResult, Never>? {
+        guard let task = agent.start(transcript: transcript, timing: timing) else { return nil }
+        model.mode = .working
+        model.title = "Working…"
+        model.detail = transcript
+        model.offersSettings = false
+        refresh()
+        return task
+    }
+
+    private func fail(_ message: String) {
+        model.mode = .failed
+        model.title = message
+        model.detail = ""
+        refresh()
+        pill.dismiss(after: 6)
+    }
+
+    // MARK: The agent's state
+
+    private func working(_ status: String) {
+        guard model.mode == .working || model.mode == .paused else { return }
+        model.title = status
+        refresh()
+    }
+
+    private func agentState(_ state: DesktopAgent.State) {
+        if state == .idle { removeMonitor() } else { installMonitor() }
+        switch state {
+        case .paused: model.mode = .paused
+        case .confirming: model.mode = .asking
+        case .thinking, .acting: if model.mode == .paused || model.mode == .asking { model.mode = .working }
+        case .idle: break
+        }
+        refresh()
+        onStateChange()
+    }
+
+    private func finished(_ result: DesktopAgentResult) {
+        marker.hide()
+        removeMonitor()
+        switch result.kind {
+        case .done:
+            model.mode = .finished
+        case .ignored:
+            pill.dismiss()
+            return
+        case .failed, .stopped, .declined:
+            model.mode = result.kind == .failed ? .failed : .finished
+        }
+        model.title = result.summary
+        model.detail = ""
+        model.offersSettings = result.summary == agent.missingKey
+        refresh()
+        pill.dismiss(after: model.offersSettings ? 12 : (result.kind == .failed ? 8 : 3.5))
+    }
+
+    private func refresh() { pill.present(near: petFrame()) }
+
+    // MARK: Questions
+
+    /// Asks in the pill and listens for a spoken answer. A click on Yes, or a spoken yes, continues. Anything else cancels.
+    private func ask(_ question: String) async -> Bool {
+        resolve(false)
+        return await withCheckedContinuation { continuation in
+            pending = continuation
+            model.mode = .asking
+            model.title = question
+            model.detail = "Say yes, or click Yes."
+            refresh()
+            answer.start()
+            pendingTimeout = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(Self.answerTimeout * 1_000_000_000))
+                if !Task.isCancelled { self?.resolve(false) }
+            }
+        }
+    }
+
+    private func resolve(_ yes: Bool) {
+        guard let continuation = pending else { return }
+        pending = nil
+        pendingTimeout?.cancel()
+        pendingTimeout = nil
+        answer.cancel()
+        model.mode = .working
+        continuation.resume(returning: yes)
+    }
+
+    // MARK: The user's own input
+
+    private func installMonitor() {
+        guard monitor == nil else { return }
+        let mask: NSEvent.EventTypeMask = [.keyDown, .leftMouseDown, .rightMouseDown, .scrollWheel, .mouseMoved]
+        monitor = NSEvent.addGlobalMonitorForEvents(matching: mask) { [weak self] event in
+            MainActor.assumeIsolated { self?.input(event) } // the handler runs on the main thread
+        }
+    }
+
+    private func removeMonitor() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
+        lastMouse = nil
+    }
+
+    private func input(_ event: NSEvent) {
+        switch event.type {
+        case .keyDown:
+            agent.receive(.key(code: event.keyCode))
+        case .mouseMoved:
+            let point = NSEvent.mouseLocation
+            let distance = lastMouse.map { hypot(point.x - $0.x, point.y - $0.y) } ?? 0
+            lastMouse = point
+            agent.receive(.mouseMoved(distance: distance))
+        case .scrollWheel:
+            agent.receive(.scroll)
+        default:
+            agent.receive(.mouseDown)
+        }
+    }
+
+    // MARK: Debug entry
+
+    /// Launched with `--desktop-agent-debug`, any local process can post the distributed notification `com.ironpet.desktop-agent.run`
+    /// with a transcript as its object, and the agent runs it as if it had been spoken. This is how the timing table is checked without
+    /// a microphone. It stays off in a normal launch, since any local process could post it.
+    static var debugEntryEnabled: Bool { CommandLine.arguments.contains("--desktop-agent-debug") }
+
+    func installDebugEntry() {
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.ironpet.desktop-agent.run"), object: nil, queue: .main) { [weak self] note in
+            let text = note.object as? String ?? ""
+            MainActor.assumeIsolated { // the handler runs on the main thread
+                guard let self else { return }
+                self.started = Date()
+                self.timing = DesktopTiming(started: self.started)
+                self.run(text, timing: self.timing)
+            }
+        }
+        Self.log.notice("Desktop agent debug entry on: post com.ironpet.desktop-agent.run with a transcript.")
+    }
+}

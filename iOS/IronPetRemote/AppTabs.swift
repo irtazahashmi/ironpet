@@ -13,6 +13,8 @@ struct AppTabs: View {
     @State private var memory: MemoryModel
     @State private var automations: AutomationsModel
     @State private var dashboards: DashboardsModel
+    /// The coding sessions of the paired Mac, from the phone's database. Mark as seen and Ask Ghost still go to the Mac.
+    @State private var agents: AgentsModel
     /// The paired Mac's live screens. Nil with no Mac paired.
     @State private var live: MacLiveScreens?
     @Environment(\.scenePhase) private var scenePhase
@@ -38,7 +40,16 @@ struct AppTabs: View {
         dashboards.local = LocalDashboards(database: phone.agent.database)
         dashboards.localOnly = true
         _dashboards = State(initialValue: dashboards)
+        let agents = AgentsModel(client: client, events: NoEvents(), network: phone.sync.health, onUnauthorized: {})
+        // A pairing made before node ids were exchanged learns its Mac's node at the first sync, so the node is read at each load.
+        agents.local = LocalCodingSessions(database: phone.agent.database, node: { [weak sync = phone.sync] in
+            guard let pairing else { return nil }
+            return sync?.pairings.first { $0.deviceID == pairing.deviceID }?.nodeID ?? pairing.nodeID
+        })
+        agents.localOnly = true
+        _agents = State(initialValue: agents)
         let live = pairing.map { MacLiveScreens(pairing: $0, model: model, network: phone.sync.health, sync: phone.sync) }
+        agents.actions = live?.client
         _live = State(initialValue: live)
         // A paired phone chats with its Mac until the person picks another place in the Chats list. The Mac's own chat opens through the
         // same path as a chat started from that list, so a message waiting in its outbox goes out when the Mac answers.
@@ -92,7 +103,7 @@ struct AppTabs: View {
         .onChange(of: tab) { _, next in model.lastTab = next }
         // A sync run may have brought new rows, so the tabs that read the phone's database read it again.
         .onChange(of: phone.sync.revision) { _, _ in
-            Task { await inbox.reload(); await memory.reload(); await automations.reload(); await dashboards.reload() }
+            Task { await inbox.reload(); await memory.reload(); await automations.reload(); await dashboards.reload(); await agents.reload() }
         }
         // The tab bar loses Agents when the Mac turns tracking off; leave the tab first so the selection never points at nothing.
         .onChange(of: tracksAgents) { _, tracks in if !tracks, tab == .agents { tab = .pet } }
@@ -102,13 +113,13 @@ struct AppTabs: View {
         }
         .task {
             Self.openDefaultMacChat(phone: phone, pairing: live?.pairing)
-            inbox.start(); memory.start(); dashboards.start(); automations.start()
+            inbox.start(); memory.start(); dashboards.start(); automations.start(); agents.start()
             live?.start()
             deliverQueuedItems()
             if let live { Self.prepareMacChat(phone: phone, live: live) }
             sendWaitingSessionMessages()
         }
-        .onDisappear { inbox.stop(); memory.stop(); dashboards.stop(); automations.stop(); live?.stop() }
+        .onDisappear { inbox.stop(); memory.stop(); dashboards.stop(); automations.stop(); agents.stop(); live?.stop() }
         .sheet(item: Binding(get: { phone.sync.health.problem }, set: { phone.sync.health.problem = $0 })) { problem in
             ProblemSheet(problem: problem) { phone.sync.health.problem = nil }
         }
@@ -124,10 +135,10 @@ struct AppTabs: View {
         }
     }
 
-    /// The Agents tab reads the paired Mac live (#939). Without a Mac it says how to pair one.
+    /// The Agents tab reads the sessions the paired Mac synced. Without a Mac it says how to pair one.
     @ViewBuilder private var agentsTab: some View {
-        if let live {
-            AgentsView(model: live.agents)
+        if live != nil {
+            AgentsView(model: agents)
         } else {
             NeedsComputerView(title: "Agents", detail: "Coding agents that Ghost watches on a computer show up here. Pair one in Settings.", open: openSettings, symbol: SharedSymbols.agents)
         }
@@ -195,7 +206,7 @@ struct AppTabs: View {
     /// A Today item opens the tab that holds its target. A session opens its detail.
     private func open(_ target: TodayTarget) {
         guard let next = AppTab.tab(for: target), next != .agents || tracksAgents else { return }
-        if target.type == .session { live?.agents.pendingDetail = target.id }
+        if target.type == .session { agents.pendingDetail = target.id }
         if let destination = MoreDestination.destination(for: target), let mapped = AppMoreDestination(destination) { morePath = NavigationPath([mapped]) }
         tab = next
     }

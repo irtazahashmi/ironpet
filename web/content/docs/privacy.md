@@ -56,6 +56,7 @@ ironpet sends nothing anywhere on its own, except:
 - **GitHub and Sentry polling**, only if you turn those alerts on.
 - **Voice notes, spoken messages, spoken replies and meeting transcripts**, only if you turn them on or press a reply's speaker button. With **This Mac** chosen in Settings → Voice, audio and reply text stay on the Mac. With **A speech server**, they go to the transcription and speech server you choose (which can be a server on your own Mac), and voice transcription requests also include a `prompt` field with up to 200 terms from your word list and Memory names to improve spelling.
 - **Speaker recognition models.** Turning on speaker recognition downloads about 21 MB of models from Hugging Face once.
+- **The desktop agent**, only with desktop control and voice notes on. Each request sends what you said, the front window's text (redacted) and sometimes a screenshot of it to Anthropic, with the built-in agent's key.
 - **Telegram**, only if you turn it on. ironpet long-polls Telegram's Bot API for your own bot, so messages to and from it pass through Telegram's servers.
 - **The remote API**, only if you turn it on. It opens a listener on the network address you pick, for your paired phone. On public Wi-Fi, keep it off.
 

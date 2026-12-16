@@ -20,6 +20,8 @@ extension StandaloneDatabase {
             guard let outcome = try SyncLog.merge(db, batch, now: now), let node = NodeIdentity.nodeID(db) else { return SyncApplied() }
             var tables = StandaloneTables(db: db, node: node, outcome: outcome, at: now.timeIntervalSince1970)
             try tables.write()
+            // A session that ended on the Mac keeps only its delete, so a day of sessions does not stay in the log.
+            if outcome.records.contains(where: { $0.type == SyncLog.codingSession }) { try SyncLog.pruneEndedCodingSessions(db) }
             var applied = SyncApplied(won: outcome.applied.count, created: outcome.created, joined: outcome.joined)
             applied.merged.automations = outcome.joined.filter { $0.type == SyncLog.automation }.count
             return applied

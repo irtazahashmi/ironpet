@@ -1,0 +1,325 @@
+import Foundation
+
+/// How a request ended.
+package struct DesktopAgentResult: Equatable {
+    package enum Kind: String, Equatable { case done, failed, stopped, declined, ignored }
+
+    package var kind: Kind
+    /// How it ran: "fast path, no model call", or the model's name.
+    package var path: String
+    /// One sentence for the pill and the log.
+    package var summary: String
+    /// The actions that ran and succeeded, in order, by tool name. Never the text that was typed.
+    package var actions: [String]
+
+    package init(kind: Kind, path: String, summary: String, actions: [String] = []) {
+        self.kind = kind
+        self.path = path
+        self.summary = summary
+        self.actions = actions
+    }
+}
+
+/// The desktop agent: carries out one spoken request on screen. It has its own small context and calls the model directly, never
+/// through a chat turn. A phrase like "scroll down" runs with no model call. Everything else goes to the model, whose tool calls run
+/// the moment they finish streaming. The loop owns confirmation, the marker, pausing and stopping. What the screen is and which model
+/// answers are behind `DesktopScreen` and `DesktopModelProvider`.
+@MainActor
+package final class DesktopAgent {
+    package enum State: Equatable { case idle, thinking, acting, paused, confirming }
+
+    package var screen: DesktopScreen
+    package var fastPath: DesktopFastPath
+    /// The model, or nil when its key is missing.
+    package var makeProvider: () -> DesktopModelProvider? = { nil }
+    /// Said when `makeProvider` has none.
+    package var missingKey = "There is no Anthropic key. Add one in Settings, under the built-in agent."
+    /// Asks the user a yes or no question and waits. A spoken or clicked yes returns true. Anything else, or `dismissConfirmation`,
+    /// returns false.
+    package var confirm: (String) async -> Bool = { _ in false }
+    /// Ends a question that is waiting, because the request was stopped.
+    package var dismissConfirmation: () -> Void = {}
+    /// Moves the orange marker to a screen point, or hides it for nil.
+    package var showMarker: (DesktopPoint?) -> Void = { _ in }
+    /// A short line for the pill while the request runs.
+    package var onStatus: (String) -> Void = { _ in }
+    package var onState: (State) -> Void = { _ in }
+    /// Where the timing table goes. The app writes it to ironpet's log.
+    package var writeLog: (String) -> Void = { _ in }
+    package var now: () -> Date = { Date() }
+    package var maxTurns = 12
+    /// Blind actions (drag and click_at) allowed before a screenshot shows what they did.
+    package var blindLimit = 3
+    /// Screenshots one request may take, asked for or owed.
+    package var screenshotLimit = 3
+
+    package private(set) var state: State = .idle {
+        didSet { if state != oldValue { onState(state) } }
+    }
+    package var isRunning: Bool { state != .idle }
+
+    private var input = DesktopInputGuard()
+    private var task: Task<DesktopAgentResult, Never>?
+    private var stopped = false
+    private var declined = false
+    private var stateBeforePause: State = .acting
+    private var lastCalls: [DesktopToolCall] = []
+    private var lastRequest = ""
+    private var replayable: [DesktopToolCall] = []
+    private var blindSinceShot = 0
+    private var screenshots = 0
+    private var shotOwed = false
+    private var timing = DesktopTiming()
+    private var turnResults: [DesktopMessage.Result] = []
+    private var finished: String?
+    private var actionLog: [String] = []
+
+    /// Whisper writes these for silence and noise. They are never requests.
+    private static let phantoms: Set<String> = ["", "thank you", "thanks for watching", "thank you for watching", "you", "bye", "okay"]
+
+    package init(screen: DesktopScreen, fastPath: DesktopFastPath = DesktopFastPath()) {
+        self.screen = screen
+        self.fastPath = fastPath
+    }
+
+    // MARK: Entry
+
+    /// Starts a request from a transcript. This is the entry the voice shortcut uses, and the one the voice router and `desktop_do`
+    /// call. Returns the task so a caller can wait for the result.
+    @discardableResult
+    package func start(transcript: String, timing: DesktopTiming = DesktopTiming()) -> Task<DesktopAgentResult, Never>? {
+        guard state == .idle else { return nil }
+        // Set before the task runs, so a second call cannot start while this one waits for its first turn.
+        state = .thinking
+        stopped = false
+        let task = Task { await self.run(transcript: transcript, timing: timing) }
+        self.task = task
+        return task
+    }
+
+    /// Runs a request to its end and returns how it went. The timing table is written to the log first.
+    package func run(transcript: String, timing: DesktopTiming) async -> DesktopAgentResult {
+        state = .thinking
+        declined = false
+        input.reset()
+        blindSinceShot = 0
+        screenshots = 0
+        shotOwed = false
+        replayable = []
+        finished = nil
+        actionLog = []
+        self.timing = timing
+        screen.reset()
+        var result = await execute(transcript)
+        result.actions = actionLog
+        writeLog(timing.table(path: result.path, result: result.kind.rawValue))
+        showMarker(nil)
+        stopped = false
+        state = .idle
+        task = nil
+        return result
+    }
+
+    // MARK: Pause and stop
+
+    /// The user's own keyboard or mouse. Pauses a running request, or stops it on Esc twice.
+    package func receive(_ event: DesktopInputGuard.Event) {
+        switch input.handle(event, at: now(), running: state == .thinking || state == .acting || state == .paused, confirming: state == .confirming) {
+        case .none: break
+        case .pause: pause()
+        case .stop: stop(reason: "Esc twice")
+        }
+    }
+
+    package func pause() {
+        guard state == .thinking || state == .acting else { return }
+        stateBeforePause = state
+        state = .paused
+        onStatus("Paused. Press the shortcut to continue, or Esc twice to stop.")
+    }
+
+    package func resume() {
+        guard state == .paused else { return }
+        state = stateBeforePause
+        onStatus("Continuing")
+    }
+
+    /// Stops the request. The next action does not run, and a question that waits is answered no.
+    package func stop(reason: String) {
+        guard state != .idle else { return }
+        stopped = true
+        task?.cancel()
+        dismissConfirmation()
+        showMarker(nil)
+    }
+
+    /// Sets the running state without undoing a pause that landed meanwhile. A paused request keeps the new state for its resume.
+    private func setRunning(_ new: State) {
+        if state == .paused { stateBeforePause = new } else { state = new }
+    }
+
+    private func waitIfPaused() async {
+        while state == .paused, !stopped { try? await Task.sleep(nanoseconds: 50_000_000) }
+    }
+
+    // MARK: The request
+
+    private func execute(_ transcript: String) async -> DesktopAgentResult {
+        // A stop that landed between start() and here is not lost.
+        if stopped { return DesktopAgentResult(kind: .stopped, path: "stopped", summary: "Stopped.") }
+        let normalized = DesktopFastPath.normalize(transcript)
+        if Self.phantoms.contains(normalized) { return DesktopAgentResult(kind: .ignored, path: "ignored", summary: "Heard no request.") }
+        if let problem = screen.unavailable { return DesktopAgentResult(kind: .failed, path: "error", summary: problem) }
+        let again = DesktopFastPath.isAgain(transcript)
+        if let calls = fastPath.parse(transcript, last: lastCalls) {
+            setRunning(.acting)
+            onStatus("Running")
+            var summary = "Done."
+            var kind = DesktopAgentResult.Kind.done
+            for call in calls {
+                let result = await runCall(call)
+                if result.isError { summary = result.text; kind = result.declined ? .declined : (stopped ? .stopped : .failed); break }
+            }
+            if kind == .done { lastCalls = calls }
+            return DesktopAgentResult(kind: kind, path: again ? "fast path (again)" : "fast path, no model call", summary: summary)
+        }
+        let request = again && !lastRequest.isEmpty ? lastRequest : transcript
+        guard let provider = makeProvider() else { return DesktopAgentResult(kind: .failed, path: "error", summary: missingKey) }
+        let path = provider.name
+        setRunning(.acting)
+        onStatus("Reading the window")
+        var history: [DesktopMessage] = []
+        let tree = await readTree(label: "tree read")
+        if let failure = tree.failure { return DesktopAgentResult(kind: .failed, path: path, summary: failure) }
+        history.append(.user(DesktopAgentPrompt.firstMessage(request: request, screen: tree.text, now: now())))
+        var lastText = ""
+        let turnLimit = max(maxTurns, provider.turnLimit ?? 0)
+        for turn in 1...turnLimit {
+            await waitIfPaused()
+            if stopped { return DesktopAgentResult(kind: .stopped, path: path, summary: "Stopped.") }
+            turnResults = []
+            setRunning(.thinking)
+            onStatus("Thinking")
+            let started = now()
+            let outcome: DesktopTurn
+            do {
+                outcome = try await provider.turn(history: history, system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all) { [weak self] call in
+                    guard let self else { return DesktopToolResult(text: "stopped", isError: true) }
+                    return await self.handle(call)
+                }
+            } catch is CancellationError {
+                return DesktopAgentResult(kind: .stopped, path: path, summary: "Stopped.")
+            } catch {
+                if stopped { return DesktopAgentResult(kind: .stopped, path: path, summary: "Stopped.") }
+                return DesktopAgentResult(kind: .failed, path: path, summary: error.localizedDescription)
+            }
+            timing.add("model turn \(turn) headers", ms: outcome.headers * 1000)
+            if let first = outcome.firstCall { timing.add("model → 1st action (turn \(turn))", ms: first * 1000, note: outcome.calls.first?.name ?? "") }
+            timing.add("model turn \(turn) stream end", since: started, note: outcome.stopReason)
+            lastText = outcome.text
+            if stopped { return DesktopAgentResult(kind: .stopped, path: path, summary: "Stopped.") }
+            if declined { return DesktopAgentResult(kind: .declined, path: path, summary: "Cancelled. You said no.") }
+            if let finished { lastRequest = request; lastCalls = replayable; return DesktopAgentResult(kind: .done, path: path, summary: finished) }
+            if outcome.stopReason == "refusal" { return DesktopAgentResult(kind: .failed, path: path, summary: "The model declined this request.") }
+            if turnResults.isEmpty { return DesktopAgentResult(kind: .done, path: path, summary: lastText.isEmpty ? "Done." : lastText) }
+            let next = await readTree(label: "tree read")
+            var shot: Data?
+            if shotOwed, screenshots < screenshotLimit {
+                let result = await perform(DesktopToolCall(name: "screenshot"), label: "auto screenshot")
+                shot = result.image
+            }
+            shotOwed = false
+            history.append(.assistant(text: outcome.text, calls: outcome.calls))
+            history.append(.results(turnResults, screen: next.failure ?? next.text, image: shot))
+        }
+        return DesktopAgentResult(kind: .failed, path: path, summary: "Stopped after \(turnLimit) model turns. " + lastText)
+    }
+
+    private func readTree(label: String) async -> DesktopTree {
+        let started = now()
+        let tree = await screen.readTree()
+        timing.add(label, since: started, note: tree.failure == nil ? "\(tree.count) elements" : "failed")
+        return tree
+    }
+
+    /// One call from the model, run as soon as it finished streaming.
+    private func handle(_ call: DesktopToolCall) async -> DesktopToolResult {
+        let result: DesktopToolResult
+        if finished != nil || declined {
+            result = DesktopToolResult(text: "skipped", how: "skipped")
+        } else {
+            result = await runCall(call)
+        }
+        turnResults.append(DesktopMessage.Result(call: call, outcome: result))
+        return result
+    }
+
+    /// Runs one call: waits while paused, checks the limits, shows the marker, asks when it must, then acts.
+    private func runCall(_ call: DesktopToolCall) async -> DesktopToolResult {
+        await waitIfPaused()
+        if stopped { return DesktopToolResult(text: "stopped by the user", isError: true) }
+        if call.malformed { return DesktopToolResult(text: "error: tool input was not valid JSON", isError: true) }
+        if call.name == "done" {
+            let summary = (call.args["summary"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Done."
+            finished = summary
+            return DesktopToolResult(text: "ok", finished: summary)
+        }
+        if DesktopAgentTools.blind.contains(call.name), blindSinceShot >= blindLimit {
+            timing.add("action \(call.name)", ms: 0, note: "skipped (blind limit \(blindLimit))")
+            return DesktopToolResult(text: "skipped: \(blindLimit) drag or click_at actions already ran without a screenshot. Look at the screenshot attached to these results, then continue.",
+                                     isError: true, how: "skipped")
+        }
+        if call.name == "screenshot", screenshots >= screenshotLimit {
+            timing.add("action screenshot", ms: 0, note: "skipped (limit \(screenshotLimit))")
+            return DesktopToolResult(text: "skipped: \(screenshotLimit) screenshots were already taken for this request. Work from the tree.", isError: true, how: "skipped")
+        }
+        let target = await screen.target(of: call)
+        if let point = target.point { showMarker(point) }
+        var approved = false
+        if DesktopConfirmation.reason(for: call, label: target.label, secure: target.secure) != nil {
+            guard await ask(DesktopConfirmation.question(for: call, label: target.label, secure: target.secure)) else {
+                return DesktopToolResult(text: "the user declined", isError: true, how: "declined", declined: true)
+            }
+            approved = true
+        }
+        await waitIfPaused()
+        if stopped { return DesktopToolResult(text: "stopped by the user", isError: true) }
+        setRunning(.acting)
+        onStatus("Working")
+        return await perform(call, label: "action \(call.name)", approved: approved)
+    }
+
+    private func perform(_ call: DesktopToolCall, label: String, approved: Bool = false) async -> DesktopToolResult {
+        let started = now()
+        let result = await screen.perform(call, approved: approved) { [weak self] question in
+            guard let self else { return false }
+            return await self.ask(question)
+        }
+        timing.add(label, since: started, note: result.isError ? "failed" : result.how)
+        if result.declined { declined = true }
+        if call.name == "screenshot" {
+            if !result.isError { screenshots += 1; blindSinceShot = 0; shotOwed = false }
+        } else if DesktopAgentTools.blind.contains(call.name), !result.isError {
+            blindSinceShot += 1
+            shotOwed = true
+        }
+        if !result.isError, !["screenshot", "done", "wait"].contains(call.name) { actionLog.append(call.name) }
+        if !result.isError, call.elementID == nil, call.args["from_id"] == nil, !["screenshot", "done", "wait"].contains(call.name) {
+            replayable.append(call)
+        }
+        return result
+    }
+
+    /// Asks the question in the pill and waits. A no, or no answer, cancels the request.
+    private func ask(_ question: String) async -> Bool {
+        let before = state
+        state = .confirming
+        onStatus(question)
+        let started = now()
+        let yes = stopped ? false : await confirm(question)
+        timing.add("confirm", since: started, note: yes ? "allowed" : "declined")
+        if !yes { declined = !stopped }
+        if state == .confirming { state = before }
+        return yes
+    }
+}

@@ -37,6 +37,9 @@ package final class SpokenMessageRecorder: ObservableObject {
                                                     usageFeature: .voiceTranscription, prompt: prompt).transcribe(wav: wav)
         return text.isEmpty ? text : await VoiceVocabulary.shared.correct(text)
     }
+    /// The recording ends with the first message instead of listening again for the next. The desktop agent's shortcut and its
+    /// yes or no questions record one thing each.
+    package var endsAfterMessage = false
     /// The transcribed message, to send to the chat.
     package var onMessage: (String) -> Void = { _ in }
     package var onStarted: () -> Void = {}
@@ -366,6 +369,7 @@ package final class SpokenMessageRecorder: ObservableObject {
             state = .waiting
             turnPending = true
             onMessage(text)
+            if endsAfterMessage { return finish() }
             // The turn may run for a while. Listening goes on, also while the pet reads, so the next sentence is queued.
             if state == .waiting, turnPending { resume() }
         }

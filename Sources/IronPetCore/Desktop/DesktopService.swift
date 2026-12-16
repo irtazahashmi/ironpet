@@ -820,15 +820,19 @@ private extension DesktopService {
     enum MouseKind {
         case click(button: DesktopMouseButton, count: Int, flags: DesktopKeyFlags, modifiers: [String])
         case scroll(DesktopScrollDirection, lines: Int)
+        /// A drag from the target to this point.
+        case drag(to: DesktopPoint)
 
         var label: String {
             switch self {
             case .click(let button, let count, _, let modifiers): return DesktopMouse.label(button: button, count: count, modifiers: modifiers)
             case .scroll(let direction, let lines): return "scroll \(direction.rawValue) \(lines)"
+            case .drag: return "drag"
             }
         }
 
-        var isClick: Bool { if case .click = self { return true } else { return false } }
+        /// A kind that presses something, so it asks about risky targets and raises the window. A scroll presses nothing.
+        var isClick: Bool { if case .scroll = self { return false } else { return true } }
     }
 
     enum MouseTarget {
@@ -1029,6 +1033,8 @@ private extension DesktopService {
             outcome = ax.post(DesktopMouse.events(button: button, count: count, flags: flags, at: now.point), to: app)
         case .scroll(let direction, let lines):
             outcome = ax.scroll(direction, lines: lines, at: now.point, to: app)
+        case .drag(let end):
+            outcome = ax.post(DesktopMouse.dragEvents(from: now.point, to: end), to: app)
         }
         guard case .posted(let moved) = outcome else {
             mouseLog(now, kind, .failed, note: "the events could not be posted")
@@ -1156,5 +1162,132 @@ package enum DesktopView {
     private static func clip(_ text: String) -> String {
         let line = text.split(whereSeparator: \.isNewline).joined(separator: " ")
         return line.count > CaptureView.maxTextCharacters ? String(line.prefix(CaptureView.maxTextCharacters - 1)) + "…" : line
+    }
+}
+
+// MARK: Desktop agent
+
+/// The front window as the desktop agent reads it: the same read and the same privacy rules as `desktop_snapshot`.
+package struct DesktopFrontRead {
+    package var app: CaptureApp
+    package var windowTitle: String
+    package var windowFrame: DesktopRect?
+    /// The cleaned tree, with a ref on every node. The refs work with the `desktop_*` tools of this service.
+    package var tree: AXNode
+    package var elements: Int
+}
+
+/// One end of a drag: an element, or a point in points from the window's top-left corner.
+package enum DesktopDragEnd {
+    case ref(String)
+    case point(x: Double, y: Double)
+}
+
+/// What the desktop agent needs beyond the `desktop_*` tools: the front window in one call, an element's position for the marker, typing
+/// into the focus and dragging. Every one goes through the same app, window, password and approval rules as the tools.
+extension DesktopService {
+    /// Why nothing can run now, or nil.
+    package var accessibilityProblem: String? { ready()?.message }
+
+    package func frontApp() -> CaptureApp? { deps.ax.frontmostApp() }
+
+    package func readFront() async -> Result<DesktopFrontRead, Failure> {
+        guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        return await onQueue {
+            if let failure = self.ready() { return .failure(failure) }
+            guard let app = self.deps.ax.frontmostApp() else { return .failure(Failure(message: "No app is in front.")) }
+            switch self.capture(app: app.bundleId.isEmpty ? app.name : app.bundleId, window: nil) {
+            case .failure(let failure): return .failure(failure)
+            case .success(let shot):
+                return .success(DesktopFrontRead(app: shot.app, windowTitle: self.deps.clean(shot.window.title ?? ""),
+                                                 windowFrame: self.deps.ax.frame(of: shot.window.element), tree: shot.tree, elements: shot.elements))
+            }
+        }
+    }
+
+    /// The centre of the element a ref names, for the marker. Nil when the ref is unknown or the element has no position.
+    package func center(ofRef ref: String) async -> DesktopPoint? {
+        await onQueue { self.lookup(ref).flatMap { self.deps.ax.frame(of: $0.element) }?.center }
+    }
+
+    /// Types `text` into whatever has the keyboard focus in the app, as key events to that app only. Refuses a password field.
+    package func typeFocused(app query: String, text: String) async -> Result<DesktopOutput, Failure> {
+        guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        return await onQueue {
+            if let failure = self.ready() { return .failure(failure) }
+            guard let app = self.deps.ax.runningApp(matching: query) else {
+                return .failure(Failure(message: "no running app matches \(query). Use its name or bundle id."))
+            }
+            let shot: Snapshot
+            switch self.capture(app: query, window: nil) {
+            case .failure(let failure): return .failure(failure)
+            case .success(let value): shot = value
+            }
+            let title = self.deps.clean(shot.window.title ?? "")
+            if !self.deps.ax.isFrontmost(app) || !shot.window.focused {
+                self.deps.ax.activate(app)
+                _ = self.deps.ax.focus(shot.window.element)
+            }
+            let current = self.focus(of: app)
+            func refuse(_ message: String) -> Result<DesktopOutput, Failure> {
+                self.deps.record(DesktopActionRecord(at: self.deps.now(), app: app.name, window: title, role: current.role, name: current.name,
+                                                     action: "type", outcome: .refused, note: message))
+                return .failure(Failure(message: message))
+            }
+            if current.secure { return refuse("ironpet never acts on a password field.") }
+            guard self.deps.ax.typeText(text, to: app) else {
+                self.deps.record(DesktopActionRecord(at: self.deps.now(), app: app.name, window: title, role: current.role, name: current.name,
+                                                     action: "type", outcome: .failed, note: "the key events could not be posted"))
+                return .failure(Failure(message: "the text could not be typed into \(app.name)."))
+            }
+            self.deps.record(DesktopActionRecord(at: self.deps.now(), app: app.name, window: title, role: current.role, name: current.name,
+                                                 action: "type", outcome: .done, note: "key events to \(app.name)"))
+            return .success(.value(["ok": true, "action": "type key events", "app": app.name]))
+        }
+    }
+
+    /// Presses the left button at one end, moves to the other with the button held and lets go. Both ends follow the rules of a click,
+    /// and the user is asked once when either end is risky.
+    package func drag(app query: String, from: DesktopDragEnd, to: DesktopDragEnd) async -> Result<DesktopOutput, Failure> {
+        guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        func target(_ end: DesktopDragEnd) -> MouseTarget {
+            switch end {
+            case .ref(let ref): return .ref(ref)
+            case .point(let x, let y): return .point(app: query, window: nil, x: x, y: y)
+            }
+        }
+        let click = MouseKind.click(button: .left, count: 1, flags: [], modifiers: [])
+        let ends = await onQueue { () -> Result<(MouseAim, MouseAim), Failure> in
+            switch self.aim(target(to), click) {
+            case .failure(let failure): return .failure(failure)
+            case .success(let end):
+                switch self.aim(target(from), .drag(to: end.point)) {
+                case .failure(let failure): return .failure(failure)
+                case .success(let start): return .success((start, end))
+                }
+            }
+        }
+        let start: MouseAim, end: MouseAim
+        switch ends {
+        case .failure(let failure): return .failure(failure)
+        case .success(let value): (start, end) = value
+        }
+        var asked = false
+        if let reason = start.reason ?? end.reason {
+            asked = true
+            let approval = DesktopApproval(title: "drag in \(start.app.name)",
+                                           detail: "\(start.windowTitle.isEmpty ? "" : "Window: \(clip(start.windowTitle)). ")Approval needed because \(reason).")
+            guard await ask(approval) else {
+                mouseLog(start, .drag(to: end.point), .declined, note: reason)
+                return .failure(Failure(message: "the user declined this action."))
+            }
+        }
+        // Time passed while the user decided, so the end point is checked again. The start is checked by `sendMouse`.
+        let again = await onQueue { self.aim(target(to), click) }
+        guard case .success(let checked) = again, checked.signature == end.signature else {
+            mouseLog(start, .drag(to: end.point), .refused, note: "the target changed")
+            return .failure(Failure(message: "what is at the end of the drag changed while it was prepared. Take a new snapshot and try again."))
+        }
+        return await onQueue { [asked] in self.sendMouse(target(from), .drag(to: end.point), expected: start, asked: asked) }
     }
 }
