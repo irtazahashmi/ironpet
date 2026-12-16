@@ -72,7 +72,7 @@ private struct PairedWatchVoiceRoot: View {
     private func startListeningFromComplication() async {
         await session.prepareSession()
         await session.startListening()
-        try? audioEngine.startRecording { frame in
+        try? await audioEngine.startRecording { frame in
             Task { @MainActor in
                 await session.sendAudioFrame(frame)
             }
