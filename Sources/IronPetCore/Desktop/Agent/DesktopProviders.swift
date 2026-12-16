@@ -69,7 +69,7 @@ package struct DesktopProviders: Sendable {
             return .ready(OpenAIDesktopProvider(model: model, key: { keys.desktopKey(.openai) }, transport: transport, reporter: DesktopUsageReporter.live))
         case .chatgpt:
             guard let codex, codex.isInstalled else { return .missing(Self.missingCodex) }
-            return .ready(CodexDesktopProvider(model: model, server: codex))
+            return .ready(CodexDesktopProvider(model: model, server: codex, reporter: DesktopUsageReporter.live))
         }
     }
 

@@ -247,13 +247,15 @@ package final class DesktopUsageReporter: @unchecked Sendable {
     }
 
     /// Records one request, including a dropped, stopped or failed one, as long as the provider reported tokens.
-    package func report(provider: String, model: String, duration: TimeInterval, usage: DesktopUsage, at: Date = Date()) {
-        guard !usage.isEmpty else { return }
+    /// With `always`, a request whose provider reports no tokens at all (the ChatGPT plan through Codex) is still recorded, with its model
+    /// and duration and no numbers, so the request count and time are complete. Nothing is estimated for it.
+    package func report(provider: String, model: String, duration: TimeInterval, usage: DesktopUsage, always: Bool = false, at: Date = Date()) {
+        guard !usage.isEmpty || always else { return }
         Task {
             var event = UsageEvent(at: at, feature: .desktopAgent, model: model, duration: duration, inputTokens: usage.input,
                                    outputTokens: usage.output, cacheReadTokens: usage.cacheRead, cacheWriteTokens: usage.cacheWrite,
-                                   totalTokens: usage.total)
-            if let found = await prices?.price(provider: provider, model: model) {
+                                   totalTokens: usage.isEmpty ? nil : usage.total)
+            if !usage.isEmpty, let found = await prices?.price(provider: provider, model: model) {
                 event.cost = found.price.cost(usage)
                 event.currency = "USD"
                 event.priceDate = found.date
