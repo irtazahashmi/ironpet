@@ -120,11 +120,3 @@ struct RootView: View {
         }
     }
 }
-
-
-#if DEBUG
-/// Stands in for the system prompt in UI tests only.
-struct AlwaysAllow: DeviceAuthenticating {
-    func authenticate(reason: String) async -> Bool { true }
-}
-#endif

@@ -11,30 +11,13 @@ private func waitUntil(_ timeout: Double = 30, _ condition: @escaping @MainActor
     }
 }
 
-/// Answers the Face ID prompt the way a test says, and counts the prompts.
-private final class FakeAuthenticator: DeviceAuthenticating, @unchecked Sendable {
-    private let lock = NSLock()
-    private var _answer = true
-    private var _asked = 0
-    var answer: Bool { get { lock.lock(); defer { lock.unlock() }; return _answer } set { lock.lock(); _answer = newValue; lock.unlock() } }
-    var asked: Int { lock.lock(); defer { lock.unlock() }; return _asked }
-    func authenticate(reason: String) async -> Bool {
-        lock.lock(); _asked += 1; let value = _answer; lock.unlock()
-        return value
-    }
-}
-
 @MainActor
 final class PhaseFourTests: XCTestCase {
     var server: MockIronPetServer!
-    private var auth: FakeAuthenticator!
-    private var now = Date(timeIntervalSince1970: 1_800_000_000)
 
     override func setUpWithError() throws {
         server = MockIronPetServer()
         try server.start()
-        auth = FakeAuthenticator()
-        now = Date(timeIntervalSince1970: 1_800_000_000)
     }
 
     override func tearDown() async throws { server.stop() }
@@ -47,8 +30,7 @@ final class PhaseFourTests: XCTestCase {
 
     private func meetings() -> MeetingsModel {
         let client = client()
-        let gate = TranscriptGate(authenticator: auth, now: { [unowned self] in now })
-        return MeetingsModel(client: client, events: events(client), gate: gate, onUnauthorized: {})
+        return MeetingsModel(client: client, events: events(client), onUnauthorized: {})
     }
 
     // MARK: Automations
@@ -97,79 +79,34 @@ final class PhaseFourTests: XCTestCase {
         XCTAssertEqual(server.requests.last { $0.line == "POST /v1/automations/request" }?.json["text"] as? String, "tell me when CI breaks")
     }
 
-    // MARK: Transcripts gate (S7)
+    // MARK: Meetings open without a lock
 
-    func testNothingIsReadFromTheMacBeforeTheUnlock() async throws {
+    func testMeetingsAndTranscriptTextLoadWithNoUnlockStep() async throws {
         let model = meetings()
         model.start()
-        await waitUntil { model.loaded }
-        XCTAssertFalse(model.gate.isUnlocked)
-        XCTAssertEqual(auth.asked, 0)
-        XCTAssertEqual(server.count("GET /v1/meetings"), 0, "locked, so the list is not even requested")
-        let locked = await model.text("2026-11-14-1400", "transcript")
-        XCTAssertNil(locked)
-        XCTAssertEqual(server.count("GET /v1/meetings/2026-11-14-1400/transcript"), 0)
-
-        auth.answer = false
-        await model.unlock()
-        XCTAssertFalse(model.gate.isUnlocked)
-        XCTAssertTrue(model.gate.refused)
-        XCTAssertTrue(model.meetings.isEmpty)
-
-        auth.answer = true
-        await model.unlock()
-        XCTAssertTrue(model.gate.isUnlocked)
-        XCTAssertEqual(auth.asked, 2)
+        await waitUntil { !model.meetings.isEmpty }
         XCTAssertEqual(model.meetings.map(\.id), ["2026-11-15-1000", "2026-11-14-1400"])
         let transcript = await model.text("2026-11-14-1400", "transcript")
         XCTAssertEqual(transcript, "# Meeting\n[14:00:00] Me: hello secret-word\n")
         model.stop()
     }
 
-    func testFiveMinutesInTheBackgroundLockAgainAndDropTheText() async throws {
+    func testMeetingsKeepTheirDataAfterTheAppWasInTheBackground() async throws {
         let model = meetings()
-        await model.unlock()
+        await model.refresh()
         _ = await model.text("2026-11-14-1400", "transcript")
         XCTAssertFalse(model.texts.isEmpty)
-
-        // Four minutes away: still open.
-        model.gate.appMovedToBackground()
-        now = now.addingTimeInterval(4 * 60)
-        model.gate.appBecameActive()
-        XCTAssertTrue(model.gate.isUnlocked)
-        XCTAssertFalse(model.texts.isEmpty)
-
-        // Five minutes away: locked, and the text and the list are gone from memory.
-        model.gate.appMovedToBackground()
-        now = now.addingTimeInterval(5 * 60)
-        model.gate.appBecameActive()
-        XCTAssertFalse(model.gate.isUnlocked)
-        XCTAssertTrue(model.texts.isEmpty)
-        XCTAssertTrue(model.meetings.isEmpty)
-        let after = await model.text("2026-11-14-1400", "transcript")
-        XCTAssertNil(after)
-
-        await model.unlock()
-        XCTAssertEqual(auth.asked, 2, "the second look asks again")
-        XCTAssertTrue(model.gate.isUnlocked)
-    }
-
-    /// The scene phase reaches the gate with no Meetings screen involved, which is how the tabs drive it.
-    func testScenePhaseChangesLockTheGateWithoutAnyScreen() async throws {
-        let model = meetings()
-        await model.unlock()
-        model.gate.scenePhaseChanged(.inactive)
-        model.gate.scenePhaseChanged(.background)
-        now = now.addingTimeInterval(5 * 60)
-        model.gate.scenePhaseChanged(.active)
-        XCTAssertFalse(model.gate.isUnlocked)
+        XCTAssertEqual(model.meetings.count, 2)
+        let again = await model.text("2026-11-14-1400", "transcript")
+        XCTAssertNotNil(again)
+        XCTAssertEqual(server.count("GET /v1/meetings/2026-11-14-1400/transcript"), 1)
     }
 
     /// The list fails and the state call after it works: the error must survive, and "No meetings" must not show.
     func testAFailedListShowsNoRowAndNotTheEmptyState() async throws {
         server.brokenRoutes = ["/v1/meetings": 500]
         let model = meetings()
-        await model.unlock()
+        await model.refresh()
         XCTAssertTrue(model.loaded)
         XCTAssertEqual(server.count("GET /v1/meetings/state"), 1, "the state call after the failed list worked")
         XCTAssertNil(model.errorMessage, "a failed read shows no row")
@@ -184,7 +121,6 @@ final class PhaseFourTests: XCTestCase {
     /// A cancelled first load (a restarted `.task`, a second reload) is no error and no empty list. The load after it fills the list.
     func testACancelledFirstLoadShowsNoErrorAndNoEmptyState() async throws {
         let model = meetings()
-        await model.gate.unlock()
         let first = Task { await model.refresh() }
         first.cancel()
         await first.value
@@ -201,7 +137,7 @@ final class PhaseFourTests: XCTestCase {
     func testAListTheClientCannotDecodeShowsNoRowAndNotTheEmptyState() async throws {
         server.brokenRoutes = ["/v1/meetings": 200]
         let model = meetings()
-        await model.unlock()
+        await model.refresh()
         XCTAssertNil(model.errorMessage)
         XCTAssertFalse(model.showsEmptyState)
     }
@@ -209,14 +145,14 @@ final class PhaseFourTests: XCTestCase {
     func testAMacWithNoMeetingsShowsTheEmptyState() async throws {
         server.meetings = []
         let model = meetings()
-        await model.unlock()
+        await model.refresh()
         XCTAssertNil(model.errorMessage)
         XCTAssertTrue(model.showsEmptyState)
     }
 
     func testTextIsHeldInMemoryAndReadOnce() async throws {
         let model = meetings()
-        await model.unlock()
+        await model.refresh()
         _ = await model.text("2026-11-14-1400", "summary")
         _ = await model.text("2026-11-14-1400", "summary")
         XCTAssertEqual(server.count("GET /v1/meetings/2026-11-14-1400/summary"), 1, "held in memory after the first read")
@@ -224,7 +160,7 @@ final class PhaseFourTests: XCTestCase {
 
     func testStopRecordingRebuildAskAndDeleteReachTheMac() async throws {
         let model = meetings()
-        await model.unlock()
+        await model.refresh()
         var recording = RemoteMeetingState(phase: "recording", appName: "Zoom")
         recording.chunksDone = 2
         server.meetingState = recording

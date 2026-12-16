@@ -12,7 +12,7 @@ final class PhaseFiveUITests: XCTestCase {
         server = MockIronPetServer()
         try server.start()
         app = XCUIApplication()
-        app.launchArguments = ["--reset-credentials", "--auto-unlock"]
+        app.launchArguments = ["--reset-credentials"]
     }
 
     override func tearDown() { server.stop() }

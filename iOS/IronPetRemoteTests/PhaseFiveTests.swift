@@ -11,27 +11,13 @@ private func waitUntil(_ timeout: Double = 30, _ condition: @escaping @MainActor
     }
 }
 
-private final class ScreenAuthenticator: DeviceAuthenticating, @unchecked Sendable {
-    private let lock = NSLock()
-    private var _asked: [String] = []
-    var asked: [String] { lock.lock(); defer { lock.unlock() }; return _asked }
-    func authenticate(reason: String) async -> Bool {
-        lock.lock(); _asked.append(reason); lock.unlock()
-        return true
-    }
-}
-
 @MainActor
 final class PhaseFiveTests: XCTestCase {
     var server: MockIronPetServer!
-    private var auth: ScreenAuthenticator!
-    private var now = Date(timeIntervalSince1970: 1_800_000_000)
 
     override func setUpWithError() throws {
         server = MockIronPetServer()
         try server.start()
-        auth = ScreenAuthenticator()
-        now = Date(timeIntervalSince1970: 1_800_000_000)
     }
 
     override func tearDown() async throws { server.stop() }
@@ -39,33 +25,27 @@ final class PhaseFiveTests: XCTestCase {
     private func model() -> ScreenModel {
         let client = IronPetClient(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token)
         let events = SharedEventSource(EventConnection(client: client, backoff: .init(initial: .milliseconds(20), maximum: .milliseconds(100))))
-        let gate = TranscriptGate(authenticator: auth, reason: "Show screen text", now: { [unowned self] in now })
-        return ScreenModel(client: client, events: events, gate: gate, onUnauthorized: {})
+        return ScreenModel(client: client, events: events, onUnauthorized: {})
     }
 
     private func screenRequests() -> Int { server.requests.filter { $0.path.hasPrefix("/v1/screen/") }.count }
 
-    func testNothingIsReadBeforeTheUnlockAndTheAskNamesTheScreen() async throws {
+    func testScreenTextLoadsWithNoUnlockStep() async throws {
         let model = model()
         model.start()
-        await waitUntil { model.loaded }
-        XCTAssertFalse(model.gate.isUnlocked)
-        XCTAssertEqual(screenRequests(), 0)
-        let locked = await model.capture(12)
-        XCTAssertNil(locked)
-        await model.search("release")
-        XCTAssertEqual(screenRequests(), 0)
-        await model.unlock()
-        XCTAssertEqual(auth.asked, ["Show screen text"])
-        XCTAssertEqual(model.windows.count, 2)
+        await waitUntil { model.windows.count == 2 }
         XCTAssertEqual(model.status?.captureCount, 42)
+        let capture = await model.capture(12)
+        XCTAssertNotNil(capture)
+        await model.search("release")
+        XCTAssertFalse(model.hits.isEmpty)
         model.stop()
     }
 
     func testAFailedChangeListShowsTheErrorNotTheEmptyState() async throws {
         server.brokenRoutes = ["/v1/screen/changes": 500]
         let model = model()
-        await model.unlock()
+        await model.refresh()
         XCTAssertNotNil(model.status, "the status call after it worked")
         XCTAssertNil(model.errorMessage, "a failed read shows no row")
         XCTAssertFalse(model.showsEmptyState, "a failed list is not an empty one")
@@ -78,7 +58,6 @@ final class PhaseFiveTests: XCTestCase {
 
     func testACancelledFirstLoadShowsNoErrorAndNoEmptyState() async throws {
         let model = model()
-        await model.gate.unlock()
         let first = Task { await model.refresh() }
         first.cancel()
         await first.value
@@ -95,7 +74,7 @@ final class PhaseFiveTests: XCTestCase {
     func testAFailedStatusDoesNotHideTheChangeList() async throws {
         server.brokenRoutes = ["/v1/screen/status": 200]
         let model = model()
-        await model.unlock()
+        await model.refresh()
         XCTAssertEqual(model.windows.count, 2)
         XCTAssertNil(model.errorMessage, "the failed status shows no row")
         XCTAssertNil(model.status)
@@ -104,44 +83,26 @@ final class PhaseFiveTests: XCTestCase {
     func testAScreenWithNoChangesShowsTheEmptyState() async throws {
         server.screenWindows = []
         let model = model()
-        await model.unlock()
+        await model.refresh()
         XCTAssertNil(model.errorMessage)
         XCTAssertTrue(model.showsEmptyState)
     }
 
-    func testLockingDropsEveryScreenTextFromMemory() async throws {
+    func testScreenTextStaysAfterTheAppWasInTheBackground() async throws {
         let model = model()
-        await model.unlock()
+        await model.refresh()
         await model.search("release")
         _ = await model.capture(12)
+        XCTAssertEqual(model.windows.count, 2)
         XCTAssertFalse(model.hits.isEmpty)
         XCTAssertNotNil(model.captures[12])
-        model.gate.lock()
-        XCTAssertTrue(model.windows.isEmpty)
-        XCTAssertTrue(model.hits.isEmpty)
-        XCTAssertTrue(model.captures.isEmpty)
-        XCTAssertNil(model.status)
-        XCTAssertNil(model.searched)
-    }
-
-    func testTheScreenLocksAfterFiveMinutesInTheBackground() async throws {
-        let model = model()
-        await model.unlock()
-        model.gate.appMovedToBackground()
-        now = now.addingTimeInterval(4 * 60)
-        model.gate.appBecameActive()
-        XCTAssertTrue(model.gate.isUnlocked, "four minutes is not enough to lock")
-        model.gate.appMovedToBackground()
-        now = now.addingTimeInterval(5 * 60)
-        model.gate.appBecameActive()
-        XCTAssertFalse(model.gate.isUnlocked)
-        XCTAssertTrue(model.windows.isEmpty)
+        XCTAssertNotNil(model.status)
     }
 
     func testAMacWithoutTheScopeShowsTheForbiddenState() async throws {
         server.screenAllowed = false
         let model = model()
-        await model.unlock()
+        await model.refresh()
         XCTAssertTrue(model.forbidden)
         XCTAssertNil(model.errorMessage)
         XCTAssertTrue(model.windows.isEmpty)
@@ -153,7 +114,7 @@ final class PhaseFiveTests: XCTestCase {
 
     func testPausingAndChangingTheRangeGoToTheMac() async throws {
         let model = model()
-        await model.unlock()
+        await model.refresh()
         await model.setRange(.threeDays)
         XCTAssertTrue(try XCTUnwrap(server.requests.last { $0.path == "/v1/screen/changes" }).query.contains("since=3d"))
         await model.pause(minutes: 15)

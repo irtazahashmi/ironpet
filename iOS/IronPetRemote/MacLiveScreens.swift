@@ -38,8 +38,7 @@ final class MacLiveScreens {
         // The Home Screen widget and the Live Activity show the real pet, from the synced state while the Mac is away.
         pet.publishesPresence = true
         self.pet = pet
-        screen = ScreenModel(client: client, events: events, gate: TranscriptGate(authenticator: backend.authenticator, reason: "Show screen text"),
-                             network: network, onUnauthorized: unauthorized)
+        screen = ScreenModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
         settings = PhoneSettingsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
         voice = backend.makeVoice()
         let deviceID = pairing.deviceID
@@ -67,7 +66,6 @@ final class MacLiveScreens {
         voice.stop()
         network.stopPathMonitor()
         pet.stop(); screen.stop(); settings.stop()
-        screen.gate.lock()
     }
 
     /// The app came back to the front: reconnect the socket now instead of after the back-off.
