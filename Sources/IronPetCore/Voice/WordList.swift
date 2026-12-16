@@ -38,19 +38,7 @@ package final class WordListStore: ObservableObject {
     /// exists keeps its source.
     package func add(_ term: String, misheard: [String] = [], source: WordTerm.Source = .hand) {
         let spelled = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !spelled.isEmpty else { return }
-        let forms = Self.cleaned(misheard, excluding: spelled)
-        var entry: WordTerm
-        if let existing = terms.first(where: { $0.id == spelled.lowercased() }) {
-            entry = existing
-            entry.term = spelled
-            for form in forms where !entry.misheard.contains(where: { $0.caseInsensitiveCompare(form) == .orderedSame }) {
-                entry.misheard.append(form)
-            }
-        } else {
-            entry = WordTerm(term: spelled, misheard: forms, source: source)
-        }
-        entry.updated = Date()
+        guard let entry = WordTerm.merged(terms.first { $0.id == spelled.lowercased() }, term: term, forms: misheard, source: source) else { return }
         save(entry)
     }
 
@@ -127,13 +115,5 @@ package final class WordListStore: ObservableObject {
         }
     }
 
-    private static func cleaned(_ forms: [String], excluding term: String) -> [String] {
-        var seen: Set<String> = [term.lowercased()]
-        var result: [String] = []
-        for form in forms {
-            let trimmed = form.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty, seen.insert(trimmed.lowercased()).inserted { result.append(trimmed) }
-        }
-        return result
-    }
+    private static func cleaned(_ forms: [String], excluding term: String) -> [String] { WordTerm.cleanedForms(forms, excluding: term) }
 }

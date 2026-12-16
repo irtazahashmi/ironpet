@@ -17,6 +17,8 @@ struct OutboxRecord: Codable, Equatable {
     var failure: String?
     /// A voice message. Its audio is in the file `audioName` until the text is known.
     var isVoice: Bool?
+    /// The text was dictated. Missing in records saved by earlier builds, where a voice message counts as dictated.
+    var voiceInput: Bool?
     var audioName: String?
     /// Text that was in the composer when a voice message was sent. Missing in records saved by earlier builds.
     var typedText: String?
