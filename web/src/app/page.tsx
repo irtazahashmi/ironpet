@@ -8,7 +8,7 @@ import { UseCaseShowcase } from "@/components/UseCaseShowcase";
 import { formatPercent, getBenchmarks, poisonedMemoryCount } from "@/lib/benchmarks";
 import { getFaq } from "@/lib/content";
 import { latestRelease } from "@/lib/release";
-import { site } from "@/lib/site";
+import { agents, site } from "@/lib/site";
 
 const fallbackGuarantees = [
   {
@@ -128,13 +128,12 @@ export default async function Home() {
             <span aria-hidden="true">→</span>
           </a>
           <div className="hero-title-row">
-            <h1>Your personal superhero</h1>
+            <h1>A local AI companion on your Mac.</h1>
             <div id="hero-pet-anchor" className="hero-pet-anchor" aria-hidden="true" />
           </div>
           <p className="lede">
-            An open-source personal superhero right on your Mac that takes care of whatever you need: preps you for
-            calls, catches what you promised in meetings, and handles the routine checks you forget. Local on your
-            device. Always asks first.
+            Remembers your work, captures your meetings, runs quiet background checks, and watches your coding agents —
+            all locally on your Mac, always asking first.
           </p>
           <DownloadButtons
             release={release}
@@ -144,6 +143,23 @@ export default async function Home() {
         </div>
         <HeroIntroVideo />
         <GhostDemo mode="assistant" anchorId="hero-pet-anchor" waveOnLoad followScroll petOnly />
+      </section>
+
+      {/* Works-with strip */}
+      <section className="works-strip" aria-labelledby="works-with-title">
+        <div className="works-strip-inner">
+          <h2 id="works-with-title" className="works-strip-label">
+            Works with the AI you already use
+          </h2>
+          <ul className="works-strip-list">
+            {agents.map((agent) => (
+              <li key={agent}>{agent}</li>
+            ))}
+          </ul>
+          <p className="works-strip-sub">
+            Connects to the tools already signed in on your Mac. No extra AI subscription.
+          </p>
+        </div>
       </section>
 
       {/* 2. Trust & measured results strip right below the hero */}
@@ -456,7 +472,7 @@ export default async function Home() {
 
       {/* 9. Straight answers FAQ */}
       {faq.length > 0 && (
-        <section className="section faq-section" aria-labelledby="faq-title">
+        <section className="section faq-section" id="faq" aria-labelledby="faq-title">
           <h2 id="faq-title" className="section-title">
             Straight answers
           </h2>
