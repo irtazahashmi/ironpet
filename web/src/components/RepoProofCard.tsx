@@ -68,10 +68,7 @@ export function RepoProofCard({
       <div className="oss-hero">
         <div className="oss-hero-grid">
           <div className="oss-copy">
-            <div className="oss-eyebrow-row">
-              <span className="oss-eyebrow">OPEN SOURCE</span>
-              <span className="oss-license-pill">MIT · Zero telemetry</span>
-            </div>
+            <span className="oss-eyebrow">OPEN SOURCE</span>
             <h2 id="open-source-title" className="oss-title">
               Built in the open
             </h2>
