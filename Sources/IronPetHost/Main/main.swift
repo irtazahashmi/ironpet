@@ -6,6 +6,10 @@ import IronPetHostKit
 struct IronPetHostMain {
     @MainActor
     static func main() async {
+        // `IronPetHost mcp` is the stdio bridge an agent starts for ironpet's own MCP server. It talks to the running host and starts none.
+        if CommandLine.arguments.dropFirst().first == "mcp" {
+            exit(AutomationCLI.stdioBridge(path: MCPEndpoint.path(forScope: ProcessInfo.processInfo.environment[MCPEndpoint.scopeVariable])))
+        }
         var settings = HostSettings()
         var arguments = CommandLine.arguments.dropFirst()
         while let argument = arguments.popFirst() {

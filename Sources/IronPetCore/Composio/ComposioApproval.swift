@@ -18,9 +18,15 @@ package enum ComposioApproval {
     /// The action names in a call's arguments: each entry of `tools` and a top-level `tool_slug`.
     package static func slugs(in input: JSON) -> [String] { ComposioActions.slugs(in: input) }
 
-    /// The policy for a call to the Composio server, or nil when `server` is another one.
+    /// Whether a call is to Composio. Agents reach its tools through ironpet's own MCP server, as `mcp__ironpet__COMPOSIO_*`, and an
+    /// agent that names tools without the server reports the bare `COMPOSIO_*` name.
+    package static func owns(server: String?, tool: String) -> Bool {
+        server == Self.server || ((server == nil || server == "ironpet") && tool.hasPrefix("COMPOSIO_"))
+    }
+
+    /// The policy for a call to Composio's tools, or nil for any other call.
     package static func policy(server: String?, tool: String, input: JSON) -> ApprovalPolicy? {
-        guard server == Self.server else { return nil }
+        guard owns(server: server, tool: tool) else { return nil }
         if lookupTools.contains(tool) { return .allow }
         // A per-action tool name, in case the server lists actions as tools.
         let actions = tool == executeTool ? slugs(in: input) : tool.hasPrefix("COMPOSIO_") ? [] : [tool]
@@ -31,7 +37,7 @@ package enum ComposioApproval {
 
     /// What the approval card says: the actions about to run, instead of the meta tool's name.
     package static func card(server: String?, tool: String, input: JSON) -> (title: String, detail: String)? {
-        guard server == Self.server else { return nil }
+        guard owns(server: server, tool: tool) else { return nil }
         let actions = tool == executeTool ? slugs(in: input) : []
         guard !actions.isEmpty else { return ("Use \(tool) (Composio)?", "") }
         let arguments = (input["tools"] as? [JSON] ?? []).compactMap { entry -> String? in
