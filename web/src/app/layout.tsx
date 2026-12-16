@@ -11,7 +11,7 @@ export const metadata: Metadata = {
   metadataBase: new URL(site.url),
   title: { default: "ironpet · Your personal AI superhero", template: "%s · ironpet" },
   description:
-    "Your personal AI superhero on Mac. Remembers your work, captures your meetings, runs quiet background checks, and watches your coding agents. All locally on your Mac, always asking first.",
+    "The free, open-source AI superhero that remembers your work, captures your meetings, runs quiet background checks, and watches your coding agents. All locally on your Mac, always asking first.",
   icons: { icon: "/icon.png", apple: "/icon.png" },
   openGraph: { siteName: "ironpet", type: "website" },
 };

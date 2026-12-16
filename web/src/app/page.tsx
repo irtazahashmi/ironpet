@@ -108,8 +108,8 @@ export default async function Home() {
             <div id="hero-pet-anchor" className="hero-pet-anchor" aria-hidden="true" />
           </div>
           <p className="lede">
-            Remembers your work, captures your meetings, runs quiet background checks, and watches your coding agents.
-            All locally on your Mac, always asking first.
+            The free, open-source AI superhero that remembers your work, captures your meetings, runs quiet background
+            checks, and watches your coding agents. All locally on your Mac, always asking first.
           </p>
           <DownloadButtons
             release={release}
