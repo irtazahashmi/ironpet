@@ -24,6 +24,7 @@ final class DesktopAgentScreenTests: XCTestCase {
     var records: [DesktopActionRecord] = []
     var questions: [String] = []
     var answer = true
+    var privacy: CapturePrivacy!
 
     let windowFrame = DesktopRect(x: -1000, y: 50, width: 800, height: 600)
     let save = FakeEl(AXNode(role: "Button", title: "Save"), actions: ["AXPress"])
@@ -48,7 +49,8 @@ final class DesktopAgentScreenTests: XCTestCase {
         records = []
         questions = []
         answer = true
-        var deps = DesktopService.Dependencies(privacy: CapturePrivacy())
+        privacy = CapturePrivacy()
+        var deps = DesktopService.Dependencies(privacy: privacy)
         deps.ax = ax
         deps.opener = opener
         deps.enabled = { true }
@@ -86,10 +88,29 @@ final class DesktopAgentScreenTests: XCTestCase {
         XCTAssertTrue(tree.text.contains("passwordfield"))
     }
 
+    func testTheRememberedPreviousAppIsReadWhenIronpetIsInFront() async {
+        _ = ax.frontmostApp()
+        ax.ironpetInFront = true
+        let tree = await screen.readTree()
+        XCTAssertNil(tree.failure)
+        XCTAssertTrue(tree.text.contains("Save"))
+    }
+
+    func testAnExcludedAppStaysRefusedWhenItIsTheRememberedPreviousApp() async {
+        _ = ax.frontmostApp()
+        ax.ironpetInFront = true
+        privacy.setExcluded(["com.example.notes"])
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        let result = await DesktopService(deps).readFront()
+        guard case .failure = result else { return XCTFail("an excluded previous app must be refused") }
+    }
+
     func testNoAppInFrontOrNoAccessibilityIsAFailureTheModelCanSee() async {
         ax.frontmost = false
         let none = await screen.readTree()
-        XCTAssertEqual(none.failure, "No app is in front.")
+        XCTAssertEqual(none.failure, "No app to control. Click the window you want to control, then try again.")
         ax.frontmost = true
         ax.trusted = false
         XCTAssertNotNil(screen.unavailable)
@@ -219,6 +240,29 @@ final class DesktopAgentScreenTests: XCTestCase {
         XCTAssertEqual(opener.opened.first?.0.host, "apple.com")
     }
 
+    func testASpokenDomainOpensWithHttpsThroughTheRealValidation() async throws {
+        for (phrase, expected) in [("open apple.com", "https://apple.com"), ("go to github dot com", "https://github.com")] {
+            opener.opened = []
+            let calls = try XCTUnwrap(DesktopFastPath().parse(phrase), phrase)
+            let result = await run(calls[0].name, calls[0].args)
+            XCTAssertFalse(result.isError, result.text)
+            XCTAssertEqual(opener.opened.first?.0.absoluteString, expected, phrase)
+        }
+    }
+
+    func testABareDomainFromTheModelOpensWithHttpsAndKeepsTheLimits() async {
+        let bare = await run("open_url", ["url": "apple.com:8443/x?q=1"])
+        XCTAssertFalse(bare.isError, bare.text)
+        XCTAssertEqual(opener.opened.last?.0.absoluteString, "https://apple.com:8443/x?q=1")
+        opener.opened = []
+        for refused in ["my.1password.com", "pass.proton.me/x", "user:pass@example.com", "user@example.com", "ftp://example.com",
+                        "file:///etc/passwd", "javascript:alert(1)", "mailto:a@example.com", "localhost", "apple"] {
+            let result = await run("open_url", ["url": refused])
+            XCTAssertTrue(result.isError, refused)
+        }
+        XCTAssertTrue(opener.opened.isEmpty)
+    }
+
     func testAnUnknownToolIsAnError() async {
         let result = await run("explode")
         XCTAssertTrue(result.isError)
@@ -254,15 +298,135 @@ final class DesktopAgentScreenTests: XCTestCase {
         answer = false
         let declined = await run("drag", ["from_id": from, "to_id": to])
         XCTAssertTrue(declined.declined, "the end says Delete")
-        XCTAssertTrue(ax.mouseEvents.isEmpty)
+        XCTAssertTrue(ax.pointer.events.isEmpty)
         answer = true
         let result = await run("drag", ["from_id": from, "to_id": to])
         XCTAssertFalse(result.isError, result.text)
-        XCTAssertEqual(ax.mouseEvents.map(\.0.phase).first, .move)
-        XCTAssertEqual(ax.mouseEvents.filter { $0.0.phase == .drag }.count, 12)
-        XCTAssertEqual(ax.mouseEvents.last?.0.phase, .up)
-        XCTAssertEqual(ax.mouseEvents.last?.0.point, DesktopPoint(x: -650, y: 120))
-        XCTAssertEqual(ax.mouseEvents.filter { $0.0.phase == .down }.first?.0.point, DesktopPoint(x: -850, y: 120))
+        XCTAssertEqual(ax.pointer.events.map(\.phase).first, .move)
+        XCTAssertEqual(ax.pointer.events.filter { $0.phase == .drag }.count, 12)
+        XCTAssertEqual(ax.pointer.events.last?.phase, .up)
+        XCTAssertEqual(ax.pointer.events.last?.point, DesktopPoint(x: -650, y: 120))
+        XCTAssertEqual(ax.pointer.events.filter { $0.phase == .down }.first?.point, DesktopPoint(x: -850, y: 120))
+        XCTAssertEqual(ax.pointer.warps, [ax.pointer.home], "the pointer went back")
+        XCTAssertTrue(ax.mouseEvents.isEmpty, "a drag sends no events to one process")
+        XCTAssertTrue(result.text.hasPrefix("drag sent"), result.text)
+        XCTAssertFalse(result.text.contains("dragged"))
+    }
+
+    // MARK: Drags by pixels
+
+    private func dragByPixels(beforeDrag: () -> Void = {}) async -> DesktopToolResult {
+        ax.picture = png(width: 400, height: 300)
+        _ = await screen.readTree()
+        _ = await run("screenshot")
+        beforeDrag()
+        return await run("drag", ["from_x": 50, "from_y": 50, "to_x": 100, "to_y": 150])
+    }
+
+    func testADragByPixelsMapsThemAndReportsOnlyThatItWasSent() async {
+        let result = await dragByPixels()
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertEqual(ax.pointer.events.first?.point, DesktopPoint(x: -900, y: 150), "pixel (50, 50) of a half-size picture of a window at (-1000, 50)")
+        XCTAssertEqual(ax.pointer.events.last?.point, DesktopPoint(x: -800, y: 350))
+        XCTAssertTrue(result.text.contains("not confirmed"), result.text)
+        XCTAssertEqual(ax.pointer.events.last?.phase, .up)
+    }
+
+    func testEveryDragLeavesOneLogEntryWithItsFacts() async throws {
+        let result = await dragByPixels()
+        XCTAssertFalse(result.isError, result.text)
+        let entry = try XCTUnwrap(records.last { $0.action == "drag" })
+        XCTAssertEqual(entry.outcome, .done)
+        let note = entry.note
+        XCTAssertTrue(note.contains("start (-900, 150) end (-800, 350)"), note)
+        XCTAssertTrue(note.contains("pixels (50, 50) to (100, 150)"), note)
+        XCTAssertTrue(note.contains("display 2 frame (-1440, 0) 1440x900 scale 2"), note)
+        XCTAssertTrue(note.contains("role under start Button"), note)
+        XCTAssertFalse(note.contains("Save"), "the role only, never the element text")
+        XCTAssertTrue(note.contains("down 20") && note.contains("up 20"), note)
+        XCTAssertTrue(note.contains("outcome done"), note)
+    }
+
+    func testAHarmlessChangeUnderThePointerDoesNotRefuseTheDrag() async {
+        // A web page renames its element when a tool is chosen, and the window is raised before the button goes down.
+        ax.pointer.onPost = { [save] event in if event.phase == .move { save.node.title = "Canvas, ellipse tool" } }
+        ax.frontmost = true
+        let result = await dragByPixels()
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertTrue(ax.pointer.events.contains { $0.phase == .down })
+        XCTAssertEqual(ax.activated, ["Notes"], "the window was raised first")
+    }
+
+    func testADifferentWindowAtButtonDownRefusesBeforeTheButtonGoesDown() async {
+        ax.pointer.onPost = { [unowned self] event in if event.phase == .move { ax.keyWindowTitle = "Other" } }
+        let result = await dragByPixels()
+        XCTAssertTrue(result.isError)
+        XCTAssertFalse(ax.pointer.events.contains { $0.phase == .down || $0.phase == .up })
+        XCTAssertEqual(ax.pointer.warps, [ax.pointer.home])
+        XCTAssertEqual(records.last?.outcome, .refused)
+        let note = records.last?.note ?? ""
+        XCTAssertTrue(note.contains("refused before the button went down") && note.contains("start (-900, 150)") && note.contains("down never"), note)
+    }
+
+    func testAnExcludedAppAtTheStartRefusesTheDrag() async {
+        privacy.setExcluded(["com.example.notes"])
+        let result = await dragByPixels()
+        XCTAssertTrue(result.isError)
+        XCTAssertTrue(ax.pointer.events.isEmpty)
+    }
+
+    func testAnAppExcludedBetweenPlanningAndButtonDownRefuses() async {
+        ax.pointer.onPost = { [unowned self] event in if event.phase == .move { privacy.setExcluded(["com.example.notes"]) } }
+        let result = await dragByPixels()
+        XCTAssertTrue(result.isError)
+        XCTAssertFalse(ax.pointer.events.contains { $0.phase == .down })
+    }
+
+    func testAPasswordFieldAtTheEndAtButtonDownRefusesTheDrag() async {
+        ax.pointer.onPost = { [unowned self, secret] event in
+            if event.phase == .move { ax.hitTest = { point in point.y > 300 ? secret : self.save } }
+        }
+        let result = await dragByPixels()
+        XCTAssertTrue(result.isError)
+        XCTAssertTrue(result.text.contains("password"), result.text)
+        XCTAssertFalse(ax.pointer.events.contains { $0.phase == .down })
+    }
+
+    func testARiskyEndAtButtonDownThatWasNotApprovedRefusesTheDrag() async {
+        ax.pointer.onPost = { [unowned self, delete] event in
+            if event.phase == .move { ax.hitTest = { point in point.y > 300 ? delete : self.save } }
+        }
+        let result = await dragByPixels()
+        XCTAssertTrue(result.isError)
+        XCTAssertFalse(ax.pointer.events.contains { $0.phase == .down })
+        XCTAssertTrue(questions.isEmpty)
+    }
+
+    func testAPasswordFieldAtTheStartAtButtonDownRefusesTheDrag() async {
+        ax.pointer.onPost = { [unowned self, secret] event in
+            if event.phase == .move { ax.hitTest = { point in point.y < 300 ? secret : self.save } }
+        }
+        let result = await dragByPixels()
+        XCTAssertTrue(result.isError)
+        XCTAssertFalse(ax.pointer.events.contains { $0.phase == .down })
+    }
+
+    func testAnApprovedDragWhoseEndChangesNameAtButtonDownIsRefused() async {
+        // The user approved the end that says Delete. If its text changes before the button goes down, the approval no longer covers it.
+        ax.hitTest = { [unowned self, delete] point in point.y > 300 ? delete : self.save }
+        ax.pointer.onPost = { [delete] event in if event.phase == .move { delete.node.title = "Delete everything" } }
+        let result = await dragByPixels()
+        XCTAssertTrue(questions.count == 1, "the user was asked once")
+        XCTAssertTrue(result.isError)
+        XCTAssertFalse(ax.pointer.events.contains { $0.phase == .down })
+    }
+
+    func testAFailureWhileDraggingLetsTheButtonGo() async {
+        ax.pointer.failOnEvent = 5
+        let result = await dragByPixels()
+        XCTAssertTrue(result.isError)
+        XCTAssertEqual(ax.pointer.events.last?.phase, .up)
+        XCTAssertEqual(ax.pointer.warps, [ax.pointer.home])
     }
 
     func testPNGSizeReadsTheHeader() {

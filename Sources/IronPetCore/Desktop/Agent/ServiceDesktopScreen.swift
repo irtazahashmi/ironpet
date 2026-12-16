@@ -19,7 +19,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
     private var items: [Int: DesktopTreeText.Item] = [:]
     private var window: DesktopRect?
     /// The last screenshot's size in pixels, to turn click_at's pixels into points.
-    private var shot: (width: Double, height: Double, window: DesktopRect)?
+    private var shot: DesktopShotMap?
     /// Points of wheel scroll for one "page".
     private static let linesPerPage = 12
 
@@ -79,14 +79,15 @@ package final class ServiceDesktopScreen: DesktopScreen {
 
     /// A pixel of the last screenshot as a screen point.
     private func screenPoint(x: Double?, y: Double?) -> DesktopPoint? {
-        guard let x, let y, let shot, shot.width > 0, shot.height > 0 else { return nil }
-        return shot.window.screenPoint(x: x / shot.width * shot.window.width, y: y / shot.height * shot.window.height)
+        guard let x, let y, let shot else { return nil }
+        return shot.screenPoint(x: x, y: y)
     }
 
     /// The same pixel as points from the window's top-left corner, which the service's mouse calls take.
     private func windowPoint(x: Double?, y: Double?) -> (Double, Double)? {
-        guard let x, let y, let shot, shot.width > 0, shot.height > 0 else { return nil }
-        return (x / shot.width * shot.window.width, y / shot.height * shot.window.height)
+        guard let x, let y, let shot else { return nil }
+        let point = shot.windowPoint(x: x, y: y)
+        return (point.x, point.y)
     }
 
     package func perform(_ call: DesktopToolCall, approved: Bool, ask: @escaping (String) async -> Bool) async -> DesktopToolResult {
@@ -116,7 +117,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         func unknown(_ key: String = "id") -> DesktopToolResult { fail("no element with id \(args[key] ?? "nil"). Use an id from the latest tree.") }
         guard let front = service.frontApp() else {
             if ["press", "set_value", "focus", "type_text", "key", "scroll", "click", "click_at", "drag", "screenshot"].contains(call.name) {
-                return fail("no app is in front")
+                return fail(DesktopTargetApp.nothingToControl)
             }
             return await runWithoutFront(call)
         }
@@ -157,7 +158,11 @@ package final class ServiceDesktopScreen: DesktopScreen {
             guard let from = dragEnd(args, "from"), let to = dragEnd(args, "to") else {
                 return fail("give from_id or from_x and from_y, and to_id or to_x and to_y. Pixels need a screenshot first.")
             }
-            return await tool(.drag(app: app, from: from, to: to), done: "dragged")
+            let pixels = [("from_x", "from_y"), ("to_x", "to_y")].map { x, y in
+                DesktopToolCall.number(args[x]).flatMap { px in DesktopToolCall.number(args[y]).map { DesktopPoint(x: px, y: $0) } }
+            }
+            let pixelPair = pixels[0].flatMap { a in pixels[1].map { (from: a, to: $0) } }
+            return await tool(.drag(app: app, from: from, to: to, pixels: pixelPair), done: "drag sent. It is not confirmed that the app took it. Check the screenshot that follows.")
         case "screenshot":
             return await takeScreenshot(app: app)
         default:
@@ -197,10 +202,18 @@ package final class ServiceDesktopScreen: DesktopScreen {
         case .failure(let failure): return DesktopToolResult(text: "error: \(failure.message)", isError: true)
         case .success(.value): return DesktopToolResult(text: "error: no picture", isError: true)
         case .success(.image(let png, _)):
-            guard let size = Self.pngSize(png), let frame = window else {
+            // The frame is read when the picture is taken, not when the tree was read: the window may have moved since.
+            let frame = await service.screenshotFrame() ?? window
+            guard let size = Self.pngSize(png), let frame else {
+                shot = nil
                 return DesktopToolResult(text: "Screenshot of the front window.", image: png, how: "screenshot")
             }
-            shot = (size.width, size.height, frame)
+            guard let map = DesktopShotMap(pixelWidth: size.width, pixelHeight: size.height, window: frame) else {
+                shot = nil
+                return DesktopToolResult(text: "Screenshot of the front window. Its size does not match the window, so click_at and drag cannot use its pixels. Use element ids.",
+                                         image: png, how: "screenshot")
+            }
+            shot = map
             let note = "\(Int(size.width))x\(Int(size.height))"
             return DesktopToolResult(text: "Screenshot of the front window, \(note) pixels. click_at and drag use these pixel coordinates.", image: png, how: note)
         }
@@ -219,7 +232,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
     private enum Call {
         case tool(String, [String: Any])
         case typeFocused(app: String, text: String)
-        case drag(app: String, from: DesktopDragEnd, to: DesktopDragEnd)
+        case drag(app: String, from: DesktopDragEnd, to: DesktopDragEnd, pixels: (from: DesktopPoint, to: DesktopPoint)?)
     }
 
     private func tool(_ name: String, _ args: [String: Any], done: String, how: String? = nil) async -> DesktopToolResult {
@@ -231,7 +244,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         switch call {
         case .tool(let name, let args): result = await service.call(name, args)
         case .typeFocused(let app, let text): result = await service.typeFocused(app: app, text: text)
-        case .drag(let app, let from, let to): result = await service.drag(app: app, from: from, to: to)
+        case .drag(let app, let from, let to, let pixels): result = await service.drag(app: app, from: from, to: to, pixels: pixels)
         }
         switch result {
         case .failure(let failure):

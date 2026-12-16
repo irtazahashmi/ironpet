@@ -39,6 +39,7 @@ enum ScreenOCR {
             configuration.width = Int(window.frame.width * 2)
             configuration.height = Int(window.frame.height * 2)
             configuration.showsCursor = false
+            configuration.ignoreShadowsSingleWindow = true // the picture is the window's frame, so a pixel maps to a point
             box.image = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(desktopIndependentWindow: window), configuration: configuration)
         }
         guard done.wait(timeout: .now() + timeout) == .success else { return nil }

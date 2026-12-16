@@ -202,7 +202,9 @@ package final class DesktopAgent {
     // MARK: Pause and stop
 
     /// The user's own keyboard or mouse. Pauses a running request, or stops it on Esc twice.
-    package func receive(_ event: DesktopInputGuard.Event) {
+    /// `userData` is the event's user-data field. An event ironpet posted itself carries `DesktopInputGuard.ownEventMarker` and is ignored.
+    package func receive(_ event: DesktopInputGuard.Event, userData: Int64 = 0) {
+        if userData == DesktopInputGuard.ownEventMarker { return }
         switch input.handle(event, at: now(), running: state == .thinking || state == .acting || state == .paused, confirming: state == .confirming,
                             waiting: waiting) {
         case .none: break

@@ -8,6 +8,27 @@ final class LiveDesktopAX: DesktopAX {
     private final class Box { let element: AXUIElement; init(_ element: AXUIElement) { self.element = element } }
 
     private let source = AXCaptureSource()
+    private let targets = DesktopTargetApp()
+    private var activationObserver: NSObjectProtocol?
+
+    init() {
+        remember(NSWorkspace.shared.frontmostApplication)
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            self?.remember(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+        }
+    }
+
+    deinit { activationObserver.map { NSWorkspace.shared.notificationCenter.removeObserver($0) } }
+
+    private func captureApp(_ app: NSRunningApplication) -> CaptureApp? {
+        app.bundleIdentifier.map { CaptureApp(bundleId: $0, name: app.localizedName ?? $0, pid: app.processIdentifier) }
+    }
+
+    private func remember(_ app: NSRunningApplication?) {
+        let own = app?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+        targets.activated(app.flatMap(captureApp), isOwn: own)
+    }
 
     var isTrusted: Bool { AXIsProcessTrusted() }
     var screenRecordingGranted: Bool { CGPreflightScreenCaptureAccess() }
@@ -25,8 +46,13 @@ final class LiveDesktopAX: DesktopAX {
 
     func frontmostApp() -> CaptureApp? {
         let own = ProcessInfo.processInfo.processIdentifier
-        guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != own, let bundleId = app.bundleIdentifier else { return nil }
-        return CaptureApp(bundleId: bundleId, name: app.localizedName ?? bundleId, pid: app.processIdentifier)
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        // An app in front that cannot be controlled (no bundle id) is not a reason to work on an older one.
+        if let frontApp, frontApp.processIdentifier != own, captureApp(frontApp) == nil { return nil }
+        let front = frontApp.flatMap { $0.processIdentifier == own ? nil : captureApp($0) }
+        return targets.target(front: front) { app in
+            NSRunningApplication(processIdentifier: app.pid).map { !$0.isTerminated && $0.bundleIdentifier == app.bundleId } ?? false
+        }
     }
 
     func windows(of app: CaptureApp) -> [DesktopWindowInfo] {
@@ -237,6 +263,8 @@ final class LiveDesktopAX: DesktopAX {
         return .posted(cursorMoved: false)
     }
 
+    var pointerDriver: DesktopPointerDriver? { LiveSystemPointer.shared }
+
     func scroll(_ direction: DesktopScrollDirection, lines: Int, at point: DesktopPoint, to app: CaptureApp) -> DesktopMouseOutcome {
         let source = CGEventSource(stateID: .privateState)
         // Wheel 1 is vertical and positive scrolls up. Wheel 2 is horizontal and positive scrolls left.
@@ -254,6 +282,54 @@ final class LiveDesktopAX: DesktopAX {
     }
 
     private func ax(_ element: DesktopElement) -> AXUIElement? { (element as? Box)?.element }
+}
+
+/// The real pointer. Events go to the HID tap, so the window server and the apps see a user's mouse: drag tracking in many apps follows the real
+/// pointer and the button state, and ignores events posted to one process. Every event carries `DesktopInputGuard.ownEventMarker`.
+final class LiveSystemPointer: DesktopPointerDriver {
+    static let shared = LiveSystemPointer()
+
+    private let source = CGEventSource(stateID: .privateState)
+
+    func location() -> DesktopPoint? { CGEvent(source: nil).map { DesktopPoint(x: $0.location.x, y: $0.location.y) } }
+
+    func post(_ event: DesktopMouseEvent) -> Bool {
+        let type: CGEventType
+        switch (event.phase, event.button) {
+        case (.move, _): type = .mouseMoved
+        case (.drag, .left): type = .leftMouseDragged
+        case (.drag, .right): type = .rightMouseDragged
+        case (.down, .left): type = .leftMouseDown
+        case (.up, .left): type = .leftMouseUp
+        case (.down, .right): type = .rightMouseDown
+        case (.up, .right): type = .rightMouseUp
+        }
+        let button: CGMouseButton = event.button == .right ? .right : .left
+        guard let cg = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: CGPoint(x: event.point.x, y: event.point.y), mouseButton: button) else {
+            return false
+        }
+        cg.flags = CGEventFlags(rawValue: event.flags.rawValue)
+        if event.phase != .move { cg.setIntegerValueField(.mouseEventClickState, value: Int64(event.clickState)) }
+        cg.setIntegerValueField(.eventSourceUserData, value: DesktopInputGuard.ownEventMarker)
+        cg.post(tap: .cghidEventTap)
+        return true
+    }
+
+    func warp(to point: DesktopPoint) {
+        CGWarpMouseCursorPosition(CGPoint(x: point.x, y: point.y))
+        CGAssociateMouseAndMouseCursorPosition(1)
+    }
+
+    func pause(_ seconds: TimeInterval) { if seconds > 0 { Thread.sleep(forTimeInterval: seconds) } }
+
+    func display(at point: DesktopPoint) -> DesktopDisplay? {
+        var id: CGDirectDisplayID = 0
+        var count: UInt32 = 0
+        guard CGGetDisplaysWithPoint(CGPoint(x: point.x, y: point.y), 1, &id, &count) == .success, count > 0 else { return nil }
+        let bounds = CGDisplayBounds(id)
+        let scale = CGDisplayCopyDisplayMode(id).map { bounds.width > 0 ? Double($0.pixelWidth) / bounds.width : 1 } ?? 1
+        return DesktopDisplay(id: id, frame: DesktopRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height), scale: scale)
+    }
 }
 
 final class LiveDesktopOpener: DesktopOpener {

@@ -31,6 +31,26 @@ final class FakeEl {
     func preorder() -> [FakeEl] { [self] + children.flatMap { $0.preorder() } }
 }
 
+/// The real pointer of the fake Mac: it records every event of a drag, and `onPost` can change the screen while it runs.
+final class FakePointer: DesktopPointerDriver {
+    var events: [DesktopMouseEvent] = []
+    var warps: [DesktopPoint] = []
+    var home = DesktopPoint(x: 1, y: 2)
+    var failOnEvent: Int?
+    var onPost: ((DesktopMouseEvent) -> Void)?
+    func location() -> DesktopPoint? { home }
+    func post(_ event: DesktopMouseEvent) -> Bool {
+        if let failOnEvent, events.count == failOnEvent { self.failOnEvent = nil; return false }
+        events.append(event)
+        onPost?(event)
+        return true
+    }
+    func warp(to point: DesktopPoint) { warps.append(point) }
+    func pause(_ seconds: TimeInterval) {}
+    var displayInfo: DesktopDisplay? = DesktopDisplay(id: 2, frame: DesktopRect(x: -1440, y: 0, width: 1440, height: 900), scale: 2)
+    func display(at point: DesktopPoint) -> DesktopDisplay? { displayInfo }
+}
+
 final class FakeAX: DesktopAX {
     var trusted = true
     var recording = true
@@ -51,7 +71,14 @@ final class FakeAX: DesktopAX {
         [app.bundleId.lowercased(), app.name.lowercased()].contains(query.lowercased()) ? app : nil
     }
 
-    func frontmostApp() -> CaptureApp? { frontmost ? app : nil }
+    /// Set when an ironpet window is in front: the app is then the one `targets` remembers, as `LiveDesktopAX` does.
+    var ironpetInFront = false
+    let targets = DesktopTargetApp()
+    func frontmostApp() -> CaptureApp? {
+        guard frontmost else { return nil }
+        targets.activated(app, isOwn: false)
+        return ironpetInFront ? targets.target(front: nil) { _ in true } : app
+    }
 
     /// When set, another window holds the keyboard focus and the one titled `windowTitle` does not.
     var keyWindowTitle: String?
@@ -146,6 +173,8 @@ final class FakeAX: DesktopAX {
     var mouseEvents: [(DesktopMouseEvent, Int32)] = []
     var scrolls: [(direction: DesktopScrollDirection, lines: Int, point: DesktopPoint, pid: Int32)] = []
     var cursorMoves = false
+    let pointer = FakePointer()
+    var pointerDriver: DesktopPointerDriver? { pointer }
     func frame(of element: DesktopElement) -> DesktopRect? { el(element)?.frame }
     func element(at point: DesktopPoint, in app: CaptureApp) -> DesktopElement? { hitTest(point) }
     func post(_ events: [DesktopMouseEvent], to app: CaptureApp) -> DesktopMouseOutcome {

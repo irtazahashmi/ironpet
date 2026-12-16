@@ -313,6 +313,25 @@ final class DesktopAgentTests: XCTestCase {
         XCTAssertTrue(screen.performed.isEmpty)
     }
 
+    func testTheAgentsOwnDragEventsDoNotPauseButTheUsersStillDo() async {
+        provider = FakeProvider([[call("press", ["id": 2]), call("press", ["id": 2])], [done()]])
+        var states: [DesktopAgent.State] = []
+        screen.during = { [unowned self] _ in
+            guard screen.performed.count == 1 else { return }
+            let own = DesktopInputGuard.ownEventMarker
+            agent.receive(.mouseMoved(distance: 500), userData: own)
+            agent.receive(.mouseDown, userData: own)
+            agent.receive(.key(code: 0), userData: own)
+            states.append(agent.state)
+            agent.receive(.mouseDown) // the user's real click
+        }
+        let task = agent.start(transcript: "go")
+        await waitUntil("paused by the user's own click") { self.agent.state == .paused }
+        XCTAssertNotEqual(states.first, .paused, "ironpet's own events were ignored")
+        agent.resume()
+        _ = await task?.value
+    }
+
     func testAnySmallMouseMoveDoesNotPauseButALargeOneDoes() async {
         provider = FakeProvider([[call("press", ["id": 2]), call("press", ["id": 2])], [done()]])
         screen.during = { [unowned self] _ in

@@ -85,6 +85,7 @@ package final class DesktopService: @unchecked Sendable {
     private let deps: Dependencies
     private let queue = DispatchQueue(label: "ironpet.desktop", qos: .userInitiated)
     private var entries: [String: Entry] = [:]
+    private var lastShotFrame: DesktopRect?
     private static let maxEntries = 20_000
 
     package init(_ dependencies: Dependencies) { deps = dependencies }
@@ -296,6 +297,7 @@ package final class DesktopService: @unchecked Sendable {
             guard shot.window.windowID != nil, let png = deps.ax.screenshot(of: shot.window, app: shot.app) else {
                 return .failure(Failure(message: "could not take a picture of that window. It may be off screen or minimized."))
             }
+            lastShotFrame = deps.ax.frame(of: shot.window.element)
             return .success(.image(png, caption: "\(shot.app.name): \(shot.window.title ?? "window")"))
         }
     }
@@ -1006,6 +1008,96 @@ private extension DesktopService {
         return .success(MouseAim(app: app, window: window, windowTitle: title, point: point, role: role, name: name, found: found, reason: reason))
     }
 
+    /// Whether `now` is the place `planned` was aimed at. The app, the window and the point must be the same. What `aim` found under a
+    /// point may change in name or role while a page reacts (a web canvas renames its element after a tool is chosen), and that is
+    /// harmless when no approval depended on it. Every refusal in `aim` (password field, excluded app, private window, address deny
+    /// list) runs again on `now`, and a new approval reason is refused by the caller, so this only decides whether it is the same spot.
+    static func sameTarget(_ planned: MouseAim, _ now: MouseAim, target: MouseTarget, asked: Bool) -> Bool {
+        func window(_ aim: MouseAim) -> String { aim.window.windowID.map { "id\($0)" } ?? "title:\(aim.windowTitle)" }
+        guard planned.app.pid == now.app.pid, planned.app.bundleId == now.app.bundleId, window(planned) == window(now), planned.point == now.point else { return false }
+        if case .ref = target { return planned.role == now.role && planned.name == now.name }
+        if asked || planned.reason != nil || now.reason != nil { return planned.role == now.role && planned.name == now.name }
+        return true
+    }
+
+    /// Plays the drag as real system mouse events. Time passed while the user decided and while the pointer moved to the start, so both
+    /// ends are checked again with the same rules, right before the button goes down. The button always goes up again.
+    func sendDrag(from: MouseTarget, to: MouseTarget, start: MouseAim, end: MouseAim, asked: Bool, driver: DesktopPointerDriver,
+                  cancelled: DesktopCancelFlag, pixels: (from: DesktopPoint, to: DesktopPoint)?) -> Result<DesktopOutput, Failure> {
+        let ax = deps.ax
+        let app = start.app
+        let kind = MouseKind.drag(to: end.point)
+        let click = MouseKind.click(button: .left, count: 1, flags: [], modifiers: [])
+        var refusal: Failure?
+        func changed() -> Failure {
+            return Failure(message: "what is at the start or the end of the drag changed while it was prepared. Take a new snapshot and try again.")
+        }
+        /// Both ends, as they are now. False, with `refusal` set, when either breaks a rule or is not the place that was planned.
+        func endsHold() -> Bool {
+            guard ax.isFrontmost(app) else { refusal = changed(); return false }
+            switch aim(to, click) {
+            case .failure(let failure): refusal = failure; return false
+            case .success(let now):
+                guard Self.sameTarget(end, now, target: to, asked: asked), asked || now.reason == nil else { refusal = changed(); return false }
+            }
+            switch aim(from, kind) {
+            case .failure(let failure): refusal = failure; return false
+            case .success(let now):
+                guard Self.sameTarget(start, now, target: from, asked: asked), asked || now.reason == nil else { refusal = changed(); return false }
+            }
+            return true
+        }
+        // The real pointer works on what is under it, so the window comes to the front first.
+        ax.activate(app)
+        _ = ax.focus(start.window.element)
+        // Activation is asynchronous and a slow app (or another Space) can need longer than the fixed wait in `activate`.
+        for _ in 0..<10 where !ax.isFrontmost(app) { driver.pause(0.1) }
+        let report = DesktopDragRunner.run(DesktopMouse.dragPlan(from: start.point, to: end.point), driver: driver, now: deps.now,
+                                           beforeDown: endsHold, shouldContinue: { !cancelled.isSet })
+        let route = "from (\(Self.shown(start.point.x)), \(Self.shown(start.point.y))) to (\(Self.shown(end.point.x)), \(Self.shown(end.point.y)))"
+        let detail = Self.dragLog(start: start, end: end, pixels: pixels, display: driver.display(at: start.point), report: report)
+        switch report.outcome {
+        case .refused:
+            let failure = refusal ?? changed()
+            mouseLog(start, kind, .refused, note: "refused before the button went down: \(failure.message); \(detail)")
+            return .failure(failure)
+        case .failed:
+            mouseLog(start, kind, .failed, note: "the events could not be posted, the button was let go; " + detail)
+            return .failure(Failure(message: "the drag could not be sent to \(app.name)."))
+        case .cancelled:
+            mouseLog(start, kind, .failed, note: "stopped, the button was let go; " + detail)
+            return .failure(Failure(message: "the drag was stopped."))
+        case .done:
+            mouseLog(start, kind, .done, note: "sent, the pointer was put back; " + detail)
+            return .success(.value(["ok": true, "action": "drag", "app": app.name,
+                                    "note": "The drag was sent \(route). ironpet cannot tell whether the app accepted it. Look at the screenshot to see what changed."]))
+        }
+    }
+
+    /// The facts of one drag for the activity log: points, screenshot pixels, display, the role under the start (never its text), and
+    /// the times the button went down and up. It holds no element text, no typed text and no screen text.
+    static func dragLog(start: MouseAim, end: MouseAim, pixels: (from: DesktopPoint, to: DesktopPoint)?, display: DesktopDisplay?,
+                        report: DesktopDragReport) -> String {
+        func point(_ p: DesktopPoint) -> String { "(\(shown(p.x)), \(shown(p.y)))" }
+        func time(_ date: Date?) -> String {
+            guard let date else { return "never" }
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            return formatter.string(from: date)
+        }
+        var parts = ["start \(point(start.point)) end \(point(end.point))"]
+        if let pixels { parts.append("pixels \(point(pixels.from)) to \(point(pixels.to))") }
+        if let display {
+            parts.append("display \(display.id) frame \(point(DesktopPoint(x: display.frame.x, y: display.frame.y))) \(shown(display.frame.width))x\(shown(display.frame.height)) scale \(shown(display.scale))")
+        } else {
+            parts.append("display unknown")
+        }
+        parts.append("role under start \(start.role.isEmpty ? "none" : start.role)")
+        parts.append("down \(time(report.downAt)) up \(time(report.upAt))")
+        parts.append("outcome \(report.outcome)")
+        return parts.joined(separator: "; ")
+    }
+
     func sendMouse(_ target: MouseTarget, _ kind: MouseKind, expected: MouseAim, asked: Bool) -> Result<DesktopOutput, Failure> {
         let ax = deps.ax
         let app = expected.app
@@ -1019,7 +1111,7 @@ private extension DesktopService {
         case .failure(let failure): return .failure(failure)
         case .success(let value): now = value
         }
-        guard now.signature == expected.signature else {
+        guard Self.sameTarget(expected, now, target: target, asked: asked) else {
             mouseLog(expected, kind, .refused, note: "the target changed")
             return .failure(Failure(message: "what is at that place changed while the action was prepared. Take a new desktop_snapshot and try again."))
         }
@@ -1033,8 +1125,8 @@ private extension DesktopService {
             outcome = ax.post(DesktopMouse.events(button: button, count: count, flags: flags, at: now.point), to: app)
         case .scroll(let direction, let lines):
             outcome = ax.scroll(direction, lines: lines, at: now.point, to: app)
-        case .drag(let end):
-            outcome = ax.post(DesktopMouse.dragEvents(from: now.point, to: end), to: app)
+        case .drag:
+            return .failure(Failure(message: "a drag is sent by sendDrag.")) // never reached: drags use the real pointer
         }
         guard case .posted(let moved) = outcome else {
             mouseLog(now, kind, .failed, note: "the events could not be posted")
@@ -1065,7 +1157,7 @@ private extension DesktopService {
 
     /// An http(s) address with a host and no user name or password. The host goes through the same deny list as capture.
     static func validate(_ raw: String) -> Result<URL, Failure> {
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = withScheme(raw.trimmingCharacters(in: .whitespacesAndNewlines))
         guard text.count <= maxURLLength, !text.contains(where: { $0.isWhitespace || $0.isNewline }),
               let components = URLComponents(string: text), let scheme = components.scheme?.lowercased(), let url = components.url else {
             return .failure(Failure(message: "that is not a web address. Give a full address such as https://example.com/path."))
@@ -1078,6 +1170,18 @@ private extension DesktopService {
         }
         if let skip = CaptureFloor.checkURL(bundleId: "", raw: text) { return .failure(Failure(message: "ironpet does not open this address: \(skip).")) }
         return .success(url)
+    }
+
+    /// Adds https:// to a bare domain such as "apple.com" or "example.com/path". Anything with a scheme, or with a colon that is not
+    /// a port, comes back unchanged so the checks in `validate` still refuse it.
+    static func withScheme(_ text: String) -> String {
+        guard !text.isEmpty, !text.contains("://"), !text.hasPrefix("/") else { return text }
+        let authority = text.prefix { !"/?#".contains($0) }
+        let host = authority.split(separator: "@", omittingEmptySubsequences: false).last.map(String.init) ?? ""
+        let bare = host.range(of: #"^[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+(:\d+)?$"#, options: .regularExpression) != nil
+        // "user:pass@host.com" has a colon before the "@", so it stays unchanged and is refused.
+        let userinfoHasColon = authority.contains("@") && authority.prefix { $0 != "@" }.contains(":")
+        return bare && !userinfoHasColon ? "https://" + text : text
     }
 
     func openURL(_ raw: String?, browser query: String?, tab: String?) -> Result<DesktopOutput, Failure> {
@@ -1191,6 +1295,9 @@ extension DesktopService {
 
     package func frontApp() -> CaptureApp? { deps.ax.frontmostApp() }
 
+    /// The frame of the window the last screenshot showed, read when it was taken, in screen points.
+    package func screenshotFrame() async -> DesktopRect? { await onQueue { self.lastShotFrame } }
+
     /// Reads the front window, or the first window of `app` (a bundle id or name) when one is given.
     package func readFront(app named: String? = nil) async -> Result<DesktopFrontRead, Failure> {
         guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
@@ -1198,7 +1305,7 @@ extension DesktopService {
             if let failure = self.ready() { return .failure(failure) }
             var query = named
             if query == nil {
-                guard let app = self.deps.ax.frontmostApp() else { return .failure(Failure(message: "No app is in front.")) }
+                guard let app = self.deps.ax.frontmostApp() else { return .failure(Failure(message: DesktopTargetApp.nothingToControl)) }
                 query = app.bundleId.isEmpty ? app.name : app.bundleId
             }
             switch self.capture(app: query ?? "", window: nil) {
@@ -1253,7 +1360,7 @@ extension DesktopService {
 
     /// Presses the left button at one end, moves to the other with the button held and lets go. Both ends follow the rules of a click,
     /// and the user is asked once when either end is risky.
-    package func drag(app query: String, from: DesktopDragEnd, to: DesktopDragEnd) async -> Result<DesktopOutput, Failure> {
+    package func drag(app query: String, from: DesktopDragEnd, to: DesktopDragEnd, pixels: (from: DesktopPoint, to: DesktopPoint)? = nil) async -> Result<DesktopOutput, Failure> {
         guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
         func target(_ end: DesktopDragEnd) -> MouseTarget {
             switch end {
@@ -1277,6 +1384,9 @@ extension DesktopService {
         case .failure(let failure): return .failure(failure)
         case .success(let value): (start, end) = value
         }
+        guard let driver = deps.ax.pointerDriver else {
+            return .failure(Failure(message: "ironpet cannot move the pointer for a drag on this Mac."))
+        }
         var asked = false
         if let reason = start.reason ?? end.reason {
             asked = true
@@ -1287,12 +1397,18 @@ extension DesktopService {
                 return .failure(Failure(message: "the user declined this action."))
             }
         }
-        // Time passed while the user decided, so the end point is checked again. The start is checked by `sendMouse`.
-        let again = await onQueue { self.aim(target(to), click) }
-        guard case .success(let checked) = again, checked.signature == end.signature else {
-            mouseLog(start, .drag(to: end.point), .refused, note: "the target changed")
-            return .failure(Failure(message: "what is at the end of the drag changed while it was prepared. Take a new snapshot and try again."))
-        }
-        return await onQueue { [asked] in self.sendMouse(target(from), .drag(to: end.point), expected: start, asked: asked) }
+        let cancelled = DesktopCancelFlag()
+        return await withTaskCancellationHandler {
+            await onQueue { [asked] in self.sendDrag(from: target(from), to: target(to), start: start, end: end, asked: asked, driver: driver, cancelled: cancelled, pixels: pixels) }
+        } onCancel: { cancelled.set() }
     }
+}
+
+/// Set from another thread to stop a drag that is under way.
+package final class DesktopCancelFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value = false
+    package init() {}
+    package func set() { lock.lock(); value = true; lock.unlock() }
+    package var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
 }

@@ -59,6 +59,8 @@ package protocol DesktopAX: AnyObject {
     func boolean(_ attribute: String, of element: DesktopElement) -> Bool?
     func setBoolean(_ attribute: String, to value: Bool, on element: DesktopElement) -> Bool
     func isFrontmost(_ app: CaptureApp) -> Bool
+    /// The real pointer, for drags. Nil when the adapter cannot drive it.
+    var pointerDriver: DesktopPointerDriver? { get }
     /// Brings the app to the front.
     func activate(_ app: CaptureApp)
     /// The element that has the keyboard focus inside the app.
@@ -79,6 +81,7 @@ package protocol DesktopAX: AnyObject {
 
 extension DesktopAX {
     package func frontmostApp() -> CaptureApp? { nil }
+    package var pointerDriver: DesktopPointerDriver? { nil }
 }
 
 /// Nothing is reachable. Test mode uses it, so an automated run never touches the real screen.

@@ -454,18 +454,26 @@ final class DesktopAgentController {
     }
 
     private func input(_ event: NSEvent) {
+        // A drag the agent posts itself carries a marker, and `agent.receive` ignores it.
+        let userData = event.cgEvent?.getIntegerValueField(.eventSourceUserData) ?? 0
+        let own = userData == DesktopInputGuard.ownEventMarker
         switch event.type {
         case .keyDown:
-            agent.receive(.key(code: event.keyCode))
+            agent.receive(.key(code: event.keyCode), userData: userData)
         case .mouseMoved:
+            if own {
+                lastMouse = nil // the pointer is put back after a drag, so the next real move must not count as a long jump
+                agent.receive(.mouseMoved(distance: 0), userData: userData)
+                return
+            }
             let point = NSEvent.mouseLocation
             let distance = lastMouse.map { hypot(point.x - $0.x, point.y - $0.y) } ?? 0
             lastMouse = point
-            agent.receive(.mouseMoved(distance: distance))
+            agent.receive(.mouseMoved(distance: distance), userData: userData)
         case .scrollWheel:
-            agent.receive(.scroll)
+            agent.receive(.scroll, userData: userData)
         default:
-            agent.receive(.mouseDown)
+            agent.receive(.mouseDown, userData: userData)
         }
     }
 

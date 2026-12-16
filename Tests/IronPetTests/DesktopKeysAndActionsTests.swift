@@ -402,7 +402,7 @@ final class DesktopKeysAndActionsTests: XCTestCase {
     func testOtherSchemesAreRefused() async {
         let addresses = ["file:///etc/passwd", "javascript:alert(1)", "chrome://settings", "x-apple.systempreferences:com.apple.Passwords",
                          "mailto:a@example.com", "data:text/html,hi", "ftp://example.com/a", "about:blank", "view-source:https://example.com",
-                         "FILE:///Users/me", "example.com", "//example.com", "https://", "not a url", "https://exa mple.com"]
+                         "FILE:///Users/me", "//example.com", "user:pass@example.com", "ftp.example.com://x", "https://", "not a url", "https://exa mple.com"]
         for address in addresses {
             let message = await failure("desktop_open_url", ["url": address])
             XCTAssertFalse(message.isEmpty, address)

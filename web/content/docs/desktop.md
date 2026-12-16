@@ -34,14 +34,14 @@ Agents get fifteen `desktop_*` MCP tools. The bundled `ironpet-desktop` skill te
 | `desktop_key(app, key, window?)` | Presses a key or combo, such as `return`, `escape`, `shift+tab` or `cmd+l`, in one app. The key goes to that app's process only |
 | `desktop_click(ref or app, window?, x?, y?, button?, count?, modifiers?)` | Clicks with the mouse, for controls that ignore `desktop_press`, such as the drop-downs of web pages. With `ref` it clicks the centre of the element. With `app` and `x`, `y` it clicks that point, in points from the window's top-left corner. `button` is `left` or `right`, `count` 2 is a double click, and `modifiers` lists `cmd`, `shift`, `opt` or `ctrl` |
 | `desktop_scroll(ref or app, window?, x?, y?, direction, amount?)` | Scrolls the mouse wheel over an element or over a window (its centre unless `x`, `y` are given). `direction` is `up`, `down`, `left` or `right`, and `amount` counts lines (default 3, at most 20) |
-| `desktop_open_url(url, browser?, tab?)` | Opens an http or https address in a new tab (or, with `tab: "current"`, in the front tab — which asks macOS for Automation permission for that browser the first time) of the named browser, else the frontmost browser, else the default one |
+| `desktop_open_url(url, browser?, tab?)` | Opens an http or https address (a bare domain such as `apple.com` gets `https://`) in a new tab (or, with `tab: "current"`, in the front tab — which asks macOS for Automation permission for that browser the first time) of the named browser, else the frontmost browser, else the default one |
 | `desktop_screenshot(app, window?)` | Takes a picture of one window, not the whole screen. Needs Screen Recording |
 
 A ref belongs to the last read of a window and works only while its element is unchanged, so an agent reads the window again after it acts. A tool that gets a stale or unknown ref says so and asks for a new snapshot. Two identical elements get refs ending in `~2`, `~3` and so on.
 
-Actions use Accessibility, except `desktop_key`, `desktop_click` and `desktop_scroll`, which post key, mouse and scroll events to one app's process, and `desktop_open_url`. Agents try `desktop_press` first and click only when an element ignores it.
+Actions use Accessibility, except `desktop_key`, `desktop_click` and `desktop_scroll`, which post key, mouse and scroll events to one app's process, and the desktop agent's drag (see below), and `desktop_open_url`. Agents try `desktop_press` first and click only when an element ignores it.
 
-A click or scroll is posted to the app's process, not to the whole system, so it doesn't move your pointer. The result gives the screen point and says whether the pointer moved. The app's window is raised first when a click needs it. After a scroll, refs can be stale, so the agent reads the window again.
+A click or scroll is posted to the app's process, not to the whole system, so it doesn't move your pointer. A drag is the exception. Many apps follow the real pointer while the button is down and ignore events sent to one process, so the desktop agent's drag moves your real pointer: it raises the window, moves to the start, presses, moves in 12 steps, releases and puts the pointer back where it was. Its own events are marked, so they don't pause the request, but your own mouse or keyboard still does, and the button is always released when the drag stops or fails. Both ends follow the rules of a click and are checked again right before the button goes down. The agent reports that a drag was sent, not that it worked, and looks at the screenshot that follows. Every drag adds an entry to the log with its start and end point, the screenshot pixels, the display (id, frame, scale), the role under the start point and the times the button went down and up. The result gives the screen point and says whether the pointer moved. The app's window is raised first when a click needs it. After a scroll, refs can be stale, so the agent reads the window again.
 
 ## Safety
 
@@ -60,6 +60,8 @@ The chat's own approval card still applies on top of this: a `desktop_*` call as
 The check for words like "send" reads text, so a button with only an icon, or a label in another language, doesn't trigger it. See [SECURITY.md](https://github.com/irtazahashmi/ironpet/blob/main/SECURITY.md) for the limits.
 
 ## Desktop agent
+
+When an ironpet window such as the chat or Settings is in front, a request works on the app that was in front before it. When there is no such app, the pill says to click the window you want to control and try again. Password managers, excluded apps and private windows stay refused whichever app that is.
 
 A shortcut that does a task on your Mac from one spoken sentence. Press <kbd>⌃⌥D</kbd>, say "scroll down" or "approve this pull request", and stop talking. ironpet ends the recording after 0.9 seconds of quiet, transcribes it and hands the text to a small agent loop that works from the front window's Accessibility tree. The loop is separate from the chat agent and keeps its own short context.
 
