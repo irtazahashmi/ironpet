@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Darwin)
 import Observation
+#endif
 
 /// The REST and WebSocket operations the watch voice client needs from the Mac.
 /// Wrapped as a protocol so unit tests can drive `WatchVoiceSession` without a network.
@@ -70,6 +72,7 @@ public enum WatchVoiceState: Equatable, Sendable {
     case error(String)
 }
 
+#if canImport(Darwin)
 /// Small, watch-friendly voice client that speaks the existing `/v1/voice` protocol and manages
 /// the active chat thread without depending on UIKit or iPhone audio sessions.
 @MainActor
@@ -396,3 +399,4 @@ public final class WatchVoiceSession {
         await incomingTask?.value
     }
 }
+#endif
