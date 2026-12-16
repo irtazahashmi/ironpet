@@ -45,6 +45,7 @@ struct DashboardPage: View {
     private func page(_ dashboard: RemoteDashboard) -> some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
+                if let notice = view?.notice { hostNotice(notice) }
                 if let clickError { errorBanner(clickError) }
                 if let error = view?.error {
                     errorCard(error)
@@ -109,6 +110,9 @@ struct DashboardPage: View {
 
     private func controls(_ dashboard: RemoteDashboard) -> some View {
         HStack(spacing: 8) {
+            if let name = dashboard.hostName, view?.notice == nil {
+                Text("Runs on \(name)").scaledFont(11).foregroundStyle(.secondary)
+            }
             if let updated = view?.updated {
                 Text("Updated \(updated.formatted(.relative(presentation: .named)))").scaledFont(11).foregroundStyle(.secondary)
             }
@@ -118,6 +122,7 @@ struct DashboardPage: View {
                 Button { pickingIcon = id } label: { Label("Change icon…", systemImage: "star") }
                 Button { editCode() } label: { Label("Edit code…", systemImage: "doc.text") }
                 Button { Task { await openApproval() } } label: { Label("Capabilities…", systemImage: "checkmark.shield") }
+                hostMenu(dashboard)
                 Divider()
                 Button(role: .destructive) { confirmDelete = true } label: { Label("Delete dashboard…", systemImage: "trash") }
             } label: { Image(systemName: "ellipsis") }
@@ -126,6 +131,27 @@ struct DashboardPage: View {
                     DashboardIconPicker(dashboards: dashboards, dashboard: dashboard, onClose: { pickingIcon = nil })
                 }
         }
+    }
+
+    /// The Macs this dashboard can run on. Picking one moves it from the next sync and copies no data.
+    @ViewBuilder private func hostMenu(_ dashboard: RemoteDashboard) -> some View {
+        let choices = (try? dashboards.hostChoices(for: id)) ?? []
+        if choices.count > 1 {
+            Picker(selection: Binding(get: { dashboard.host ?? "" }, set: { node in
+                do { try dashboards.setHost(id, node); clickError = nil } catch { clickError = DashboardClickError(message: error.localizedDescription) }
+            })) {
+                ForEach(choices) { choice in Text(choice.label).tag(choice.node) }
+            } label: { Label("Host", systemImage: "desktopcomputer") }
+        }
+    }
+
+    /// The host cannot be reached: this is the last view it logged, and taps do nothing.
+    private func hostNotice(_ text: String) -> some View {
+        Label(text, systemImage: "wifi.slash")
+            .scaledFont(12).foregroundStyle(.secondary)
+            .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.12)))
+            .accessibilityIdentifier("dashboard-host-notice")
     }
 
     private func errorCard(_ message: String) -> some View {
@@ -202,6 +228,8 @@ struct DashboardPage: View {
     }
 
     private func run(_ request: DashboardClickRequest) async {
+        // The saved view of a host that cannot be reached is read-only. Nothing is sent and nothing is queued.
+        guard view?.notice == nil else { return }
         guard let result = try? await dashboards.click(request) else { return }
         clickError = result.error.map { DashboardClickError(message: $0) }
         showStack = false
@@ -237,6 +265,21 @@ struct DashboardPage: View {
 
     // MARK: Approval
 
+    /// Approve or Deny. A dashboard another Mac runs sends the decision there, where it is saved, and the sheet closes when that
+    /// Mac took it.
+    private func decide(approving: Bool, _ dashboard: RemoteDashboard) {
+        let tokens = Set(dashboard.pendingTokens)
+        Task {
+            do {
+                if approving { try await dashboards.approveHosted(id, tokens: tokens) } else { try await dashboards.denyHosted(id, tokens: tokens) }
+                showApproval = false
+            } catch {
+                clickError = DashboardClickError(message: error.localizedDescription)
+                showApproval = false
+            }
+        }
+    }
+
     private func openApproval() async {
         detail = try? dashboards.get(id)
         showApproval = detail != nil
@@ -244,11 +287,9 @@ struct DashboardPage: View {
 
     @ViewBuilder private func approvalSheet(_ dashboard: RemoteDashboard) -> some View {
         DashboardApprovalSheet(dashboard: dashboard, decidedBefore: detail?.decided ?? false, onApprove: {
-            try? dashboards.approve(id, tokens: Set(dashboard.pendingTokens))
-            showApproval = false
+            decide(approving: true, dashboard)
         }, onDeny: {
-            try? dashboards.deny(id, tokens: Set(dashboard.pendingTokens))
-            showApproval = false
+            decide(approving: false, dashboard)
         })
     }
 }

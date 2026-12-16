@@ -432,10 +432,10 @@ extension StandaloneTables {
                            [id, title, next ?? 1])
         }
         var sets: [String] = [], args: [Database.Value] = []
-        for column in ["title", "icon", "color", "view", "viewed_at"] where values.keys.contains(column) {
+        for column in ["title", "icon", "color", "view", "viewed_at", "host"] where values.keys.contains(column) {
             let text = Self.text(values[column] ?? nil)
-            // The row's text columns are not null. Only the view and its time are cleared by a null.
-            if text == nil, !["view", "viewed_at"].contains(column) { continue }
+            // The row's text columns are not null. Only the view, its time and the host are cleared by a null.
+            if text == nil, !["view", "viewed_at", "host"].contains(column) { continue }
             sets.append("\(column) = ?"); args.append(text)
         }
         if values.keys.contains("count") {
@@ -460,9 +460,12 @@ public final class LocalDashboards: @unchecked Sendable {
     /// phone offers no decision for a copy.
     public func list() throws -> [RemoteDashboard] {
         try database.read { db in
-            try db.rows("SELECT id, title, icon, color, count_flag FROM standalone_dashboards ORDER BY ordinal").compactMap { row in
+            let names = Dictionary((try SyncLog.devices(db)).map { ($0.node, $0.name) }, uniquingKeysWith: { first, _ in first })
+            return try db.rows("SELECT id, title, icon, color, count_flag, host FROM standalone_dashboards ORDER BY ordinal").compactMap { row in
                 guard let id = row[0] as? String, let title = row[1] as? String, let icon = row[2] as? String, let color = row[3] as? String else { return nil }
-                return RemoteDashboard(id: id, title: title, icon: icon, color: color, showsCount: (row[4] as? Int64 ?? 0) != 0)
+                let host = row[5] as? String
+                return RemoteDashboard(id: id, title: title, icon: icon, color: color, showsCount: (row[4] as? Int64 ?? 0) != 0,
+                                       host: host, hostName: host.flatMap { names[$0] })
             }
         }
     }
@@ -471,9 +474,12 @@ public final class LocalDashboards: @unchecked Sendable {
     /// `root` is nil, and `error` says why, when no view was synced or the stored one cannot be read.
     public func view(_ id: String) throws -> RemoteDashboardView? {
         try database.read { db in
-            guard let row = try db.rows("SELECT id, title, icon, color, count_flag, view, viewed_at FROM standalone_dashboards WHERE id = ?", [id]).first,
+            guard let row = try db.rows("SELECT id, title, icon, color, count_flag, view, viewed_at, host FROM standalone_dashboards WHERE id = ?", [id]).first,
                   let title = row[1] as? String, let icon = row[2] as? String, let color = row[3] as? String else { return nil }
-            let summary = RemoteDashboard(id: id, title: title, icon: icon, color: color, showsCount: (row[4] as? Int64 ?? 0) != 0)
+            let host = row[7] as? String
+            let names = Dictionary((try SyncLog.devices(db)).map { ($0.node, $0.name) }, uniquingKeysWith: { first, _ in first })
+            let summary = RemoteDashboard(id: id, title: title, icon: icon, color: color, showsCount: (row[4] as? Int64 ?? 0) != 0,
+                                          host: host, hostName: host.flatMap { names[$0] })
             let root = (row[5] as? String).flatMap { try? JSONDecoder().decode(DashboardNode.self, from: Data($0.utf8)) }
             let updated = (row[6] as? String).flatMap { ISO8601DateFormatter().date(from: $0) }
             guard let root else { return RemoteDashboardView(dashboard: summary, error: Self.noView, updated: nil) }

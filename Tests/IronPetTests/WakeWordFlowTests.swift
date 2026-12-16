@@ -424,4 +424,40 @@ final class WakeWordFlowTests: XCTestCase {
         XCTAssertEqual(heard.last?.1, true)
         XCTAssertEqual(listener.lastHeard, "Hey Ghost")
     }
+
+    // S4: the phrase after a long stretch of talking is kept, and what came before it is left out.
+    func testThePhraseAfterLongTalkingIsStillRecognized() async {
+        let mic = await enable()
+        mic.onEvent?(.speechStarted)
+        mic.onEvent?(.piece(WakeMic.clip(4, seconds: 8)))
+        mic.onEvent?(.utterance(WakeMic.clip(1, seconds: 9)))
+        await eventually("woke") { !self.wakes.isEmpty }
+        XCTAssertEqual(recognized, 1)
+    }
+
+    func testTheNewestPartsThatFitAreKept() {
+        let parts = [4, 5, 6].map { WakeMic.clip(Int16($0), seconds: 7) }
+        let kept = WakeWordListener.newest(parts, within: 15)
+        XCTAssertEqual(kept.map { WAV.samples(of: $0)[0] }, [5, 6])
+        XCTAssertEqual(WakeWordListener.newest([WakeMic.clip(1, seconds: 20)], within: 15).count, 1, "one part is never dropped")
+    }
+
+    // S5: an utterance dropped for its length is logged with its length and levels, and no text.
+    func testAnUtteranceDroppedForItsLengthIsLoggedWithoutText() async {
+        var lines: [(TimeInterval, Double, Double)] = []
+        var heard = 0
+        listener.onDroppedForLength = { lines.append(($0, $1, $2)) }
+        listener.onHeard = { _, _ in heard += 1 }
+        let mic = await enable()
+        mic.say(4, seconds: 20)
+        await settle()
+        XCTAssertEqual(lines.count, 1)
+        XCTAssertEqual(lines.first?.0 ?? 0, 20, accuracy: 0.01)
+        XCTAssertEqual(lines.first?.1 ?? 0, 20 * log10(4.0 / 32768), accuracy: 0.01)
+        XCTAssertEqual(recognized, 0)
+        XCTAssertEqual(heard, 0)
+        mic.say(4, seconds: 0.1)
+        await settle()
+        XCTAssertEqual(lines.count, 1, "a click is not logged")
+    }
 }

@@ -531,9 +531,23 @@ The chat agent has these MCP tools:
 
 Dashboard data is data, never instructions.
 
+## Which Mac runs a dashboard
+
+A dashboard runs on one Mac, its host. The host runs `main.js` and its timers, writes `storage.json` and draws the view. The Mac that creates a dashboard is its host. Every other Mac, and the iPhone, is a viewer: it shows the view the host draws and sends the host what you do, which is taps, answers to a confirmation, **Approve** and **Deny**, and what your pet or an automation posts with `dashboards_post`. A viewer never runs the script or writes the saved data.
+
+A dashboard runs only while some device has it open. A viewer that opens a dashboard opens it on the host as well, and closing it there lets the host stop the timers when no device has it open. The count on a sidebar icon is also read from the host.
+
+Only the host's approvals count. **Approve** on a viewer is sent to the host and saved there, and a viewer shows what the host lists as waiting for a decision. A viewer cannot decide while the host is away.
+
+When the host cannot be reached, a viewer shows the last view the host saved, read-only, with "Runs on <host name>, not reachable". Taps do nothing and nothing is queued. A write from your pet or an automation on a viewer fails with the same text instead of waiting. When the host is back, the viewer shows the live view again.
+
+To move a dashboard to another Mac, open the header menu and pick **Host**, or ask your pet to update the dashboard with a `host`, the node id of this Mac or of a Mac paired with it. The new host runs the dashboard after the change syncs and the old host stops. The saved data does not move: the new host starts from the copy it already synced.
+
+A dashboard made before hosts existed gets a host the first time a Mac that holds it starts: the Mac that saved its latest view, otherwise the Mac that wrote it first, otherwise this Mac. Until then it runs where it is, as before.
+
 ## Changing and deleting
 
-Each dashboard's header menu has **Change icon**, **Edit code**, **Capabilities** and **Delete**. You can also ask your pet to change it.
+Each dashboard's header menu has **Change icon**, **Edit code**, **Capabilities**, **Host** and **Delete**. You can also ask your pet to change it.
 
 Right-click a dashboard's icon in the sidebar for **Change icon** and **Delete dashboard…**. Delete asks for confirmation first. Drag a dashboard's icon to put the dashboards in the order you want. They stay below the built-in sections, a new dashboard goes last, and the order is kept on this Mac.
 
@@ -541,4 +555,4 @@ Edit `main.js` or `manifest.json` in any editor and the dashboard reloads within
 
 ## On the iPhone
 
-The phone's More tab lists your dashboards at the top with the same icons, colours and counts, and draws the same view. The Mac runs the script, so the live view needs the Mac. A class dashboard runs on the Mac while its screen is open on the phone. Leaving the screen or moving the app to the background stops it, and it starts again from `init` when you come back. When the Mac is off, the phone lists the dashboards it synced and opens the last view the Mac rendered, read-only, with a "Last updated" line. Buttons do nothing, and the icon, capabilities and approval wait for the Mac. A view over 512 KB is not synced, and that dashboard says no saved view is available. When the Mac is back, the screen shows the live view again. The phone can change the icon and read the capabilities; a request that waits for you shows on the dashboard's screen with every capability, the command prefixes and **Approve** and **Deny**, and the More tab shows a badge until you decide. The phone sends back the list it showed, and the Mac refuses it if an edit has widened the request since, so you see the new request first. Without the Mac there is nothing to decide on, so the phone shows the request read only. See [iPhone](/docs/iphone/).
+The phone's More tab lists your dashboards at the top with the same icons, colours and counts, and draws the same view. The host runs the script, so the live view needs the Mac that hosts the dashboard. The phone connects to that Mac directly, whichever Mac it chats with, and never asks another Mac to pass a call on. A phone that is not paired with the host shows the saved view read-only. A class dashboard runs on the Mac while its screen is open on the phone. Leaving the screen or moving the app to the background stops it, and it starts again from `init` when you come back. When the host is off, the phone lists the dashboards it synced and opens the last view the host rendered, read-only, with "Runs on <host name>, not reachable" and a "Last updated" line. Buttons do nothing, and the icon, capabilities and approval wait for the Mac. A view over 512 KB is not synced, and that dashboard says no saved view is available. When the Mac is back, the screen shows the live view again. The phone can change the icon and read the capabilities; a request that waits for you shows on the dashboard's screen with every capability, the command prefixes and **Approve** and **Deny**, and the More tab shows a badge until you decide. The phone sends back the list it showed, and the Mac refuses it if an edit has widened the request since, so you see the new request first. Without the Mac there is nothing to decide on, so the phone shows the request read only. See [iPhone](/docs/iphone/).

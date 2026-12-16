@@ -81,7 +81,12 @@ public final class StandaloneDatabase: @unchecked Sendable {
                                                    count_flag INTEGER NOT NULL DEFAULT 0, view TEXT, viewed_at TEXT, ordinal INTEGER NOT NULL);
                 """)
         },
-    ] + SyncPeerStore.summaryMigrations + WordTerms.migrations
+    ] + SyncPeerStore.summaryMigrations + WordTerms.migrations + [
+        // The Mac that runs each dashboard (`host`, a node id), so the phone talks to that Mac and says which one is away.
+        .init(647, "phone: the host of each synced dashboard") { db in
+            try db.script("ALTER TABLE standalone_dashboards ADD COLUMN host TEXT;")
+        },
+    ]
 
     /// Memory in the Mac's model (`memory_entities` and `memory_claims`), with the ids pages had before as second names, and the
     /// automations other devices sync here. A synced automation keeps the device that runs it in `host`.

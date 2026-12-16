@@ -485,6 +485,8 @@ final class MockIronPetServer: @unchecked Sendable {
         case ("dashboards", 4) where post && parts[3] == "click": respond(connection, 200, RemoteDashboardClick())
         case ("dashboards", 4) where post && parts[3] == "back": respond(connection, 200, RemoteDashboardClick())
         case ("dashboards", 4) where post && parts[3] == "answer": respond(connection, 200, Data(#"{"accepted":true}"#.utf8))
+        case ("dashboards", 4) where post && (parts[3] == "approve" || parts[3] == "deny"):
+            respond(connection, 200, RemoteDashboard(id: parts[2], title: "Work", icon: "chart.bar"))
         case ("alerts", 2) where get: respond(connection, 200, AlertListResponse(alerts: alerts))
         case ("alerts", 3) where post && parts[2] == "dismiss-all":
             lock.lock(); _alerts = []; lock.unlock()
