@@ -4,8 +4,8 @@ import FoundationNetworking
 #endif
 
 /// Signing in to Composio and the apps connected through it. Settings and the onboarding Apps step read `state` and `apps` and call
-/// `signIn`, `signOut`, `saveAPIKey` and `connect`. The agents never call this: they get the Composio MCP server from `mcpServers`,
-/// which `ACPBackend` hands to every session.
+/// `signIn`, `signOut`, `saveAPIKey` and `connect`. The agents never call this: ironpet's own MCP server lists Composio's tools
+/// and passes their calls on with the credential held here.
 @MainActor
 public final class ComposioAccount {
     public enum State: Equatable {

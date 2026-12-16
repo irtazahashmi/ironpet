@@ -164,8 +164,6 @@ package final class HostApp {
         api.attach(telegram: telegram)
         telegram.showPairingRequests(show: { bubbleStore.show($0) }, dismiss: { bubbleStore.dismiss($0) }, petName: { config.config.pet.name })
         if config.config.telegram.enabled { telegram.setEnabled(true) }
-        ACPBackend.defaultMCPServers = { MainActor.assumeIsolated { composio.mcpServers } }
-        ACPBackend.prepareMCPServers = { _ = await composio.renewIfNeeded() }
         Task { await composio.loadCredential(); composio.scheduleRenewal() }
         if settings.autoAllowPairing {
             service.onPairingRequest = { [service] request in service.decide(request.id, allow: true) }
