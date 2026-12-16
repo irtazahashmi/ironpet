@@ -33,6 +33,8 @@ package enum CaptureSkip: Error, Equatable, CustomStringConvertible {
 package enum CaptureFloor {
     /// What the screen shows while the Mac is locked. It is in `appFragments` too.
     package static let loginWindow = "com.apple.loginwindow"
+    /// The Dock owns windows too, but never one a request works on.
+    package static let dock = "com.apple.dock"
 
     /// Exact bundle ids, or a fragment to look for inside the lowercase bundle id.
     package static let appFragments = [

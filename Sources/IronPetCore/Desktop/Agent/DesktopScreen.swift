@@ -6,12 +6,18 @@ package struct DesktopTree: Equatable {
     package var count: Int
     /// Why the window could not be read (no access, a private window, no window). Nil when `text` is the tree.
     package var failure: String?
+    /// No app is in front or remembered. The request still runs: `text` tells the model, and only actions on a window fail.
+    package var noApp = false
 
-    package init(text: String, count: Int = 0, failure: String? = nil) {
+    package init(text: String, count: Int = 0, failure: String? = nil, noApp: Bool = false) {
         self.text = text
         self.count = count
         self.failure = failure
+        self.noApp = noApp
     }
+
+    /// What the model reads as the screen.
+    package var shown: String { noApp ? text : (failure ?? text) }
 }
 
 /// What a call is about to touch: where the marker goes, and what the confirmation looks at.

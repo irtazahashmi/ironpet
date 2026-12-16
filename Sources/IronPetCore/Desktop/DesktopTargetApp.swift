@@ -23,5 +23,17 @@ package final class DesktopTargetApp: @unchecked Sendable { // safe: `previous` 
         return remembered
     }
 
+    /// The app that owns the topmost normal window, for when an ironpet window is in front and no other app is remembered (right after
+    /// a launch). `windows` run from the front to the back. Skipped: ironpet itself, an app with no bundle id, the Dock, the login window,
+    /// small overlays, and any app `allowed` refuses (an excluded app, a password manager).
+    package static func topmost(of windows: [DesktopWindowRef], ownPid: Int32 = ProcessInfo.processInfo.processIdentifier,
+                                allowed: (CaptureApp) -> Bool) -> CaptureApp? {
+        windows.first { window in
+            let app = window.app
+            return app.pid != ownPid && !app.bundleId.isEmpty && app.bundleId != CaptureFloor.dock && app.bundleId != CaptureFloor.loginWindow
+                && window.frame.width >= 50 && window.frame.height >= 50 && allowed(app)
+        }?.app
+    }
+
     package static let nothingToControl = "No app to control. Click the window you want to control, then try again."
 }

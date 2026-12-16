@@ -96,6 +96,10 @@ Before anything that looks like sending, deleting, paying or typing a password, 
 
 To stop, press the shortcut again or press <kbd>⎋</kbd> twice. Touching the keyboard, clicking, scrolling or moving the pointer a long way pauses the request, and the shortcut resumes it. Nothing pauses while a question waits, and the pointer is ignored for 2 seconds after you answer one, so moving to **Yes** does not pause the request. Typing still does.
 
+### When no app is in front
+
+Right after ironpet starts, its own window can be in front and no other app is remembered. The agent then works on the app that owns the topmost normal window behind ironpet, skipping the Dock, the login window, small overlays and any app the privacy rules exclude. When there is no such window at all, the request still runs: the model is told no app is in front, so opening an app or a page, listing windows, the menu bar and plain answers work, and only an action on a window returns an error.
+
 ### Other windows, displays and menu bar apps
 
 The model reads only the front window unless the request needs more, so a simple request such as "scroll down" costs what it did before. Four tools reach further, on demand:

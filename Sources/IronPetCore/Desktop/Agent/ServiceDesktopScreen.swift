@@ -75,6 +75,11 @@ package final class ServiceDesktopScreen: DesktopScreen {
     package func readTree() async -> DesktopTree {
         switch await service.readFront() {
         case .failure(let failure):
+            if failure.message == DesktopTargetApp.nothingToControl {
+                return DesktopTree(text: "No app is in front, so there is no window to read. open_app, open_url, list_windows, menu_bar and answers work. "
+                                   + "Actions on a window (press, click, type, key, scroll, screenshot) return an error until an app is open.",
+                                   failure: failure.message, noApp: true)
+            }
             return DesktopTree(text: failure.message, failure: failure.message)
         case .success(let front):
             let rendered = DesktopTreeText.render(front.tree, app: front.app.name, window: front.windowTitle, registry: registry)

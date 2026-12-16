@@ -98,6 +98,9 @@ final class FakeAX: DesktopAX {
 
     /// Set when an ironpet window is in front: the app is then the one `targets` remembers, as `LiveDesktopAX` does.
     var ironpetInFront = false
+    /// An ironpet window is in front and nothing is remembered (right after a launch).
+    var ownFront = false
+    var ownAppInFront: Bool { ironpetInFront || ownFront }
     let targets = DesktopTargetApp()
     func frontmostApp() -> CaptureApp? {
         guard frontmost else { return nil }

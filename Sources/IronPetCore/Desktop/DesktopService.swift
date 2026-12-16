@@ -1298,7 +1298,15 @@ extension DesktopService {
     /// Why nothing can run now, or nil.
     package var accessibilityProblem: String? { ready()?.message }
 
-    package func frontApp() -> CaptureApp? { deps.ax.frontmostApp() }
+    package func frontApp() -> CaptureApp? { targetApp() }
+
+    /// The app a request works on: the one in front or remembered, and right after a launch, with an ironpet window in front and nothing
+    /// remembered, the app of the topmost normal window behind it.
+    private func targetApp() -> CaptureApp? {
+        if let app = deps.ax.frontmostApp() { return app }
+        guard deps.ax.ownAppInFront else { return nil }
+        return DesktopTargetApp.topmost(of: deps.ax.allWindows()) { self.checkApp($0) == nil }
+    }
 
     /// The frame of the window the last screenshot showed, read when it was taken, in screen points.
     package func screenshotFrame() async -> DesktopRect? { await onQueue { self.lastShotFrame } }
@@ -1310,10 +1318,10 @@ extension DesktopService {
             if let failure = self.ready() { return .failure(failure) }
             var query = named
             if query == nil {
-                guard let app = self.deps.ax.frontmostApp() else { return .failure(Failure(message: DesktopTargetApp.nothingToControl)) }
+                guard let app = self.targetApp() else { return .failure(Failure(message: DesktopTargetApp.nothingToControl)) }
                 query = app.bundleId.isEmpty ? app.name : app.bundleId
             }
-            if named == nil, let front = self.deps.ax.frontmostApp(), self.checkApp(front) == nil, self.deps.ax.windows(of: front).isEmpty {
+            if named == nil, let front = self.targetApp(), self.checkApp(front) == nil, self.deps.ax.windows(of: front).isEmpty {
                 return self.readWithoutWindow(front)
             }
             switch self.capture(app: query ?? "", window: nil) {
@@ -1530,7 +1538,7 @@ extension DesktopService {
     }
 
     private func allowedMenuItems() -> [DesktopMenuBarItem] {
-        deps.ax.menuBarItems(including: deps.ax.frontmostApp()).filter { checkApp($0.app) == nil }
+        deps.ax.menuBarItems(including: targetApp()).filter { checkApp($0.app) == nil }
     }
 
     /// Opens a menu bar item by a tolerant name and reads its menu, or the popover it opened. When several items match, nothing opens.

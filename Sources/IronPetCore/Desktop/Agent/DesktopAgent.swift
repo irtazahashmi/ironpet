@@ -278,7 +278,7 @@ package final class DesktopAgent {
         onStatus("Reading the window")
         var history: [DesktopMessage] = []
         let tree = await readTree(label: "tree read")
-        if let failure = tree.failure { return DesktopAgentResult(kind: .failed, path: path, summary: failure) }
+        if let failure = tree.failure, !tree.noApp { return DesktopAgentResult(kind: .failed, path: path, summary: failure) }
         history.append(.user(DesktopAgentPrompt.firstMessage(request: sent, screen: tree.text, now: now())))
         var lastText = ""
         let turnLimit = max(maxTurns, provider.turnLimit ?? 0)
@@ -319,7 +319,7 @@ package final class DesktopAgent {
             }
             shotOwed = false
             history.append(.assistant(text: outcome.text, calls: outcome.calls))
-            history.append(.results(turnResults, screen: next.failure ?? next.text, image: shot))
+            history.append(.results(turnResults, screen: next.shown, image: shot))
         }
         return DesktopAgentResult(kind: .failed, path: path, summary: "Stopped after \(turnLimit) model turns. " + lastText)
     }

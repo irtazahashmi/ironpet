@@ -61,6 +61,8 @@ final class LiveDesktopAX: DesktopAX {
         }
     }
 
+    var ownAppInFront: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier }
+
     func frontmostApp() -> CaptureApp? {
         let own = ProcessInfo.processInfo.processIdentifier
         let frontApp = NSWorkspace.shared.frontmostApplication

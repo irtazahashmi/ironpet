@@ -41,6 +41,8 @@ package protocol DesktopAX: AnyObject {
     func runningApp(matching query: String) -> CaptureApp?
     /// The app in front, other than ironpet. Nil when there is none or the adapter cannot tell.
     func frontmostApp() -> CaptureApp?
+    /// An ironpet window is in front, so `frontmostApp` is only what was remembered.
+    var ownAppInFront: Bool { get }
     func windows(of app: CaptureApp) -> [DesktopWindowInfo]
     func read(app: CaptureApp, window: DesktopWindowInfo, budget: CaptureReadBudget) -> DesktopRead?
     /// The element's own fields, without children. Nil when the element is gone.
@@ -98,6 +100,7 @@ package protocol DesktopAX: AnyObject {
 
 extension DesktopAX {
     package func frontmostApp() -> CaptureApp? { nil }
+    package var ownAppInFront: Bool { false }
     package var pointerDriver: DesktopPointerDriver? { nil }
     package func allWindows() -> [DesktopWindowRef] { [] }
     package func displays() -> [DesktopDisplay] { [] }
