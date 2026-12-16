@@ -47,6 +47,10 @@ final class WakeWordController {
         listener.onHeard = { text, matched in
             Self.logger.notice("heard \"\(text, privacy: .private)\" matched=\(matched, privacy: .public)")
         }
+        listener.onDroppedForLength = { seconds, peak, average in
+            let line = String(format: "utterance too long, dropped, %.1f s, peak %.0f dB, average %.0f dB", seconds, peak, average)
+            Self.logger.notice("\(line, privacy: .public)")
+        }
         listener.onStatusChange = { status in
             Self.logger.notice("status \(Self.describe(status), privacy: .public)")
         }
