@@ -5,7 +5,8 @@ import IronPetKit
 ///
 /// - The item is read once per run and kept in memory. Reads that start together wait for that one read, so there is at most one
 ///   system prompt. A read on the main thread never prompts.
-/// - A prompt the user refuses is not repeated: later reads throw `SecretStoreError.interactionNeeded` until `unlock()`.
+/// - A prompt the user refuses is not repeated, and a read that found the item needs the user does not prompt by itself: later reads
+///   throw `SecretStoreError.interactionNeeded` until `unlock()`.
 /// - A write needs a successful read first. "Locked" and "unreadable" are never taken for "empty", so a write cannot replace an item
 ///   that was not read. Writes run one at a time and update the item in place.
 /// - Items that earlier versions saved one by one (`legacy`) are read through until `migrateLegacy` has moved them. It deletes an old
@@ -131,9 +132,16 @@ package final class CombinedSecretStore: SecretStore, @unchecked Sendable { // S
     private func load(allowingPrompt: Bool) throws -> Payload {
         if let cached = lock.withLock({ payload }) { return cached }
         if allowingPrompt, lock.withLock({ denied }) { throw SecretStoreError.interactionNeeded }
-        io.lock()
+        guard lockIO() else { throw SecretStoreError.interactionNeeded }
         defer { io.unlock() }
         return try loadLocked(allowingPrompt: allowingPrompt)
+    }
+
+    /// Takes `io`. The main thread only tries: another thread may hold it through a system prompt, and the main thread never waits on one.
+    private func lockIO() -> Bool {
+        if onMainThread() { return io.try() }
+        io.lock()
+        return true
     }
 
     /// With `io` held.
@@ -147,6 +155,9 @@ package final class CombinedSecretStore: SecretStore, @unchecked Sendable { // S
             setAccess(.ready)
             return parsed
         } catch SecretStoreError.interactionNeeded {
+            // A read that was not allowed to prompt found that the item needs the user. From here only `unlock()` asks, so a feature
+            // that reads in the background does not open a dialog of its own before the user pressed the one button.
+            lock.withLock { denied = true }
             setAccess(.needsUnlock)
             throw SecretStoreError.interactionNeeded
         } catch SecretStoreError.denied {
@@ -162,7 +173,7 @@ package final class CombinedSecretStore: SecretStore, @unchecked Sendable { // S
     /// Reads the item (it must be readable), applies `change`, and writes the result in place. The cache changes only after the
     /// backing store accepted the write.
     private func write(_ change: (inout Payload) -> Void) throws {
-        io.lock()
+        guard lockIO() else { throw SecretStoreError.interactionNeeded }
         defer { io.unlock() }
         var next = try loadLocked(allowingPrompt: true)
         let before = next
@@ -183,22 +194,22 @@ package final class CombinedSecretStore: SecretStore, @unchecked Sendable { // S
         if let known = lock.withLock({ legacyKnown }) { return known }
         guard let legacy else { return [] }
         var keys = Set<Key>()
+        var listed = true
         for service in Self.legacyServices {
-            for account in (try? legacy.accounts(service: service)) ?? [] { keys.insert(Key(service: service, account: account)) }
+            do {
+                for account in try legacy.accounts(service: service) { keys.insert(Key(service: service, account: account)) }
+            } catch { listed = false }
         }
-        lock.withLock { legacyKnown = keys }
+        // A listing that failed is not remembered as "no old items": the next call lists again.
+        if listed { lock.withLock { legacyKnown = keys } }
         return keys
     }
 
     private func legacyValue(_ key: Key, allowingPrompt: Bool) throws -> Data? {
         guard let legacy, legacyKeys().contains(key) else { return nil }
-        let mayPrompt = allowingPrompt && !lock.withLock({ legacyDenied.contains(key) }) && !onMainThread()
-        do {
-            return try legacy.get(service: key.service, account: key.account, allowingPrompt: mayPrompt)
-        } catch SecretStoreError.denied {
-            lock.withLock { _ = legacyDenied.insert(key) }
-            throw SecretStoreError.interactionNeeded
-        }
+        // An old item has its own access list, so a read of it could prompt once per item. Only `unlock()` asks, for all of them in
+        // one go. Until then an old item that needs the user answers `interactionNeeded`.
+        return try legacy.get(service: key.service, account: key.account, allowingPrompt: false)
     }
 
     /// Moves the old items into the combined item. With `allowingPrompt` false it moves what the app may read without a dialog and
@@ -215,6 +226,7 @@ package final class CombinedSecretStore: SecretStore, @unchecked Sendable { // S
         }
         var next = current
         var delete: [Key] = []
+        var needsUser = false
         for key in legacyKeys().sorted(by: { $0.text < $1.text }) {
             if current.superseded.contains(key.text) {
                 delete.append(key)
@@ -226,6 +238,8 @@ package final class CombinedSecretStore: SecretStore, @unchecked Sendable { // S
                 value = try legacy.get(service: key.service, account: key.account, allowingPrompt: mayPrompt)
             } catch {
                 if case SecretStoreError.denied = error { lock.withLock { _ = legacyDenied.insert(key) } }
+                if case SecretStoreError.interactionNeeded = error { needsUser = true }
+                if case SecretStoreError.denied = error { needsUser = true }
                 result.kept += 1
                 continue
             }
@@ -234,6 +248,8 @@ package final class CombinedSecretStore: SecretStore, @unchecked Sendable { // S
             if current.items[key.text] == nil { next.items[key.text] = value }
             delete.append(key)
         }
+        // An old item that waits for the user shows the one "Keychain access needed" state, so the one button can ask for it.
+        if needsUser { setAccess(.needsUnlock) }
         if next != current {
             do {
                 try backing.set(JSONEncoder().encode(next), service: Self.service, account: Self.account)
@@ -260,6 +276,7 @@ package final class CombinedSecretStore: SecretStore, @unchecked Sendable { // S
             lock.withLock { payload = cleared }
         }
         lock.withLock { legacyKnown = nil }
+        if allowingPrompt, !needsUser, access == .needsUnlock { setAccess(.ready) }
         return result
     }
 
@@ -272,7 +289,8 @@ package final class CombinedSecretStore: SecretStore, @unchecked Sendable { // S
             legacyDenied = []
         }
         _ = try? load(allowingPrompt: true)
-        if access == .ready { migrateLegacy(allowingPrompt: true) }
+        // The item may be readable while an old item still waits for the user, so go by the cache, not by `access`.
+        if lock.withLock({ payload != nil }) { migrateLegacy(allowingPrompt: true) }
         return access
     }
 }

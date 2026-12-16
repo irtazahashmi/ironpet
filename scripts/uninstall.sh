@@ -52,6 +52,13 @@ if security find-generic-password -s ironpet >/dev/null 2>&1; then
   ok "Deleted the combined secrets item from the Keychain"
 fi
 
+for old in ironpet.api-keys ironpet.builtin-agent ironpet.composio; do
+  if security find-generic-password -s "$old" >/dev/null 2>&1; then
+    while security delete-generic-password -s "$old" >/dev/null 2>&1; do :; done
+    ok "Deleted the $old item of an earlier version from the Keychain"
+  fi
+done
+
 if security find-generic-password -s ironpet.voice >/dev/null 2>&1; then
   while security delete-generic-password -s ironpet.voice >/dev/null 2>&1; do :; done
   ok "Deleted the voice transcription API key from the Keychain"

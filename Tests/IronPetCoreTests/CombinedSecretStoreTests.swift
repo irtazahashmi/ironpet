@@ -16,6 +16,8 @@ final class CombinedSecretStoreTests: XCTestCase {
         var needsUser = false
         var userAllows = true
         var failSets = false
+        /// Writes from this many accepted writes on are refused, as when the app dies between two writes.
+        var failSetsFrom: Int?
         /// Writes are accepted but never stored, so a read back differs.
         var dropWrites = false
         var failDeletes = false
@@ -39,7 +41,7 @@ final class CombinedSecretStoreTests: XCTestCase {
 
         func set(_ value: Data, service: String, account: String) throws {
             try lock.withLock {
-                if failSets { throw CocoaError(.fileWriteNoPermission) }
+                if failSets || (failSetsFrom.map { sets >= $0 } ?? false) { throw CocoaError(.fileWriteNoPermission) }
                 sets += 1
                 if !dropWrites { items["\(service)\u{0}\(account)"] = value }
             }
@@ -331,6 +333,83 @@ final class CombinedSecretStoreTests: XCTestCase {
         XCTAssertNil(text(store(keychain, legacy: legacy), "ironpet.telegram", "bot-token"))
         combined.migrateLegacy(allowingPrompt: false)
         XCTAssertNil(legacy.raw("ironpet.telegram", "bot-token"))
+    }
+
+    func testReadingAnOldItemThatNeedsTheUserNeverPromptsUntilTheUnlock() throws {
+        let keychain = FakeKeychain(), legacy = legacyKeychain()
+        legacy.needsUser = true
+        let combined = store(keychain, legacy: legacy)
+        XCTAssertNil(text(combined, "ironpet.voice", "api-key"))
+        XCTAssertThrowsError(try combined.get(service: "ironpet.voice", account: "api-key"))
+        XCTAssertEqual(combined.migrateLegacy(allowingPrompt: false).kept, 3)
+        XCTAssertEqual(legacy.prompts, 0, "launch never asks for an old item")
+        XCTAssertEqual(combined.access, .needsUnlock, "the one button is offered, though the combined item itself read fine")
+        XCTAssertEqual(combined.unlock(), .ready)
+        XCTAssertEqual(legacy.prompts, 3, "the unlock asks for the old items in one go")
+        XCTAssertEqual(text(combined, "ironpet.voice", "api-key"), "voice-secret")
+    }
+
+    func testAMainThreadCallDoesNotWaitForAThreadThatHoldsTheItem() throws {
+        let keychain = FakeKeychain()
+        try store(keychain).set(Data("v".utf8), service: "ironpet.test", account: "k")
+        keychain.needsUser = true
+        keychain.readDelay = 0.4
+        // One store, and the test body is the main thread, so the background read and the main call share the item lock.
+        let shared = CombinedSecretStore(backing: keychain, legacy: nil, onMainThread: { Thread.isMainThread })
+        try XCTSkipUnless(Thread.isMainThread)
+        let group = DispatchGroup()
+        DispatchQueue.global().async(group: group) { _ = try? shared.get(service: "ironpet.test", account: "k") }
+        Thread.sleep(forTimeInterval: 0.1)
+        let started = Date()
+        XCTAssertThrowsError(try shared.get(service: "ironpet.test", account: "k"))
+        XCTAssertThrowsError(try shared.set(Data("w".utf8), service: "ironpet.test", account: "k"))
+        XCTAssertLessThan(Date().timeIntervalSince(started), 0.2)
+        group.wait()
+    }
+
+    func testABackgroundReadOpensNoDialogOnceTheItemNeededTheUser() throws {
+        let keychain = FakeKeychain()
+        try store(keychain).set(Data("v".utf8), service: "ironpet.test", account: "k")
+        keychain.needsUser = true
+        let combined = store(keychain)
+        // The launch read is not allowed to prompt and finds that the item needs the user.
+        XCTAssertThrowsError(try combined.get(service: "ironpet.test", account: "k", allowingPrompt: false))
+        // A feature that reads later, in the background and with the dialog allowed, does not open one before the button.
+        XCTAssertThrowsError(try combined.get(service: "ironpet.test", account: "k")) { XCTAssertEqual($0 as? SecretStoreError, .interactionNeeded) }
+        XCTAssertThrowsError(try combined.set(Data("w".utf8), service: "ironpet.test", account: "k"))
+        XCTAssertEqual(keychain.prompts, 0)
+        XCTAssertEqual(combined.unlock(), .ready)
+        XCTAssertEqual(keychain.prompts, 1, "the one button asked once")
+        XCTAssertEqual(text(combined, "ironpet.test", "k"), "v")
+    }
+
+    // MARK: S14, the follow-up rewrite
+
+    func testACrashAfterTheOldItemsWereDeletedBeforeTheFollowUpRewriteLosesNothing() throws {
+        let keychain = FakeKeychain(), legacy = legacyKeychain()
+        let combined = store(keychain, legacy: legacy)
+        // The user saved a newer voice key, so the old voice item is stale and the combined item lists it as superseded.
+        try combined.set(Data("newer".utf8), service: "ironpet.voice", account: "api-key")
+        // The migration's one write is accepted. The rewrite that clears the superseded list never happens.
+        keychain.failSetsFrom = keychain.setCount + 1
+        let first = combined.migrateLegacy(allowingPrompt: false)
+        XCTAssertEqual(first.moved, 3)
+        XCTAssertNil(legacy.raw("ironpet.voice", "api-key"))
+        XCTAssertNil(legacy.raw("ironpet.telegram", "bot-token"))
+        XCTAssertNil(legacy.raw("ironpet.sync-peer", "node_a"))
+        keychain.failSetsFrom = nil
+        // The next run starts from what the Keychain holds.
+        let restarted = store(keychain, legacy: legacy)
+        XCTAssertEqual(text(restarted, "ironpet.voice", "api-key"), "newer")
+        XCTAssertEqual(text(restarted, "ironpet.telegram", "bot-token"), "telegram-secret")
+        XCTAssertEqual(text(restarted, "ironpet.sync-peer", "node_a"), "peer-secret")
+        XCTAssertEqual(restarted.migrateLegacy(allowingPrompt: false), CombinedSecretStore.Migration(moved: 0, kept: 0, completed: true))
+        let payload = try XCTUnwrap(keychain.raw(item.0, item.1))
+        let object = try XCTUnwrap(JSONSerialization.jsonObject(with: payload) as? [String: Any])
+        XCTAssertEqual((object["items"] as? [String: Any])?.count, 3, "nothing is duplicated")
+        // A later save and delete still behave.
+        try restarted.delete(service: "ironpet.voice", account: "api-key")
+        XCTAssertNil(text(store(keychain, legacy: legacy), "ironpet.voice", "api-key"))
     }
 
     func testTheAccountsOfAServiceAreListed() throws {

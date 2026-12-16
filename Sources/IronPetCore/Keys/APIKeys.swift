@@ -303,13 +303,14 @@ package final class APIKeys: @unchecked Sendable { // Its fields are immutable. 
     package func remove(_ id: String) -> [APIKeyUse] {
         let affected = uses(of: id)
         let removed = secrets.text(service: Self.service, account: id)
+        // A store that cannot be read or written keeps the value. The entry then stays in the list, so the key is not orphaned.
+        do { try secrets.delete(service: Self.service, account: id) } catch { return [] }
         changing {
             config.update {
                 $0.apiKeys.keys.removeAll { $0.id == id }
                 $0.apiKeys.selected = $0.apiKeys.selected.filter { $0.value != id }
             }
         }
-        try? secrets.delete(service: Self.service, account: id)
         // An earlier item goes with the key only when it is the same key. A different one was never moved and stays.
         for use in affected where removed != nil && legacyValue(use) == removed { deleteLegacy(use) }
         return affected

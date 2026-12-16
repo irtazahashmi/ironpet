@@ -311,6 +311,35 @@ final class SyncMacToMacTests: XCTestCase {
         XCTAssertFalse(clients.keychainAccessNeeded)
     }
 
+    /// S16 (sync half): with every secret in the one Keychain item, a refused item holds the loop and the Devices page offers the one
+    /// button. After the one unlock, `grantKeychainAccess` (what the unlock handler calls) starts the loop with no second prompt.
+    func testTheLoopStartsAfterTheOneUnlockOfTheCombinedItem() async throws {
+        let locked = LockedSecretStore(InMemorySecretStore())
+        let before = CombinedSecretStore(backing: locked, onMainThread: { false })
+        clients.stop()
+        clients = makeClients(secrets: before) { _, _ in }
+        try clients.add(try pairing())
+        clients.stop()
+        let nodeA = try node(a)
+
+        // A new run after an update: the item needs the user, and the launch read may not ask.
+        locked.locked = true
+        let combined = CombinedSecretStore(backing: locked, onMainThread: { false })
+        clients = makeClients(secrets: combined) { _, _ in }
+        clients.start()
+        try await poll { self.clients.keychainAccessNeeded }
+        XCTAssertTrue(clients.keychainAccessNeeded)
+        XCTAssertEqual(clients.running, [], "no loop before the unlock")
+        XCTAssertEqual(locked.promptedReads, 0, "launch asked nothing")
+
+        XCTAssertEqual(combined.unlock(), .ready)
+        XCTAssertEqual(locked.promptedReads, 1, "the one button asked once")
+        await clients.grantKeychainAccess()
+        XCTAssertEqual(clients.running, [nodeA])
+        XCTAssertFalse(clients.keychainAccessNeeded)
+        XCTAssertEqual(locked.promptedReads, 1, "starting the loop asked nothing more")
+    }
+
     /// A change B makes after the first sync reaches A shortly after, through the debounce, not the timer.
     func testALocalChangeOnBReachesAWithoutTheTimer() async throws {
         try clients.add(try pairing())

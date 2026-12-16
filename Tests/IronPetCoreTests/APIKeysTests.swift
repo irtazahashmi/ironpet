@@ -11,6 +11,8 @@ final class APIKeysTests: XCTestCase {
         private let inner = InMemorySecretStore()
         var refuseListWrites = false
         var dropListWrites = false
+        /// Deletes of the items earlier versions saved are refused, as when the app dies before it removes them.
+        var refuseLegacyDeletes = false
         func get(service: String, account: String) throws -> Data? { try inner.get(service: service, account: account) }
         func set(_ value: Data, service: String, account: String) throws {
             if service == APIKeys.service {
@@ -19,7 +21,10 @@ final class APIKeysTests: XCTestCase {
             }
             try inner.set(value, service: service, account: account)
         }
-        func delete(service: String, account: String) throws { try inner.delete(service: service, account: account) }
+        func delete(service: String, account: String) throws {
+            if refuseLegacyDeletes, service != APIKeys.service { throw CocoaError(.fileWriteNoPermission) }
+            try inner.delete(service: service, account: account)
+        }
     }
 
     private func make(_ secrets: SecretStore = FakeSecrets()) -> (APIKeys, ConfigStore, SecretStore) {
@@ -193,6 +198,29 @@ final class APIKeysTests: XCTestCase {
         XCTAssertTrue(report.migrated.isEmpty)
         XCTAssertEqual(keys.keys.count, 1)
         XCTAssertNil(secrets.text(service: VoiceKey.service, account: VoiceKey.account))
+    }
+
+    func testACrashBetweenTheConfigWriteAndTheOldItemDeleteLosesNothingAndAddsNothing() async throws {
+        let secrets = FakeSecrets()
+        VoiceKey(store: secrets).save("sk-voice-test")
+        BuiltinAgentKeys(store: secrets).save("sk-ant-test", for: .anthropic)
+        let (keys, config, _) = make(secrets)
+        // The new copies are written, read back and recorded in the config. Then the process dies before it deletes the old items.
+        secrets.refuseLegacyDeletes = true
+        _ = await keys.migrate()
+        XCTAssertEqual(secrets.text(service: VoiceKey.service, account: VoiceKey.account), "sk-voice-test", "the old item is still there")
+        XCTAssertEqual(keys.selectedValue(for: .voice), "sk-voice-test")
+        // The next run starts with the same config and Keychain.
+        secrets.refuseLegacyDeletes = false
+        let restarted = APIKeys(secrets: secrets, config: config)
+        let report = await restarted.migrate()
+        XCTAssertTrue(report.migrated.isEmpty, "the keys were recorded by the earlier run")
+        XCTAssertTrue(report.failed.isEmpty)
+        XCTAssertEqual(restarted.keys.count, 2, "nothing is added twice")
+        XCTAssertNil(secrets.text(service: VoiceKey.service, account: VoiceKey.account), "the rerun finishes the delete")
+        XCTAssertNil(BuiltinAgentKeys(store: secrets).load(.anthropic))
+        XCTAssertEqual(restarted.value(for: .voice), "sk-voice-test")
+        XCTAssertEqual(restarted.value(for: .builtinAnthropic), "sk-ant-test")
     }
 
     func testAMigratedKeyThatTheUserChangedKeepsTheOlderItem() async throws {
