@@ -1,8 +1,8 @@
 import Foundation
 
 /// The Today screen of a Mac (the brief and the recap) as the phone draws it. A Mac logs one `today` record for each kind under
-/// `<node>/<kind>` and replaces its fields when the lists change. Nothing deletes a record, so the log holds two records per Mac and
-/// grows only by the changed fields of the latest rebuild.
+/// `<node>/<kind>` and replaces its fields when the lists change. Nothing deletes a record, so the log holds two records per Mac, and
+/// keeps only the latest change of each field.
 ///
 /// The phone cannot build Today itself: the recap reads the Mac's activity log (finished turns, resolved alerts), which no record
 /// carries, and `BriefBuilder` is not part of the iOS app. The fields are what the rows draw, each text cut to a length, and a list
@@ -46,7 +46,15 @@ extension SyncLog {
 
     /// Logs one kind of this node. The log writes only the fields whose value differs. Does nothing when the database has no change log.
     package static func logToday(_ db: Database.Connection, _ list: RemoteToday, node: String, now: Date = Date()) throws {
-        try log(db, Snapshot(type: today, id: todayID(node: node, kind: list.kind), fields: todayFields(list)), agent: nil, now: now)
+        let id = todayID(node: node, kind: list.kind)
+        try log(db, Snapshot(type: today, id: id, fields: todayFields(list)), agent: nil, now: now)
+        // A field's older values are of no use to a node that has not synced: the latest one replaces them. Without this, every
+        // rebuild would keep tens of KB of superseded `sections` for good.
+        try db.execute("""
+            DELETE FROM sync_changes WHERE record_type = ? AND record_id = ? AND NOT EXISTS (
+                SELECT 1 FROM sync_versions v WHERE v.record_type = sync_changes.record_type AND v.record_id = sync_changes.record_id
+                AND v.field = sync_changes.field AND v.version = sync_changes.version)
+            """, [today, id])
     }
 
     /// One kind of the Mac `node` as that Mac logged it. Nil before the Mac logged it, and for a record

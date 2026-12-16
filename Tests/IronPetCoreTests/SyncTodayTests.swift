@@ -106,6 +106,7 @@ final class SyncTodayTests: XCTestCase {
         XCTAssertTrue(deletes.isEmpty)
         let versions = try mac.database.read { try $0.rows("SELECT COUNT(*) FROM sync_versions WHERE record_type = ?", [SyncLog.today]).first?.first as? Int64 }
         XCTAssertEqual(versions, 6, "three fields for each record")
+        XCTAssertEqual(mac.todayRows, 6, "only the latest change of each field stays, not every rebuild")
     }
 
     // MARK: Bounds and privacy
