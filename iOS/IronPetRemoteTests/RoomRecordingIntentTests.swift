@@ -1,3 +1,4 @@
+import ActivityKit
 import AppIntents
 import IronPetIntents
 import IronPetKit
@@ -40,7 +41,7 @@ private final class CountingActivity: RecordingActivityControlling {
     /// Whether the system shows the activity. False models Live Activities turned off or refused in the background.
     var shows = true
     var onStart: () -> Void = {}
-    func start(startedAt: Date) -> Bool { starts += 1; onStart(); return shows }
+    func start(startedAt: Date) -> LiveActivityStart { starts += 1; onStart(); return shows ? .shown : .disabled }
     func update(_ content: MeetingRecordingAttributes.ContentState) {}
     func end(_ content: MeetingRecordingAttributes.ContentState) {}
 }
@@ -59,7 +60,7 @@ private final class HangingMic: MicSource {
 
 @MainActor
 private final class FakeActivity: RecordingActivityControlling {
-    func start(startedAt: Date) -> Bool { true }
+    func start(startedAt: Date) -> LiveActivityStart { .shown }
     func update(_ content: MeetingRecordingAttributes.ContentState) {}
     func end(_ content: MeetingRecordingAttributes.ContentState) {}
 }
@@ -341,6 +342,8 @@ final class RoomRecordingIntentTests: XCTestCase {
         _ = try await off.perform()
         XCTAssertEqual(recorder.stops, 1)
         XCTAssertTrue(SetRoomRecordingIntent() is any AudioRecordingIntent)
+        XCTAssertTrue(SetRoomRecordingIntent() is any LiveActivityIntent, "iOS starts a Live Activity from the background only for a LiveActivityIntent (#1021)")
+        XCTAssertFalse(SetRoomRecordingIntent.openAppWhenRun)
     }
 
     // S1, S3, S4: no tabs registered, the mode's fallback recorder runs the request.
@@ -400,6 +403,33 @@ final class RoomRecordingIntentTests: XCTestCase {
         XCTAssertEqual(order, ["activity", "mic"])
         XCTAssertTrue(recorder.isRecording)
         XCTAssertEqual(activity.starts, 1)
+    }
+
+    // S1 (#1021)
+    @available(iOS 18.0, *)
+    func testTheToggleIntentIsALiveActivityIntentThatDoesNotOpenTheApp() {
+        XCTAssertTrue(ToggleRoomRecordingIntent() is any AudioRecordingIntent)
+        XCTAssertTrue(ToggleRoomRecordingIntent() is any LiveActivityIntent)
+        XCTAssertFalse(ToggleRoomRecordingIntent.openAppWhenRun)
+    }
+
+    // S3 (#1021): a request iOS refuses names the reason and keeps the error, and the microphone never starts.
+    func testARefusedLiveActivityNamesTheReasonAndTheRecordingDoesNotStart() async throws {
+        for (error, expected) in [(ActivityAuthorizationError.visibility, "background"), (.targetMaximumExceeded, "most Live Activities")] {
+            RecordingLaunch.shared.reset()
+            var micStarted = false
+            let activity = RecordingActivity(enabled: { true }, request: { _, _ in throw error })
+            let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings-\(expected.count)"))
+            let recorder = MeetingRecorder(queue: queue, makeSource: { micStarted = true; return ScriptedMic() }, activity: activity, control: state())
+            RecordingLaunch.shared.fallback = { recorder }
+            let result = await RecordingLaunch.shared.toggle()
+            XCTAssertNil(result)
+            XCTAssertFalse(micStarted)
+            guard case .failed(let reason) = RecordingIntentError.current else { return XCTFail("expected a failure with a reason") }
+            XCTAssertTrue(reason.contains("iOS refused the Live Activity"), reason)
+            XCTAssertTrue(reason.contains(expected), reason)
+            XCTAssertFalse(reason.contains("Settings"), "the setting is not the cause: \(reason)")
+        }
     }
 
     func testTheIntentFailsAndNeverStartsTheMicrophoneWhenNoLiveActivityShows() async throws {

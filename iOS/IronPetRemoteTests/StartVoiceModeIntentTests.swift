@@ -1,3 +1,4 @@
+import ActivityKit
 import AppIntents
 import AVFoundation
 import IronPetKit
@@ -62,9 +63,15 @@ private final class FakeActivity: VoiceActivityControlling {
     var lastEnd: VoiceListeningAttributes.ContentState?
     var onStart: () -> Void = {}
     var shows = true
-    func start() -> Bool { starts += 1; onStart(); return shows }
+    /// True from a start that showed until the end, as the real activity: a second start while it runs changes nothing.
+    var live = false
+    func start() -> LiveActivityStart {
+        if live { return .shown }
+        starts += 1; onStart(); live = shows
+        return shows ? .shown : .disabled
+    }
     func update(_ content: VoiceListeningAttributes.ContentState) { contents.append(content) }
-    func end(_ content: VoiceListeningAttributes.ContentState) { ends += 1; lastEnd = content }
+    func end(_ content: VoiceListeningAttributes.ContentState) { ends += 1; lastEnd = content; live = false }
 }
 
 /// The Action button and lock screen entry to voice mode. What only a real phone can show (the button, the locked screen, the
@@ -167,6 +174,85 @@ final class StartVoiceModeIntentTests: XCTestCase {
         useModel(sockets: [FakeChannel()], mic: mic)
         _ = await VoiceLaunch.shared.start()
         XCTAssertEqual(order, ["activity", "mic"], "iOS refuses a background recording session before the Live Activity shows")
+    }
+
+    // S5 (#1021): the Chat tab calls the model directly, with no VoiceLaunch.start, and still gets the activity.
+    func testVoiceModeStartedFromTheChatTabShowsTheLiveActivityAndEndsItOnStop() async throws {
+        useModel(sockets: [FakeChannel()])
+        let device = try XCTUnwrap(VoiceLaunch.shared.credentials())
+        let model = VoiceLaunch.shared.model(for: IronPetClient(endpoint: device.endpoint, token: device.token))
+        XCTAssertEqual(activity.starts, 0)
+        await model.voiceModeTapped()
+        XCTAssertTrue(model.voiceModeOn)
+        XCTAssertEqual(activity.starts, 1, "the activity shows once the microphone is open")
+        await model.voiceModeTapped()
+        XCTAssertEqual(activity.ends, 1)
+        XCTAssertEqual(activity.lastEnd?.phase, .stopped)
+    }
+
+    // S6 (#1021): a start that fails never shows an activity, and a failure after the start ends it with the reason.
+    func testNoActivityShowsWhenTheMicrophoneFailsToStart() async throws {
+        useModel(sockets: [FakeChannel()], mic: FakeMic(error: MicError.denied))
+        let device = try XCTUnwrap(VoiceLaunch.shared.credentials())
+        let model = VoiceLaunch.shared.model(for: IronPetClient(endpoint: device.endpoint, token: device.token))
+        await model.voiceModeTapped()
+        XCTAssertFalse(model.voiceModeOn)
+        XCTAssertEqual(activity.starts, 0, "it never claims to listen when the microphone is not open")
+    }
+
+    // S6 (#1021): the microphone dies after voice mode started listening. The activity ends and says why.
+    func testTheActivityEndsWithTheReasonWhenTheMicrophoneDiesMidSession() async throws {
+        let mic = FakeMic()
+        useModel(sockets: [FakeChannel()], mic: mic)
+        let device = try XCTUnwrap(VoiceLaunch.shared.credentials())
+        let model = VoiceLaunch.shared.model(for: IronPetClient(endpoint: device.endpoint, token: device.token))
+        await model.voiceModeTapped()
+        XCTAssertTrue(model.voiceModeOn)
+        XCTAssertEqual(activity.ends, 0)
+        let reason = "The microphone was taken by a call."
+        let died = try XCTUnwrap(mic.onFailure)
+        died(reason)
+        for _ in 0..<100 where activity.ends == 0 { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertFalse(model.voiceModeOn)
+        XCTAssertEqual(activity.ends, 1, "it never claims to listen after the microphone is gone")
+        XCTAssertEqual(activity.lastEnd?.phase, .failed)
+        XCTAssertEqual(activity.lastEnd?.detail, reason)
+    }
+
+    // S1 (#1021)
+    @available(iOS 18.0, *)
+    func testTheIntentIsALiveActivityIntentThatDoesNotOpenTheApp() {
+        XCTAssertTrue(StartVoiceModeIntent() is any AudioRecordingIntent)
+        XCTAssertTrue(StartVoiceModeIntent() is any LiveActivityIntent)
+        XCTAssertFalse(StartVoiceModeIntent.openAppWhenRun)
+    }
+
+    // S2 (#1021)
+    func testTurnedOffLiveActivitiesSendThePersonToSettings() async {
+        VoiceLaunch.shared.activity = VoiceListeningActivity(enabled: { false }, request: { _, _ in throw ActivityAuthorizationError.visibility })
+        useModel(sockets: [FakeChannel()])
+        let failure = await VoiceLaunch.shared.start(requireActivity: true)
+        XCTAssertEqual(failure, .liveActivityUnavailable)
+        XCTAssertTrue(String(localized: VoiceStartFailure.liveActivityUnavailable.localizedStringResource).contains("Settings > IronPet"))
+    }
+
+    // S3 (#1021)
+    func testARefusedLiveActivityNamesTheReasonAndKeepsTheError() async throws {
+        let cases: [(ActivityAuthorizationError, String)] = [(.visibility, "background"), (.targetMaximumExceeded, "most Live Activities"), (.globalMaximumExceeded, "phone already shows")]
+        for (error, expected) in cases {
+            VoiceLaunch.shared.activity = VoiceListeningActivity(enabled: { true }, request: { _, _ in throw error })
+            useModel(sockets: [FakeChannel()])
+            let failure = await VoiceLaunch.shared.start(requireActivity: true)
+            guard case .liveActivityRefused(let reason)? = failure else { return XCTFail("expected a refusal, got \(String(describing: failure))") }
+            XCTAssertTrue(reason.contains(expected), reason)
+            let text = String(localized: VoiceStartFailure.liveActivityRefused(reason).localizedStringResource)
+            XCTAssertTrue(text.contains("iOS refused the Live Activity"), text)
+            XCTAssertFalse(text.contains("Settings"), text)
+        }
+        let refusal = LiveActivityRefusal(ActivityAuthorizationError.visibility)
+        XCTAssertEqual(refusal.domain, (ActivityAuthorizationError.visibility as NSError).domain)
+        XCTAssertEqual(refusal.code, (ActivityAuthorizationError.visibility as NSError).code)
+        XCTAssertTrue(refusal.logText.contains(refusal.domain))
     }
 
     func testAnIntentFailsWithoutAMicrophoneStartWhenNoLiveActivityShows() async {

@@ -167,9 +167,10 @@ enum RecordingIntentError: Error, CustomLocalizedStringResourceConvertible {
 
 /// The Action button and lock screen entry to a room recording. The first run starts it, the next run stops it.
 /// `AudioRecordingIntent` lets the system run it in the app's process in the background, with the microphone, without unlocking
-/// the phone. Needs iOS 18; on iOS 17 the shortcut is not offered.
+/// the phone. `LiveActivityIntent` lets it start the Live Activity from the background (#1021). Needs iOS 18; on iOS 17 the shortcut is
+/// not offered.
 @available(iOS 18.0, *)
-struct ToggleRoomRecordingIntent: AudioRecordingIntent {
+struct ToggleRoomRecordingIntent: AudioRecordingIntent, LiveActivityIntent {
     static let title: LocalizedStringResource = "Start IronPet recording"
     // App Store Connect rejects intent metadata that names an Apple product (ITMS-90626), so no "Mac" or "iPhone" here.
     static let description = IntentDescription("Records the room and saves the audio as a meeting. Run it again to stop.")

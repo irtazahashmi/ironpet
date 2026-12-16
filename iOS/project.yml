@@ -132,6 +132,8 @@ targets:
       - IronPetRemote/ActivityThrottle.swift
       # The voice mode Live Activity: its attributes and the Stop intent.
       - IronPetRemote/Voice/VoiceListeningActivity.swift
+      # How a request to show a Live Activity ended, which both activity classes return.
+      - IronPetRemote/LiveActivityStart.swift
     dependencies:
       - package: IronPetKit
         product: IronPetKit

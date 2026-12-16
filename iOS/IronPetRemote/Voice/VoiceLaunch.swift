@@ -11,6 +11,7 @@ enum VoiceStartFailure: Error, Equatable, CustomLocalizedStringResourceConvertib
     case microphoneInterrupted
     case microphoneUnavailable(String)
     case liveActivityUnavailable
+    case liveActivityRefused(String)
 
     var localizedStringResource: LocalizedStringResource {
         switch self {
@@ -21,6 +22,7 @@ enum VoiceStartFailure: Error, Equatable, CustomLocalizedStringResourceConvertib
         case .microphoneInterrupted: "The microphone was interrupted by the system, for example by a call or Siri. Try again."
         case .microphoneUnavailable(let reason): "The microphone is not available: \(reason)"
         case .liveActivityUnavailable: "IronPet needs Live Activities to listen from the background. Turn them on in Settings > IronPet."
+        case .liveActivityRefused(let reason): "iOS refused the Live Activity that listening from the background needs: \(reason)"
         }
     }
 }
@@ -51,6 +53,8 @@ final class VoiceLaunch {
 
     private var current: (token: String?, model: VoiceModel)?
     private var stopObserver: NSObjectProtocol?
+    /// The voice model of the phone's own agent, which the tabs build themselves. The Stop button of the activity stops it too.
+    private weak var phone: VoiceModel?
 
     init() {
         stopObserver = NotificationCenter.default.addObserver(forName: .stopVoiceMode, object: nil, queue: .main) { [weak self] _ in
@@ -69,6 +73,7 @@ final class VoiceLaunch {
         }
         let model = makeModel(client)
         current = (client.token, model)
+        attachActivity(to: model)
         return model
     }
 
@@ -86,24 +91,23 @@ final class VoiceLaunch {
         // iOS activates the recording session of an AudioRecordingIntent from the background only while a Live Activity shows it,
         // so the activity starts before the session does.
         let shown = activity.start()
-        if !shown {
-            Self.logger.error("Live Activities are unavailable, so iOS may refuse the microphone from the background")
-            if requireActivity { return .liveActivityUnavailable }
+        if !shown.isShown {
+            Self.logger.error("the Live Activity did not show, so iOS may refuse the microphone from the background")
+            if requireActivity {
+                switch shown {
+                case .refused(let refusal): return .liveActivityRefused(refusal.reason)
+                default: return .liveActivityUnavailable
+                }
+            }
         }
         LaunchGate.shared.enter()
         defer { LaunchGate.shared.leave() }
-        let throttle = ActivityThrottle<VoiceListeningAttributes.ContentState>(now: now, schedule: schedule) { [weak self] in self?.activity.update($0) }
-        model.onActivity = { throttle.submit($0) }
         let started = await startWithin(model, timeout: requireActivity ? Self.startTimeout : nil)
         guard started == true else {
             activity.end()
             let failure: VoiceStartFailure = started == nil ? .microphoneUnavailable("it did not start in time.") : model.startFailure ?? .macUnreachable
             Self.logger.error("voice mode did not start: \(String(describing: failure), privacy: .public)")
             return failure
-        }
-        model.onVoiceModeChange = { [weak self, weak model] on in
-            // The model sets the reason before it turns voice mode off, so the last content already names it.
-            if !on { self?.endActivity(model) }
         }
         Self.logger.info("voice mode listens")
         return nil
@@ -132,6 +136,26 @@ final class VoiceLaunch {
         return nil
     }
 
+    /// The one path of the listening Live Activity, for every way voice mode starts (the pet, the Chat tab, the Action button, a
+    /// shortcut). The model turns voice mode on only once the microphone is open, so the activity never claims a listening that does not
+    /// run. It ends, with the reason when there is one, when voice mode turns off, whether the person stopped it or it failed.
+    func attachActivity(to model: VoiceModel) {
+        if model !== current?.model { phone = model }
+        let throttle = ActivityThrottle<VoiceListeningAttributes.ContentState>(now: { [weak self] in self?.now() ?? Date() },
+                                                                                 schedule: { [weak self] delay, run in (self?.schedule ?? sleepThenRun)(delay, run) }) { [weak self] in self?.activity.update($0) }
+        model.onActivity = { throttle.submit($0) }
+        model.onVoiceModeChange = { [weak self, weak model] on in
+            guard let self else { return }
+            if on {
+                // A request from the system started it already, and `start()` then returns `.shown` at once.
+                _ = self.activity.start()
+            } else {
+                // The model sets the reason before it turns voice mode off, so the last content already names it.
+                self.endActivity(model)
+            }
+        }
+    }
+
     private func endActivity(_ model: VoiceModel?) {
         let content = model.map { VoiceActivityMapping.content($0.activitySnapshot) } ?? .init(phase: .stopped)
         activity.end(content)
@@ -151,7 +175,7 @@ final class VoiceLaunch {
 
     /// The Stop button of the Live Activity.
     func stop() async {
-        guard let model = current?.model, model.voiceModeOn else {
+        guard let model = [current?.model, phone].lazy.compactMap({ $0 }).first(where: \.voiceModeOn) else {
             activity.end()
             return
         }

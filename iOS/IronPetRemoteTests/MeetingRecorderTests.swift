@@ -30,7 +30,7 @@ private final class DeniedMic: MicSource {
 private final class FakeActivity: RecordingActivityControlling {
     private(set) var started: [Date] = []
     private(set) var ended = 0
-    func start(startedAt: Date) -> Bool { started.append(startedAt); return true }
+    func start(startedAt: Date) -> LiveActivityStart { started.append(startedAt); return .shown }
     private(set) var updates: [MeetingRecordingAttributes.ContentState] = []
     private(set) var last: MeetingRecordingAttributes.ContentState?
     func update(_ content: MeetingRecordingAttributes.ContentState) { updates.append(content) }
