@@ -3,11 +3,25 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { rows, sheet, type Row } from "@/components/ghost/atlas";
 
-type StepId = "ask" | "remember" | "acts" | "charge";
+type StepId = "ask" | "sees" | "remember" | "acts" | "charge";
 
 type Bullet = {
   tone: "blue" | "peach" | "violet";
-  icon: "mic" | "screen" | "phone" | "book" | "wave" | "folder" | "terminal" | "pen" | "radar" | "pause" | "key";
+  icon:
+    | "mic"
+    | "eye"
+    | "crop"
+    | "shield"
+    | "phone"
+    | "book"
+    | "wave"
+    | "folder"
+    | "terminal"
+    | "pen"
+    | "radar"
+    | "pause"
+    | "key"
+    | "spark";
   text: string;
 };
 
@@ -15,7 +29,7 @@ type Step = {
   id: StepId;
   title: string;
   summary: string;
-  aura: "ask" | "remember" | "acts" | "charge";
+  aura: "ask" | "sees" | "remember" | "acts" | "charge";
   spriteRow: Row;
   bullets: Bullet[];
 };
@@ -24,13 +38,25 @@ const steps: Step[] = [
   {
     id: "ask",
     title: "Ask",
-    summary: "Click Ghost, press ⌥⌘G, or say \"Hey Ghost\". Type or talk from your Mac or iPhone.",
+    summary: "Click Ghost, press ⌥⌘G, or say \"Hey Ghost\" on your Mac or iPhone.",
     aura: "ask",
     spriteRow: rows.waving,
     bullets: [
       { tone: "blue", icon: "mic", text: "Talk hands-free or type in any window" },
-      { tone: "peach", icon: "screen", text: "Press ⇧⌥⌘G to ask about what's on screen" },
+      { tone: "peach", icon: "spark", text: "Runs on the model or coding agent you pick" },
       { tone: "violet", icon: "phone", text: "Pick up the same chat from your iPhone" },
+    ],
+  },
+  {
+    id: "sees",
+    title: "It sees",
+    summary: "Reads your front window or a region you drag when you ask, never behind your back.",
+    aura: "sees",
+    spriteRow: rows.review,
+    bullets: [
+      { tone: "blue", icon: "eye", text: "Press ⇧⌥⌘G to ask about the active window" },
+      { tone: "peach", icon: "crop", text: "Drag around any chart, email, or error" },
+      { tone: "violet", icon: "shield", text: "Redacts secrets locally; screen capture stays opt-in" },
     ],
   },
   {
@@ -48,7 +74,7 @@ const steps: Step[] = [
   {
     id: "acts",
     title: "It acts",
-    summary: "Tracks coding agents, drafts replies in any app, and runs quiet background watchers.",
+    summary: "Tracks coding agents, drafts replies in any app, and runs quiet watchers.",
     aura: "acts",
     spriteRow: rows.jumping,
     bullets: [
@@ -80,11 +106,29 @@ function BulletIcon({ icon }: { icon: Bullet["icon"] }) {
           <path d="M3.75 7.5a4.25 4.25 0 0 0 8.5 0M8 11.75v2" />
         </svg>
       );
-    case "screen":
+    case "eye":
       return (
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
-          <rect x="2" y="3" width="12" height="8.5" rx="1.75" />
-          <path d="M5.75 13.75h4.5M8 11.5v2.25" />
+          <path d="M1.75 8s2.25-4 6.25-4 6.25 4 6.25 4-2.25 4-6.25 4-6.25-4-6.25-4Z" />
+          <circle cx="8" cy="8" r="1.75" />
+        </svg>
+      );
+    case "crop":
+      return (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4.5 2v9.5H14M2 4.5h9.5V14" />
+        </svg>
+      );
+    case "shield":
+      return (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M8 1.75 13 3.75v4c0 3-2.1 5.25-5 6.5-2.9-1.25-5-3.5-5-6.5v-4L8 1.75Z" />
+        </svg>
+      );
+    case "spark":
+      return (
+        <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M8 2.25 9.35 6.65 13.75 8 9.35 9.35 8 13.75 6.65 9.35 2.25 8 6.65 6.65 8 2.25Z" />
         </svg>
       );
     case "phone":
@@ -172,7 +216,7 @@ function StepSprite({ row }: { row: Row }) {
     return () => clearTimeout(timer);
   }, [row]);
 
-  const spriteScale = 0.48;
+  const spriteScale = 0.44;
   const w = 192 * spriteScale;
   const h = 208 * spriteScale;
   const bgW = 1536 * spriteScale;
@@ -217,11 +261,11 @@ function MiniCard({
 }
 
 export function HowItWorks() {
-  const [activeId, setActiveId] = useState<StepId>("remember");
+  const [activeId, setActiveId] = useState<StepId>("sees");
   const [approval, setApproval] = useState<"pending" | "allowed" | "denied">("pending");
 
   return (
-    <div className="how-cards" role="region" aria-label="How ironpet works in four steps">
+    <div className="how-cards" role="region" aria-label="How ironpet works in five steps">
       {steps.map((step, index) => {
         const isActive = step.id === activeId;
         return (
@@ -285,6 +329,35 @@ export function HowItWorks() {
                             <span>Front window · Lighthouse repo</span>
                           </div>
                           <span className="how-mini-pill">Ready</span>
+                        </div>
+                      </MiniCard>
+                    )}
+
+                    {step.id === "sees" && (
+                      <MiniCard label="Screen → Ghost" time="10:50">
+                        <div className="how-mini-row">
+                          <span className="how-mini-glyph is-warm" aria-hidden="true">
+                            <i />
+                            <i />
+                            <i />
+                          </span>
+                          <div className="how-mini-copy">
+                            <strong>Q3 Budget.xlsx · Selected region</strong>
+                            <span>Cloud hosting +24% highlighted</span>
+                          </div>
+                          <span className="how-mini-pill is-warm">Shared</span>
+                        </div>
+                        <div className="how-mini-row">
+                          <span className="how-mini-glyph is-muted" aria-hidden="true">
+                            <i />
+                            <i />
+                            <i />
+                          </span>
+                          <div className="how-mini-copy">
+                            <strong>API keys &amp; passwords</strong>
+                            <span>Redacted locally before sending</span>
+                          </div>
+                          <span className="how-mini-pill">Skipped</span>
                         </div>
                       </MiniCard>
                     )}

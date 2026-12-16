@@ -132,10 +132,10 @@ export default async function Home() {
           <h2 id="how-title" className="how-heading">
             From a question to done,
             <br />
-            in four steps
+            in five steps
           </h2>
           <p className="how-sub">
-            You talk or type. ironpet pulls your local context, works across your apps and agents, and asks before
+            You talk or type. ironpet sees what you share, remembers your work, acts across your apps, and asks before
             anything you can&apos;t undo.
           </p>
           <a className="how-cta" href={site.repo} target="_blank" rel="noreferrer">

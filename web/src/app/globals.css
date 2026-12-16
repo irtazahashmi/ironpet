@@ -4130,15 +4130,15 @@ kbd {
 .how-cards {
   display: flex;
   align-items: stretch;
-  gap: 14px;
-  min-height: 472px;
+  gap: 12px;
+  min-height: 468px;
 }
 
 .how-card {
   position: relative;
   flex: 1 1 0;
   min-width: 0;
-  border-radius: 26px;
+  border-radius: 24px;
   background: var(--surface-raised);
   border: 1px solid rgb(28 32 38 / 6%);
   box-shadow:
@@ -4159,7 +4159,7 @@ kbd {
 }
 
 .how-card.is-active {
-  flex: 1.95 1 0;
+  flex: 2.35 1 0;
   cursor: default;
   border-color: rgb(28 32 38 / 8%);
   box-shadow:
@@ -4167,13 +4167,13 @@ kbd {
     0 24px 52px -20px rgb(30 58 138 / 18%);
 }
 
-/* Subtle white bridge notches linking the 4 steps horizontally */
+/* Subtle white bridge notches linking the 5 steps horizontally */
 .how-card-bridge {
   position: absolute;
-  top: 76px;
-  right: -15px;
-  width: 16px;
-  height: 28px;
+  top: 74px;
+  right: -13px;
+  width: 14px;
+  height: 26px;
   background: var(--surface-raised);
   z-index: 2;
   pointer-events: none;
@@ -4185,7 +4185,7 @@ kbd {
 .how-card-inner {
   position: relative;
   height: 100%;
-  border-radius: 26px;
+  border-radius: 24px;
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -4212,37 +4212,43 @@ kbd {
   width: 100%;
   border: 0;
   background: transparent;
-  padding: 26px 24px 0;
+  padding: 24px 20px 0;
   text-align: left;
   cursor: pointer;
   color: inherit;
   font: inherit;
   display: grid;
-  gap: 10px;
+  gap: 9px;
 }
 
 .how-card.is-active .how-card-head {
+  padding: 26px 24px 0;
   cursor: default;
 }
 
 .how-card-title {
   margin: 0;
   font-family: var(--font-display);
-  font-size: 23px;
+  font-size: 21px;
   font-weight: 700;
   letter-spacing: -0.025em;
   line-height: 1.15;
   color: var(--ink);
 }
 
+.how-card.is-active .how-card-title {
+  font-size: 24px;
+}
+
 .how-card-summary {
   margin: 0;
-  font-size: 14px;
-  line-height: 1.5;
+  font-size: 13.5px;
+  line-height: 1.48;
   color: var(--muted);
 }
 
 .how-card.is-active .how-card-summary {
+  font-size: 14px;
   max-width: 44ch;
 }
 
@@ -4583,111 +4589,7 @@ kbd {
   background: #1d4ed8;
 }
 
-@media (prefers-color-scheme: dark) {
-  .how-card {
-    border-color: var(--line);
-    box-shadow: 0 14px 36px -18px rgb(0 0 0 / 55%);
-  }
-
-  .how-card-bridge {
-    box-shadow:
-      inset 0 1px 0 var(--line),
-      inset 0 -1px 0 var(--line);
-  }
-
-  .how-card.is-active .how-card-inner::after {
-    background:
-      radial-gradient(85% 95% at 14% 100%, rgb(59 130 246 / 26%), transparent 66%),
-      radial-gradient(85% 95% at 88% 100%, rgb(249 115 22 / 22%), transparent 66%);
-  }
-
-  .how-card-bullets::before {
-    background: rgb(255 255 255 / 12%);
-  }
-
-  .how-bullet-icon.is-blue {
-    background: rgb(59 130 246 / 22%);
-    color: #93c5fd;
-  }
-
-  .how-bullet-icon.is-peach {
-    background: rgb(249 115 22 / 22%);
-    color: #fdba74;
-  }
-
-  .how-bullet-icon.is-violet {
-    background: rgb(139 92 246 / 24%);
-    color: #c4b5fd;
-  }
-
-  .how-aura-blob.is-left {
-    background: linear-gradient(155deg, rgb(96 130 230 / 26%), rgb(96 130 230 / 4%));
-  }
-
-  .how-aura-blob.is-right {
-    background: linear-gradient(145deg, rgb(249 145 92 / 24%), rgb(249 145 92 / 4%));
-  }
-
-  .how-mini-card {
-    background: rgb(22 25 32 / 90%);
-    border-color: rgb(255 255 255 / 12%);
-  }
-
-  .how-mini-card-head {
-    border-bottom-color: rgb(255 255 255 / 9%);
-    color: #f1f5f9;
-  }
-
-  .how-mini-card-time {
-    color: #94a3b8;
-  }
-
-  .how-mini-row {
-    background: rgb(255 255 255 / 5%);
-    border-color: rgb(255 255 255 / 8%);
-  }
-
-  .how-mini-glyph {
-    background: rgb(255 255 255 / 7%);
-    border-color: rgb(255 255 255 / 10%);
-  }
-
-  .how-mini-glyph i {
-    background: rgb(255 255 255 / 26%);
-  }
-
-  .how-mini-copy strong,
-  .how-mini-copy code {
-    color: #f8fafc;
-  }
-
-  .how-mini-copy span {
-    color: #94a3b8;
-  }
-
-  .how-mini-pill {
-    background: rgb(255 255 255 / 10%);
-    color: #cbd5e1;
-  }
-
-  .how-mini-pill.is-warm {
-    background: rgb(249 115 22 / 22%);
-    color: #fdba74;
-  }
-
-  .how-mini-pill.is-green {
-    background: rgb(34 197 94 / 22%);
-    color: #86efac;
-  }
-
-  .how-mini-btn {
-    background: rgb(255 255 255 / 10%);
-    border-color: rgb(255 255 255 / 14%);
-    color: #f1f5f9;
-  }
-}
-
-@media (max-width: 980px) {
+@media (max-width: 1020px) {
   .how-cards {
     display: grid;
     grid-template-columns: 1fr;
