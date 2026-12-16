@@ -55,6 +55,18 @@ final class RemoteChatTests: XCTestCase {
     private func post(_ path: String, _ body: [String: Any] = [:]) async throws -> RemoteReply { try await h.request("POST", path, token: token, body: body) }
     private func items(_ reply: RemoteReply) -> [[String: Any]] { reply.json["items"] as? [[String: Any]] ?? [] }
 
+    func testADictatedMessageFromThePhoneCarriesTheSpokenMarkerAndATypedOneDoesNot() async throws {
+        _ = try await post("/v1/chat/current/messages", ["text": "dictated words", "voice_input": true])
+        await settle()
+        XCTAssertTrue(turns.first?.prompt.contains(WordListAgent.spokenMarker) == true, turns.first?.prompt ?? "no turn")
+        deliver[0](.finished(error: nil))
+        await settle()
+        _ = try await post("/v1/chat/current/messages", ["text": "typed words"])
+        await settle()
+        XCTAssertEqual(turns.count, 2)
+        XCTAssertFalse(turns[1].prompt.contains(WordListAgent.spokenMarker))
+    }
+
     // ETag: the same chat answers 304 to the ETag the phone saved, and a changed chat answers 200 with a new one.
     func testEachNewItemGetsALaterOrderAndJSONCarriesIt() {
         let first = ChatItem(kind: .user("a")), second = ChatItem(kind: .assistant("b"), date: first.date)

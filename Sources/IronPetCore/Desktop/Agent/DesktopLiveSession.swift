@@ -116,6 +116,8 @@ package final class DesktopLiveSession {
     package static let trailingSilence = 1.5
     /// Silence after which the last decode counts as the finished words.
     package static let settleSilence = 0.15
+    /// Starts the note a request carries about the commands that already ran while the user talked.
+    package static let alreadyDoneMarker = "\n(ironpet already did this while the user was speaking, do not repeat it: "
     /// Audio between two decodes while the user talks (150 ms).
     package static let decodeInterval = 2_400
 
@@ -347,7 +349,7 @@ package final class DesktopLiveSession {
         var request = guess.text
         if !ran.isEmpty {
             let did = ran.flatMap(\.calls).map { call in ([call.name] + call.args.keys.sorted().map { "\(call.args[$0] ?? "")" }).joined(separator: " ") }.joined(separator: "; ")
-            request += "\n(ironpet already did this while the user was speaking, do not repeat it: \(did))"
+            request += "\(Self.alreadyDoneMarker)\(did))"
         }
         let started = request
         guess.task = Task { [weak self] in

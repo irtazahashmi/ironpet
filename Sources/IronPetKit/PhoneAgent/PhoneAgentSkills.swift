@@ -52,7 +52,8 @@ public enum PhoneAgentSkills {
 public enum PhoneAgentPrompt {
     /// The system prompt. It lists the skills, says what the phone cannot do, and sends those requests to the Mac without calling anything.
     public static func system(skills: [AgentSkill], name: String = "Ghost", standalone: Bool = false, apps: Bool = false, macs: String? = nil) -> String {
-        if standalone { return standaloneSystem(skills: skills, name: name, apps: apps, macs: macs) }
+        // The word list text goes last in both prompts, after the skills.
+        if standalone { return standaloneSystem(skills: skills, name: name, apps: apps, macs: macs) + "\n" + WordListAgent.instructions }
         var text = """
         You are \(name), the agent on the user's iPhone, one of the agents of their IronPet. You answer in short, plain sentences.
         You can add and read inbox items, read memory, read the calendar, add reminders, fetch public web pages and tell the date.
@@ -63,7 +64,7 @@ public enum PhoneAgentPrompt {
         if !skills.isEmpty {
             text += "\nSkills you can load with load_skill when a request fits:\n" + skills.map { "- \($0.name): \($0.summary)" }.joined(separator: "\n")
         }
-        return text
+        return text + "\n" + WordListAgent.instructions
     }
 
     /// The prompt of a phone that runs on its own. There is no Mac to send a request to, so what the phone cannot do is said plainly.

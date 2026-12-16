@@ -114,11 +114,13 @@ final class StandaloneAgentModel {
     @ObservationIgnored let database: StandaloneDatabase
     /// The phone's named voices, kept in step with the change log so they sync to the paired Macs.
     @ObservationIgnored let voices: StandaloneVoices
-    /// The word list that syncs with the Macs, and what dictation, voice mode and meetings read from it.
-    @ObservationIgnored let wordList: PhoneWordList
+    /// The phone's word list as its agent's tools use it. It syncs to the paired Macs.
+    @ObservationIgnored let wordList: LocalWordList
+    /// The same table as the editor in Settings and the transcription paths read it: `phoneWords` for the rows, `vocabulary` for the prompt and correction.
+    @ObservationIgnored let phoneWords: PhoneWordList
     @ObservationIgnored let vocabulary: SpokenVocabulary
     /// The rows of Settings → Voice → Word list. One for the whole session, so the count in Voice and the list agree.
-    @ObservationIgnored private(set) lazy var wordListModel = WordListModel(list: wordList)
+    @ObservationIgnored private(set) lazy var wordListModel = WordListModel(list: phoneWords)
     @ObservationIgnored let chats: LocalChatStore
     /// The chats with Mac sessions, kept while a message in one of them still waits to be sent.
     @ObservationIgnored let sessionChats = SessionChats()
@@ -192,7 +194,8 @@ final class StandaloneAgentModel {
         memory = LocalMemory(database: database)
         // After the voices, so the key that seals a term in the change log is attached when the list logs one.
         let words = PhoneWordList(database: database)
-        wordList = words
+        phoneWords = words
+        wordList = LocalWordList(list: words)
         let remembered = memory
         vocabulary = SpokenVocabulary(wordList: words, entityNames: { ((try? remembered.pages()) ?? []).map(\.name) })
         // Pages that earlier versions wrote as "About me: <question>" move into the `me` page.
@@ -257,10 +260,11 @@ final class StandaloneAgentModel {
 
     // MARK: Conversation
 
-    func send(_ text: String, photos: [AgentImage] = []) {
+    /// `spoken` marks text that was dictated or sent in voice mode.
+    func send(_ text: String, photos: [AgentImage] = [], spoken: Bool = false) {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty, !isRunning else { return }
-        task = Task { [weak self] in await self?.perform(message, photos: photos) ?? "" }
+        task = Task { [weak self] in await self?.perform(message, photos: photos, spoken: spoken) ?? "" }
     }
 
     /// The bytes of photo `index` on the line `id`, from memory for the open turn or from the store for a line read back.
@@ -276,13 +280,13 @@ final class StandaloneAgentModel {
     func run(_ text: String) async -> String {
         let message = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !message.isEmpty, !isRunning else { return "" }
-        let turn = Task { await self.perform(message) }
+        let turn = Task { await self.perform(message, spoken: true) }
         task = turn
         return await turn.value
     }
 
     /// One turn of the conversation. Returns the text of the reply.
-    private func perform(_ message: String, photos: [AgentImage] = []) async -> String {
+    private func perform(_ message: String, photos: [AgentImage] = [], spoken: Bool = false) async -> String {
         guard canChat else {
             messages.append(.init(role: .error, text: "Connect a provider with an API key and a model in Settings first."))
             return ""
@@ -299,7 +303,7 @@ final class StandaloneAgentModel {
         // The Macs that answer now give their tools to this request. One that is off has none, and nothing waits for it.
         macTools = await loadMacTools()
         do {
-            let added = try await makeLoop(macTools: macTools).run(message, images: photos, history: history, config: config) { event in
+            let added = try await makeLoop(macTools: macTools).run(WordListAgent.marked(message, spoken: spoken), images: photos, history: history, config: config) { event in
                 Task { @MainActor [weak self] in self?.apply(event) }
             }
             await MainActor.run {}
@@ -448,7 +452,7 @@ final class StandaloneAgentModel {
     /// The tools of the phone agent. The app tools exist only while Composio is signed in, so the model is never offered a tool that would fail at once.
     func makeTools() -> [any AgentTool] {
         var tools: [any AgentTool] = InboxTools.all(inbox) + MemoryTools.all(memory) + [MemoryWriteTool(memory), DateTimeTool(), WebFetchTool(fetcher)]
-            + CalendarTools.all(calendar) + [PhoneAgentSkills.LoadTool(PhoneAgentSkills.bundled)]
+            + CalendarTools.all(calendar) + WordListTools.all(wordList) + [PhoneAgentSkills.LoadTool(PhoneAgentSkills.bundled)]
         if composio.isSignedIn { tools += ComposioTools.all(PhoneComposioCalls(model: composio), approver: approvals) }
         return tools
     }

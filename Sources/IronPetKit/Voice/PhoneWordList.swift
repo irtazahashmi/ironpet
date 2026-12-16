@@ -20,9 +20,17 @@ public final class PhoneWordList: @unchecked Sendable { // @unchecked Sendable: 
     /// Adds a term, or merges the misheard forms into the entry with the same spelling (ignoring case). Returns false for a blank term or a write the database refused.
     @discardableResult
     public func add(_ term: String, misheard: [String] = [], source: WordTerm.Source = .hand) -> Bool {
-        guard let entry = WordTerms.adding(term, misheard: misheard, source: source, to: terms) else { return false }
-        return write { try WordTerms.put($0, entry) }
+        added(term, misheard: misheard, source: source) != nil
     }
+
+    /// `add`, returning the entry it wrote, or nil for a blank term or a refused write. The agent's tools use it.
+    package func added(_ term: String, misheard: [String], source: WordTerm.Source) -> WordTerm? {
+        guard let entry = WordTerms.adding(term, misheard: misheard, source: source, to: terms) else { return nil }
+        return write { try WordTerms.put($0, entry) } ? entry : nil
+    }
+
+    /// Why the database cannot be used, or nil.
+    package var unavailableReason: String? { database.unavailableReason }
 
     /// Replaces the entry `id` names. Returns false, and changes nothing, for a blank term or a spelling another entry has.
     @discardableResult

@@ -50,6 +50,8 @@ struct OutgoingMessage: Identifiable, Equatable {
     var isVoice = false
     /// Sent in voice mode: the Mac tells the agent to keep its reply brief and reads the reply to the phone as it streams in.
     var spoken = false
+    /// The text was dictated, in the composer or as a voice message, even if the user edited it after. The agent is told so.
+    var voiceInput = false
     /// Photos and files that upload when the message is sent. They stay on the message until it is delivered, so a waiting message can
     /// be sent after a relaunch.
     var files: [StagedFile] = []
@@ -205,7 +207,11 @@ final class ChatModel: SocketModel {
     @ObservationIgnored private var readTicket = 0
     @ObservationIgnored private var takenTicket = 0
     @ObservationIgnored private var cache: (any ChatCaching)?
-    var draft = ""
+    var draft = "" {
+        didSet { if draft.isEmpty { draftHasVoice = false } }
+    }
+    /// Dictation went into the draft. It stays set while the draft has text, so a dictated draft the user edits still counts as spoken.
+    var draftHasVoice = false
     var attachments: [PendingAttachment] = []
     /// The message the next one answers.
     var replyTo: RemoteChatItem? {
@@ -757,6 +763,7 @@ final class ChatModel: SocketModel {
         PhoneHopLog.mark("phone.send")
         let text = draft.trimmingCharacters(in: .whitespacesAndNewlines)
         let original = draft, pending = attachments, quoted = replyTo, quotedSelection = replySelection
+        let viaVoice = draftHasVoice
         draft = ""
         attachments = []
         replyTo = nil
@@ -764,6 +771,7 @@ final class ChatModel: SocketModel {
         func restore() {
             // Something typed while the send was running stays, after the text that came back.
             draft = draft.isEmpty ? original : original + "\n" + draft
+            if viaVoice { draftHasVoice = true }
             attachments = pending + attachments
             if replyTo == nil { replyTo = quoted; replySelection = quotedSelection }
         }
@@ -771,6 +779,7 @@ final class ChatModel: SocketModel {
         // Every message goes through the outbox, with its attachments, so one that cannot be sent now waits with its photos.
         var message = OutgoingMessage(id: UUID(), text: text, date: Date(), state: .sending, known: userItemIDs, reply: quote)
         message.files = pending.map { StagedFile(fileName: $0.fileName, contentType: $0.contentType, data: $0.data, isImage: $0.isImage) }
+        message.voiceInput = viaVoice
         outbox.append(message)
         // A message the Mac or the connection refuses stays in the transcript with Retry, and its attachments stay with it.
         let result = await deliver(message.id, restoreOnUploadFailure: true)
@@ -844,7 +853,7 @@ final class ChatModel: SocketModel {
             return .offline
         }
         let client = self.client, timeout = sendTimeout
-        let text = first.text, reply = first.reply, spoken = first.spoken
+        let text = first.text, reply = first.reply, spoken = first.spoken, voiceInput = first.voiceInput
         var uploadIDs = first.uploadIDs
         var photos: [String: Data] = [:]
         if uploadIDs.isEmpty {
@@ -881,7 +890,7 @@ final class ChatModel: SocketModel {
                 // A session by id goes over HTTPS, which opens it on the Mac first (sync step 4b's route).
                 if let sessionID {
                     PhoneHopLog.mark("phone.post")
-                    _ = try await client.sendMessage(threadID: sessionID, text: text, uploadIDs: uploadIDs, reply: reply, clientID: clientID, spoken: spoken)
+                    _ = try await client.sendMessage(threadID: sessionID, text: text, uploadIDs: uploadIDs, reply: reply, clientID: clientID, spoken: spoken, voiceInput: voiceInput)
                     PhoneHopLog.mark("phone.ack")
                     return
                 }
@@ -891,7 +900,7 @@ final class ChatModel: SocketModel {
                 if uploadIDs.isEmpty, agentId == nil, let socket, socket.canSendChat {
                     PhoneHopLog.mark("phone.socket")
                     do {
-                        _ = try await socket.sendChat(clientID: clientID, text: text, reply: reply, spoken: spoken)
+                        _ = try await socket.sendChat(clientID: clientID, text: text, reply: reply, spoken: spoken, voiceInput: voiceInput)
                         PhoneHopLog.mark("phone.socket.ack")
                         return
                     } catch SocketSendError.unavailable {
@@ -900,7 +909,7 @@ final class ChatModel: SocketModel {
                     }
                 }
                 PhoneHopLog.mark("phone.post")
-                _ = try await client.sendMessage(text: text, uploadIDs: uploadIDs, reply: reply, clientID: clientID, agentId: agentId, spoken: spoken)
+                _ = try await client.sendMessage(text: text, uploadIDs: uploadIDs, reply: reply, clientID: clientID, agentId: agentId, spoken: spoken, voiceInput: voiceInput)
                 PhoneHopLog.mark("phone.ack")
             }
             errorMessage = nil
@@ -961,6 +970,7 @@ final class ChatModel: SocketModel {
         for record in restored.prefix(Self.outboxCapacity) {
             var message = OutgoingMessage(id: record.id, text: record.text, date: record.date, state: record.failure.map { .failed($0) } ?? .waiting, known: [], reply: record.reply)
             message.isVoice = record.isVoice ?? false
+            message.voiceInput = record.voiceInput ?? message.isVoice
             message.typedText = record.typedText ?? ""
             message.local = message.isVoice
             message.audio = record.audioName.flatMap { store.readFile(name: $0) }
@@ -989,6 +999,7 @@ final class ChatModel: SocketModel {
             }
             var record = OutboxRecord(id: message.id, text: message.text, date: message.date, queuedAt: queuedAt, replyItemID: message.reply?.itemID, replySelection: message.reply?.selectionText, failure: failure)
             if message.isVoice { record.isVoice = true }
+            if message.voiceInput { record.voiceInput = true }
             if !message.typedText.isEmpty { record.typedText = message.typedText }
             // The recording is only needed until the Mac has turned it into text.
             if message.isVoice, message.text.isEmpty, let audio = message.audio {
@@ -1184,6 +1195,7 @@ final class ChatModel: SocketModel {
             if text.isEmpty { return discardSilent(uuid) }
             outbox[at].text = outbox[at].withTranscript(text)
             outbox[at].spoken = isVoiceMode()
+            outbox[at].voiceInput = true
             outbox[at].known = userItemIDs
             Task { [weak self] in await self?.deliver(uuid) }
         case .offline(let id, let audio):
@@ -1191,6 +1203,7 @@ final class ChatModel: SocketModel {
             guard let at = index(id), let uuid = UUID(uuidString: id) else { return }
             outbox[at].audio = audio
             outbox[at].spoken = isVoiceMode()
+            outbox[at].voiceInput = true
             // Content added to the composer while it recorded goes with the message too.
             if !outbox[at].local { takeComposer(into: &outbox[at]) }
             outbox[at].local = true
@@ -1211,6 +1224,7 @@ final class ChatModel: SocketModel {
             guard let at = index(id), let uuid = UUID(uuidString: id), !outbox[at].text.isEmpty else { return }
             outbox[at].local = true
             outbox[at].spoken = isVoiceMode()
+            outbox[at].voiceInput = true
             enqueue(uuid)
             kickFlush()
         }

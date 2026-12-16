@@ -42,7 +42,7 @@ final class SendLatencyMacTests: XCTestCase {
         XCTAssertTrue(chat.isRunning, "a second message queues behind the turn at once")
 
         for _ in 0..<200 where turns.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
-        XCTAssertEqual(turns.first?.preamble, "NOTES", "the turn still carries the notes")
+        XCTAssertTrue(turns.first?.preamble?.hasPrefix("NOTES") == true, "the turn still carries the notes")
         XCTAssertEqual(turns.count, 1)
     }
 
