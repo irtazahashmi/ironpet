@@ -81,6 +81,33 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertFalse(guardrail.isEcho("walk is on Sunday", at: t0.addingTimeInterval(DesktopEchoGuard.tail + 1)), "long after, the same words are the user's")
     }
 
+    func testTheEchoWindowCoversTheSpeechAndItsTail() {
+        var guardrail = DesktopEchoGuard()
+        XCTAssertFalse(guardrail.isActive(at: t0))
+        guardrail.began("Wait, which one")
+        XCTAssertTrue(guardrail.isActive(at: t0))
+        guardrail.ended(at: t0)
+        XCTAssertTrue(guardrail.isActive(at: t0.addingTimeInterval(1)))
+        XCTAssertFalse(guardrail.isActive(at: t0.addingTimeInterval(DesktopEchoGuard.tail + 1)))
+    }
+
+    func testAnEarlierLineDoesNotWidenWhatEchoesTheNextOne() {
+        var guardrail = DesktopEchoGuard()
+        guardrail.began("Harbour walk is on Sunday")
+        guardrail.ended(at: t0)
+        guardrail.began("The file is saved")
+        XCTAssertFalse(guardrail.isEcho("harbour walk sunday", at: t0.addingTimeInterval(1)), "words of the first line are the user's now")
+        XCTAssertTrue(guardrail.isEcho("the file is saved", at: t0.addingTimeInterval(1)))
+    }
+
+    func testTryAgainStopsBeingACommandOnceTheCapsuleIsGone() {
+        makeAgent()
+        agent.retryActive = true
+        XCTAssertEqual(agent.hear("try again"), .retry)
+        agent.retryActive = false
+        XCTAssertEqual(agent.hear("try again"), .request("try again"))
+    }
+
     private var screen: FakeScreen!
     private var agent: DesktopAgent!
 

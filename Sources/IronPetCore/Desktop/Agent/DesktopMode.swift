@@ -86,6 +86,8 @@ package struct DesktopEchoGuard {
     package init() {}
 
     package mutating func began(_ text: String) {
+        // Words of an earlier line must not widen what counts as an echo of this one.
+        if !speaking { words = [] }
         words.formUnion(Self.tokens(text))
         speaking = true
         endedAt = nil
@@ -103,6 +105,11 @@ package struct DesktopEchoGuard {
     }
 
     package var isSpeaking: Bool { speaking }
+
+    /// The voice speaks, or spoke less than `tail` ago.
+    package func isActive(at now: Date) -> Bool {
+        speaking || endedAt.map { now.timeIntervalSince($0) <= Self.tail } == true
+    }
 
     package func isEcho(_ heard: String, at now: Date) -> Bool {
         guard speaking || endedAt.map({ now.timeIntervalSince($0) <= Self.tail }) == true else { return false }

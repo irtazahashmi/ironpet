@@ -319,6 +319,21 @@ final class DesktopLiveSessionTests: XCTestCase {
         XCTAssertEqual(speechEnded, 1)
     }
 
+    func testInDesktopModeALongSilenceDoesNotEndTheSession() async {
+        makeSession { _ in "" }
+        session.keepsListening = true
+        await feed(20, speech: false)
+        XCTAssertTrue(finished.isEmpty, "twenty seconds of silence leave the session open")
+        XCTAssertTrue(session.isListening)
+        XCTAssertTrue(requests.isEmpty)
+    }
+
+    func testOutsideDesktopModeSixSecondsOfSilenceEndTheSession() async {
+        makeSession { _ in "" }
+        await feed(7, speech: false)
+        XCTAssertEqual(finished.first?.kind, .ignored)
+    }
+
     func testNothingHeardEndsAsIgnored() async {
         makeSession { _ in "" }
         await feed(0.5, speech: true)

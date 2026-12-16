@@ -1127,6 +1127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         api.attach(desktop: service)
         api.desktop?.runTask = { [weak self] task in await self?.desktopAgent?.runForChat(task) }
         api.desktop?.isAskingMain = { [weak self] in self?.desktopAgent?.isAskingMain ?? false }
+        api.desktop?.isLocked = { WakeWordController.screenLocked() }
         let chat = api.chat
         let origin = ChatOrigin(client: ChatOrigin.desktopClient, ref: "agent")
         desktopAgent?.connectMainAgent(
@@ -1155,6 +1156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return self?.spokenMessages.quietReason()
         }
         controller.voiceModeActive = { [weak self] in self?.spokenMessages.recorder.isActive == true }
+        controller.endVoiceMode = { [weak self] in self?.spokenMessages.recorder.cancel() }
         controller.onModeChange = { [weak self] on in
             // Desktop mode holds the microphone: the wake phrase listener hands it over, and gives it back when the mode ends.
             if on { self?.spokenMessages.conversationStarted() } else { self?.spokenMessages.conversationEnded() }
@@ -1330,6 +1332,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if new.hotkeys != old.hotkeys || new.voice.enabled != old.voice.enabled || new.meetings.enabled != old.meetings.enabled
             || new.desktopControl.enabled != old.desktopControl.enabled { registerHotKeys() }
         // Voice off ends a recording, not a task the chat started with `desktop_do`, which needs no voice.
+        // Either setting off ends desktop mode, which holds the microphone, so nothing listens with its shortcut gone.
+        if !new.desktopControl.enabled || !new.voice.enabled { desktopAgent?.turnModeOff("settings") }
         if !new.desktopControl.enabled { desktopAgent?.stop("settings") } else if !new.voice.enabled { desktopAgent?.cancelRecording() }
         if new.telegram.enabled != old.telegram.enabled { telegram.setEnabled(new.telegram.enabled) }
         if !new.voice.enabled { chatModel.voice.cancel(); dictation.cancel(); spokenMessages.recorder.cancel() }

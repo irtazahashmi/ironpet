@@ -84,6 +84,8 @@ final class DesktopAgentController {
     var onModeChange: (Bool) -> Void = { _ in }
     /// Voice mode holds the microphone, so desktop mode turns off.
     var voiceModeActive: () -> Bool = { false }
+    /// Ends voice mode, so desktop mode can take the microphone.
+    var endVoiceMode: () -> Void = {}
     /// The request as said, for recognising a spoken correction.
     private var requestText = ""
     private var heardGeneration = 0
@@ -217,6 +219,8 @@ final class DesktopAgentController {
         guard config().desktopControl.enabled, case .live = DesktopListenMode.choose(actWhileTalking: config().desktopControl.actWhileTalking, parakeetLoaded: liveReady) else {
             return startListening()
         }
+        // Voice mode holds the microphone: starting desktop mode ends it.
+        if voiceModeActive() { endVoiceMode() }
         mode.turnOn()
         micWindow.persistent = true
         model.modeOn = true
@@ -226,19 +230,23 @@ final class DesktopAgentController {
     }
 
     /// Only the shortcut, Esc twice or the Off control (or voice mode) turns it off. It closes the microphone and stops what runs.
-    func turnModeOff(_ reason: String) {
-        guard mode.isOn else { return }
+    func turnModeOff(_ reason: String, alreadyOff: Bool = false) {
+        // `DesktopMode.esc` ends the mode itself on the second Esc, and the controller still has to close what it holds.
+        guard mode.isOn || alreadyOff else { return }
         mode.turnOff()
         micWindow.persistent = false
         model.modeOn = false
         modeWatch?.cancel()
         modeWatch = nil
         escRelease?.cancel()
+        escRelease = nil
         voice.stop()
         agent.echo.clear()
         stop(reason)
         closeFollowUp(force: true)
         if live != nil { endLive() }
+        // Esc goes back to the other apps, also when no microphone was open to release it.
+        escape = nil
         onModeChange(false)
         dismissPill()
     }
@@ -267,8 +275,13 @@ final class DesktopAgentController {
         mode.turnOff()
         micWindow.persistent = false
         model.modeOn = false
+        model.compact = false
         modeWatch?.cancel()
         modeWatch = nil
+        escRelease?.cancel()
+        escRelease = nil
+        agent.echo.clear()
+        voice.stop()
         onModeChange(false)
     }
 
@@ -287,7 +300,8 @@ final class DesktopAgentController {
 
     /// Desktop mode waits for the next request: a small capsule with the mic row and the Off control.
     private func showIdleListening() {
-        guard mode.isOn else { return }
+        // A request that still runs keeps its capsule; the small one comes when it ends.
+        guard mode.isOn, !agent.isRunning else { return }
         model.mode = .listening
         model.title = mode.suspendedFor.map { "Paused during \($0)" } ?? "Listening"
         model.detail = ""
@@ -308,13 +322,16 @@ final class DesktopAgentController {
     private func escapePressed() {
         guard mode.isOn else { return stop("Esc") }
         switch mode.esc(at: Date()) {
-        case .off: turnModeOff("Esc twice")
+        case .off: turnModeOff("Esc twice", alreadyOff: true)
         case .stopTask:
             stop("Esc")
             escRelease?.cancel()
             escRelease = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64((DesktopMode.escWindow + 0.1) * 1_000_000_000))
-                guard !Task.isCancelled, let self, !self.agent.isRunning, self.pending == nil else { return }
+                guard !Task.isCancelled, let self else { return }
+                self.escRelease = nil
+                // A task that still runs releases Esc when it ends (`finished`).
+                guard !self.agent.isRunning, self.pending == nil else { return }
                 self.escape = nil
             }
         }
@@ -327,6 +344,8 @@ final class DesktopAgentController {
         switch DesktopListenMode.choose(actWhileTalking: config().desktopControl.actWhileTalking, parakeetLoaded: liveReady) {
         case .live: startLive()
         case .recorder:
+            // Live transcription went away while the mode was on: the mode cannot listen, so it ends and this is one request.
+            if mode.isOn { modeFailed() }
             warmLive()
             recorder.start()
         }
@@ -428,6 +447,7 @@ final class DesktopAgentController {
 
     private func makeLiveSession() -> DesktopLiveSession {
         let session = DesktopLiveSession(transcriber: LiveParakeet(), timing: timing, parseFast: { [weak self] in self?.agent.parseFast($0) })
+        session.keepsListening = mode.isOn
         live = session
         session.canRunEarly = { [weak self] in self?.agent.canRunEarly($0) ?? true }
         agent.beginLive(timing: timing)
@@ -517,8 +537,8 @@ final class DesktopAgentController {
 
     /// "stop" or "wait" at the start of a sentence still being said.
     private func early(_ kind: DesktopInterrupt.Kind) {
-        // Words that are the agent's own voice never stop it.
-        guard !agent.echo.isSpeaking else { return }
+        // Words that are the agent's own voice, or its tail, never stop it.
+        guard !agent.echo.isActive(at: Date()) else { return }
         switch kind {
         case .stop: agent.stop(reason: "you said stop")
         case .wait: agent.pause()
@@ -611,11 +631,12 @@ final class DesktopAgentController {
         if session != nil, !agent.isRunning, result.path.hasPrefix("live") { agent.logLive(timing, request: session?.transcript ?? "", result: result) }
         finished(result)
         onStateChange()
-        rearm()
     }
 
     /// Drops a recording that has not become a request yet. A request that is running goes on.
     func cancelRecording() {
+        // Desktop mode holds the microphone through a live session: dropping the session alone would leave the mode deaf.
+        if mode.isOn { return turnModeOff("the recording was cancelled") }
         guard recorder.isActive || live != nil else { return }
         if live != nil { endLive() }
         recorder.cancel()
@@ -755,6 +776,13 @@ final class DesktopAgentController {
     }
 
     private func finished(_ result: DesktopAgentResult) {
+        // The mode listens again after every request that leaves no open microphone: nothing heard, an early command, a request that
+        // ran while a call had closed the microphone. `rearm` checks that nothing listens already.
+        defer {
+            // While the mode only listens, Esc is not held. Inside the window of a first Esc, its release task lets go.
+            if mode.isOn, !agent.isRunning, !mode.escPending(at: Date()) { escape = nil }
+            rearm()
+        }
         stepPresence = nil
         marker.hide()
         removeMonitor()
@@ -776,10 +804,8 @@ final class DesktopAgentController {
         model.detail = ""
         model.offersSettings = result.summary == agent.missingKey
         model.compact = false
-        agent.retryActive = result.kind == .failed && !requestText.isEmpty
         refresh()
         speak(DesktopSpeechPolicy.line(for: result, speakReplies: config().desktopControl.speakReplies))
-        if mode.isOn, !agent.isRunning, escRelease == nil || escRelease?.isCancelled == true { escape = nil }
         // The pill, with its microphone sign, stays for as long as the microphone is open.
         let shown: TimeInterval = mode.isOn ? 8 : (followUp != nil ? DesktopMicWindow.grace + 0.5 : 3.5)
         dismissPill(after: model.offersSettings ? 12 : (result.kind == .failed ? 8 : shown))
@@ -812,6 +838,8 @@ final class DesktopAgentController {
         let presence = DesktopPresence.derive(mode: mode, starting: model.title == DesktopMicStart.startingTitle, gotIt: model.title == Self.gotIt,
                                               step: stepPresence, micOpen: model.micOpen)
         model.canRetry = presence == .failed && !requestText.isEmpty
+        // "try again" is a command only while the Failed capsule offers it.
+        agent.retryActive = model.canRetry
         guard presence != model.presence else { return }
         model.presence = presence
         onPresence(presence)
@@ -840,6 +868,8 @@ final class DesktopAgentController {
 
     private func goIdle() {
         model.compact = false
+        model.canRetry = false
+        agent.retryActive = false
         // A pending "heard" clear must not redraw the capsule after it is gone.
         heardGeneration += 1
         lantern.hide()
@@ -858,8 +888,10 @@ final class DesktopAgentController {
     /// Says a line with the voice mode's voice. The agent's own voice is remembered so it is never heard as a request.
     private func speak(_ line: String?) {
         guard let line, voice.isEnabled(), quietReason() == nil else { return }
-        agent.echo.began(line)
+        // `speak` stops what was being read first, which ends the echo window of that line. Remember the new line after it, and only
+        // when something is read (a line with no prose starts nothing, and no end would ever come).
         voice.speak(line, id: UUID())
+        if voice.phase != .idle { agent.echo.began(line) }
     }
 
     private func ask(_ question: String) async -> Bool {

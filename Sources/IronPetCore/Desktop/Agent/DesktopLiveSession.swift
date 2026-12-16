@@ -139,6 +139,10 @@ package final class DesktopLiveSession {
     /// Called once with how the request ended.
     package var onFinish: (DesktopAgentResult) -> Void = { _ in }
 
+    /// Desktop mode: a stretch with nothing said does not end the session. The silent audio is dropped and listening goes on, so the
+    /// microphone is not reopened every few seconds and a long silence costs no memory.
+    package var keepsListening = false
+
     private var samples: [Float] = []
     private var level = DesktopSpeechLevel()
     private var text = ""
@@ -241,7 +245,16 @@ package final class DesktopLiveSession {
     package func step() async {
         guard !ended else { return }
         if !level.heard {
-            if audioSeconds > 6 || level.forced { end(.init(kind: .ignored, path: "ignored", summary: "Heard no request.")) }
+            if level.forced { end(.init(kind: .ignored, path: "ignored", summary: "Heard no request.")) }
+            else if audioSeconds > 6 {
+                if keepsListening {
+                    samples = []
+                    textSamples = 0
+                    level = DesktopSpeechLevel()
+                } else {
+                    end(.init(kind: .ignored, path: "ignored", summary: "Heard no request."))
+                }
+            }
             return
         }
         let quiet = quietFor

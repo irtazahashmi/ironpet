@@ -45,6 +45,8 @@ The agent decides when to ask for permission. Approvals are ACP `session/request
 | Telegram | Settings → Integrations |
 | Also show macOS notifications | Right-click your pet |
 
+In desktop mode the microphone stays open, with no idle timeout, from the desktop shortcut until you press it again, press Esc twice or click Off. It closes during a call, a meeting recording or a locked screen, and when voice mode starts. Speech is transcribed on this Mac.
+
 With a feature off, its permission is never requested. For example, with voice notes off the microphone is never opened and nothing is sent.
 
 ## Network requests ironpet makes

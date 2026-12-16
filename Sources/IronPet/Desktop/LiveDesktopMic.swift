@@ -2,8 +2,8 @@ import AVFoundation
 import Foundation
 import IronPetCore
 
-/// The microphone for a live desktop request: 16 kHz mono samples, handed to the main actor as they arrive. No voice processing and no
-/// utterance cutting, since the live session measures the silence itself.
+/// The microphone for a live desktop request: 16 kHz mono samples, handed to the main actor as they arrive. Voice processing only when
+/// the agent speaks its replies, and no utterance cutting, since the live session measures the silence itself.
 @MainActor
 final class LiveDesktopMic {
     /// A chunk of 16 kHz samples in -1...1, on the main actor.
