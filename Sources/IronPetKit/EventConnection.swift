@@ -94,7 +94,8 @@ public enum SocketSendError: Error, Equatable, Sendable {
 public protocol ChatSocket: Sendable {
     /// True while the socket is open and the Mac announced `chat.send` in its hello frame.
     var canSendChat: Bool { get }
-    func sendChat(clientID: String, text: String, reply: RemoteReplyRef?, spoken: Bool) async throws -> ChatAck
+    /// `voiceInput` marks text that was dictated, so the agent knows words in it may have been misheard.
+    func sendChat(clientID: String, text: String, reply: RemoteReplyRef?, spoken: Bool, voiceInput: Bool) async throws -> ChatAck
 }
 
 /// `GET /v1/events` as a stream. It reconnects with back-off and passes the last `seq` it saw as `since`.
@@ -158,15 +159,16 @@ public final class EventConnection: @unchecked Sendable {
 
     /// Writes a `chat.send` frame and waits for the Mac's `chat.ack`. The caller bounds the wait, and a cancel stops it. Throws
     /// `unavailable` before writing anything when the socket cannot take the frame.
-    public func sendChat(clientID: String, text: String, reply: RemoteReplyRef?, spoken: Bool = false) async throws -> ChatAck {
-        try await sendChat(clientID: clientID, text: text, reply: reply, spoken: spoken, agentId: nil, threadID: nil)
+    public func sendChat(clientID: String, text: String, reply: RemoteReplyRef?, spoken: Bool = false, voiceInput: Bool = false) async throws -> ChatAck {
+        try await sendChat(clientID: clientID, text: text, reply: reply, spoken: spoken, voiceInput: voiceInput, agentId: nil, threadID: nil)
     }
 
     /// As `sendChat(clientID:text:reply:spoken:)`, into the open chat of the agent `agentId`, or into the session `threadID` (sync step 4),
     /// which the Mac opens first and refuses with `conflict` while a turn runs.
-    public func sendChat(clientID: String, text: String, reply: RemoteReplyRef?, spoken: Bool = false, agentId: String?, threadID: String?) async throws -> ChatAck {
+    public func sendChat(clientID: String, text: String, reply: RemoteReplyRef?, spoken: Bool = false, voiceInput: Bool = false, agentId: String?, threadID: String?) async throws -> ChatAck {
         var frame: [String: Any] = ["kind": "chat.send", "client_id": clientID, "text": text]
         if spoken { frame["spoken"] = true }
+        if voiceInput { frame["voice_input"] = true }
         if let agentId { frame["agent_id"] = agentId }
         if let threadID { frame["thread_id"] = threadID }
         if let reply {

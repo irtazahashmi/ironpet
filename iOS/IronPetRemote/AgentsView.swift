@@ -98,7 +98,7 @@ struct AgentDetailView: View {
                     if let reply = agent.lastResponse { Section("Last reply") { Text(reply).font(.callout) } }
                     Section {
                         if agent.canAcknowledge {
-                            Button("Mark as seen") { Task { await model.acknowledge(agent); dismiss() } }.accessibilityIdentifier("acknowledge-button")
+                            Button("Mark as seen") { Task { if await model.acknowledge(agent) { dismiss() } } }.accessibilityIdentifier("acknowledge-button")
                         }
                         Button("Ask Ghost about this") { Task { await model.ask(agent) } }.accessibilityIdentifier("ask-agent-button")
                     } footer: {

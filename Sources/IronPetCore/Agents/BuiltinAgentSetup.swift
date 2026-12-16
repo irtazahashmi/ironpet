@@ -131,7 +131,7 @@ package final class BuiltinAgentSetup {
             }
             if needsRuntime {
                 let piBytes = release.assetSize ?? 50_000_000
-                try await BunRuntime.install(spawner: spawner, directory: runtimeDirectory) { url in
+                try await Self.installRuntime(spawner: spawner, directory: runtimeDirectory) { url in
                     if url.pathExtension == "zip" {
                         let file = try await fetcher.file(from: url) { done, _ in report(done, piBytes, "Downloading the runtime") }
                         defer { try? FileManager.default.removeItem(at: file) }
@@ -145,6 +145,15 @@ package final class BuiltinAgentSetup {
         } catch {
             state = .failed(BuiltinAgentError.wrap(error).localizedDescription)
         }
+    }
+
+    /// Node.js on Windows and Bun elsewhere, into `directory`, fetching through `fetch`.
+    private static func installRuntime(spawner: ProcessSpawner, directory: URL, fetch: @escaping (URL) async throws -> Data) async throws {
+        #if os(Windows)
+        try await NodeRuntime.install(spawner: spawner, directory: directory, fetch: fetch)
+        #else
+        try await BunRuntime.install(spawner: spawner, directory: directory, fetch: fetch)
+        #endif
     }
 
     /// Sample states for `--render-previews`.

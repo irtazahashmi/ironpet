@@ -169,7 +169,7 @@ final class PlatformTests: XCTestCase {
         XCTAssertEqual(key.load(), "abc")
         key.delete()
         XCTAssertEqual(Set(store.calls.map { "\($0.service)/\($0.account)" }), ["ironpet.voice/api-key"])
-        XCTAssertEqual(store.calls.map(\.op), ["delete", "set", "get", "delete"])
+        XCTAssertEqual(store.calls.map(\.op), ["set", "get", "delete"], "save replaces in place, never deleting first")
     }
 
     func testTelegramTokenUsesTheSameServiceAndAccountAsBefore() {

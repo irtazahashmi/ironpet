@@ -8,6 +8,12 @@ struct NewChatPlan: Equatable {
         case macDefault
         case macAgent(String)
         case phone
+
+        /// The agent a Mac chat is with, nil for the Mac's own chat and for the phone.
+        var agentID: String? {
+            if case .macAgent(let id) = self { return id }
+            return nil
+        }
     }
 
     struct Option: Equatable, Identifiable {

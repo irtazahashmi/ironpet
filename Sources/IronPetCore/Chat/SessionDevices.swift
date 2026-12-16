@@ -210,6 +210,9 @@ package final class ChatDevices {
         if let connect { return connect(node) }
         return clients?.client(for: node)
     }
+
+    /// A client for the Mac `node` that runs a dashboard, with the token this Mac holds for it. Nil without one.
+    package func dashboardClient(for node: String) -> (any DashboardHostClient)? { clients?.client(for: node) }
 }
 
 /// The calls a chat window makes to the Mac that runs a session (sync step 4b's routes). `IronPetClient` makes them; tests fake them.

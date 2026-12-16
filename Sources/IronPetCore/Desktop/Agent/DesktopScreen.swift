@@ -1,0 +1,52 @@
+import Foundation
+
+/// The front window as the model reads it.
+package struct DesktopTree: Equatable {
+    package var text: String
+    package var count: Int
+    /// Why the window could not be read (no access, a private window, no window). Nil when `text` is the tree.
+    package var failure: String?
+
+    package init(text: String, count: Int = 0, failure: String? = nil) {
+        self.text = text
+        self.count = count
+        self.failure = failure
+    }
+}
+
+/// What a call is about to touch: where the marker goes, and what the confirmation looks at.
+package struct DesktopTarget: Equatable {
+    package var point: DesktopPoint?
+    /// What the element shows (its name), or empty.
+    package var label: String
+    /// A password field.
+    package var secure: Bool
+
+    package init(point: DesktopPoint? = nil, label: String = "", secure: Bool = false) {
+        self.point = point
+        self.label = label
+        self.secure = secure
+    }
+}
+
+/// The desktop the loop drives, behind a protocol so a test runs the loop against a fake. The Mac one is `ServiceDesktopScreen`,
+/// which acts through `DesktopService`.
+@MainActor
+package protocol DesktopScreen: AnyObject {
+    /// Why nothing can run now (Accessibility is off), or nil.
+    var unavailable: String? { get }
+    /// Whether an app with this name is installed or running.
+    func appExists(_ name: String) -> Bool
+    /// A new request starts: forget the ids and the last screenshot.
+    func reset()
+    /// Reads the front window. Element ids stay the same for the whole request.
+    func readTree() async -> DesktopTree
+    /// The text lines of a window, for watching a reply. Reads `app` (a name from an earlier read), or the app in front for nil. Nil
+    /// when the window cannot be read.
+    func readLines(app: String?) async -> DesktopLines?
+    /// What `call` would touch, read before it runs.
+    func target(of call: DesktopToolCall) async -> DesktopTarget
+    /// Runs `call`. `approved` says the user already said yes, so the screen must not ask again. `ask` is how the screen asks for
+    /// anything its own rules flag, such as a key combo that quits an app.
+    func perform(_ call: DesktopToolCall, approved: Bool, ask: @escaping (String) async -> Bool) async -> DesktopToolResult
+}

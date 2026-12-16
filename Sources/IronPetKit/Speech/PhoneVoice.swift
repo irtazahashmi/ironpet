@@ -1,8 +1,7 @@
 import Foundation
 
-/// The language the user dictates in. Parakeet detects the language on its own, so a choice is needed only where it changes how the
-/// text is written (Serbian, Croatian) or which filler words `TranscriptCleanup` may remove. Automatic removes only the tokens that
-/// are not a word in any language.
+/// A language that has its own filler words (`TranscriptCleanup`). Nobody picks it: `TranscriptLanguage` finds the language of each
+/// transcript, and `.automatic` means it is unknown.
 public enum DictationLanguage: String, CaseIterable, Codable, Sendable, Identifiable {
     case automatic, english, serbian, croatian
     case bosnian, bulgarian, czech, danish, dutch, finnish, french, german, greek, hungarian, italian, norwegian, polish, portuguese
@@ -40,12 +39,8 @@ public enum DictationLanguage: String, CaseIterable, Codable, Sendable, Identifi
         }
     }
 
-    /// Serbian is told to the model as Croatian. Parakeet writes Serbian in Cyrillic when it hears it, and the Croatian hint keeps the
-    /// text in Latin script (issue #546). Bosnian is written in Latin script too.
-    public var usesCroatianHint: Bool { self == .serbian || self == .croatian || self == .bosnian }
-
     /// The language code Whisper takes, or nil to let Whisper detect the language. Whisper has its own Serbian, `sr`, and writes it in
-    /// Cyrillic, so `writesLatin` makes the transcriber convert that to Latin script.
+    /// Cyrillic, so the transcribers convert Serbian that Whisper detected to Latin script.
     public var whisperCode: String? {
         switch self {
         case .automatic: nil
@@ -76,8 +71,6 @@ public enum DictationLanguage: String, CaseIterable, Codable, Sendable, Identifi
         }
     }
 
-    /// The text must come back in Latin script. Serbian is the only choice that needs it: Croatian and English are Latin already.
-    public var writesLatin: Bool { self == .serbian }
 }
 
 /// A model the phone can download and run.
@@ -86,6 +79,7 @@ public enum SpeechModelID: String, CaseIterable, Codable, Sendable, Identifiable
     case kokoro = "kokoro-82m"
     case speakerLabels = "speaker-labels"
     case whisperTurbo = "whisper-turbo"
+    case whisperLargeV3 = "whisper-large-v3"
     case supertonic3 = "supertonic-3"
 
     public var id: String { rawValue }
@@ -121,7 +115,7 @@ public enum SpeechModelCatalog {
     /// The 25 languages Parakeet v3 and Ultra were trained on (NVIDIA Parakeet TDT 0.6B v3 model card).
     private static let parakeetLanguages = ["bg", "cs", "da", "de", "el", "en", "es", "et", "fi", "fr", "hr", "hu", "it", "lt", "lv", "mt", "nl", "pl", "pt", "ro", "ru", "sk", "sl", "sv", "uk"]
 
-    /// Whisper hears 99 languages. The list holds the ones the dictation language picker offers, which is every one of them.
+    /// Whisper hears 99 languages. The list holds the languages `DictationLanguage` has a filler table for, which is every one of them.
     private static let whisperLanguages = DictationLanguage.allCases.compactMap(\.ratingCode)
 
     /// The 31 languages of Supertonic-3 (Supertone/supertonic-3 model card on Hugging Face).
@@ -150,6 +144,18 @@ public enum SpeechModelCatalog {
             werByLanguage: ["en": 7.83],
             speed: nil,
             license: "MIT"),
+        SpeechModel(
+            id: .whisperLargeV3, kind: .transcription, name: "Whisper Large v3",
+            detail: "Hears 99 languages, including Serbian. The most accurate Whisper, but slower than Turbo and it uses more memory.",
+            // The 626 MB compressed build of the 2024-09-30 weights in argmaxinc/whisperkit-coreml.
+            estimatedBytes: 626_000_000,
+            languages: whisperLanguages, languageCount: 99,
+            // English WER 7.44 % is the Open ASR leaderboard mean for openai/whisper-large-v3 ("Mean Wer" under Evaluation results on
+            // https://huggingface.co/openai/whisper-large-v3, the same source as turbo's 7.83). No speed number is published on
+            // Apple silicon, so it is not rated.
+            werByLanguage: ["en": 7.44],
+            speed: nil,
+            license: "Apache 2.0"),
         SpeechModel(
             id: .kokoro, kind: .speech, name: "Kokoro 82M",
             detail: "Natural English voices and the quickest to start. English only.",
@@ -200,7 +206,6 @@ public struct PhoneVoiceSettings: Codable, Equatable, Sendable {
     public var speechModel: SpeechModelID = .kokoro
     /// Replies are read aloud in voice mode. Off keeps voice mode silent, and the speaker button of a message still reads it.
     public var spokenReplies = true
-    public var dictationLanguage: DictationLanguage = .automatic
     /// Takes "um", "uh" and stutters out of the final text of dictation, voice mode and meetings (`TranscriptCleanup`).
     public var removeFillerWords = true
     /// How long the phone keeps the speech model loaded in the background after a voice message.
@@ -208,13 +213,13 @@ public struct PhoneVoiceSettings: Codable, Equatable, Sendable {
 
     public init() {}
 
-    // Written by earlier versions without `keepVoiceReady`, so a missing key keeps the default and the other choices.
+    // Written by earlier versions without `keepVoiceReady`, so a missing key keeps the default and the other choices. A stored
+    // `dictationLanguage` is ignored: the speech engines always detect the language.
     public init(from decoder: Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         transcriptionModel = try values.decodeIfPresent(SpeechModelID.self, forKey: .transcriptionModel) ?? transcriptionModel
         speechModel = try values.decodeIfPresent(SpeechModelID.self, forKey: .speechModel) ?? speechModel
         spokenReplies = try values.decodeIfPresent(Bool.self, forKey: .spokenReplies) ?? spokenReplies
-        dictationLanguage = try values.decodeIfPresent(DictationLanguage.self, forKey: .dictationLanguage) ?? dictationLanguage
         keepVoiceReady = try values.decodeIfPresent(KeepVoiceReady.self, forKey: .keepVoiceReady) ?? keepVoiceReady
         removeFillerWords = try values.decodeIfPresent(Bool.self, forKey: .removeFillerWords) ?? removeFillerWords
     }
@@ -325,7 +330,10 @@ public protocol SpeechModelProviding: Sendable {
 /// Turns what a model says into text, with times for the meeting transcript.
 public protocol SpeechTranscribing: Sendable {
     /// 16 kHz mono samples in the range -1 to 1. Segment times are seconds from the first sample.
-    func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment]
+    func transcribe(samples: [Float]) async throws -> [TimedSegment]
+    /// The same with a prompt that names the terms to spell (`SpokenVocabulary.prompt`). A model that takes no prompt ignores it, and
+    /// the text is corrected afterwards either way. The default ignores it.
+    func transcribe(samples: [Float], prompt: String?) async throws -> [TimedSegment]
     /// Loads the model, so the first `transcribe` does not wait for it. A call while a load runs joins it. The default does nothing.
     func warmUp() async throws
     /// Drops the loaded model and its memory. The next `transcribe` or `warmUp` loads it again. The default does nothing.
@@ -333,6 +341,7 @@ public protocol SpeechTranscribing: Sendable {
 }
 
 extension SpeechTranscribing {
+    public func transcribe(samples: [Float], prompt: String?) async throws -> [TimedSegment] { try await transcribe(samples: samples) }
     public func warmUp() async throws {}
     public func unload() async {}
 }
@@ -409,7 +418,7 @@ public actor SpeechWarmup {
                 log("voice model ready \(Self.milliseconds(launchedAt.duration(to: .now))) ms after launch")
                 // Core ML specialises the model on its first run. A throwaway run on silence makes that the warm-up's cost, not the user's.
                 let inference = ContinuousClock.now
-                _ = try? await transcriber.transcribe(samples: Self.silence, language: .automatic)
+                _ = try? await transcriber.transcribe(samples: Self.silence)
                 log("voice warm-up inference took \(Self.milliseconds(inference.duration(to: .now))) ms")
             }
             return true

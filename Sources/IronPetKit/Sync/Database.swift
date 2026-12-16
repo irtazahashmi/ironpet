@@ -152,7 +152,7 @@ package final class Database {
     }
 
     /// Runs `body` on a read-only connection to the file at `path`, without migrating it and without creating it. Nil when the file
-    /// does not exist or cannot be opened. The phone in remote mode reads its node id this way, so pairing stores nothing.
+    /// does not exist or cannot be opened. Pairing reads the phone's node id this way, so pairing stores nothing.
     ///
     /// A plain read-only open of a WAL database creates its `-shm` file when it is missing. So when the write-ahead log and its index
     /// are both there (the app was stopped without closing the database) it opens read-only and reads the log too; otherwise every

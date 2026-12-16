@@ -1,0 +1,60 @@
+name: Linux desktop
+
+# Builds the desktop shell (desktop/, GPUI) on Ubuntu and runs its tests. It runs only when a file the desktop shell builds changes.
+# The Windows job in windows.yml builds the same workspace. Keep the paths below in sync with is_windows_only in scripts/ci_changes.sh,
+# which keeps these paths from starting the Mac and iOS jobs in ci.yml.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/linux-desktop.yml'
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - '.github/workflows/linux-desktop.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-desktop-${{ github.event_name == 'push' && github.sha || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux-desktop:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      # libasound2-dev is for cpal (voice). The X11, Wayland, xkbcommon and fontconfig libraries are for GPUI. cmake and clang are for
+      # whisper-rs, which compiles whisper.cpp and runs bindgen.
+      - name: Install system packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential pkg-config cmake clang libclang-dev \
+            libasound2-dev libfontconfig-dev libfreetype-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev libxcb-xkb-dev \
+            libvulkan-dev libssl-dev libdbus-1-dev libzstd-dev
+
+      # The Rust toolchain and cargo are on the runner image. The cache holds the downloaded crates and the build output.
+      - name: Cache the desktop build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            desktop/target
+          key: cargo-linux-${{ hashFiles('desktop/Cargo.lock') }}
+
+      - name: Build the desktop shell
+        working-directory: desktop
+        run: cargo build -p ironpet-desktop --locked
+
+      - name: Test the desktop shell
+        working-directory: desktop
+        run: cargo test --workspace --locked

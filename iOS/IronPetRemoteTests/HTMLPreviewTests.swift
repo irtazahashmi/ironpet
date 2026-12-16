@@ -25,6 +25,7 @@ final class HTMLPreviewTests: XCTestCase {
     }
 
     func testAScriptInThePageDoesNotRun() async throws {
+        try await WebKitWarmUp.ready()
         let view = WKWebView(frame: .zero, configuration: HTMLPreviewPolicy.configuration(rules: nil))
         let loaded = expectation(description: "loaded")
         let delegate = LoadDelegate { loaded.fulfill() }

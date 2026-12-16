@@ -52,7 +52,11 @@ struct DashboardDetailView: View {
                 if let dashboard, dashboard.approval == "pending", !model.showsLocal {
                     DashboardApprovalCard(list: list, dashboard: dashboard, reachable: model.network.failingSince == nil)
                 }
-                if model.showsLocal { DashboardOfflineLine(updated: model.view?.updated) }
+                if let notice = model.hostNotice {
+                    DashboardOfflineLine(updated: model.view?.updated, hostNotice: notice)
+                } else if model.showsLocal {
+                    DashboardOfflineLine(updated: model.view?.updated)
+                }
                 if let error = model.view?.error {
                     if model.showsLocal {
                         Label(error, systemImage: "tray").foregroundStyle(.secondary).font(.footnote).accessibilityIdentifier("dashboard-no-saved-view")
@@ -119,6 +123,8 @@ struct DashboardDetailView: View {
 /// Says the view is the Mac's last one, with when the Mac rendered it. Shown while the Mac is not reachable.
 struct DashboardOfflineLine: View {
     let updated: Date?
+    /// "Runs on <name>, not reachable". Without it the line names "your Mac", for a dashboard whose host is not known.
+    var hostNotice: String?
 
     var body: some View {
         Label { Text(text) } icon: { Image(systemName: "wifi.slash") }
@@ -127,6 +133,10 @@ struct DashboardOfflineLine: View {
     }
 
     private var text: String {
+        if let hostNotice {
+            guard let updated else { return "\(hostNotice). Read only." }
+            return "\(hostNotice). Last updated \(updated.formatted(date: .abbreviated, time: .shortened)), read only."
+        }
         guard let updated else { return "Your Mac is not reachable. Read only." }
         return "Last updated \(updated.formatted(date: .abbreviated, time: .shortened)). Your Mac is not reachable, so this is read only."
     }

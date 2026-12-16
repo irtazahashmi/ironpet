@@ -16,10 +16,17 @@ extension UIApplication: IdleTimerControl {}
 /// had before, not to false.
 @MainActor
 final class ScreenAwake {
-    private let app: any IdleTimerControl
+    private let injected: (any IdleTimerControl)?
     private var previous: Bool?
 
-    init(app: any IdleTimerControl) { self.app = app }
+    /// `app` is nil in the app. `UIApplication.shared` is read at each call, because `PhoneCore` builds the voice model before UIKit
+    /// has made the application object, and an early read held a nil that crashed the first tap on the mic (#928).
+    init(app: (any IdleTimerControl)? = nil) { injected = app }
+
+    /// Where the app's timer comes from when none was injected. A test replaces it to see when it is first read.
+    nonisolated(unsafe) static var application: @MainActor () -> any IdleTimerControl = { UIApplication.shared }
+
+    private var app: any IdleTimerControl { injected ?? Self.application() }
 
     func set(_ awake: Bool) {
         if awake {
@@ -52,7 +59,7 @@ final class VoiceModel {
     /// What the UI shows while the speech model loads on the phone.
     static let loadingLabel = "Loading the voice model…"
 
-    private(set) var state: State = .idle { didSet { updateScreenAwake(); if state != oldValue { voiceActivityChanged() } } }
+    private(set) var state: State = .idle { didSet { updateScreenAwake(); if state != oldValue { voiceActivityChanged(); publishActivity() } } }
     var errorMessage: String?
     /// True while the speech models of this phone load. The recording and the text wait for it, and the transcribe timer starts after it.
     private(set) var modelLoading = false
@@ -61,6 +68,8 @@ final class VoiceModel {
         guard modelLoading, state != .idle else { return nil }
         return preparing?() == true ? Self.preparingLabel : Self.loadingLabel
     }
+    /// What the UI shows when a dictation comes back with no text.
+    static let nothingHeard = "No speech was recognized. Check the speech model in Settings and try again."
     /// What the UI shows while Whisper loads for the first time on this device, when Core ML compiles it.
     static let preparingLabel = "Preparing Whisper for this device…"
     /// True while the speech model on the phone is preparing. Nil when a computer does the speech.
@@ -74,7 +83,7 @@ final class VoiceModel {
     /// True from the voice mode tap until the user turns it off. The phone ends each message itself after a pause. Silence only ends
     /// the turn: listening starts again. A message sent, or a reply that finishes, brings it back to listening.
     private(set) var voiceModeOn = false {
-        didSet { if voiceModeOn != oldValue { onVoiceModeChange?(voiceModeOn); voiceActivityChanged() } }
+        didSet { if voiceModeOn != oldValue { onVoiceModeChange?(voiceModeOn); voiceActivityChanged(); publishActivity() } }
     }
     /// Called when voice mode turns on or off, so the Live Activity that shows it follows.
     @ObservationIgnored var onVoiceModeChange: ((Bool) -> Void)?
@@ -94,7 +103,7 @@ final class VoiceModel {
     private(set) var speaking = false {
         didSet {
             updateScreenAwake()
-            if speaking != oldValue { voiceActivityChanged() }
+            if speaking != oldValue { voiceActivityChanged(); publishActivity() }
             // The reply is read out, so the next turn starts.
             if oldValue, !speaking {
                 endHold()
@@ -123,6 +132,9 @@ final class VoiceModel {
         case failed(id: String, reason: String)
         /// The Mac heard no speech, so nothing is sent.
         case discarded(id: String)
+        /// The connection closed after the Mac had the text and before the message showed in the chat. The chat sends it again with the
+        /// same id, so the Mac makes it once, and the message shows as waiting, not as failed.
+        case lost(id: String)
     }
     @ObservationIgnored var onSend: (SendEvent) -> Void = { _ in }
     /// True when the composer holds typed text, attachments or a reply quote. A voice message sent at once then carries them, so the phone sends it itself.
@@ -131,6 +143,26 @@ final class VoiceModel {
     @ObservationIgnored var hasEarlierMessages: () -> Bool = { false }
     /// The recording as raw PCM, kept to save it when the Mac cannot be reached.
     @ObservationIgnored private var recordedPCM = Data()
+    /// True while voice mode records without the Mac and tries to reach it again. The Live Activity says "Connecting to your Mac".
+    private(set) var connecting = false { didSet { if connecting != oldValue { publishActivity() } } }
+    /// True after a voice mode gave up reconnecting. The message waits on the phone. Cleared when voice mode starts again.
+    @ObservationIgnored private(set) var connectFailed = false
+    /// Called with the new Live Activity content each time it changes. The caller throttles the level.
+    @ObservationIgnored var onActivity: ((VoiceListeningAttributes.ContentState) -> Void)?
+    /// The text of a reply by its id, for the preview in the Live Activity.
+    @ObservationIgnored var replyText: (String) -> String? = { _ in nil }
+    /// The message is sent and no reply has started.
+    @ObservationIgnored private var waitingForReply = false { didSet { if waitingForReply != oldValue { publishActivity() } } }
+    @ObservationIgnored private var lastLevel: Float = 0
+    @ObservationIgnored private var lastActivity: VoiceListeningAttributes.ContentState?
+    /// Why voice mode ended on its own. Nil while it runs and after a stop the user asked for.
+    @ObservationIgnored private var endReason: String?
+    /// The reason the last message was dropped, or the notice that the Mac is not reached yet. Voice mode shows it while it listens again,
+    /// until a message goes through.
+    @ObservationIgnored private var voiceNotice: String?
+    @ObservationIgnored private var reconnecting: Task<Void, Never>?
+    /// When the reconnecting began. It survives the silence that restarts a recording, so the timeout counts from the first failure.
+    @ObservationIgnored private var connectingSince: ContinuousClock.Instant?
     /// The Mac could not be reached since this recording began. The mic keeps recording and nothing more is sent.
     @ObservationIgnored private var offline = false
     /// A reply plays while the mic listens: the audio waits here, not on the Mac, until the user is loud enough to cut in.
@@ -180,10 +212,14 @@ final class VoiceModel {
 
     /// How long the Mac has to start a reply that a speaker button asked for. An older Mac never answers.
     static var readTimeout: Duration = .seconds(20)
+    /// How long voice mode keeps recording and reconnecting to the Mac before it saves the message and says it could not connect.
+    static var reconnectTimeout: Duration = .seconds(45)
+    /// The wait between two tries to reach the Mac.
+    static var reconnectInterval: Duration = .seconds(2)
     /// How long the Mac has to answer a finished recording with its text before the phone gives up.
     static var transcribeTimeout: Duration = .seconds(30)
 
-    init(player: ReplyPlayer, defaults: UserDefaults = .standard, openChannel: @escaping () -> any VoiceChannel, makeMic: @escaping () -> any MicSource, idleTimer: any IdleTimerControl = UIApplication.shared) {
+    init(player: ReplyPlayer, defaults: UserDefaults = .standard, openChannel: @escaping () -> any VoiceChannel, makeMic: @escaping () -> any MicSource, idleTimer: (any IdleTimerControl)? = nil) {
         self.player = player
         screen = ScreenAwake(app: idleTimer)
         self.defaults = defaults
@@ -199,6 +235,21 @@ final class VoiceModel {
             self?.errorMessage = message
             Task { await self?.send(.ttsStop) }
         }
+    }
+
+    /// What the Live Activity shows now. `VoiceActivityMapping` is the one place that turns the voice state into it.
+    var activitySnapshot: VoiceActivitySnapshot {
+        VoiceActivitySnapshot(voiceModeOn: voiceModeOn, recording: state == .recording, hearing: turn?.hasSpeech == true,
+                              transcribing: state == .transcribing, connecting: connecting, speaking: speaking,
+                              waitingForReply: waitingForReply, level: lastLevel,
+                              replyText: (readingItem ?? announcedReply).flatMap(replyText), reason: endReason)
+    }
+
+    private func publishActivity() {
+        let content = VoiceActivityMapping.content(activitySnapshot)
+        guard content != lastActivity else { return }
+        lastActivity = content
+        onActivity?(content)
     }
 
     /// The screen stays on while the mic records and while a reply plays or arrives. Waiting for the text does not need it.
@@ -238,7 +289,9 @@ final class VoiceModel {
     /// Starts loading the speech models, at low priority and off the main actor. Does nothing while a load runs. After one finished it
     /// asks again, and the models answer at once when they are loaded, so an app that was active before the download still loads.
     func warmModels() {
-        guard let warmUp, loadTask == nil else { return }
+        // A request from the Action button is starting the microphone. The model load (CoreML compile) would compete with it, and the
+        // system ends the process when the intent returns before the recording runs (#964). The next scene change asks again.
+        guard let warmUp, loadTask == nil, LaunchGate.shared.isIdle else { return }
         modelLoading = true
         loadTask = Task(priority: .utility) { [weak self] in
             await warmUp()
@@ -278,11 +331,11 @@ final class VoiceModel {
     }
 
     /// Starts voice mode for the Action button and Shortcuts. Does nothing when it already runs. True when the phone listens.
-    /// Unlike the tap in the app, it does not record without the Mac: nobody sees the screen to learn that the message waits.
+    /// Without the Mac it listens anyway and reconnects in the background, see `beginReconnect`.
     func startVoiceMode() async -> Bool {
         // Already on: a press must not cut the reply that plays or restart a message that uploads.
         if voiceModeOn { return true }
-        if state == .idle { await beginRecording(voiceMode: true, requireMac: true) }
+        if state == .idle { await beginRecording(voiceMode: true) }
         return voiceModeOn
     }
 
@@ -295,7 +348,7 @@ final class VoiceModel {
     /// Drops a recording without sending it.
     func cancelRecording(keepVoiceMode: Bool = false) async {
         guard state == .recording else { return }
-        if keepVoiceMode { turn = nil } else { endVoiceMode() }
+        if keepVoiceMode { turn = nil; stopReconnecting(keepDeadline: true) } else { endVoiceMode() }
         mic?.stop()
         mic = nil
         pump?.cancel()
@@ -307,9 +360,107 @@ final class VoiceModel {
         if let id { await send(.cancel(id: id)) }
     }
 
-    private func endVoiceMode() {
+    private func endVoiceMode(reason: String? = nil) {
+        endReason = reason
+        waitingForReply = false
         voiceModeOn = false
         turn = nil
+        stopReconnecting(keepDeadline: false)
+    }
+
+    // MARK: Reconnecting
+
+    static let notReachedNotice = "Could not reach the Mac yet. Voice mode keeps listening and keeping your messages, and sends them when the Mac is back."
+
+    /// The Mac does not answer while voice mode runs. The phone tries again until it does, however long that takes, and says so once
+    /// after `reconnectTimeout`. Voice mode stays on, and a message that ends meanwhile waits in the chat's outbox.
+    private func beginReconnect() {
+        guard reconnecting == nil, voiceModeOn else { return }
+        let clock = ContinuousClock()
+        let since = connectingSince ?? clock.now
+        connectingSince = since
+        if !connecting { connecting = true }
+        reconnecting = Task { [weak self] in
+            var said = false
+            while !Task.isCancelled {
+                guard let self else { return }
+                if await reconnect() { return }
+                if !said, clock.now >= since.advanced(by: Self.reconnectTimeout) {
+                    said = true
+                    notReached()
+                }
+                try? await Task.sleep(for: Self.reconnectInterval)
+            }
+        }
+    }
+
+    private func notReached() {
+        connectFailed = true
+        voiceNotice = Self.notReachedNotice
+        errorMessage = Self.notReachedNotice
+    }
+
+    private func stopReconnecting(keepDeadline: Bool) {
+        reconnecting?.cancel()
+        reconnecting = nil
+        if !keepDeadline { connectingSince = nil }
+        if connecting { connecting = false }
+    }
+
+    /// One try on a new socket: the spoken-reply setting first, then the start and the audio so far of a recording that waits. True
+    /// when the Mac answered. No await sits between the last frame and `offline = false`, so the pump sends the next frame on the new socket.
+    private func reconnect() async -> Bool {
+        guard voiceModeOn else { return true }
+        dropChannel()
+        guard let fresh = ensureChannel() else { return false }
+        let id = streamID
+        let replay = state == .recording && offline && id != nil
+        do {
+            try await fresh.send(text: VoiceClientMessage.ttsEnable(voiceModeOn).json)
+            if replay, let id {
+                try await fresh.send(text: VoiceClientMessage.start(id: id, mode: carry ? .draft : streamMode).json)
+                var sent = 0
+                while sent < recorded.count {
+                    try await fresh.send(binary: recorded[sent])
+                    sent += 1
+                }
+            }
+        } catch {
+            return false
+        }
+        guard channel === fresh else { return false }
+        if replay, streamID != id || state != .recording, let id {
+            // The message ended while the audio went out, and it waits in the outbox now. The Mac drops the half stream.
+            try? await fresh.send(text: VoiceClientMessage.cancel(id: id).json)
+        }
+        offline = false
+        reconnecting = nil
+        connectingSince = nil
+        if connecting { connecting = false }
+        if connectFailed {
+            connectFailed = false
+            if voiceNotice == Self.notReachedNotice { voiceNotice = nil }
+            if errorMessage == Self.notReachedNotice { errorMessage = nil }
+        }
+        return true
+    }
+
+    /// The connection dropped while voice mode is on. Voice mode stays on: what was said is kept, the phone listens again, and it
+    /// reconnects in the background.
+    private func connectionLost() {
+        finishSaved(.unreachable)
+        // The Mac had these texts and was putting them in the chat. The chat sends them again, and the Mac makes each message once.
+        for id in awaitingChat { onSend(.lost(id: id)) }
+        awaitingChat = []
+        if player.isBusy || pendingRead != nil {
+            pendingRead = nil
+            readTimeout?.cancel()
+            player.stop()
+        }
+        offline = true
+        if state == .transcribing, streamMode == .send, let id = streamID, savedWaiter == nil { saveOffline(id) }
+        beginReconnect()
+        resumeVoiceMode()
     }
 
     /// A reply starts to play. In voice mode the mic listens under it, so the user can cut in. Someone already mid-message has the floor,
@@ -351,8 +502,8 @@ final class VoiceModel {
         await stopSpeaking()
     }
 
-    private func beginRecording(voiceMode: Bool = false, requireMac: Bool = false, holdForBargeIn: Bool = false) async {
-        errorMessage = nil
+    private func beginRecording(voiceMode: Bool = false, holdForBargeIn: Bool = false) async {
+        errorMessage = voiceModeOn ? voiceNotice : nil
         startFailure = nil
         beginning = true
         defer { beginning = false }
@@ -374,6 +525,8 @@ final class VoiceModel {
             default: startFailure = .microphoneUnavailable(error.localizedDescription)
             }
             errorMessage = error.localizedDescription
+            // Listening is impossible, so voice mode ends and the message names the reason.
+            if voiceModeOn { endVoiceMode(reason: error.localizedDescription) }
             return
         }
         source.onFailure = { [weak self, weak source] reason in
@@ -392,6 +545,7 @@ final class VoiceModel {
         mic = source
         streamID = id
         streamMode = sendAtOnce || voiceMode ? .send : .draft
+        if voiceMode { endReason = nil }
         voiceModeOn = voiceMode
         turn = voiceMode ? VoiceTurnDetector(endPause: endPause, silence: silence) : nil
         holding = holdForBargeIn && voiceMode
@@ -410,24 +564,14 @@ final class VoiceModel {
         // The Mac reads the reply to this message aloud only in voice mode. It keeps the last value, so every recording sends one.
         try? await channel.send(text: VoiceClientMessage.ttsEnable(voiceMode).json)
         do { try await channel.send(text: startMessage) } catch {
-            if requireMac {
-                // The socket may be one the system closed in the background. One new socket decides whether the Mac answers.
-                Self.logger.error("the voice socket failed, opening a new one: \(error.localizedDescription, privacy: .public)")
-                dropChannel()
-                guard let fresh = ensureChannel(), (try? await fresh.send(text: startMessage)) != nil else {
-                    Self.logger.error("the Mac did not answer on a new voice socket")
-                    startFailure = .macUnreachable
-                    fail("The Mac is not reachable.")
-                    return
-                }
-                channel = fresh
-            } else if streamMode != .send {
+            if streamMode != .send {
                 fail("The Mac is not reachable.")
                 return
-            } else {
-                // A message sent at once keeps recording without the Mac, and waits on the phone.
-                offline = true
             }
+            // A message sent at once keeps recording without the Mac. Voice mode also reconnects, and the message waits on the phone.
+            Self.logger.error("the voice socket failed, recording without the Mac: \(error.localizedDescription, privacy: .public)")
+            offline = true
+            beginReconnect()
         }
         let levels = levels
         let active = channel
@@ -447,9 +591,11 @@ final class VoiceModel {
                 for frame in framer.append(pcm) {
                     self?.recorded.append(frame)
                     guard self?.offline != true else { continue }
-                    do { try await active.send(binary: frame) } catch {
+                    // A reconnect replaces the socket, so the frame goes to the one that is open now.
+                    do { try await (self?.channel ?? active).send(binary: frame) } catch {
                         guard self?.streamMode == .send else { self?.fail("The Mac is not reachable."); return framer }
                         self?.offline = true
+                        self?.beginReconnect()
                     }
                 }
             }
@@ -472,6 +618,8 @@ final class VoiceModel {
         guard voiceModeOn, state == .recording, var detector = turn else { return }
         let action = detector.feed(level: level, duration: Double(samples) / Double(VoiceWire.sampleRate))
         turn = detector
+        lastLevel = level
+        publishActivity()
         switch action {
         case .endMessage: Task { await endRecording() }
         case .bargeIn: Task { await bargedIn() }
@@ -493,7 +641,8 @@ final class VoiceModel {
         carried.remove(id)
         streamID = nil
         state = .idle
-        offline = false
+        // Voice mode keeps trying to reach the Mac, and the next recording starts without it.
+        if !voiceModeOn { offline = false }
         onSend(.offline(id: id, audio: audio))
     }
 
@@ -523,7 +672,7 @@ final class VoiceModel {
     private func micDied(_ source: any MicSource, _ reason: String) async {
         guard mic === source, state == .recording else { return }
         let id = streamID
-        fail(reason)
+        fail(reason, endsVoiceMode: true)
         if let id { await send(.cancel(id: id)) }
     }
 
@@ -537,7 +686,7 @@ final class VoiceModel {
     }
 
     private func endRecording() async {
-        guard let id = streamID, let channel else { return }
+        guard let id = streamID else { return }
         PhoneHopLog.mark("phone.voice.stop")
         turn = nil
         mic?.stop()
@@ -548,11 +697,14 @@ final class VoiceModel {
         if streamMode == .send { onSend(.started(id: id, carry: carry)) }
         var framer = await pump?.value ?? VoiceFramer()
         pump = nil
+        guard streamID == id else { return }
         // The Mac was out of reach, or an earlier message still waits. The recording is saved and sent after it.
         if streamMode == .send, offline || hasEarlierMessages() {
             if !offline { await send(.cancel(id: id)) }
-            return saveOffline(id)
+            saveOffline(id)
+            return resumeVoiceMode()
         }
+        guard let channel = channel ?? ensureChannel() else { return fail("The Mac is not reachable.") }
         PhoneHopLog.mark("phone.voice.upload.start")
         do {
             let last = framer.flush()
@@ -562,8 +714,12 @@ final class VoiceModel {
             if let last { try await channel.send(binary: last) }
             try await channel.send(text: VoiceClientMessage.end(id: id).json)
         } catch {
-            fail("The Mac is not reachable.")
-            return
+            guard voiceModeOn, streamMode == .send else { return fail("The Mac is not reachable.") }
+            // The connection dropped during the upload. Voice mode stays on and the message goes out again from the outbox.
+            offline = true
+            saveOffline(id)
+            beginReconnect()
+            return resumeVoiceMode()
         }
         PhoneHopLog.mark("phone.voice.upload.done")
         watchForText(id)
@@ -577,6 +733,11 @@ final class VoiceModel {
             try? await Task.sleep(for: timeout)
             guard let self, state == .transcribing, streamID == id else { return }
             finishSaved(.failed("The Mac did not send the text back. Try again."))
+            // A slow Mac does not end voice mode. The message waits in the outbox and goes out again, and the phone listens on.
+            if voiceModeOn, streamMode == .send, savedWaiter == nil {
+                saveOffline(id)
+                return resumeVoiceMode()
+            }
             fail("The Mac did not send the text back. Try again.")
         }
     }
@@ -721,14 +882,18 @@ final class VoiceModel {
     private func channelClosed(_ closed: any VoiceChannel) {
         guard channel === closed else { return }
         channel = nil
+        // A try that is running sees the closed socket itself. Voice mode never ends for a lost connection.
+        if reconnecting != nil { return }
+        if voiceModeOn { return connectionLost() }
         finishSaved(.unreachable)
         if state == .transcribing, streamMode == .send, let id = streamID {
             onSend(.failed(id: id, reason: "The connection to the Mac closed."))
         }
         for id in awaitingChat { onSend(.failed(id: id, reason: "The connection to the Mac closed.")) }
         awaitingChat = []
-        if state != .idle {
-            endVoiceMode()
+        // Voice mode waiting for a reply has state idle, so it ends here too and the Live Activity follows.
+        if state != .idle || voiceModeOn {
+            endVoiceMode(reason: "The connection to the Mac closed.")
             mic?.stop()
             mic = nil
             pump?.cancel()
@@ -745,8 +910,10 @@ final class VoiceModel {
         player.stop()
     }
 
-    private func fail(_ message: String) {
-        endVoiceMode()
+    /// Drops the message that runs and shows why. Voice mode stays on and listens again, and a lost connection starts the reconnect:
+    /// only the user, or a microphone that cannot listen (`endsVoiceMode`), ends it.
+    private func fail(_ message: String, endsVoiceMode: Bool = false) {
+        if endsVoiceMode { endVoiceMode(reason: message) }
         if state == .transcribing, streamMode == .send, let id = streamID { onSend(.failed(id: id, reason: message)) }
         mic?.stop()
         mic = nil
@@ -755,7 +922,14 @@ final class VoiceModel {
         streamID = nil
         state = .idle
         errorMessage = message
+        waitingForReply = false
+        guard voiceModeOn else { return }
+        voiceNotice = message
+        if message == Self.notReachableMessage { offline = true; beginReconnect() }
+        resumeVoiceMode()
     }
+
+    static let notReachableMessage = "The Mac is not reachable."
 
     func handle(_ message: VoiceInbound) {
         switch message {
@@ -765,6 +939,7 @@ final class VoiceModel {
             case .transcript(let id, let text):
                 guard id == streamID else { return }
                 PhoneHopLog.mark("phone.voice.ack")
+                voiceNotice = nil
                 streamID = nil
                 state = .idle
                 if let waiter = savedWaiter {
@@ -786,7 +961,9 @@ final class VoiceModel {
                         onSend(.transcribed(id: id, text: text))
                     }
                 }
-                if !text.isEmpty { onTranscript(text, streamMode) }
+                if !text.isEmpty { onTranscript(text, streamMode); waitingForReply = voiceModeOn && streamMode == .send }
+                // A dictation that comes back empty must say so, or the composer just stays empty. Voice mode keeps listening instead.
+                else if streamMode == .draft, !voiceModeOn { errorMessage = Self.nothingHeard }
                 // An empty message has no reply to wait for, so the next turn starts.
                 if text.isEmpty { resumeVoiceMode() }
             case .error(let id, let message):
@@ -795,25 +972,34 @@ final class VoiceModel {
                     waiter.resume(returning: .failed(message))
                 }
                 errorMessage = message
-                if let id, awaitingChat.remove(id) != nil { onSend(.failed(id: id, reason: message)) }
+                waitingForReply = false
+                if let id, awaitingChat.remove(id) != nil {
+                    onSend(.failed(id: id, reason: message))
+                    // The Mac refused the message, not the connection. Voice mode stays on and listens again.
+                    if voiceModeOn { voiceNotice = message; resumeVoiceMode() }
+                }
                 if let id, id == streamID {
                     if state == .transcribing, streamMode == .send { onSend(.failed(id: id, reason: message)) }
                     // The Mac refused or ended the stream. A mic that still runs would keep sending frames nobody reads.
-                    endVoiceMode()
+                    // Voice mode stays on and listens for the next message, with the reason on screen.
+                    if voiceModeOn { voiceNotice = message }
                     mic?.stop()
                     mic = nil
                     pump?.cancel()
                     pump = nil
                     streamID = nil
                     state = .idle
+                    resumeVoiceMode()
                 }
             case .ttsChunk(let reply, _, _):
                 if pendingRead == reply { pendingRead = nil }
                 announcedReply = reply
+                waitingForReply = false
                 player.receive(reply: reply)
             case .ttsEnd(let reply):
                 if pendingRead == reply { pendingRead = nil }
                 player.finish(reply: reply)
+                waitingForReply = false
                 // A reply with no audio, such as a failed turn, leaves nothing to wait for. A reply that plays resumes when it ends.
                 resumeVoiceMode()
             }

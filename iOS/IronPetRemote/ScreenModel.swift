@@ -15,8 +15,8 @@ enum ScreenRange: String, CaseIterable, Identifiable {
     }
 }
 
-/// The Screen screen: status, the change list, outlines, search and pause. Nothing is read from the Mac while it is locked. Everything
-/// that came from the Mac lives in this object only: it is never written to disk, and locking drops it. The client keeps no URL cache.
+/// The Screen screen: status, the change list, outlines, search and pause. Everything that came from the Mac lives in this object
+/// only: it is never written to disk. The client keeps no URL cache.
 @MainActor @Observable
 final class ScreenModel: SocketModel {
     private(set) var status: RemoteScreenStatus?
@@ -29,40 +29,14 @@ final class ScreenModel: SocketModel {
     private(set) var forbidden = false
     var range: ScreenRange = .today
     var notice: String?
-    let gate: TranscriptGate
 
     /// "Nothing captured" is true only after a load that worked and found no changes. A failed load shows nothing here: the strip speaks, or the full-page error when the screen never loaded.
     var showsEmptyState: Bool { loaded && windows.isEmpty && errorMessage == nil && !lastRefreshFailed }
 
-    init(client: IronPetClient, events: any EventSignalSource, gate: TranscriptGate? = nil, network: NetworkHealth? = nil, onUnauthorized: @escaping () -> Void) {
-        let gate = gate ?? TranscriptGate(reason: "Show screen text")
-        self.gate = gate
-        super.init(client: client, events: events, network: network, onUnauthorized: onUnauthorized)
-        gate.onLock = { [weak self] in self?.forget() }
-    }
-
-    /// Drops everything that came from the Mac.
-    private func forget() {
-        status = nil
-        windows = []
-        hits = []
-        searched = nil
-        captures = [:]
-        notice = nil
-        forbidden = false
-        errorMessage = nil
-    }
-
-    func unlock() async {
-        await gate.unlock()
-        if gate.isUnlocked { await refresh() }
-    }
-
     override func reload() async {
-        guard gate.isUnlocked else { return }
-        if let current = await call({ try await self.client.screenStatus() }), gate.isUnlocked { status = current }
+        if let current = await call({ try await self.client.screenStatus() }) { status = current }
         guard !forbidden else { return }
-        if let list = await call({ try await self.client.screenChanges(since: self.range.rawValue) }), gate.isUnlocked { windows = list }
+        if let list = await call({ try await self.client.screenChanges(since: self.range.rawValue) }) { windows = list }
     }
 
     /// Reads through the shared client. A 403 means the scope is off, which the screen explains instead of showing an error line.
@@ -87,15 +61,13 @@ final class ScreenModel: SocketModel {
 
     func setRange(_ next: ScreenRange) async {
         range = next
-        guard gate.isUnlocked else { return }
-        if let list = await call({ try await self.client.screenChanges(since: next.rawValue) }), gate.isUnlocked { windows = list }
+        if let list = await call({ try await self.client.screenChanges(since: next.rawValue) }) { windows = list }
     }
 
     func search(_ text: String) async {
         let query = text.trimmingCharacters(in: .whitespaces)
-        guard gate.isUnlocked else { return }
         guard !query.isEmpty else { hits = []; searched = nil; return }
-        if let found = await call({ try await self.client.screenSearch(query) }), gate.isUnlocked {
+        if let found = await call({ try await self.client.screenSearch(query) }) {
             hits = found
             searched = query
         }
@@ -106,22 +78,20 @@ final class ScreenModel: SocketModel {
         searched = nil
     }
 
-    /// The outline or text of one capture, or nil when the screen is locked or the capture is gone.
+    /// The outline or text of one capture, or nil when the capture is gone.
     func capture(_ id: Int) async -> RemoteScreenCapture? {
-        guard gate.isUnlocked else { return nil }
         if let held = captures[id] { return held }
-        guard let fetched = await call({ try await self.client.screenCapture(id: id) }), gate.isUnlocked else { return nil }
+        guard let fetched = await call({ try await self.client.screenCapture(id: id) }) else { return nil }
         captures[id] = fetched
         return fetched
     }
 
     func pause(minutes: Int?) async {
-        guard gate.isUnlocked else { return }
         let result: RemoteScreenStatus?
         if let minutes { result = await call(writing: true) { try await self.client.pauseScreen(minutes: minutes) } } else {
             result = await call(writing: true) { try await self.client.pauseScreenUntilTomorrow() }
         }
-        if let result, gate.isUnlocked {
+        if let result {
             status = result
             notice = "Capture is paused. Resume it on the Mac."
         }

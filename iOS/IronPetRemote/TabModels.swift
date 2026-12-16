@@ -33,7 +33,7 @@ class SocketModel {
     @ObservationIgnored let debouncer = EventDebouncer()
     @ObservationIgnored let client: IronPetClient
     @ObservationIgnored let events: any EventSignalSource
-    @ObservationIgnored let onUnauthorized: () -> Void
+    @ObservationIgnored var onUnauthorized: () -> Void
     @ObservationIgnored let network: NetworkHealth
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var reconnectListener: Task<Void, Never>?
@@ -163,6 +163,9 @@ class SocketModel {
 enum AppTab: Hashable {
     case pet, chat, tasks, agents, more
 
+    /// The tab to open for `tab`: the one the person had last, or Pet when that tab no longer exists. Agents goes when the Mac stops tracking agents.
+    static func resolved(_ tab: AppTab, tracksAgents: Bool) -> AppTab { tab == .agents && !tracksAgents ? .pet : tab }
+
     /// The tab's icon, from the table the Mac's sidebar reads too.
     var symbol: String {
         switch self {
@@ -203,7 +206,9 @@ enum MoreDestination: Hashable {
 
 // MARK: Pet
 
-/// The Pet tab: the Mac's pet with its mood, badge, bubbles and tricks, drawn from the sheet in the asset cache.
+/// The Pet tab: the Mac's pet with its mood, badge, bubbles and tricks, drawn from the sheet in the asset cache. A paired phone reads the
+/// state the Mac synced (`localOnly`), so the screen shows the last known pet with the Mac away. Tricks, bubble buttons and the download of
+/// a sheet the cache lacks still go to the Mac.
 @MainActor @Observable
 final class PetModel: SocketModel {
     private(set) var pet: RemotePet?
@@ -222,6 +227,21 @@ final class PetModel: SocketModel {
     @ObservationIgnored var publishesPresence = true
     @ObservationIgnored private var spriteHash: String?
     @ObservationIgnored private var backgroundHash: String?
+
+    /// The state the phone's database holds for the paired Mac (`localOnly`, which the phone's tabs use), read without asking the Mac.
+    /// The demo Mac is the only screen left that reads it live.
+    @ObservationIgnored var local: LocalPet?
+    @ObservationIgnored var localOnly = false
+    /// The hashes of the sheet and the background the synced state names, which the cache may hold from an earlier download.
+    @ObservationIgnored private var wantedSprite: String?
+    @ObservationIgnored private var wantedBackground: String?
+    @ObservationIgnored private var assetFetch: Task<Void, Never>?
+    /// A line for the last trick or button that needed the Mac and did not get an answer.
+    var notice: String?
+
+    static let needsMac = "This needs your Mac, and it can't be reached now. Try again when it is back."
+    /// What the screen says before the Mac synced its pet once.
+    static let notSynced = "Your pet shows here after your Mac syncs it. Open the app while your Mac is reachable."
 
     init(client: IronPetClient, events: any EventSignalSource, cache: AssetCache, network: NetworkHealth? = nil, onUnauthorized: @escaping () -> Void) {
         self.cache = cache
@@ -242,12 +262,51 @@ final class PetModel: SocketModel {
     }
 
     override func reload() async {
+        if localOnly {
+            loadLocal()
+            return
+        }
         await reloadPet(applyMood: true)
         await reloadBubbles()
         await syncAssets()
     }
 
+    /// Reads the synced state. A sheet or background the cache does not hold yet is downloaded in the background, while the Mac answers.
+    private func loadLocal() {
+        let state = (try? local?.state()) ?? nil
+        pet = state?.pet
+        bubbles = state?.bubbles ?? []
+        if let state { setMood(state.pet.mood) }
+        wantedSprite = state?.spriteHash
+        wantedBackground = state?.backgroundHash
+        applyCachedAssets()
+        publishPresence()
+        loaded = true
+        let missing = [wantedSprite, wantedBackground].compactMap { $0 }.contains { cache.url(forHash: $0) == nil }
+        if missing { fetchMissingAssets() }
+    }
+
+    /// Draws the sheet and the background the synced state names, from what the cache holds.
+    private func applyCachedAssets() {
+        if let hash = wantedSprite, hash != spriteHash, let data = cache.data(forHash: hash), let loaded = Atlas.load(data: data) {
+            atlas = loaded
+            spriteHash = hash
+        }
+        syncBackground(wantedBackground.flatMap { cache.url(forHash: $0) == nil ? nil : $0 })
+    }
+
+    private func fetchMissingAssets() {
+        guard assetFetch == nil else { return }
+        assetFetch = Task { [weak self] in
+            guard let self else { return }
+            _ = await self.read({ try await self.cache.sync(with: self.client) })
+            self.assetFetch = nil
+            self.applyCachedAssets()
+        }
+    }
+
     override func handle(_ event: RemoteEvent) async {
+        guard !localOnly else { return }
         switch event.kind {
         case RemoteEvent.petMood:
             if let id = event.id { setMood(id) }
@@ -314,11 +373,21 @@ final class PetModel: SocketModel {
     }
 
     func perform(trick: String) async {
-        if await run({ try await self.client.perform(trick: trick) }) != nil { lastTrick = trick }
+        notice = nil
+        if await run({ try await self.client.perform(trick: trick) }) != nil { lastTrick = trick } else { notice = failureNotice() }
     }
 
     func press(_ bubble: RemoteBubble, _ action: RemoteBubbleAction) async {
-        if await run({ try await self.client.press(bubble: bubble.id, action: action.id) }) != nil { await reloadBubbles() }
+        notice = nil
+        guard await run({ try await self.client.press(bubble: bubble.id, action: action.id) }) != nil else { notice = failureNotice(); return }
+        // The Mac closed the bubble. The synced copy follows with the next sync, so the card goes now.
+        if localOnly { bubbles.removeAll { $0.id == bubble.id } } else { await reloadBubbles() }
+    }
+
+    /// An answer of the Mac in its own words, else that the Mac is needed.
+    private func failureNotice() -> String {
+        if let lastError, !RequestRetry.isTransient(lastError), let message = errorMessage { return message }
+        return Self.needsMac
     }
 }
 
@@ -336,7 +405,25 @@ final class AgentsModel: SocketModel {
     var running: [RemoteAgent] { agents.filter { $0.status == .running } }
     var finished: [RemoteAgent] { agents.filter { $0.status == .done || $0.status == .failed } }
 
+    /// The sessions the phone's database holds for the paired Mac (`localOnly`, which the phone's tabs use), read without asking the Mac.
+    /// The demo Mac is the only screen left that reads them live.
+    @ObservationIgnored var local: LocalCodingSessions?
+    @ObservationIgnored var localOnly = false
+    /// Where Mark as seen and Ask Ghost go: the paired Mac. Nil without one, and then they say a Mac is needed.
+    @ObservationIgnored var actions: IronPetClient?
+    /// Sessions the person marked as seen. The copy on this phone still lists them until the next sync, so they stay hidden until then.
+    @ObservationIgnored private var hidden: Set<String> = []
+
+    static let needsMac = "This needs your Mac, and it can't be reached now. Try again when it is back."
+
     override func reload() async {
+        if localOnly {
+            let list = (try? local?.list()) ?? []
+            hidden.formIntersection(list.map(\.id))
+            agents = list.filter { !hidden.contains($0.id) }
+            loaded = true
+            return
+        }
         if let list = await read({ try await self.client.agents() }) { agents = list }
     }
 
@@ -344,14 +431,34 @@ final class AgentsModel: SocketModel {
         if event.kind == RemoteEvent.agentsChanged { debouncer.run("agents") { [weak self] in await self?.reload() } }
     }
 
-    func detail(_ id: String) async -> RemoteAgent? { await read { try await self.client.agent(id: id) } }
-
-    func acknowledge(_ agent: RemoteAgent) async {
-        if await run({ try await self.client.acknowledgeAgent(id: agent.id) }) != nil { await reload() }
+    func detail(_ id: String) async -> RemoteAgent? {
+        if localOnly { return try? local?.get(id) }
+        return await read { try await self.client.agent(id: id) }
     }
 
+    /// Marks a finished session as seen on the Mac. It changes the Mac's list, so it needs the Mac: without an answer the session stays,
+    /// and `notice` says why. Returns whether the Mac took it.
+    @discardableResult
+    func acknowledge(_ agent: RemoteAgent) async -> Bool {
+        notice = nil
+        guard let remote = actions ?? (localOnly ? nil : client) else { notice = Self.needsMac; return false }
+        guard await run({ try await remote.acknowledgeAgent(id: agent.id) }) != nil else { notice = failureNotice(); return false }
+        if localOnly { hidden.insert(agent.id) }
+        await reload()
+        return true
+    }
+
+    /// Asks Ghost on the Mac about a session. Ghost answers in the chat on the Mac, so it needs the Mac too.
     func ask(_ agent: RemoteAgent) async {
-        if await run({ try await self.client.askAboutAgent(id: agent.id) }) != nil { notice = "Sent to Ghost. The answer is in the chat on your Mac." }
+        notice = nil
+        guard let remote = actions ?? (localOnly ? nil : client) else { notice = Self.needsMac; return }
+        notice = await run({ try await remote.askAboutAgent(id: agent.id) }) != nil ? "Sent to Ghost. The answer is in the chat on your Mac." : failureNotice()
+    }
+
+    /// An answer of the Mac in its own words, else that the Mac is needed.
+    private func failureNotice() -> String {
+        if let lastError, !RequestRetry.isTransient(lastError), let message = errorMessage { return message }
+        return Self.needsMac
     }
 }
 
@@ -362,7 +469,21 @@ final class AlertsModel: SocketModel {
     private(set) var alerts: [RemoteAlert] = []
     var notice: String?
 
+    /// The alerts the phone's database holds for the paired Mac (`localOnly`, which the phone's tabs use), read without asking the Mac.
+    /// The demo Mac is the only screen left that reads them live.
+    @ObservationIgnored var local: LocalAlerts?
+    @ObservationIgnored var localOnly = false
+    /// Where Ask Ghost goes: the paired Mac. Nil without one, and then it says a Mac is needed.
+    @ObservationIgnored var actions: IronPetClient?
+
+    static let needsMac = "This needs your Mac, and it can't be reached now. Try again when it is back."
+
     override func reload() async {
+        if localOnly {
+            alerts = (try? local?.list()) ?? []
+            loaded = true
+            return
+        }
         if let list = await read({ try await self.client.alerts() }) { alerts = list }
     }
 
@@ -370,16 +491,36 @@ final class AlertsModel: SocketModel {
         if event.kind == RemoteEvent.alertsChanged { debouncer.run("alerts") { [weak self] in await self?.reload() } }
     }
 
+    /// Dismissing writes to the phone's database and goes to the Mac with the next sync, so it needs no answer from the Mac.
     func dismiss(_ alert: RemoteAlert) async {
+        if localOnly {
+            try? local?.dismiss(alert.id)
+            await reload()
+            return
+        }
         if await run({ try await self.client.dismissAlert(id: alert.id) }) != nil { await reload() }
     }
 
     func dismissAll() async {
+        if localOnly {
+            try? local?.dismissAll()
+            await reload()
+            return
+        }
         if await run({ try await self.client.dismissAllAlerts() }) != nil { await reload() }
     }
 
+    /// Ghost answers in the chat on the Mac, so Ask Ghost needs the Mac.
     func ask(_ alert: RemoteAlert) async {
-        if await run({ try await self.client.askAboutAlert(id: alert.id) }) != nil { notice = "Sent to Ghost. The answer is in the chat on your Mac." }
+        notice = nil
+        guard let remote = actions ?? (localOnly ? nil : client) else { notice = Self.needsMac; return }
+        notice = await run({ try await remote.askAboutAlert(id: alert.id) }) != nil ? "Sent to Ghost. The answer is in the chat on your Mac." : failureNotice()
+    }
+
+    /// An answer of the Mac in its own words, else that the Mac is needed.
+    private func failureNotice() -> String {
+        if let lastError, !RequestRetry.isTransient(lastError), let message = errorMessage { return message }
+        return Self.needsMac
     }
 }
 
@@ -395,8 +536,21 @@ final class TodayModel: SocketModel {
     }
     private(set) var today: RemoteToday?
 
+    /// The lists the phone's database holds for the paired Mac (`localOnly`, which the phone's tabs use), read without asking the Mac.
+    /// The demo Mac is the only screen left that reads them live.
+    @ObservationIgnored var local: LocalToday?
+    @ObservationIgnored var localOnly = false
+
+    /// What the list says before the Mac synced it once. Every row opens a screen of the phone (`AppTab.tab(for:)`), so no row needs the Mac.
+    static let notSynced = "Today shows here after your Mac syncs it. Open the app while your Mac is reachable."
+
     override func reload() async {
         let wanted = kind
+        if localOnly {
+            today = (try? local?.today(kind: wanted.rawValue)) ?? nil
+            loaded = true
+            return
+        }
         if let fresh = await read({ try await self.client.today(kind: wanted.rawValue) }), wanted == kind { today = fresh }
     }
 

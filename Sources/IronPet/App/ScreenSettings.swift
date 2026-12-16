@@ -247,6 +247,32 @@ struct DesktopControlSections: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if store.config.desktopControl.enabled {
+                Section {
+                    ShortcutRow(title: "Desktop agent shortcut", path: \.desktopAgent, model: settings)
+                    Picker("Model", selection: Binding(get: { store.config.desktopControl.agentProvider }, set: { provider in
+                        store.update { $0.desktopControl.agentProvider = provider; $0.desktopControl.agentModel = "" }
+                    })) {
+                        ForEach(DesktopAgentProvider.allCases) { Text($0.displayName).tag($0) }
+                    }
+                    if store.config.desktopControl.agentProvider != .chatgpt {
+                        APIKeyPicker(use: .desktopAgent, label: "API key")
+                    }
+                    TextField("Model name", text: Binding(get: { store.config.desktopControl.agentModel },
+                                                          set: { name in store.update { $0.desktopControl.agentModel = name } }),
+                              prompt: Text(store.config.desktopControl.agentProvider.modelPlaceholder))
+                    Toggle("Act while I talk", isOn: Binding(get: { store.config.desktopControl.actWhileTalking },
+                                                             set: { on in store.update { $0.desktopControl.actWhileTalking = on } }))
+                    Stepper(value: Binding(get: { store.config.desktopControl.agentEndPauseSeconds },
+                                           set: { value in store.update { $0.desktopControl.agentEndPauseSeconds = value } }),
+                            in: Config.DesktopControl.agentEndPauseRange, step: 0.1) {
+                        Text("End the request after \(store.config.desktopControl.agentEndPauseSeconds, specifier: "%.1f") s of silence")
+                    }
+                } header: {
+                    Text("Desktop agent")
+                } footer: {
+                    Text("Press the shortcut, say what to do on screen, and the agent does it in the front window. With Act while I talk on, ironpet transcribes on this Mac as you speak and runs finished commands that are easy to undo before you stop, and the end pause below applies only when it is off or the speech model is still loading. It needs voice notes on, and a model: an Anthropic or OpenAI key from the API key drop-down (with none selected it uses the built-in agent's key), or the ChatGPT plan through the Codex CLI (run codex login first). Leave the model name blank for the default, claude-haiku-5-5 or gpt-5-mini. It asks in a pill before anything that sends, deletes, pays or types a password: say yes or click Yes, and anything else cancels. Moving the mouse or pressing a key pauses it, the shortcut resumes it, and the shortcut or Esc twice stops it. Each request writes a timing table to the ironpet log.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Recent actions") {
                     if log.isEmpty { Text("Nothing yet.").font(.caption).foregroundStyle(.secondary) }
                     ForEach(Array(log.prefix(20).enumerated()), id: \.offset) { _, event in
@@ -264,15 +290,5 @@ struct DesktopControlSections: View {
         }
         .onAppear { log = settings.desktopLog() }
         .onChange(of: store.config.desktopControl.enabled) { _ in log = settings.desktopLog() }
-    }
-}
-
-/// The text of one row of the desktop action list.
-enum DesktopLogText {
-    static func line(_ event: ActivityEvent) -> String {
-        let key = ActivityEvent.DesktopKey.self
-        var parts = [event.extra[key.outcome] ?? "", event.extra[key.window].map { $0.isEmpty ? "" : "window: \($0)" } ?? ""]
-        if let note = event.extra[key.note], !note.isEmpty { parts.append(note) }
-        return parts.filter { !$0.isEmpty }.joined(separator: ", ")
     }
 }

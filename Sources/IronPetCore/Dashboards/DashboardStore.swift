@@ -54,12 +54,52 @@ package final class DashboardStore {
         self.paths = paths
         approvals = Self.readApprovals(paths.approvals)
         reload(force: true)
+        assignHosts()
         if watch {
             timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
                 // The timer is scheduled on the main run loop, so this runs on the main thread.
                 MainActor.assumeIsolated { self?.reload() }
             }
         }
+    }
+
+    // MARK: Hosts
+
+    /// This device's node id, the host of the dashboards it creates. Nil until the change log is open (`SyncFiles.shared`), and in
+    /// tests that do not open one. Tests replace it.
+    package var node: String? {
+        get { nodeOverride ?? SyncFiles.shared?.nodeID }
+        set { nodeOverride = newValue }
+    }
+
+    private var nodeOverride: String?
+
+    /// The dashboards this device runs: hosted here, or not hosted yet.
+    package var runningHere: [Dashboard] { dashboards.filter { $0.manifest.runs(on: node) } }
+
+    /// Gives every dashboard without a host one: the Mac that logged its latest view, else the Mac that wrote it first, else this Mac.
+    /// The choice goes to the change log like any manifest edit, so every Mac reads the same host. Does nothing without a node id.
+    package func assignHosts() {
+        guard let node else { return }
+        for dashboard in dashboards where dashboard.manifest.host == nil {
+            var manifest = dashboard.manifest
+            let log = SyncFiles.shared
+            manifest.host = log?.viewNode(dashboard.id) ?? log?.merged(SyncLog.dashboard, dashboard.id)?.firstNode ?? node
+            do { try update(dashboard.id, manifest: manifest, agent: .default) } catch {
+                NSLog("ironpet: could not give dashboard \(dashboard.id) a host: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Moves a dashboard to the device `node`. This device stops running it when it is another device, and the change goes to the
+    /// change log like any other edit. Nothing in `storage.json` moves: the new host starts from the copy it holds.
+    package func setHost(_ id: String, _ node: String, agent: AgentID? = nil) throws {
+        guard let current = dashboard(id) else { throw APIError.notFound("no dashboard \(id)") }
+        if let problem = AutomationValidator.hostProblem(node) { throw APIError.invalid(problem) }
+        guard current.manifest.host != node else { return }
+        var manifest = current.manifest
+        manifest.host = node
+        try update(id, manifest: manifest, agent: agent)
     }
 
     // MARK: Reading
@@ -185,6 +225,8 @@ package final class DashboardStore {
         if let problem = DashboardValidator.problem(manifest: manifest, script: script) { throw APIError.invalid(problem) }
         // A missed delete of the same id is logged first, so the new dashboard does not continue the old record.
         if deletesPending { reload() }
+        var manifest = manifest
+        if manifest.host == nil { manifest.host = node }
         try write(id: id, manifest: manifest, script: script)
         reload(force: false, write: (id, agent))
         guard let created = dashboard(id) else { throw APIError.failed("the dashboard could not be read back") }
@@ -194,7 +236,10 @@ package final class DashboardStore {
     /// Replaces the manifest, the script or both. A new capability in the manifest waits for the user.
     package func update(_ id: String, manifest: DashboardManifest? = nil, script: String? = nil, agent: AgentID? = .default) throws {
         guard let current = dashboard(id) else { throw APIError.notFound("no dashboard \(id)") }
-        let newManifest = manifest ?? current.manifest, newScript = script ?? current.script
+        var newManifest = manifest ?? current.manifest
+        let newScript = script ?? current.script
+        // A manifest that leaves the host out keeps the host the dashboard has. Only `setHost` moves it.
+        if newManifest.host == nil { newManifest.host = current.manifest.host }
         if let problem = DashboardValidator.problem(manifest: newManifest, script: newScript) { throw APIError.invalid(problem) }
         logMissed(id)
         try write(id: id, manifest: newManifest, script: newScript)
@@ -253,6 +298,7 @@ package final class DashboardStore {
         }
         reload()
         log.applied(SyncLog.dashboard, pending.map(\.id))
+        assignHosts()
     }
 
     /// Writes the merged fields of one dashboard over what its folder holds. A field no node logged keeps what the file has.

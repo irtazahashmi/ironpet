@@ -4,7 +4,7 @@ import IronPetKit
 /// Chatting in a session of another Mac from this Mac's window (sync step 4c). The other Mac runs every turn: a message goes there by
 /// session id (`POST /v1/chat/threads/:id/messages`), which opens the session there, and that Mac stamps it with this Mac. While the
 /// session is open here, this reads the other Mac's open chat for the session's agent and shows its messages as they stream, so the
-/// reply and Stop work as in remote mode on the phone. Nothing is saved here: the session comes back through sync with its final text.
+/// reply and Stop work as they do on the phone. Nothing is saved here: the session comes back through sync with its final text.
 @MainActor
 package final class RemoteSessionChat {
     package let threadID: String
@@ -168,7 +168,7 @@ package final class RemoteSessionChat {
     private func renewClient(after error: Error) -> Bool {
         guard let reconnect, let failure = error as? ClientError else { return false }
         switch failure {
-        case .unauthorized, .transport, .timedOut: break
+        case .unauthorized, .transport, .timedOut, .certificateMismatch: break
         default: return false
         }
         let now = Date()

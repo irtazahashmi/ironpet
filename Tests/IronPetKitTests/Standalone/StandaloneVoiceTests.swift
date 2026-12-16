@@ -5,14 +5,17 @@ import XCTest
 final class StubTranscriber: SpeechTranscribing, @unchecked Sendable {
     private let lock = NSLock()
     private(set) var received: [[Float]] = []
-    private(set) var languages: [DictationLanguage] = []
     let text: String
     init(_ text: String) { self.text = text }
 
-    func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
-        lock.withLock { received.append(samples); languages.append(language) }
+    func transcribe(samples: [Float]) async throws -> [TimedSegment] {
+        lock.withLock { received.append(samples) }
         return [TimedSegment(start: 0, end: Double(samples.count) / 16_000, text: text)]
     }
+}
+
+struct FailingTranscriber: SpeechTranscribing {
+    func transcribe(samples: [Float]) async throws -> [TimedSegment] { throw OnDeviceSpeechError.notSetUp }
 }
 
 struct StubSynthesizer: SpeechSynthesizing {
@@ -119,7 +122,7 @@ final class StandaloneVoiceTests: XCTestCase {
     func testDictationTextLosesFillersUnlessTheSettingIsOff() async throws {
         for (removing, expected) in [(true, "So I think we should go"), (false, "Um, so I think uh we should go")] {
             let channel = LocalVoiceChannel(transcriber: StubTranscriber("Um, so I think uh we should go"), synthesizer: nil,
-                                            language: { .english }, removeFillerWords: { removing }, respond: { _ in "" })
+                                            removeFillerWords: { removing }, respond: { _ in "" })
             let events = Task { try await collect(channel, until: isTranscript) }
             try await speak(AudioFixture.pcm(seconds: 1), id: "f", mode: .draft, on: channel, ttsOn: false)
             let seen = try await events.value
@@ -128,15 +131,29 @@ final class StandaloneVoiceTests: XCTestCase {
         }
     }
 
-    func testTheDictationLanguageReachesTheModel() async throws {
-        let transcriber = StubTranscriber("zdravo")
-        let channel = LocalVoiceChannel(transcriber: transcriber, synthesizer: nil, language: { .serbian }, respond: { _ in "" })
+    /// #928 (S4): text that is only fillers is kept as spoken, so the dictation is not silently empty.
+    func testDictationOfOnlyFillersKeepsTheRawText() async throws {
+        let channel = LocalVoiceChannel(transcriber: StubTranscriber("Uh, hmm."), synthesizer: nil,
+                                        removeFillerWords: { true }, respond: { _ in "" })
         let events = Task { try await collect(channel, until: isTranscript) }
-        try await speak(AudioFixture.pcm(seconds: 1), id: "d", mode: .draft, on: channel, ttsOn: false)
-        _ = try await events.value
-        XCTAssertEqual(transcriber.languages, [.serbian])
-        XCTAssertTrue(DictationLanguage.serbian.usesCroatianHint, "Serbian is sent as Croatian so the text stays in Latin script")
-        XCTAssertFalse(DictationLanguage.english.usesCroatianHint)
+        try await speak(AudioFixture.pcm(seconds: 1), id: "g", mode: .draft, on: channel, ttsOn: false)
+        let seen = try await events.value
+        guard case .text(let text) = seen.last else { return XCTFail("a transcript arrives") }
+        XCTAssertEqual(VoiceServerMessage.parse(text), .transcript(id: "g", text: "Uh, hmm."))
+    }
+
+    /// #928 (S2): a model that is missing or fails to load ends the dictation with an error, not an empty transcript.
+    func testDictationWithAModelThatCannotLoadSendsAnError() async throws {
+        let channel = LocalVoiceChannel(transcriber: FailingTranscriber(), synthesizer: nil, respond: { _ in "" })
+        let events = Task { try await collect(channel, until: { item in
+            if case .text(let text) = item, case .error? = VoiceServerMessage.parse(text) { return true }
+            return false
+        }) }
+        try await speak(AudioFixture.pcm(seconds: 1), id: "h", mode: .draft, on: channel, ttsOn: false)
+        let seen = try await events.value
+        guard case .text(let text) = seen.last, case .error(let id, let message)? = VoiceServerMessage.parse(text) else { return XCTFail("an error arrives") }
+        XCTAssertEqual(id, "h")
+        XCTAssertEqual(message, OnDeviceSpeechError.notSetUp.errorDescription)
     }
 
     /// S9: with the model on the phone and the network off, dictation makes a transcript and no request.
@@ -163,7 +180,7 @@ final class StandaloneVoiceTests: XCTestCase {
         CountingProtocol.count = 0
         guard !FluidSpeechModelProvider().isDownloaded(.parakeetUltra) else { throw XCTSkip("The model is on this machine.") }
         do {
-            _ = try await ParakeetTranscriber().transcribe(samples: [Float](repeating: 0, count: 16_000), language: .automatic)
+            _ = try await ParakeetTranscriber().transcribe(samples: [Float](repeating: 0, count: 16_000))
             XCTFail("a missing model must throw")
         } catch let error as OnDeviceSpeechError {
             XCTAssertEqual(error, .notSetUp)
@@ -190,14 +207,14 @@ final class SpeechModelSettingsTests: XCTestCase {
         XCTAssertEqual(store.settings, PhoneVoiceSettings(), "the defaults are Parakeet Ultra, spoken replies on, automatic language")
         var changed = store.settings
         changed.spokenReplies = false
-        changed.dictationLanguage = .serbian
+        changed.keepVoiceReady = .off
         store.settings = changed
         XCTAssertEqual(PhoneVoiceSettingsStore(defaults: defaults).settings, changed, "a new store reads what the old one saved")
     }
 
     func testTheCatalogOffersOneModelForEachKind() {
         XCTAssertEqual(SpeechModelCatalog.models(of: .speakers).map(\.id), [.speakerLabels])
-        XCTAssertEqual(SpeechModelCatalog.models(of: .transcription).map(\.id), [.parakeetUltra, .whisperTurbo])
+        XCTAssertEqual(SpeechModelCatalog.models(of: .transcription).map(\.id), [.parakeetUltra, .whisperTurbo, .whisperLargeV3])
         XCTAssertEqual(SpeechModelCatalog.models(of: .speech).map(\.id), [.kokoro, .supertonic3])
     }
 

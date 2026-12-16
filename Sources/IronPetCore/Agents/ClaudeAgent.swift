@@ -122,14 +122,22 @@ package enum ClaudeAgent {
     package static var directory: URL { directoryOverride ?? Paths.root.appendingPathComponent("agents/claude") }
     /// Tests point the agent at a temporary folder. Nothing else sets it.
     nonisolated(unsafe) package static var directoryOverride: URL? // Set only by tests, before they start work.
-    package static var executable: URL { directory.appendingPathComponent("claude") }
+    /// The managed binary's file name. Windows runs a program by its extension, so it is `claude.exe` there.
+    package static var executableName: String {
+        #if os(Windows)
+        return "claude.exe"
+        #else
+        return "claude"
+        #endif
+    }
+    package static var executable: URL { directory.appendingPathComponent(executableName) }
     package static var versionFile: URL { directory.appendingPathComponent("version") }
     package static var checkedFile: URL { directory.appendingPathComponent("checked") }
 
     package static var isInstalled: Bool { isInstalled(in: directory) }
 
     package static func isInstalled(in directory: URL) -> Bool {
-        FileManager.default.isExecutableFile(atPath: directory.appendingPathComponent("claude").path)
+        FileManager.default.isExecutableFile(atPath: directory.appendingPathComponent(executableName).path)
     }
 
     package static var installedVersion: String? { installedVersion(in: directory) }
@@ -240,16 +248,19 @@ package enum ClaudeAgent {
     private static func place(_ downloaded: URL, version: String, into directory: URL, spawner: ProcessSpawner) throws {
         let fm = FileManager.default
         try fm.createDirectory(at: directory, withIntermediateDirectories: true)
-        let staged = directory.appendingPathComponent("claude.staging-\(UUID().uuidString)")
+        let staged = directory.appendingPathComponent("\(executableName).staging-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: staged) }
         try fm.copyItem(at: downloaded, to: staged)
+        #if !os(Windows)
+        // Windows has no executable bit: the `.exe` extension makes the file runnable.
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: staged.path)
+        #endif
         // The checksum has passed, so the binary is the release Anthropic published. Clear quarantine so macOS does not block it.
         #if canImport(Darwin)
         _ = try? run("/usr/bin/xattr", ["-d", "com.apple.quarantine", staged.path], spawner: spawner)
         #endif
-        let target = directory.appendingPathComponent("claude")
-        let previous = directory.appendingPathComponent("claude.previous")
+        let target = directory.appendingPathComponent(executableName)
+        let previous = directory.appendingPathComponent("\(executableName).previous")
         try? fm.removeItem(at: previous)
         if fm.fileExists(atPath: target.path) { try fm.moveItem(at: target, to: previous) }
         do {

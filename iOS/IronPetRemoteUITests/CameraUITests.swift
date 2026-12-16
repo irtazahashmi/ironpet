@@ -19,7 +19,7 @@ final class CameraUITests: XCTestCase {
         app.launchArguments = ["--reset-credentials"] + extra
         app.launch()
         app.enterPairingLink(server.pairingLink)
-        app.buttons["pair-button"].tap()
+        app.tapPairAndCloseSummary()
         let tab = app.tabBars.buttons["Chat"]
         XCTAssertTrue(tab.appears(timeout: 20))
         tab.tap()

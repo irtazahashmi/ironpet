@@ -284,6 +284,8 @@ extension SyncLog {
                 """, [key.type, key.id, key.field, stored.version.description, try db.sealed(key.type, key.field, stored.value)])
         }
         guard !outcome.recorded.isEmpty else { return outcome }
+        // A pet state is replaced as a whole, and a mood changes often: keep the latest change of each field, not every one a Mac sent.
+        if outcome.recorded.contains(where: { $0.recordType == petState }) { try pruneSuperseded(db, petState) }
         // A change of this node that the log lost (a restored database) comes back with its sequence, and the next local change must
         // not reuse it.
         try db.execute("UPDATE sync_clock SET version = ?, sequence = MAX(sequence, ?) WHERE id = 1",
@@ -291,6 +293,8 @@ extension SyncLog {
         // Voices are kept in an encrypted file, not in a table, so the merge writes them here, after the clock: a voice two devices
         // named the same is merged into one, and that is logged as this node's change.
         if !replay { try db.voices?.apply(db, outcome.records.filter { $0.type == voice }.map(\.id)) }
+        // The word list is a table, written from the merged field of each term the batch touched.
+        if !replay { try WordTerms.apply(db, outcome.records.filter { $0.type == wordTerm }.map(\.id)) }
         return outcome
     }
 

@@ -92,6 +92,23 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
         XCTAssertEqual(try agent().database.changes().count, logged, "the lines keep their ids, so saving again logs nothing")
     }
 
+    // S9, S10 (#929)
+    /// A phone that was never paired, set to transcribe on the phone, with no speech model: the audio of a recording stays in the
+    /// queue and the model asks for a model instead of failing. That the recorder starts without the pairing, setting or models is
+    /// covered by `RoomRecordingIntentTests`.
+    func testARecordingOnAnUnpairedPhoneWithNoSpeechModelKeepsItsAudioForLater() async throws {
+        let model = agent()
+        model.meetingProcessing = .thisPhone
+        XCTAssertFalse(model.speech.transcriptionReady)
+        let recording = try model.recordings.begin()
+        try model.recordings.append(recording.id, wav: MeetingRecordingFormat.wav(pcm: Data(count: 640)))
+        model.recordings.stop(recording.id)
+        model.meetingsModel.process()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(model.recordings.pending.map(\.id), [recording.id], "the audio waits for a model")
+        XCTAssertTrue(model.meetingsModel.needsModel)
+    }
+
     /// Erasing the standalone data removes the database with its log, so the next launch starts empty as a new node.
     func testRemovingTheFilesRemovesTheDatabaseAndItsLog() throws {
         var model: StandaloneAgentModel? = agent()
@@ -111,11 +128,8 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
         let first = agent()
         XCTAssertEqual(first.voiceSettings, PhoneVoiceSettings())
         first.voiceSettings.spokenReplies = false
-        first.voiceSettings.dictationLanguage = .serbian
         let second = agent()
         XCTAssertFalse(second.voiceSettings.spokenReplies, "a new model reads what the old one saved")
-        XCTAssertEqual(second.voiceSettings.dictationLanguage, .serbian)
-        XCTAssertEqual(second.settings.voice.dictationLanguage, .serbian, "the voice channel reads the same stored value")
         XCTAssertTrue(first.voiceSettings.removeFillerWords, "Remove filler words defaults to on")
         first.voiceSettings.removeFillerWords = false
         XCTAssertFalse(agent().voiceSettings.removeFillerWords)
@@ -197,6 +211,25 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
         XCTAssertTrue(models.transcriptionReady)
     }
 
+    /// Whisper Large v3 is a row with a size, Download and Remove, is chosen only while downloaded, and falls back to Parakeet otherwise.
+    func testWhisperLargeV3DownloadsIsChosenAndFallsBackToParakeet() async throws {
+        let models = SpeechModelsModel(provider: FixtureSpeechModels(present: [.parakeetUltra, .whisperTurbo], steps: 1, delay: .milliseconds(1)))
+        XCTAssertTrue(models.sizeText(.whisperLargeV3).contains("626"), "the size is shown before the download")
+        XCTAssertTrue(SpeechModelCatalog.model(.whisperLargeV3).detail.contains("slower"))
+        XCTAssertTrue(SpeechModelCatalog.model(.whisperLargeV3).detail.contains("memory"))
+        models.choose(.whisperLargeV3)
+        XCTAssertEqual(models.engine, .parakeetUltra, "not downloaded, so Parakeet transcribes")
+        models.download(.whisperLargeV3)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.engine, .whisperLargeV3)
+        XCTAssertEqual(VoiceSettingsRows.pickable(models, chosen: .whisperLargeV3).map(\.id), [.parakeetUltra, .whisperTurbo, .whisperLargeV3])
+        models.choose(.whisperTurbo)
+        XCTAssertEqual(models.engine, .whisperTurbo, "switching to turbo uses turbo")
+        await models.remove(.whisperLargeV3)
+        XCTAssertEqual(models.state(.whisperLargeV3), .notDownloaded)
+        XCTAssertEqual(models.state(.whisperTurbo), .ready, "Remove on large-v3 leaves turbo")
+    }
+
     func testTheAgentPassesTheSettingsChoiceToTheSpeechModels() async throws {
         let agent = agent(models: [.parakeetUltra, .whisperTurbo])
         XCTAssertEqual(agent.speech.engine, .parakeetUltra)
@@ -261,8 +294,6 @@ final class StandaloneVoiceSettingsTests: XCTestCase {
         let agent = agent(models: [.parakeetUltra, .kokoro, .supertonic3])
         agent.voiceSettings.speechModel = .supertonic3
         XCTAssertEqual(agent.speech.speechModel, .supertonic3)
-        agent.voiceSettings.dictationLanguage = .german
-        XCTAssertEqual(agent.speech.speechModel, .supertonic3, "the dictation language does not change it")
         agent.voiceSettings.speechModel = .kokoro
         XCTAssertEqual(agent.speech.speechModel, .kokoro)
     }

@@ -22,11 +22,11 @@ public struct PairedDevice: Codable, Equatable, Sendable {
     }
 }
 
-/// The Macs the phone is paired with, as the Keychain keeps them. Remote mode uses one of them, `current`; the standalone phone syncs
+/// The Macs the phone is paired with, as the Keychain keeps them. The phone talks to one of them, `current`, for the Mac's open chat and syncs
 /// with each. A phone paired before this list existed had one `PairedDevice`, which becomes the only entry.
 public struct PairedDevices: Codable, Equatable, Sendable {
     public var devices: [PairedDevice]
-    /// The `deviceID` of the Mac remote mode uses. Nil or unknown means the first.
+    /// The `deviceID` of the Mac the phone talks to. Nil or unknown means the first.
     public var currentID: String?
 
     public init(_ devices: [PairedDevice] = [], currentID: String? = nil) {
@@ -36,11 +36,11 @@ public struct PairedDevices: Codable, Equatable, Sendable {
 
     public var isEmpty: Bool { devices.isEmpty }
 
-    /// The Mac remote mode uses: the one marked current, or the first.
+    /// The Mac the phone talks to: the one marked current, or the first.
     public var current: PairedDevice? { devices.first { $0.deviceID == currentID } ?? devices.first }
 
     /// Adds a new pairing. A pairing with the same Mac (the same node id, or the same address when either has no node id) replaces the
-    /// old one in its place, since the Mac handed out a new token. `makeCurrent` marks it the Mac remote mode uses.
+    /// old one in its place, since the Mac handed out a new token. `makeCurrent` marks it the Mac the phone talks to.
     public mutating func add(_ device: PairedDevice, makeCurrent: Bool = true) {
         if let index = devices.firstIndex(where: { Self.sameMac($0, device) }) {
             if currentID == devices[index].deviceID { currentID = device.deviceID }

@@ -6,7 +6,7 @@ import IronPetKit
 
 private struct FakeEngine: OnDeviceSpeechEngine {
     var segments: [TimedSegment] = [TimedSegment(start: 0, end: 1, text: "hello from this mac")]
-    func transcribe(samples: [Float], model: SpeechModelID, language: DictationLanguage) async throws -> [TimedSegment] { segments }
+    func transcribe(samples: [Float], model: SpeechModelID) async throws -> [TimedSegment] { segments }
     func synthesize(_ text: String, voice: String, speed: Double, model: SpeechModelID) async throws -> Data {
         WAV.encode([Int16](repeating: 500, count: 100))
     }
@@ -202,7 +202,7 @@ final class OnDeviceVoiceModelsTests: XCTestCase {
     func testEstimatedSizesAreShownBeforeDownloading() {
         let total = OnDeviceVoiceModels.Kind.allCases.reduce(Int64(0)) { $0 + OnDeviceVoiceModels.estimatedBytes($1) }
         XCTAssertGreaterThan(total, 500_000_000)
-        XCTAssertLessThan(total, 1_500_000_000)
+        XCTAssertLessThan(total, 2_500_000_000, "every kind together, with both optional Whisper models")
     }
 
     func testRemoveFreesTheFilesAndVoiceShowsAsNotSetUp() async {
@@ -425,16 +425,16 @@ final class VoiceSettingsByChoiceTests: XCTestCase {
     }
 }
 
-/// Remembers the engine and language each transcription asked for.
+/// Remembers the engine each transcription asked for.
 private final class RecordingEngine: OnDeviceSpeechEngine, @unchecked Sendable {
     private let lock = NSLock()
-    private var calls: [(SpeechModelID, DictationLanguage)] = []
-    var seen: [(SpeechModelID, DictationLanguage)] { lock.withLock { calls } }
+    private var calls: [SpeechModelID] = []
+    var seen: [SpeechModelID] { lock.withLock { calls } }
     private var wakeCalls = 0
     var wakeWordCalls: Int { lock.withLock { wakeCalls } }
 
-    func transcribe(samples: [Float], model: SpeechModelID, language: DictationLanguage) async throws -> [TimedSegment] {
-        lock.withLock { calls.append((model, language)) }
+    func transcribe(samples: [Float], model: SpeechModelID) async throws -> [TimedSegment] {
+        lock.withLock { calls.append(model) }
         return [TimedSegment(start: 0, end: 1, text: "zdravo")]
     }
 
@@ -487,14 +487,38 @@ final class WhisperVoiceTests: XCTestCase {
         XCTAssertEqual(files.present, [.transcription, .speech])
     }
 
+    /// S1: Whisper large-v3 has its own optional row with its size, and Download and Remove leave turbo and the required models alone.
+    func testWhisperLargeV3DownloadsAndRemovesFromItsOwnRow() async {
+        let files = OnDeviceVoiceModelsTests.Box()
+        let models = models(files: files)
+        models.downloadAll()
+        models.download(.whisper)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.state(.whisperLargeV3), .notDownloaded, "nothing else fetches it")
+        XCTAssertEqual(OnDeviceVoiceModels.estimatedBytes(.whisperLargeV3), 626_000_000)
+        XCTAssertTrue(OnDeviceVoiceModels.Kind.whisperLargeV3.isOptional)
+        models.download(.whisperLargeV3)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.state(.whisperLargeV3), .ready)
+        await models.removeWhisperLargeV3()
+        XCTAssertEqual(models.state(.whisperLargeV3), .notDownloaded)
+        XCTAssertEqual(models.state(.whisper), .ready, "Remove on large-v3 leaves turbo")
+        XCTAssertEqual(files.present, [.transcription, .speech, .whisper])
+        XCTAssertEqual(OnDeviceVoiceModels.kind(of: .whisperLargeV3), .whisperLargeV3)
+    }
+
     func testThePickerOffersWhisperOnlyWhenItIsDownloadedAndFallsBackToParakeet() {
         XCTAssertEqual(OnDeviceVoiceSection.availableEngines(whisperReady: false), [.parakeetUltra])
         XCTAssertEqual(OnDeviceVoiceSection.availableEngines(whisperReady: true), [.parakeetUltra, .whisperTurbo])
         XCTAssertEqual(OnDeviceVoiceSection.effectiveEngine(chosen: .whisperTurbo, whisperReady: false), .parakeetUltra)
         XCTAssertEqual(OnDeviceVoiceSection.effectiveEngine(chosen: .whisperTurbo, whisperReady: true), .whisperTurbo)
+        XCTAssertEqual(OnDeviceVoiceSection.availableEngines(whisperReady: true, largeV3Ready: true), [.parakeetUltra, .whisperTurbo, .whisperLargeV3])
+        XCTAssertEqual(OnDeviceVoiceSection.availableEngines(whisperReady: false, largeV3Ready: true), [.parakeetUltra, .whisperLargeV3])
+        XCTAssertEqual(OnDeviceVoiceSection.effectiveEngine(chosen: .whisperLargeV3, whisperReady: true, largeV3Ready: false), .parakeetUltra, "not downloaded falls back to Parakeet")
+        XCTAssertEqual(OnDeviceVoiceSection.effectiveEngine(chosen: .whisperLargeV3, whisperReady: false, largeV3Ready: true), .whisperLargeV3)
     }
 
-    /// S1 and S3 on the Mac: the engine and the dictation language in the config reach the engine, and Parakeet stays the default.
+    /// S1 and S3 on the Mac: the engine in the config reaches the engine, which is never told a language, and Parakeet stays the default.
     func testTheConfiguredEngineAndLanguageReachTheOnDeviceEngine() async throws {
         let engine = RecordingEngine()
         let speech = OnDeviceSpeech()
@@ -502,15 +526,13 @@ final class WhisperVoiceTests: XCTestCase {
         var voice = Config.Voice(provider: .onDevice)
         XCTAssertEqual(voice.transcriptionModel, .parakeetUltra)
         let samples = WAV.encode([Int16](repeating: 4000, count: 16_000))
-        var transcriber = Transcriber(baseURL: "", model: "", onDevice: speech, onDeviceModel: voice.transcriptionModel, onDeviceLanguage: voice.dictationLanguage)
+        var transcriber = Transcriber(baseURL: "", model: "", onDevice: speech, onDeviceModel: voice.transcriptionModel)
         _ = try await transcriber.transcribe(wav: samples)
         voice.transcriptionModel = .whisperTurbo
-        voice.dictationLanguage = .serbian
-        transcriber = Transcriber(baseURL: "", model: "", onDevice: speech, onDeviceModel: voice.transcriptionModel, onDeviceLanguage: voice.dictationLanguage)
+        transcriber = Transcriber(baseURL: "", model: "", onDevice: speech, onDeviceModel: voice.transcriptionModel)
         _ = try await transcriber.transcribe(wav: samples)
         let seen = engine.seen
-        XCTAssertEqual(seen.map(\.0), [.parakeetUltra, .whisperTurbo])
-        XCTAssertEqual(seen.map(\.1), [.automatic, .serbian])
+        XCTAssertEqual(seen, [.parakeetUltra, .whisperTurbo])
     }
 
     func testAConfigWrittenBeforeTheEngineChoiceStillLoads() throws {
@@ -519,7 +541,6 @@ final class WhisperVoiceTests: XCTestCase {
         XCTAssertEqual(voice.provider, .onDevice)
         XCTAssertFalse(voice.holdToTalk)
         XCTAssertEqual(voice.transcriptionModel, .parakeetUltra)
-        XCTAssertEqual(voice.dictationLanguage, .automatic)
         var chosen = voice
         chosen.transcriptionModel = .whisperTurbo
         XCTAssertEqual(try JSONDecoder().decode(Config.Voice.self, from: JSONEncoder().encode(chosen)), chosen)
@@ -587,8 +608,7 @@ final class SupertonicVoiceTests: XCTestCase {
         XCTAssertEqual(models.speechChoices(chosen: .supertonic3), [.kokoro, .supertonic3], "the chosen model is still shown")
         var config = Config()
         config.speech.choose(onDeviceModel: .supertonic3)
-        config.voice.dictationLanguage = .german
-        XCTAssertEqual(config.speech.onDeviceModel, .supertonic3, "the dictation language does not change it")
+        XCTAssertEqual(config.speech.onDeviceModel, .supertonic3)
         XCTAssertTrue(Synthesizer.onDeviceVoices(for: config.speech.onDeviceModel).contains(config.speech.voice))
         config.speech.choose(onDeviceModel: .kokoro)
         XCTAssertTrue(Synthesizer.kokoroVoices.contains(config.speech.voice))

@@ -39,6 +39,8 @@ package protocol DesktopAX: AnyObject {
     var screenRecordingGranted: Bool { get }
     /// A running app by bundle id or name. An exact match wins over a partial one.
     func runningApp(matching query: String) -> CaptureApp?
+    /// The app in front, other than ironpet. Nil when there is none or the adapter cannot tell.
+    func frontmostApp() -> CaptureApp?
     func windows(of app: CaptureApp) -> [DesktopWindowInfo]
     func read(app: CaptureApp, window: DesktopWindowInfo, budget: CaptureReadBudget) -> DesktopRead?
     /// The element's own fields, without children. Nil when the element is gone.
@@ -73,6 +75,10 @@ package protocol DesktopAX: AnyObject {
     func post(_ events: [DesktopMouseEvent], to app: CaptureApp) -> DesktopMouseOutcome
     /// Posts scroll wheel events over a screen point to the app's process.
     func scroll(_ direction: DesktopScrollDirection, lines: Int, at point: DesktopPoint, to app: CaptureApp) -> DesktopMouseOutcome
+}
+
+extension DesktopAX {
+    package func frontmostApp() -> CaptureApp? { nil }
 }
 
 /// Nothing is reachable. Test mode uses it, so an automated run never touches the real screen.

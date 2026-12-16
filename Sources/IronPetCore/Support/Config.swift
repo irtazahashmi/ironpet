@@ -35,7 +35,8 @@ package struct Config: Codable, Equatable {
         replyDraft: ReplyDraft = ReplyDraft(),
         journal: Journal = Journal(),
         remote: Remote = Remote(),
-        updates: Updates = Updates()
+        updates: Updates = Updates(),
+        apiKeys: APIKeyList = APIKeyList()
     ) {
         self.pet = pet
         self.chat = chat
@@ -64,6 +65,7 @@ package struct Config: Codable, Equatable {
         self.journal = journal
         self.remote = remote
         self.updates = updates
+        self.apiKeys = apiKeys
     }
 
     package struct Pet: Codable, Equatable {
@@ -89,7 +91,8 @@ package struct Config: Codable, Equatable {
             voiceMode: String = Hotkeys.defaultVoiceMode,
             copyVersion: String = "",
             dictation: String = "ctrl+opt+space",
-            replyDraft: String = "ctrl+opt+r"
+            replyDraft: String = "ctrl+opt+r",
+            desktopAgent: String = "ctrl+opt+d"
         ) {
             self.chat = chat
             self.captureWindow = captureWindow
@@ -100,6 +103,7 @@ package struct Config: Codable, Equatable {
             self.copyVersion = copyVersion
             self.dictation = dictation
             self.replyDraft = replyDraft
+            self.desktopAgent = desktopAgent
         }
 
         package var chat = "cmd+opt+g"
@@ -125,6 +129,9 @@ package struct Config: Codable, Equatable {
         /// Reads the conversation in the frontmost window on demand and shows a drafted reply beside the message field. Empty turns it
         /// off. It needs Accessibility, not the screen capture switch.
         package var replyDraft = "ctrl+opt+r"
+        /// Records a request and hands it to the desktop agent, which carries it out on screen. Empty turns it off. Only registered
+        /// while desktop control and voice notes are on, because it needs Accessibility and transcribes with the same server.
+        package var desktopAgent = "ctrl+opt+d"
     }
 
     /// Voice notes: record the mic and send the audio to an OpenAI-compatible transcription server. The API key is
@@ -137,13 +144,11 @@ package struct Config: Codable, Equatable {
             holdToTalk: Bool = true,
             provider: VoiceProvider = .server,
             transcriptionModel: SpeechModelID = .parakeetUltra,
-            dictationLanguage: DictationLanguage = .automatic,
             removeFillerWords: Bool = true
         ) {
             self.removeFillerWords = removeFillerWords
             self.provider = provider
             self.transcriptionModel = transcriptionModel
-            self.dictationLanguage = dictationLanguage
             self.enabled = enabled
             self.baseUrl = baseUrl
             self.model = model
@@ -162,10 +167,8 @@ package struct Config: Codable, Equatable {
         package var provider = VoiceProvider.server
         /// The on-device engine that turns speech into text: Parakeet, or Whisper Large v3 Turbo once it is downloaded. Parakeet is the default.
         package var transcriptionModel = SpeechModelID.parakeetUltra
-        /// The language of on-device dictation. Automatic lets the model detect it. Serbian is written in Latin script.
-        package var dictationLanguage = DictationLanguage.automatic
 
-        // Config files from before the engine choice lack these keys, and each missing key keeps its default.
+        // Config files from before the engine choice lack these keys, and each missing key keeps its default. A `dictationLanguage` key from an older file is ignored: the speech engines always detect the language.
         package init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
@@ -174,11 +177,10 @@ package struct Config: Codable, Equatable {
             holdToTalk = try c.decodeIfPresent(Bool.self, forKey: .holdToTalk) ?? holdToTalk
             provider = try c.decodeIfPresent(VoiceProvider.self, forKey: .provider) ?? provider
             transcriptionModel = try c.decodeIfPresent(SpeechModelID.self, forKey: .transcriptionModel) ?? transcriptionModel
-            dictationLanguage = try c.decodeIfPresent(DictationLanguage.self, forKey: .dictationLanguage) ?? dictationLanguage
             removeFillerWords = try c.decodeIfPresent(Bool.self, forKey: .removeFillerWords) ?? removeFillerWords
         }
-        /// Takes "um", "uh" and stutters out of every final transcript (`TranscriptCleanup`). The Mac has no language setting, so only
-        /// the tokens that are not a word in any language go.
+        /// Takes "um", "uh" and stutters out of every final transcript (`TranscriptCleanup`). The language of each transcript comes from
+        /// the speech engine or the text (`TranscriptLanguage`), not from a setting.
         package var removeFillerWords = true
     }
 
@@ -405,11 +407,45 @@ package struct Config: Codable, Equatable {
     /// Desktop control: agents you run in ironpet read and operate other apps through Accessibility (the `desktop_*` MCP tools). Off by
     /// default. Actions on elements that say send, pay, delete, submit or buy always wait for your approval.
     package struct DesktopControl: Codable, Equatable {
-        package init(enabled: Bool = false) {
+        package init(enabled: Bool = false, agentEndPauseSeconds: Double = DesktopControl.defaultAgentEndPauseSeconds,
+                     agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "", actWhileTalking: Bool = true) {
+            self.actWhileTalking = actWhileTalking
             self.enabled = enabled
+            self.agentEndPauseSeconds = agentEndPauseSeconds
+            self.agentProvider = agentProvider
+            self.agentModel = agentModel
+        }
+
+        // Config files from before the provider choice lack these keys, and each missing key keeps its default.
+        package init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
+            agentEndPauseSeconds = try c.decodeIfPresent(Double.self, forKey: .agentEndPauseSeconds) ?? agentEndPauseSeconds
+            agentProvider = (try? c.decodeIfPresent(DesktopAgentProvider.self, forKey: .agentProvider)) ?? agentProvider
+            agentModel = try c.decodeIfPresent(String.self, forKey: .agentModel) ?? agentModel
+            actWhileTalking = try c.decodeIfPresent(Bool.self, forKey: .actWhileTalking) ?? actWhileTalking
         }
 
         package var enabled = false
+        /// Which model the desktop agent runs on: an Anthropic key, an OpenAI key, or the ChatGPT plan through the Codex CLI.
+        package var agentProvider = DesktopAgentProvider.anthropic
+        /// The model for `agentProvider`. Empty means that provider's default (`DesktopAgentProvider.defaultModel`).
+        package var agentModel = ""
+        /// Act while the user talks: the desktop agent transcribes on the Mac with Parakeet as the words come, runs finished commands
+        /// that are easy to undo during speech, and starts the model request at the first short pause. Off, or while Parakeet is not
+        /// loaded, the agent records the request and waits out `agentEndPauseSeconds`.
+        package var actWhileTalking = true
+        /// The model the next request uses: `agentModel`, or the provider's default when it is blank.
+        package var effectiveAgentModel: String {
+            let model = agentModel.trimmingCharacters(in: .whitespacesAndNewlines)
+            return model.isEmpty ? agentProvider.defaultModel : model
+        }
+        /// The desktop agent's shortcut ends a recorded request after this long without speech. Shorter than a chat message's
+        /// `voiceMode.endPauseSeconds`, because a command is one short sentence and every second counts.
+        package var agentEndPauseSeconds = DesktopControl.defaultAgentEndPauseSeconds
+
+        package static let defaultAgentEndPauseSeconds = 0.9
+        package static let agentEndPauseRange = 0.3...5.0
     }
 
     package struct Reminders: Codable, Equatable {
@@ -1063,6 +1099,8 @@ package struct Config: Codable, Equatable {
     package var journal = Journal()
     package var remote = Remote()
     package var updates = Updates()
+    /// The saved API keys by id and title, and which key each feature uses. The values live in the secret store.
+    package var apiKeys = APIKeyList()
 
     package static let file = Paths.root.appendingPathComponent("config.json")
 
@@ -1126,6 +1164,7 @@ package struct Config: Codable, Equatable {
         if c.openIn.isEmpty { c.openIn = Config().openIn }
         c.editors = c.editors.filter { !$0.name.isEmpty && !$0.bundleId.isEmpty }
         c.nudges.workHours = c.nudges.workHours.sanitized()
+        c.apiKeys = c.apiKeys.sanitized()
         c.reminders.idleResetMinutes = max(1, c.reminders.idleResetMinutes)
         c.reminders.snoozeMinutes = max(1, c.reminders.snoozeMinutes)
         c.automations.logRetentionDays = min(365, max(1, c.automations.logRetentionDays))
@@ -1161,6 +1200,10 @@ package struct Config: Codable, Equatable {
         c.voiceMode.silenceSeconds = min(VoiceMode.silenceRange.upperBound, max(VoiceMode.silenceRange.lowerBound, c.voiceMode.silenceSeconds))
         c.voiceMode.endPauseSeconds = c.voiceMode.endPauseSeconds.isFinite
             ? min(VoiceMode.endPauseRange.upperBound, max(VoiceMode.endPauseRange.lowerBound, c.voiceMode.endPauseSeconds)) : VoiceMode.defaultEndPauseSeconds
+        c.desktopControl.agentEndPauseSeconds = c.desktopControl.agentEndPauseSeconds.isFinite
+            ? min(DesktopControl.agentEndPauseRange.upperBound, max(DesktopControl.agentEndPauseRange.lowerBound, c.desktopControl.agentEndPauseSeconds))
+            : DesktopControl.defaultAgentEndPauseSeconds
+        c.desktopControl.agentModel = c.desktopControl.agentModel.trimmingCharacters(in: .whitespacesAndNewlines)
         if c.meetings.summaryModel?.trimmingCharacters(in: .whitespaces).isEmpty == true { c.meetings.summaryModel = nil }
         c.meetings.ignoredMicApps = MicIgnoreList.normalized(c.meetings.ignoredMicApps)
         c.screenCapture.retentionDays = min(365, max(1, c.screenCapture.retentionDays))
@@ -1230,8 +1273,13 @@ package final class ConfigStore {
     package let changes = ChangeSignal()
     package private(set) var config: Config {
         willSet { changes.send() }
-        didSet { if config != oldValue { events?.publish(.settingsChanged) } }
+        didSet {
+            apiKeyMirror.set(config.apiKeys)
+            if config != oldValue { events?.publish(.settingsChanged) }
+        }
     }
+    /// The key list for readers off the main actor (`APIKeys.value(for:)`). It follows `config`.
+    package nonisolated let apiKeyMirror = APIKeyMirror()
     /// Where changes are published for API clients.
     package weak var events: APIEventBus?
     package private(set) var error: String? { willSet { changes.send() } }
@@ -1244,6 +1292,7 @@ package final class ConfigStore {
     private init() {
         persists = true
         (config, error) = Config.load()
+        apiKeyMirror.set(config.apiKeys)
         stamp = Self.modificationDate()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.reloadIfChanged() }
@@ -1254,6 +1303,7 @@ package final class ConfigStore {
     package init(memory config: Config) {
         persists = false
         self.config = config.sanitized()
+        apiKeyMirror.set(self.config.apiKeys)
     }
 
     /// For `--render-previews`: uses `config` in memory only, never saves it, and stops watching the file.

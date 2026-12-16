@@ -39,13 +39,12 @@ public actor ParakeetTranscriber: SpeechTranscribing {
 
     public init() {}
 
-    public func transcribe(samples: [Float], language: DictationLanguage) async throws -> [TimedSegment] {
+    public func transcribe(samples: [Float]) async throws -> [TimedSegment] {
         let manager = try await loadedManager()
         var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
         // Parakeet rejects audio shorter than one second, which a short dictation or the last meeting chunk can be. Silence pads it.
         let padded = samples.count < 16_000 ? samples + [Float](repeating: 0, count: 16_000 - samples.count) : samples
-        let hint: Language? = language.usesCroatianHint ? .croatian : nil
-        let result = try await manager.transcribe(padded, decoderState: &state, language: hint)
+        let result = try await manager.transcribe(padded, decoderState: &state, language: nil)
         return ParakeetSegmenter.segments(text: result.text, timings: result.tokenTimings ?? [], duration: Double(samples.count) / 16_000)
     }
 
@@ -155,7 +154,7 @@ public actor KokoroSynthesizer: SpeechSynthesizing {
 }
 
 /// Downloads, checks and deletes the models in FluidAudio's own folders under Application Support, the folders the Mac uses. Whisper
-/// Turbo is the exception: `WhisperModelStore` keeps it in its own folder. Supertonic-3 has its own folder inside FluidAudio's.
+/// The Whisper models are the exception: `WhisperModelStore` keeps each in its own folder. Supertonic-3 has its own folder inside FluidAudio's.
 public struct FluidSpeechModelProvider: SpeechModelProviding {
     /// The Hugging Face commits the models are fetched from, so a change on a repository's `main` branch cannot alter what a release
     /// downloads. Raise them together with FluidAudio. Parakeet Ultra is not pinned: it follows FluidAudio's own revision.
@@ -177,7 +176,7 @@ public struct FluidSpeechModelProvider: SpeechModelProviding {
         case .parakeetUltra: return AsrModels.modelsExist(at: Self.transcriptionDirectory, version: .ultra)
         case .kokoro: return Self.speechFilesPresent()
         case .speakerLabels: return Self.diarizerFilesPresent()
-        case .whisperTurbo: return WhisperModelStore.isDownloaded()
+        case .whisperTurbo, .whisperLargeV3: return WhisperModelStore.store(for: id)!.isDownloaded()
         case .supertonic3: return SupertonicModelStore.isDownloaded()
         }
     }
@@ -203,8 +202,8 @@ public struct FluidSpeechModelProvider: SpeechModelProviding {
             progress(1)
         case .speakerLabels:
             _ = try await OfflineDiarizerModels.load(progressHandler: { progress($0.fractionCompleted) })
-        case .whisperTurbo:
-            try await WhisperModelStore.download(progress: progress)
+        case .whisperTurbo, .whisperLargeV3:
+            try await WhisperModelStore.store(for: id)!.download(progress: progress)
         case .supertonic3:
             try await SupertonicModelStore.download(progress: progress)
         }
@@ -224,7 +223,7 @@ public struct FluidSpeechModelProvider: SpeechModelProviding {
         case .parakeetUltra: return [transcriptionDirectory]
         case .kokoro: return speechDirectories
         case .speakerLabels: return [diarizerDirectory]
-        case .whisperTurbo: return [WhisperModelStore.root]
+        case .whisperTurbo, .whisperLargeV3: return [WhisperModelStore.store(for: id)!.root]
         case .supertonic3: return [SupertonicModelStore.folder]
         }
     }

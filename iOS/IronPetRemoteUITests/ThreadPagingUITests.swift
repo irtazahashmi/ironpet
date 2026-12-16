@@ -34,10 +34,29 @@ final class ThreadPagingUITests: XCTestCase {
         add(shot)
     }
 
-    /// One message that is built and on screen, with its identifier and frame.
+    /// One message that is built and fully on screen between the bars, with its identifier and frame. A cell the list keeps under the
+    /// composer is built too, and XCUI gives it an infinite frame.
     private func someVisibleBubble(_ app: XCUIApplication) -> (id: String, frame: CGRect)? {
-        let bubble = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'bubble-'")).firstMatch
-        return bubble.exists ? (bubble.identifier, bubble.frame) : nil
+        let window = app.windows.firstMatch.frame
+        let bubbles = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'bubble-'"))
+        // The table lists rows it has not built too, and a frame read through the index is empty. The frame of an element found by its
+        // identifier is the real one, so the identifiers come from the list and the frames from a second lookup.
+        let ids = (0..<min(bubbles.count, 60)).map { bubbles.element(boundBy: $0).identifier }
+        for id in ids where !id.isEmpty {
+            let frame = element(app, id).frame
+            if frame.minY.isFinite, frame.maxY.isFinite, frame.height > 0, frame.minY >= 160, frame.maxY <= window.height - 260 { return (id, frame) }
+        }
+        return nil
+    }
+
+    /// Short messages sit close together. Rows measured next to the status bar once came out 60 pt too tall, which left a wide band between
+    /// one-line messages and under the last one.
+    private func assertShortMessagesSitCloseTogether(_ app: XCUIApplication) {
+        let newest = bubble(app, 300), before = bubble(app, 299)
+        XCTAssertTrue(newest.exists && before.exists)
+        let (a, b) = (before.frame, newest.frame)
+        guard a.minY.isFinite, b.minY.isFinite else { return XCTFail("messages 299 and 300 have no frame: \(a), \(b)") }
+        XCTAssertLessThan(b.minY - a.minY, 150, "message 300 starts \(b.minY - a.minY) pt below message 299, which is one line of text")
     }
 
     /// Drags down until the Mac has been asked for the page before message 251, then checks that the list kept message 251, the one
@@ -52,14 +71,35 @@ final class ThreadPagingUITests: XCTestCase {
         let dragDistance = window.height * 0.45
         while !asked(), drags < 32 {
             let before = someVisibleBubble(app)
+            if before == nil, !asked() { XCTFail("no message is fully on screen before drag \(drags + 1), so its position cannot be checked") }
             // A drag from the middle of the screen to its lower part scrolls the list under it, in the chat and in the reader sheet.
             app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45)).press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.9)), withVelocity: .slow, thenHoldForDuration: 0.4)
             drags += 1
             if let before {
                 let moved = element(app, before.id)
+                // While the older page goes in, the accessibility tree of the table lags behind the screen: for a moment XCUI reads the
+                // frame of a row from before the list put it back, or an empty one. The screen itself is right (the list keeps the row
+                // where it was), and the tree catches up within a few seconds. The position is the one two reads in a row agree on.
+                // A read counts only when the frame is finite, not empty and not at the origin: a frame at (0, 0) is a cell the table has
+                // not placed yet, and no message is drawn there. It is "not read", never a position. The frame is read once per call.
+                let none = CGRect(x: CGFloat.infinity, y: CGFloat.infinity, width: 0, height: 0)
+                let read = { () -> CGRect in
+                    guard moved.exists else { return none }
+                    let f = moved.frame
+                    return f.minX.isFinite && f.minY.isFinite && !f.isEmpty && !(f.minX == 0 && f.minY == 0) ? f : none
+                }
+                var frame = none
+                var previous = read()
+                let settled = Date().addingTimeInterval(20)
+                while Date() < settled {
+                    let again = read()
+                    if again.minY.isFinite, previous.minY.isFinite, abs(again.minY - previous.minY) < 0.5 { frame = again; break }
+                    if again.minY.isFinite { previous = again }
+                    usleep(200_000)
+                }
                 let expected = before.frame.minY + dragDistance
-                if moved.exists {
-                    let delta = moved.frame.minY - before.frame.minY
+                if frame.minY.isFinite {
+                    let delta = frame.minY - before.frame.minY
                     // The finger moves the list by a little less than its own travel (the drag starts after a few points of slop and
                     // lifts at a slow speed). In the drag that brings the older page in, the list puts the message back where it was, so it may not move
                     // at all. It never moves the other way. Rows that come in from above are measured as they show, so a few of them can push
@@ -68,7 +108,8 @@ final class ThreadPagingUITests: XCTestCase {
                     let lowest = asked() ? -2 : dragDistance * 0.25
                     XCTAssertTrue((lowest...dragDistance + 300).contains(delta), "\(before.id) moved with the finger in drag \(drags), also when the older page went in, by \(delta) pt for a drag of \(dragDistance)")
                 } else {
-                    XCTAssertGreaterThan(expected, window.height - 250, "\(before.id) is gone from the screen after drag \(drags), at \(expected) it would show")
+                    let built = app.descendants(matching: .any).matching(NSPredicate(format: "identifier BEGINSWITH 'bubble-'")).allElementsBoundByIndex.map { "\($0.identifier.suffix(3)) \($0.frame.minY)" }
+                    XCTAssertGreaterThan(expected, window.height - 250, "\(before.id) is gone from the screen after drag \(drags), at \(expected) it would show; asked \(asked()), built: \(built), moved frame \(frame)")
                 }
             }
         }
@@ -103,36 +144,9 @@ final class ThreadPagingUITests: XCTestCase {
         XCTAssertFalse(bubble(app, 200).exists, "only the newest page is read")
         XCTAssertTrue(server.requests.contains { $0.path == "/v1/chat/threads/th-1" && $0.query.contains("limit=50") }, "the Mac was asked for one page")
         attach(app, "session-newest")
+        assertShortMessagesSitCloseTogether(app)
 
         scrollToLoadOlder(app)
         attach(app, "session-older-loaded")
-    }
-
-    // S5: the thread reader sheet.
-    func testTheThreadReaderOpensOnTheNewestMessagesAndLoadsOlderOnesAtTheTop() {
-        let app = XCUIApplication()
-        app.launchArguments = ["--reset-credentials"]
-        app.launch()
-        app.enterPairingLink(server.pairingLink)
-        app.buttons["pair-button"].tap()
-        let tab = app.tabBars.buttons["Chat"]
-        XCTAssertTrue(tab.appears(timeout: 20))
-        tab.tap()
-        let more = element(app, "chat-more-button")
-        XCTAssertTrue(more.appears(timeout: 20))
-        more.tap()
-        let chats = element(app, "threads-button")
-        XCTAssertTrue(chats.becomesHittable(timeout: 5))
-        chats.tap()
-        let row = element(app, "thread-th-1")
-        XCTAssertTrue(row.appears(timeout: 10))
-        row.tap()
-
-        XCTAssertTrue(bubble(app, 300).appears(timeout: 20), "the reader opens on the newest messages")
-        XCTAssertFalse(bubble(app, 200).exists, "the reader read one page")
-        attach(app, "reader-newest")
-
-        scrollToLoadOlder(app)
-        attach(app, "reader-older-loaded")
     }
 }

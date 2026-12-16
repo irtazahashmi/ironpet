@@ -50,6 +50,14 @@ enum RemoteEndpoint: Equatable {
     }
 }
 
+/// What `tailscale status --json` says about this Mac.
+struct TailscaleStatus: Equatable {
+    /// `Self.DNSName` without its trailing dot. Nil when Tailscale has none.
+    var magicDNS: String?
+    /// The IPv4 addresses in `Self.TailscaleIPs`.
+    var ips: Set<String> = []
+}
+
 enum RemoteNetwork {
     /// The IPv4 addresses of every interface that is up and is not loopback or link-local.
     static func interfaces() -> [InterfaceAddress] {
@@ -72,8 +80,10 @@ enum RemoteNetwork {
         return found
     }
 
-    /// Tailscale hands out addresses from 100.64.0.0/10 (carrier-grade NAT space).
-    static func isTailscale(_ ip: String) -> Bool {
+    /// Whether `ip` is a Tailscale address. When Tailscale reported its own addresses, only those count, because another VPN can use
+    /// 100.64.0.0/10 too. Without them, the range check decides: Tailscale hands out addresses from 100.64.0.0/10 (carrier-grade NAT space).
+    static func isTailscale(_ ip: String, known: Set<String> = []) -> Bool {
+        if !known.isEmpty { return known.contains(ip) }
         let parts = ip.split(separator: ".").compactMap { Int($0) }
         return parts.count == 4 && parts[0] == 100 && (64...127).contains(parts[1])
     }
@@ -85,7 +95,9 @@ enum RemoteNetwork {
 
     /// The picker's lines: Tailscale addresses first, then `en*` (Wi-Fi and Ethernet), then everything else (bridges, other VPNs). Each group
     /// keeps the order the system lists it in. The MagicDNS name, when Tailscale reported one, follows the Tailscale addresses.
-    static func addresses(from interfaces: [InterfaceAddress], magicDNS: String? = nil) -> [NetworkAddress] {
+    /// `tailscaleIPs` are the addresses Tailscale reported for itself. Empty means unknown, and the 100.64.0.0/10 range decides.
+    static func addresses(from interfaces: [InterfaceAddress], magicDNS: String? = nil, tailscaleIPs: Set<String> = []) -> [NetworkAddress] {
+        func isTailscale(_ ip: String) -> Bool { Self.isTailscale(ip, known: tailscaleIPs) }
         func rank(_ item: InterfaceAddress) -> Int { isTailscale(item.ip) ? 0 : item.name.hasPrefix("en") ? 1 : 2 }
         var seen = Set<String>()
         let ordered = interfaces.filter { seen.insert($0.ip).inserted }.enumerated()
@@ -98,20 +110,22 @@ enum RemoteNetwork {
         return list
     }
 
-    /// The MagicDNS name from `tailscale status --json` (`Self.DNSName`, which ends in a dot). Nil when it has none.
-    static func magicDNSName(statusJSON: Data) -> String? {
+    /// The MagicDNS name (`Self.DNSName`, which ends in a dot) and the IPv4 addresses (`Self.TailscaleIPs`) from `tailscale status --json`. Nil when the JSON has no `Self`.
+    static func status(statusJSON: Data) -> TailscaleStatus? {
         guard let root = try? JSONSerialization.jsonObject(with: statusJSON) as? [String: Any],
-              let me = root["Self"] as? [String: Any], var name = me["DNSName"] as? String else { return nil }
+              let me = root["Self"] as? [String: Any] else { return nil }
+        var name = me["DNSName"] as? String ?? ""
         while name.hasSuffix(".") { name.removeLast() }
-        return name.isEmpty ? nil : name
+        let ips = (me["TailscaleIPs"] as? [String] ?? []).filter(isIPv4)
+        return TailscaleStatus(magicDNS: name.isEmpty ? nil : name, ips: Set(ips))
     }
 
     /// Where the Tailscale command line tool can be. The app's PATH is short, so the usual places are tried.
     static let tailscalePaths = ["/usr/local/bin/tailscale", "/opt/homebrew/bin/tailscale", "/Applications/Tailscale.app/Contents/MacOS/Tailscale"]
 
-    /// Asks Tailscale for this Mac's MagicDNS name. Nil when Tailscale is missing, stopped or slow (two seconds).
-    static func readMagicDNS() async -> String? {
-        await Task.detached { () -> String? in
+    /// Asks Tailscale for this Mac's MagicDNS name and addresses in one run. Nil when Tailscale is missing, stopped or slow (two seconds).
+    static func readTailscale() async -> TailscaleStatus? {
+        await Task.detached { () -> TailscaleStatus? in
             guard let path = tailscalePaths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else { return nil }
             let process = Process()
             process.executableURL = URL(fileURLWithPath: path)
@@ -125,7 +139,7 @@ enum RemoteNetwork {
             let data = out.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             timeout.cancel()
-            return process.terminationStatus == 0 ? magicDNSName(statusJSON: data) : nil
+            return process.terminationStatus == 0 ? status(statusJSON: data) : nil
         }.value
     }
 

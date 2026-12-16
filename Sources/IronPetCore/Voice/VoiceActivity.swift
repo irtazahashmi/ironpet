@@ -14,6 +14,7 @@ package struct VoiceActivity {
             startMargin: Float = 0.18,
             maxStartLevel: Float = 0.9,
             endDrop: Float = 0.08,
+            pauseAboveFloor: Float? = nil,
             hangover: TimeInterval = 0.7,
             minSpeech: TimeInterval = 0.3,
             maxUtterance: TimeInterval = 30,
@@ -25,6 +26,7 @@ package struct VoiceActivity {
             self.startMargin = startMargin
             self.maxStartLevel = maxStartLevel
             self.endDrop = endDrop
+            self.pauseAboveFloor = pauseAboveFloor
             self.hangover = hangover
             self.minSpeech = minSpeech
             self.maxUtterance = maxUtterance
@@ -43,6 +45,10 @@ package struct VoiceActivity {
         package var maxStartLevel: Float = 0.9
         /// Below this, relative to the start threshold, a frame counts as a pause.
         package var endDrop: Float = 0.08
+        /// When set, a pause is also never below the noise floor plus this, and the floor keeps following the quietest
+        /// stretch of each second during speech. Without it a steady room noise above `startLevel - endDrop` never reads as a
+        /// pause, and speech that began before the floor was learned, or before the room got louder, runs to `maxUtterance`.
+        package var pauseAboveFloor: Float?
         /// An utterance ends after this much pause. Shorter pauses are a breath between words.
         package var hangover: TimeInterval = 0.7
         /// Less voiced time than this is a cough or a click and is dropped.
@@ -56,8 +62,9 @@ package struct VoiceActivity {
 
         /// For the wake word, heard from a MacBook's own microphone about 60 cm away. Speech there is around -40 dB,
         /// which is 0.2 on the level scale and below the conversation's -32 dB minimum. The start threshold is -43 dB
-        /// at lowest and otherwise 0.06 (3 dB) above the noise floor, so a steady fan at -45 dB stays below it.
-        package static let wakeWord = Tuning(minStartLevel: 0.14, startMargin: 0.06)
+        /// at lowest and otherwise 0.06 (3 dB) above the noise floor, so a steady fan at -45 dB stays below it. A pause is
+        /// 0.1 (5 dB) above the floor, so the same fan counts as a pause and the utterance ends about a second after the last word.
+        package static let wakeWord = Tuning(minStartLevel: 0.14, startMargin: 0.06, pauseAboveFloor: 0.1)
     }
 
     /// A sound that rose above the noise floor but never reached the start threshold, so it was not taken for speech.
@@ -89,6 +96,10 @@ package struct VoiceActivity {
     private var quietFor: TimeInterval = 0
     private var pendingMiss: NearMiss?
     private var cappedFor: TimeInterval = 0
+    /// The quietest frame of the current second of speech, for following the floor while speaking.
+    private var blockLow: Float = 1
+    private var blockTime: TimeInterval = 0
+    private static let floorBlock: TimeInterval = 1
     /// How often a capped threshold is reported, so a hot microphone does not fill the log.
     private static let cappedReportInterval: TimeInterval = 5
 
@@ -151,11 +162,26 @@ package struct VoiceActivity {
 
     private mutating func continueSpeech(level: Float, duration: TimeInterval) -> Event? {
         length += duration
-        if level >= startLevel - tuning.endDrop { pause = 0 } else { pause += duration }
+        followFloorWhileSpeaking(level: level, duration: duration)
+        var pauseLevel = startLevel - tuning.endDrop
+        if let margin = tuning.pauseAboveFloor { pauseLevel = max(pauseLevel, noiseFloor + margin) }
+        if level >= pauseLevel { pause = 0 } else { pause += duration }
         guard pause >= tuning.hangover || length >= tuning.maxUtterance else { return nil }
         let voiced = length - pause
         reset()
         return voiced >= tuning.minSpeech ? .ended(voiced: voiced) : .discarded
+    }
+
+    /// Moves the floor halfway to the quietest frame of each second of speech. A room that got louder, or a floor that was
+    /// never learned, comes up within a few seconds, while speech with gaps between words keeps it near the room.
+    private mutating func followFloorWhileSpeaking(level: Float, duration: TimeInterval) {
+        guard tuning.pauseAboveFloor != nil else { return }
+        blockLow = min(blockLow, level)
+        blockTime += duration
+        guard blockTime >= Self.floorBlock else { return }
+        noiseFloor += (blockLow - noiseFloor) * 0.5
+        blockLow = 1
+        blockTime = 0
     }
 
     /// Forgets the noise floor, for a new input device whose level differs from the last one. The next sounds set it again.
@@ -172,6 +198,8 @@ package struct VoiceActivity {
         above = 0
         length = 0
         pause = 0
+        blockLow = 1
+        blockTime = 0
     }
 }
 

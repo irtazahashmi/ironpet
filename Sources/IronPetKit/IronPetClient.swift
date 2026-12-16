@@ -24,6 +24,9 @@ public enum ClientError: Error, Equatable, LocalizedError {
     /// The Mac did not answer within the request timeout. It is a transport failure that a client may choose not to retry, because
     /// a read that timed out once makes the Mac build the same answer again.
     case timedOut
+    /// The Mac answered, but its certificate is not the one the pairing link named. The code was made for another certificate than the
+    /// one the Mac serves, so a new code is the fix. It is not a network failure.
+    case certificateMismatch
 
     public var errorDescription: String? {
         switch self {
@@ -32,6 +35,7 @@ public enum ClientError: Error, Equatable, LocalizedError {
         case .pairingDenied: return "The Mac denied this device."
         case .pairingExpired: return "The pairing code expired. Make a new one on the Mac."
         case .invalidResponse: return "The Mac sent an answer this app does not understand."
+        case .certificateMismatch: return "This code doesn't match your Mac. Make a new code on the Mac and scan it again."
         // URLSession's own wording ("The request timed out.") is for the log, never for the person.
         case .transport, .timedOut: return "Can't reach your Mac."
         }
@@ -45,6 +49,10 @@ public final class IronPetClient: @unchecked Sendable {
     /// This device's node id, sent on the sync routes (`X-IronPet-Node`) so the Mac knows which node calls. Nil outside sync.
     public let node: String?
     let session: URLSession
+    /// Set when the session pins the certificate, to tell a rejected pin from a cancelled request.
+#if canImport(Security)
+    private var pinDelegate: PinnedSessionDelegate?
+#endif
     let decoder = WireJSON.makeDecoder()
     private let encoder = WireJSON.makeEncoder()
 
@@ -67,7 +75,9 @@ public final class IronPetClient: @unchecked Sendable {
         if let capture {
             session = URLSession(configuration: configuration, delegate: CapturingSessionDelegate(seen: capture), delegateQueue: nil)
         } else if endpoint.pinsCertificate, let pin = endpoint.pin {
-            session = URLSession(configuration: configuration, delegate: PinnedSessionDelegate(pin: pin), delegateQueue: nil)
+            let delegate = PinnedSessionDelegate(pin: pin)
+            pinDelegate = delegate
+            session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         } else {
             session = URLSession(configuration: configuration)
         }
@@ -103,11 +113,17 @@ public final class IronPetClient: @unchecked Sendable {
 
     func performWithResponse(_ request: URLRequest, acceptNotModified: Bool = false) async throws -> (data: Data, response: HTTPURLResponse) {
         let data: Data, response: URLResponse
+#if canImport(Security)
+        pinDelegate?.clearRejection()
+#endif
         do { (data, response) = try await session.data(for: request) } catch {
             // A request the app cancelled is not a transport failure. Only the calling task's own cancellation counts: URLSession also
             // reports a rejected certificate pin as `.cancelled`, and that must stay a visible transport error.
             if error is CancellationError || ((error as? URLError)?.code == .cancelled && Task.isCancelled) { throw CancellationError() }
             if (error as? URLError)?.code == .timedOut { throw ClientError.timedOut }
+#if canImport(Security)
+            if (error as? URLError)?.code == .cancelled, pinDelegate?.lastChallengeWasRejected == true { throw ClientError.certificateMismatch }
+#endif
             throw ClientError.transport(error.localizedDescription)
         }
         guard let http = response as? HTTPURLResponse else { throw ClientError.invalidResponse }
@@ -367,8 +383,8 @@ public final class IronPetClient: @unchecked Sendable {
 
     /// Sends a message into the chat the Mac has open. `uploadIDs` come from `upload`. `clientID` is a UUID the phone made for this message.
     @discardableResult
-    public func sendMessage(text: String, uploadIDs: [String] = [], reply: RemoteReplyRef? = nil, clientID: String? = nil, agentId: String? = nil, spoken: Bool = false) async throws -> RemoteSendResult {
-        let body = Self.messageBody(text: text, uploadIDs: uploadIDs, reply: reply, clientID: clientID, spoken: spoken)
+    public func sendMessage(text: String, uploadIDs: [String] = [], reply: RemoteReplyRef? = nil, clientID: String? = nil, agentId: String? = nil, spoken: Bool = false, voiceInput: Bool = false) async throws -> RemoteSendResult {
+        let body = Self.messageBody(text: text, uploadIDs: uploadIDs, reply: reply, clientID: clientID, spoken: spoken, voiceInput: voiceInput)
         return try await post(RemoteSendResult.self, APIPath.chatSend, query: Self.agentQuery(agentId), json: body)
     }
 
@@ -377,8 +393,8 @@ public final class IronPetClient: @unchecked Sendable {
     /// A session the Mac does not run is 403 `read_only`. `clientID` makes a resend create nothing.
     @discardableResult
     public func sendMessage(threadID: String, text: String, uploadIDs: [String] = [], reply: RemoteReplyRef? = nil, clientID: String? = nil,
-                            spoken: Bool = false) async throws -> RemoteSendResult {
-        let body = Self.messageBody(text: text, uploadIDs: uploadIDs, reply: reply, clientID: clientID, spoken: spoken)
+                            spoken: Bool = false, voiceInput: Bool = false) async throws -> RemoteSendResult {
+        let body = Self.messageBody(text: text, uploadIDs: uploadIDs, reply: reply, clientID: clientID, spoken: spoken, voiceInput: voiceInput)
         return try await post(RemoteSendResult.self, APIPath.chatThreadMessages(threadID), json: body)
     }
 
@@ -394,9 +410,10 @@ public final class IronPetClient: @unchecked Sendable {
         try await downloadChatImage(threadID: image.session, itemID: image.item)
     }
 
-    private static func messageBody(text: String, uploadIDs: [String], reply: RemoteReplyRef?, clientID: String?, spoken: Bool) -> [String: Any] {
+    private static func messageBody(text: String, uploadIDs: [String], reply: RemoteReplyRef?, clientID: String?, spoken: Bool, voiceInput: Bool) -> [String: Any] {
         var body: [String: Any] = ["text": text]
         if spoken { body["spoken"] = true }
+        if voiceInput { body["voice_input"] = true }
         // The Mac dedupes on the client id, so a send that is repeated over HTTPS after the socket lost its ack creates one message.
         if let clientID { body["client_id"] = clientID }
         if !uploadIDs.isEmpty { body["upload_ids"] = uploadIDs }

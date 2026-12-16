@@ -6,9 +6,8 @@ import UniformTypeIdentifiers
 /// The Chat tab. The Mac has one chat open, and this screen reads and drives it.
 struct ChatView: View {
     let model: ChatModel
-    /// The Mac's chat background: its id, and the picture for `custom`.
-    var backgroundID = ChatBackgrounds.defaultID
-    var backgroundImage: UIImage?
+    /// The chat background the Mac selected, the same for every chat kind (a Mac session, a phone session, a session of a Mac).
+    @Environment(\.macBackground) private var background
     /// The pet's face, which marks the agent's replies as it does on the Mac.
     var avatar: CGImage?
     /// The pet's name, shown beside its face in the header, as the Mac does.
@@ -84,10 +83,10 @@ struct ChatView: View {
                     }
             }
             .background {
-                ChatBackgroundPicture(id: backgroundID, customImage: backgroundImage.map(Image.init(uiImage:)), fallback: SharedTheme.window)
+                ChatBackgroundPicture(id: background.id, customImage: background.image.map(Image.init(uiImage:)), fallback: SharedTheme.window)
                     .ignoresSafeArea()
                     .accessibilityHidden(true)
-                    .accessibilityIdentifier("chat-background-\(backgroundID)")
+                    .accessibilityIdentifier("chat-background-\(background.id)")
             }
             .navigationTitle(petName.isEmpty ? "Chat" : petName)
             .themedScreen()
@@ -280,13 +279,13 @@ private struct Transcript: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.ranOnLabels) private var ranOnLabels
     /// The list owns the scroll view and its follow state. `pinned` and `newBelow` mirror it for the "Jump to latest" button.
-    @State private var handle = VirtualListHandle()
+    @State private var handle = ChatListHandle()
     @State private var groups = TranscriptGroups()
     @State private var pinned = true
     @State private var newBelow = false
     @State private var lastItemID: String?
     @State private var lastContentKey = ""
-    /// Which long messages the reader opened. The transcript owns it because a row that scrolls away loses its own state.
+    /// Which long messages, tool runs and notices the reader opened. The transcript owns it because a row that scrolls away loses its own state.
     @State private var expandedMessages: Set<String> = []
 
     /// Changes whenever something arrives that a reader at the end should see: a message, streamed text, a card or the working row.
@@ -343,7 +342,7 @@ private struct Transcript: View {
         let context = TranscriptContext(expanded: expandedMessages, highlights: highlights, outbox: outbox, photos: model.sentPhotos.count,
                                         hasAvatar: avatar != nil, streamingItemID: streaming, showsAgentNames: showsAgentNames,
                                         ranOn: model.ranOnLabels != nil, accent: macAccent, imagesID: ObjectIdentifier(model.images))
-        VirtualList(rows: rows(items), context: context, handle: handle, accessibilityID: "transcript", followsEnd: !find.isOpen, obscuredFromY: obscuredFromY, movingRows: [TranscriptRow.olderID],
+        ChatList(rows: rows(items), context: context, handle: handle, accessibilityID: "transcript", followsEnd: !find.isOpen, obscuredFromY: obscuredFromY, movingRows: [TranscriptRow.olderID],
                     onWillShow: { id in if id == TranscriptRow.olderID { Task { await model.loadOlder() } } },
                     onFollowChange: { state in
                         if pinned != state.pinned { pinned = state.pinned }
@@ -424,7 +423,7 @@ private struct TranscriptGroupView: View {
     var body: some View {
         switch group {
         case .tools(let steps):
-            ToolStepsRow(steps: steps)
+            ToolStepsRow(steps: steps, expanded: expanded.contains(steps[0].id), onToggle: { toggleExpand(steps[0].id) })
         case .item(let item):
             let message = outbox.first(where: { $0.itemID == item.id })
             MessageRow(item: item, photo: item.fileName.flatMap { photos[$0] }, images: images, avatar: avatar, expanded: expanded.contains(item.id),
@@ -478,9 +477,9 @@ struct MessageRow: View {
             switch item.row {
             case .user(let text): UserBubble(item: item, text: text, expanded: expanded, onToggleExpand: onToggleExpand, find: find, outgoing: outgoing, onRetry: onRetry)
             case .assistant(let text): AssistantBubble(item: item, text: text, avatar: avatar, readAloud: readAloud, find: find)
-            case .tool: ToolStepsRow(steps: [item])
+            case .tool: ToolStepsRow(steps: [item], expanded: expanded, onToggle: onToggleExpand)
             case .error(let text): ErrorRow(text: text)
-            case .notice(let text): NoticeRow(notice: ChatNotice(text))
+            case .notice(let text): NoticeRow(notice: ChatNotice(text), expanded: expanded, onToggle: onToggleExpand)
             case .attachment(let name, let isImage):
                 Attachment(name: name, isImage: isImage, photo: photo, mine: item.origin == "ios", messageID: item.id, images: images)
                     .modifier(OutgoingMarks(look: outgoing, onRetry: onRetry))
@@ -1371,7 +1370,7 @@ private struct ThreadReader: View {
     @State private var hasOlder = false
     @State private var loadingOlder = false
     @State private var expandedMessages: Set<String> = []
-    @State private var handle = VirtualListHandle()
+    @State private var handle = ChatListHandle()
     @State private var groups = TranscriptGroups()
     @Environment(\.macAccent) private var macAccent
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -1392,7 +1391,7 @@ private struct ThreadReader: View {
     }
 
     var body: some View {
-        VirtualList(rows: rows(), context: ReaderContext(expanded: expandedMessages, accent: macAccent), handle: handle, accessibilityID: "thread-reader-transcript", movingRows: [TranscriptRow.olderID],
+        ChatList(rows: rows(), context: ReaderContext(expanded: expandedMessages, accent: macAccent), handle: handle, accessibilityID: "thread-reader-transcript", movingRows: [TranscriptRow.olderID],
                     onWillShow: { id in if id == TranscriptRow.olderID { Task { await loadOlder() } } }) { row in
             switch row {
             case .group(let group):

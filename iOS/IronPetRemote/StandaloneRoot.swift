@@ -9,20 +9,22 @@ struct StandaloneContent: View {
     let voice: VoiceModel
     let sync: StandaloneSync
     var openSettings: (() -> Void)?
-    /// Set when a computer's chat is on the other side of this one: the Chats list then offers to go back to it.
-    var macChat: PhoneMacChatLink?
 
     var body: some View {
-        if let session = agent.syncedSession {
+        if let target = sync.macChats.open {
+            // The Mac's own chat or one of its agents, opened from the Chats list.
+            MacOwnChatView(agent: agent, sync: sync, target: target)
+                .id("\(target.key)-\(target.pairing.token.hashValue)")
+        } else if let session = agent.syncedSession {
             let devices = sync.sessionDevices(thisDevice: PhoneDeviceName().current)
             if case .online(let pairing) = devices.access(owner: session.owner) {
-                MacSessionChatView(agent: agent, sync: sync, macChat: macChat, session: session, pairing: pairing, device: devices.device(session.owner).label)
+                MacSessionChatView(agent: agent, sync: sync, session: session, pairing: pairing, device: devices.device(session.owner).label)
                     .id("\(session.id)-\(pairing.deviceID)-\(pairing.token.hashValue)")
             } else {
-                NavigationStack { SyncedSessionView(agent: agent, sync: sync, macChat: macChat, session: session) }
+                NavigationStack { SyncedSessionView(agent: agent, sync: sync, session: session) }
             }
         } else {
-            PhoneSessionChatView(agent: agent, voice: voice, sync: sync, openSettings: openSettings, macChat: macChat)
+            PhoneSessionChatView(agent: agent, voice: voice, sync: sync, openSettings: openSettings)
         }
     }
 }
@@ -36,7 +38,6 @@ struct PhoneSessionChatView: View {
     let sync: StandaloneSync
     /// Opens Settings, where the API key and the model are. Nil when the screen has no Settings to open.
     var openSettings: (() -> Void)?
-    var macChat: PhoneMacChatLink?
     @State private var showsHistory = false
     @State private var avatar: CGImage?
 
@@ -44,13 +45,14 @@ struct PhoneSessionChatView: View {
         let chat = agent.phoneChat
         ChatView(model: chat, avatar: avatar, petName: agent.pet.name, showChats: { showsHistory = true }, openSettings: agent.canChat ? nil : openSettings)
             .environment(voice)
-            .sheet(isPresented: $showsHistory) { StandaloneHistoryView(agent: agent, sync: sync, macChat: macChat) }
+            .sheet(isPresented: $showsHistory) { StandaloneHistoryView(agent: agent, sync: sync) }
             .onAppear {
                 // Dictation lands in the box, where the user can fix it before sending, and a spoken message goes in as the Mac's does.
                 voice.onTranscript = { text, mode in if mode == .draft { chat.insertDictation(text) } }
                 voice.onSend = { chat.voiceEvent($0) }
                 voice.hasComposerContent = { chat.hasComposerContent }
                 voice.hasEarlierMessages = { chat.hasEarlierMessages }
+                voice.replyText = { id in chat.items.first { $0.id == id }?.text }
                 chat.isVoiceMode = { voice.voiceModeOn }
                 avatar = StandalonePet.bundled().first { $0.id == agent.pet.id }?.face
                 // A tool line that ran on a Mac says so, as in a session of a computer.
@@ -69,7 +71,6 @@ struct PhoneSessionChatView: View {
 struct SyncedSessionView: View {
     let agent: StandaloneAgentModel
     let sync: StandaloneSync
-    var macChat: PhoneMacChatLink?
     let session: StoredConversation
     @State private var showsHistory = false
 
@@ -111,7 +112,7 @@ struct SyncedSessionView: View {
                 } label: { Image(systemName: "ellipsis.circle") }.accessibilityIdentifier("standalone-menu")
             }
         }
-        .sheet(isPresented: $showsHistory) { StandaloneHistoryView(agent: agent, sync: sync, macChat: macChat) }
+        .sheet(isPresented: $showsHistory) { StandaloneHistoryView(agent: agent, sync: sync) }
         .themedScreen()
         // A container, so the notice and the rows keep their own identifiers under this one.
         .accessibilityElement(children: .contain)
@@ -154,12 +155,11 @@ struct MacSessionChatView: View {
     @State private var model: ChatModel
     @State private var showsChats = false
     private let sessionID: String
-    var macChat: PhoneMacChatLink?
+    @Environment(VoiceModel.self) private var voice: VoiceModel?
 
-    init(agent: StandaloneAgentModel, sync: StandaloneSync, macChat: PhoneMacChatLink? = nil, session: StoredConversation, pairing: PairedDevice, device: RemoteDeviceLabel) {
+    init(agent: StandaloneAgentModel, sync: StandaloneSync, session: StoredConversation, pairing: PairedDevice, device: RemoteDeviceLabel) {
         self.agent = agent
         self.sync = sync
-        self.macChat = macChat
         sessionID = session.id
         // The chat outlives this screen while a message in it waits for the Mac, and comes back when the session is opened again.
         let model = agent.sessionChats.model(session: session.id, pairing: pairing, agentID: agent.chats.agentID(of: session.id), device: device)
@@ -169,8 +169,51 @@ struct MacSessionChatView: View {
 
     var body: some View {
         ChatView(model: model, petName: agent.pet.name, showChats: { showsChats = true })
-            .sheet(isPresented: $showsChats) { StandaloneHistoryView(agent: agent, sync: sync, macChat: macChat) }
+            .sheet(isPresented: $showsChats) { StandaloneHistoryView(agent: agent, sync: sync) }
+            .onAppear { if let voice { model.wireVoice(voice) } }
             .onDisappear { agent.sessionChats.release(session: sessionID) }
             .accessibilityIdentifier("mac-session-chat")
+    }
+}
+
+/// The Mac's own chat, or one of its agents, as the Chats list opens it (`MacChats`): the remote chat screen with no session id, so it
+/// follows the chat the Mac has open. The menu's Chats opens the phone's own Chats list.
+struct MacOwnChatView: View {
+    let agent: StandaloneAgentModel
+    let sync: StandaloneSync
+    private let target: MacChatTarget
+    @State private var model: ChatModel
+    @State private var showsChats = false
+    @Environment(VoiceModel.self) private var voice: VoiceModel?
+
+    init(agent: StandaloneAgentModel, sync: StandaloneSync, target: MacChatTarget) {
+        self.agent = agent
+        self.sync = sync
+        self.target = target
+        let device = RemoteDeviceLabel(name: target.pairing.displayName, symbol: SharedSymbols.sourceMac)
+        _model = State(initialValue: agent.sessionChats.model(pairing: target.pairing, agentID: target.agentID, device: device))
+    }
+
+    var body: some View {
+        ChatView(model: model, petName: agent.pet.name, showChats: { showsChats = true })
+            .sheet(isPresented: $showsChats) { StandaloneHistoryView(agent: agent, sync: sync) }
+            .onAppear { if let voice { model.wireVoice(voice) } }
+            .onDisappear { agent.sessionChats.release(session: target.key) }
+            .accessibilityIdentifier("mac-own-chat")
+    }
+}
+
+extension ChatModel {
+    /// Connects a Mac chat to the voice model the tabs share, as the computer's tabs did: dictation lands in the box, a spoken message
+    /// goes in as a typed one, and a saved recording is sent again or transcribed through it.
+    func wireVoice(_ voice: VoiceModel) {
+        voice.onTranscript = { [weak self] text, mode in if mode == .draft { self?.insertDictation(text) } }
+        voice.onSend = { [weak self] in self?.voiceEvent($0) }
+        voice.hasComposerContent = { [weak self] in self?.hasComposerContent ?? false }
+        voice.hasEarlierMessages = { [weak self] in self?.hasEarlierMessages ?? false }
+        voice.replyText = { [weak self] id in self?.items.first { $0.id == id }?.text }
+        isVoiceMode = { [weak voice] in voice?.voiceModeOn ?? false }
+        resendVoice = { [weak voice] in await voice?.resend($0) }
+        transcribeSaved = { [weak voice] in await voice?.transcribeSaved($0, $1) ?? .unreachable }
     }
 }

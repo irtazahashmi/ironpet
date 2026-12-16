@@ -1,0 +1,130 @@
+//! The desktop app's own settings: what the app remembers between starts and the host does not hold. The pet, the agent and the
+//! pairing belong to the host or the pairing file, not here.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+use crate::pairing::PairingStore;
+use crate::theme::ThemeChoice;
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesktopSettings {
+    /// The sidebar shows only icons.
+    #[serde(default)]
+    pub sidebar_collapsed: bool,
+    /// The first-run screens (agent, sign-in, pet) were finished once. They do not come back.
+    #[serde(default)]
+    pub onboarding_done: bool,
+    /// The global hotkey as the person typed it, such as `Ctrl+Alt+Space`. None uses the default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hotkey: Option<String>,
+    /// System, Light or Dark. System follows the operating system.
+    #[serde(default)]
+    pub theme: ThemeChoice,
+    /// Phones may pair and connect through this app's TLS front. Off until the person turns it on, as on the Mac.
+    #[serde(default)]
+    pub remote_enabled: bool,
+    /// "Hey <pet name>" listens with the microphone. Off until the person turns it on, as on the Mac. It is kept here and not on the
+    /// host, because the microphone and the speech model belong to this computer.
+    #[serde(default)]
+    pub wake_word: bool,
+    /// The address phones are told to use, when the person picked one. None uses the address found on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_address: Option<String>,
+    /// The Voice page's shortcuts as typed. None is the default and an empty text is off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub voice_hotkey: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dictation_hotkey: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spoken_hotkey: Option<String>,
+    /// The Meetings page's Start or stop. None and an empty text are both off.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meeting_hotkey: Option<String>,
+}
+
+/// One JSON file next to the pairing file.
+pub struct SettingsStore {
+    path: PathBuf,
+}
+
+impl SettingsStore {
+    pub fn new(path: impl Into<PathBuf>) -> Self {
+        Self { path: path.into() }
+    }
+
+    /// `desktop-settings.json` in the folder of the pairing file.
+    pub fn default_path() -> Option<PathBuf> {
+        Some(PairingStore::default_path()?.with_file_name("desktop-settings.json"))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    /// The saved settings, or the defaults when the file is missing or unreadable.
+    pub fn load(&self) -> DesktopSettings {
+        std::fs::read_to_string(&self.path)
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or_default()
+    }
+
+    pub fn save(&self, settings: &DesktopSettings) -> std::io::Result<()> {
+        if let Some(dir) = self.path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let text = serde_json::to_string_pretty(settings).map_err(std::io::Error::other)?;
+        let temp = self.path.with_extension("json.tmp");
+        std::fs::write(&temp, text)?;
+        std::fs::rename(&temp, &self.path)
+    }
+
+    /// Loads, changes and saves in one step. The change is kept even when the file cannot be written, so the run goes on.
+    pub fn update(&self, change: impl FnOnce(&mut DesktopSettings)) -> DesktopSettings {
+        let mut settings = self.load();
+        change(&mut settings);
+        if let Err(e) = self.save(&settings) {
+            eprintln!("ironpet: cannot save the settings: {e}");
+        }
+        settings
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_file_gives_the_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SettingsStore::new(dir.path().join("s.json"));
+        assert_eq!(store.load(), DesktopSettings::default());
+        assert!(!store.load().sidebar_collapsed);
+    }
+
+    #[test]
+    fn settings_survive_a_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("nested").join("s.json");
+        SettingsStore::new(&path).update(|s| {
+            s.sidebar_collapsed = true;
+            s.hotkey = Some("Ctrl+Shift+P".into());
+            s.theme = ThemeChoice::Light;
+        });
+        let again = SettingsStore::new(&path).load();
+        assert!(again.sidebar_collapsed);
+        assert!(!again.onboarding_done);
+        assert_eq!(again.hotkey.as_deref(), Some("Ctrl+Shift+P"));
+        assert_eq!(again.theme, ThemeChoice::Light);
+    }
+
+    #[test]
+    fn an_unreadable_file_gives_the_defaults() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("s.json");
+        std::fs::write(&path, "not json").unwrap();
+        assert_eq!(SettingsStore::new(path).load(), DesktopSettings::default());
+    }
+}

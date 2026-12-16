@@ -1,0 +1,850 @@
+//! What the new Settings tabs (Memory, Inbox, Prompts, Writing style, Connections, Voice, Meetings, Usage and Screen) ask of the host,
+//! and the models of their pages in one value, so the screen can hand a copy to a background task. `Client` is the real host.
+
+use crate::client::{host_message, Client};
+use crate::connections::{ConnectionsModel, Status};
+use crate::data_actions::{DataModel, ExportFile, VoiceTest};
+use crate::devices::{Device, DevicesModel};
+use crate::pet_records::{PetRecord, PetRecordsModel};
+use crate::prompts::{Prompt, PromptsModel};
+use crate::settings_form::SettingsForm;
+use crate::setup::SettingsTab;
+use crate::usage::{Usage, UsageModel};
+use crate::writing_style::{Rule, WritingModel};
+
+/// The host's routes for those tabs. Every error is the text to show: for a 400 or 403 it is the host's own message.
+pub trait PagesHost {
+    fn settings(&self) -> Result<serde_json::Value, String>;
+    fn patch_settings(&self, patch: &serde_json::Value) -> Result<serde_json::Value, String>;
+    fn put_voice_key(&self, key: &str) -> Result<bool, String>;
+    fn prompts(&self) -> Result<Vec<Prompt>, String>;
+    fn save_prompt(&self, id: &str, text: &str) -> Result<Prompt, String>;
+    fn reset_prompt(&self, id: &str) -> Result<Prompt, String>;
+    fn keep_prompt(&self, id: &str) -> Result<Prompt, String>;
+    fn writing_rules(&self) -> Result<Vec<Rule>, String>;
+    fn add_writing_rule(&self, text: &str, scope: &str, scope_name: Option<&str>) -> Result<Rule, String>;
+    fn edit_writing_rule(&self, id: &str, text: Option<&str>, enabled: Option<bool>) -> Result<Rule, String>;
+    fn delete_writing_rule(&self, id: &str) -> Result<(), String>;
+    fn composio(&self, refresh: bool) -> Result<Status, String>;
+    fn composio_key(&self, key: &str) -> Result<Status, String>;
+    fn composio_sign_out(&self) -> Result<Status, String>;
+    fn composio_connect(&self, slug: &str) -> Result<String, String>;
+    /// Starts the browser sign-in and answers the page to open.
+    fn composio_sign_in(&self) -> Result<String, String> {
+        Err("Signing in with the browser is not available on this host.".into())
+    }
+    fn composio_disconnect(&self, slug: &str) -> Result<Status, String>;
+    fn usage(&self, days: u32) -> Result<Usage, String>;
+    /// Adds a fact to a memory page. Returns the fact's ref.
+    fn add_fact(&self, page: &str, text: &str) -> Result<String, String>;
+    fn forget_fact(&self, fact_ref: &str) -> Result<(), String>;
+    fn export_memory(&self) -> Result<Vec<ExportFile>, String>;
+    fn forget_all_memory(&self) -> Result<(), String>;
+    fn clear_journal(&self) -> Result<(), String>;
+    fn delete_captures(&self) -> Result<(), String>;
+    fn review_inbox(&self) -> Result<(), String>;
+    fn voice_test(&self) -> Result<VoiceTest, String>;
+    fn devices(&self) -> Result<Vec<Device>, String>;
+    /// Turns Screen text on or off for a device. The answer is the state the host holds.
+    fn set_device_screen(&self, id: &str, enabled: bool) -> Result<bool, String>;
+    /// A new single-use pairing code as the loopback link the host makes.
+    fn devices_pairing(&self) -> Result<String, String> {
+        Err("Pairing is not available on this host.".into())
+    }
+    fn device_revoke(&self, _id: &str) -> Result<(), String> {
+        Err("Devices cannot be revoked on this host.".into())
+    }
+    fn devices_revoke_others(&self) -> Result<(), String> {
+        Err("Devices cannot be revoked on this host.".into())
+    }
+    fn screen_status(&self) -> Result<crate::screen::Status, String> {
+        Err("Screen capture is not available on this host.".into())
+    }
+    fn screen_apps(&self) -> Result<Vec<crate::screen::SeenApp>, String> {
+        Err("Screen capture is not available on this host.".into())
+    }
+    fn screen_extras(&self) -> Result<crate::screen::Extras, String> {
+        Err("Screen capture is not available on this host.".into())
+    }
+    fn writing_drafts(&self) -> Result<crate::writing_style::DraftList, String> {
+        Err("Recent drafts are not available on this host.".into())
+    }
+    fn screen_pause(&self, _pause: crate::screen::Pause) -> Result<crate::screen::Status, String> {
+        Err("Screen capture is not available on this host.".into())
+    }
+    fn screen_resume(&self) -> Result<crate::screen::Status, String> {
+        Err("Screen capture is not available on this host.".into())
+    }
+    fn set_project_rules(&self, _rules: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
+        Err("Project rules are not available on this host.".into())
+    }
+    fn devices_short_code(&self, _code: &str) -> Result<(bool, String), String> {
+        Err("Pairing is not available on this host.".into())
+    }
+    fn devices_pair_mac(&self, _link: &str) -> Result<String, String> {
+        Err("Syncing with another Mac is not available on this host.".into())
+    }
+    fn job_host(&self) -> Result<crate::devices::JobHosts, String> {
+        Err("The background jobs host is not available on this host.".into())
+    }
+    fn set_job_host(&self, _node: &str) -> Result<crate::devices::JobHosts, String> {
+        Err("The background jobs host is not available on this host.".into())
+    }
+    fn pet_records(&self) -> Result<Vec<PetRecord>, String> {
+        Err("Pets are not available on this host.".into())
+    }
+    fn create_pet_record(&self, _name: &str, _harness: &str) -> Result<PetRecord, String> {
+        Err("Pets are not available on this host.".into())
+    }
+    fn update_pet_record(&self, _id: &str, _patch: &serde_json::Value) -> Result<PetRecord, String> {
+        Err("Pets are not available on this host.".into())
+    }
+    fn delete_pet_record(&self, _id: &str) -> Result<(), String> {
+        Err("Pets are not available on this host.".into())
+    }
+    /// Makes the image the custom chat background. The answer is the host's settings.
+    fn upload_background(&self, _bytes: &[u8]) -> Result<serde_json::Value, String> {
+        Err("The background cannot be changed on this host.".into())
+    }
+    /// How many facts and pages the pet's memory holds.
+    fn memory_counts(&self) -> Result<(usize, usize), String> {
+        Err("Memory is not available on this host.".into())
+    }
+    /// The voices the speech server offers.
+    fn voice_voices(&self) -> Result<Vec<crate::voice_page::Voice>, String> {
+        Err(NO_VOICE.into())
+    }
+    /// Speaks one line on the host's server and returns the audio to play here.
+    fn voice_preview(&self) -> Result<crate::voice_page::Preview, String> {
+        Err(NO_VOICE.into())
+    }
+    fn word_list(&self) -> Result<Vec<crate::voice_page::Word>, String> {
+        Err(NO_VOICE.into())
+    }
+    fn word_add(&self, _term: &str, _misheard: &[String]) -> Result<Vec<crate::voice_page::Word>, String> {
+        Err(NO_VOICE.into())
+    }
+    fn word_update(&self, _id: &str, _term: &str, _misheard: &[String]) -> Result<Vec<crate::voice_page::Word>, String> {
+        Err(NO_VOICE.into())
+    }
+    fn word_remove(&self, _id: &str) -> Result<Vec<crate::voice_page::Word>, String> {
+        Err(NO_VOICE.into())
+    }
+    /// The on-device speech models of the host.
+    fn speech_models(&self) -> Result<crate::speech_models::ModelsState, String> {
+        Err(NO_MODELS.into())
+    }
+    fn speech_models_download(&self, _id: Option<&str>) -> Result<crate::speech_models::ModelsState, String> {
+        Err(NO_MODELS.into())
+    }
+    fn speech_models_cancel(&self) -> Result<crate::speech_models::ModelsState, String> {
+        Err(NO_MODELS.into())
+    }
+    fn speech_models_remove(&self, _id: Option<&str>) -> Result<crate::speech_models::ModelsState, String> {
+        Err(NO_MODELS.into())
+    }
+    fn speech_models_warm_up(&self, _engine: &str) -> Result<crate::speech_models::ModelsState, String> {
+        Err(NO_MODELS.into())
+    }
+    /// The Telegram bot's state.
+    fn telegram_state(&self) -> Result<crate::telegram::TelegramState, String> {
+        Err(NO_TELEGRAM.into())
+    }
+    /// Saves the bot token. An empty one removes it.
+    fn telegram_token(&self, _token: &str) -> Result<crate::telegram::TelegramState, String> {
+        Err(NO_TELEGRAM.into())
+    }
+    /// Asks Telegram who the saved token belongs to.
+    fn telegram_test(&self) -> Result<(bool, String), String> {
+        Err(NO_TELEGRAM.into())
+    }
+    fn telegram_decide(&self, _id: i64, _allow: bool) -> Result<crate::telegram::TelegramState, String> {
+        Err(NO_TELEGRAM.into())
+    }
+    fn telegram_add_user(&self, _id: i64) -> Result<crate::telegram::TelegramState, String> {
+        Err(NO_TELEGRAM.into())
+    }
+    fn telegram_remove_user(&self, _id: i64) -> Result<crate::telegram::TelegramState, String> {
+        Err(NO_TELEGRAM.into())
+    }
+    /// Where `config.json` is on the host's computer.
+    fn settings_file(&self) -> Result<String, String> {
+        Err("config.json is not available on this host.".into())
+    }
+    /// The Meetings page's speaker list, stored voices and Keep recordings.
+    fn meeting_state(&self) -> Result<crate::meeting_page::MeetingState, String> {
+        Err(NO_MEETINGS.into())
+    }
+    /// Names or dismisses a speaker, renames or forgets a voice, or sets Keep recordings. The answer is the new state.
+    fn meeting_action(&self, _action: &crate::meeting_page::MeetingAction) -> Result<crate::meeting_page::MeetingState, String> {
+        Err(NO_MEETINGS.into())
+    }
+    /// The WAV clip of a speaker to play here.
+    fn meeting_clip(&self, _speaker: i64) -> Result<Vec<u8>, String> {
+        Err(NO_MEETINGS.into())
+    }
+}
+
+impl PagesHost for Client {
+    fn settings(&self) -> Result<serde_json::Value, String> {
+        Client::settings(self).map_err(|e| host_message(&e))
+    }
+    fn patch_settings(&self, patch: &serde_json::Value) -> Result<serde_json::Value, String> {
+        Client::patch_settings(self, patch).map_err(|e| host_message(&e))
+    }
+    fn put_voice_key(&self, key: &str) -> Result<bool, String> {
+        Client::put_voice_key(self, key).map_err(|e| host_message(&e))
+    }
+    fn prompts(&self) -> Result<Vec<Prompt>, String> {
+        Client::prompts(self).map_err(|e| host_message(&e))
+    }
+    fn save_prompt(&self, id: &str, text: &str) -> Result<Prompt, String> {
+        Client::save_prompt(self, id, text).map_err(|e| host_message(&e))
+    }
+    fn reset_prompt(&self, id: &str) -> Result<Prompt, String> {
+        Client::reset_prompt(self, id).map_err(|e| host_message(&e))
+    }
+    fn keep_prompt(&self, id: &str) -> Result<Prompt, String> {
+        Client::keep_prompt(self, id).map_err(|e| host_message(&e))
+    }
+    fn writing_rules(&self) -> Result<Vec<Rule>, String> {
+        Client::writing_rules(self).map_err(|e| host_message(&e))
+    }
+    fn add_writing_rule(&self, text: &str, scope: &str, scope_name: Option<&str>) -> Result<Rule, String> {
+        Client::add_writing_rule(self, text, scope, scope_name).map_err(|e| host_message(&e))
+    }
+    fn edit_writing_rule(&self, id: &str, text: Option<&str>, enabled: Option<bool>) -> Result<Rule, String> {
+        Client::edit_writing_rule(self, id, text, enabled).map_err(|e| host_message(&e))
+    }
+    fn delete_writing_rule(&self, id: &str) -> Result<(), String> {
+        Client::delete_writing_rule(self, id).map_err(|e| host_message(&e))
+    }
+    fn composio(&self, refresh: bool) -> Result<Status, String> {
+        Client::composio(self, refresh).map_err(|e| host_message(&e))
+    }
+    fn composio_key(&self, key: &str) -> Result<Status, String> {
+        Client::composio_key(self, key).map_err(|e| host_message(&e))
+    }
+    fn composio_sign_out(&self) -> Result<Status, String> {
+        Client::composio_sign_out(self).map_err(|e| host_message(&e))
+    }
+    fn composio_connect(&self, slug: &str) -> Result<String, String> {
+        Client::composio_connect(self, slug).map_err(|e| host_message(&e))
+    }
+    fn composio_sign_in(&self) -> Result<String, String> {
+        Client::composio_sign_in(self).map_err(|e| host_message(&e))
+    }
+    fn composio_disconnect(&self, slug: &str) -> Result<Status, String> {
+        Client::composio_disconnect(self, slug).map_err(|e| host_message(&e))
+    }
+    fn usage(&self, days: u32) -> Result<Usage, String> {
+        Client::usage(self, days).map_err(|e| host_message(&e))
+    }
+    fn add_fact(&self, page: &str, text: &str) -> Result<String, String> {
+        Client::add_fact(self, page, text).map_err(|e| host_message(&e))
+    }
+    fn forget_fact(&self, fact_ref: &str) -> Result<(), String> {
+        Client::forget_fact(self, fact_ref).map_err(|e| host_message(&e))
+    }
+    fn export_memory(&self) -> Result<Vec<ExportFile>, String> {
+        Client::export_memory(self).map_err(|e| host_message(&e))
+    }
+    fn forget_all_memory(&self) -> Result<(), String> {
+        Client::forget_all_memory(self).map_err(|e| host_message(&e))
+    }
+    fn clear_journal(&self) -> Result<(), String> {
+        Client::clear_journal(self).map_err(|e| host_message(&e))
+    }
+    fn delete_captures(&self) -> Result<(), String> {
+        Client::delete_captures(self).map_err(|e| host_message(&e))
+    }
+    fn review_inbox(&self) -> Result<(), String> {
+        Client::review_inbox(self).map_err(|e| host_message(&e))
+    }
+    fn voice_test(&self) -> Result<VoiceTest, String> {
+        Client::voice_test(self).map_err(|e| host_message(&e))
+    }
+    fn devices(&self) -> Result<Vec<Device>, String> {
+        Client::devices(self).map_err(|e| host_message(&e))
+    }
+    fn devices_pairing(&self) -> Result<String, String> {
+        Client::devices_pairing(self).map_err(|e| host_message(&e))
+    }
+    fn device_revoke(&self, id: &str) -> Result<(), String> {
+        Client::device_revoke(self, id).map_err(|e| host_message(&e))
+    }
+    fn screen_status(&self) -> Result<crate::screen::Status, String> {
+        Client::screen_status(self).map_err(|e| host_message(&e))
+    }
+    fn screen_apps(&self) -> Result<Vec<crate::screen::SeenApp>, String> {
+        Client::screen_apps(self).map_err(|e| host_message(&e))
+    }
+    fn screen_extras(&self) -> Result<crate::screen::Extras, String> {
+        Client::screen_extras(self).map_err(|e| host_message(&e))
+    }
+    fn writing_drafts(&self) -> Result<crate::writing_style::DraftList, String> {
+        Client::writing_drafts(self).map_err(|e| host_message(&e))
+    }
+    fn screen_pause(&self, pause: crate::screen::Pause) -> Result<crate::screen::Status, String> {
+        Client::screen_pause(self, pause).map_err(|e| host_message(&e))
+    }
+    fn screen_resume(&self) -> Result<crate::screen::Status, String> {
+        Client::screen_resume(self).map_err(|e| host_message(&e))
+    }
+    fn set_project_rules(&self, rules: &[(String, String)]) -> Result<Vec<(String, String)>, String> {
+        Client::set_project_rules(self, rules).map_err(|e| host_message(&e))
+    }
+    fn devices_short_code(&self, code: &str) -> Result<(bool, String), String> {
+        Client::devices_short_code(self, code).map_err(|e| host_message(&e))
+    }
+    fn devices_pair_mac(&self, link: &str) -> Result<String, String> {
+        Client::devices_pair_mac(self, link).map_err(|e| host_message(&e))
+    }
+    fn job_host(&self) -> Result<crate::devices::JobHosts, String> {
+        Client::job_host(self).map_err(|e| host_message(&e))
+    }
+    fn set_job_host(&self, node: &str) -> Result<crate::devices::JobHosts, String> {
+        Client::set_job_host(self, node).map_err(|e| host_message(&e))
+    }
+    fn devices_revoke_others(&self) -> Result<(), String> {
+        Client::devices_revoke_others(self).map_err(|e| host_message(&e))
+    }
+    fn set_device_screen(&self, id: &str, enabled: bool) -> Result<bool, String> {
+        Client::set_device_screen(self, id, enabled).map_err(|e| host_message(&e))
+    }
+    fn pet_records(&self) -> Result<Vec<PetRecord>, String> {
+        Client::pet_records(self).map_err(|e| host_message(&e))
+    }
+    fn create_pet_record(&self, name: &str, harness: &str) -> Result<PetRecord, String> {
+        Client::create_pet_record(self, name, harness).map_err(|e| host_message(&e))
+    }
+    fn update_pet_record(&self, id: &str, patch: &serde_json::Value) -> Result<PetRecord, String> {
+        Client::update_pet_record(self, id, patch).map_err(|e| host_message(&e))
+    }
+    fn delete_pet_record(&self, id: &str) -> Result<(), String> {
+        Client::delete_pet_record(self, id).map_err(|e| host_message(&e))
+    }
+    fn upload_background(&self, bytes: &[u8]) -> Result<serde_json::Value, String> {
+        Client::upload_background(self, bytes).map_err(|e| host_message(&e))
+    }
+    fn voice_voices(&self) -> Result<Vec<crate::voice_page::Voice>, String> {
+        Client::voice_voices(self).map_err(|e| host_message(&e))
+    }
+    fn voice_preview(&self) -> Result<crate::voice_page::Preview, String> {
+        Client::voice_preview(self).map_err(|e| host_message(&e))
+    }
+    fn word_list(&self) -> Result<Vec<crate::voice_page::Word>, String> {
+        Client::word_list(self).map_err(|e| host_message(&e))
+    }
+    fn word_add(&self, term: &str, misheard: &[String]) -> Result<Vec<crate::voice_page::Word>, String> {
+        Client::word_add(self, term, misheard).map_err(|e| host_message(&e))
+    }
+    fn word_update(&self, id: &str, term: &str, misheard: &[String]) -> Result<Vec<crate::voice_page::Word>, String> {
+        Client::word_update(self, id, term, misheard).map_err(|e| host_message(&e))
+    }
+    fn word_remove(&self, id: &str) -> Result<Vec<crate::voice_page::Word>, String> {
+        Client::word_remove(self, id).map_err(|e| host_message(&e))
+    }
+    fn speech_models(&self) -> Result<crate::speech_models::ModelsState, String> {
+        Client::speech_models(self).map_err(|e| host_message(&e))
+    }
+    fn speech_models_download(&self, id: Option<&str>) -> Result<crate::speech_models::ModelsState, String> {
+        Client::speech_models_post(self, "download", serde_json::json!({ "id": id }), id.is_some()).map_err(|e| host_message(&e))
+    }
+    fn speech_models_cancel(&self) -> Result<crate::speech_models::ModelsState, String> {
+        Client::speech_models_post(self, "cancel", serde_json::json!({}), false).map_err(|e| host_message(&e))
+    }
+    fn speech_models_remove(&self, id: Option<&str>) -> Result<crate::speech_models::ModelsState, String> {
+        Client::speech_models_post(self, "remove", serde_json::json!({ "id": id, "confirm": true }), id.is_some()).map_err(|e| host_message(&e))
+    }
+    fn speech_models_warm_up(&self, engine: &str) -> Result<crate::speech_models::ModelsState, String> {
+        Client::speech_models_post(self, "warm-up", serde_json::json!({ "engine": engine }), true).map_err(|e| host_message(&e))
+    }
+    fn telegram_state(&self) -> Result<crate::telegram::TelegramState, String> {
+        Client::telegram_state(self).map_err(|e| host_message(&e))
+    }
+    fn telegram_token(&self, token: &str) -> Result<crate::telegram::TelegramState, String> {
+        Client::telegram_token(self, token).map_err(|e| host_message(&e))
+    }
+    fn telegram_test(&self) -> Result<(bool, String), String> {
+        Client::telegram_test(self).map_err(|e| host_message(&e))
+    }
+    fn telegram_decide(&self, id: i64, allow: bool) -> Result<crate::telegram::TelegramState, String> {
+        Client::telegram_decide(self, id, allow).map_err(|e| host_message(&e))
+    }
+    fn telegram_add_user(&self, id: i64) -> Result<crate::telegram::TelegramState, String> {
+        Client::telegram_add_user(self, id).map_err(|e| host_message(&e))
+    }
+    fn telegram_remove_user(&self, id: i64) -> Result<crate::telegram::TelegramState, String> {
+        Client::telegram_remove_user(self, id).map_err(|e| host_message(&e))
+    }
+    fn memory_counts(&self) -> Result<(usize, usize), String> {
+        let pages = Client::memory(self).map_err(|e| host_message(&e))?;
+        Ok((pages.iter().map(|p| p.fact_count).sum(), pages.len()))
+    }
+    fn settings_file(&self) -> Result<String, String> {
+        Client::settings_file(self).map_err(|e| host_message(&e))
+    }
+    fn meeting_state(&self) -> Result<crate::meeting_page::MeetingState, String> {
+        Client::meeting_state(self).map_err(|e| host_message(&e))
+    }
+    fn meeting_action(&self, action: &crate::meeting_page::MeetingAction) -> Result<crate::meeting_page::MeetingState, String> {
+        Client::meeting_action(self, action).map_err(|e| host_message(&e))
+    }
+    fn meeting_clip(&self, speaker: i64) -> Result<Vec<u8>, String> {
+        Client::meeting_clip(self, speaker).map_err(|e| host_message(&e))
+    }
+}
+
+const NO_MODELS: &str = "On-device speech models are not available on this host.";
+const NO_VOICE: &str = "Voice is not available on this host.";
+const NO_TELEGRAM: &str = "Telegram is not available on this host.";
+const NO_MEETINGS: &str = "Meeting recording is not available on this host.";
+
+/// What the Data section of Memory says: "6 facts on 4 pages".
+pub fn memory_summary(facts: usize, pages: usize) -> String {
+    let word = |n: usize, one: &str, many: &str| format!("{n} {}", if n == 1 { one } else { many });
+    format!("{} on {}", word(facts, "fact", "facts"), word(pages, "page", "pages"))
+}
+
+/// The models of the new tabs. A tab reads what it shows when it opens.
+#[derive(Debug, Clone, Default)]
+pub struct PagesModel {
+    pub form: SettingsForm,
+    pub prompts: PromptsModel,
+    pub writing: WritingModel,
+    pub connections: ConnectionsModel,
+    pub usage: UsageModel,
+    pub data: DataModel,
+    pub devices: DevicesModel,
+    pub pets: PetRecordsModel,
+    /// "6 facts on 4 pages", once the Memory tab has read it.
+    pub memory_summary: Option<String>,
+    pub telegram: crate::telegram::TelegramModel,
+    /// The Meetings tab's speakers, stored voices and Keep recordings.
+    pub meetings: crate::meeting_page::MeetingModel,
+    pub voice: crate::voice_page::VoiceModel,
+    pub models: crate::speech_models::ModelsModel,
+    /// The capture status of the Screen tab, or the host's refusal.
+    pub screen: Option<Result<crate::screen::Status, String>>,
+    /// The apps capture has stored text of, for the Add app menu. Empty when the host lists none.
+    pub screen_apps: Vec<crate::screen::SeenApp>,
+    /// Last skipped and Recent actions of the Screen tab. Empty when the host has none.
+    pub screen_extras: crate::screen::Extras,
+}
+
+impl PagesModel {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Pauses screen capture. The status the host answers replaces the one shown.
+    pub fn pause_screen(&mut self, host: &dyn PagesHost, pause: crate::screen::Pause) {
+        self.screen = Some(host.screen_pause(pause));
+    }
+
+    pub fn resume_screen(&mut self, host: &dyn PagesHost) {
+        self.screen = Some(host.screen_resume());
+    }
+
+    /// Reads what `tab` shows from the host.
+    pub fn load_tab(&mut self, tab: SettingsTab, host: &dyn PagesHost) {
+        self.data.clear();
+        match tab {
+            SettingsTab::General => {
+                self.form.load(host);
+                self.pets.load(host);
+            }
+            SettingsTab::Memory => {
+                self.form.load(host);
+                self.memory_summary = host.memory_counts().ok().map(|(facts, pages)| memory_summary(facts, pages));
+            }
+            SettingsTab::Voice => {
+                self.form.load(host);
+                let on = self.form.bool("voice.enabled");
+                self.voice.load(host, on);
+                self.models.load(host);
+            }
+            SettingsTab::Automations
+            | SettingsTab::Inbox
+            | SettingsTab::Meetings
+            | SettingsTab::Screen => {
+                self.form.load(host);
+                if tab == SettingsTab::Meetings {
+                    self.meetings.load(host);
+                }
+                if tab == SettingsTab::Screen {
+                    self.screen = Some(host.screen_status());
+                    self.screen_apps = host.screen_apps().unwrap_or_default();
+                    self.screen_extras = host.screen_extras().unwrap_or_default();
+                }
+            }
+            SettingsTab::Prompts => self.prompts.load(host),
+            SettingsTab::WritingStyle => self.writing.load(host),
+            SettingsTab::Connections => self.connections.load(host, false),
+            SettingsTab::Usage => self.usage.load(host),
+            SettingsTab::Devices => {
+                self.devices.load(host);
+                self.devices.load_job_hosts(host);
+            }
+            SettingsTab::Integrations => {
+                self.form.load(host);
+                self.telegram.load(host);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod fake {
+    use std::cell::RefCell;
+
+    use serde_json::Value;
+
+    use super::*;
+    use crate::connections::App;
+    use crate::prompts::PromptState;
+    use crate::settings_form::merge_into;
+
+    pub fn prompt(id: &str, title: &str, text: &str, state: PromptState) -> Prompt {
+        Prompt {
+            id: id.into(),
+            title: title.into(),
+            placeholders: Vec::new(),
+            text: text.into(),
+            default_text: if state == PromptState::Standard { text.into() } else { "Default text".into() },
+            state,
+            update: None,
+        }
+    }
+
+    pub fn rule(id: &str, text: &str, scope: &str, source: &str) -> Rule {
+        Rule {
+            id: id.into(),
+            text: text.into(),
+            scope: scope.into(),
+            scope_name: None,
+            source: source.into(),
+            enabled: true,
+            edited: false,
+        }
+    }
+
+    /// A host that answers from fields and records what it was asked. Every call fails with `fail` while it is set.
+    pub struct FakePages {
+        pub settings: RefCell<Value>,
+        pub patches: RefCell<Vec<Value>>,
+        pub voice_keys: RefCell<Vec<String>>,
+        pub prompts: RefCell<Vec<Prompt>>,
+        pub rules: RefCell<Vec<Rule>>,
+        pub composio: RefCell<Status>,
+        pub usage: RefCell<Usage>,
+        pub calls: RefCell<Vec<String>>,
+        pub fail: RefCell<Option<String>>,
+        pub export: RefCell<Vec<ExportFile>>,
+        pub voice_test: RefCell<VoiceTest>,
+        /// Refs handed out by `add_fact`, in order, as `fact_1`, `fact_2`.
+        pub facts: RefCell<Vec<(String, String, String)>>,
+        /// A call that fails while the others work: its name as it is recorded in `calls`, with the message.
+        pub fail_call: RefCell<Option<(String, String)>>,
+        pub devices: RefCell<Vec<Device>>,
+        pub pet_records: RefCell<Vec<PetRecord>>,
+        pub meeting: RefCell<crate::meeting_page::MeetingState>,
+    }
+
+    impl FakePages {
+        pub fn new() -> Self {
+            Self {
+                settings: RefCell::new(Value::Null),
+                patches: RefCell::new(Vec::new()),
+                voice_keys: RefCell::new(Vec::new()),
+                prompts: RefCell::new(Vec::new()),
+                rules: RefCell::new(Vec::new()),
+                composio: RefCell::new(Status::default()),
+                usage: RefCell::new(Usage::default()),
+                calls: RefCell::new(Vec::new()),
+                fail: RefCell::new(None),
+                export: RefCell::new(Vec::new()),
+                voice_test: RefCell::new(VoiceTest { ok: true, message: "Connected.".into() }),
+                facts: RefCell::new(Vec::new()),
+                fail_call: RefCell::new(None),
+                devices: RefCell::new(Vec::new()),
+                pet_records: RefCell::new(Vec::new()),
+                meeting: RefCell::new(crate::meeting_page::MeetingState::default()),
+            }
+        }
+
+        fn check(&self, call: String) -> Result<(), String> {
+            if let Some((name, message)) = self.fail_call.borrow().clone() {
+                if call.starts_with(&name) {
+                    self.calls.borrow_mut().push(call);
+                    return Err(message);
+                }
+            }
+            self.calls.borrow_mut().push(call);
+            match self.fail.borrow().clone() {
+                Some(e) => Err(e),
+                None => Ok(()),
+            }
+        }
+
+        fn fails(&self) -> Result<(), String> {
+            match self.fail.borrow().clone() {
+                Some(e) => Err(e),
+                None => Ok(()),
+            }
+        }
+
+        fn change_prompt(&self, id: &str, change: impl FnOnce(&mut Prompt)) -> Result<Prompt, String> {
+            let mut prompts = self.prompts.borrow_mut();
+            let prompt = prompts.iter_mut().find(|p| p.id == id).ok_or("no such prompt")?;
+            change(prompt);
+            Ok(prompt.clone())
+        }
+    }
+
+    impl PagesHost for FakePages {
+        fn meeting_state(&self) -> Result<crate::meeting_page::MeetingState, String> {
+            self.check("meeting_state".into())?;
+            Ok(self.meeting.borrow().clone())
+        }
+        fn meeting_action(&self, action: &crate::meeting_page::MeetingAction) -> Result<crate::meeting_page::MeetingState, String> {
+            use crate::meeting_page::MeetingAction as A;
+            self.check(format!("meeting_action {action:?}"))?;
+            let mut state = self.meeting.borrow_mut();
+            match action {
+                A::KeepRecordings(id) => state.keep_recordings = id.clone(),
+                A::Name { speaker, .. } | A::Dismiss { speaker, .. } => state.speakers.retain(|s| s.id != *speaker),
+                A::RegenerateSummary => state.regenerating_summary = true,
+                A::RenameVoice { id, name } => state.voices.iter_mut().filter(|v| v.id == *id).for_each(|v| v.name = name.clone()),
+                A::ForgetVoice(id) => state.voices.retain(|v| v.id != *id),
+                A::ForgetAllVoices => state.voices.clear(),
+            }
+            Ok(state.clone())
+        }
+        fn meeting_clip(&self, speaker: i64) -> Result<Vec<u8>, String> {
+            self.check(format!("meeting_clip {speaker}"))?;
+            Ok(vec![1, 2, 3])
+        }
+        fn settings(&self) -> Result<Value, String> {
+            self.fails()?;
+            Ok(self.settings.borrow().clone())
+        }
+        fn patch_settings(&self, patch: &Value) -> Result<Value, String> {
+            self.fails()?;
+            self.patches.borrow_mut().push(patch.clone());
+            merge_into(&mut self.settings.borrow_mut(), patch.clone());
+            Ok(self.settings.borrow().clone())
+        }
+        fn put_voice_key(&self, key: &str) -> Result<bool, String> {
+            self.fails()?;
+            self.voice_keys.borrow_mut().push(key.to_string());
+            Ok(!key.is_empty())
+        }
+        fn prompts(&self) -> Result<Vec<Prompt>, String> {
+            self.fails()?;
+            Ok(self.prompts.borrow().clone())
+        }
+        fn save_prompt(&self, id: &str, text: &str) -> Result<Prompt, String> {
+            self.fails()?;
+            self.change_prompt(id, |p| {
+                p.text = text.into();
+                p.state = if text == p.default_text { PromptState::Standard } else { PromptState::Edited };
+                p.update = None;
+            })
+        }
+        fn reset_prompt(&self, id: &str) -> Result<Prompt, String> {
+            self.fails()?;
+            self.change_prompt(id, |p| {
+                p.text = p.default_text.clone();
+                p.state = PromptState::Standard;
+                p.update = None;
+            })
+        }
+        fn keep_prompt(&self, id: &str) -> Result<Prompt, String> {
+            self.check(format!("keep_prompt {id}"))?;
+            self.change_prompt(id, |p| {
+                p.state = PromptState::Edited;
+                p.update = None;
+            })
+        }
+        fn writing_rules(&self) -> Result<Vec<Rule>, String> {
+            self.fails()?;
+            Ok(self.rules.borrow().clone())
+        }
+        fn add_writing_rule(&self, text: &str, scope: &str, scope_name: Option<&str>) -> Result<Rule, String> {
+            self.check(format!("add_writing_rule {text} {scope} {scope_name:?}"))?;
+            let mut added = rule(&format!("new{}", self.rules.borrow().len()), text, scope, "user");
+            added.scope_name = scope_name.map(str::to_string);
+            self.rules.borrow_mut().push(added.clone());
+            Ok(added)
+        }
+        fn edit_writing_rule(&self, id: &str, text: Option<&str>, enabled: Option<bool>) -> Result<Rule, String> {
+            self.check(format!("edit_writing_rule {id} {text:?} {enabled:?}"))?;
+            let mut rules = self.rules.borrow_mut();
+            let rule = rules.iter_mut().find(|r| r.id == id).ok_or("no such rule")?;
+            if let Some(text) = text {
+                rule.text = text.into();
+                rule.edited = true;
+            }
+            if let Some(on) = enabled {
+                rule.enabled = on;
+            }
+            Ok(rule.clone())
+        }
+        fn delete_writing_rule(&self, id: &str) -> Result<(), String> {
+            self.check(format!("delete_writing_rule {id}"))?;
+            self.rules.borrow_mut().retain(|r| r.id != id);
+            Ok(())
+        }
+        fn composio(&self, refresh: bool) -> Result<Status, String> {
+            self.check(format!("composio refresh={refresh}"))?;
+            Ok(self.composio.borrow().clone())
+        }
+        fn composio_key(&self, key: &str) -> Result<Status, String> {
+            self.check(format!("composio_key {key}"))?;
+            self.composio.borrow_mut().state = "signed_in".into();
+            Ok(self.composio.borrow().clone())
+        }
+        fn composio_sign_out(&self) -> Result<Status, String> {
+            self.check("composio_sign_out".into())?;
+            self.composio.borrow_mut().state = "signed_out".into();
+            Ok(self.composio.borrow().clone())
+        }
+        fn composio_sign_in(&self) -> Result<String, String> {
+            self.check("composio_sign_in".into())?;
+            self.composio.borrow_mut().state = "signing_in".into();
+            Ok("https://auth.composio.dev/authorize?client_id=c".into())
+        }
+        fn composio_connect(&self, slug: &str) -> Result<String, String> {
+            self.check(format!("composio_connect {slug}"))?;
+            Ok(format!("https://connect.example.com/{slug}"))
+        }
+        fn composio_disconnect(&self, slug: &str) -> Result<Status, String> {
+            self.check(format!("composio_disconnect {slug}"))?;
+            let mut status = self.composio.borrow_mut();
+            let app: &mut App = status.apps.iter_mut().find(|a| a.slug == slug).ok_or("no such app")?;
+            app.connected = false;
+            app.account = None;
+            Ok(status.clone())
+        }
+        fn usage(&self, days: u32) -> Result<Usage, String> {
+            self.check(format!("usage {days}"))?;
+            Ok(self.usage.borrow().clone())
+        }
+        fn add_fact(&self, page: &str, text: &str) -> Result<String, String> {
+            self.check(format!("add_fact {page} {text}"))?;
+            let mut facts = self.facts.borrow_mut();
+            let fact_ref = format!("fact_{}", facts.len() + 1);
+            facts.push((fact_ref.clone(), page.into(), text.into()));
+            Ok(fact_ref)
+        }
+        fn forget_fact(&self, fact_ref: &str) -> Result<(), String> {
+            self.check(format!("forget_fact {fact_ref}"))?;
+            self.facts.borrow_mut().retain(|(r, _, _)| r != fact_ref);
+            Ok(())
+        }
+        fn export_memory(&self) -> Result<Vec<ExportFile>, String> {
+            self.check("export_memory".into())?;
+            Ok(self.export.borrow().clone())
+        }
+        fn forget_all_memory(&self) -> Result<(), String> {
+            self.check("forget_all_memory".into())
+        }
+        fn clear_journal(&self) -> Result<(), String> {
+            self.check("clear_journal".into())
+        }
+        fn delete_captures(&self) -> Result<(), String> {
+            self.check("delete_captures".into())
+        }
+        fn review_inbox(&self) -> Result<(), String> {
+            self.check("review_inbox".into())
+        }
+        fn voice_test(&self) -> Result<VoiceTest, String> {
+            self.check("voice_test".into())?;
+            Ok(self.voice_test.borrow().clone())
+        }
+        fn devices(&self) -> Result<Vec<Device>, String> {
+            self.fails()?;
+            Ok(self.devices.borrow().clone())
+        }
+        fn set_device_screen(&self, id: &str, enabled: bool) -> Result<bool, String> {
+            self.check(format!("set_device_screen {id} {enabled}"))?;
+            let mut devices = self.devices.borrow_mut();
+            let device = devices.iter_mut().find(|d| d.id == id).ok_or("no such device")?;
+            device.screen = enabled;
+            Ok(enabled)
+        }
+        fn pet_records(&self) -> Result<Vec<PetRecord>, String> {
+            self.fails()?;
+            Ok(self.pet_records.borrow().clone())
+        }
+        fn create_pet_record(&self, name: &str, harness: &str) -> Result<PetRecord, String> {
+            self.check(format!("create_pet_record {name} {harness}"))?;
+            let mut records = self.pet_records.borrow_mut();
+            let record = PetRecord {
+                id: format!("agent-{}", records.len() + 1),
+                number: records.len() as i64 + 1,
+                name: name.into(),
+                pet: None,
+                agent_cli: harness.into(),
+                model: None,
+                instructions: String::new(),
+                enabled: true,
+            };
+            records.push(record.clone());
+            Ok(record)
+        }
+        fn update_pet_record(&self, id: &str, patch: &Value) -> Result<PetRecord, String> {
+            self.check(format!("update_pet_record {id} {patch}"))?;
+            let mut records = self.pet_records.borrow_mut();
+            let record = records.iter_mut().find(|r| r.id == id).ok_or("no such pet")?;
+            if let Some(on) = patch.get("enabled").and_then(Value::as_bool) {
+                record.enabled = on;
+            }
+            if let Some(name) = patch.get("name").and_then(Value::as_str) {
+                record.name = name.into();
+            }
+            Ok(record.clone())
+        }
+        fn delete_pet_record(&self, id: &str) -> Result<(), String> {
+            self.check(format!("delete_pet_record {id}"))?;
+            self.pet_records.borrow_mut().retain(|r| r.id != id);
+            Ok(())
+        }
+        fn upload_background(&self, bytes: &[u8]) -> Result<Value, String> {
+            self.check(format!("upload_background {}", bytes.len()))?;
+            Ok(serde_json::json!({"chat": {"background": "custom"}}))
+        }
+        fn memory_counts(&self) -> Result<(usize, usize), String> {
+            self.check("memory_counts".into())?;
+            Ok((6, 4))
+        }
+        fn settings_file(&self) -> Result<String, String> {
+            self.check("settings_file".into())?;
+            Ok("/home/me/.ironpet/config.json".into())
+        }
+    }
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::*;
+
+    #[test]
+    fn a_host_without_capture_answers_the_pause_and_resume_buttons_with_its_own_line() {
+        let mut model = PagesModel::new();
+        model.pause_screen(&fake::FakePages::new(), crate::screen::Pause::Minutes(15));
+        assert_eq!(model.screen, Some(Err("Screen capture is not available on this host.".into())));
+        model.screen = None;
+        model.resume_screen(&fake::FakePages::new());
+        assert!(matches!(model.screen, Some(Err(_))));
+    }
+
+    #[test]
+    fn the_memory_summary_counts_in_the_macs_words() {
+        assert_eq!(memory_summary(6, 4), "6 facts on 4 pages");
+        assert_eq!(memory_summary(1, 1), "1 fact on 1 page");
+        assert_eq!(memory_summary(0, 0), "0 facts on 0 pages");
+    }
+}

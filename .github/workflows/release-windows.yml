@@ -1,0 +1,301 @@
+name: Release Windows
+
+# Builds the unsigned Windows zip, IronPet-<version>-windows-x64-unsigned.zip, and uploads it as the workflow artifact `windows-dist`.
+# It publishes nothing. release.yml calls it when a Windows app path changed since the previous release, and its publish-windows job
+# attaches the zip to the draft release. See CONTRIBUTING.md > Releasing the Windows app.
+#
+# This workflow holds no signing secret, uses no environment and has contents: read. The zip is not signed (signing is a later phase).
+#
+# To try it without a release, run it from the Actions tab (it takes a version, which only names the zip).
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version for the zip's name and the app, without the v.
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version for the zip's name (for example 0.1.0). Nothing is published.
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  # The pet sprite sheets are drawn by tools/make_pet.swift, which needs AppKit, so a Mac runner makes them. The chat adapters
+  # (sidecar/out/claude.mjs, codex.mjs, pi.mjs) are plain JavaScript that Bun bundles, the same files the Mac app ships. This job
+  # has no secrets and no environment.
+  assets:
+    runs-on: macos-15
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.4
+
+      # The same steps as scripts/bundle.sh: no optional dependencies, so the agents' own platform binaries stay out.
+      - name: Build the chat adapters
+        run: |
+          set -euo pipefail
+          cd sidecar
+          npm ci --omit=optional --ignore-scripts --no-audit --no-fund >/dev/null
+          rm -rf out
+          for adapter in claude codex pi; do
+            bun build --minify --target=node --format=esm "$adapter.mjs" --outfile "out/$adapter.mjs" >/dev/null
+          done
+          ls -l out
+
+      - name: Draw the pets
+        run: |
+          set -euo pipefail
+          mkdir pets
+          for pet in ghost mochi hamster panda bunny cat; do
+            swift tools/make_pet.swift "$pet" "pets/$pet.png" >/dev/null
+          done
+          ls -l pets
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-assets
+          path: |
+            pets
+            sidecar/out
+          if-no-files-found: error
+          retention-days: 1
+
+  windows:
+    needs: assets
+    runs-on: windows-2022 # windows-latest fails with STL1000 on Swift 6.1
+    timeout-minutes: 90
+    env:
+      # SQLite for CSQLite comes from vcpkg, which the runner image has at C:\vcpkg. See CONTRIBUTING.md, Windows app.
+      VCPKG_SQLITE: C:\vcpkg\installed\x64-windows
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Work out the version
+        id: version
+        shell: bash
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version="$INPUT_VERSION"
+          if ! [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.]+)?$ ]]; then
+            echo "error: the version is not like 0.1.0 or 0.1.0-beta.1" >&2
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Pinned to the Swift 6.1 that windows.yml uses.
+      - name: Install the Swift toolchain
+        uses: compnerd/gha-setup-swift@581df1ffa3f3e786ddc73ff37364ee231f9644c5 # v0.3.0
+        with:
+          branch: swift-6.1-release
+          tag: 6.1-RELEASE
+
+      - name: Install SQLite
+        shell: bash
+        run: vcpkg install "sqlite3[fts5,json1]:x64-windows"
+
+      - name: Build the host
+        shell: bash
+        run: |
+          set -euo pipefail
+          flags=(-c release -Xcc "-I$VCPKG_SQLITE\\include" -Xswiftc "-L$VCPKG_SQLITE\\lib" -Xlinker "-LIBPATH:$VCPKG_SQLITE\\lib")
+          swift build --product IronPetHost "${flags[@]}"
+          echo "HOST_EXE=$(swift build --show-bin-path "${flags[@]}")/IronPetHost.exe" >> "$GITHUB_ENV"
+
+      - name: Build the desktop app
+        working-directory: desktop
+        run: cargo build --release -p ironpet-desktop --locked
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: windows-assets
+          path: assets
+
+      - name: Stage the folder
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          test -f "$HOST_EXE"
+          test -f desktop/target/release/ironpet.exe
+          # Where the DLLs of the Swift runtime, the Swift SDK and SQLite are. package.sh copies the ones the executables load.
+          # gha-setup-swift installs under %LOCALAPPDATA%\Programs\Swift. Every folder there that holds a DLL is searched.
+          dirs=""
+          if [ -n "${SDKROOT:-}" ]; then dirs="$(cygpath -u "$SDKROOT")/usr/bin"; fi
+          for root in "$(cygpath -u "$LOCALAPPDATA")/Programs/Swift" "/c/Program Files/Swift"; do
+            if [ -d "$root" ]; then
+              while IFS= read -r d; do dirs="$dirs:$d"; done < <(find "$root" -iname '*.dll' -printf '%h\n' | sort -u)
+            fi
+          done
+          dirs="$dirs:$(cygpath -u "$VCPKG_SQLITE")/bin"
+          export DLL_DIRS="${dirs#:}"
+          export SYSTEM_DIR="$(cygpath -u "$SYSTEMROOT")/System32"
+          export DESKTOP_EXE=desktop/target/release/ironpet.exe PETS_DIR=assets/pets ACP_DIR=assets/sidecar/out
+          export OBJDUMP=llvm-objdump
+          echo "searching: $DLL_DIRS" | tr ':' '\n'
+          ./desktop/release/package.sh stage/IronPet
+          ls -l stage/IronPet
+
+      - name: Zip
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path stage/IronPet -DestinationPath "dist/IronPet-$env:VERSION-windows-x64-unsigned.zip"
+          Get-Item dist/*.zip | Format-List Name, Length
+
+      # What a user's machine does: a fresh folder, and a PATH that holds only the system folders, so no Swift runtime, vcpkg or
+      # toolchain folder can supply a DLL the zip lacks. The host must print its listening line and answer a GET on its loopback port.
+      - name: Start the host from the unzipped folder
+        shell: pwsh
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $fresh = Join-Path $env:RUNNER_TEMP 'fresh'
+          Remove-Item -Recurse -Force $fresh -ErrorAction SilentlyContinue
+          Expand-Archive "dist/IronPet-$env:VERSION-windows-x64-unsigned.zip" -DestinationPath $fresh
+          $folder = Join-Path $fresh 'IronPet'
+          Get-ChildItem $folder | Format-Table Name, Length
+
+          foreach ($file in 'IronPetHost.exe', 'ironpet.exe', 'IronPet.cmd', 'IronPet.ps1', 'pets/ghost.png', 'acp/claude.mjs', 'acp/codex.mjs', 'acp/pi.mjs') {
+            if (-not (Test-Path (Join-Path $folder $file))) { throw "the zip has no $file" }
+          }
+          # The adapters are ES modules that Node runs. Node can check that each one parses, without starting an agent.
+          foreach ($adapter in 'claude', 'codex', 'pi') {
+            node --check (Join-Path $folder "acp/$adapter.mjs")
+            if ($LASTEXITCODE -ne 0) { throw "acp/$adapter.mjs does not parse as an ES module" }
+          }
+          # The launcher has to parse. It is not run here, because it opens the app's window.
+          $errors = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile((Join-Path $folder 'IronPet.ps1'), [ref]$null, [ref]$errors)
+          if ($errors) { throw "IronPet.ps1 does not parse: $errors" }
+
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $env:IRONPET_ROOT = Join-Path $env:RUNNER_TEMP 'ironpet-data'
+          $out = Join-Path $env:RUNNER_TEMP 'host.out'
+          $err = Join-Path $env:RUNNER_TEMP 'host.err'
+          $port = 47391
+          $process = Start-Process -FilePath (Join-Path $folder 'IronPetHost.exe') -ArgumentList '--port', $port, '--auto-allow' `
+            -RedirectStandardOutput $out -RedirectStandardError $err -PassThru -WindowStyle Hidden
+          try {
+            $deadline = (Get-Date).AddSeconds(60)
+            while (-not ((Test-Path $out) -and (Select-String -Path $out -Pattern 'pairing loopback' -Quiet))) {
+              if ($process.HasExited) { throw "the host exited with code $($process.ExitCode)`n$(Get-Content -Raw $err)" }
+              if ((Get-Date) -gt $deadline) { throw "the host did not print its listening line in 60 seconds`n$(Get-Content -Raw $err)" }
+              Start-Sleep -Milliseconds 250
+            }
+            Get-Content $out
+            # Any HTTP answer proves the server runs. This route needs a token, so the answer is an error status.
+            $response = Invoke-WebRequest -Uri "http://127.0.0.1:$port/v1/devices/me" -Method Get -SkipHttpErrorCheck -TimeoutSec 20
+            "GET /v1/devices/me answered $($response.StatusCode)"
+
+            # A fresh host must serve the pet. Pair like the desktop app does, then read the manifest and download the sprite sheet.
+            $link = (Select-String -Path $out -Pattern 'pairing loopback (\S+)').Matches[0].Groups[1].Value
+            $code = [System.Uri]::UnescapeDataString(([regex]::Match($link, '[?&]c=([^&]+)')).Groups[1].Value)
+            $base = "http://127.0.0.1:$port"
+            $body = @{ code = $code; device_name = 'release-check'; device_kind = 'windows' } | ConvertTo-Json
+            $accepted = Invoke-RestMethod -Uri "$base/v1/pair" -Method Post -ContentType 'application/json' -Body $body
+            $token = $null
+            for ($i = 0; $i -lt 40 -and -not $token; $i++) {
+              $poll = Invoke-RestMethod -Uri "$base/v1/pair/$($accepted.pairing_id)" -Headers @{ 'X-Pairing-Secret' = $accepted.secret }
+              if ($poll.status -eq 'allowed') { $token = $poll.token } elseif ($poll.status -ne 'pending') { throw "pairing ended as $($poll.status)" } else { Start-Sleep -Milliseconds 250 }
+            }
+            if (-not $token) { throw 'the host did not allow the pairing' }
+            $auth = @{ Authorization = "Bearer $token" }
+            $manifest = Invoke-RestMethod -Uri "$base/v1/assets/manifest" -Headers $auth
+            $manifest.assets | Format-Table id, kind, name, bytes
+            $sprite = $manifest.assets | Where-Object { $_.id -eq 'pet.sprite' } | Select-Object -First 1
+            if (-not $sprite) { throw 'the manifest of a fresh host has no sprite sheet' }
+            $sheet = Join-Path $env:RUNNER_TEMP 'sprite.bin'
+            Invoke-WebRequest -Uri "$base/v1/assets/$($sprite.sha256)" -Headers $auth -OutFile $sheet
+            $head = [System.IO.File]::ReadAllBytes($sheet) | Select-Object -First 4
+            "sprite sheet: $((Get-Item $sheet).Length) bytes, starts with $($head -join ' ')"
+            if ((Get-Item $sheet).Length -lt 1000 -or $head[1] -ne 80 -or $head[2] -ne 78 -or $head[3] -ne 71) { throw 'the sprite sheet is not a PNG' }
+
+            # Chat with an agent starts the agent's adapter, which ships in acp\. This runner has no agent CLI on the restricted PATH, so
+            # the turn ends with an error, but it must not be the error of a build without the adapter.
+            $sent = Invoke-RestMethod -Uri "$base/v1/chat/current/messages" -Method Post -Headers $auth -ContentType 'application/json' `
+              -Body (@{ text = 'test'; client_id = [guid]::NewGuid().ToString() } | ConvertTo-Json)
+            $reply = ''
+            for ($i = 0; $i -lt 60; $i++) {
+              $chat = Invoke-RestMethod -Uri "$base/v1/chat/current" -Headers $auth
+              $reply = ($chat.items | Where-Object { $_.kind -in 'error', 'assistant' } | ForEach-Object { $_.text }) -join "`n"
+              if ($reply) { break }
+              Start-Sleep -Milliseconds 500
+            }
+            "chat reply: $reply"
+            if ($reply -match 'adapter is missing') { throw "the zip has no chat adapter: $reply" }
+          } finally {
+            if (-not $process.HasExited) { Stop-Process -Id $process.Id -Force }
+          }
+
+      # What a user does: run the launcher from the unzipped folder, on a PATH of system folders only, with the data and pairing
+      # folders in the runner's temp folder. It must start the host and then the app. The app may fail here, which has no display,
+      # but it must be launched, and the host must answer a GET.
+      - name: Run the launcher from the unzipped folder
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $folder = Join-Path $env:RUNNER_TEMP 'fresh/IronPet'
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          $data = Join-Path $env:RUNNER_TEMP 'launcher-data'
+          $env:IRONPET_ROOT = $data
+          $env:APPDATA = Join-Path $env:RUNNER_TEMP 'launcher-appdata'
+          New-Item -ItemType Directory -Force -Path $env:APPDATA | Out-Null
+          try {
+            # IronPet.cmd is what a user double-clicks. It runs IronPet.ps1 and returns once the app has been started.
+            & "$env:SystemRoot\System32\cmd.exe" /c (Join-Path $folder 'IronPet.cmd')
+            "IronPet.cmd exit code: $LASTEXITCODE"
+            if ($LASTEXITCODE -ne 0) { throw 'IronPet.cmd failed' }
+
+            $hostProcess = Get-Process -Name IronPetHost -ErrorAction SilentlyContinue
+            if (-not $hostProcess) { throw 'the launcher did not leave IronPetHost running' }
+            "IronPetHost is running, process $($hostProcess.Id)"
+            $hostLog = Join-Path $data 'host.log'
+            Get-Content $hostLog
+            $port = [regex]::Match((Get-Content -Raw $hostLog), 'listening port=(\d+)').Groups[1].Value
+            if (-not $port) { throw 'host.log has no listening line' }
+            $response = Invoke-WebRequest -Uri "http://127.0.0.1:$port/v1/devices/me" -Method Get -SkipHttpErrorCheck -TimeoutSec 20
+            "GET /v1/devices/me answered $($response.StatusCode) on port $port"
+
+            $launcherLog = Join-Path $data 'launcher.log'
+            if (-not (Test-Path $launcherLog)) { throw 'the launcher never started ironpet.exe (no launcher.log)' }
+            Get-Content $launcherLog
+            Start-Sleep -Seconds 5
+            $app = Get-Process -Name ironpet -ErrorAction SilentlyContinue
+            if ($app) { 'ironpet.exe is still running' } else { 'ironpet.exe has exited (expected with no display)' }
+            $pairing = Join-Path $env:APPDATA 'IronPet/desktop-pairing.json'
+            "pairing file written by the app: $(Test-Path $pairing)"
+          } finally {
+            Get-Process -Name ironpet, IronPetHost -ErrorAction SilentlyContinue | Stop-Process -Force
+          }
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 7

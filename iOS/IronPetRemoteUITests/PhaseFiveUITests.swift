@@ -12,7 +12,7 @@ final class PhaseFiveUITests: XCTestCase {
         server = MockIronPetServer()
         try server.start()
         app = XCUIApplication()
-        app.launchArguments = ["--reset-credentials", "--auto-unlock"]
+        app.launchArguments = ["--reset-credentials"]
     }
 
     override func tearDown() { server.stop() }
@@ -22,7 +22,7 @@ final class PhaseFiveUITests: XCTestCase {
     private func pairAndOpenScreen() {
         app.launch()
         app.enterPairingLink(server.pairingLink)
-        app.buttons["pair-button"].tap()
+        app.tapPairAndCloseSummary()
         let more = app.tabBars.buttons["More"]
         XCTAssertTrue(more.appears(timeout: 20))
         more.tap()

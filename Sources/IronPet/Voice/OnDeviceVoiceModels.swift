@@ -10,7 +10,7 @@ import IronPetKit
 @MainActor
 final class OnDeviceVoiceModels: ObservableObject {
     enum Kind: String, CaseIterable, Identifiable {
-        case transcription, speech, whisper, supertonic
+        case transcription, speech, whisper, whisperLargeV3, supertonic
         var id: String { rawValue }
 
         /// The catalog entry that describes the model: its description, languages, grades, speed and size.
@@ -19,6 +19,7 @@ final class OnDeviceVoiceModels: ObservableObject {
             case .transcription: .parakeetUltra
             case .speech: .kokoro
             case .whisper: .whisperTurbo
+            case .whisperLargeV3: .whisperLargeV3
             case .supertonic: .supertonic3
             }
         }
@@ -27,13 +28,16 @@ final class OnDeviceVoiceModels: ObservableObject {
         var model: SpeechModel { self == .transcription ? SpeechModelCatalog.macParakeet : SpeechModelCatalog.model(modelID) }
 
         /// Whether voice needs the model to run. The others are optional and download only from their own row.
-        var isOptional: Bool { self == .whisper || self == .supertonic }
+        var isOptional: Bool { self == .whisper || self == .whisperLargeV3 || self == .supertonic }
+
+        /// Whether the model is a Whisper one, so it is a speech-to-text engine the user can choose.
+        var isWhisper: Bool { self == .whisper || self == .whisperLargeV3 }
 
         var title: String {
             switch self {
             case .transcription: "Speech to text"
             case .speech: "Text to speech"
-            case .whisper: "Speech to text, optional"
+            case .whisper, .whisperLargeV3: "Speech to text, optional"
             case .supertonic: "Text to speech, optional"
             }
         }
@@ -62,7 +66,7 @@ final class OnDeviceVoiceModels: ObservableObject {
     nonisolated static func estimatedBytes(_ kind: Kind) -> Int64 {
         switch kind {
         case .transcription: SpeechModelCatalog.macParakeet.estimatedBytes
-        case .speech, .whisper, .supertonic: SpeechModelCatalog.model(kind.modelID).estimatedBytes
+        case .speech, .whisper, .whisperLargeV3, .supertonic: SpeechModelCatalog.model(kind.modelID).estimatedBytes
         }
     }
 
@@ -250,6 +254,7 @@ final class OnDeviceVoiceModels: ObservableObject {
 
     /// Deletes Whisper's files after its loaded copy is dropped. Parakeet and Kokoro stay.
     func removeWhisper() async { await removeOptional(.whisper) }
+    func removeWhisperLargeV3() async { await removeOptional(.whisperLargeV3) }
 
     /// Deletes Supertonic-3's files after its loaded copy is dropped. Kokoro stays, and so does the user's choice of model.
     func removeSupertonic() async { await removeOptional(.supertonic) }
@@ -258,7 +263,7 @@ final class OnDeviceVoiceModels: ObservableObject {
         precondition(kind.isOptional)
         tasks[kind]?.cancel()
         if let task = tasks[kind] { await task.value }
-        if kind == .whisper { await engine?.unloadTranscribers() } else { await engine?.unloadSpeakers() }
+        if kind.isWhisper { await engine?.unloadTranscribers() } else { await engine?.unloadSpeakers() }
         defaults.set(false, forKey: Self.readyKey(kind))
         do {
             try deleteFiles(kind)
@@ -268,15 +273,24 @@ final class OnDeviceVoiceModels: ObservableObject {
         }
     }
 
+    /// The row of the engine `model` names.
+    static func kind(of model: SpeechModelID) -> Kind {
+        switch model {
+        case .whisperTurbo: .whisper
+        case .whisperLargeV3: .whisperLargeV3
+        default: .transcription
+        }
+    }
+
     /// Loads the engine `model` names, so the first dictation does not wait for it. Does nothing when its files are missing, and a load
     /// that fails is tried again by the next call. Runs a short silent clip afterwards, because Core ML specialises a model on its first run.
     func warmUp(model: SpeechModelID) async {
-        let kind: Kind = model == .whisperTurbo ? .whisper : .transcription
+        let kind: Kind = Self.kind(of: model)
         guard let engine, Self.isSupported, state(kind) == .ready else { return }
         let start = ContinuousClock.now
         do {
             try await engine.warmUp(model: model)
-            _ = try? await engine.transcribe(samples: [Float](repeating: 0, count: 16_000), model: model, language: .automatic)
+            _ = try? await engine.transcribe(samples: [Float](repeating: 0, count: 16_000), model: model)
             NSLog("ironpet: voice model %@ ready in %d ms", model.rawValue, Int(start.duration(to: .now) / .milliseconds(1)))
         } catch {
             NSLog("ironpet: voice model %@ did not warm up: %@", model.rawValue, error.localizedDescription)
@@ -355,7 +369,9 @@ final class OnDeviceVoiceModels: ObservableObject {
         case .transcription:
             try await AsrModels.download(version: .v3) { progress($0.fractionCompleted) }
         case .whisper:
-            try await WhisperModelStore.download(progress: progress)
+            try await WhisperModelStore.turbo.download(progress: progress)
+        case .whisperLargeV3:
+            try await WhisperModelStore.largeV3.download(progress: progress)
         case .supertonic:
             try await SupertonicModelStore.download(progress: progress)
         case .speech:
@@ -372,7 +388,8 @@ final class OnDeviceVoiceModels: ObservableObject {
         switch kind {
         case .transcription: return AsrModels.modelsExist(at: transcriptionDirectory, version: .v3)
         case .speech: return speechFilesPresent()
-        case .whisper: return WhisperModelStore.isDownloaded()
+        case .whisper: return WhisperModelStore.turbo.isDownloaded()
+        case .whisperLargeV3: return WhisperModelStore.largeV3.isDownloaded()
         case .supertonic: return SupertonicModelStore.isDownloaded()
         }
     }
@@ -406,7 +423,8 @@ final class OnDeviceVoiceModels: ObservableObject {
         switch kind {
         case .transcription: [transcriptionDirectory]
         case .speech: speechDirectories
-        case .whisper: [WhisperModelStore.root]
+        case .whisper: [WhisperModelStore.turbo.root]
+        case .whisperLargeV3: [WhisperModelStore.largeV3.root]
         case .supertonic: [SupertonicModelStore.folder]
         }
     }

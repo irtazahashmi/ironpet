@@ -56,7 +56,10 @@ private func graphql(mine: [String], requested: [String]) -> String {
 @MainActor
 final class NeedsYouTests: XCTestCase {
     // S1
-    func testLabelledTerminalIsListedWithAFocusTarget() async {
+    func testLabelledTerminalIsListedWithAFocusTarget() async throws {
+        #if os(Windows)
+        throw XCTSkip("starts /bin/sh and /bin/cat through POSIXProcessSpawner, which is a stub on Windows")
+        #endif
         let spawner = StubSpawner()
         spawner.set("hc", .output(oneTerminal))
         let entries = await NeedsYouProvider(spawner: spawner).terminals()
@@ -66,7 +69,10 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertEqual(spawner.recorded.first, ["hc", "ls", "--label", "hr.status=needs-you", "--json"])
     }
 
-    func testFocusRunsHerdrAppOnlyForAPlainAddress() async {
+    func testFocusRunsHerdrAppOnlyForAPlainAddress() async throws {
+        #if os(Windows)
+        throw XCTSkip("starts /bin/sh and /bin/cat through POSIXProcessSpawner, which is a stub on Windows")
+        #endif
         let spawner = StubSpawner()
         spawner.set("herdr-app", .output(""))
         let provider = NeedsYouProvider(spawner: spawner)
@@ -79,7 +85,10 @@ final class NeedsYouTests: XCTestCase {
     }
 
     // S2
-    func testEntryDisappearsOnTheNextRefreshWhenTheLabelIsGone() async {
+    func testEntryDisappearsOnTheNextRefreshWhenTheLabelIsGone() async throws {
+        #if os(Windows)
+        throw XCTSkip("starts /bin/sh and /bin/cat through POSIXProcessSpawner, which is a stub on Windows")
+        #endif
         let spawner = StubSpawner()
         spawner.set("hc", .output(oneTerminal))
         spawner.set("gh", .output(graphql(mine: [], requested: [])))
@@ -131,7 +140,10 @@ final class NeedsYouTests: XCTestCase {
     }
 
     // S4
-    func testGreenPullRequestAndReviewRequestAreListedWithLinks() async {
+    func testGreenPullRequestAndReviewRequestAreListedWithLinks() async throws {
+        #if os(Windows)
+        throw XCTSkip("starts /bin/sh and /bin/cat through POSIXProcessSpawner, which is a stub on Windows")
+        #endif
         let spawner = StubSpawner()
         spawner.set("gh", .output(graphql(mine: [pullRequest(number: 5, title: "Ready")], requested: [pullRequest(number: 9, title: "Please look")])))
         let entries = await NeedsYouProvider(spawner: spawner).pullRequests()
@@ -151,7 +163,10 @@ final class NeedsYouTests: XCTestCase {
         XCTAssertEqual(entries.map(\.id), ["pr:acme/app#10"])
     }
 
-    func testMergedPullRequestAndGivenReviewDropOutOnTheNextRead() async {
+    func testMergedPullRequestAndGivenReviewDropOutOnTheNextRead() async throws {
+        #if os(Windows)
+        throw XCTSkip("starts /bin/sh and /bin/cat through POSIXProcessSpawner, which is a stub on Windows")
+        #endif
         let spawner = StubSpawner()
         spawner.set("hc", .output(#"{"terminals":[]}"#))
         spawner.set("gh", .output(graphql(mine: [pullRequest(number: 5)], requested: [pullRequest(number: 9)])))

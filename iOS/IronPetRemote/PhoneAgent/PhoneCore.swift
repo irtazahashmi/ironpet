@@ -33,6 +33,8 @@ final class PhoneCore {
             // A limit another device set applies to this phone's audio.
             agent?.removeExpiredAudio()
         })
+        // A Mac that answers 401 to a chat has removed this phone. The pairing goes the way the sync loop's own 401 sends it.
+        agent.sessionChats.onUnauthorized = { [weak sync = self.sync] pairing in Task { await sync?.revoked(deviceID: pairing.deviceID) } }
         // Local housekeeping: at launch, so meetings recorded before the setting existed are covered, and then once a day while the app runs.
         agent.removeExpiredAudio()
         Task { @MainActor [weak agent] in
@@ -51,6 +53,8 @@ final class PhoneCore {
         voice = VoiceModel(player: ReplyPlayer(engine: AudioPlayerEngine()), openChannel: { [weak agent] in
             agent?.makeVoiceChannel() ?? LocalVoiceChannel(transcriber: ParakeetTranscriber(), synthesizer: nil, respond: { _ in "" })
         }, makeMic: { EngineMicSource(voiceProcessing: true) })
+        // Voice mode on the phone's own agent shows the same "IronPet is listening" Live Activity as the Mac's.
+        VoiceLaunch.shared.attachActivity(to: voice)
         voice.warmUp = { [weak agent] in await agent?.warmUpVoice() }
         voice.preparing = { [weak agent] in agent?.speech.whisperPreparing ?? false }
         // After a voice message the app keeps its models loaded for the time the user chose, then lets go of them and of the microphone.

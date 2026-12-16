@@ -28,13 +28,13 @@ class ChatSendStatesUITests: XCTestCase {
             return
         }
         if failSends > 0 { server.brokenRoutes = ["/v1/chat/current/messages": 500] }
-        app.launchArguments = ["--reset-credentials", "--auto-unlock", "--network-strip-delay", "3", "--network-retry-ms", "100"] + (dark ? ["--force-dark"] : [])
+        app.launchArguments = ["--reset-credentials", "--network-strip-delay", "3", "--network-retry-ms", "100"] + (dark ? ["--force-dark"] : [])
         app.launch()
         let field = app.textFields["pairing-link-field"]
         XCTAssertTrue(field.appears(timeout: 10))
         field.tap()
         field.typeText(server.pairingLink)
-        app.buttons["pair-button"].tap()
+        app.tapPairAndCloseSummary()
         let tab = app.tabBars.buttons["Chat"]
         XCTAssertTrue(tab.appears(timeout: 20))
         // Right after pairing the tab bar can still be animating in: the tap then lands at (-1, -1) and does nothing. Tap when the

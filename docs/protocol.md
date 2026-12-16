@@ -92,7 +92,7 @@ A phone also sends a chat message as a text frame, so a typed message needs no H
 
 The frames are:
 
-- Phone to Mac: `{"kind":"chat.send","client_id":"<UUID the phone made>","text":"...","reply":{"item_id","selection_text"?}?,"agent_id"?,"thread_id"?}`.
+- Phone to Mac: `{"kind":"chat.send","client_id":"<UUID the phone made>","text":"...","reply":{"item_id","selection_text"?}?,"spoken"?,"voice_input"?,"agent_id"?,"thread_id"?}`. `voice_input` is true when the user dictated the text, and the Mac adds the spoken marker for the agent (see SPEC.md, "Spoken marker").
   `agent_id` names the agent whose open chat takes the message, agent 1 when it is left out. `thread_id` sends it into that session instead,
   as `POST /v1/chat/threads/:id/messages` does (see "Sessions by id").
 - Mac to phone, taken: `{"kind":"chat.ack","client_id","outcome","item_id"?,"seq","thread_id"?}`, where `outcome` is the same word `POST /v1/chat/current/messages` returns.
@@ -356,11 +356,11 @@ The phone's Memory screen uses five REST routes that have no dispatcher method. 
 
 ### `prompts`
 
-The prompts ironpet sends to agents on its own: the chat context and rules, the automation run wrapper, the messages that ask the chat agent to create or fix an automation, the meeting summary and the mail and calendar checks. Each one's text is `~/.ironpet/prompts/<id>.md`, copied from the default the app ships the first time. `PromptsAPI` lists them with their default and whether a newer default is waiting, and saves, resets or keeps the user's text. Settings → Prompts is its only client today, so no RPC method or REST route exists yet.
+The prompts ironpet sends to agents on its own: the chat context and rules, the automation run wrapper, the messages that ask the chat agent to create or fix an automation, the meeting summary and the mail and calendar checks. Each one's text is `~/.ironpet/prompts/<id>.md`, copied from the default the app ships the first time. `PromptsAPI` lists them with their default and whether a newer default is waiting, and saves, resets or keeps the user's text. Settings → Prompts and the desktop app are its clients; the REST routes are in "Routes for the desktop app". No RPC method exists.
 
 ### `writingstyle`
 
-The writing rules reply drafts and rewrites follow, in `~/.ironpet/writing-style.json`. A rule has an id, a short text, a scope (`all`, `app:<bundle id>` or `site:<host>`), a source (`user`, `edits` or `sent`), `enabled`, `edited` and dates. `WritingStyleAPI` lists the rules, the enabled ones for a scope plus the all-apps rules, and adds, edits, switches and deletes them. A deleted rule's scope and text stay as a tombstone so learning does not add it again. Settings → Writing style is its only client today, so no RPC method or REST route exists yet. Learning writes through the store, and `changes` fires for those writes too.
+The writing rules reply drafts and rewrites follow, in `~/.ironpet/writing-style.json`. A rule has an id, a short text, a scope (`all`, `app:<bundle id>` or `site:<host>`), a source (`user`, `edits` or `sent`), `enabled`, `edited` and dates. `WritingStyleAPI` lists the rules, the enabled ones for a scope plus the all-apps rules, and adds, edits, switches and deletes them. A deleted rule's scope and text stay as a tombstone so learning does not add it again. Settings → Writing style and the desktop app are its clients; the REST routes are in "Routes for the desktop app". No RPC method exists. Learning writes through the store, and `changes` fires for those writes too.
 
 ### `settings`
 
@@ -498,7 +498,7 @@ The speech bubbles the pet shows.
 | `bubbles.dismiss` | `ID` | `null` | none |
 | `bubbles.list` | none | `[BubbleInfo]` | `GET /v1/bubbles` |
 
-`bubbles.press` is not on the wire yet.
+`bubbles.press` is not on the wire yet. A `BubbleInfo` of a bubble that announces a stored notification (an automation's reminder or result) carries `notification_id`. A click on the bubble opens that notification on the Mac, and the desktop app opens it from the OS notification it shows for the bubble.
 
 ### `notifications`
 
@@ -551,7 +551,7 @@ Not yet on the wire. The requests and results are Codable, but the asset calls r
 
 ### `journal`
 
-`JournalAPI.days()`, `entry(day:)`, `entries(from:to:)`, `regenerate(day:)`, `summaryRequest(_:)` and `clear()` read and control the daily journal. `callTool` is the MCP form (`journal_get`). Mac app only for now: not in `session.hello`, with no methods on the wire and no REST routes.
+`JournalAPI.days()`, `entry(day:)`, `entries(from:to:)`, `regenerate(day:)`, `summaryRequest(_:)` and `clear()` read and control the daily journal. `callTool` is the MCP form (`journal_get`). No methods on the wire and not in `session.hello`. Two read-only REST routes serve it, see "Routes for the desktop app".
 
 ### `screen`
 
@@ -574,7 +574,7 @@ The remote event socket does not serve it, because a device's `screen` scope all
 
 `UsageAPI.summary(_:)` takes `UsageRequest` (`days`, `hourly`) and returns `UsageSummary`. It exists only when the host created a `UsageStore`.
 
-Not yet on the wire. Served by `GET /v1/usage`.
+Not yet on the wire. Served by `GET /v1/usage?range=7d`, which answers `{days, rows, today_cost, range_cost, has_cost}`. Each row also carries `seconds` (the turn length, or the audio length a transcription provider reported), `input_tokens`, `output_tokens`, `cache_read_tokens` and `cache_write_tokens` when they were reported. The answer also has `buckets` (`[{time, requests, tokens, cost}]`, one per day, each a map from feature to number, which the desktop app draws as the chart), `hourly` and `uncosted_events` (requests in the range that reported no cost). `hourly=true` with `range=1d` cuts `buckets` into the hours of today, as the Mac's Today range does. A phone ignores the keys it does not know.
 
 ### `sync`
 
@@ -610,6 +610,45 @@ Not on the RPC wire or a REST route yet: the Mac's chat window and remote mode w
 
 Not yet on the wire. Audio does not fit a request and response, so it has its own WebSocket at `GET /v1/voice`.
 
+## Routes for the desktop app
+
+These routes serve the desktop app on the machine that runs the host. They match what the Mac's own Settings pages and views do. `device_kind` is what a client says of itself when it pairs, so it proves nothing alone. A caller counts as the desktop app only when all three hold, checked in one place (`RemoteDesktopHost.isLocalDesktop`) for every desktop-only route and for `POST /v1/chat/runtime`:
+
+1. The device is of kind `windows`.
+2. It paired through the loopback listener with no forwarding header, which the host records on the device (`local_pairing`). A device the user approved over the network, or through a TLS front such as `tailscale serve`, never has it.
+3. The request itself arrives from a loopback address with no forwarding header: `Forwarded`, `Via`, `X-Real-IP`, `X-Client-IP`, `True-Client-IP`, `CF-Connecting-IP`, `X-Original-Forwarded-For`, any `X-Forwarded-*` or any `Tailscale-*` header.
+
+The bundled TLS front (`desktop/front`) copies bytes and reads no HTTP, so it cannot add a forwarding header. The Windows host therefore opens a second loopback listener for it on the port after `remote.port`, and every connection on that listener counts as forwarded, whatever its address. The front's upstream is that port. A phone that pairs through the front is never the local desktop app, and neither is the desktop app's own token on that listener. If the second port is taken, the host logs it and phones cannot pair through the front. The Mac app opens no such listener.
+
+The local desktop app also reads the screen text and the journal of its own machine without the `screen` scope (the hourly limit still applies). Any other device needs the scope.
+
+- `GET /v1/devices` answers `{devices: [{id, name, kind, screen, this_device, last_seen?}]}`, the paired devices with the state of each one's Screen text switch. `PUT /v1/devices/:id/screen` with `{enabled: bool}` turns it on or off for that device, like Settings → Devices on the Mac, and answers `{id, screen}`. Both are desktop only. A body without a boolean is `400`, an unknown id `404`.
+
+Any other caller of a desktop-only route gets `403` with the code `desktop_only` (`mac_only` on `POST /v1/chat/runtime`). A desktop app paired before the host recorded `local_pairing` pairs again once. The Mac app's own behaviour does not change.
+
+- `GET /v1/journal/days` answers `{enabled, days}`, newest first. A day is `{day, finalized, updated, screen_recorded, top_apps: [{bundle_id, name}], times: [{name, minutes, label}], preview: [string], more}` with no body. `preview` holds the first three bullet lines of the entry in Markdown and `more` counts the bullets after them, for the Timeline cards. `GET /v1/journal/:day` (`yyyy-MM-dd`) adds `body`, the entry's Markdown. A day that is not a date is `400`, a day with no entry `404`. A host that never opened a journal database answers `{enabled: false, days: []}`. The journal summarises screen activity, so both reads need the device's `screen` scope and its hourly screen limit, like `/v1/screen/*`: `403` without the scope, `429` over the limit. Prompts and writing rules stay readable by any paired device.
+- `GET /v1/prompts` and `GET /v1/prompts/:id` answer `{prompts: [...]}` and one prompt: `id`, `title`, `placeholders`, `required`, `text` (in use), `default_text`, `state` (`standard`, `edited` or `updated`) and, while `state` is `updated`, `update` (`previous`, `current`). `PUT /v1/prompts/:id` with `{text}` saves the text (`400` when it is blank), `POST /v1/prompts/:id/reset` restores the default and `POST /v1/prompts/:id/keep` keeps the user's text and drops the newer default. The three writes are desktop only.
+- `GET /v1/writing-style` answers `{rules: [...]}`. A rule is `id`, `text`, `scope` (`all`, `app:<bundle id>` or `site:<host>`), `scope_name`, `source`, `enabled`, `edited`, `created` and `updated`. `GET /v1/writing-style/drafts` answers `{drafts: [{id, app, app_name, title, time, prompt, answer?, draft?, outcome, detail?}], limit}`, the latest runs of the reply shortcut newest first with the prompt sent and the agent's answer, where `outcome` is `written`, `no_reply` or `error`; it is desktop only and empty with screen capture off. `GET /v1/screen/apps` answers `{apps: [{id, name, captures}]}`, the apps capture has stored text of, for the desktop app's Add app menu; it is desktop only, needs the `screen` scope, and a host without capture answers `503`. `POST /v1/writing-style` with `{text, scope?, scope_name?}` adds a rule with the source `user` (`400` for an empty text or a bad scope, `409` for a text the scope already has or learning offers after a delete). `PATCH /v1/writing-style/:id` with `{text?, enabled?}` edits or switches a rule and `DELETE /v1/writing-style/:id` deletes it. The three writes are desktop only.
+- `GET /v1/journal/apps/icon?id=<bundle id>` answers the PNG of an app that a journal entry names, for the Timeline's badges. It needs the `screen` scope like the other journal reads. The host serves an icon only when it can look the app up (the Mac does, from the app bundle; the Windows and Linux host has none), and answers `404` for an app no entry names or one without an icon. The client then draws initials.
+- `POST /v1/journal/:day/regenerate` writes a day's journal entry again now, as the Mac's "Write again" does, and answers `{outcome, message?}` where `outcome` is `written`, `unchanged`, `empty`, `skipped` or `failed`. Desktop only, because it spends the host's agent quota. A day that is not a date is `400`.
+- `DELETE /v1/automations/logs` deletes the automation log lines: all of them, or one automation's with `?id=`. It answers `{cleared: true}`. Desktop only, like the Mac's Clear on its log page.
+- `GET /v1/automations/file` answers `{path, exists}`: the absolute path of `automations.json`, for the desktop app to open with the system's default app. Desktop only, because the path is only useful on the host's own machine.
+- `GET /v1/settings` and `PATCH /v1/settings` keep the phone's short key list for every device. The desktop app may also read and write the keys the Mac's Settings pages and onboarding steps edit, listed in `RemoteDesktopHost.desktopKeys`: `memory.*` (digest minutes, learn from meetings and screen, reflect, reflect agent and model), `tasks.*` (inbox scan and review switches and minutes, meeting suggestions and their bubbles), `screenCapture.enabled`, `ocr`, `retentionDays` and `excludedApps`, `desktopControl.enabled`, `journal.enabled` and `retentionDays`, `meetings.*` (the switches, summary agent and model, transcript characters, `ignoredMicApps`), `nudges.mode` and `nudges.workHours` (`enabled`, `start` and `end` as `HH:mm`, `weekdays`), `voice.enabled`, `baseUrl`, `model`, `holdToTalk` and `provider`, `voice.removeFillerWords`, `speech.enabled`, `voice`, `model` and `speed` (0.5 to 2), `chat.pasteAttachmentChars` and `pasteAttachmentLines`, and `automations.autoApprove`, `autoApproveBubbles`, `autoFix` and `logRetentionDays`. Turning `automations.autoApprove` on approves what already waits, as the Mac's switch does. `GET /v1/settings/file` answers `{path, exists}` for `config.json` on the host, which a desktop app on the same computer opens. Each value is checked for type and range with the Mac's own ranges. A key outside the list is `403`, a wrong value `400`, and nothing is written when any key or value is wrong. The desktop app's `GET` carries those sections too. A secret is never in it: `voice.key_set` says whether the voice server's key is stored. `integrations.shareMCPSignIns` and `telegram.enabled` are keys too; turning `telegram.enabled` on or off starts or stops the bot's polling, and the allowed users change only through the Telegram routes. `PUT /v1/settings/voice-key` with `{key}` (up to 512 characters) stores it in the host's secret store, and an empty key removes it. The answer is `{key_set}`.
+- `POST /v1/memory/cleanup` runs the Mac's "Clean up" and answers `{proposals: [{id, title, detail}], model_failed}`. Nothing changes until `POST /v1/memory/cleanup/apply` with `{id}` (answers `{message}`) or `POST /v1/memory/cleanup/skip` with `{id}` (answers `{skipped}`). A proposal belongs to the last run and is gone once approved or skipped, and an unknown id is `404`. Desktop only, because the run spends the host's agent quota.
+- `GET /v1/memory/pages/:ref/details` answers what the Mac's page shows beyond the page: `{name, markdown, relation?, user_name?, duplicates: [{id, name, facts}]}`. `markdown` is what Export page saves. `user_name` is on the About me page only.
+- `POST /v1/memory/pages/:ref/rename` with `{name}` renames the page and keeps the old name as an alias. On the About me page it sets the user's name, and an empty name clears it.
+- `POST /v1/memory/pages/:ref/merge` with `{pages: [page ids]}` merges pages of the same type into this one and answers `{kept, facts, merged: [{name, facts, links}]}`. It cannot be undone.
+- `POST /v1/memory/facts/:ref/edit` with `{text}` replaces one fact's text. `POST /v1/memory/user/remove` with `{value}` removes a wrong alias or address from the About me page.
+- The Notifications section of the Mac is four desktop-only routes. `GET /v1/notifications?type=&source=` answers `{notifications: [{id, created, source, type, title, summary, read, read_at?, link_count}], unread, sources, types: [{id, title}]}` newest first (`400` for an unknown `type`), `GET /v1/notifications/:id` answers `{notification, ref}` with the description and `links: [{kind, ref, label?}]` and the public `notif_` id, `POST /v1/notifications/:id/read` marks one read and `POST /v1/notifications/read-all` marks every one.
+- `DELETE /v1/dashboards/:id` deletes a dashboard with its icon and saved data (`{deleted: true}`, `404` for an unknown id), and `GET /v1/dashboards/:id/script` answers `{path}`, the dashboard's code file on the host, for "Edit code". Both are desktop only.
+- `POST /v1/dashboards/:id/post` takes `{data}`, an object merged into the dashboard's saved data, and answers the dashboard's data. A Mac that views a dashboard another Mac hosts sends an agent's or automation's write here (`dashboards_post`), and a Mac that does not host the dashboard answers `unavailable` instead of passing it on. `RemoteDashboard` carries `host` (the node that runs it) and `host_name`, and `RemoteDashboardView` carries `notice`, "Runs on <name>, not reachable", when the view is the host's last saved one and read-only.
+- `GET /v1/screen/recent?limit=` (default 50, at most 100) is the Mac's Screen list: `{captures: [{id, app, window, url?, text, time}], count, last_capture?, enabled, retention_days}`, newest first, `text` being the first line of the stored text (redacted when it was stored). It needs the same `screen` scope and hourly limit as the other screen routes, which the local desktop has without a grant, and no other device may read it (`403`). A host without capture answers `503`.
+- `GET /v1/meetings/details` lists the meetings with what the Mac's Transcripts rows and page show beyond `GET /v1/meetings`: `device: {name, symbol}`, `room`, `folder` (the host's path, for the desktop app to open when it runs on the same machine), `audio: {state: none|ready|waiting|removed, device}`, `can_ask`, `can_delete`, `regenerate_blocked` and `summary_blocked` (the reason, when the rebuild cannot start) and `suggestions: {title, speakers}` for a room meeting. The top level adds `regeneration: {id, label}`, `import: {stage, error}`, `errors` (why a rebuild failed, by meeting id) and `import_extensions`. `GET /v1/meetings/:id/audio` serves the compressed audio as `audio/mp4`. `POST /v1/meetings/:id/title` with `{title}`, `POST /v1/meetings/:id/speaker` with `{label, name}` and `POST /v1/meetings/:id/suggestions/dismiss` do what the Mac's Suggestions card does. The desktop imports an audio file through the `meeting-uploads` routes.
+- `POST /v1/memory/facts` with `{page, text}` adds a fact to a memory page (`me` is the user's own page) the way the Mac's pages do, and answers `{ref, page, text}`. `GET /v1/memory/export` answers `{files: [{name, content}]}`: the Markdown of each page, which the host writes to its own export folder as the Mac does and reads back, so the desktop app saves the files wherever the person chooses and the host never writes to a path a client picks. `POST /v1/memory/forget-all`, `POST /v1/journal/clear` and `POST /v1/screen/captures/delete` need `{"confirm": true}` in the body and answer `400` without it, so a stray call does nothing. `POST /v1/screen/resume` resumes paused screen capture, which a phone cannot do (`POST /v1/screen/pause` has no resume for it). `POST /v1/inbox/review` starts "Review all now" and answers `{started: true}`. A Telegram user who sends /start to the bot shows as a bubble with id `telegram:<user id>`, Allow and Deny. `GET /v1/bubbles` lists its buttons and `POST /v1/bubbles/:id/actions/:action` presses them only for the desktop app on this computer; a phone sees it as `mac_only` without buttons, as before. `GET /v1/settings/voices` answers `{voices: [{id, label}]}`, the voices the speech server offers for the saved speech model (empty when it has no list). `POST /v1/settings/voice-preview` speaks one line with the saved voice, speed and speech model and answers `{ok, message, chunks}`, where `chunks` are the WAV audio of each sentence in base64 for the desktop app to play; the host plays nothing, and a server that cannot speak answers `ok: false` with its message. `GET /v1/voice/words` answers `{words: [{id, term, misheard}]}`, the personal word list (`id` is the term in lower case); `POST /v1/voice/words` with `{term, misheard}` adds an entry or merges the forms into the one with the same spelling, `PATCH /v1/voice/words/:id` replaces one (`409` when the new spelling belongs to another entry) and `DELETE /v1/voice/words/:id` removes one, each answering the whole list. `GET /v1/settings/speech-models` answers the on-device speech models of a host that can run them: `{supported, message, preparing, models: [{id, title, model_name, state, fraction, message, bytes_on_disk, estimated_bytes, required}], ready, downloading, total_bytes, missing_bytes, engines: [{id, name}]}`, where `state` is `notDownloaded`, `downloading`, `ready` or `failed`. `POST /v1/settings/speech-models/download` with an optional `{id}` starts that model or every missing required one, `/cancel` stops a running download (the partial files stay), `/remove` with `{confirm: true}` and an optional `{id}` deletes that model or all, and `/warm-up` with `{engine}` loads an engine that is ready; each answers the same state. `voice.transcriptionModel` is a key of `PATCH /v1/settings` (the language is always detected from the speech). A host that has no such models (the Windows and Linux host) answers `503`. `PUT /v1/settings/project-rules` with `{rules: [{pattern, project}]}` replaces the rules that file time under a project, drops blank and repeated patterns, keeps at most 50 and answers the saved list. `review.enabled`, `review.weekday` (1 is Sunday), `review.hour` and `review.minute` are keys of `PATCH /v1/settings`, and `GET /v1/settings` carries `review` with `projectRules`. `voiceMode.silenceSeconds` (5 to 120), `voiceMode.endPauseSeconds` (1 to 10) and `voiceMode.speakJobUpdates` are keys too. `POST /v1/devices/short-code` with `{code}` hands a phone's six-digit code to the host and answers `{matched, message}`. `POST /v1/devices/pair-mac` with `{link}` pairs the host to another Mac and starts syncing with it, answers `{name}` once the other Mac has allowed it, `400` for a bad or unencrypted link, and `503` on a host without sync. `GET /v1/settings/job-host` answers `{runs_jobs, choices: [{node, name, this_mac, host}]}` and `PUT` with `{node}` makes a machine the background jobs host; both answer `503` on a host without it. `POST /v1/devices/pairing` makes a new single-use pairing code (the older ones stop working) and answers `{link, expires}`, where `link` is the `ironpet://pair` link over `http://127.0.0.1:<port>` that the desktop app turns into the link a phone scans, with the address and certificate pin of its own TLS front. `DELETE /v1/devices/:id` revokes a paired device (`400` for the caller's own device, `404` for none). `POST /v1/devices/revoke-others` with `{confirm: true}` revokes every device except the caller's, makes a new certificate, and answers `{revoked, fingerprint}`. `GET /v1/devices` rows also carry `created` and `origin`, and `remote.machineName` is a key of `PATCH /v1/settings`. `GET /v1/settings/telegram` answers the Mac's Telegram accordion as `{enabled, status: {state: off|connecting|connected|failed, bot, message, at}, has_token, keychain_access_needed, pending: [{id, name, username}], users: [{id, name, username}]}`, and never the token. `PUT /v1/settings/telegram/token` with `{token}` (up to 512 characters) stores the bot token in the host's secret store and an empty token removes it. `POST /v1/settings/telegram/test` asks Telegram who the token belongs to and answers `{ok, message}`. `POST /v1/settings/telegram/pending/:id/allow` and `/deny` answer a pairing request (`404` when none waits), `POST /v1/settings/telegram/users` with `{id}` allows a user by id, and `DELETE /v1/settings/telegram/users/:id` removes one. Each of those answers the same state. A host that runs no Telegram bridge answers `503`. `GET /v1/settings/screen` answers `{last_skip, actions: [{title, at, line}]}`: why the last screen capture was skipped (`null` when none was, or the host has no capture) and the latest 20 desktop actions agents took, newest first, which the Mac's Screen page shows as Last skipped and Recent actions. `actions` is empty on a host with no desktop control, and `GET /v1/settings` says so with `host.desktop_control`. `GET /v1/settings/meetings` answers what the Mac's Meetings page shows besides its switches: `{recording_supported, speakers: [{id, name, seconds, line?, suggestion?, has_clip}], names, voices: [{id, name, seconds}], voices_locked, has_voice_file, can_regenerate_summary, regenerating_summary, keep_recordings, keep_options: [{id, label}]}`, where `speakers` are the unnamed voices of the last meeting and `names` are the names to offer while typing. `PUT /v1/settings/meetings/keep-recordings` with `{value}` (`7`, `30`, `90` or `forever`) sets how long each device keeps meeting audio. `POST /v1/settings/meetings/speakers/:id` with `{name}` names a voice of the last meeting, or with `{dismiss: true, mixed}` stops asking about it, and `GET /v1/settings/meetings/speakers/:id/clip` answers `{wav, seconds}`, the clip to play, as base64 WAV. `POST /v1/settings/meetings/regenerate-summary` summarises the last meeting again with those names (`409` when there is nothing to summarise). `PATCH /v1/settings/meetings/voices/:id` with `{name}` renames a stored voice and the speaker in its past meetings (`400` for an empty name or one another voice has), `DELETE /v1/settings/meetings/voices/:id` forgets one and `POST /v1/settings/meetings/voices/forget-all` with `{confirm: true}` forgets all. Each write answers the same state as the `GET`. A host that cannot record answers `503` to the speaker and voice routes, and its `GET` has `recording_supported: false`; Keep recordings is saved there too. `POST /v1/settings/voice-test` sends the Mac's quiet test clip to the saved voice server and answers `{ok, message}`; the key is read from the secret store and appears in neither the answer nor a log line. These routes are desktop only. A host without the part they act on answers `503` ("... is not available on this host"): the Windows and Linux host has no screen capture or meeting recording, and the desktop app's `GET /v1/settings` carries `host: {memory, journal, screen, meeting_recording, desktop_control}` so a page can say why a control does nothing.
+- The first-run screens of the desktop app use these routes, all desktop only. The Mac app and the Windows and Linux host both attach the helpers behind them, so they work on a PC: the agent probe runs on the host's own process spawner, the built-in agent downloads the Pi release for the host's system (`pi-darwin-*.tar.gz` on a Mac, `pi-linux-*.tar.gz` on Linux and `pi-windows-x64.zip` on Windows, each checked against the release's SHA-256 sums) and keeps its key in the host's secret store, and a pet is drawn as a background job on the chat's agent and applied as the host's pet. A host that attached none of them answers `503` ("The first-run setup is not available on this host"). `GET /v1/onboarding/agent-models?agent=<id>` starts the agent, opens a session in a scratch folder and answers `{models: [{id, name}], available}`; `available` is false, with no models, when the agent cannot start, needs a sign-in or lists none, and an entry the agent calls its default is left out. `GET /v1/onboarding/builtin-agent` answers the built-in agent's download as `{state: not_installed|installing|ready|failed, phase?, detail?, fraction?, version?, message?, provider, providers: [{id, name, key_set}]}` and never a key. `POST /v1/onboarding/builtin-agent/install` starts the download of the Pi release, which the host checks against the release's published SHA-256 sums before it unpacks it, and answers the state at once. `PUT /v1/onboarding/builtin-agent/key` with `{provider, key}` (`anthropic`, `openai` or `openrouter`, a key of up to 512 characters) stores the key in the host's secret store, makes the provider the built-in agent's and answers the state; a blank key removes the saved one, and a body with only `provider` changes the provider and keeps every key. `POST /v1/onboarding/pet` with `{description}` draws a pet as a background job on the chat's agent, as the Mac's "Create your own" does, and answers `{state, description?, name?, reason?}` at once (`400` for a blank description). `GET /v1/onboarding/pet` answers the same shape: `idle`, `creating`, `ready` (the new pet is already the host's pet, `name` is its name) or `failed` (`reason` says why). The pet the person has stays until the new sheet is in use.
+- The host keeps secrets in `~/.ironpet/secrets/`, one file each, encrypted with DPAPI on Windows and readable by the owner only elsewhere. No route answers a secret and none logs one.
+- `GET /v1/composio` answers the Composio account: `state` (`signed_out`, `signing_in` or `signed_in`), `account`, `uses_api_key`, `can_disconnect`, `loading`, `error` and `apps: [{slug, name, connected, account}]`. `?refresh=1` reads the apps from Composio again. `PUT /v1/composio/key` with `{key}` signs in with a Composio API key, stored in the secret store and never answered. `DELETE /v1/composio` signs out. `POST /v1/composio/apps/:slug/connect` answers `{url}`, the page where the person approves the connection, and `POST /v1/composio/apps/:slug/disconnect` removes it (only for an API key sign-in; the answer is `502` with Composio's text otherwise). All six, reads included, are desktop only, because the list of apps is account data. A host with no Composio account answers `503`. `POST /v1/composio/sign-in` starts the browser sign-in the Mac page has and answers `{url}`, the Composio page the desktop app opens in the system browser. The host listens on a free port of `127.0.0.1` for the redirect, finishes the sign-in itself, and `GET /v1/composio` reports `signing_in` until it is `signed_in`, or `signed_out` with the `error` when the page was not finished within 5 minutes. It answers `409` while a sign-in waits and `503` on a host with no listener for the redirect.
+
 ## Differences between RPC and REST
 
 A method and its REST route do the same thing, but the two bodies are not the same JSON yet.
@@ -637,6 +676,16 @@ Limits: 5 asks a minute, 3 open requests, 1 waiting Allow bubble, 120 seconds to
 
 The Mac announces `_ironpet._tcp` over Bonjour while its HTTPS listener runs, with its computer name as the service name, its port, and a TXT record `v=1`. Nothing secret is in it.
 
+## Choosing an agent and a pet from a client
+
+The desktop shell's first-run screens and Settings use routes that already exist, and one added for the runtime download (`POST /v1/chat/runtime`, below).
+
+- `GET /v1/chat/current` carries `agent` (`{id, name}`, the agent the chat uses), `options.agents` (`[{id, name}]`) and `notice`. A host without a Mac app lists in `options.agents` the agents whose program is on its PATH and starts none of them, so the list holds only installed agents. The default agent is missing from it on a machine without that CLI. `notice` is a sentence while the chat waits for something only the host can do. It names the machine the host runs on: "the Mac" on a Mac, "this PC" on Windows and "this computer" elsewhere, as in "Cursor needs you to sign in. Do it on this PC." A client takes a notice that contains "sign in" as "this agent needs a sign-in".
+- `GET /v1/chat/current` also carries `runtime` (`{agent, name, size, installing, reason}`) while the chat waits for the runtime that runs the agent's adapter: `name` is "Node.js" on a Windows host and "Bun" on a Mac, `reason` says why the node on the PATH was not used. `POST /v1/chat/runtime` with `{"action": "install"}` starts the one-time download (`size` is the real download, "38 MB, 94 MB once unpacked" for Node.js) and the chat sends the waiting message again when it ends. `{"action": "decline"}` drops the offer. Only a device paired as `windows` may call it, because the approval belongs to the person at the host's machine. Any other device gets `403 mac_only`.
+- `PATCH /v1/chat/options` with `{"agent": "<id>"}` changes the agent. It answers `409` while a turn runs and `400` for an id that is not in `options.agents`.
+- `GET /v1/settings/pets` lists the pets, and `POST /v1/settings/pet` with `{"id"}` picks one. A host with no pet folder serves Ghost, the Mac's default sheet, which it carries inside the executable.
+- `DELETE /v1/devices/me` makes the host forget the calling device.
+
 ## REST routes
 
 Every route `RemoteServer` registers, and the method that serves the same call. Routes with no method are about pairing, devices, uploads,
@@ -648,6 +697,8 @@ audio, or an area that is not on the wire yet.
 | `POST /v1/pair/ask` | none |
 | `POST /v1/pair/:id/reveal` | none |
 | `GET /v1/pair/:id` | none |
+| `GET /v1/devices` | none |
+| `PUT /v1/devices/:id/screen` | none |
 | `GET /v1/devices/me` | none |
 | `DELETE /v1/devices/me` | none |
 | `POST /v1/devices/watch` | none |
@@ -663,6 +714,7 @@ audio, or an area that is not on the wire yet.
 | `POST /v1/suggestions/:id/edit` | none |
 | `PUT /v1/devices/me/agent` | none |
 | `GET /v1/screen/status` | none |
+| `GET /v1/screen/apps` | none |
 | `GET /v1/screen/changes` | none |
 | `GET /v1/screen/captures/:id` | none |
 | `GET /v1/screen/search` | none |
@@ -711,10 +763,104 @@ audio, or an area that is not on the wire yet.
 | `DELETE /v1/meetings/:id` | `meetings.delete` |
 | `GET /v1/settings` | `settings.get` |
 | `PATCH /v1/settings` | `settings.patch` |
+| `GET /v1/settings/file` | none |
 | `GET /v1/settings/pets` | none |
 | `POST /v1/settings/pet` | none |
 | `POST /v1/settings/background` | none |
 | `GET /v1/usage` | none |
+| `GET /v1/journal/days` | none |
+| `GET /v1/journal/:day` | none |
+| `GET /v1/prompts` | none |
+| `GET /v1/prompts/:id` | none |
+| `PUT /v1/prompts/:id` | none |
+| `POST /v1/prompts/:id/reset` | none |
+| `POST /v1/prompts/:id/keep` | none |
+| `GET /v1/writing-style` | none |
+| `GET /v1/writing-style/drafts` | none |
+| `POST /v1/writing-style` | none |
+| `PATCH /v1/writing-style/:id` | none |
+| `GET /v1/notifications` | none |
+| `GET /v1/notifications/:id` | none |
+| `POST /v1/notifications/:id/read` | none |
+| `POST /v1/notifications/read-all` | none |
+| `DELETE /v1/dashboards/:id` | none |
+| `GET /v1/dashboards/:id/script` | none |
+| `POST /v1/dashboards/:id/post` | none |
+| `DELETE /v1/writing-style/:id` | none |
+| `GET /v1/journal/apps/icon` | none |
+| `POST /v1/journal/:day/regenerate` | none |
+| `DELETE /v1/automations/logs` | none |
+| `GET /v1/automations/file` | none |
+| `PUT /v1/settings/voice-key` | none |
+| `POST /v1/memory/facts` | none |
+| `GET /v1/memory/export` | none |
+| `POST /v1/memory/forget-all` | none |
+| `POST /v1/journal/clear` | none |
+| `POST /v1/memory/cleanup` | none |
+| `GET /v1/meetings/details` | none |
+| `GET /v1/screen/recent` | none |
+| `GET /v1/meetings/:id/audio` | none |
+| `POST /v1/meetings/:id/title` | none |
+| `POST /v1/meetings/:id/speaker` | none |
+| `POST /v1/meetings/:id/suggestions/dismiss` | none |
+| `GET /v1/memory/pages/:ref/details` | none |
+| `POST /v1/memory/pages/:ref/rename` | none |
+| `POST /v1/memory/pages/:ref/merge` | none |
+| `POST /v1/memory/facts/:ref/edit` | none |
+| `POST /v1/memory/user/remove` | none |
+| `POST /v1/memory/cleanup/apply` | none |
+| `POST /v1/memory/cleanup/skip` | none |
+| `POST /v1/screen/captures/delete` | none |
+| `POST /v1/screen/resume` | none |
+| `POST /v1/inbox/review` | none |
+| `GET /v1/settings/voices` | none |
+| `POST /v1/settings/voice-preview` | none |
+| `GET /v1/voice/words` | none |
+| `POST /v1/voice/words` | none |
+| `PATCH /v1/voice/words/:id` | none |
+| `DELETE /v1/voice/words/:id` | none |
+| `GET /v1/settings/speech-models` | none |
+| `POST /v1/settings/speech-models/download` | none |
+| `POST /v1/settings/speech-models/cancel` | none |
+| `POST /v1/settings/speech-models/remove` | none |
+| `GET /v1/onboarding/agent-models` | none |
+| `GET /v1/onboarding/builtin-agent` | none |
+| `POST /v1/onboarding/builtin-agent/install` | none |
+| `PUT /v1/onboarding/builtin-agent/key` | none |
+| `GET /v1/onboarding/pet` | none |
+| `POST /v1/onboarding/pet` | none |
+| `POST /v1/settings/speech-models/warm-up` | none |
+| `PUT /v1/settings/project-rules` | none |
+| `POST /v1/devices/short-code` | none |
+| `POST /v1/devices/pair-mac` | none |
+| `GET /v1/settings/job-host` | none |
+| `PUT /v1/settings/job-host` | none |
+| `POST /v1/devices/pairing` | none |
+| `DELETE /v1/devices/:id` | none |
+| `POST /v1/devices/revoke-others` | none |
+| `GET /v1/settings/telegram` | none |
+| `PUT /v1/settings/telegram/token` | none |
+| `POST /v1/settings/telegram/test` | none |
+| `POST /v1/settings/telegram/pending/:id/allow` | none |
+| `POST /v1/settings/telegram/pending/:id/deny` | none |
+| `POST /v1/settings/telegram/users` | none |
+| `DELETE /v1/settings/telegram/users/:id` | none |
+| `POST /v1/settings/voice-test` | none |
+| `GET /v1/settings/screen` | none |
+| `GET /v1/settings/meetings` | none |
+| `PUT /v1/settings/meetings/keep-recordings` | none |
+| `POST /v1/settings/meetings/speakers/:id` | none |
+| `GET /v1/settings/meetings/speakers/:id/clip` | none |
+| `POST /v1/settings/meetings/regenerate-summary` | none |
+| `PATCH /v1/settings/meetings/voices/:id` | none |
+| `DELETE /v1/settings/meetings/voices/:id` | none |
+| `POST /v1/settings/meetings/voices/forget-all` | none |
+| `GET /v1/composio` | none |
+| `POST /v1/composio/sign-in` | none |
+| `PUT /v1/composio/key` | none |
+| `DELETE /v1/composio` | none |
+| `POST /v1/composio/apps/:slug/connect` | none |
+| `POST /v1/composio/apps/:slug/disconnect` | none |
 | `POST /v1/sync/changes` | none |
 | `POST /v1/sync/push` | none |
 | `PUT /v1/sync/peer-token` | none |
@@ -738,6 +884,7 @@ audio, or an area that is not on the wire yet.
 | `POST /v1/chat/background/clear` | none |
 | `POST /v1/chat/open/:id` | `chat.openThread` |
 | `POST /v1/chat/new` | `chat.newChat` |
+| `POST /v1/chat/runtime` | `chat.installRuntime`, `chat.declineRuntime` |
 | `PATCH /v1/chat/options` | `chat.setAgent`, `chat.setModel`, `chat.useFolder`, `chat.useNoProject`, `chat.setMode` |
 | `POST /v1/chat/approvals/:id` | `chat.decide` |
 | `POST /v1/chat/forms/:id` | `chat.answerForm` |
@@ -795,7 +942,7 @@ The phone runs a call with the same tools as its own agent (`calendar_events`, `
 Since sync step 4 a paired device can chat in a given session of a Mac, not only in the open one.
 
 - `POST /v1/chat/threads/:id/messages` takes the body of `POST /v1/chat/current/messages` (`text`, `upload_ids`, `reply`, `spoken`,
-  `client_id`) and answers `{"outcome", "thread_id", "item_id"?}`. The session's own agent takes it, whatever `agentId` says. A session that
+  `voice_input`, `client_id`) and answers `{"outcome", "thread_id", "item_id"?}`. The session's own agent takes it, whatever `agentId` says. A session that
   is not open is opened first, as `POST /v1/chat/open/:id` does, so the Mac answers `409 conflict` while a turn runs or a question waits,
   and the device sends again later. Into the open session, a message during a turn is queued or steered as on the open chat. With
   `client_id`, a resend returns the first answer and sends nothing. `item_id` is the new user message, only with a `client_id`.

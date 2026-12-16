@@ -139,10 +139,6 @@ final class TranscriptCleanupTests: XCTestCase {
         for old in ["automatic", "english", "serbian", "croatian"] {
             XCTAssertEqual(try JSONDecoder().decode(DictationLanguage.self, from: Data("\"\(old)\"".utf8)).rawValue, old)
         }
-        XCTAssertTrue(DictationLanguage.serbian.usesCroatianHint)
-        XCTAssertTrue(DictationLanguage.croatian.usesCroatianHint)
-        XCTAssertFalse(DictationLanguage.english.usesCroatianHint)
-        XCTAssertFalse(DictationLanguage.german.usesCroatianHint)
         XCTAssertEqual(DictationLanguage.serbian.title, "Serbian (Latin script)")
         XCTAssertEqual(DictationLanguage.allCases.count, 25)
     }

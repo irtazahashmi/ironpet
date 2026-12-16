@@ -25,15 +25,19 @@ package struct RemoteResources {
 
     // MARK: Pet
 
-    package func pet() async -> [String: Any] {
+    package func pet() async -> [String: Any] { RemoteWire.object(await petDTO().pet) }
+
+    /// The pet as the phone draws it, with the hashes of its sheet and custom background, which the Pet sync logs (`PetStateLog`).
+    package func petDTO() async -> (pet: RemotePet, spriteHash: String?, backgroundHash: String?) {
         let state = api.pet.state()
         let assets = await api.pet.manifest().assets
         let config = api.settings.config
         let accent = api.pet.accent()
-        return RemoteWire.object(RemotePet(name: config.pet.name, mood: state.mood, badge: state.badge, tricks: api.pet.tricks(),
-                                           background: config.chat.background, sprite: assets.contains { $0.id == "pet.sprite" } ? "pet.sprite" : nil,
-                                           backgroundAsset: assets.contains { $0.id == "chat.background" } ? "chat.background" : nil,
-                                           accent: accent?.light, accentDark: accent?.dark))
+        let sprite = assets.first { $0.id == "pet.sprite" }, background = assets.first { $0.id == "chat.background" }
+        let pet = RemotePet(name: config.pet.name, mood: state.mood, badge: state.badge, tricks: api.pet.tricks(),
+                            background: config.chat.background, sprite: sprite == nil ? nil : "pet.sprite",
+                            backgroundAsset: background == nil ? nil : "chat.background", accent: accent?.light, accentDark: accent?.dark)
+        return (pet, sprite?.sha256, background?.sha256)
     }
 
     package func trick(_ name: String) throws -> [String: Any] {
@@ -44,19 +48,28 @@ package struct RemoteResources {
     // MARK: Bubbles
 
     /// A bubble with a Mac-only decision keeps its text but loses its buttons, and says so, so the phone shows "Answer on the Mac".
-    package func bubbles() -> [String: Any] {
-        RemoteWire.object(BubbleListResponse(bubbles: api.bubbles.list().map { bubble in
-            RemoteBubble(id: bubble.id, symbol: bubble.symbol, title: bubble.title, subtitle: bubble.subtitle, body: bubble.body,
-                         lines: bubble.lines.map(\.text),
-                         actions: bubble.macOnly ? [] : bubble.actions.map { RemoteBubbleAction(id: $0.id, title: $0.title, style: $0.style) },
-                         macOnly: bubble.macOnly, expires: bubble.expires)
-        }))
+    /// The desktop app on this computer also answers a Telegram pairing request, since it is where the Mac's own window would be.
+    private static func answerable(_ bubble: BubbleInfo, desktop: Bool) -> Bool {
+        !bubble.macOnly || (desktop && bubble.id.hasPrefix("telegram:"))
+    }
+
+    package func bubbles(desktop: Bool = false) -> [String: Any] { RemoteWire.object(BubbleListResponse(bubbles: bubbleDTOs(desktop: desktop))) }
+
+    /// The bubbles beside the pet as the phone draws them. The Pet sync logs the same list (`PetStateLog`).
+    package func bubbleDTOs(desktop: Bool = false) -> [RemoteBubble] {
+        api.bubbles.list().map { bubble in
+            let answerable = Self.answerable(bubble, desktop: desktop)
+            return RemoteBubble(id: bubble.id, symbol: bubble.symbol, title: bubble.title, subtitle: bubble.subtitle, body: bubble.body,
+                                lines: bubble.lines.map(\.text),
+                                actions: answerable ? bubble.actions.map { RemoteBubbleAction(id: $0.id, title: $0.title, style: $0.style) } : [],
+                                macOnly: !answerable, expires: bubble.expires, notificationID: bubble.notificationID)
+        }
     }
 
     /// Presses a button. The action id is the one `bubbles()` listed, so an id that is unknown, belongs to a bubble that is gone or to a
     /// Mac-only bubble is a 404. Pressing runs the button's closure once and closes the bubble, as a click on the Mac does.
-    package func press(bubble: String, action: String) throws -> [String: Any] {
-        guard let info = api.bubbles.list().first(where: { $0.id == bubble }), !info.macOnly else {
+    package func press(bubble: String, action: String, desktop: Bool = false) throws -> [String: Any] {
+        guard let info = api.bubbles.list().first(where: { $0.id == bubble }), Self.answerable(info, desktop: desktop) else {
             throw RemoteFailure(status: 404, code: "not_found", message: "no bubble with id \"\(bubble)\"")
         }
         try api.bubbles.press(PressBubbleRequest(bubble: bubble, action: action, line: nil))
@@ -65,7 +78,7 @@ package struct RemoteResources {
 
     // MARK: Agents
 
-    private func dto(_ session: AgentSession, detail: Bool) -> RemoteAgent {
+    package static func dto(_ session: AgentSession, detail: Bool) -> RemoteAgent {
         RemoteAgent(id: session.id, source: session.source.rawValue, sourceName: session.source.displayName, status: Self.name(session.status),
                     statusLabel: session.status.label, workspace: session.workspaceName, prompt: session.prompt, detail: session.detail,
                     summary: session.summary, editedFiles: session.editedFiles, updated: session.updatedAt,
@@ -83,14 +96,14 @@ package struct RemoteResources {
     }
 
     /// Sessions that are not idle, the ones that need the user first.
-    package func agents() -> [String: Any] { RemoteWire.object(AgentListResponse(agents: api.agents.list().map { dto($0, detail: false) })) }
+    package func agents() -> [String: Any] { RemoteWire.object(AgentListResponse(agents: api.agents.list().map { Self.dto($0, detail: false) })) }
 
     /// The sessions one agent owns. Nil is agent 1.
     package func agents(agentId: String?) throws -> [String: Any] {
-        RemoteWire.object(AgentListResponse(agents: try api.agents.list(agentId: agentId).map { dto($0, detail: false) }))
+        RemoteWire.object(AgentListResponse(agents: try api.agents.list(agentId: agentId).map { Self.dto($0, detail: false) }))
     }
 
-    package func agent(_ id: String) throws -> [String: Any] { RemoteWire.object(dto(try api.agents.get(id), detail: true)) }
+    package func agent(_ id: String) throws -> [String: Any] { RemoteWire.object(Self.dto(try api.agents.get(id), detail: true)) }
 
     /// The agents as records. The sessions above are what the agents are doing; these are the agents themselves.
     package func agentRecords() throws -> [String: Any] {
@@ -182,11 +195,16 @@ package struct RemoteResources {
     package func today(kind: String?) throws -> [String: Any] {
         guard let kind = Brief.Kind(rawValue: kind ?? "brief") else { throw RemoteFailure.invalid("kind must be one of \(Brief.Kind.allCases.map(\.rawValue).joined(separator: ", "))") }
         let brief = api.today.brief(BriefRequest(kind: kind))
-        return RemoteWire.object(RemoteToday(kind: kind.rawValue, title: kind.title, lines: brief.lines, sections: brief.sections.map { section in
+        return RemoteWire.object(Self.todayDTO(brief))
+    }
+
+    /// A brief as the phone draws it. The Today sync logs the same value (`TodayLog`).
+    package static func todayDTO(_ brief: Brief) -> RemoteToday {
+        RemoteToday(kind: brief.kind.rawValue, title: brief.kind.title, lines: brief.lines, sections: brief.sections.map { section in
             TodaySection(id: section.id, title: section.title, items: section.items.map {
-                TodayItem(id: $0.id, symbol: $0.symbol, title: $0.title, subtitle: $0.subtitle, target: Self.target($0.target))
+                TodayItem(id: $0.id, symbol: $0.symbol, title: $0.title, subtitle: $0.subtitle, target: target($0.target))
             })
-        }))
+        })
     }
 
     /// What a Today item opens, with the alert's `url` when it has one. The app maps the type to a tab.

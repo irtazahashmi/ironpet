@@ -66,7 +66,7 @@ struct PhoneSettingsSections: View {
                 }
                 ComposioSection(model: agent.composio)
                 ApprovalSection(policy: agent.approvalPolicy)
-                VoiceSettingsRows(agent: agent)
+                VoiceSettingsRows(agent: agent, sync: sync)
                 MeetingProcessingSection(agent: agent, sync: sync)
                 // The pet and the answers to About you were steps of the setup. They are settings now, changed whenever you like.
                 if agent.asksForPet {

@@ -200,6 +200,7 @@ package struct RemoteChat {
         if let activity = status.activity { object["activity"] = activity }
         if let started = status.runStartedAt { object["run_started"] = iso(started) }
         if let notice = notice(options) { object["notice"] = notice }
+        if let runtime = runtimeOffer(options) { object["runtime"] = runtime }
         object["options"] = json(options)
         return object
     }
@@ -272,11 +273,39 @@ package struct RemoteChat {
     }
 
     /// What the Mac chat waits for that only the Mac can do.
-    private nonisolated static func notice(_ options: ChatOptions) -> String? {
-        if options.needsFolder { return "Choose a folder for this chat on the Mac." }
-        if let offer = options.runtimeOffer { return "\(offer) needs a runtime. Install it on the Mac." }
-        if !options.signInMethods.isEmpty { return "\(options.agent.name) needs you to sign in. Do it on the Mac." }
+    package nonisolated static func notice(_ options: ChatOptions, platform: String = PlatformName.current) -> String? {
+        let machine = ThisMachine.phrase(platform: platform)
+        if options.needsFolder { return "Choose a folder for this chat on \(machine)." }
+        if let offer = options.runtimeOffer { return "\(offer) needs a runtime. Install it on \(machine)." }
+        if !options.signInMethods.isEmpty { return ThisMachine.signInNeeded(agent: options.agent.name, platform: platform) }
         return nil
+    }
+
+    /// The download the chat waits for, for a desktop app on this machine that can offer it. Nil when the chat waits for nothing.
+    /// `name` is the runtime (Node.js on Windows, Bun on a Mac), `agent` the agent that needs it, `size` the download, `reason` why Node was not used.
+    package nonisolated static func runtimeOffer(_ options: ChatOptions, platform: String = PlatformName.current) -> [String: Any]? {
+        guard let agent = options.runtimeOffer else { return nil }
+        let reason = ACPRuntime.nodeReport(adapter: options.agent.id, machine: ThisMachine.phrase(platform: platform))
+        return ["agent": agent, "name": DownloadedRuntime.name, "size": DownloadedRuntime.sizeDescription, "installing": options.installingRuntime, "reason": reason]
+    }
+
+    /// Only a desktop app on this machine's own host may approve the download (`RemoteDesktopHost.isLocalDesktop`): it is the same person at the same machine as the Mac
+    /// app's prompt. A phone is told to approve on the machine.
+    package nonisolated static func mayApproveRuntime(kind: String?) -> Bool { kind == SyncPeerKind.windows.rawValue }
+
+    /// `{action: "install" | "decline"}`. Install starts the one-time Bun download, and the chat sends the waiting message again when
+    /// it ends.
+    /// `desktop` is `RemoteDesktopHost.isLocalDesktop(_:local:)` for the calling device and connection.
+    package func runtime(_ body: [String: Any], desktop: Bool) async throws -> [String: Any] {
+        guard desktop else {
+            throw RemoteFailure(status: 403, code: "mac_only", message: "approve the runtime download on the machine that runs ironpet")
+        }
+        switch body["action"] as? String {
+        case "install": await chat.installRuntime()
+        case "decline": await chat.declineRuntime()
+        default: throw RemoteFailure.invalid("action must be install or decline")
+        }
+        return ["accepted": true]
     }
 
     package func message(_ id: String) async throws -> [String: Any] {
@@ -383,7 +412,7 @@ package struct RemoteChat {
 
     // MARK: Sending
 
-    /// `{text, upload_ids?, reply?: {item_id, selection_text?}, spoken?}`. `spoken` marks a voice mode message the phone sends itself: its
+    /// `{text, upload_ids?, reply?: {item_id, selection_text?}, spoken?, voice_input?}`. `voice_input` marks text the user dictated. `spoken` marks a voice mode message the phone sends itself: its
     /// reply is brief and the phone's voice socket reads it to the phone as it streams in.
     package func send(_ body: [String: Any]) async throws -> [String: Any] {
         let text = (body["text"] as? String ?? "")
@@ -395,7 +424,8 @@ package struct RemoteChat {
             reply = try await replyTo(itemID, selection: quote["selection_text"] as? String)
         }
         let files = try uploads.files(ids, device: device)
-        let result = try await chat.send(SendChatRequest(text: text, origin: origin, files: files, reply: reply, spoken: body["spoken"] as? Bool == true ? true : nil))
+        let result = try await chat.send(SendChatRequest(text: text, origin: origin, files: files, reply: reply, spoken: body["spoken"] as? Bool == true ? true : nil,
+                                                                       voiceInput: body["voice_input"] as? Bool == true ? true : nil))
         uploads.forget(ids)
         return ["outcome": Self.name(result.outcome)]
     }
@@ -708,7 +738,7 @@ package struct RemoteChat {
         if let name = thread.automationName { object["automation_name"] = name }
         if thread.voice == true { object["voice"] = true }
         // Sync step 4d: the label of a device's open chat, and the device that runs a thread synced to this Mac. A thread with an
-        // owner is read-only for the phone in remote mode, which chats only in this Mac's own threads.
+        // owner is read-only for a phone that reads this Mac's threads directly, which chats only in this Mac's own threads.
         if let device = thread.device { object["device"] = ["name": device.name, "symbol": device.symbol] }
         if let owner = thread.owner {
             var runs: [String: Any] = ["node": owner]

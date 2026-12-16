@@ -1,13 +1,11 @@
 import AppKit
 import AVFoundation
 import CoreGraphics
-import CoreImage
 import CoreText
 import Foundation
 
 // Composes web/public/videos/intro.mp4, intro.jpg, intro.vtt, and optional stage-backdrop.jpg
-// in an editorial light-mode paper-collage studio style from the app's real demo clips
-// and pre-generated per-scene voiceover audio files.
+// in a clean, full-screen macOS light-studio style so the real app UI fills the frame sharply.
 //
 // Usage:
 //   swift tools/compose_intro_video.swift <manifest.json> <output.mp4> <poster.jpg> <captions.vtt> [stage-backdrop.jpg]
@@ -52,37 +50,12 @@ struct PreparedScene {
 
 enum Palette {
     static let cs = CGColorSpace(name: CGColorSpace.sRGB)!
-    // Warm snow paper (#FAF9F7) — melts seamlessly into the website surface
-    static let pageSurface = CGColor(colorSpace: cs, components: [0.9804, 0.9765, 0.9686, 1.0])!
     static let pureWhite = CGColor(colorSpace: cs, components: [1.0, 1.0, 1.0, 1.0])!
-    // Matches PetScene.lightSolidBackdrop (#F1F4F8)
     static let petSurface = CGColor(colorSpace: cs, components: [0.945, 0.955, 0.973, 1.0])!
-    // Ink (#1C2026) & muted (#5A616D)
     static let ink = NSColor(srgbRed: 0.110, green: 0.125, blue: 0.149, alpha: 1.0)
     static let muted = NSColor(srgbRed: 0.353, green: 0.380, blue: 0.427, alpha: 1.0)
-    // macOS blue accent (#2563EB)
     static let accentBlue = CGColor(colorSpace: cs, components: [0.145, 0.388, 0.922, 1.0])!
-    static let line = CGColor(colorSpace: cs, components: [0.894, 0.882, 0.859, 1.0])!
-}
-
-// MARK: - Deterministic PRNG for organic torn paper edges & fine paper grain
-
-struct SeededRNG {
-    var state: UInt64
-    init(seed: UInt64) { self.state = seed &+ 0x9E3779B97F4A7C15 }
-    mutating func nextUInt64() -> UInt64 {
-        state = state &+ 0x9E3779B97F4A7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
-        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
-        return z ^ (z >> 31)
-    }
-    mutating func nextUnit() -> CGFloat {
-        CGFloat(nextUInt64() >> 11) / CGFloat(1 << 53)
-    }
-    mutating func nextSigned() -> CGFloat {
-        nextUnit() * 2.0 - 1.0
-    }
+    static let line = CGColor(colorSpace: cs, components: [0.110, 0.125, 0.149, 0.10])!
 }
 
 func die(_ msg: String) -> Never {
@@ -169,356 +142,188 @@ func drawText(
     return bounds.size
 }
 
-// MARK: - Editorial Torn-Paper & Architectural Cutting-Mat Studio Collage
+// MARK: - Clean macOS Light-Studio Wallpaper Backdrop
 
-func makeTornRectPath(rect: CGRect, seed: UInt64, roughness: CGFloat = 3.2, step: CGFloat = 9.0) -> CGPath {
-    var rng = SeededRNG(seed: seed)
-    let path = CGMutablePath()
-
-    func jitteredEdge(from p0: CGPoint, to p1: CGPoint, normal: CGPoint, startMove: Bool) {
-        let dx = p1.x - p0.x
-        let dy = p1.y - p0.y
-        let len = hypot(dx, dy)
-        let steps = max(4, Int(len / step))
-        var drift: CGFloat = 0
-        for i in 0...steps {
-            let t = CGFloat(i) / CGFloat(steps)
-            // Taper roughness slightly right at corners
-            let cornerFade = min(1.0, min(t, 1.0 - t) * 14.0)
-            drift = drift * 0.58 + rng.nextSigned() * roughness * 0.65
-            let tooth = rng.nextSigned() * roughness * 0.55
-            let offset = (drift + tooth) * cornerFade
-            let pt = CGPoint(
-                x: p0.x + dx * t + normal.x * offset,
-                y: p0.y + dy * t + normal.y * offset
-            )
-            if i == 0 && startMove {
-                path.move(to: pt)
-            } else if i > 0 {
-                path.addLine(to: pt)
-            }
-        }
-    }
-
-    let bl = CGPoint(x: rect.minX, y: rect.minY)
-    let br = CGPoint(x: rect.maxX, y: rect.minY)
-    let tr = CGPoint(x: rect.maxX, y: rect.maxY)
-    let tl = CGPoint(x: rect.minX, y: rect.maxY)
-
-    jitteredEdge(from: bl, to: br, normal: CGPoint(x: 0, y: -1), startMove: true)
-    jitteredEdge(from: br, to: tr, normal: CGPoint(x: 1, y: 0), startMove: false)
-    jitteredEdge(from: tr, to: tl, normal: CGPoint(x: 0, y: 1), startMove: false)
-    jitteredEdge(from: tl, to: bl, normal: CGPoint(x: -1, y: 0), startMove: false)
-    path.closeSubpath()
-    return path
-}
-
-enum PaperPattern {
-    case graphBlue
-    case dotGrid(holesOnLeft: Bool)
-    case plainCotton
-    case draftingArc
-}
-
-func drawPaperSheet(
-    in ctx: CGContext,
-    rect: CGRect,
-    angleDegrees: CGFloat,
-    baseColor: (CGFloat, CGFloat, CGFloat),
-    pattern: PaperPattern,
-    seed: UInt64
-) {
-    let cs = Palette.cs
-    ctx.saveGState()
-    ctx.translateBy(x: rect.midX, y: rect.midY)
-    ctx.rotate(by: angleDegrees * .pi / 180.0)
-    let localRect = CGRect(x: -rect.width / 2.0, y: -rect.height / 2.0, width: rect.width, height: rect.height)
-    let torn = makeTornRectPath(rect: localRect, seed: seed, roughness: 3.6, step: 8.5)
-
-    // Layered directional drop shadow so each sheet feels physically stacked
-    ctx.saveGState()
-    ctx.setShadow(
-        offset: CGSize(width: 0, height: -8),
-        blur: 24,
-        color: CGColor(colorSpace: cs, components: [0.06, 0.08, 0.11, 0.28])!
-    )
-    ctx.addPath(torn)
-    ctx.setFillColor(CGColor(colorSpace: cs, components: [baseColor.0, baseColor.1, baseColor.2, 1.0])!)
-    ctx.fillPath()
-    ctx.restoreGState()
-
-    // Clip to torn sheet silhouette
-    ctx.saveGState()
-    ctx.addPath(torn)
-    ctx.clip()
-
-    // Subtle paper tonal variation across the sheet
-    let lightTone = CGColor(colorSpace: cs, components: [min(1, baseColor.0 + 0.025), min(1, baseColor.1 + 0.025), min(1, baseColor.2 + 0.022), 1.0])!
-    let warmTone = CGColor(colorSpace: cs, components: [max(0, baseColor.0 - 0.032), max(0, baseColor.1 - 0.030), max(0, baseColor.2 - 0.028), 1.0])!
-    if let grad = CGGradient(colorsSpace: cs, colors: [lightTone, warmTone] as CFArray, locations: [0.0, 1.0]) {
-        ctx.drawLinearGradient(grad, start: CGPoint(x: localRect.minX, y: localRect.maxY), end: CGPoint(x: localRect.maxX, y: localRect.minY), options: [])
-    }
-
-    // Fine organic fiber speckles
-    var rng = SeededRNG(seed: seed ^ 0x51A7F00D)
-    let speckleCount = Int((localRect.width * localRect.height) / 1400.0)
-    for _ in 0..<speckleCount {
-        let sx = localRect.minX + rng.nextUnit() * localRect.width
-        let sy = localRect.minY + rng.nextUnit() * localRect.height
-        let dark = rng.nextUnit() > 0.45
-        let a = 0.018 + rng.nextUnit() * 0.028
-        ctx.setFillColor(CGColor(colorSpace: cs, components: dark ? [0.22, 0.24, 0.28, a] : [1, 1, 1, a * 1.4])!)
-        let sz = 1.0 + rng.nextUnit() * 1.6
-        ctx.fill(CGRect(x: sx, y: sy, width: sz, height: sz))
-    }
-
-    // Printed stationery pattern
-    switch pattern {
-    case .graphBlue:
-        ctx.setStrokeColor(CGColor(colorSpace: cs, components: [0.43, 0.59, 0.80, 0.24])!)
-        ctx.setLineWidth(1.0)
-        let sp: CGFloat = 24
-        var x = localRect.minX + 14
-        while x < localRect.maxX {
-            ctx.move(to: CGPoint(x: x, y: localRect.minY))
-            ctx.addLine(to: CGPoint(x: x, y: localRect.maxY))
-            x += sp
-        }
-        var y = localRect.minY + 14
-        while y < localRect.maxY {
-            ctx.move(to: CGPoint(x: localRect.minX, y: y))
-            ctx.addLine(to: CGPoint(x: localRect.maxX, y: y))
-            y += sp
-        }
-        ctx.strokePath()
-
-    case .dotGrid(let holesOnLeft):
-        ctx.setFillColor(CGColor(colorSpace: cs, components: [0.22, 0.25, 0.30, 0.16])!)
-        let sp: CGFloat = 24
-        var y = localRect.minY + 18
-        while y < localRect.maxY - 10 {
-            var x = localRect.minX + 20
-            while x < localRect.maxX - 10 {
-                ctx.fill(CGRect(x: x - 1.1, y: y - 1.1, width: 2.2, height: 2.2))
-                x += sp
-            }
-            y += sp
-        }
-        if holesOnLeft {
-            // 3 crisp punched binder holes like architectural notebook paper
-            let holeX = localRect.minX + 46
-            let centerY = localRect.midY + 46
-            for i in -1...1 {
-                let hy = centerY + CGFloat(i) * 44.0
-                let hr = CGRect(x: holeX - 10.5, y: hy - 10.5, width: 21, height: 21)
-                ctx.setFillColor(CGColor(colorSpace: cs, components: [0.85, 0.86, 0.88, 0.85])!)
-                ctx.fillEllipse(in: hr)
-                ctx.setStrokeColor(CGColor(colorSpace: cs, components: [0.26, 0.28, 0.33, 0.55])!)
-                ctx.setLineWidth(1.5)
-                ctx.strokeEllipse(in: hr)
-            }
-        }
-
-    case .plainCotton:
-        // Subtle faint dot-grid undertone
-        ctx.setFillColor(CGColor(colorSpace: cs, components: [0.26, 0.32, 0.45, 0.085])!)
-        let sp: CGFloat = 28
-        var y = localRect.minY + 18
-        while y < localRect.maxY {
-            var x = localRect.minX + 18
-            while x < localRect.maxX {
-                ctx.fill(CGRect(x: x - 1, y: y - 1, width: 2, height: 2))
-                x += sp
-            }
-            y += sp
-        }
-
-    case .draftingArc:
-        ctx.setStrokeColor(CGColor(colorSpace: cs, components: [0.35, 0.34, 0.32, 0.22])!)
-        ctx.setLineWidth(1.3)
-        ctx.addArc(
-            center: CGPoint(x: localRect.maxX - 12, y: localRect.minY + 12),
-            radius: min(localRect.width, localRect.height) * 0.72,
-            startAngle: .pi * 0.5,
-            endAngle: .pi,
-            clockwise: false
-        )
-        ctx.strokePath()
-    }
-
-    // Soft bright paper rim along torn edge for tactile paper thickness
-    ctx.addPath(torn)
-    ctx.setStrokeColor(CGColor(colorSpace: cs, components: [1.0, 1.0, 1.0, 0.55])!)
-    ctx.setLineWidth(1.4)
-    ctx.strokePath()
-
-    ctx.restoreGState()
-    ctx.restoreGState()
-}
-
-func renderCollageBackdrop(width: Int, height: Int) -> CGImage {
+func renderStudioBackdrop(width: Int, height: Int) -> CGImage {
     let ctx = createContext(width: width, height: height)
     let w = CGFloat(width)
     let h = CGFloat(height)
     let cs = Palette.cs
 
-    // 1. Matte architectural slate cutting mat base
-    let matColors = [
-        CGColor(colorSpace: cs, components: [0.365, 0.392, 0.431, 1.0])!,
-        CGColor(colorSpace: cs, components: [0.322, 0.349, 0.388, 1.0])!,
-        CGColor(colorSpace: cs, components: [0.298, 0.325, 0.365, 1.0])!,
+    // Soft daylight macOS wallpaper gradient (warm snow to pale sky blue, zero noisy grain)
+    let baseColors = [
+        CGColor(colorSpace: cs, components: [0.914, 0.937, 0.969, 1.0])!, // bottom-right cool ice
+        CGColor(colorSpace: cs, components: [0.953, 0.957, 0.969, 1.0])!, // middle clean cloud
+        CGColor(colorSpace: cs, components: [0.973, 0.965, 0.953, 1.0])!, // top-left warm snow
     ] as CFArray
-    if let grad = CGGradient(colorsSpace: cs, colors: matColors, locations: [0.0, 0.55, 1.0]) {
-        ctx.drawLinearGradient(grad, start: CGPoint(x: 0, y: h), end: CGPoint(x: w, y: 0), options: [])
+    if let grad = CGGradient(colorsSpace: cs, colors: baseColors, locations: [0.0, 0.52, 1.0]) {
+        ctx.drawLinearGradient(
+            grad,
+            start: CGPoint(x: w, y: 0),
+            end: CGPoint(x: 0, y: h),
+            options: [.drawsBeforeStartLocation, .drawsAfterEndLocation]
+        )
     }
 
-    // Subtle matte cutting-mat texture
-    var matRng = SeededRNG(seed: 0xC011A6E1)
-    for _ in 0..<2400 {
-        let x = matRng.nextUnit() * w
-        let y = matRng.nextUnit() * h
-        let bright = matRng.nextUnit() > 0.5
-        ctx.setFillColor(CGColor(colorSpace: cs, components: bright ? [1, 1, 1, 0.025] : [0, 0, 0, 0.035])!)
-        ctx.fill(CGRect(x: x, y: y, width: 2, height: 2))
+    // Subtle ambient blue-ice bloom on the upper right
+    let iceColors = [
+        CGColor(colorSpace: cs, components: [0.78, 0.87, 0.99, 0.48])!,
+        CGColor(colorSpace: cs, components: [0.78, 0.87, 0.99, 0.0])!,
+    ] as CFArray
+    if let g = CGGradient(colorsSpace: cs, colors: iceColors, locations: [0, 1]) {
+        ctx.drawRadialGradient(
+            g,
+            startCenter: CGPoint(x: w * 0.86, y: h * 0.82),
+            startRadius: 0,
+            endCenter: CGPoint(x: w * 0.86, y: h * 0.82),
+            endRadius: w * 0.55,
+            options: []
+        )
     }
 
-    // Architectural drafting grid lines
-    ctx.saveGState()
-    ctx.setStrokeColor(CGColor(colorSpace: cs, components: [1.0, 1.0, 1.0, 0.14])!)
-    ctx.setLineWidth(1.2)
-    let gridSpacing: CGFloat = 46
-    var gx = gridSpacing * 0.5
-    while gx < w {
-        ctx.move(to: CGPoint(x: gx, y: 0))
-        ctx.addLine(to: CGPoint(x: gx, y: h))
-        gx += gridSpacing
+    // Subtle soft blush-warm bloom on the lower left
+    let warmColors = [
+        CGColor(colorSpace: cs, components: [0.99, 0.91, 0.89, 0.42])!,
+        CGColor(colorSpace: cs, components: [0.99, 0.91, 0.89, 0.0])!,
+    ] as CFArray
+    if let g = CGGradient(colorsSpace: cs, colors: warmColors, locations: [0, 1]) {
+        ctx.drawRadialGradient(
+            g,
+            startCenter: CGPoint(x: w * 0.14, y: h * 0.18),
+            startRadius: 0,
+            endCenter: CGPoint(x: w * 0.14, y: h * 0.18),
+            endRadius: w * 0.48,
+            options: []
+        )
     }
-    var gy = gridSpacing * 0.5
-    while gy < h {
-        ctx.move(to: CGPoint(x: 0, y: gy))
-        ctx.addLine(to: CGPoint(x: w, y: gy))
-        gy += gridSpacing
-    }
-    ctx.strokePath()
 
-    // Corner 45-degree drafting guides (classic cutting mat detail)
-    ctx.setStrokeColor(CGColor(colorSpace: cs, components: [1.0, 1.0, 1.0, 0.20])!)
-    ctx.setLineWidth(1.5)
-    let diag: CGFloat = min(w, h) * 0.24
-    ctx.move(to: CGPoint(x: 0, y: h))
-    ctx.addLine(to: CGPoint(x: diag, y: h - diag))
-    ctx.move(to: CGPoint(x: w, y: h))
-    ctx.addLine(to: CGPoint(x: w - diag, y: h - diag))
-    ctx.strokePath()
-    ctx.restoreGState()
-
-    // 2. Layered hand-torn editorial paper sheets (scaled proportionally to canvas)
-    // Sheet A: Back-left tall cool graph paper
-    drawPaperSheet(
-        in: ctx,
-        rect: CGRect(x: w * 0.055, y: h * 0.038, width: w * 0.535, height: h * 0.895),
-        angleDegrees: 0.75,
-        baseColor: (0.935, 0.949, 0.968),
-        pattern: .graphBlue,
-        seed: 101
-    )
-
-    // Sheet B: Far-right tall cool periwinkle-ice cotton paper (echoes ironpet's ice/blue tint)
-    drawPaperSheet(
-        in: ctx,
-        rect: CGRect(x: w * 0.545, y: h * 0.015, width: w * 0.400, height: h * 0.875),
-        angleDegrees: -0.35,
-        baseColor: (0.855, 0.884, 0.937),
-        pattern: .plainCotton,
-        seed: 202
-    )
-
-    // Sheet C: Mid-left 3-hole dot-grid notebook sheet
-    drawPaperSheet(
-        in: ctx,
-        rect: CGRect(x: w * 0.095, y: -h * 0.04, width: w * 0.34, height: h * 0.70),
-        angleDegrees: -0.45,
-        baseColor: (0.953, 0.947, 0.935),
-        pattern: .dotGrid(holesOnLeft: true),
-        seed: 303
-    )
-
-    // Sheet D: Right-lower warm archival cream sheet
-    drawPaperSheet(
-        in: ctx,
-        rect: CGRect(x: w * 0.62, y: -h * 0.04, width: w * 0.275, height: h * 0.54),
-        angleDegrees: 0.4,
-        baseColor: (0.922, 0.914, 0.898),
-        pattern: .dotGrid(holesOnLeft: false),
-        seed: 404
-    )
-
-    // Sheet E: Far-right foreground stone swatch with subtle drafting arc
-    drawPaperSheet(
-        in: ctx,
-        rect: CGRect(x: w * 0.755, y: -h * 0.04, width: w * 0.165, height: h * 0.42),
-        angleDegrees: -0.3,
-        baseColor: (0.898, 0.888, 0.872),
-        pattern: .draftingArc,
-        seed: 505
-    )
-
-    // Sheet F: Wide center warm-snow dot-grid sheet framing the floating app card
-    drawPaperSheet(
-        in: ctx,
-        rect: CGRect(x: w * 0.172, y: h * 0.042, width: w * 0.515, height: h * 0.795),
-        angleDegrees: -0.25,
-        baseColor: (0.961, 0.955, 0.943),
-        pattern: .dotGrid(holesOnLeft: false),
-        seed: 606
-    )
-
-    guard let img = ctx.makeImage() else { die("failed to bake collage backdrop") }
+    guard let img = ctx.makeImage() else { die("failed to bake studio backdrop") }
     return img
 }
 
-// MARK: - Frame Layout & Rendering
+// MARK: - Full-Frame Layout (UI fills ~85% of the 1920x1080 screen)
 
 struct StageLayout {
     let width: CGFloat
     let height: CGFloat
-    /// Top ~79% rounded collage mat
-    let stageRect: CGRect
-    let stageRadius: CGFloat = 28
-    /// Consistent centered light-mode app card inside the collage
-    let cardRect: CGRect
+    let menuBarHeight: CGFloat = 46
+    /// Generous window frame filling nearly the entire desktop below the menu bar
+    let windowArea: CGRect
     let cardRadius: CGFloat = 20
-    /// Bottom clean branding strip height
-    let footerMidY: CGFloat
 
     init(width: CGFloat, height: CGFloat) {
         self.width = width
         self.height = height
-        let marginX: CGFloat = 56
-        let topMargin: CGFloat = 40
-        let bottomStrip: CGFloat = 184
-        self.stageRect = CGRect(
-            x: marginX,
-            y: bottomStrip,
-            width: width - marginX * 2,
-            height: height - topMargin - bottomStrip
+        let padX: CGFloat = 72
+        let padTop: CGFloat = 24
+        let padBottom: CGFloat = 28
+        self.windowArea = CGRect(
+            x: padX,
+            y: padBottom,
+            width: width - padX * 2,
+            height: height - menuBarHeight - padTop - padBottom
         )
-        // App window sits generously centered inside the collage so torn paper frames all 4 sides
-        let cardH: CGFloat = 758
-        let cardW: CGFloat = 1068
-        self.cardRect = CGRect(
-            x: stageRect.midX - cardW / 2.0,
-            y: stageRect.midY - cardH / 2.0,
-            width: cardW,
-            height: cardH
-        )
-        self.footerMidY = bottomStrip / 2.0
     }
 }
 
+func drawMenuBar(
+    icon: CGImage?,
+    chapterText: String,
+    chapterAlpha: CGFloat,
+    layout: StageLayout,
+    in ctx: CGContext
+) {
+    let cs = Palette.cs
+    let barRect = CGRect(x: 0, y: layout.height - layout.menuBarHeight, width: layout.width, height: layout.menuBarHeight)
+
+    // Translucent light macOS menu bar
+    ctx.saveGState()
+    ctx.setFillColor(CGColor(colorSpace: cs, components: [1.0, 1.0, 1.0, 0.72])!)
+    ctx.fill(barRect)
+    ctx.setFillColor(CGColor(colorSpace: cs, components: [0.11, 0.125, 0.15, 0.08])!)
+    ctx.fill(CGRect(x: 0, y: barRect.minY, width: layout.width, height: 1))
+
+    let midY = barRect.midY
+    var x: CGFloat = 24
+
+    // Subtle app icon in menu bar
+    if let icon {
+        let iconSz: CGFloat = 22
+        let iconRect = CGRect(x: x, y: midY - iconSz / 2.0, width: iconSz, height: iconSz)
+        let p = CGPath(roundedRect: iconRect, cornerWidth: 5, cornerHeight: 5, transform: nil)
+        ctx.saveGState()
+        ctx.addPath(p)
+        ctx.clip()
+        ctx.draw(icon, in: iconRect)
+        ctx.restoreGState()
+        x += iconSz + 12
+    }
+
+    let appFont = makeFont(size: 18, weight: .bold, rounded: false)
+    let menuFont = makeFont(size: 17, weight: .regular, rounded: false)
+    let appSize = drawText("ironpet", in: ctx, at: CGPoint(x: x, y: midY - 6), font: appFont, color: Palette.ink)
+    x += appSize.width + 24
+
+    for item in ["File", "Edit", "View", "Window", "Help"] {
+        let sz = drawText(item, in: ctx, at: CGPoint(x: x, y: midY - 6), font: menuFont, color: Palette.muted)
+        x += sz.width + 22
+    }
+
+    // Right side: clock + understated chapter pill
+    let clockFont = makeFont(size: 17, weight: .medium, rounded: false)
+    let clockStr = "Tue 9:41"
+    let clockSz = drawText(
+        clockStr,
+        in: ctx,
+        at: CGPoint(x: layout.width - 24, y: midY - 6),
+        font: clockFont,
+        color: Palette.ink,
+        alignment: .right
+    )
+
+    if !chapterText.isEmpty && chapterAlpha > 0.01 {
+        let pillFont = makeFont(size: 16, weight: .semibold, rounded: true)
+        let attr = NSAttributedString(string: chapterText, attributes: [.font: pillFont])
+        let textW = CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(attr), [.useGlyphPathBounds]).width
+        let pillW = textW + 40
+        let pillH: CGFloat = 30
+        let pillRect = CGRect(
+            x: layout.width - 24 - clockSz.width - 20 - pillW,
+            y: midY - pillH / 2.0,
+            width: pillW,
+            height: pillH
+        )
+        let pillPath = CGPath(roundedRect: pillRect, cornerWidth: pillH / 2.0, cornerHeight: pillH / 2.0, transform: nil)
+
+        ctx.saveGState()
+        ctx.setAlpha(chapterAlpha)
+        ctx.addPath(pillPath)
+        ctx.setFillColor(CGColor(colorSpace: cs, components: [1.0, 1.0, 1.0, 0.92])!)
+        ctx.fillPath()
+        ctx.addPath(pillPath)
+        ctx.setStrokeColor(CGColor(colorSpace: cs, components: [0.11, 0.125, 0.15, 0.12])!)
+        ctx.setLineWidth(1.0)
+        ctx.strokePath()
+
+        ctx.setFillColor(Palette.accentBlue)
+        ctx.fillEllipse(in: CGRect(x: pillRect.minX + 12, y: pillRect.midY - 4, width: 8, height: 8))
+
+        _ = drawText(
+            chapterText,
+            in: ctx,
+            at: CGPoint(x: pillRect.minX + 26, y: pillRect.midY - 5.5),
+            font: pillFont,
+            color: Palette.ink
+        )
+        ctx.restoreGState()
+    }
+
+    ctx.restoreGState()
+}
+
 func trimmedWindowClip(_ image: CGImage) -> (image: CGImage, isWindow: Bool) {
-    // PreviewVideos pads 1560x1120 windows by 96px on each side -> 1752x1312.
-    // Crop the exact 96px margin so only the crisp light-mode macOS window remains.
+    // PreviewVideos pads 1560x1120 macOS windows by 96px on each side -> 1752x1312.
+    // Crop the exact 96px margin so only the crisp macOS window remains.
     if image.width == 1752 && image.height == 1312 {
         let cropRect = CGRect(x: 96, y: 96, width: image.width - 192, height: image.height - 192)
         if let cropped = image.cropping(to: cropRect) {
@@ -533,24 +338,24 @@ func drawFloatingCardBase(in ctx: CGContext, rect: CGRect, radius: CGFloat, fill
     ctx.saveGState()
     ctx.setAlpha(alpha)
 
-    // Ambient soft studio shadow
+    // Soft ambient macOS window shadow
     ctx.saveGState()
     ctx.setShadow(
-        offset: CGSize(width: 0, height: -20),
-        blur: 50,
-        color: CGColor(colorSpace: Palette.cs, components: [0.06, 0.08, 0.12, 0.24])!
+        offset: CGSize(width: 0, height: -18),
+        blur: 44,
+        color: CGColor(colorSpace: Palette.cs, components: [0.07, 0.10, 0.16, 0.18])!
     )
     ctx.addPath(path)
     ctx.setFillColor(fill)
     ctx.fillPath()
     ctx.restoreGState()
 
-    // Tight contact shadow
+    // Crisp contact shadow
     ctx.saveGState()
     ctx.setShadow(
-        offset: CGSize(width: 0, height: -4),
-        blur: 14,
-        color: CGColor(colorSpace: Palette.cs, components: [0.06, 0.08, 0.12, 0.14])!
+        offset: CGSize(width: 0, height: -3),
+        blur: 10,
+        color: CGColor(colorSpace: Palette.cs, components: [0.07, 0.10, 0.16, 0.10])!
     )
     ctx.addPath(path)
     ctx.setFillColor(fill)
@@ -586,14 +391,41 @@ func sampleCornerColor(of image: CGImage) -> CGColor {
 func drawClipCard(
     image: CGImage,
     in ctx: CGContext,
-    cardRect: CGRect,
+    area: CGRect,
     cornerRadius: CGFloat,
     alpha: CGFloat,
     zoom: CGFloat = 1.0
 ) {
     let (source, isWindow) = trimmedWindowClip(image)
-    let cardFill = isWindow ? Palette.pureWhite : sampleCornerColor(of: source)
+    let imgW = CGFloat(source.width)
+    let imgH = CGFloat(source.height)
 
+    // Size the card generously to fit the full window area with zero awkward cropping.
+    let cardRect: CGRect
+    if isWindow {
+        // 1560x1120 window aspect ratio (~1.393) fills full height (~982px -> ~1368x982), huge and crisp!
+        let fitScale = min(area.width / imgW, area.height / imgH)
+        let cardW = (imgW * fitScale).rounded()
+        let cardH = (imgH * fitScale).rounded()
+        cardRect = CGRect(
+            x: area.midX - cardW / 2.0,
+            y: area.midY - cardH / 2.0,
+            width: cardW,
+            height: cardH
+        )
+    } else {
+        // Pet bubble scenes (pet.mp4, welcome.mp4, multi.mp4): wide studio canvas filling ~80% of screen
+        let cardW = min(area.width, 1380)
+        let cardH = min(area.height, 960)
+        cardRect = CGRect(
+            x: area.midX - cardW / 2.0,
+            y: area.midY - cardH / 2.0,
+            width: cardW,
+            height: cardH
+        )
+    }
+
+    let cardFill = isWindow ? Palette.pureWhite : sampleCornerColor(of: source)
     drawFloatingCardBase(in: ctx, rect: cardRect, radius: cornerRadius, fill: cardFill, alpha: alpha)
 
     let path = CGPath(roundedRect: cardRect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
@@ -604,11 +436,7 @@ func drawClipCard(
     ctx.addPath(path)
     ctx.clip()
 
-    let imgW = CGFloat(source.width)
-    let imgH = CGFloat(source.height)
-
     if isWindow {
-        // Aspect-fill gently so the macOS window fills the rounded card edge-to-edge cleanly
         let scale = max(cardRect.width / imgW, cardRect.height / imgH) * zoom
         let drawW = imgW * scale
         let drawH = imgH * scale
@@ -620,8 +448,7 @@ func drawClipCard(
         )
         ctx.draw(source, in: drawRect)
     } else {
-        // Pet scenes sit centered on their matching #F1F4F8 light studio surface with comfortable breathing room
-        let padX: CGFloat = 28
+        let padX: CGFloat = 24
         let padY: CGFloat = 20
         let availW = cardRect.width - padX * 2
         let availH = cardRect.height - padY * 2
@@ -638,7 +465,7 @@ func drawClipCard(
     }
     ctx.restoreGState()
 
-    // Crisp subtle hairline border
+    // Crisp hairline border
     ctx.addPath(path)
     ctx.setStrokeColor(CGColor(colorSpace: Palette.cs, components: [0.11, 0.125, 0.15, 0.12])!)
     ctx.setLineWidth(1.5)
@@ -647,78 +474,24 @@ func drawClipCard(
     ctx.restoreGState()
 }
 
-func drawOpeningSplashCard(
-    icon: CGImage?,
-    in ctx: CGContext,
-    cardRect: CGRect,
-    cornerRadius: CGFloat,
-    alpha: CGFloat,
-    progress: Double
-) {
-    drawFloatingCardBase(in: ctx, rect: cardRect, radius: cornerRadius, fill: Palette.pureWhite, alpha: alpha)
-    let path = CGPath(roundedRect: cardRect, cornerWidth: cornerRadius, cornerHeight: cornerRadius, transform: nil)
-
-    ctx.saveGState()
-    ctx.setAlpha(alpha)
-
-    // Subtle lift on icon entrance
-    let ease = CGFloat(smoothstep(min(1.0, progress * 2.4)))
-    let iconScale = 0.90 + 0.10 * ease
-
-    if let icon {
-        let baseSz: CGFloat = 152
-        let sz = baseSz * iconScale
-        let iconRect = CGRect(
-            x: cardRect.midX - sz / 2.0,
-            y: cardRect.midY - sz / 2.0 + 36,
-            width: sz,
-            height: sz
-        )
-        let iconPath = CGPath(roundedRect: iconRect, cornerWidth: sz * 0.23, cornerHeight: sz * 0.23, transform: nil)
-        ctx.saveGState()
-        ctx.setShadow(
-            offset: CGSize(width: 0, height: -10),
-            blur: 28,
-            color: CGColor(colorSpace: Palette.cs, components: [0.11, 0.125, 0.15, 0.16])!
-        )
-        ctx.addPath(iconPath)
-        ctx.setFillColor(Palette.pureWhite)
-        ctx.fillPath()
-        ctx.restoreGState()
-
-        ctx.saveGState()
-        ctx.addPath(iconPath)
-        ctx.clip()
-        ctx.draw(icon, in: iconRect)
-        ctx.restoreGState()
-    }
-
-    _ = drawText(
-        "Opening ironpet...",
-        in: ctx,
-        at: CGPoint(x: cardRect.midX, y: cardRect.midY - 94),
-        font: makeFont(size: 38, weight: .medium, rounded: true),
-        color: Palette.ink,
-        alignment: .center,
-        kern: -0.6
-    )
-
-    ctx.addPath(path)
-    ctx.setStrokeColor(CGColor(colorSpace: Palette.cs, components: [0.11, 0.125, 0.15, 0.10])!)
-    ctx.setLineWidth(1.5)
-    ctx.strokePath()
-    ctx.restoreGState()
-}
-
 func drawOutroCard(
     icon: CGImage?,
     petsStrip: CGImage?,
     in ctx: CGContext,
-    cardRect: CGRect,
+    area: CGRect,
     cornerRadius: CGFloat,
     alpha: CGFloat,
     localProgress: Double
 ) {
+    let cardW = min(area.width, 1380)
+    let cardH = min(area.height, 960)
+    let cardRect = CGRect(
+        x: area.midX - cardW / 2.0,
+        y: area.midY - cardH / 2.0,
+        width: cardW,
+        height: cardH
+    )
+
     let ease = CGFloat(smoothstep(min(1.0, localProgress * 2.4)))
     let yOff = (1.0 - ease) * 14.0
 
@@ -736,9 +509,9 @@ func drawOutroCard(
         let rect = CGRect(x: cardRect.midX - w / 2.0, y: cardRect.minY + cardRect.height * 0.50 - yOff, width: w, height: h)
         ctx.draw(petsStrip, in: rect)
     } else if let icon {
-        let sz: CGFloat = 148
-        let rect = CGRect(x: cardRect.midX - sz / 2.0, y: cardRect.midY + 40 - yOff, width: sz, height: sz)
-        let p = CGPath(roundedRect: rect, cornerWidth: 34, cornerHeight: 34, transform: nil)
+        let sz: CGFloat = 156
+        let rect = CGRect(x: cardRect.midX - sz / 2.0, y: cardRect.midY + 48 - yOff, width: sz, height: sz)
+        let p = CGPath(roundedRect: rect, cornerWidth: 36, cornerHeight: 36, transform: nil)
         ctx.saveGState()
         ctx.addPath(p)
         ctx.clip()
@@ -747,26 +520,26 @@ func drawOutroCard(
     }
 
     _ = drawText(
-        "Meet your pet.",
+        "Your personal AI superhero.",
         in: ctx,
         at: CGPoint(x: cardRect.midX, y: cardRect.minY + cardRect.height * 0.34 - yOff),
-        font: makeFont(size: 64, weight: .bold, rounded: true),
+        font: makeFont(size: 66, weight: .bold, rounded: true),
         color: Palette.ink,
         alignment: .center,
-        kern: -1.2
+        kern: -1.4
     )
 
     _ = drawText(
-        "Open-source · Free · Private on your Mac",
+        "Free · MIT open source · Local on your Mac",
         in: ctx,
         at: CGPoint(x: cardRect.midX, y: cardRect.minY + cardRect.height * 0.25 - yOff),
-        font: makeFont(size: 26, weight: .medium, rounded: false),
+        font: makeFont(size: 28, weight: .medium, rounded: false),
         color: Palette.muted,
         alignment: .center
     )
 
-    let pillW: CGFloat = 220
-    let pillH: CGFloat = 56
+    let pillW: CGFloat = 240
+    let pillH: CGFloat = 60
     let pillRect = CGRect(
         x: cardRect.midX - pillW / 2.0,
         y: cardRect.minY + cardRect.height * 0.10 - yOff,
@@ -781,8 +554,8 @@ func drawOutroCard(
     _ = drawText(
         "ironpet.ai",
         in: ctx,
-        at: CGPoint(x: cardRect.midX, y: pillRect.midY - 9),
-        font: makeFont(size: 26, weight: .bold, rounded: true),
+        at: CGPoint(x: cardRect.midX, y: pillRect.midY - 10),
+        font: makeFont(size: 28, weight: .bold, rounded: true),
         color: NSColor(srgbRed: 1, green: 1, blue: 1, alpha: 1),
         alignment: .center
     )
@@ -791,84 +564,6 @@ func drawOutroCard(
     ctx.setStrokeColor(CGColor(colorSpace: Palette.cs, components: [0.11, 0.125, 0.15, 0.10])!)
     ctx.setLineWidth(1.5)
     ctx.strokePath()
-    ctx.restoreGState()
-}
-
-func drawFooterBar(
-    icon: CGImage?,
-    chapterText: String,
-    chapterAlpha: CGFloat,
-    layout: StageLayout,
-    in ctx: CGContext
-) {
-    let cs = Palette.cs
-    let leftX = layout.stageRect.minX
-    let midY = layout.footerMidY
-
-    // Left: App icon + clean tagline (Nod footer bar signature)
-    let iconSize: CGFloat = 68
-    let iconRect = CGRect(x: leftX, y: midY - iconSize / 2.0, width: iconSize, height: iconSize)
-    if let icon {
-        let iconPath = CGPath(roundedRect: iconRect, cornerWidth: 16, cornerHeight: 16, transform: nil)
-        ctx.saveGState()
-        ctx.setShadow(
-            offset: CGSize(width: 0, height: -4),
-            blur: 14,
-            color: CGColor(colorSpace: cs, components: [0.11, 0.125, 0.15, 0.15])!
-        )
-        ctx.addPath(iconPath)
-        ctx.setFillColor(Palette.pureWhite)
-        ctx.fillPath()
-        ctx.restoreGState()
-
-        ctx.saveGState()
-        ctx.addPath(iconPath)
-        ctx.clip()
-        ctx.draw(icon, in: iconRect)
-        ctx.restoreGState()
-    }
-
-    _ = drawText(
-        "Open-source personal superhero on your Mac",
-        in: ctx,
-        at: CGPoint(x: leftX + iconSize + 26, y: midY - 14),
-        font: makeFont(size: 38, weight: .medium, rounded: true),
-        color: Palette.ink,
-        alignment: .left,
-        kern: -0.7
-    )
-
-    // Right: understated chapter indicator pill (never obstructs top-left or app content)
-    guard !chapterText.isEmpty && chapterAlpha > 0.01 else { return }
-    let font = makeFont(size: 23, weight: .semibold, rounded: true)
-    let attr = NSAttributedString(string: chapterText, attributes: [.font: font])
-    let textW = CTLineGetBoundsWithOptions(CTLineCreateWithAttributedString(attr), [.useGlyphPathBounds]).width
-    let pillW = textW + 58
-    let pillH: CGFloat = 48
-    let pillRect = CGRect(x: layout.stageRect.maxX - pillW, y: midY - pillH / 2.0, width: pillW, height: pillH)
-    let pillPath = CGPath(roundedRect: pillRect, cornerWidth: pillH / 2.0, cornerHeight: pillH / 2.0, transform: nil)
-
-    ctx.saveGState()
-    ctx.setAlpha(chapterAlpha)
-    ctx.addPath(pillPath)
-    ctx.setFillColor(Palette.pureWhite)
-    ctx.fillPath()
-    ctx.addPath(pillPath)
-    ctx.setStrokeColor(Palette.line)
-    ctx.setLineWidth(1.5)
-    ctx.strokePath()
-
-    ctx.setFillColor(Palette.accentBlue)
-    ctx.fillEllipse(in: CGRect(x: pillRect.minX + 18, y: pillRect.midY - 5, width: 10, height: 10))
-
-    _ = drawText(
-        chapterText,
-        in: ctx,
-        at: CGPoint(x: pillRect.minX + 38, y: pillRect.midY - 8),
-        font: font,
-        color: Palette.muted,
-        alignment: .left
-    )
     ctx.restoreGState()
 }
 
@@ -885,7 +580,6 @@ func frameImage(for scene: PreparedScene, localTime: Double) -> CGImage? {
 
 func renderScene(
     scene: PreparedScene,
-    isFirstScene: Bool,
     localTime: Double,
     alpha: CGFloat,
     in ctx: CGContext,
@@ -895,57 +589,53 @@ func renderScene(
 ) {
     let progress = max(0.0, min(1.0, localTime / max(scene.totalDuration, 0.01)))
 
-    // Scene 1 opens with a brief Nod-style "Opening ironpet..." splash beat
-    if isFirstScene {
-        let splashHold = 1.25
-        let splashFade = 0.40
-        if localTime < splashHold + splashFade {
-            let splashAlpha = localTime < splashHold ? 1.0 : CGFloat(1.0 - smoothstep((localTime - splashHold) / splashFade))
-            drawOpeningSplashCard(
-                icon: icon,
-                in: ctx,
-                cardRect: layout.cardRect,
-                cornerRadius: layout.cardRadius,
-                alpha: alpha * splashAlpha,
-                progress: localTime / splashHold
-            )
-        }
-        if localTime >= splashHold {
-            let clipIn = CGFloat(smoothstep((localTime - splashHold) / splashFade))
-            let shifted = max(0.0, localTime - splashHold)
-            if let img = frameImage(for: scene, localTime: shifted) {
-                let zoom = 1.0 + CGFloat(progress) * 0.015
-                drawClipCard(image: img, in: ctx, cardRect: layout.cardRect, cornerRadius: layout.cardRadius, alpha: alpha * clipIn, zoom: zoom)
-            }
-        }
-        return
-    }
-
     if scene.spec.isOutro == true {
-        let split = scene.totalDuration * 0.56
+        let split = scene.totalDuration * 0.68
         if localTime < split {
-            let fadeOut = localTime > (split - 0.45) ? CGFloat(1.0 - smoothstep((localTime - (split - 0.45)) / 0.45)) : 1.0
+            let fadeOut = localTime > (split - 0.42) ? CGFloat(1.0 - smoothstep((localTime - (split - 0.42)) / 0.42)) : 1.0
             if let img = frameImage(for: scene, localTime: localTime) {
-                drawClipCard(image: img, in: ctx, cardRect: layout.cardRect, cornerRadius: layout.cardRadius, alpha: alpha * fadeOut, zoom: 1.0 + CGFloat(progress) * 0.015)
+                drawClipCard(
+                    image: img,
+                    in: ctx,
+                    area: layout.windowArea,
+                    cornerRadius: layout.cardRadius,
+                    alpha: alpha * fadeOut,
+                    zoom: 1.0 + CGFloat(progress) * 0.012
+                )
             }
         }
-        if localTime >= (split - 0.35) {
-            let outroLocal = (localTime - (split - 0.35)) / max(scene.totalDuration - (split - 0.35), 0.1)
-            let fadeIn = CGFloat(smoothstep(min(1.0, (localTime - (split - 0.35)) / 0.45)))
-            drawOutroCard(icon: icon, petsStrip: petsStrip, in: ctx, cardRect: layout.cardRect, cornerRadius: layout.cardRadius, alpha: alpha * fadeIn, localProgress: outroLocal)
+        if localTime >= (split - 0.32) {
+            let outroLocal = (localTime - (split - 0.32)) / max(scene.totalDuration - (split - 0.32), 0.1)
+            let fadeIn = CGFloat(smoothstep(min(1.0, (localTime - (split - 0.32)) / 0.42)))
+            drawOutroCard(
+                icon: icon,
+                petsStrip: petsStrip,
+                in: ctx,
+                area: layout.windowArea,
+                cornerRadius: layout.cardRadius,
+                alpha: alpha * fadeIn,
+                localProgress: outroLocal
+            )
         }
         return
     }
 
     if let img = frameImage(for: scene, localTime: localTime) {
-        let zoom = 1.0 + CGFloat(progress) * 0.015
-        drawClipCard(image: img, in: ctx, cardRect: layout.cardRect, cornerRadius: layout.cardRadius, alpha: alpha, zoom: zoom)
+        let zoom = 1.0 + CGFloat(progress) * 0.012
+        drawClipCard(
+            image: img,
+            in: ctx,
+            area: layout.windowArea,
+            cornerRadius: layout.cardRadius,
+            alpha: alpha,
+            zoom: zoom
+        )
     }
 }
 
-// MARK: - Clean Full-Bleed Light-Mode Poster (Nod style: clean app UI, no corner pills)
+// MARK: - Poster JPEG
 
-func writeJPEG(_ image: CGImage, to url: URL, quality: CGFloat = 0.88) {
+func writeJPEG(_ image: CGImage, to url: URL, quality: CGFloat = 0.92) {
     guard let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.jpeg" as CFString, 1, nil) else {
         die("failed to create JPEG destination \(url.path)")
     }
@@ -955,76 +645,51 @@ func writeJPEG(_ image: CGImage, to url: URL, quality: CGFloat = 0.88) {
     }
 }
 
-func renderCleanPoster(repoRoot: String, width: Int, height: Int, outURL: URL) {
+func renderCleanPoster(repoRoot: String, backdrop: CGImage, icon: CGImage?, layout: StageLayout, outURL: URL) {
+    let width = Int(layout.width)
+    let height = Int(layout.height)
     let ctx = createContext(width: width, height: height)
-    let w = CGFloat(width)
-    let h = CGFloat(height)
 
-    // Prefer the dedicated crisp 16:9 full-bleed light-mode Chat window (Nod poster style)
+    ctx.draw(backdrop, in: CGRect(x: 0, y: 0, width: layout.width, height: layout.height))
+
     let heroPosterPath = "\(repoRoot)/web/public/videos/hero-poster.jpg"
+    let fallbackPath = "\(repoRoot)/web/public/videos/memory.jpg"
     if let full = loadCGImage(heroPosterPath) {
-        ctx.setFillColor(Palette.pureWhite)
-        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        // Place the crisp 16:9 chat window generously inside the desktop area
+        let padX: CGFloat = 64
+        let padY: CGFloat = 24
+        let availW = layout.width - padX * 2
+        let availH = layout.height - layout.menuBarHeight - padY * 2
         let imgW = CGFloat(full.width)
         let imgH = CGFloat(full.height)
-        let scale = max(w / imgW, h / imgH)
-        let drawW = imgW * scale
-        let drawH = imgH * scale
-        ctx.draw(full, in: CGRect(x: (w - drawW) / 2.0, y: (h - drawH) / 2.0, width: drawW, height: drawH))
-        guard let cgImage = ctx.makeImage() else { die("failed to create poster image") }
-        writeJPEG(cgImage, to: outURL, quality: 0.90)
-        return
-    }
-
-    // Fallback: clean bright light-mode studio composition
-    ctx.setFillColor(Palette.petSurface)
-    ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
-
-    // Subtle soft ambient highlight in top-left and bottom-right
-    let hl = [
-        CGColor(colorSpace: Palette.cs, components: [1.0, 1.0, 1.0, 0.72])!,
-        CGColor(colorSpace: Palette.cs, components: [1.0, 1.0, 1.0, 0.0])!,
-    ] as CFArray
-    if let g = CGGradient(colorsSpace: Palette.cs, colors: hl, locations: [0, 1]) {
-        ctx.drawRadialGradient(g, startCenter: CGPoint(x: w * 0.2, y: h * 0.85), startRadius: 0, endCenter: CGPoint(x: w * 0.2, y: h * 0.85), endRadius: w * 0.65, options: [])
-    }
-
-    // Crisp light-mode macOS window (Chat or Memory) cleanly composed on the left/center
-    let mainPath = "\(repoRoot)/web/public/videos/memory.jpg"
-    let petPath = "\(repoRoot)/web/public/videos/pet.jpg"
-
-    if let rawMain = loadCGImage(mainPath) {
-        let (mainImg, _) = trimmedWindowClip(rawMain)
-        let targetH = h - 72
-        let scale = targetH / CGFloat(mainImg.height)
-        let cardW = CGFloat(mainImg.width) * scale
-        let cardH = targetH
-        let cardRect = CGRect(x: 42, y: (h - cardH) / 2.0, width: cardW, height: cardH)
-        drawClipCard(image: rawMain, in: ctx, cardRect: cardRect, cornerRadius: 20, alpha: 1.0, zoom: 1.0)
-    }
-
-    // Light-mode Ghost + speech bubble cleanly integrated on the right-bottom (zero dark box!)
-    if let petImg = loadCGImage(petPath) {
-        let pipW: CGFloat = 576
-        let pipH = pipW * CGFloat(petImg.height) / CGFloat(petImg.width)
-        let pipRect = CGRect(x: w - pipW - 36, y: 42, width: pipW, height: pipH)
-        let pipPath = CGPath(roundedRect: pipRect, cornerWidth: 20, cornerHeight: 20, transform: nil)
-
-        drawFloatingCardBase(in: ctx, rect: pipRect, radius: 20, fill: Palette.petSurface, alpha: 1.0)
+        let scale = min(availW / imgW, availH / imgH)
+        let cardW = (imgW * scale).rounded()
+        let cardH = (imgH * scale).rounded()
+        let cardRect = CGRect(
+            x: (layout.width - cardW) / 2.0,
+            y: padY + (availH - cardH) / 2.0,
+            width: cardW,
+            height: cardH
+        )
+        drawFloatingCardBase(in: ctx, rect: cardRect, radius: layout.cardRadius, fill: Palette.pureWhite, alpha: 1.0)
+        let p = CGPath(roundedRect: cardRect, cornerWidth: layout.cardRadius, cornerHeight: layout.cardRadius, transform: nil)
         ctx.saveGState()
-        ctx.addPath(pipPath)
+        ctx.addPath(p)
         ctx.clip()
-        ctx.draw(petImg, in: pipRect)
+        ctx.draw(full, in: cardRect)
         ctx.restoreGState()
-
-        ctx.addPath(pipPath)
-        ctx.setStrokeColor(CGColor(colorSpace: Palette.cs, components: [0.11, 0.125, 0.15, 0.10])!)
+        ctx.addPath(p)
+        ctx.setStrokeColor(CGColor(colorSpace: Palette.cs, components: [0.11, 0.125, 0.15, 0.12])!)
         ctx.setLineWidth(1.5)
         ctx.strokePath()
+    } else if let raw = loadCGImage(fallbackPath) {
+        drawClipCard(image: raw, in: ctx, area: layout.windowArea, cornerRadius: layout.cardRadius, alpha: 1.0, zoom: 1.0)
     }
 
+    drawMenuBar(icon: icon, chapterText: "Local on Mac", chapterAlpha: 1.0, layout: layout, in: ctx)
+
     guard let cgImage = ctx.makeImage() else { die("failed to create poster image") }
-    writeJPEG(cgImage, to: outURL, quality: 0.90)
+    writeJPEG(cgImage, to: outURL, quality: 0.92)
 }
 
 func makePixelBuffer(from ctx: CGContext, pool: CVPixelBufferPool, width: Int, height: Int) -> CVPixelBuffer? {
@@ -1065,21 +730,18 @@ let layout = StageLayout(width: CGFloat(width), height: CGFloat(height))
 let iconImage = loadCGImage("\(manifest.repoRoot)/Resources/icon-1024.png")
 let petsStripImage = loadCGImage("\(manifest.repoRoot)/docs/screenshots/pets.png")
 
-// 0. Pre-render the tactile editorial collage backdrop once
-let stageW = Int(layout.stageRect.width.rounded())
-let stageH = Int(layout.stageRect.height.rounded())
-let collageForVideo = renderCollageBackdrop(width: stageW, height: stageH)
+// 0. Pre-render clean daylight macOS studio wallpaper once
+let backdrop = renderStudioBackdrop(width: width, height: height)
 
 if let backdropURL {
-    let fullBackdrop = renderCollageBackdrop(width: width, height: height)
-    writeJPEG(fullBackdrop, to: backdropURL, quality: 0.88)
+    writeJPEG(backdrop, to: backdropURL, quality: 0.90)
     print("Wrote stage backdrop: \(backdropURL.path)")
 }
 
 // 1. Prepare scenes and exact timeline from actual TTS audio durations
 var scenes: [PreparedScene] = []
 var cursor: Double = 0.0
-let crossfade: Double = 0.45
+let crossfade: Double = 0.40
 
 for spec in manifest.scenes {
     let audioURL = URL(fileURLWithPath: spec.audioPath)
@@ -1095,8 +757,8 @@ for spec in manifest.scenes {
         let dur = CMTimeGetSeconds(asset.duration)
         let gen = AVAssetImageGenerator(asset: asset)
         gen.appliesPreferredTrackTransform = true
-        gen.requestedTimeToleranceBefore = CMTime(seconds: 0.12, preferredTimescale: 600)
-        gen.requestedTimeToleranceAfter = CMTime(seconds: 0.12, preferredTimescale: 600)
+        gen.requestedTimeToleranceBefore = CMTime(seconds: 0.015, preferredTimescale: 600)
+        gen.requestedTimeToleranceAfter = CMTime(seconds: 0.015, preferredTimescale: 600)
         loadedClips.append(LoadedClip(asset: asset, duration: dur, generator: gen))
     }
     scenes.append(PreparedScene(
@@ -1125,11 +787,11 @@ for scene in scenes {
 }
 try vttLines.joined(separator: "\n").write(to: vttURL, atomically: true, encoding: .utf8)
 
-// 3. Render clean full-bleed light-mode poster JPEG
-renderCleanPoster(repoRoot: manifest.repoRoot, width: width, height: height, outURL: posterURL)
+// 3. Render crisp poster JPEG
+renderCleanPoster(repoRoot: manifest.repoRoot, backdrop: backdrop, icon: iconImage, layout: layout, outURL: posterURL)
 print("Wrote poster: \(posterURL.path)")
 
-// 4. Render silent H.264 video to a temporary file
+// 4. Render high-quality H.264 video (6.5 Mbps High profile for razor-sharp macOS UI text)
 let tempVideoURL = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-intro-video-\(UUID().uuidString).mp4")
 try? FileManager.default.removeItem(at: tempVideoURL)
 
@@ -1139,9 +801,10 @@ let videoSettings: [String: Any] = [
     AVVideoWidthKey: width,
     AVVideoHeightKey: height,
     AVVideoCompressionPropertiesKey: [
-        AVVideoAverageBitRateKey: 2_200_000,
+        AVVideoAverageBitRateKey: 6_500_000,
         AVVideoMaxKeyFrameIntervalKey: fps * 2,
         AVVideoProfileLevelKey: AVVideoProfileLevelH264HighAutoLevel,
+        AVVideoAllowFrameReorderingKey: true,
     ],
 ]
 let videoInput = AVAssetWriterInput(mediaType: .video, outputSettings: videoSettings)
@@ -1160,7 +823,6 @@ writer.startSession(atSourceTime: .zero)
 
 let ctx = createContext(width: width, height: height)
 guard let pool = adaptor.pixelBufferPool else { die("missing pixelBufferPool") }
-let stageClipPath = CGPath(roundedRect: layout.stageRect, cornerWidth: layout.stageRadius, cornerHeight: layout.stageRadius, transform: nil)
 
 for frameIdx in 0..<totalFrames {
     let t = Double(frameIdx) / Double(fps)
@@ -1172,17 +834,10 @@ for frameIdx in 0..<totalFrames {
         let w = CGFloat(width)
         let h = CGFloat(height)
 
-        // 1. Clean warm snow-paper outer canvas matching website background (#FAF9F7)
-        ctx.setFillColor(Palette.pageSurface)
-        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
+        // 1. Clean full-frame macOS daylight studio wallpaper
+        ctx.draw(backdrop, in: CGRect(x: 0, y: 0, width: w, height: h))
 
-        // 2. Top rounded editorial collage mat
-        ctx.saveGState()
-        ctx.addPath(stageClipPath)
-        ctx.clip()
-        ctx.draw(collageForVideo, in: layout.stageRect)
-
-        // Find active scene (and optional outgoing scene for smooth crossfade)
+        // 2. Active scene (and outgoing scene during smooth crossfade)
         var currentIdx = scenes.count - 1
         for i in 0..<scenes.count {
             if t >= scenes[i].startTime && t < scenes[i].startTime + scenes[i].totalDuration {
@@ -1193,15 +848,14 @@ for frameIdx in 0..<totalFrames {
         let cur = scenes[currentIdx]
         let localT = t - cur.startTime
 
-        var footerBadge = cur.spec.badge
-        var footerBadgeAlpha: CGFloat = 1.0
+        var chapterText = cur.spec.badge
+        var chapterAlpha: CGFloat = 1.0
 
         if currentIdx > 0 && localT < crossfade {
             let prev = scenes[currentIdx - 1]
             let p = smoothstep(localT / crossfade)
             renderScene(
                 scene: prev,
-                isFirstScene: currentIdx - 1 == 0,
                 localTime: prev.totalDuration - 0.02,
                 alpha: CGFloat(1.0 - p),
                 in: ctx,
@@ -1211,7 +865,6 @@ for frameIdx in 0..<totalFrames {
             )
             renderScene(
                 scene: cur,
-                isFirstScene: false,
                 localTime: localT,
                 alpha: CGFloat(p),
                 in: ctx,
@@ -1220,17 +873,16 @@ for frameIdx in 0..<totalFrames {
                 petsStrip: petsStripImage
             )
             if p < 0.5 {
-                footerBadge = prev.spec.badge
-                footerBadgeAlpha = CGFloat(1.0 - p * 2.0)
+                chapterText = prev.spec.badge
+                chapterAlpha = CGFloat(1.0 - p * 2.0)
             } else {
-                footerBadge = cur.spec.badge
-                footerBadgeAlpha = CGFloat((p - 0.5) * 2.0)
+                chapterText = cur.spec.badge
+                chapterAlpha = CGFloat((p - 0.5) * 2.0)
             }
         } else {
-            let fadeIn = currentIdx == 0 && localT < 0.30 ? CGFloat(smoothstep(localT / 0.30)) : 1.0
+            let fadeIn = currentIdx == 0 && localT < 0.25 ? CGFloat(smoothstep(localT / 0.25)) : 1.0
             renderScene(
                 scene: cur,
-                isFirstScene: currentIdx == 0,
                 localTime: localT,
                 alpha: fadeIn,
                 in: ctx,
@@ -1239,27 +891,20 @@ for frameIdx in 0..<totalFrames {
                 petsStrip: petsStripImage
             )
             if cur.spec.isOutro == true {
-                let split = cur.totalDuration * 0.56
-                if localT > split - 0.45 {
-                    footerBadgeAlpha = CGFloat(max(0.0, 1.0 - smoothstep((localT - (split - 0.45)) / 0.45)))
+                let split = cur.totalDuration * 0.68
+                if localT > split - 0.42 {
+                    chapterAlpha = CGFloat(max(0.0, 1.0 - smoothstep((localT - (split - 0.42)) / 0.42)))
                 }
             } else {
-                footerBadgeAlpha = fadeIn
+                chapterAlpha = fadeIn
             }
         }
-        ctx.restoreGState()
 
-        // Subtle crisp hairline around the rounded collage mat
-        ctx.addPath(stageClipPath)
-        ctx.setStrokeColor(CGColor(colorSpace: Palette.cs, components: [0.11, 0.125, 0.15, 0.10])!)
-        ctx.setLineWidth(1.0)
-        ctx.strokePath()
-
-        // 3. Clean Nod-style bottom branding bar on snow-paper canvas
-        drawFooterBar(
+        // 3. Crisp macOS menu bar at top with understated chapter pill (leaves bottom 100% clear)
+        drawMenuBar(
             icon: iconImage,
-            chapterText: footerBadge,
-            chapterAlpha: footerBadgeAlpha,
+            chapterText: chapterText,
+            chapterAlpha: chapterAlpha,
             layout: layout,
             in: ctx
         )

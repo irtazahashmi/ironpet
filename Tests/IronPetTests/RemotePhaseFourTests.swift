@@ -187,7 +187,8 @@ final class RemotePhaseFourTests: XCTestCase {
         XCTAssertEqual(none.status, 404)
         for path in ["mic-000.wav", "them-000.wav", "audio", "audio/mic-000.wav", "../2026-11-14-1400/mic-000.wav"] {
             let reply = try await get("/v1/meetings/2026-11-14-1400/\(path)")
-            XCTAssertEqual(reply.status, 404, path)
+            // `audio` is the desktop app's route (compressed audio, this computer only), so a phone is refused there, not told it is absent.
+            XCTAssertEqual(reply.status, path == "audio" ? 403 : 404, path)
             XCTAssertFalse(String(decoding: reply.data, as: UTF8.self).contains("RIFF"), path)
         }
         let escape = try await get("/v1/meetings/..%2F..%2Fetc/transcript")

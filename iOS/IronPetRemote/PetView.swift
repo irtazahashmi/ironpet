@@ -21,7 +21,14 @@ struct PetView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     hero
+                    if model.pet == nil, model.localOnly, model.loaded {
+                        Text(PetModel.notSynced).foregroundStyle(.secondary).accessibilityIdentifier("pet-not-synced")
+                    }
                     ForEach(model.bubbles) { BubbleCard(bubble: $0, model: model) }
+                    if let notice = model.notice {
+                        Text(notice).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityIdentifier("pet-notice")
+                    }
                     tricks
                     TodayList(model: today, open: open)
                 }
@@ -195,6 +202,9 @@ struct TodayList: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("today-kind")
+            if model.today == nil, model.localOnly, model.loaded {
+                Text(TodayModel.notSynced).foregroundStyle(.secondary).accessibilityIdentifier("today-not-synced")
+            }
             if let today = model.today {
                 if today.isEmpty { Text(model.kind == .brief ? "Nothing needs you this morning." : "Quiet day: nothing finished or closed today.").foregroundStyle(.secondary) }
                 ForEach(today.sections.filter { !$0.items.isEmpty }) { section in

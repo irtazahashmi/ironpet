@@ -125,9 +125,12 @@ final class SyncLoopTests: XCTestCase {
         let peer = DatabasePeer(mac)
         peer.unreachable = true
         let loop = SyncLoop(local: phone, peer: peer, interval: .milliseconds(100), debounce: .seconds(3600))
+        var failures = 0
+        loop.onFailed = { _ in failures += 1 }
         loop.start()
         await poll { loop.lastError != nil }
         XCTAssertNil(loop.lastSynced)
+        XCTAssertGreaterThan(failures, 0, "each failed run is reported to the owner")
 
         peer.unreachable = false
         await poll { loop.lastSynced != nil }

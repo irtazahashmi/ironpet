@@ -35,6 +35,9 @@ final class HookInstallerTests: XCTestCase {
     }
 
     func testInstallsOnlyTheChosenAgent() throws {
+        #if os(Windows)
+        throw XCTSkip("runs the installed hook as a #!/bin/sh script")
+        #endif
         try writeClaudeSettings()
         XCTAssertEqual(try installer.install([.claude]), [claude])
         XCTAssertTrue(installer.isInstalled(.claude))
@@ -125,6 +128,9 @@ final class HookInstallerTests: XCTestCase {
     }
 
     func testHookReportsExternalSessionsButSkipsChatsRunOverACP() throws {
+        #if os(Windows)
+        throw XCTSkip("runs the installed hook as a #!/bin/sh script")
+        #endif
         XCTAssertEqual(try runHook(source: "claude", event: "Stop", env: [:]).calls, 1)
         XCTAssertEqual(try runHook(source: "cursor", event: "stop", env: [:]).output.trimmingCharacters(in: .whitespacesAndNewlines), "{}")
         XCTAssertEqual(try runHook(source: "claude", event: "Stop", env: ["IRONPET_ACP_RUN": "1"]).calls, 0)
@@ -200,6 +206,9 @@ final class HookInstallerTests: XCTestCase {
     }
 
     func testHookReplyIsJSONForAgentsThatParseStdout() throws {
+        #if os(Windows)
+        throw XCTSkip("runs the installed hook as a #!/bin/sh script")
+        #endif
         for source in ["codex", "gemini", "copilot", "pi", "cursor"] {
             XCTAssertEqual(try runHook(source: source, event: "Stop", env: [:]).output.trimmingCharacters(in: .whitespacesAndNewlines), "{}", source)
         }

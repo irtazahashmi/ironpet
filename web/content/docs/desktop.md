@@ -17,10 +17,11 @@ Agents use it for what only an app's window can do. When a command, an API or a 
 
 ## The tools
 
-Agents get fourteen `desktop_*` MCP tools. The bundled `ironpet-desktop` skill tells them how to use them.
+Agents get fifteen `desktop_*` MCP tools. The bundled `ironpet-desktop` skill tells them how to use them.
 
 | Tool | What it does |
 | --- | --- |
+| `desktop_do(task)` | Hands a whole task to the [desktop agent](#desktop-agent) and waits for it to end. Returns a summary and the actions it took. Returns an error when the user stops it or refuses a question, and when the agent is busy with another request. It works on the front window, and it needs the model you picked for the desktop agent (see below) |
 | `desktop_snapshot(app, window?, root?, role?, text?, depth?, full_text?)` | Reads a window live and returns an outline, one element per line, with a ref on every line. `root` (a ref) reads a subtree, and `role` lists the elements with that role. The outline cuts each element's text at 100 characters. `full_text` returns up to 2,000 characters per element with the line breaks kept, and a `root` that is a single element returns its whole text without it. Use `full_text` with `role` or `root` so the result stays small |
 | `desktop_find(app, window?, role?, name?, value?)` | Lists the elements that match, each with a ref |
 | `desktop_press(ref)` | Performs the element's press action, or its default action (confirm, pick, open) |
@@ -57,6 +58,95 @@ These rules apply whatever the settings say:
 The chat's own approval card still applies on top of this: a `desktop_*` call asks first whatever the agent's mode, unless the agent itself doesn't ask in the mode you picked (Claude Code's bypassPermissions, for example). The **Approve** bubble above applies either way.
 
 The check for words like "send" reads text, so a button with only an icon, or a label in another language, doesn't trigger it. See [SECURITY.md](https://github.com/irtazahashmi/ironpet/blob/main/SECURITY.md) for the limits.
+
+## Desktop agent
+
+A shortcut that does a task on your Mac from one spoken sentence. Press <kbd>⌃⌥D</kbd>, say "scroll down" or "approve this pull request", and stop talking. ironpet ends the recording after 0.9 seconds of quiet, transcribes it and hands the text to a small agent loop that works from the front window's Accessibility tree. The loop is separate from the chat agent and keeps its own short context.
+
+It needs Desktop control and Voice on, and a model. Pick one under **Settings → Screen → Desktop control → Desktop agent → Model**:
+
+| Model | Needs | Default model |
+|---|---|---|
+| Anthropic API key | An Anthropic key from the **API key** drop-down, or the key of the built-in agent when none is picked. | `claude-haiku-5-5`, thinking off, low effort. |
+| OpenAI API key | An OpenAI key, picked the same way. ironpet sends Chat Completions requests and streams the tool calls. | `gpt-5-mini`, low reasoning effort. |
+| ChatGPT plan | The Codex CLI installed and signed in with ChatGPT (`codex login`). | Whatever Codex uses. |
+
+Leave **Model name** blank for the default, or type another model that provider accepts. Changing the provider clears the name. Without a key, or without the Codex CLI, the pill says what is missing and has an **Open Settings** button, and no request is sent. If Codex is installed but not signed in, the pill tells you to run `codex login` in Terminal.
+
+The ChatGPT plan runs `codex app-server` in the background with its shell, web search, plugins, browser and MCP servers turned off, and gives it only the desktop agent's own tools. Each request is an ephemeral, read-only thread in an empty folder. ironpet asks the app-server whether you are signed in and never reads Codex's credential files. A Claude subscription login is not offered, because Anthropic's terms do not allow it for this use.
+
+| Setting | Key | Notes |
+|---|---|---|
+| Shortcut | `hotkeys.desktopAgent` | Default <kbd>⌃⌥D</kbd>. Empty turns it off. Settings → Screen → Desktop control → Desktop agent. |
+| Act while I talk | `desktopControl.actWhileTalking` | Default on. See [Acting while you talk](#acting-while-you-talk). |
+| End of message pause | `desktopControl.agentEndPauseSeconds` | Default 0.9 seconds, 0.3 to 5. How long you stay quiet before the request starts. It applies only when Act while I talk is off or the speech model is still loading. Chat's own pause is separate. |
+| Model provider | `desktopControl.agentProvider` | `anthropic` (default), `openai` or `chatgpt`. |
+| Model name | `desktopControl.agentModel` | Empty (default) uses the provider's default model. |
+
+How a request runs:
+
+- Simple requests skip the model. "Scroll down", "go back", "new tab", "press command shift t", "open Safari", "open apple.com" and "again" run at once.
+- Anything else goes to the model with the window's elements, each with a stable id. The model calls tools (press, set value, focus, type, key, scroll, open app, open URL, click, click at a point, drag, screenshot, wait, wait for reply, done). Each call runs as soon as it finishes streaming, without waiting for the rest of the reply. Waiting for a reply is the exception: it and every call after it start once the model has finished its reply.
+- A screenshot is taken only after blind actions (a click at a point or a drag), at most 3 blind actions in a row and 3 screenshots per request.
+- An orange dot marks the element the agent is about to act on.
+
+Before anything that looks like sending, deleting, paying or typing a password, the dot appears and the pill asks. Say "yes" or press **Yes** to continue. Anything else, including silence, cancels the request. The model can also ask for a confirmation itself. A password field is never typed into: the desktop rules still refuse it after a yes.
+
+To stop, press the shortcut again or press <kbd>⎋</kbd> twice. Touching the keyboard, clicking, scrolling or moving the pointer a long way pauses the request, and the shortcut resumes it. Nothing pauses while a question waits, and the pointer is ignored for 2 seconds after you answer one, so moving to **Yes** does not pause the request. Typing still does.
+
+### Waiting for a reply
+
+For "ask the agent in the chat what the status is", the model sends the question and then calls `wait_for_reply`. ironpet reads the text of that window every 0.4 seconds, with no model call, until text that was not there before has appeared and stayed the same for 2 seconds. The wait lasts 60 seconds at most, or up to 180 seconds when the model asks for more. The model then gets the new text in full and answers from it. When nothing new appears, it gets a "no reply" result. Clocks and counters such as "12s" do not count as new text, and the wait stays on the app it started in.
+
+You can use the Mac during the wait, because the agent presses nothing and your input does not pause it. The shortcut, or <kbd>⎋</kbd> twice, ends the wait and the request. The same works when you talk and the agent starts acting while you speak.
+
+The same app, window, password and screen capture rules as the tools above apply, because the agent uses them.
+
+### Acting while you talk
+
+With **Act while I talk** on, ironpet transcribes on the Mac while you speak and starts acting before you finish. It decodes everything you have said so far with Parakeet v3 every 150 ms and shows the words in the pill. It uses the speech model that voice already downloaded, so there is no second download. Nothing is sent to a server for the transcript.
+
+- ironpet splits what it heard into commands at commas, "and" and "then".
+- A command that is finished and easy to undo runs at once, while you talk. These are opening an app or a web page, scrolling, a new tab, switching tab, back and forward. A command is finished when more words follow it and two decodes in a row agree, or after 150 ms of silence.
+- Any other phrase that skips the model, such as "close tab" or "again", waits for 350 ms of silence. A command that says send, delete, pay or the like never runs early, and goes to the model, which asks first.
+- After 250 ms of silence the rest of the request goes to the model. Its actions are held. They run after 800 ms of silence, or 1.5 seconds when the sentence trails off, as in "open Safari and". If you talk on before that, ironpet drops the request and none of its actions run. It sends a new one at your next pause.
+- Pressing the shortcut again ends the request at once.
+
+The first time, Parakeet loads in the background, and the first load on a Mac compiles the model, which can take minutes. Until it is loaded, and whenever Act while I talk is off, the shortcut records the request and waits out the end pause as described above.
+
+### From the chat
+
+A chat agent can start the same loop with `desktop_do(task)`, for a multi-step task in the front window ("click Merge in the open PR"). The loop shows the same pill and marker, asks before sending, deleting or paying, pauses on your keyboard or mouse, and stops on <kbd>⎋</kbd> twice, or on the shortcut when Voice is on. The tool returns when the loop ends. A task you stop or refuse comes back as an error, so the agent cannot report it as done. A second call while the loop is running, or while the shortcut is recording, returns a busy error. It does not need Voice, only Desktop control and the model you picked for the desktop agent.
+
+### Earlier requests
+
+"No, the other one" and "an hour later" work because each request carries up to 5 earlier ones from the last 10 minutes. For each earlier request ironpet sends your words, a short line per action it took (such as `press "Cancel"` or `open_url "https://example.com/a"`) and the answer it gave. It sends no screen text and no screenshot from an earlier request, and it never sends typed text, password field names or the query part of a web address. A request that waited for a reply is kept as "waited for the reply", with the answer it gave, not the reply text.
+
+This applies to every model you can pick, to requests you speak and to `desktop_do`. A phrase that skips the model, such as "scroll down", is kept too. Noise and a request you talked over are not.
+
+The conversation ends when you stop talking to the agent for 10 minutes, when ironpet quits, or when you choose **New desktop conversation** in the pet's menu. That item shows how many requests it remembers, and is hidden when there are none. Voice mode and the chat have their own memory and do not use this one.
+
+### The timing table
+
+Every request writes one table to the log, with a row per step (listen, transcribe, tree read, each model turn, each action) and two totals, from the shortcut and from your last word. Read it with:
+
+```sh
+log show --last 5m --predicate 'subsystem == "com.ironpet" && category == "desktop-agent"'
+```
+
+When earlier requests are sent along, the table has one more row, `conversation`, with how many. It holds only that count.
+
+A request that listened live has these rows in place of listen and transcribe:
+
+| Row | Meaning |
+|---|---|
+| `first words` | When the first words were heard, in seconds of audio, and how long the decode took |
+| `first early action` | When the first command ran, and whether you were still talking |
+| `model start` | When the model request was sent, with its actions held |
+| `early model request dropped` | You talked on, so the request was thrown away |
+| `held actions released` | When the pause was long enough for the held actions to run |
+
+The table never contains what you said, typed text or element names.
 
 ## The log
 

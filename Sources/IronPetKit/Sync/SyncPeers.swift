@@ -1,9 +1,10 @@
 import Foundation
 
-/// What kind of device a peer is. A phone only pairs to a Mac; a Mac pairs to a phone or another Mac; a watch pairs through its iPhone.
+/// What kind of device a peer is. A phone and a Windows desktop shell pair to a Mac or a Windows host; a Mac pairs to a phone or another Mac; a watch pairs through its iPhone.
 public enum SyncPeerKind: String, Codable, Sendable, CaseIterable {
     case mac
     case phone
+    case windows
     case watch
 }
 

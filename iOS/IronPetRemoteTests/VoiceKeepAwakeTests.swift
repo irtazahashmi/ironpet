@@ -186,3 +186,25 @@ final class VoiceKeepAwakeTests: XCTestCase {
         XCTAssertFalse(app.isIdleTimerDisabled)
     }
 }
+
+/// #928: `PhoneCore` builds the voice model before UIKit has made `UIApplication.shared`. Reading it then held a nil, and the first tap
+/// on the mic crashed in `ScreenAwake.set`. The application is read when the screen is first kept awake, not when the model is built.
+@MainActor
+final class ScreenAwakeLookupTests: XCTestCase {
+    func testTheApplicationIsReadAtTheFirstRecordingNotWhenTheModelIsBuilt() async {
+        let app = FakeApp(false)
+        var reads = 0
+        let original = ScreenAwake.application
+        ScreenAwake.application = { reads += 1; return app }
+        defer { ScreenAwake.application = original }
+        let model = VoiceModel(player: ReplyPlayer(engine: QuietEngine()), defaults: UserDefaults(suiteName: "ScreenAwakeLookupTests")!,
+                               openChannel: { QuietChannel() }, makeMic: { CallMic() })
+        XCTAssertEqual(reads, 0, "building the voice model must not touch the application")
+        await model.micTapped()
+        XCTAssertEqual(model.state, .recording)
+        XCTAssertGreaterThan(reads, 0)
+        XCTAssertEqual(app.history, [true], "the screen stays awake while recording")
+        await model.cancelRecording()
+        XCTAssertEqual(app.history, [true, false])
+    }
+}

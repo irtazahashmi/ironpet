@@ -23,6 +23,7 @@ List only the keys you want to change. Anything missing uses the default.
     "voiceMode": "ctrl+shift+v",
     "dictation": "ctrl+opt+space",
     "replyDraft": "ctrl+opt+r",
+    "desktopAgent": "ctrl+opt+d",
     "copyVersion": ""
   },
   "reminders": { "paused": false, "idleResetMinutes": 5, "snoozeMinutes": 10 },
@@ -41,7 +42,7 @@ List only the keys you want to change. Anything missing uses the default.
   "telegram": { "enabled": false, "allowedUsers": [] },
   "screenCapture": { "enabled": false, "ocr": false, "retentionDays": 30, "excludedApps": [] },
   "review": { "enabled": true, "weekday": 6, "hour": 16, "minute": 0, "projectRules": [] },
-  "desktopControl": { "enabled": false },
+  "desktopControl": { "enabled": false, "actWhileTalking": true, "agentEndPauseSeconds": 0.9, "agentProvider": "anthropic", "agentModel": "" },
   "memory": { "reflect": true, "learnFromMeetings": true, "reflectAgent": null, "reflectModel": null, "digestMinutes": 60, "learnFromScreen": false, "maxClaimsPerEntity": 30, "reflectMaxNotes": 8, "reflectMaxInputChars": 24000, "reflectTimeoutSeconds": 180, "recallBytesMe": 4000, "recallBytesProject": 6000, "recallBytesPeople": 2000, "noteMaxLength": 240 },
   "replyDraft": { "agent": null, "model": null, "myNames": [] },
   "remote": { "enabled": false, "port": 47380, "address": "", "machineName": "" },
@@ -136,6 +137,8 @@ Each `editors` entry has a `name`, a `bundleId` and an optional `urlTemplate`. E
 - Which agents are watched is stored in `integrations.cursorHooks`, `integrations.claudeHooks` and `integrations.hooks` (for the others, such as `{ "codex": true }`; the ids are `codex`, `gemini`, `copilot` and `pi`). Set them with the **Watch** switches in Settings → General → Watch sessions.
 - `integrations.shareMCPSignIns` (off by default) copies your MCP sign-ins into each chat's folder. See [Chat](/docs/chat/#mcp-servers).
 - **Telegram** (`telegram`) is covered in [Telegram](/docs/telegram/). The bot token is not in this file; it's stored in the Keychain.
+
+- **API keys** (`apiKeys`): `keys` lists each saved key's `id` and `title`, and `selected` maps a feature (`voice`, `builtinAnthropic`, `builtinOpenAI`, `builtinOpenRouter`, `desktopAgent`, `composio`) to a key id. Never a key value. Manage them in Settings → API keys; see [API keys](/docs/api-keys/).
 
 ## Updates
 

@@ -44,17 +44,24 @@ package enum BuiltinAgentProvider: String, CaseIterable, Identifiable, Sendable 
 /// The built-in agent's API keys, kept in the secret store (service `ironpet.builtin-agent`, one account per provider). A key is
 /// never written to `~/.ironpet`, to the agent's folder or to a log. It reaches the agent as an environment variable.
 package struct BuiltinAgentKeys: Sendable {
-    package init(store: SecretStore) { self.store = store }
+    /// With `registry` a key is the one selected in Settings, API keys (or an older item that has not moved yet). Without it the key
+    /// is the item of earlier versions, as on a host with no Settings.
+    package init(store: SecretStore, registry: APIKeys? = nil) {
+        self.store = store
+        self.registry = registry
+    }
 
     package static let service = "ironpet.builtin-agent"
 
     package var store: SecretStore
+    package var registry: APIKeys?
 
     /// Keys that never find anything, for owners the app has not wired yet and for tests that need no key.
     package static var unsupported: BuiltinAgentKeys { BuiltinAgentKeys(store: UnsupportedSecretStore()) }
 
     package func load(_ provider: BuiltinAgentProvider) -> String? {
-        store.text(service: Self.service, account: provider.rawValue)
+        if let registry { return registry.value(for: .builtin(provider)) }
+        return store.text(service: Self.service, account: provider.rawValue)
     }
 
     package func isSet(_ provider: BuiltinAgentProvider) -> Bool { load(provider) != nil }
@@ -62,10 +69,12 @@ package struct BuiltinAgentKeys: Sendable {
     /// Stores `key`, replacing any earlier one. A blank key removes it. Returns false when the store refused.
     @discardableResult
     package func save(_ key: String, for provider: BuiltinAgentProvider) -> Bool {
-        store.save(text: key, service: Self.service, account: provider.rawValue)
+        if let registry { return registry.saveOnMain(key, for: .builtin(provider)) }
+        return store.save(text: key, service: Self.service, account: provider.rawValue)
     }
 
     package func delete(_ provider: BuiltinAgentProvider) {
+        if let registry { registry.clearOnMain(.builtin(provider)); return }
         try? store.delete(service: Self.service, account: provider.rawValue)
     }
 
@@ -252,11 +261,29 @@ package enum BuiltinAgent {
     /// The runtime Pi's adapter needs when the Mac has no Node 20 or newer. `BunRuntime` downloads it.
     package static let runtimeSizeBytes: Int64 = 40_000_000
 
+    /// The Pi release file for this computer: a tar.gz on a Mac and on Linux, a zip on Windows.
     package static var assetName: String {
+        #if os(Windows)
+        return "pi-windows-x64.zip"
+        #elseif os(Linux)
         #if arch(arm64)
+        return "pi-linux-arm64.tar.gz"
+        #else
+        return "pi-linux-x64.tar.gz"
+        #endif
+        #elseif arch(arm64)
         return "pi-darwin-arm64.tar.gz"
         #else
         return "pi-darwin-x64.tar.gz"
+        #endif
+    }
+
+    /// The program's file name inside the unpacked release.
+    package static var executableName: String {
+        #if os(Windows)
+        return "pi.exe"
+        #else
+        return "pi"
         #endif
     }
 
@@ -268,7 +295,7 @@ package enum BuiltinAgent {
     nonisolated(unsafe) package static var directoryOverride: URL? // Set only by tests, before they start work.
     /// The unpacked release, replaced as a whole on update.
     package static var installDirectory: URL { directory.appendingPathComponent("pi") }
-    package static var executable: URL { installDirectory.appendingPathComponent("pi") }
+    package static var executable: URL { installDirectory.appendingPathComponent(executableName) }
     /// The release tag of the unpacked build.
     package static var versionFile: URL { directory.appendingPathComponent("version") }
     /// When ironpet last asked GitHub for a newer release.
@@ -507,9 +534,14 @@ package enum BuiltinAgent {
         let work = fm.temporaryDirectory.appendingPathComponent("ironpet-builtin-\(UUID().uuidString)")
         try fm.createDirectory(at: work, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: work) }
+        #if os(Windows)
+        // Windows 10 and later ship bsdtar as tar.exe, which also unpacks zip files.
+        try run("tar.exe", ["-xf", archive.path, "-C", work.path], spawner: spawner)
+        #else
         try run("/usr/bin/tar", ["-xzf", archive.path, "-C", work.path], spawner: spawner)
+        #endif
         let unpacked = work.appendingPathComponent("pi")
-        let program = unpacked.appendingPathComponent("pi")
+        let program = unpacked.appendingPathComponent(executableName)
         guard fm.isExecutableFile(atPath: program.path) else { throw BuiltinAgentError.unpackFailed("the archive has no pi program") }
         // The checksum has passed, so the files are the release the Pi project published. Clear the quarantine flag so macOS
         // does not block the program the first time it runs.
