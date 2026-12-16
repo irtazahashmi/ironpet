@@ -842,6 +842,21 @@ package final class AutomationService {
         guard let id = text(action, "id") else { return "a dashboard action needs the dashboard's id" }
         guard let patch = action["data"] as? [String: Any] else { return "a dashboard action needs data: an object" }
         guard let dashboards else { return "dashboards are not available" }
+        // A dashboard another Mac runs gets the post from this Mac over the network, so the run records the outcome when it ends.
+        // One that Mac cannot take now is refused at once. Nothing waits for it.
+        if !dashboards.runsHere(id) {
+            if let refusal = dashboards.hostRefusal(id) { return "dashboard \(id): \(refusal)" }
+            let agent = Self.owner(a), automation = a.id
+            Task { @MainActor [weak self] in
+                do {
+                    try await dashboards.postHosted(id: id, patch: patch, agent: agent)
+                    self?.record(automation, "ok", "posted to dashboard \(id)")
+                } catch {
+                    self?.record(automation, "failed", "dashboard \(id): \(error.localizedDescription)")
+                }
+            }
+            return nil
+        }
         do {
             try dashboards.post(id: id, patch: patch, agent: Self.owner(a))
             record(a.id, "ok", "posted to dashboard \(id)")
@@ -1163,26 +1178,11 @@ package final class AutomationService {
     /// What the Host picker offers: this Mac first, then the Macs paired with it. A phone cannot host. `current` is kept in the list
     /// when it is none of those, so a picker never drops the host the automation has.
     package func hostChoices(current: String?) -> [HostChoice] {
-        let known = devices()
-        var choices: [HostChoice] = []
-        if let node = store.node ?? known?.thisNode {
-            choices.append(HostChoice(node: node, name: known?.thisName ?? SessionDevices.unknownName, isThisMac: true, state: nil))
-        }
-        let paired = (known.map { Array($0.devices.values) } ?? []).filter { $0.kind == .mac && $0.isPaired }.sorted { $0.name < $1.name }
-        choices += paired.map { HostChoice(node: $0.node, name: $0.name, isThisMac: false, state: $0.state) }
-        if let current, !choices.contains(where: { $0.node == current }) {
-            choices.append(HostChoice(node: current, name: hostName(current), isThisMac: false, state: nil))
-        }
-        return choices
+        HostChoice.choices(known: devices(), node: store.node, current: current)
     }
 
     /// Why an agent may not name `host`, or nil when it is this Mac or a paired Mac. The text names the Macs it can use.
-    package func hostRefusal(_ host: String) -> String? {
-        let usable = hostChoices(current: nil)
-        if usable.contains(where: { $0.node == host }) { return nil }
-        let list = usable.map { "\($0.name) (\($0.node)\($0.isThisMac ? ", this Mac" : ""))" }.joined(separator: ", ")
-        return "\"\(host)\" is not this Mac or a Mac paired with it. Hosts you can use: \(list.isEmpty ? "none" : list)."
-    }
+    package func hostRefusal(_ host: String) -> String? { HostChoice.refusal(host, in: hostChoices(current: nil)) }
 
     /// An agent's create names its host as a Mac this Mac knows. Without one the host is this Mac.
     private func defaultHost(_ args: inout [String: Any]) throws {
@@ -1312,6 +1312,28 @@ private extension Dictionary where Key == String, Value == Any {
 
 /// One entry of the Host picker.
 package struct HostChoice: Equatable, Identifiable {
+    /// This Mac first, then the Macs paired with it, as `known` lists them. A phone cannot host. `current` is kept in the list when it
+    /// is none of those. Automations and dashboards offer the same hosts.
+    package static func choices(known: SessionDevices?, node: String?, current: String?) -> [HostChoice] {
+        var choices: [HostChoice] = []
+        if let node = node ?? known?.thisNode {
+            choices.append(HostChoice(node: node, name: known?.thisName ?? SessionDevices.unknownName, isThisMac: true, state: nil))
+        }
+        let paired = (known.map { Array($0.devices.values) } ?? []).filter { $0.kind == .mac && $0.isPaired }.sorted { $0.name < $1.name }
+        choices += paired.map { HostChoice(node: $0.node, name: $0.name, isThisMac: false, state: $0.state) }
+        if let current, !choices.contains(where: { $0.node == current }) {
+            choices.append(HostChoice(node: current, name: known?.device(current).name ?? SessionDevices.unknownName, isThisMac: false, state: nil))
+        }
+        return choices
+    }
+
+    /// Why `host` is not one of `usable`, or nil when it is. The text names the Macs it can use.
+    package static func refusal(_ host: String, in usable: [HostChoice]) -> String? {
+        if usable.contains(where: { $0.node == host }) { return nil }
+        let list = usable.map { "\($0.name) (\($0.node)\($0.isThisMac ? ", this Mac" : ""))" }.joined(separator: ", ")
+        return "\"\(host)\" is not this Mac or a Mac paired with it. Hosts you can use: \(list.isEmpty ? "none" : list)."
+    }
+
     package var node: String
     package var name: String
     package var isThisMac: Bool

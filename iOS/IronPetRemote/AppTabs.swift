@@ -41,6 +41,8 @@ struct AppTabs: View {
         let dashboards = DashboardsModel(client: client, events: NoEvents(), onUnauthorized: {})
         dashboards.local = LocalDashboards(database: phone.agent.database)
         dashboards.localOnly = true
+        let pairings = { [weak sync = phone.sync] in sync?.pairings ?? [] }
+        dashboards.hostClient = { DashboardHostRoute.resolve(host: $0.host, hostName: $0.hostName, pairings: pairings()).client }
         _dashboards = State(initialValue: dashboards)
         let agents = AgentsModel(client: client, events: NoEvents(), network: phone.sync.health, onUnauthorized: {})
         // A pairing made before node ids were exchanged learns its Mac's node at the first sync, so the node is read at each load.
@@ -203,9 +205,21 @@ struct AppTabs: View {
 
     /// The model of one dashboard that is opened. A tap that sent the pet a prompt switches to the Chat tab.
     private func makeDashboardModel(_ id: String) -> DashboardViewModel {
-        let viewModel = DashboardViewModel(id: id, client: Self.inertClient, events: NoEvents(), onUnauthorized: {})
-        viewModel.local = LocalDashboards(database: phone.agent.database)
-        viewModel.localOnly = true
+        let local = LocalDashboards(database: phone.agent.database)
+        // The Mac that runs the dashboard answers it, whichever Mac the phone chats with. Without a pairing to it, or while it does
+        // not answer, the saved view shows read-only.
+        let saved = (try? local.view(id))?.dashboard
+        let route = DashboardHostRoute.resolve(host: saved?.host, hostName: saved?.hostName, pairings: phone.sync.pairings)
+        let viewModel: DashboardViewModel
+        if let client = route.client {
+            viewModel = DashboardViewModel(id: id, client: client, events: SharedEventSource(EventConnection(client: client)),
+                                           network: phone.sync.health, onUnauthorized: {})
+        } else {
+            viewModel = DashboardViewModel(id: id, client: Self.inertClient, events: NoEvents(), onUnauthorized: {})
+            viewModel.localOnly = true
+        }
+        viewModel.local = local
+        viewModel.hostName = route.hostName
         viewModel.openChat = { tab = .chat }
         viewModel.openLink = { UIApplication.shared.open($0) }
         return viewModel

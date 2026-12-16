@@ -306,11 +306,11 @@ package final class RPCDispatcher {
         }
         addVoid("dashboards.delete", "none", params: "ID") { (p: ID) in try dashboards.delete(p.id) }
         add("dashboards.approve", "POST /v1/dashboards/:id/approve", params: "DashboardDecisionRequest", result: "RemoteDashboard") { (p: DashboardDecisionRequest) in
-            try dashboards.approve(p.id, tokens: p.tokens.map(Set.init))
+            try await dashboards.approveHosted(p.id, tokens: p.tokens.map(Set.init))
             return try dashboards.summary(p.id)
         }
         add("dashboards.deny", "POST /v1/dashboards/:id/deny", params: "DashboardDecisionRequest", result: "RemoteDashboard") { (p: DashboardDecisionRequest) in
-            try dashboards.deny(p.id, tokens: p.tokens.map(Set.init))
+            try await dashboards.denyHosted(p.id, tokens: p.tokens.map(Set.init))
             return try dashboards.summary(p.id)
         }
         add("dashboards.view", "GET /v1/dashboards/:id/view", params: "ID", result: "RemoteDashboardView") { (p: ID) in try await dashboards.view(p.id) }
@@ -323,7 +323,7 @@ package final class RPCDispatcher {
         }
         addVoid("dashboards.close", "POST /v1/dashboards/:id/close", params: "ID") { (p: ID) in dashboards.close(p.id) }
         add("dashboards.data", "none", params: "ID", result: "DashboardData") { (p: ID) in try dashboards.data(p.id) }
-        add("dashboards.post", "none", params: "DashboardPostRequest", result: "DashboardData") { (p: DashboardPostRequest) in try dashboards.post(p) }
+        add("dashboards.post", "none", params: "DashboardPostRequest", result: "DashboardData") { (p: DashboardPostRequest) in try await dashboards.postHosted(p) }
     }
 
     private func registerAutomations() {

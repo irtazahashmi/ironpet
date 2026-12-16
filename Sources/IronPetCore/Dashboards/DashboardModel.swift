@@ -94,12 +94,13 @@ package struct DashboardCapabilities: Codable, Equatable {
 /// `manifest.json`: everything about a dashboard except its code and its data.
 package struct DashboardManifest: Codable, Equatable {
     package init(title: String, icon: String = "square.grid.2x2", color: String = "blue", count: Bool = false,
-                 capabilities: DashboardCapabilities = DashboardCapabilities()) {
+                 capabilities: DashboardCapabilities = DashboardCapabilities(), host: String? = nil) {
         self.title = title
         self.icon = icon
         self.color = color
         self.count = count
         self.capabilities = capabilities
+        self.host = host
     }
 
     package var title: String
@@ -109,8 +110,15 @@ package struct DashboardManifest: Codable, Equatable {
     /// Whether the sidebar icon shows a number: what the script's `count` returns, else the `count` in its data.
     package var count: Bool
     package var capabilities: DashboardCapabilities
+    /// The node (`node_...`) of the Mac that runs the dashboard: its script, its timers and its `storage.json`. Every other device
+    /// shows the view that Mac renders and sends it taps. Missing in a folder written before hosts, which runs on every Mac until the
+    /// store gives it one (`DashboardStore.assignHosts`).
+    package var host: String?
 
-    enum CodingKeys: String, CodingKey { case title, icon, color, count, capabilities }
+    /// Whether this node runs it: its host is that node, or it has none yet. Every dashboard runs where there is no node id.
+    package func runs(on node: String?) -> Bool { host == nil || node == nil || host == node }
+
+    enum CodingKeys: String, CodingKey { case title, icon, color, count, capabilities, host }
 
     package init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -119,6 +127,7 @@ package struct DashboardManifest: Codable, Equatable {
         color = try c.decodeIfPresent(String.self, forKey: .color) ?? "blue"
         count = try c.decodeIfPresent(Bool.self, forKey: .count) ?? false
         capabilities = try c.decodeIfPresent(DashboardCapabilities.self, forKey: .capabilities) ?? DashboardCapabilities()
+        host = try c.decodeIfPresent(String.self, forKey: .host)
     }
 }
 
@@ -159,6 +168,7 @@ package enum DashboardValidator {
         if m.title.count > maxTitle { return "title is longer than \(maxTitle) characters" }
         if !isSymbolName(m.icon) { return "icon must be an SF Symbol name such as chart.bar" }
         if !DashboardColors.names.contains(m.color) { return "color must be one of \(DashboardColors.names.joined(separator: ", "))" }
+        if let host = m.host, let problem = AutomationValidator.hostProblem(host) { return problem }
         if script.utf8.count > maxScriptBytes { return "the script is longer than \(maxScriptBytes / 1024) KiB" }
         let c = m.capabilities
         if c.run.count > maxCommands { return "at most \(maxCommands) commands in capabilities.run" }

@@ -11,7 +11,7 @@ package struct DashboardIDRequest: Codable, Equatable {
 
 package struct CreateDashboardRequest: Codable, Equatable {
     package init(id: String? = nil, title: String, icon: String? = nil, color: String? = nil, count: Bool? = nil,
-                 capabilities: DashboardCapabilities? = nil, script: String, by: String = "user") {
+                 capabilities: DashboardCapabilities? = nil, script: String, by: String = "user", host: String? = nil) {
         self.id = id
         self.title = title
         self.icon = icon
@@ -20,6 +20,7 @@ package struct CreateDashboardRequest: Codable, Equatable {
         self.capabilities = capabilities
         self.script = script
         self.by = by
+        self.host = host
     }
 
     /// Made from the title when missing.
@@ -31,12 +32,14 @@ package struct CreateDashboardRequest: Codable, Equatable {
     package var capabilities: DashboardCapabilities?
     package var script: String
     package var by = "user"
+    /// The node of the Mac that runs it, a Mac paired with this one. Nil is this Mac.
+    package var host: String?
 }
 
 /// A nil field keeps its value.
 package struct UpdateDashboardRequest: Codable, Equatable {
     package init(id: String, title: String? = nil, icon: String? = nil, color: String? = nil, count: Bool? = nil,
-                 capabilities: DashboardCapabilities? = nil, script: String? = nil, by: String = "user") {
+                 capabilities: DashboardCapabilities? = nil, script: String? = nil, by: String = "user", host: String? = nil) {
         self.id = id
         self.title = title
         self.icon = icon
@@ -45,6 +48,7 @@ package struct UpdateDashboardRequest: Codable, Equatable {
         self.capabilities = capabilities
         self.script = script
         self.by = by
+        self.host = host
     }
 
     package var id: String
@@ -55,6 +59,8 @@ package struct UpdateDashboardRequest: Codable, Equatable {
     package var capabilities: DashboardCapabilities?
     package var script: String?
     package var by = "user"
+    /// Moves the dashboard to this Mac's node or a paired Mac's. Nil keeps the host.
+    package var host: String?
 }
 
 /// Approve or deny what a dashboard asks for. `tokens` is the list the caller showed the user (`RemoteDashboard.pendingTokens`).
@@ -200,6 +206,16 @@ package final class DashboardsAPI {
     package var sources: Sources
     /// The host a script gets. Tests replace it.
     package var host: DashboardRuntime.Host?
+    /// Which Mac runs each dashboard and how to reach it. A dashboard hosted on another Mac is only viewed from here.
+    package var hosting = DashboardHosting.paired
+    /// The host's own summary of each dashboard it runs that another Mac hosts: its approval, pending list and count. This Mac's
+    /// `approvals.json` never decides for a dashboard it does not run.
+    private var hostSummaries: [String: RemoteDashboard] = [:]
+    /// Reads the view of a dashboard hosted elsewhere every few seconds while the Mac's window has it open.
+    private var watchers: [String: Task<Void, Never>] = [:]
+    private var watched: [String: RemoteDashboardView] = [:]
+    /// How often the window re-reads a dashboard that another Mac runs. Tests shorten it.
+    package var watchInterval: Duration = .seconds(2)
 
     private var forwarding: [ChangeToken] = []
     private var counts: [String: Int] = [:] {
@@ -262,6 +278,57 @@ package final class DashboardsAPI {
         }, change: sources.change)
     }
 
+    // MARK: Hosts
+
+    /// Where the dashboard runs, from this Mac, with a client for the host. Reading the client may touch the Keychain, so the lists
+    /// and summaries use `hostedElsewhere` instead.
+    package func placement(_ id: String) -> DashboardPlacement {
+        hosting.placement(host: store.dashboard(id)?.manifest.host)
+    }
+
+    /// The node and name of the Mac that runs the dashboard when that is not this one. Nil when this Mac runs it. Names are kept for
+    /// a few seconds, as the lists ask for them on every redraw.
+    private func hostedElsewhere(_ id: String) -> (node: String, name: String)? {
+        guard let host = store.dashboard(id)?.manifest.host, let own = hosting.node(), host != own else { return nil }
+        if let known = hostNames[host], Date().timeIntervalSince(known.at) < 5 { return (host, known.name) }
+        let name = hosting.name(host)
+        hostNames[host] = (name, Date())
+        return (host, name)
+    }
+
+    private var hostNames: [String: (name: String, at: Date)] = [:]
+
+    /// True when this Mac runs the dashboard: it is hosted here or has no host yet.
+    package func runsHere(_ id: String) -> Bool { hostedElsewhere(id) == nil }
+
+    /// The text for a call that needs the host, or nil when this Mac is the host or can reach it.
+    package func hostRefusal(_ id: String) -> String? {
+        guard case .viewer(_, let name, let client) = placement(id) else { return nil }
+        return client == nil ? Self.unreachable(name) : nil
+    }
+
+    /// "runs on <name>, not reachable", for a refused write and a tap.
+    package nonisolated static func unreachable(_ name: String) -> String { RemoteDashboardView.notReachable(name) }
+
+    /// What the Host picker offers for a dashboard: this Mac, then the Macs paired with it.
+    package func hostChoices(for id: String) throws -> [HostChoice] {
+        guard let dashboard = store.dashboard(id) else { throw APIError.notFound("no dashboard \(id)") }
+        return HostChoice.choices(known: hosting.devices(), node: hosting.node(), current: dashboard.manifest.host)
+    }
+
+    /// Moves the dashboard to the Mac `node`: that Mac runs it from the next sync and this one stops. Nothing in the storage is copied.
+    /// A host is this Mac or a Mac paired with it. `agent` nil is the user at the dashboard's menu.
+    package func setHost(_ id: String, _ node: String, agent: AgentID? = nil) throws {
+        guard store.dashboard(id) != nil else { throw APIError.notFound("no dashboard \(id)") }
+        if let problem = AutomationValidator.hostProblem(node) { throw APIError.invalid(problem) }
+        if let current = store.dashboard(id)?.manifest.host, current == node { return }
+        if let refusal = HostChoice.refusal(node, in: HostChoice.choices(known: hosting.devices(), node: hosting.node(), current: nil)) {
+            throw APIError.invalid(refusal)
+        }
+        try store.setHost(id, node, agent: agent)
+        if !runsHere(id) { discardInstances(of: id) }
+    }
+
     // MARK: Reading
 
     package func list() -> [RemoteDashboard] { store.dashboards.map(summary) }
@@ -269,8 +336,12 @@ package final class DashboardsAPI {
     package func get(_ id: String) throws -> DashboardDetail {
         guard let dashboard = store.dashboard(id) else { throw APIError.notFound("no dashboard \(id)") }
         let data = (try? JSONSerialization.data(withJSONObject: store.data(id), options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-        return DashboardDetail(dashboard: summary(dashboard), manifest: dashboard.manifest, script: dashboard.script, data: data,
-                               problem: store.problems[id], undecided: store.undecided(id).sorted(), decided: store.wasDecided(id))
+        let info = summary(dashboard)
+        // The host decides what is approved, so a viewer lists what the host listed.
+        let viewing = !runsHere(id)
+        return DashboardDetail(dashboard: info, manifest: dashboard.manifest, script: dashboard.script, data: data,
+                               problem: store.problems[id], undecided: viewing ? info.pendingTokens : store.undecided(id).sorted(),
+                               decided: viewing ? info.decided : store.wasDecided(id))
     }
 
     /// Every dashboard's saved state, for the pet to answer from.
@@ -294,12 +365,26 @@ package final class DashboardsAPI {
 
     private func summary(_ dashboard: Dashboard) -> RemoteDashboard {
         let id = dashboard.id
+        let manifest = dashboard.manifest
+        let count = DashboardCount.value(showsCount: manifest.showsCountFlag, reported: counts[id], data: store.data(id))
+        if let (_, name) = hostedElsewhere(id) {
+            // Only the host's `approvals.json` counts. Until the host has answered, nothing is offered for a decision here.
+            var info = RemoteDashboard(id: id, title: manifest.title, icon: manifest.icon, color: manifest.color, showsCount: manifest.showsCountFlag,
+                                       count: count, capabilities: manifest.capabilities.rows(newTokens: []), host: manifest.host, hostName: name)
+            if let theirs = hostSummaries[id] {
+                info.approval = theirs.approval
+                info.capabilities = theirs.capabilities
+                info.pendingTokens = theirs.pendingTokens
+                info.decided = theirs.decided
+                info.count = manifest.showsCountFlag ? theirs.count ?? count : nil
+            }
+            return info
+        }
         let undecided = store.undecided(id)
-        let count = DashboardCount.value(showsCount: dashboard.manifest.showsCountFlag, reported: counts[id], data: store.data(id))
-        return RemoteDashboard(id: id, title: dashboard.manifest.title, icon: dashboard.manifest.icon, color: dashboard.manifest.color,
-                               showsCount: dashboard.manifest.showsCountFlag, count: count, approval: undecided.isEmpty ? "approved" : "pending",
-                               capabilities: dashboard.manifest.capabilities.rows(newTokens: store.wasDecided(id) ? undecided : []),
-                               pendingTokens: undecided.sorted(), decided: store.wasDecided(id))
+        return RemoteDashboard(id: id, title: manifest.title, icon: manifest.icon, color: manifest.color,
+                               showsCount: manifest.showsCountFlag, count: count, approval: undecided.isEmpty ? "approved" : "pending",
+                               capabilities: manifest.capabilities.rows(newTokens: store.wasDecided(id) ? undecided : []),
+                               pendingTokens: undecided.sorted(), decided: store.wasDecided(id), host: manifest.host)
     }
 
     /// Where a dashboard's code is, for "Edit code" in the window. Nil when there is no such dashboard.
@@ -321,6 +406,15 @@ package final class DashboardsAPI {
         var manifest = DashboardManifest(title: request.title, icon: request.icon ?? "square.grid.2x2", color: request.color ?? "blue",
                                          count: request.count ?? false, capabilities: request.capabilities ?? DashboardCapabilities())
         manifest.title = manifest.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        // The dashboard runs on the Mac that creates it, unless the request names a paired Mac.
+        if let host = request.host {
+            if let refusal = HostChoice.refusal(host, in: HostChoice.choices(known: hosting.devices(), node: hosting.node(), current: nil)) {
+                throw APIError.invalid(refusal)
+            }
+            manifest.host = host
+        } else {
+            manifest.host = hosting.node()
+        }
         var id = request.id ?? DashboardValidator.slug(manifest.title)
         if request.id == nil {
             let base = id
@@ -343,6 +437,12 @@ package final class DashboardsAPI {
         if let color = request.color { manifest.color = color }
         if let count = request.count { manifest.count = count }
         if let capabilities = request.capabilities { manifest.capabilities = capabilities }
+        if let host = request.host, host != manifest.host {
+            if let refusal = HostChoice.refusal(host, in: HostChoice.choices(known: hosting.devices(), node: hosting.node(), current: manifest.host)) {
+                throw APIError.invalid(refusal)
+            }
+            manifest.host = host
+        }
         if let script = request.script, let problem = DashboardRuntime.check(script) { throw APIError.invalid("the script does not work: \(problem)") }
         try store.update(request.id, manifest: manifest, script: request.script, agent: agent)
         return summary(store.dashboard(request.id) ?? current)
@@ -362,6 +462,8 @@ package final class DashboardsAPI {
     package func delete(_ id: String, agent: AgentID? = .default) throws {
         try store.delete(id, agent: agent)
         counts[id] = nil
+        hostSummaries[id] = nil
+        stopWatching(id)
     }
 
     /// Whether `command` is covered by a `terminal` prefix the user approved for this dashboard, word by word. A dashboard that does
@@ -371,18 +473,66 @@ package final class DashboardsAPI {
     }
 
     /// `tokens` is the list the caller showed the user. A list that is not the undecided one now is refused with a conflict.
-    package func approve(_ id: String, tokens: Set<String>? = nil) throws { try store.approve(id, tokens: tokens) }
+    /// A dashboard another Mac runs refuses this: only the host's `approvals.json` counts. `approveHosted` sends the decision there.
+    package func approve(_ id: String, tokens: Set<String>? = nil) throws {
+        try requireHere(id)
+        try store.approve(id, tokens: tokens)
+    }
 
-    package func deny(_ id: String, tokens: Set<String>? = nil) throws { try store.deny(id, tokens: tokens) }
+    package func deny(_ id: String, tokens: Set<String>? = nil) throws {
+        try requireHere(id)
+        try store.deny(id, tokens: tokens)
+    }
 
     /// The user approved the one command or host a click was refused for, from the banner. Other undecided capabilities stay undecided.
-    package func allow(_ id: String, _ need: DashboardClickError.Need) throws { try store.allow(id, need) }
+    package func allow(_ id: String, _ need: DashboardClickError.Need) throws {
+        try requireHere(id)
+        try store.allow(id, need)
+    }
+
+    /// Approves on the Mac that runs the dashboard: here when this Mac is the host, else a request to the host, which saves it in its own
+    /// `approvals.json`. Nothing is saved here. The host's answer is kept so the sheet follows it.
+    package func approveHosted(_ id: String, tokens: Set<String>? = nil) async throws {
+        try await decideHosted(id, tokens: tokens, approving: true)
+    }
+
+    package func denyHosted(_ id: String, tokens: Set<String>? = nil) async throws {
+        try await decideHosted(id, tokens: tokens, approving: false)
+    }
+
+    private func decideHosted(_ id: String, tokens: Set<String>?, approving: Bool) async throws {
+        guard store.dashboard(id) != nil else { throw APIError.notFound("no dashboard \(id)") }
+        guard case .viewer(_, let name, let client) = placement(id) else {
+            if approving { try store.approve(id, tokens: tokens) } else { try store.deny(id, tokens: tokens) }
+            return
+        }
+        guard let client else { throw APIError.unavailable(Self.unreachable(name)) }
+        // A decision names the list the person saw, which is the host's list.
+        let shown = (tokens ?? Set(hostSummaries[id]?.pendingTokens ?? [])).sorted()
+        do {
+            let updated = approving ? try await client.approveDashboard(id: id, tokens: shown) : try await client.denyDashboard(id: id, tokens: shown)
+            hostSummaries[id] = updated
+            changes.send()
+        } catch ClientError.api(let status, _, let message) where status == 409 {
+            throw APIError.conflict(message)
+        } catch ClientError.api(_, _, let message) {
+            throw APIError.failed(message)
+        } catch {
+            throw APIError.unavailable(Self.unreachable(name))
+        }
+    }
+
+    private func requireHere(_ id: String) throws {
+        guard let (_, name) = hostedElsewhere(id) else { return }
+        throw APIError.unsupported("This dashboard runs on \(name). Decide there, or from a Mac that can reach it.")
+    }
 
     /// Merges `data` into the storage of a dashboard. An automation or an agent posts through this. A dashboard that does not exist
     /// refuses the post, which is how a deleted dashboard's automations stop feeding it.
     @discardableResult
     package func post(_ request: DashboardPostRequest, agent: AgentID? = .default) throws -> DashboardData {
         guard store.dashboard(request.id) != nil else { throw APIError.notFound("no dashboard \(request.id)") }
+        try requireWritable(request.id)
         guard let patch = (try? JSONSerialization.jsonObject(with: Data(request.data.utf8))) as? [String: Any] else {
             throw APIError.invalid("data must be a JSON object")
         }
@@ -393,14 +543,57 @@ package final class DashboardsAPI {
     /// Posts an object from a script automation's `dashboard` action. `agent` is the automation's owner.
     package func post(id: String, patch: [String: Any], agent: AgentID? = .default) throws {
         guard store.dashboard(id) != nil else { throw APIError.notFound("no dashboard \(id)") }
+        try requireWritable(id)
         try store.merge(id, patch, agent: agent)
+    }
+
+    /// A write to the saved data of a dashboard another Mac runs: this Mac never writes its own copy.
+    private func requireWritable(_ id: String) throws {
+        guard let (_, name) = hostedElsewhere(id) else { return }
+        throw APIError.unavailable("Runs on \(name). The post goes to \(name), not this Mac.")
+    }
+
+    /// `post` for a caller that can wait: a dashboard hosted here is written here, and one hosted on another Mac is sent to that Mac,
+    /// which writes it. It is refused with "Runs on <name>, not reachable" when that Mac cannot be reached. Nothing is queued.
+    @discardableResult
+    package func postHosted(_ request: DashboardPostRequest, agent: AgentID? = .default) async throws -> DashboardData {
+        guard store.dashboard(request.id) != nil else { throw APIError.notFound("no dashboard \(request.id)") }
+        guard case .viewer(_, let name, let client) = placement(request.id) else { return try post(request, agent: agent) }
+        guard let patch = (try? JSONSerialization.jsonObject(with: Data(request.data.utf8))) as? [String: Any] else {
+            throw APIError.invalid("data must be a JSON object")
+        }
+        try await sendPost(request.id, patch, to: client, name: name)
+        return try data(request.id)
+    }
+
+    package func postHosted(id: String, patch: [String: Any], agent: AgentID? = .default) async throws {
+        guard store.dashboard(id) != nil else { throw APIError.notFound("no dashboard \(id)") }
+        guard case .viewer(_, let name, let client) = placement(id) else { return try post(id: id, patch: patch, agent: agent) }
+        try await sendPost(id, patch, to: client, name: name)
+    }
+
+    private func sendPost(_ id: String, _ patch: [String: Any], to client: (any DashboardHostClient)?, name: String) async throws {
+        guard let client else { throw APIError.unavailable(Self.unreachable(name)) }
+        do { try await client.postDashboard(id: id, data: patch) } catch ClientError.api(_, _, let message) {
+            throw APIError.failed(message)
+        } catch {
+            throw APIError.unavailable(Self.unreachable(name))
+        }
     }
 
     // MARK: Running
 
     /// Runs the script and returns what it built. A script that fails gives the reason in `error`, not a thrown error.
-    package func view(_ id: String, session: String = DashboardsAPI.macSession) async throws -> RemoteDashboardView {
+    ///
+    /// A dashboard another Mac runs is read from that Mac (`relay`), which opens it there: a viewer counts as open on the host. When
+    /// that Mac cannot be reached, or `relay` is false, as for a phone's request to this Mac (no relaying through another Mac), the
+    /// answer is the last view that Mac logged, with `notice` "Runs on <name>, not reachable".
+    package func view(_ id: String, session: String = DashboardsAPI.macSession, relay: Bool = true) async throws -> RemoteDashboardView {
         guard let dashboard = store.dashboard(id) else { throw APIError.notFound("no dashboard \(id)") }
+        if case .viewer(_, let name, let client) = placement(id) {
+            discardInstances(of: id)
+            return await hostedView(dashboard, name: name, client: relay ? client : nil, watch: session == Self.macSession && relay)
+        }
         let info = summary(dashboard)
         if await usesClass(dashboard) { return await classView(dashboard, info: info, key: InstanceKey(id: id, session: session)) }
         do {
@@ -414,6 +607,70 @@ package final class DashboardsAPI {
         }
     }
 
+    /// The view of a dashboard another Mac runs: that Mac's, or its last logged view read-only.
+    private func hostedView(_ dashboard: Dashboard, name: String, client: (any DashboardHostClient)?, watch: Bool) async -> RemoteDashboardView {
+        let id = dashboard.id
+        if let client {
+            do {
+                var live = try await client.dashboardView(id: id)
+                hostSummaries[id] = live.dashboard
+                live.dashboard = summary(store.dashboard(id) ?? dashboard)
+                if watch { startWatching(id, view: live) }
+                return live
+            } catch ClientError.api(_, _, let message) {
+                return RemoteDashboardView(dashboard: summary(dashboard), error: message, updated: Date())
+            } catch {}
+        }
+        if watch { startWatching(id, view: nil) }
+        let info = summary(dashboard)
+        guard let saved = SyncFiles.shared?.savedView(id) else {
+            return RemoteDashboardView(dashboard: info, error: "No saved view is available. Open this dashboard on \(name) to sync one.", updated: nil,
+                                       notice: Self.unreachable(name))
+        }
+        return RemoteDashboardView(dashboard: info, root: saved.root, updated: saved.at, notice: Self.unreachable(name))
+    }
+
+    /// While the window has a hosted-elsewhere dashboard open, reads its view every `watchInterval` and tells the window when it differs
+    /// from the last one it got, as the host's events do for a phone. The reads also keep the dashboard open on the host.
+    private func startWatching(_ id: String, view: RemoteDashboardView?) {
+        watched[id] = view
+        guard watchers[id] == nil else { return }
+        watchers[id] = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: self?.watchInterval ?? .seconds(2))
+                guard let self, !Task.isCancelled else { return }
+                await self.pollHosted(id)
+            }
+        }
+    }
+
+    private func pollHosted(_ id: String) async {
+        guard store.dashboard(id) != nil, case .viewer(_, _, let client) = placement(id) else { return stopWatching(id) }
+        var next: RemoteDashboardView?
+        if let client, let live = try? await client.dashboardView(id: id) {
+            hostSummaries[id] = live.dashboard
+            next = live
+        }
+        guard !Task.isCancelled, watchers[id] != nil else { return }
+        let before = watched[id]
+        watched[id] = next
+        if before?.root != next?.root || before?.confirm != next?.confirm || before?.error != next?.error || (before == nil) != (next == nil) {
+            changes.send()
+            store.events?.publish(.dashboardsChanged, id: id)
+        }
+    }
+
+    private func stopWatching(_ id: String) {
+        watchers.removeValue(forKey: id)?.cancel()
+        watched[id] = nil
+    }
+
+    /// Whether `error` says the Mac that runs a dashboard could not be reached, not that it answered with a refusal.
+    private static func isUnreachable(_ error: Error) -> Bool {
+        if case ClientError.api = error { return false }
+        return true
+    }
+
     /// The question the dashboard's script waits on in this session, without drawing the view again.
     package func pendingConfirm(_ id: String, session: String = DashboardsAPI.macSession) -> DashboardConfirm? {
         pendingConfirm(InstanceKey(id: id, session: session))
@@ -425,17 +682,30 @@ package final class DashboardsAPI {
 
     /// The person answered the question a script waits on. False when it is not the pending one any more, such as a second tap.
     @discardableResult
-    package func answer(_ request: DashboardAnswerRequest, session: String = DashboardsAPI.macSession) -> Bool {
+    package func answer(_ request: DashboardAnswerRequest, session: String = DashboardsAPI.macSession, relay: Bool = true) -> Bool {
+        if case .viewer(_, _, let client) = placement(request.id) {
+            // The script waits on the host, so the answer goes there.
+            guard relay, let client else { return false }
+            Task { _ = try? await client.dashboardAnswer(id: request.id, confirm: request.confirm, yes: request.yes) }
+            return true
+        }
         let key = InstanceKey(id: request.id, session: session)
         if let instance = instances[key], instance.answer(id: request.confirm, request.yes) { return true }
         return clickGates[key]?.answer(id: request.confirm, request.yes) ?? false
     }
 
     /// Runs the handler a view named. A data change and a prompt happen here. The rest comes back for the client to carry out.
-    package func click(_ request: DashboardClickRequest, session: String = DashboardsAPI.macSession) async throws -> RemoteDashboardClick {
+    package func click(_ request: DashboardClickRequest, session: String = DashboardsAPI.macSession, relay: Bool = true) async throws -> RemoteDashboardClick {
         guard let dashboard = store.dashboard(request.id) else { throw APIError.notFound("no dashboard \(request.id)") }
         if let value = request.value, value.count > DashboardClickRequest.maxValueLength {
             return RemoteDashboardClick(error: "the text is longer than \(DashboardClickRequest.maxValueLength) characters")
+        }
+        if case .viewer(_, let name, let client) = placement(request.id) {
+            // The host runs the handler, renders again and logs the view. Nothing runs or is saved here.
+            guard relay, let client else { return RemoteDashboardClick(error: Self.unreachable(name)) }
+            do { return try await client.dashboardClick(id: request.id, handler: request.handler, value: request.value) } catch {
+                return RemoteDashboardClick(error: Self.isUnreachable(error) ? Self.unreachable(name) : error.localizedDescription)
+            }
         }
         let clicked: DashboardRuntime.Clicked
         do {
@@ -481,8 +751,14 @@ package final class DashboardsAPI {
 
     /// A back gesture: runs the class dashboard's `back(cx)`. An object-form dashboard, a class without `back` and a dashboard that is
     /// not open have nothing to run, and the call succeeds without doing anything.
-    package func back(_ id: String, session: String = DashboardsAPI.macSession) async throws -> RemoteDashboardClick {
+    package func back(_ id: String, session: String = DashboardsAPI.macSession, relay: Bool = true) async throws -> RemoteDashboardClick {
         guard store.dashboard(id) != nil else { throw APIError.notFound("no dashboard \(id)") }
+        if case .viewer(_, let name, let client) = placement(id) {
+            guard relay, let client else { return RemoteDashboardClick(error: Self.unreachable(name)) }
+            do { return try await client.dashboardBack(id: id) } catch {
+                return RemoteDashboardClick(error: Self.isUnreachable(error) ? Self.unreachable(name) : error.localizedDescription)
+            }
+        }
         guard let instance = instances[InstanceKey(id: id, session: session)], !instance.isClosed else { return RemoteDashboardClick() }
         do { try await instance.back() } catch { return RemoteDashboardClick(error: error.localizedDescription) }
         return RemoteDashboardClick()
@@ -512,6 +788,8 @@ package final class DashboardsAPI {
             }
             let rendered = try await instance.render(data: store.data(key.id))
             lastRoots[key] = rendered.root
+            // Viewers show this view read-only when they cannot reach this Mac, as for an object-form dashboard.
+            SyncFiles.shared?.dashboardView(key.id, root: rendered.root)
             return RemoteDashboardView(dashboard: summary(store.dashboard(key.id) ?? dashboard), root: rendered.root, updated: Date(),
                                        confirm: instance.pendingConfirm.map { DashboardConfirm(id: $0.id, text: $0.text) },
                                        canGoBack: rendered.canGoBack ? true : nil)
@@ -568,6 +846,11 @@ package final class DashboardsAPI {
         store.events?.publish(.dashboardsChanged, id: key.id)
     }
 
+    /// A dashboard this Mac no longer hosts must not keep a running instance: its timers would go on writing `storage.json` here.
+    private func discardInstances(of id: String) {
+        for key in Set(instances.keys).union(clickGates.keys) where key.id == id { discard(key) }
+    }
+
     private func discard(_ key: InstanceKey) {
         if opening[key] != nil { closedWhileOpening.insert(key) }
         instances.removeValue(forKey: key)?.close()
@@ -577,7 +860,14 @@ package final class DashboardsAPI {
     }
 
     /// The dashboard was closed in this session. Its instance stops, with its timers and async work.
-    package func close(_ id: String, session: String = DashboardsAPI.macSession) {
+    package func close(_ id: String, session: String = DashboardsAPI.macSession, relay: Bool = true) {
+        if case .viewer(_, _, let client) = placement(id) {
+            // The host stops the instance and its timers once no viewer has it open.
+            discardInstances(of: id)
+            stopWatching(id)
+            if relay, let client { Task { try? await client.closeDashboard(id: id) } }
+            return
+        }
         discard(InstanceKey(id: id, session: session))
     }
 
@@ -595,7 +885,7 @@ package final class DashboardsAPI {
     /// the view once more, and a class dashboard gets `render(ctx)` again. A change that leaves a count as it was still redraws.
     package func sourceChanged(_ name: String) {
         scheduleCounts()
-        let readers = store.dashboards.filter { store.allowed($0.id).contains("read:\(name)") }
+        let readers = store.dashboards.filter { runsHere($0.id) && store.allowed($0.id).contains("read:\(name)") }
         if !readers.isEmpty { changes.send() }
         for dashboard in readers { store.events?.publish(.dashboardsChanged, id: dashboard.id) }
     }
@@ -612,7 +902,8 @@ package final class DashboardsAPI {
     }
 
     package func refreshCounts() async {
-        for dashboard in store.dashboards where dashboard.manifest.showsCountFlag {
+        await refreshHostSummaries()
+        for dashboard in store.dashboards where dashboard.manifest.showsCountFlag && runsHere(dashboard.id) {
             guard let rendered = try? await DashboardRuntime.render(script: dashboard.script, data: store.data(dashboard.id), allowed: store.allowed(dashboard.id),
                                                                     host: runtimeHost(), deadline: 10) else { continue }
             let value = rendered.count.map { max(0, $0) }
@@ -620,6 +911,28 @@ package final class DashboardsAPI {
             SyncFiles.shared?.dashboardView(dashboard.id, root: rendered.root)
         }
         for gone in counts.keys where store.dashboard(gone) == nil { counts[gone] = nil }
+    }
+
+    /// Asks each Mac that runs a dashboard this Mac only views for its list: the numbers and approvals of those dashboards are the
+    /// host's. This Mac runs none of their scripts.
+    private func refreshHostSummaries() async {
+        var byHost: [String: (client: any DashboardHostClient, ids: Set<String>)] = [:]
+        for dashboard in store.dashboards {
+            guard case .viewer(let node, _, let client) = placement(dashboard.id) else { continue }
+            discardInstances(of: dashboard.id)
+            guard let client else { continue }
+            byHost[node, default: (client, [])].ids.insert(dashboard.id)
+        }
+        for (_, host) in byHost {
+            guard let list = try? await host.client.dashboards() else { continue }
+            var changed = false
+            for summary in list where host.ids.contains(summary.id) && hostSummaries[summary.id] != summary {
+                hostSummaries[summary.id] = summary
+                counts[summary.id] = summary.count
+                changed = true
+            }
+            if changed { changes.send() }
+        }
     }
 }
 
