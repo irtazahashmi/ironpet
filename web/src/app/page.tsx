@@ -213,7 +213,7 @@ export default async function Home() {
             Why ironpet?
           </h2>
           <p className="section-sub">
-            A calm, honest look at how a local MIT companion compares with cloud AI assistants and separate tools.
+            Free, open source, and 100% on your own Mac. Here is how ironpet compares with OpenAI Skydive and Codex Pet.
           </p>
         </div>
         <ComparisonSection />
