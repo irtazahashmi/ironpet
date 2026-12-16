@@ -650,6 +650,7 @@ audio, or an area that is not on the wire yet.
 | `GET /v1/pair/:id` | none |
 | `GET /v1/devices/me` | none |
 | `DELETE /v1/devices/me` | none |
+| `POST /v1/devices/watch` | none |
 | `GET /v1/events` | none |
 | `GET /v1/voice` | none |
 | `GET /v1/phone-tools` | none |
