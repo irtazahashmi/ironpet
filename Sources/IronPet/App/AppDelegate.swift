@@ -311,20 +311,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         apiKeys.didChange = { [weak self] in
             guard let self else { return }
             Task { await self.composio.reloadCredential() }
-            self.telegram.refreshToken()
-        }
-        if let combined = platform.secrets as? CombinedSecretStore, !TelegramAPI.testMode {
-            settingsModel.keychainAccess.attach(combined)
-            settingsModel.keychainAccess.onUnlocked = { [weak self] in
-                guard let self else { return }
-                await self.telegram.grantKeychainAccess()
-                await self.api.syncClients?.grantKeychainAccess()
-                _ = await self.apiKeys.migrate()
-                await self.composio.reloadCredential()
-            }
-            // One Keychain item holds every secret. This reads it without a prompt and moves what earlier versions saved one by one
-            // into it. An old item is deleted only after the combined item reads back. What needs the user waits for the button.
-            Task.detached { combined.migrateLegacy(allowingPrompt: false) }
+            // The migration below can change keys before `api` exists, and `telegram` reads `api.chat`.
+            if self.api != nil { self.telegram.refreshToken() }
         }
         // Moves the keys of earlier versions into the list. A key is deleted from its old place only after the new copy reads back.
         Task { [apiKeys] in _ = await apiKeys.migrate() }
@@ -450,6 +438,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         })
 
         setUpAutomations()
+        // After the API exists: the settings model builds the Telegram bridge over `api.chat`.
+        if let combined = platform.secrets as? CombinedSecretStore, !TelegramAPI.testMode {
+            settingsModel.keychainAccess.attach(combined)
+            settingsModel.keychainAccess.onUnlocked = { [weak self] in
+                guard let self else { return }
+                await self.telegram.grantKeychainAccess()
+                await self.api.syncClients?.grantKeychainAccess()
+                _ = await self.apiKeys.migrate()
+                await self.composio.reloadCredential()
+            }
+            // One Keychain item holds every secret. This reads it without a prompt and moves what earlier versions saved one by one
+            // into it. An old item is deleted only after the combined item reads back. What needs the user waits for the button.
+            Task.detached { combined.migrateLegacy(allowingPrompt: false) }
+        }
         // After the API exists: the hotkeys read the settings model, which builds the Telegram bridge over `api.chat`.
         registerHotKeys()
         _ = recordingKeys // Starts following the recording phase.
