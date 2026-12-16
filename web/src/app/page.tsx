@@ -1,8 +1,10 @@
 import Link from "next/link";
 import { AppStoreBadge } from "@/components/AppStoreBadge";
+import { CompanionStates } from "@/components/CompanionStates";
 import { DownloadButtons } from "@/components/DownloadButtons";
 import { GhostDemo } from "@/components/ghost/GhostDemo";
 import { HeroIntroVideo } from "@/components/HeroIntroVideo";
+import { HowItWorks } from "@/components/HowItWorks";
 import { StoryVignettes } from "@/components/StoryVignettes";
 import { UseCaseShowcase } from "@/components/UseCaseShowcase";
 import { formatPercent, getBenchmarks, poisonedMemoryCount } from "@/lib/benchmarks";
@@ -160,6 +162,19 @@ export default async function Home() {
             Connects to the tools already signed in on your Mac. No extra AI subscription.
           </p>
         </div>
+      </section>
+
+      {/* How it works */}
+      <section className="section" id="how" aria-labelledby="how-title">
+        <div className="section-intro">
+          <h2 id="how-title" className="section-title">
+            How it works
+          </h2>
+          <p className="section-sub">
+            Four quiet steps — from asking about your screen to keeping every risky action under your eye.
+          </p>
+        </div>
+        <HowItWorks />
       </section>
 
       {/* 2. Trust & measured results strip right below the hero */}
@@ -406,49 +421,61 @@ export default async function Home() {
         </div>
       </section>
 
-      {/* 7. Pick your pet */}
-      <section className="section pets" aria-labelledby="pets-title">
-        <h2 id="pets-title" className="section-title">
-          Pick your superhero.
-        </h2>
-        <p className="muted pets-copy">
-          Same powers, different face. Choose one of six pets, or ask yours to draw a brand new one.
-        </p>
-        <div className="pets-lineup">
-          <img
-            src="/screenshots/pets.png"
-            width={2304}
-            height={476}
-            alt="The six pets waving: Ghost the direwolf, Mochi the mint wolf, a hamster, a panda, a bunny and a cat"
-            loading="lazy"
-          />
-          <Link className="pets-dream" href="/docs/pets/" aria-label="Your dream pet — learn how to create a custom pet">
-            <svg viewBox="0 0 384 476" width={384} height={476} aria-hidden="true">
-              <rect
-                x="56"
-                y="96"
-                width="272"
-                height="284"
-                rx="88"
-                className="pets-dream-frame"
-              />
-              {/* Cute subtle sparkles */}
-              <path
-                d="M308 112 l5 14 l14 5 l-14 5 l-5 14 l-5 -14 l-14 -5 l14 -5 z"
-                className="pets-dream-sparkle"
-              />
-              <path
-                d="M78 134 l3 9 l9 3 l-9 3 l-3 9 l-3 -9 l-9 -3 l9 -3 z"
-                className="pets-dream-sparkle is-soft"
-              />
-              <text x="192" y="284" textAnchor="middle" className="pets-dream-q">
-                ?
-              </text>
-              <text x="192" y="454" textAnchor="middle" className="pets-dream-label">
-                Your dream pet
-              </text>
-            </svg>
-          </Link>
+      {/* Companion state explorer + Pick your pet */}
+      <section className="section companion-section" id="companion" aria-labelledby="companion-title">
+        <div className="section-intro">
+          <h2 id="companion-title" className="section-title">
+            Always know what it&apos;s doing
+          </h2>
+          <p className="section-sub">
+            One glance at your desktop tells you whether Ghost is standing by, working quietly, waiting on your
+            approval, or telling you to take a breather. Click any state to see it live.
+          </p>
+        </div>
+
+        <CompanionStates />
+
+        <div className="pets pets-sub">
+          <h3 className="pets-heading">Pick your pet</h3>
+          <p className="muted pets-copy">
+            Same companion, different face. Choose from six bundled pets, or ask yours to draw a brand new one.
+          </p>
+          <div className="pets-lineup">
+            <img
+              src="/screenshots/pets.png"
+              width={2304}
+              height={476}
+              alt="The six pets waving: Ghost the direwolf, Mochi the mint wolf, a hamster, a panda, a bunny and a cat"
+              loading="lazy"
+            />
+            <Link className="pets-dream" href="/docs/pets/" aria-label="Your dream pet — learn how to create a custom pet">
+              <svg viewBox="0 0 384 476" width={384} height={476} aria-hidden="true">
+                <rect
+                  x="56"
+                  y="96"
+                  width="272"
+                  height="284"
+                  rx="88"
+                  className="pets-dream-frame"
+                />
+                {/* Cute subtle sparkles */}
+                <path
+                  d="M308 112 l5 14 l14 5 l-14 5 l-5 14 l-5 -14 l-14 -5 l14 -5 z"
+                  className="pets-dream-sparkle"
+                />
+                <path
+                  d="M78 134 l3 9 l9 3 l-9 3 l-3 9 l-3 -9 l-9 -3 l9 -3 z"
+                  className="pets-dream-sparkle is-soft"
+                />
+                <text x="192" y="284" textAnchor="middle" className="pets-dream-q">
+                  ?
+                </text>
+                <text x="192" y="454" textAnchor="middle" className="pets-dream-label">
+                  Your dream pet
+                </text>
+              </svg>
+            </Link>
+          </div>
         </div>
       </section>
 
