@@ -257,7 +257,10 @@ final class MacToMacChatTests: XCTestCase {
         clients.loop(for: nodeA)?.syncNow()
         try await poll { PeerTokens(secrets: self.secretsA).token(nodeID: nodeB)?.endpoint.host == "localhost" }
         XCTAssertEqual(PeerTokens(secrets: secretsA).token(nodeID: nodeB)?.endpoint.host, "localhost")
-        XCTAssertTrue(try XCTUnwrap(clients.issuer).isCurrent(for: nodeA))
+        // A stores the token while answering. B marks it current in a later step, so wait for it.
+        let issuer = try XCTUnwrap(clients.issuer)
+        try await poll { issuer.isCurrent(for: nodeA) }
+        XCTAssertTrue(issuer.isCurrent(for: nodeA))
     }
 
     /// When B's address changes, B gives A a token with the new address after the next sync.
