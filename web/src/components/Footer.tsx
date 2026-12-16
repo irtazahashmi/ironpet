@@ -30,6 +30,7 @@ export function Footer({ release: initialRelease }: { release: Release }) {
           <Link href="/faq/">FAQ</Link>
           <Link href="/blog/">Blog</Link>
           <Link href="/docs/privacy/">Privacy</Link>
+          <Link href="/docs/benchmarks/">Benchmarks</Link>
           <a href={site.releases}>Release notes</a>
         </div>
         <div>

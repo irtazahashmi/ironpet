@@ -114,6 +114,18 @@ kbd {
   left: 8px;
 }
 
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 .muted {
   color: var(--muted);
 }
@@ -1712,16 +1724,6 @@ kbd {
   max-width: 680px;
 }
 
-.cta {
-  text-align: center;
-  padding-bottom: 112px;
-}
-
-.cta h2 {
-  font-size: clamp(32px, 4.6vw, 48px);
-  margin-bottom: 24px;
-}
-
 /* Footer */
 
 .footer {
@@ -2590,14 +2592,6 @@ kbd {
   font-size: 13.5px;
   line-height: 1.45;
   color: var(--muted);
-}
-
-.trust-links {
-  margin-top: 24px;
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 18px;
 }
 
 @media (max-width: 920px) {
@@ -4214,14 +4208,6 @@ kbd {
   }
 }
 
-/* Final CTA & Open-source note */
-
-.cta-sub {
-  max-width: 520px;
-  margin: -10px auto 26px;
-  font-size: 18px;
-}
-
 /* How it works (4-step interactive layout) */
 
 .how-layout {
@@ -5093,11 +5079,364 @@ kbd {
   }
 }
 
+/* Comparison table (#compare) */
+
+.compare-wrap {
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgb(28 32 38 / 3%);
+}
+
+.compare-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 15px;
+  line-height: 1.55;
+}
+
+.compare-table th,
+.compare-table td {
+  text-align: left;
+  vertical-align: top;
+  padding: 18px 22px;
+}
+
+.compare-table thead th {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+}
+
+.compare-table thead th.is-ironpet {
+  background: color-mix(in srgb, var(--accent) 6%, var(--surface-raised));
+}
+
+.compare-head-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.compare-head-brand img {
+  border-radius: 5px;
+}
+
+.compare-head-sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.compare-table tbody tr + tr th,
+.compare-table tbody tr + tr td {
+  border-top: 1px solid var(--line);
+}
+
+.compare-table tbody th {
+  width: 22%;
+  font-family: var(--font-display);
+  font-size: 15.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.compare-table tbody td {
+  width: 39%;
+  color: var(--muted);
+}
+
+.compare-table tbody td.is-ironpet {
+  background: color-mix(in srgb, var(--accent) 3.5%, var(--surface-raised));
+  color: var(--ink);
+  font-weight: 500;
+}
+
+@media (max-width: 720px) {
+  .compare-table thead {
+    display: none;
+  }
+  .compare-table,
+  .compare-table tbody,
+  .compare-table tr,
+  .compare-table th,
+  .compare-table td {
+    display: block;
+    width: 100%;
+  }
+  .compare-table tbody tr {
+    padding: 16px;
+  }
+  .compare-table tbody tr + tr {
+    border-top: 1px solid var(--line);
+  }
+  .compare-table tbody tr + tr th,
+  .compare-table tbody tr + tr td {
+    border-top: 0;
+  }
+  .compare-table tbody th {
+    padding: 0 0 10px;
+    font-size: 17px;
+  }
+  .compare-table tbody td {
+    padding: 10px 12px;
+    border-radius: 12px;
+    font-size: 14.5px;
+  }
+  .compare-table tbody td + td {
+    margin-top: 6px;
+    background: var(--surface);
+  }
+  .compare-table tbody td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 3px;
+    font-family: var(--font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  .compare-table tbody td.is-ironpet::before {
+    color: var(--accent);
+  }
+}
+
+/* Open-source GitHub proof card (#open-source) */
+
+.repo-card {
+  margin-top: 20px;
+  padding: clamp(22px, 3.2vw, 32px);
+  border-radius: 22px;
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  display: grid;
+  gap: 16px;
+}
+
+.repo-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.repo-card-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--font-mono);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+  text-decoration: none;
+}
+
+.repo-card-name:hover {
+  color: var(--accent);
+}
+
+.repo-card-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.repo-badge {
+  padding: 4px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.repo-badge.is-stars {
+  background: color-mix(in srgb, #f59e0b 12%, var(--surface-raised));
+  border-color: color-mix(in srgb, #d97706 30%, var(--line));
+  color: #92400e;
+}
+
+.repo-card-desc {
+  max-width: 720px;
+  font-size: 16px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.repo-tags,
+.repo-dirs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.repo-tags span {
+  padding: 4px 11px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface-raised));
+  color: var(--accent);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.repo-dirs code {
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.repo-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px 22px;
+  padding-top: 6px;
+}
+
+/* Inline Install section (#install) */
+
+.install-section {
+  padding-bottom: 108px;
+}
+
+.install-wrap {
+  display: grid;
+  gap: 24px;
+}
+
+.install-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.install-card {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  padding: 26px 24px;
+  border-radius: 20px;
+  border: 1px solid var(--line);
+  background: var(--surface-raised);
+  min-width: 0;
+}
+
+.install-card.is-featured {
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--line));
+  background:
+    radial-gradient(110% 80% at 100% 0%, color-mix(in srgb, var(--glow-ice) 42%, transparent), transparent 60%),
+    var(--surface-raised);
+}
+
+.install-tag {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--accent);
+}
+
+.install-card h3 {
+  font-size: 22px;
+}
+
+.install-card > p {
+  font-size: 15px;
+  line-height: 1.55;
+  color: var(--muted);
+}
+
+.install-cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.install-code-box {
+  position: relative;
+  display: grid;
+  min-width: 0;
+}
+
+.install-code-box pre {
+  margin: 0;
+  padding: 14px 86px 14px 16px;
+  border-radius: 12px;
+  background: #1c1f26;
+  color: #e3e7ee;
+  overflow-x: auto;
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.install-copy {
+  position: absolute;
+  top: 9px;
+  right: 9px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 30px;
+  padding: 0 11px;
+  border-radius: 8px;
+  border: 1px solid rgb(255 255 255 / 14%);
+  background: rgb(42 46 55 / 92%);
+  color: #f2f4f8;
+  font: 600 12.5px/1 var(--font-body);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.install-copy:hover {
+  background: rgb(58 63 75);
+}
+
+.install-copy.is-copied {
+  border-color: rgb(134 239 172 / 45%);
+  color: #86efac;
+}
+
+.install-note {
+  font-size: 13.5px !important;
+  color: var(--faint) !important;
+}
+
+.install-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 16px 24px;
+}
+
+@media (max-width: 820px) {
+  .install-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .how-step,
   .companion-item,
   .showcase-tab,
-  .showcase-replay-btn {
+  .showcase-replay-btn,
+  .install-copy {
     transition: none;
   }
 }

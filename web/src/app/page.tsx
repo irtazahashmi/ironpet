@@ -1,10 +1,13 @@
 import Link from "next/link";
 import { AppStoreBadge } from "@/components/AppStoreBadge";
 import { CompanionStates } from "@/components/CompanionStates";
+import { ComparisonSection } from "@/components/ComparisonSection";
 import { DownloadButtons } from "@/components/DownloadButtons";
 import { GhostDemo } from "@/components/ghost/GhostDemo";
 import { HeroIntroVideo } from "@/components/HeroIntroVideo";
 import { HowItWorks } from "@/components/HowItWorks";
+import { InstallSection } from "@/components/InstallSection";
+import { RepoProofCard } from "@/components/RepoProofCard";
 import { UseCaseShowcase } from "@/components/UseCaseShowcase";
 import { formatPercent, getBenchmarks, poisonedMemoryCount } from "@/lib/benchmarks";
 import { getFaq } from "@/lib/content";
@@ -123,7 +126,7 @@ export default async function Home() {
         <GhostDemo mode="assistant" anchorId="hero-pet-anchor" waveOnLoad followScroll petOnly />
       </section>
 
-      {/* Works-with strip */}
+      {/* 2. Works-with strip */}
       <section className="works-strip" aria-labelledby="works-with-title">
         <div className="works-strip-inner">
           <h2 id="works-with-title" className="works-strip-label">
@@ -140,7 +143,7 @@ export default async function Home() {
         </div>
       </section>
 
-      {/* How it works */}
+      {/* 3. How it works */}
       <section className="section" id="how" aria-labelledby="how-title">
         <div className="section-intro">
           <h2 id="how-title" className="section-title">
@@ -153,41 +156,7 @@ export default async function Home() {
         <HowItWorks />
       </section>
 
-      {/* 2. Trust & measured results strip right below the hero */}
-      <section className="section trust-section" aria-labelledby="trust-title">
-        <div className="section-intro">
-          <h2 id="trust-title" className="section-title">
-            On your Mac. On your terms.
-          </h2>
-          <p className="section-sub">
-            Superpowers without the cloud. ironpet runs natively on your Mac with zero cloud servers and zero tracking.
-            Here is how it scored on our open-source evaluation suite.
-          </p>
-        </div>
-
-        <div className="trust-grid">
-          {trustCards.map((item) => (
-            <div key={item.label} className="trust-card">
-              <div className="trust-metric">
-                <span className="trust-figure">{item.figure}</span>
-                <span className="trust-label">{item.label}</span>
-              </div>
-              <p>{item.detail}</p>
-            </div>
-          ))}
-        </div>
-
-        <div className="trust-links">
-          <Link className="text-link" href="/docs/benchmarks/">
-            How we measured this
-          </Link>
-          <Link className="text-link" href="/docs/privacy/">
-            How privacy works
-          </Link>
-        </div>
-      </section>
-
-      {/* What you can hand over — consolidated interactive showcase */}
+      {/* 4. What you can hand over — interactive showcase */}
       <section className="section" id="use-cases" aria-labelledby="use-cases-title">
         <div className="section-intro">
           <h2 id="use-cases-title" className="section-title">
@@ -201,15 +170,73 @@ export default async function Home() {
         <UseCaseShowcase />
       </section>
 
+      {/* 5. Companion state explorer + Pick your pet */}
+      <section className="section companion-section" id="companion" aria-labelledby="companion-title">
+        <div className="section-intro">
+          <h2 id="companion-title" className="section-title">
+            Always know what it&apos;s doing
+          </h2>
+          <p className="section-sub">
+            One glance at your desktop tells you whether Ghost is standing by, working quietly, waiting on your
+            approval, or telling you to take a breather. Click any state to see it live.
+          </p>
+        </div>
+
+        <CompanionStates />
+
+        <div className="pets pets-sub">
+          <h3 className="pets-heading">Pick your pet</h3>
+          <p className="muted pets-copy">
+            Same companion, different face. Choose from six bundled pets, or ask yours to draw a brand new one.
+          </p>
+          <div className="pets-lineup">
+            <img
+              src="/screenshots/pets.png"
+              width={2304}
+              height={476}
+              alt="The six pets waving: Ghost the direwolf, Mochi the mint wolf, a hamster, a panda, a bunny and a cat"
+              loading="lazy"
+            />
+            <Link className="pets-dream" href="/docs/pets/" aria-label="Your dream pet — learn how to create a custom pet">
+              <svg viewBox="0 0 384 476" width={384} height={476} aria-hidden="true">
+                <rect
+                  x="56"
+                  y="96"
+                  width="272"
+                  height="284"
+                  rx="88"
+                  className="pets-dream-frame"
+                />
+                {/* Cute subtle sparkles */}
+                <path
+                  d="M308 112 l5 14 l14 5 l-14 5 l-5 14 l-5 -14 l-14 -5 l14 -5 z"
+                  className="pets-dream-sparkle"
+                />
+                <path
+                  d="M78 134 l3 9 l9 3 l-9 3 l-3 9 l-3 -9 l-9 -3 l9 -3 z"
+                  className="pets-dream-sparkle is-soft"
+                />
+                <text x="192" y="284" textAnchor="middle" className="pets-dream-q">
+                  ?
+                </text>
+                <text x="192" y="454" textAnchor="middle" className="pets-dream-label">
+                  Your dream pet
+                </text>
+              </svg>
+            </Link>
+          </div>
+        </div>
+      </section>
+
       {/* 6. iPhone app */}
       <section className="section" id="iphone" aria-labelledby="iphone-title">
         <div className="iphone-banner">
           <div className="iphone-copy">
             <span className="dev-banner-tag">New on the App Store</span>
-            <h2 id="iphone-title">Your superhero, now in your pocket</h2>
+            <h2 id="iphone-title">Your companion, now in your pocket</h2>
             <p className="iphone-lede">
-              The ironpet iPhone app keeps you in touch with your pet when you step away from your desk. It talks only
-              to your own Mac, over your Wi-Fi or Tailscale. No ironpet cloud, no account.
+              The ironpet iPhone app keeps you connected to your pet when you step away from your desk. It talks only
+              to your own Mac, over your Wi-Fi or Tailscale — no ironpet cloud, no account.
             </p>
             <ul className="iphone-points">
               {iphonePoints.map((point) => (
@@ -354,62 +381,43 @@ export default async function Home() {
         </div>
       </section>
 
-      {/* Companion state explorer + Pick your pet */}
-      <section className="section companion-section" id="companion" aria-labelledby="companion-title">
+      {/* 7. Why ironpet? Comparison */}
+      <section className="section" id="compare" aria-labelledby="compare-title">
         <div className="section-intro">
-          <h2 id="companion-title" className="section-title">
-            Always know what it&apos;s doing
+          <h2 id="compare-title" className="section-title">
+            Why ironpet?
           </h2>
           <p className="section-sub">
-            One glance at your desktop tells you whether Ghost is standing by, working quietly, waiting on your
-            approval, or telling you to take a breather. Click any state to see it live.
+            A calm, honest look at how a local MIT companion compares with cloud AI assistants and separate tools.
+          </p>
+        </div>
+        <ComparisonSection />
+      </section>
+
+      {/* 8. Built in the open + Measured Trust Benchmarks */}
+      <section className="section" id="open-source" aria-labelledby="open-source-title">
+        <div className="section-intro">
+          <h2 id="open-source-title" className="section-title">
+            Built in the open
+          </h2>
+          <p className="section-sub">
+            Zero cloud servers, zero analytics, and an open-source evaluation suite you can inspect and run yourself.
           </p>
         </div>
 
-        <CompanionStates />
-
-        <div className="pets pets-sub">
-          <h3 className="pets-heading">Pick your pet</h3>
-          <p className="muted pets-copy">
-            Same companion, different face. Choose from six bundled pets, or ask yours to draw a brand new one.
-          </p>
-          <div className="pets-lineup">
-            <img
-              src="/screenshots/pets.png"
-              width={2304}
-              height={476}
-              alt="The six pets waving: Ghost the direwolf, Mochi the mint wolf, a hamster, a panda, a bunny and a cat"
-              loading="lazy"
-            />
-            <Link className="pets-dream" href="/docs/pets/" aria-label="Your dream pet — learn how to create a custom pet">
-              <svg viewBox="0 0 384 476" width={384} height={476} aria-hidden="true">
-                <rect
-                  x="56"
-                  y="96"
-                  width="272"
-                  height="284"
-                  rx="88"
-                  className="pets-dream-frame"
-                />
-                {/* Cute subtle sparkles */}
-                <path
-                  d="M308 112 l5 14 l14 5 l-14 5 l-5 14 l-5 -14 l-14 -5 l14 -5 z"
-                  className="pets-dream-sparkle"
-                />
-                <path
-                  d="M78 134 l3 9 l9 3 l-9 3 l-3 9 l-3 -9 l-9 -3 l9 -3 z"
-                  className="pets-dream-sparkle is-soft"
-                />
-                <text x="192" y="284" textAnchor="middle" className="pets-dream-q">
-                  ?
-                </text>
-                <text x="192" y="454" textAnchor="middle" className="pets-dream-label">
-                  Your dream pet
-                </text>
-              </svg>
-            </Link>
-          </div>
+        <div className="trust-grid">
+          {trustCards.map((item) => (
+            <div key={item.label} className="trust-card">
+              <div className="trust-metric">
+                <span className="trust-figure">{item.figure}</span>
+                <span className="trust-label">{item.label}</span>
+              </div>
+              <p>{item.detail}</p>
+            </div>
+          ))}
         </div>
+
+        <RepoProofCard release={release} />
       </section>
 
       {/* 9. Straight answers FAQ */}
@@ -432,11 +440,17 @@ export default async function Home() {
         </section>
       )}
 
-      {/* 10. Final CTA */}
-      <section className="section cta" aria-labelledby="cta-title">
-        <h2 id="cta-title">Put a personal superhero on your desk.</h2>
-        <p className="muted cta-sub">Download for Mac in seconds, open the welcome window, and hand over your first job.</p>
-        <DownloadButtons release={release} centered secondary={{ href: "/docs/", label: "Read the docs" }} />
+      {/* 10. Inline Install */}
+      <section className="section install-section" id="install" aria-labelledby="install-title">
+        <div className="section-intro">
+          <h2 id="install-title" className="section-title">
+            Get ironpet on your Mac
+          </h2>
+          <p className="section-sub">
+            Download the notarized Mac app, install with Homebrew, build from source, or grab the iPhone companion.
+          </p>
+        </div>
+        <InstallSection release={release} />
       </section>
     </>
   );
