@@ -2,7 +2,7 @@ import IronPetKit
 import SwiftUI
 
 /// The screens of the paired Mac that the phone still reads live, while that Mac answers. Each waits for the sync of its data:
-/// Today #941, the live Pet #942. Screen text has no issue yet and is undecided. Every other tab reads the
+/// The live Pet #942. Screen text has no issue yet and is undecided. Every other tab reads the
 /// phone's own database (`AppTabs`).
 @MainActor
 final class MacLiveScreens {
@@ -11,7 +11,6 @@ final class MacLiveScreens {
     let events: SharedEventSource
     let network: NetworkHealth
     let pet: PetModel
-    let today: TodayModel
     let screen: ScreenModel
     /// The Mac's own settings, shown beside the phone's in Settings.
     let settings: PhoneSettingsModel
@@ -36,7 +35,6 @@ final class MacLiveScreens {
         // The Home Screen widget and the Live Activity show the real pet.
         pet.publishesPresence = true
         self.pet = pet
-        today = TodayModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
         screen = ScreenModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
         settings = PhoneSettingsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
         voice = backend.makeVoice()
@@ -64,7 +62,7 @@ final class MacLiveScreens {
         uploads.stop()
         voice.stop()
         network.stopPathMonitor()
-        pet.stop(); today.stop(); screen.stop(); settings.stop()
+        pet.stop(); screen.stop(); settings.stop()
     }
 
     /// The app came back to the front: reconnect the socket now instead of after the back-off.

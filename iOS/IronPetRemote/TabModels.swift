@@ -470,8 +470,21 @@ final class TodayModel: SocketModel {
     }
     private(set) var today: RemoteToday?
 
+    /// The lists the phone's database holds for the paired Mac (`localOnly`, which the phone's tabs use), read without asking the Mac.
+    /// The demo Mac is the only screen left that reads them live.
+    @ObservationIgnored var local: LocalToday?
+    @ObservationIgnored var localOnly = false
+
+    /// What the list says before the Mac synced it once. Every row opens a screen of the phone (`AppTab.tab(for:)`), so no row needs the Mac.
+    static let notSynced = "Today shows here after your Mac syncs it. Open the app while your Mac is reachable."
+
     override func reload() async {
         let wanted = kind
+        if localOnly {
+            today = (try? local?.today(kind: wanted.rawValue)) ?? nil
+            loaded = true
+            return
+        }
         if let fresh = await read({ try await self.client.today(kind: wanted.rawValue) }), wanted == kind { today = fresh }
     }
 

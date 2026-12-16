@@ -139,6 +139,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var codingSessionLog: CodingSessionLog?
     /// Logs the open alerts and closes the ones a paired phone dismissed.
     private var alertLog: AlertLog?
+    /// Logs the brief and the recap, so a paired phone shows Today with this Mac away.
+    private var todayLog: TodayLog?
     /// The Mac chat window's state, on top of `ChatAPI`. Built with the API.
     var chatModel: ChatViewModel!
     private lazy var logWindow = AutomationLogWindow(api: { [weak self] in self?.api?.automations })
@@ -549,6 +551,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         api.attach(records: RecordRefs(database: database))
         api.attach(sync: database)
         api.attach(alertLog: alertLog)
+        let todayLog = TodayLog(database: database, today: api.today)
+        self.todayLog = todayLog
+        api.attach(todayLog: todayLog)
+        todayLog.start()
         api.attach(jobHost: database, thisName: { RemoteController.machineName(SettingsAPI.live.config.remote.machineName) })
         // After `attach(sync:)`. `--test-mode` keeps the peer tokens in memory, where a Keychain dialog would block an automated run.
         api.attach(syncClients: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets, database: database,

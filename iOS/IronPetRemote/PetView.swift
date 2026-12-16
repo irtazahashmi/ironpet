@@ -195,6 +195,9 @@ struct TodayList: View {
             }
             .pickerStyle(.segmented)
             .accessibilityIdentifier("today-kind")
+            if model.today == nil, model.localOnly, model.loaded {
+                Text(TodayModel.notSynced).foregroundStyle(.secondary).accessibilityIdentifier("today-not-synced")
+            }
             if let today = model.today {
                 if today.isEmpty { Text(model.kind == .brief ? "Nothing needs you this morning." : "Quiet day: nothing finished or closed today.").foregroundStyle(.secondary) }
                 ForEach(today.sections.filter { !$0.items.isEmpty }) { section in

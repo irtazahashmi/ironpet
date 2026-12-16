@@ -75,7 +75,9 @@ final class IronPetRemoteUITests: XCTestCase {
         app.buttons["bubble-action-act-open"].tap()
         XCTAssertTrue(app.buttons["bubble-action-act-open"].vanishes(timeout: 10), "pressing a button closes its bubble")
         let alertRow = app.buttons["today-item-i-alert"]
-        // The pet hero (backdrop + sprite) is tall, so Today starts below the first screen.
+        // Today is the list the phone synced from the Mac, so it appears once the first sync ran. The pet hero (backdrop + sprite) is tall,
+        // so it starts below the first screen.
+        XCTAssertTrue(alertRow.appears(timeout: 30), "Today arrives with the first sync")
         scrollUntilHittable(alertRow, in: app)
         attach("today")
         alertRow.tap()

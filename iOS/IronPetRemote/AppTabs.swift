@@ -17,6 +17,8 @@ struct AppTabs: View {
     @State private var agents: AgentsModel
     /// The alerts of the paired Mac, from the phone's database. Dismissing works offline, and Ask Ghost still goes to the Mac.
     @State private var alerts: AlertsModel
+    /// The brief and the recap of the paired Mac, from the phone's database.
+    @State private var today: TodayModel
     /// The paired Mac's live screens. Nil with no Mac paired.
     @State private var live: MacLiveScreens?
     @Environment(\.scenePhase) private var scenePhase
@@ -57,6 +59,10 @@ struct AppTabs: View {
         alerts.local = LocalAlerts(database: phone.agent.database, node: macNode)
         alerts.localOnly = true
         _alerts = State(initialValue: alerts)
+        let today = TodayModel(client: client, events: NoEvents(), network: phone.sync.health, onUnauthorized: {})
+        today.local = LocalToday(database: phone.agent.database, node: macNode)
+        today.localOnly = true
+        _today = State(initialValue: today)
         let live = pairing.map { MacLiveScreens(pairing: $0, model: model, network: phone.sync.health, sync: phone.sync) }
         agents.actions = live?.client
         alerts.actions = live?.client
@@ -113,7 +119,7 @@ struct AppTabs: View {
         .onChange(of: tab) { _, next in model.lastTab = next }
         // A sync run may have brought new rows, so the tabs that read the phone's database read it again.
         .onChange(of: phone.sync.revision) { _, _ in
-            Task { await inbox.reload(); await memory.reload(); await automations.reload(); await dashboards.reload(); await agents.reload(); await alerts.reload() }
+            Task { await inbox.reload(); await memory.reload(); await automations.reload(); await dashboards.reload(); await agents.reload(); await alerts.reload(); await today.reload() }
         }
         // The tab bar loses Agents when the Mac turns tracking off; leave the tab first so the selection never points at nothing.
         .onChange(of: tracksAgents) { _, tracks in if !tracks, tab == .agents { tab = .pet } }
@@ -122,13 +128,13 @@ struct AppTabs: View {
         }
         .task {
             Self.openDefaultMacChat(phone: phone, pairing: live?.pairing)
-            inbox.start(); memory.start(); dashboards.start(); automations.start(); agents.start(); alerts.start()
+            inbox.start(); memory.start(); dashboards.start(); automations.start(); agents.start(); alerts.start(); today.start()
             live?.start()
             deliverQueuedItems()
             if let live { Self.prepareMacChat(phone: phone, live: live) }
             sendWaitingSessionMessages()
         }
-        .onDisappear { inbox.stop(); memory.stop(); dashboards.stop(); automations.stop(); agents.stop(); alerts.stop(); live?.stop() }
+        .onDisappear { inbox.stop(); memory.stop(); dashboards.stop(); automations.stop(); agents.stop(); alerts.stop(); today.stop(); live?.stop() }
         .sheet(item: Binding(get: { phone.sync.health.problem }, set: { phone.sync.health.problem = $0 })) { problem in
             ProblemSheet(problem: problem) { phone.sync.health.problem = nil }
         }
@@ -138,7 +144,7 @@ struct AppTabs: View {
     /// The Pet tab: the Mac's live pet while a Mac is paired (#942), else the screen that pairs one.
     @ViewBuilder private var petTab: some View {
         if let live {
-            PetView(model: live.pet, today: live.today, app: model, client: live.client, open: open)
+            PetView(model: live.pet, today: today, app: model, client: live.client, open: open)
         } else {
             PairComputerView(app: model)
         }
