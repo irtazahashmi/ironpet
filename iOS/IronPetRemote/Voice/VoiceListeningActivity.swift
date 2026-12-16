@@ -63,8 +63,8 @@ struct StopVoiceModeIntent: LiveActivityIntent {
 /// Starts and ends the Live Activity of voice mode. Tests pass a fake, because Live Activities do not run in the simulator tests.
 @MainActor
 protocol VoiceActivityControlling: AnyObject {
-    /// Shows the activity. False when the system refused it, which the caller logs.
-    @discardableResult func start() -> Bool
+    /// Shows the activity and says how the request ended. The implementation logs a refusal.
+    @discardableResult func start() -> LiveActivityStart
     func update(_ content: VoiceListeningAttributes.ContentState)
     /// Ends the activity with a last content. One that has a reason stays on the lock screen for a while.
     func end(_ content: VoiceListeningAttributes.ContentState)
@@ -79,21 +79,21 @@ final class VoiceListeningActivity: VoiceActivityControlling {
     private static let logger = Logger(subsystem: "com.ironpet.remote", category: "voice-launch")
     private var activity: Activity<VoiceListeningAttributes>?
 
-    func start() -> Bool {
+    private let enabled: () -> Bool
+    private let request: ActivityRequest<VoiceListeningAttributes>
+
+    init(enabled: @escaping () -> Bool = { ActivityAuthorizationInfo().areActivitiesEnabled },
+         request: @escaping ActivityRequest<VoiceListeningAttributes> = LiveActivityRequest.system()) {
+        self.enabled = enabled
+        self.request = request
+    }
+
+    func start() -> LiveActivityStart {
         // One the system or the person ended does not count as showing.
-        if let activity, activity.activityState == .active { return true }
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else {
-            Self.logger.error("Live Activities are off for IronPet, so the system may stop the recording")
-            return false
-        }
+        if let activity, activity.activityState == .active { return .shown }
         let content = ActivityContent(state: VoiceListeningAttributes.ContentState(phase: .listening), staleDate: nil)
-        do {
-            activity = try Activity.request(attributes: VoiceListeningAttributes(startedAt: Date()), content: content)
-            return true
-        } catch {
-            Self.logger.error("the Live Activity was refused: \(error.localizedDescription, privacy: .public)")
-            return false
-        }
+        return LiveActivityRequest.run(attributes: VoiceListeningAttributes(startedAt: Date()), content: content, enabled: enabled,
+                                       request: request, logger: Self.logger) { activity = $0 }
     }
 
     func update(_ content: VoiceListeningAttributes.ContentState) {

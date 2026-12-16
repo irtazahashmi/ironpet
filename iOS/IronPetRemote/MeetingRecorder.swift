@@ -3,12 +3,13 @@ import Foundation
 import IronPetIntents
 import IronPetKit
 import Observation
+import os
 
 /// Starts and ends the Live Activity of a recording. Tests pass a fake, because Live Activities do not run in the simulator tests.
 @MainActor
 protocol RecordingActivityControlling: AnyObject {
-    /// Shows the activity. False when the system refused it or Live Activities are off.
-    @discardableResult func start(startedAt: Date) -> Bool
+    /// Shows the activity and says how the request ended. The implementation logs a refusal.
+    @discardableResult func start(startedAt: Date) -> LiveActivityStart
     func update(_ content: MeetingRecordingAttributes.ContentState)
     /// Ends the activity with a last content that stays on the lock screen for a few seconds.
     func end(_ content: MeetingRecordingAttributes.ContentState)
@@ -16,15 +17,24 @@ protocol RecordingActivityControlling: AnyObject {
 
 @MainActor
 final class RecordingActivity: RecordingActivityControlling {
+    private static let logger = Logger(subsystem: "com.ironpet.remote", category: "recording-activity")
     private var activity: Activity<MeetingRecordingAttributes>?
 
-    func start(startedAt: Date) -> Bool {
+    private let enabled: () -> Bool
+    private let request: ActivityRequest<MeetingRecordingAttributes>
+
+    init(enabled: @escaping () -> Bool = { ActivityAuthorizationInfo().areActivitiesEnabled },
+         request: @escaping ActivityRequest<MeetingRecordingAttributes> = LiveActivityRequest.system()) {
+        self.enabled = enabled
+        self.request = request
+    }
+
+    func start(startedAt: Date) -> LiveActivityStart {
         // One the system or the person ended (the swipe, the eight hour limit) does not count as showing.
-        if let activity, activity.activityState == .active { return true }
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return false }
+        if let activity, activity.activityState == .active { return .shown }
         let content = ActivityContent(state: MeetingRecordingAttributes.ContentState(phase: .recording), staleDate: nil)
-        activity = try? Activity.request(attributes: MeetingRecordingAttributes(startedAt: startedAt), content: content)
-        return activity != nil
+        return LiveActivityRequest.run(attributes: MeetingRecordingAttributes(startedAt: startedAt), content: content, enabled: enabled,
+                                       request: request, logger: Self.logger) { activity = $0 }
     }
 
     func update(_ content: MeetingRecordingAttributes.ContentState) {
@@ -118,10 +128,10 @@ final class MeetingRecorder: RoomRecording {
         // The activity of the last recording ends here at the latest.
         if lingering != nil { lingering = nil; throttle.reset(); activity.end(MeetingActivityMapping.content(snapshot)) }
         snapshot = MeetingActivitySnapshot()
-        let shown = activity.start(startedAt: Date())
+        let started = activity.start(startedAt: Date())
         throttle.reset(shown: MeetingActivityMapping.content(snapshot))
-        if requiringLiveActivity, !shown {
-            message = "Live Activities are off for IronPet. Turn them on in Settings > IronPet, because iOS needs one to record from the background."
+        if requiringLiveActivity, !started.isShown {
+            message = Self.message(for: started)
             return
         }
         state = .starting
@@ -144,6 +154,15 @@ final class MeetingRecorder: RoomRecording {
             } catch {
                 self?.finish(failure: (error as? LocalizedError)?.errorDescription ?? error.localizedDescription)
             }
+        }
+    }
+
+    /// What the person reads when a request from the system cannot show its Live Activity.
+    static func message(for start: LiveActivityStart) -> String? {
+        switch start {
+        case .shown: nil
+        case .disabled: "Live Activities are off for IronPet. Turn them on in Settings > IronPet, because iOS needs one to record from the background."
+        case .refused(let refusal): "iOS refused the Live Activity that recording from the background needs: \(refusal.reason)"
         }
     }
 

@@ -53,6 +53,8 @@ final class PhoneCore {
         voice = VoiceModel(player: ReplyPlayer(engine: AudioPlayerEngine()), openChannel: { [weak agent] in
             agent?.makeVoiceChannel() ?? LocalVoiceChannel(transcriber: ParakeetTranscriber(), synthesizer: nil, respond: { _ in "" })
         }, makeMic: { EngineMicSource(voiceProcessing: true) })
+        // Voice mode on the phone's own agent shows the same "IronPet is listening" Live Activity as the Mac's.
+        VoiceLaunch.shared.attachActivity(to: voice)
         voice.warmUp = { [weak agent] in await agent?.warmUpVoice() }
         voice.preparing = { [weak agent] in agent?.speech.whisperPreparing ?? false }
         // After a voice message the app keeps its models loaded for the time the user chose, then lets go of them and of the microphone.

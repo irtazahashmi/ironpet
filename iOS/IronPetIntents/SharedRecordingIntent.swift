@@ -44,7 +44,7 @@ public struct RoomRecordingNotInAppError: Error, CustomLocalizedStringResourceCo
 
 /// The toggle of the control in Control Center. The system passes the new position of the switch as `value`.
 @available(iOS 18.0, *)
-public struct SetRoomRecordingIntent: SetValueIntent, AudioRecordingIntent {
+public struct SetRoomRecordingIntent: SetValueIntent, AudioRecordingIntent, LiveActivityIntent {
     public static let title: LocalizedStringResource = "Start IronPet recording"
     public static let isDiscoverable = false
     public static let openAppWhenRun = false
