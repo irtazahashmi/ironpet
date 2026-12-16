@@ -96,6 +96,36 @@ final class ChatParityUITests: XCTestCase {
         }
     }
 
+    /// Diagnostic for #972: opens and closes the notice 10 times. On the first miss it attaches the screen and hierarchy, taps once more
+    /// and records whether the second tap opens it, then fails the test.
+    private func repeatNoticeTaps(_ notice: XCUIElement, _ detail: XCUIElement) {
+        func state() -> String { "frame \(notice.frame) exists \(notice.exists) hittable \(notice.isHittable) value \(String(describing: notice.value)) detail \(detail.exists)" }
+        for round in 1...10 {
+            let before = state()
+            notice.tap()
+            if !detail.appears(timeout: 5) {
+                let after = state()
+                notice.tap()
+                let second = detail.appears(timeout: 5)
+                let report = "round \(round)\nbefore: \(before)\nafter first tap: \(after)\nsecond tap opened it: \(second)\nnow: \(state())\n\n\(app.debugDescription)"
+                let shot = XCTAttachment(screenshot: app.screenshot())
+                shot.name = "notice-miss-round-\(round)"
+                shot.lifetime = .keepAlways
+                add(shot)
+                let tree = XCTAttachment(string: report)
+                tree.name = "notice-miss-hierarchy-\(round)"
+                tree.lifetime = .keepAlways
+                add(tree)
+                print("DIAG972 MISS \(report)")
+                XCTFail("DIAG972 the first tap in round \(round) did not open the notice; the second tap opened it: \(second)")
+                return
+            }
+            notice.tap()
+            if !detail.vanishes(timeout: 5) { XCTFail("DIAG972 round \(round): the notice did not close"); return }
+        }
+        print("DIAG972 10 of 10 rounds opened and closed")
+    }
+
     // S1, S4. Light, then dark on a relaunch.
     func testEveryRowTheMacDrawsInLightAndInDark() {
         for isDark in [false, true] {
@@ -133,6 +163,7 @@ final class ChatParityUITests: XCTestCase {
         XCTAssertTrue(notice.isHittable)
         XCTAssertFalse(detail.exists)
         let noticeClosed = notice.frame
+        if !dark { repeatNoticeTaps(notice, detail) }
         let before = "frame \(notice.frame) hittable \(notice.isHittable) value \(String(describing: notice.value)) label \(notice.label)"
         notice.tap()
         let opened = detail.appears(timeout: 5)
