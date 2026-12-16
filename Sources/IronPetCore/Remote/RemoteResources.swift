@@ -188,11 +188,16 @@ package struct RemoteResources {
     package func today(kind: String?) throws -> [String: Any] {
         guard let kind = Brief.Kind(rawValue: kind ?? "brief") else { throw RemoteFailure.invalid("kind must be one of \(Brief.Kind.allCases.map(\.rawValue).joined(separator: ", "))") }
         let brief = api.today.brief(BriefRequest(kind: kind))
-        return RemoteWire.object(RemoteToday(kind: kind.rawValue, title: kind.title, lines: brief.lines, sections: brief.sections.map { section in
+        return RemoteWire.object(Self.todayDTO(brief))
+    }
+
+    /// A brief as the phone draws it. The Today sync logs the same value (`TodayLog`).
+    package static func todayDTO(_ brief: Brief) -> RemoteToday {
+        RemoteToday(kind: brief.kind.rawValue, title: brief.kind.title, lines: brief.lines, sections: brief.sections.map { section in
             TodaySection(id: section.id, title: section.title, items: section.items.map {
-                TodayItem(id: $0.id, symbol: $0.symbol, title: $0.title, subtitle: $0.subtitle, target: Self.target($0.target))
+                TodayItem(id: $0.id, symbol: $0.symbol, title: $0.title, subtitle: $0.subtitle, target: target($0.target))
             })
-        }))
+        })
     }
 
     /// What a Today item opens, with the alert's `url` when it has one. The app maps the type to a tab.
