@@ -94,6 +94,32 @@ final class MockSyncLog: @unchecked Sendable {
                 "summary": text(agent.summary), "updated": String(agent.updated.timeIntervalSince1970)]
     }
 
+    /// The alerts the Mac has open, as it logs them: a record `<node>/<id>` for each, with the fields the Alerts screen draws, only for what
+    /// changed since the last call, and a delete for an alert that closed.
+    func setAlerts(_ alerts: [RemoteAlert]) {
+        lock.lock(); defer { lock.unlock() }
+        for alert in alerts {
+            let fields = Self.alertFields(alert)
+            let known = loggedAlerts[alert.id]
+            for (field, value) in fields where known?[field] != value { changes.append(make("alert", "\(node)/\(alert.id)", field, .set, value: value)) }
+            loggedAlerts[alert.id] = fields
+        }
+        for id in loggedAlerts.keys.sorted() where !alerts.contains(where: { $0.id == id }) {
+            changes.append(make("alert", "\(node)/\(id)", "", .delete, value: "null"))
+            loggedAlerts[id] = nil
+        }
+    }
+
+    private var loggedAlerts: [String: [String: String]] = [:]
+
+    private static func alertFields(_ alert: RemoteAlert) -> [String: String] {
+        func text(_ value: String?) -> String {
+            value.flatMap { (try? JSONEncoder().encode($0)).flatMap { String(data: $0, encoding: .utf8) } } ?? "null"
+        }
+        return ["title": text(alert.title), "subtitle": text(alert.subtitle), "label": text(alert.label), "symbol": text(alert.symbol), "mood": text(alert.mood),
+                "date": String(alert.date.timeIntervalSince1970), "can_ask": alert.canAsk ? "1" : "0", "url": text(alert.url)]
+    }
+
     /// Adds a line to a session of the Mac, as a turn that ended there.
     func addLine(_ line: Line, to session: String) {
         lock.lock(); defer { lock.unlock() }

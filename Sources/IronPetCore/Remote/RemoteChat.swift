@@ -412,7 +412,7 @@ package struct RemoteChat {
 
     // MARK: Sending
 
-    /// `{text, upload_ids?, reply?: {item_id, selection_text?}, spoken?}`. `spoken` marks a voice mode message the phone sends itself: its
+    /// `{text, upload_ids?, reply?: {item_id, selection_text?}, spoken?, voice_input?}`. `voice_input` marks text the user dictated. `spoken` marks a voice mode message the phone sends itself: its
     /// reply is brief and the phone's voice socket reads it to the phone as it streams in.
     package func send(_ body: [String: Any]) async throws -> [String: Any] {
         let text = (body["text"] as? String ?? "")
@@ -424,7 +424,8 @@ package struct RemoteChat {
             reply = try await replyTo(itemID, selection: quote["selection_text"] as? String)
         }
         let files = try uploads.files(ids, device: device)
-        let result = try await chat.send(SendChatRequest(text: text, origin: origin, files: files, reply: reply, spoken: body["spoken"] as? Bool == true ? true : nil))
+        let result = try await chat.send(SendChatRequest(text: text, origin: origin, files: files, reply: reply, spoken: body["spoken"] as? Bool == true ? true : nil,
+                                                                       voiceInput: body["voice_input"] as? Bool == true ? true : nil))
         uploads.forget(ids)
         return ["outcome": Self.name(result.outcome)]
     }

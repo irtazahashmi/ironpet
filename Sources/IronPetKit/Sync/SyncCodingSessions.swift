@@ -49,14 +49,14 @@ extension SyncLog {
     /// The ids of the sessions this node has logged and not deleted, for a writer to delete the ones that left its list.
     package static func loggedCodingSessions(_ db: Database.Connection, node: String) throws -> [String] {
         let prefix = codingSessionID(node: node, session: "")
-        return try records(db, node: node, prefix: prefix).filter { !$0.value.deleted }.keys.map { String($0.dropFirst(prefix.count)) }.sorted()
+        return try syncedRecords(db, node: node, prefix: prefix).filter { !$0.value.deleted }.keys.map { String($0.dropFirst(prefix.count)) }.sorted()
     }
 
     /// The sessions of the Mac `node` as that Mac logged them, the most recently updated first. A record with a field another node
     /// changed, or one that lacks a field this version needs, is left out.
     package static func codingSessions(_ db: Database.Connection, node: String) throws -> [RemoteAgent] {
         let prefix = codingSessionID(node: node, session: "")
-        return try records(db, node: node, prefix: prefix).compactMap { id, record -> RemoteAgent? in
+        return try syncedRecords(db, node: node, prefix: prefix).compactMap { id, record -> RemoteAgent? in
             let text = record.text
             guard !record.deleted, let source = text("source"), let status = text("status").flatMap(AgentStatusName.init(rawValue:)),
                   let workspace = text("workspace"), let updated = record.number("updated") else { return nil }
@@ -71,17 +71,21 @@ extension SyncLog {
     /// the delete still gets it and a vector still counts it. Without this, a Mac that runs sessions all day would log every state of
     /// every session for good. Returns how many records it cleared. A session that came back after its delete is not deleted, and stays.
     @discardableResult
-    package static func pruneEndedCodingSessions(_ db: Database.Connection) throws -> Int {
+    package static func pruneEndedCodingSessions(_ db: Database.Connection) throws -> Int { try pruneEnded(db, codingSession) }
+
+    /// `pruneEndedCodingSessions` for any revivable record type whose history is only worth keeping while it is live (the alerts too).
+    @discardableResult
+    package static func pruneEnded(_ db: Database.Connection, _ type: String) throws -> Int {
         var cleared = 0
-        let tombstones = try db.rows("SELECT record_id FROM sync_versions WHERE record_type = ? AND field = ''", [codingSession]).compactMap { $0[0] as? String }
+        let tombstones = try db.rows("SELECT record_id FROM sync_versions WHERE record_type = ? AND field = ''", [type]).compactMap { $0[0] as? String }
         for id in tombstones {
             var versions: [String: FieldVersion] = [:]
-            for row in try db.rows("SELECT field, version FROM sync_versions WHERE record_type = ? AND record_id = ?", [codingSession, id]) {
+            for row in try db.rows("SELECT field, version FROM sync_versions WHERE record_type = ? AND record_id = ?", [type, id]) {
                 if let field = row[0] as? String, let version = (row[1] as? String).flatMap(FieldVersion.init) { versions[field] = version }
             }
-            guard versions.count > 1, deleted(codingSession, tombstone: versions[""], field: { versions[$0] }) else { continue }
-            try db.execute("DELETE FROM sync_changes WHERE record_type = ? AND record_id = ? AND field <> ''", [codingSession, id])
-            try db.execute("DELETE FROM sync_versions WHERE record_type = ? AND record_id = ? AND field <> ''", [codingSession, id])
+            guard versions.count > 1, deleted(type, tombstone: versions[""], field: { versions[$0] }) else { continue }
+            try db.execute("DELETE FROM sync_changes WHERE record_type = ? AND record_id = ? AND field <> ''", [type, id])
+            try db.execute("DELETE FROM sync_versions WHERE record_type = ? AND record_id = ? AND field <> ''", [type, id])
             cleared += 1
         }
         return cleared
@@ -89,13 +93,15 @@ extension SyncLog {
 
     // MARK: Reading
 
-    private struct CodingSessionRecord {
+    package struct SyncedRecord {
         var fields: [String: String] = [:]
         var deleted = false
+        /// The version of the delete, and so the node that made it.
+        var tombstone: FieldVersion?
 
-        func text(_ field: String) -> String? { fields[field].map(SyncLog.value) as? String }
+        package func text(_ field: String) -> String? { fields[field].map(SyncLog.value) as? String }
 
-        func number(_ field: String) -> Double? {
+        package func number(_ field: String) -> Double? {
             switch fields[field].map(SyncLog.value) {
             case let v as Double: return v
             case let v as Int64: return Double(v)
@@ -106,23 +112,26 @@ extension SyncLog {
 
     /// The records under `prefix` whose every stored field was logged by `node`: another node cannot make a Mac show a session it did
     /// not run, by logging a record under that Mac's prefix.
-    private static func records(_ db: Database.Connection, node: String, prefix: String) throws -> [String: CodingSessionRecord] {
+    /// `anyNodeDeletes` lets a delete of another node count, for a record the phone may dismiss (alerts).
+    package static func syncedRecords(_ db: Database.Connection, type: String = codingSession, node: String, prefix: String,
+                                      anyNodeDeletes: Bool = false) throws -> [String: SyncedRecord] {
         let rows = try db.rows("""
             SELECT v.record_id, v.field, v.value, v.version FROM sync_versions v
-            WHERE v.record_type = ? AND substr(v.record_id, 1, ?) = ? AND EXISTS (
+            WHERE v.record_type = ? AND substr(v.record_id, 1, ?) = ? AND (\(anyNodeDeletes ? "v.field = '' OR" : "") EXISTS (
                 SELECT 1 FROM sync_changes c WHERE c.record_type = v.record_type AND c.record_id = v.record_id AND c.field = v.field
-                AND c.version = v.version AND c.node_id = ?)
-            """, [codingSession, Int64(prefix.count), prefix, node])
+                AND c.version = v.version AND c.node_id = ?))
+            """, [type, Int64(prefix.count), prefix, node])
         var versions: [String: [String: FieldVersion]] = [:]
-        var result: [String: CodingSessionRecord] = [:]
+        var result: [String: SyncedRecord] = [:]
         for row in rows {
             guard let id = row[0] as? String, let field = row[1] as? String, let text = row[2] as? String,
                   let version = (row[3] as? String).flatMap(FieldVersion.init) else { continue }
             versions[id, default: [:]][field] = version
-            if !field.isEmpty { result[id, default: CodingSessionRecord()].fields[field] = text }
+            if !field.isEmpty { result[id, default: SyncedRecord()].fields[field] = text }
         }
         for (id, stored) in versions {
-            result[id, default: CodingSessionRecord()].deleted = deleted(codingSession, tombstone: stored[""]) { stored[$0] }
+            result[id, default: SyncedRecord()].tombstone = stored[""]
+            result[id, default: SyncedRecord()].deleted = deleted(type, tombstone: stored[""]) { stored[$0] }
         }
         return result
     }

@@ -92,7 +92,7 @@ A phone also sends a chat message as a text frame, so a typed message needs no H
 
 The frames are:
 
-- Phone to Mac: `{"kind":"chat.send","client_id":"<UUID the phone made>","text":"...","reply":{"item_id","selection_text"?}?,"agent_id"?,"thread_id"?}`.
+- Phone to Mac: `{"kind":"chat.send","client_id":"<UUID the phone made>","text":"...","reply":{"item_id","selection_text"?}?,"spoken"?,"voice_input"?,"agent_id"?,"thread_id"?}`. `voice_input` is true when the user dictated the text, and the Mac adds the spoken marker for the agent (see SPEC.md, "Spoken marker").
   `agent_id` names the agent whose open chat takes the message, agent 1 when it is left out. `thread_id` sends it into that session instead,
   as `POST /v1/chat/threads/:id/messages` does (see "Sessions by id").
 - Mac to phone, taken: `{"kind":"chat.ack","client_id","outcome","item_id"?,"seq","thread_id"?}`, where `outcome` is the same word `POST /v1/chat/current/messages` returns.
@@ -939,7 +939,7 @@ The phone runs a call with the same tools as its own agent (`calendar_events`, `
 Since sync step 4 a paired device can chat in a given session of a Mac, not only in the open one.
 
 - `POST /v1/chat/threads/:id/messages` takes the body of `POST /v1/chat/current/messages` (`text`, `upload_ids`, `reply`, `spoken`,
-  `client_id`) and answers `{"outcome", "thread_id", "item_id"?}`. The session's own agent takes it, whatever `agentId` says. A session that
+  `voice_input`, `client_id`) and answers `{"outcome", "thread_id", "item_id"?}`. The session's own agent takes it, whatever `agentId` says. A session that
   is not open is opened first, as `POST /v1/chat/open/:id` does, so the Mac answers `409 conflict` while a turn runs or a question waits,
   and the device sends again later. Into the open session, a message during a turn is queued or steered as on the open chat. With
   `client_id`, a resend returns the first answer and sends nothing. `item_id` is the new user message, only with a `client_id`.
