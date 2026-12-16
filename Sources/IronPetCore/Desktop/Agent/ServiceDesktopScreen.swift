@@ -6,6 +6,21 @@ package protocol DesktopAppLauncher: AnyObject {
     func exists(_ name: String) -> Bool
     /// Opens or switches to the app and returns its name, or nil when there is none by that name.
     func open(_ name: String) async -> String?
+    /// Like `open`, but says why nothing opened: several apps match the name, or none does and these are the closest.
+    func openResult(_ name: String) async -> DesktopAppOpen
+}
+
+package enum DesktopAppOpen: Equatable {
+    case opened(String)
+    case ambiguous([String])
+    case notFound(closest: [String])
+}
+
+extension DesktopAppLauncher {
+    package func openResult(_ name: String) async -> DesktopAppOpen {
+        if let opened = await open(name) { return .opened(opened) }
+        return .notFound(closest: [])
+    }
 }
 
 /// The Mac desktop for the agent: it reads the front window and runs every call through `DesktopService`, so the privacy rules, the
@@ -20,6 +35,13 @@ package final class ServiceDesktopScreen: DesktopScreen {
     private var window: DesktopRect?
     /// The last screenshot's size in pixels, to turn click_at's pixels into points.
     private var shot: DesktopShotMap?
+    /// The app of the last window screenshot, so click_at and drag land in the window the picture shows, not the front one. Nil for a
+    /// picture of a display, which cannot be clicked.
+    private var shotApp: String?
+    private var shotTag: String?
+    /// The window each element id was read from, so an id from one window is never used as if it were in another.
+    private var itemTag: [Int: String] = [:]
+    private var listing: [Int: DesktopWindowListing] = [:]
     /// Points of wheel scroll for one "page".
     private static let linesPerPage = 12
 
@@ -37,7 +59,15 @@ package final class ServiceDesktopScreen: DesktopScreen {
         items = [:]
         window = nil
         shot = nil
+        shotApp = nil
+        shotTag = nil
+        itemTag = [:]
+        listing = [:]
+        Task { [service] in await service.closeMenu() }
     }
+
+    /// An element's window: its app and window title as read.
+    private static func tag(_ app: CaptureApp, _ title: String) -> String { "\(app.pid)|\(title)" }
 
     package func readTree() async -> DesktopTree {
         switch await service.readFront() {
@@ -46,11 +76,14 @@ package final class ServiceDesktopScreen: DesktopScreen {
         case .success(let front):
             let rendered = DesktopTreeText.render(front.tree, app: front.app.name, window: front.windowTitle, registry: registry)
             // Ids from earlier reads stay, so a call that names one still reaches its element while the window is the same.
-            for (id, item) in rendered.items { items[id] = item }
+            for (id, item) in rendered.items { items[id] = item; itemTag[id] = Self.tag(front.app, front.windowTitle) }
             window = front.windowFrame
+            if let note = front.note { return DesktopTree(text: rendered.text + "\n" + note, count: 0) }
             return DesktopTree(text: rendered.text, count: rendered.lineCount)
         }
     }
+
+    package func finish() async { await service.closeMenu() }
 
     package func readLines(app: String?) async -> DesktopLines? {
         guard case .success(let front) = await service.readFront(app: app) else { return nil }
@@ -115,6 +148,10 @@ package final class ServiceDesktopScreen: DesktopScreen {
         func fail(_ message: String) -> DesktopToolResult { DesktopToolResult(text: "error: \(message)", isError: true) }
         func ref(_ key: String = "id") -> String? { DesktopToolCall.int(args[key]).flatMap { items[$0]?.ref } }
         func unknown(_ key: String = "id") -> DesktopToolResult { fail("no element with id \(args[key] ?? "nil"). Use an id from the latest tree.") }
+        if ["list_windows", "read_window", "menu_bar"].contains(call.name) || (call.name == "screenshot" && (args["window"] != nil || args["display"] != nil)) {
+            return await windowsTool(call)
+        }
+        if let problem = windowMismatch(call) { return fail(problem) }
         guard let front = service.frontApp() else {
             if ["press", "set_value", "focus", "type_text", "key", "scroll", "click", "click_at", "drag", "screenshot"].contains(call.name) {
                 return fail(DesktopTargetApp.nothingToControl)
@@ -153,7 +190,8 @@ package final class ServiceDesktopScreen: DesktopScreen {
             guard let (x, y) = windowPoint(x: DesktopToolCall.number(args["x"]), y: DesktopToolCall.number(args["y"])) else {
                 return fail("take a screenshot first")
             }
-            return await tool("desktop_click", ["app": app, "x": x, "y": y], done: "clicked")
+            guard let pixelApp = shotApp else { return fail("the last picture shows a whole display, so its pixels cannot be clicked. Take a picture of a window.") }
+            return await tool("desktop_click", ["app": pixelApp, "x": x, "y": y], done: "clicked")
         case "drag":
             guard let from = dragEnd(args, "from"), let to = dragEnd(args, "to") else {
                 return fail("give from_id or from_x and from_y, and to_id or to_x and to_y. Pixels need a screenshot first.")
@@ -162,7 +200,10 @@ package final class ServiceDesktopScreen: DesktopScreen {
                 DesktopToolCall.number(args[x]).flatMap { px in DesktopToolCall.number(args[y]).map { DesktopPoint(x: px, y: $0) } }
             }
             let pixelPair = pixels[0].flatMap { a in pixels[1].map { (from: a, to: $0) } }
-            return await tool(.drag(app: app, from: from, to: to, pixels: pixelPair), done: "drag sent. It is not confirmed that the app took it. Check the screenshot that follows.")
+            guard let pixelApp = shotApp ?? (pixelPair == nil ? app : nil) else {
+                return fail("the last picture shows a whole display, so its pixels cannot be dragged. Take a picture of a window.")
+            }
+            return await tool(.drag(app: pixelApp, from: from, to: to, pixels: pixelPair), done: "drag sent. It is not confirmed that the app took it. Check the screenshot that follows.")
         case "screenshot":
             return await takeScreenshot(app: app)
         default:
@@ -175,8 +216,20 @@ package final class ServiceDesktopScreen: DesktopScreen {
         switch call.name {
         case "open_app":
             let name = args["name"] as? String ?? ""
-            guard let opened = await launcher.open(name) else { return DesktopToolResult(text: "error: no app named \"\(name)\"", isError: true) }
-            return DesktopToolResult(text: "opened \(opened)", how: "opened app")
+            switch await launcher.openResult(name) {
+            case .opened(let opened):
+                service.recordAppOpen(requested: name, outcome: .done, note: "asked for \"\(name)\", opened \(opened)")
+                return DesktopToolResult(text: "opened \(opened)", how: "opened app")
+            case .ambiguous(let options):
+                service.recordAppOpen(requested: name, outcome: .refused, note: "several apps match: " + options.joined(separator: ", "))
+                return DesktopToolResult(text: "error: several apps match \"\(name)\": \(options.joined(separator: ", ")). Ask the user which one.", isError: true)
+            case .notFound(let closest):
+                var near = closest
+                for suggestion in await service.suggestApps(for: name) where !near.contains(suggestion) { near.append(suggestion) }
+                service.recordAppOpen(requested: name, outcome: .failed, note: "no app matches" + (near.isEmpty ? "" : "; closest: " + near.joined(separator: ", ")))
+                return DesktopToolResult(text: "error: no app named \"\(name)\"." + (near.isEmpty ? "" : " The closest are: \(near.joined(separator: ", ")).")
+                                         + " Use menu_bar to look for a menu bar app.", isError: true)
+            }
         case "open_url":
             var request: [String: Any] = ["url": args["url"] as? String ?? ""]
             if let browser = args["app"] as? String, !browser.isEmpty { request["browser"] = browser }
@@ -203,19 +256,109 @@ package final class ServiceDesktopScreen: DesktopScreen {
         case .success(.value): return DesktopToolResult(text: "error: no picture", isError: true)
         case .success(.image(let png, _)):
             // The frame is read when the picture is taken, not when the tree was read: the window may have moved since.
-            let frame = await service.screenshotFrame() ?? window
-            guard let size = Self.pngSize(png), let frame else {
-                shot = nil
-                return DesktopToolResult(text: "Screenshot of the front window.", image: png, how: "screenshot")
+            return await finishShot(png, frame: await service.screenshotFrame() ?? window, app: app, tag: nil, what: "the front window")
+        }
+    }
+
+    /// Remembers how a picture maps to the screen, so click_at and drag pixels land in the window it shows. `app` is nil for a display.
+    private func finishShot(_ png: Data, frame: DesktopRect?, app: String?, tag: String?, what: String) async -> DesktopToolResult {
+        shotApp = nil
+        shotTag = tag
+        shot = nil
+        guard let size = Self.pngSize(png), let frame else {
+            return DesktopToolResult(text: "Screenshot of \(what).", image: png, how: "screenshot")
+        }
+        guard let map = DesktopShotMap(pixelWidth: size.width, pixelHeight: size.height, window: frame) else {
+            return DesktopToolResult(text: "Screenshot of \(what). Its size does not match the window, so click_at and drag cannot use its pixels. Use element ids.",
+                                     image: png, how: "screenshot")
+        }
+        let note = "\(Int(size.width))x\(Int(size.height))"
+        guard let app else {
+            return DesktopToolResult(text: "Picture of \(what), \(note) pixels. It is for looking: click_at and drag need a picture of one window.", image: png, how: note)
+        }
+        shot = map
+        shotApp = app
+        return DesktopToolResult(text: "Screenshot of \(what), \(note) pixels. click_at and drag use these pixel coordinates.", image: png, how: note)
+    }
+
+    // MARK: Other windows, displays and the menu bar
+
+    /// The window a call names with `window`, as "w2" or 2.
+    private func listed(_ raw: Any?) -> DesktopWindowListing? {
+        let text = (raw as? String) ?? raw.map { "\($0)" } ?? ""
+        let digits = text.lowercased().drop { $0 == "w" }
+        return Int(digits).flatMap { listing[$0] }
+    }
+
+    /// Refuses an element id that was read from another window than the one the call names.
+    private func windowMismatch(_ call: DesktopToolCall) -> String? {
+        let args = call.args
+        var ids = [call.elementID].compactMap { $0 }
+        for key in ["from_id", "to_id"] { if let id = DesktopToolCall.int(args[key]) { ids.append(id) } }
+        if args["window"] != nil {
+            guard let window = listed(args["window"]) else { return "no window \(args["window"] ?? ""). Call list_windows first." }
+            let wanted = Self.tag(CaptureApp(bundleId: window.bundleId, name: window.app, pid: window.pid), window.title)
+            for id in ids where itemTag[id] != wanted { return "element \(id) belongs to another window than w\(window.handle). Read that window first, then use its ids." }
+        }
+        // A drag from an element to a pixel (or the other way) must stay inside the window of the last picture.
+        if call.name == "drag", ids.count == 1, args["from_x"] != nil || args["to_x"] != nil, let id = ids.first, let tag = shotTag, itemTag[id] != tag {
+            return "element \(id) and the pixels of the last picture belong to different windows."
+        }
+        return nil
+    }
+
+    private func windowsTool(_ call: DesktopToolCall) async -> DesktopToolResult {
+        let args = call.args
+        func fail(_ message: String) -> DesktopToolResult { DesktopToolResult(text: "error: \(message)", isError: true) }
+        switch call.name {
+        case "list_windows":
+            switch await service.windowList() {
+            case .failure(let failure): return fail(failure.message)
+            case .success(let windows):
+                listing = Dictionary(uniqueKeysWithValues: windows.map { ($0.handle, $0) })
+                return DesktopToolResult(text: windows.isEmpty ? "No windows." : windows.map(\.line).joined(separator: "\n"), how: "listed \(windows.count) windows")
             }
-            guard let map = DesktopShotMap(pixelWidth: size.width, pixelHeight: size.height, window: frame) else {
-                shot = nil
-                return DesktopToolResult(text: "Screenshot of the front window. Its size does not match the window, so click_at and drag cannot use its pixels. Use element ids.",
-                                         image: png, how: "screenshot")
+        case "read_window":
+            guard let window = listed(args["window"]) else { return fail("no window \(args["window"] ?? ""). Call list_windows first.") }
+            switch await service.readWindow(window) {
+            case .failure(let failure): return fail(failure.message)
+            case .success(let read):
+                let rendered = DesktopTreeText.render(read.tree, app: read.app.name, window: read.windowTitle, registry: registry, heading: "Window w\(window.handle) of")
+                let tag = Self.tag(read.app, read.windowTitle)
+                for (id, item) in rendered.items { items[id] = item; itemTag[id] = tag }
+                return DesktopToolResult(text: rendered.text, how: "read window")
             }
-            shot = map
-            let note = "\(Int(size.width))x\(Int(size.height))"
-            return DesktopToolResult(text: "Screenshot of the front window, \(note) pixels. click_at and drag use these pixel coordinates.", image: png, how: note)
+        case "menu_bar":
+            let name = (args["name"] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
+            if name.isEmpty {
+                switch await service.menuBarList() {
+                case .failure(let failure): return fail(failure.message)
+                case .success(let list): return DesktopToolResult(text: list.isEmpty ? "No menu bar items." : list.map(\.line).joined(separator: "\n"), how: "listed menu bar")
+                }
+            }
+            switch await service.openMenuBarItem(named: name) {
+            case .failure(let failure): return fail(failure.message)
+            case .success(let read):
+                let rendered = DesktopTreeText.render(read.tree, app: read.app.name, window: read.windowTitle, registry: registry, heading: "Open menu of")
+                let tag = Self.tag(read.app, read.windowTitle)
+                for (id, item) in rendered.items { items[id] = item; itemTag[id] = tag }
+                return DesktopToolResult(text: rendered.text, how: "opened menu")
+            }
+        default: // screenshot of another window or a display, without bringing it to the front
+            if let raw = args["display"] {
+                guard let number = DesktopToolCall.int(raw) else { return fail("display is a number, 1 for the first display.") }
+                switch await service.screenshotDisplay(number) {
+                case .failure(let failure): return fail(failure.message)
+                case .success(let png): return await finishShot(png, frame: await service.screenshotFrame(), app: nil, tag: nil, what: "display \(number)")
+                }
+            }
+            guard let window = listed(args["window"]) else { return fail("no window \(args["window"] ?? ""). Call list_windows first.") }
+            switch await service.screenshotWindow(window) {
+            case .failure(let failure): return fail(failure.message)
+            case .success(let png):
+                let app = window.bundleId.isEmpty ? window.app : window.bundleId
+                return await finishShot(png, frame: await service.screenshotFrame(), app: app, tag: Self.tag(CaptureApp(bundleId: window.bundleId, name: window.app, pid: window.pid), window.title), what: "window w\(window.handle)")
+            }
         }
     }
 

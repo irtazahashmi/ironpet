@@ -49,4 +49,11 @@ package protocol DesktopScreen: AnyObject {
     /// Runs `call`. `approved` says the user already said yes, so the screen must not ask again. `ask` is how the screen asks for
     /// anything its own rules flag, such as a key combo that quits an app.
     func perform(_ call: DesktopToolCall, approved: Bool, ask: @escaping (String) async -> Bool) async -> DesktopToolResult
+    /// The request ended: close what it opened.
+    func finish() async
+}
+
+extension DesktopScreen {
+    /// The request ended. A screen that opened something (a menu) closes it.
+    package func finish() async {}
 }

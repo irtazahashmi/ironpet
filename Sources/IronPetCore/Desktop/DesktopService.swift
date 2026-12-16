@@ -85,7 +85,9 @@ package final class DesktopService: @unchecked Sendable {
     private let deps: Dependencies
     private let queue = DispatchQueue(label: "ironpet.desktop", qos: .userInitiated)
     private var entries: [String: Entry] = [:]
-    private var lastShotFrame: DesktopRect?
+    fileprivate var lastShotFrame: DesktopRect?
+    fileprivate var menuItems: [DesktopMenuBarItem] = []
+    fileprivate var openMenu: CaptureApp?
     private static let maxEntries = 20_000
 
     package init(_ dependencies: Dependencies) { deps = dependencies }
@@ -1279,6 +1281,8 @@ package struct DesktopFrontRead {
     /// The cleaned tree, with a ref on every node. The refs work with the `desktop_*` tools of this service.
     package var tree: AXNode
     package var elements: Int
+    /// Set when the front app has neither a window nor a menu bar item to read, so the model is told instead of the request failing.
+    package var note: String?
 }
 
 /// One end of a drag: an element, or a point in points from the window's top-left corner.
@@ -1307,6 +1311,9 @@ extension DesktopService {
             if query == nil {
                 guard let app = self.deps.ax.frontmostApp() else { return .failure(Failure(message: DesktopTargetApp.nothingToControl)) }
                 query = app.bundleId.isEmpty ? app.name : app.bundleId
+            }
+            if named == nil, let front = self.deps.ax.frontmostApp(), self.checkApp(front) == nil, self.deps.ax.windows(of: front).isEmpty {
+                return self.readWithoutWindow(front)
             }
             switch self.capture(app: query ?? "", window: nil) {
             case .failure(let failure): return .failure(failure)
@@ -1411,4 +1418,198 @@ package final class DesktopCancelFlag: @unchecked Sendable {
     package init() {}
     package func set() { lock.lock(); value = true; lock.unlock() }
     package var isSet: Bool { lock.lock(); defer { lock.unlock() }; return value }
+}
+
+
+// MARK: Windows, displays and the menu bar
+
+/// One line of the menu bar list.
+package struct DesktopMenuBarListing: Equatable {
+    package var handle: Int
+    package var app: String
+    package var title: String
+    package var kind: String
+    package var line: String { "[m\(handle)] \(app) - \(title.isEmpty ? "(no title)" : title) (\(kind == "appMenu" ? "app menu" : "menu bar item"))" }
+}
+
+extension DesktopService {
+    /// Whether a window may be listed, read or pictured: its app is not excluded, paused, a password manager or ironpet, and it is not private.
+    private func windowAllowed(_ ref: DesktopWindowRef) -> Bool {
+        ref.app.bundleId != CaptureFloor.loginWindow && checkApp(ref.app) == nil && !deps.privacy.isPrivateWindow(app: ref.app, title: ref.title)
+    }
+
+    /// The open windows on all displays, without the ones the privacy rules refuse. Their app, title and contents never show here.
+    package func windowList() async -> Result<[DesktopWindowListing], Failure> {
+        guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        return await onQueue {
+            if let failure = self.ready() { return .failure(failure) }
+            return .success(DesktopWindowList.build(self.deps.ax.allWindows(), displays: self.deps.ax.displays(), allowed: self.windowAllowed))
+        }
+    }
+
+    /// Reads another window without bringing it to the front. The element refs belong to that window.
+    package func readWindow(_ listing: DesktopWindowListing) async -> Result<DesktopFrontRead, Failure> {
+        guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        return await onQueue {
+            if let failure = self.ready() { return .failure(failure) }
+            guard let app = self.deps.ax.runningApps().first(where: { $0.pid == listing.pid }) ?? self.deps.ax.runningApp(matching: listing.bundleId),
+                  app.pid == listing.pid else {
+                return .failure(Failure(message: "that window's app is no longer running."))
+            }
+            if let failure = self.checkApp(app) { return .failure(failure) }
+            let windows = self.deps.ax.windows(of: app)
+            guard let chosen = windows.first(where: { $0.windowID == listing.windowID }) else {
+                return .failure(Failure(message: "that window is gone. List the windows again."))
+            }
+            switch self.read(app: app, window: chosen, windows: windows) {
+            case .failure(let failure): return .failure(failure)
+            case .success(let shot):
+                return .success(DesktopFrontRead(app: shot.app, windowTitle: self.deps.clean(shot.window.title ?? ""),
+                                                 windowFrame: self.deps.ax.frame(of: shot.window.element), tree: shot.tree, elements: shot.elements))
+            }
+        }
+    }
+
+    /// A picture of one window, whichever window it is, without raising it. The frame of the window when the picture was taken is in
+    /// `screenshotFrame()`, for mapping pixels.
+    package func screenshotWindow(_ listing: DesktopWindowListing) async -> Result<Data, Failure> {
+        guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        return await onQueue {
+            if let failure = self.ready() { return .failure(failure) }
+            guard let app = self.deps.ax.runningApps().first(where: { $0.pid == listing.pid }) else {
+                return .failure(Failure(message: "that window's app is no longer running."))
+            }
+            if let failure = self.checkApp(app) { return .failure(failure) }
+            guard let chosen = self.deps.ax.windows(of: app).first(where: { $0.windowID == listing.windowID }) else {
+                return .failure(Failure(message: "that window is gone. List the windows again."))
+            }
+            // A read comes first, so the address and window rules apply to a picture as they do to text.
+            if case .failure(let failure) = self.read(app: app, window: chosen, windows: []) { return .failure(failure) }
+            guard self.deps.ax.screenRecordingGranted else {
+                return .failure(Failure(message: "ironpet has no Screen Recording access. The user allows it in System Settings > Privacy & Security > Screen Recording."))
+            }
+            guard let png = self.deps.ax.screenshot(of: chosen, app: app) else {
+                return .failure(Failure(message: "could not take a picture of that window. It may be off screen or minimized."))
+            }
+            self.setShotFrame(self.deps.ax.frame(of: chosen.element))
+            return .success(png)
+        }
+    }
+
+    /// A picture of a whole display. Windows the privacy rules refuse (excluded apps, password managers, private windows) are painted over.
+    package func screenshotDisplay(_ number: Int) async -> Result<Data, Failure> {
+        guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        return await onQueue {
+            if let failure = self.ready() { return .failure(failure) }
+            let displays = self.deps.ax.displays()
+            guard displays.indices.contains(number - 1) else {
+                return .failure(Failure(message: "there is no display \(number). There are \(displays.count)."))
+            }
+            let display = displays[number - 1]
+            guard self.deps.ax.screenRecordingGranted else {
+                return .failure(Failure(message: "ironpet has no Screen Recording access. The user allows it in System Settings > Privacy & Security > Screen Recording."))
+            }
+            let hidden = self.deps.ax.allWindows().filter { $0.displayID == display.id && !self.windowAllowed($0) }.map(\.frame)
+            guard let png = self.deps.ax.screenshot(ofDisplay: display.id, blanking: hidden) else {
+                return .failure(Failure(message: "could not take a picture of display \(number)."))
+            }
+            self.setShotFrame(display.frame)
+            return .success(png)
+        }
+    }
+
+    /// The menu bar items and the front app's menus, on demand. Excluded apps and password managers are missing.
+    package func menuBarList() async -> Result<[DesktopMenuBarListing], Failure> {
+        guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        return await onQueue {
+            if let failure = self.ready() { return .failure(failure) }
+            self.menuItems = self.allowedMenuItems()
+            return .success(self.menuItems.enumerated().map { DesktopMenuBarListing(handle: $0 + 1, app: $1.app.name, title: $1.title, kind: $1.kind.rawValue) })
+        }
+    }
+
+    private func allowedMenuItems() -> [DesktopMenuBarItem] {
+        deps.ax.menuBarItems(including: deps.ax.frontmostApp()).filter { checkApp($0.app) == nil }
+    }
+
+    /// Opens a menu bar item by a tolerant name and reads its menu, or the popover it opened. When several items match, nothing opens.
+    package func openMenuBarItem(named query: String) async -> Result<DesktopFrontRead, Failure> {
+        guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        return await onQueue {
+            if let failure = self.ready() { return .failure(failure) }
+            let items = self.allowedMenuItems()
+            self.menuItems = items
+            func note(_ text: String) { self.deps.record(DesktopActionRecord(at: self.deps.now(), app: query, window: "", role: "MenuBarItem", name: "", action: "menu_bar", outcome: .refused, note: text)) }
+            let names = items.map { [$0.title, $0.app.name, "\($0.app.name) \($0.title)"] }
+            switch DesktopNameMatch.resolve(query, candidates: names) {
+            case .none(let closest):
+                let hint = closest.map { "\(items[$0].app.name) - \(items[$0].title)" }
+                note("no menu bar item matches" + (hint.isEmpty ? "" : "; closest: " + hint.joined(separator: ", ")))
+                return .failure(Failure(message: "no menu bar item matches \"\(query)\"." + (hint.isEmpty ? "" : " The closest are: " + hint.joined(separator: ", ") + ".")))
+            case .ambiguous(let indexes):
+                let hint = indexes.map { "\(items[$0].app.name) - \(items[$0].title)" }
+                note("several match: " + hint.joined(separator: ", "))
+                return .failure(Failure(message: "several menu bar items match \"\(query)\": " + hint.joined(separator: ", ") + ". Ask the user which one."))
+            case .match(let index):
+                let item = items[index]
+                self.deps.record(DesktopActionRecord(at: self.deps.now(), app: item.app.name, window: "", role: "MenuBarItem", name: "", action: "menu_bar",
+                                                     outcome: .done, note: "asked for \"\(query)\", opened \(item.app.name) - \(item.title)"))
+                let menu = self.deps.ax.openMenuBarItem(item)
+                self.openMenu = menu == nil ? nil : item.app
+                if let menu {
+                    let info = DesktopWindowInfo(title: item.title, windowID: nil, focused: true, element: menu)
+                    switch self.read(app: item.app, window: info, windows: []) {
+                    case .failure(let failure): return .failure(failure)
+                    case .success(let shot):
+                        return .success(DesktopFrontRead(app: shot.app, windowTitle: item.title, windowFrame: self.deps.ax.frame(of: menu), tree: shot.tree, elements: shot.elements))
+                    }
+                }
+                // No menu: the item opened a window (a popover). Read the app's front window.
+                switch self.capture(app: item.app.bundleId.isEmpty ? item.app.name : item.app.bundleId, window: nil) {
+                case .failure(let failure): return .failure(failure)
+                case .success(let shot):
+                    return .success(DesktopFrontRead(app: shot.app, windowTitle: self.deps.clean(shot.window.title ?? ""),
+                                                     windowFrame: self.deps.ax.frame(of: shot.window.element), tree: shot.tree, elements: shot.elements))
+                }
+            }
+        }
+    }
+
+    /// Closes the menu this service opened, with Esc. Does nothing when none is open.
+    package func closeMenu() async {
+        await onQueue {
+            guard let app = self.openMenu else { return }
+            self.openMenu = nil
+            if case .success(let stroke) = DesktopKeys.parse("esc") { _ = self.deps.ax.post(stroke, to: app) }
+        }
+    }
+
+    /// The names of the running apps closest to `query`, for "no app named ...".
+    package func suggestApps(for query: String) async -> [String] {
+        await onQueue {
+            let apps = self.deps.ax.runningApps().filter { self.checkApp($0) == nil }
+            guard case .none(let closest) = DesktopNameMatch.resolve(query, candidates: apps.map { [$0.name, $0.bundleId] }) else { return [] }
+            return closest.map { apps[$0].name }
+        }
+    }
+
+    /// Records what the user asked an app to open and how the name was matched.
+    package func recordAppOpen(requested: String, outcome: DesktopActionRecord.Outcome, note: String) {
+        deps.record(DesktopActionRecord(at: deps.now(), app: requested, window: "", role: "", name: "", action: "open_app", outcome: outcome, note: note))
+    }
+
+    /// The front app has no window. A menu bar app shows its menu bar item, so the request goes on with that.
+    fileprivate func readWithoutWindow(_ app: CaptureApp) -> Result<DesktopFrontRead, Failure> {
+        if let item = deps.ax.menuBarItems(including: nil).first(where: { $0.app.pid == app.pid && $0.kind == .status }) {
+            let info = DesktopWindowInfo(title: item.title, windowID: nil, focused: true, element: item.element)
+            if case .success(let shot) = read(app: app, window: info, windows: []) {
+                return .success(DesktopFrontRead(app: app, windowTitle: "menu bar item " + deps.clean(item.title), windowFrame: deps.ax.frame(of: item.element),
+                                                 tree: shot.tree, elements: shot.elements))
+            }
+        }
+        return .success(DesktopFrontRead(app: app, windowTitle: "", windowFrame: nil, tree: AXNode(role: "Application", title: app.name), elements: 0,
+                                         note: "\(app.name) is in front and has no window. Use list_windows, menu_bar, open_app or open_url."))
+    }
+
+    fileprivate func setShotFrame(_ frame: DesktopRect?) { lastShotFrame = frame }
 }

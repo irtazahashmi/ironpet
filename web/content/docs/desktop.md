@@ -96,6 +96,19 @@ Before anything that looks like sending, deleting, paying or typing a password, 
 
 To stop, press the shortcut again or press <kbd>⎋</kbd> twice. Touching the keyboard, clicking, scrolling or moving the pointer a long way pauses the request, and the shortcut resumes it. Nothing pauses while a question waits, and the pointer is ignored for 2 seconds after you answer one, so moving to **Yes** does not pause the request. Typing still does.
 
+### Other windows, displays and menu bar apps
+
+The model reads only the front window unless the request needs more, so a simple request such as "scroll down" costs what it did before. Four tools reach further, on demand:
+
+- `list_windows` lists the open windows on all displays: app, title, display and which one is in front.
+- `read_window(window)` reads another window's elements, and `screenshot(window)` or `screenshot(display)` takes a picture of another window or a whole display. None of them brings anything to the front. An element id and a screenshot pixel belong to the window they came from: an id read from one window is refused when the call names another, and a pixel maps through the frame of its own window, on any display. A picture of a display cannot be clicked.
+- `menu_bar` lists the menu bar items (menu bar apps such as a walking tracker) and the front app's own menus (File, Edit and so on). With a name it opens that item and reads the menu or popover that appears, and the agent presses menu items by id, submenus included. The name is matched loosely: case, spaces and small speech errors do not matter, and when several items match the agent asks which one. A press on a menu bar item can block while the menu is open, so ironpet waits half a second and then reads the menu anyway. The menu closes with Esc when the request ends.
+- When `open_app` finds no app, the answer names the closest running apps, menu bar apps included. A name that only partly matches never opens an app while you are still speaking.
+
+A menu bar app can be the front app. When it has no window, the agent reads its menu bar item instead of failing, and the next request works.
+
+Excluded apps, password managers and private browser windows are missing from the window list, the trees, the pictures and the menu bar list, and a picture of a whole display paints their windows black. The approval rules (send, pay, delete, submit, buy, quit, disconnect) apply to the window the action is in. The log records what you asked for and how the name was matched.
+
 ### Waiting for a reply
 
 For "ask the agent in the chat what the status is", the model sends the question and then calls `wait_for_reply`. ironpet reads the text of that window every 0.4 seconds, with no model call, until text that was not there before has appeared and stayed the same for 2 seconds. The wait lasts 60 seconds at most, or up to 180 seconds when the model asks for more. The model then gets the new text in full and answers from it. When nothing new appears, it gets a "no reply" result. Clocks and counters such as "12s" do not count as new text, and the wait stays on the app it started in.

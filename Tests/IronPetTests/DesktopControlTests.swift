@@ -67,8 +67,33 @@ final class FakeAX: DesktopAX {
 
     var isTrusted: Bool { trusted }
     var screenRecordingGranted: Bool { recording }
+    /// Other apps with their windows (the window's element is the root of its tree), for the tests that look at more than one window.
+    var otherApps: [(app: CaptureApp, windows: [DesktopWindowInfo])] = []
+    var noWindows = false
+    var windowRefs: [DesktopWindowRef] = []
+    var displayList: [DesktopDisplay] = []
+    var menuBarList: [DesktopMenuBarItem] = []
+    var menuTree: FakeEl?
+    var openedItems: [String] = []
+    var displayShots: [(id: UInt32, blanking: [DesktopRect])] = []
+
     func runningApp(matching query: String) -> CaptureApp? {
-        [app.bundleId.lowercased(), app.name.lowercased()].contains(query.lowercased()) ? app : nil
+        ([app] + otherApps.map(\.app)).first { [$0.bundleId.lowercased(), $0.name.lowercased()].contains(query.lowercased()) }
+    }
+
+    func runningApps() -> [CaptureApp] { [app] + otherApps.map(\.app) }
+    func allWindows() -> [DesktopWindowRef] { windowRefs }
+    func displays() -> [DesktopDisplay] { displayList }
+    func menuBarItems(including front: CaptureApp?) -> [DesktopMenuBarItem] {
+        menuBarList.filter { $0.kind == .status || front?.pid == $0.app.pid }
+    }
+    func openMenuBarItem(_ item: DesktopMenuBarItem) -> DesktopElement? {
+        openedItems.append(item.title)
+        return menuTree
+    }
+    func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data? {
+        displayShots.append((id, blanking))
+        return picture
     }
 
     /// Set when an ironpet window is in front: the app is then the one `targets` remembers, as `LiveDesktopAX` does.
@@ -84,6 +109,8 @@ final class FakeAX: DesktopAX {
     var keyWindowTitle: String?
 
     func windows(of app: CaptureApp) -> [DesktopWindowInfo] {
+        if let other = otherApps.first(where: { $0.app.pid == app.pid }) { return other.windows }
+        if noWindows { return [] }
         var list = [DesktopWindowInfo(title: windowTitle, windowID: 77, focused: keyWindowTitle == nil, element: window)]
         if let keyWindowTitle { list.append(DesktopWindowInfo(title: keyWindowTitle, windowID: 78, focused: true, element: FakeEl(AXNode(role: "Window")))) }
         return list
@@ -91,7 +118,8 @@ final class FakeAX: DesktopAX {
 
     func read(app: CaptureApp, window info: DesktopWindowInfo, budget: CaptureReadBudget) -> DesktopRead? {
         reads += 1
-        return DesktopRead(app: app, window: info, root: window.tree(), elements: window.preorder())
+        let root = (info.element as? FakeEl) ?? window
+        return DesktopRead(app: app, window: info, root: root.tree(), elements: root.preorder())
     }
 
     private func el(_ element: DesktopElement) -> FakeEl? { (element as? FakeEl).flatMap { $0.gone ? nil : $0 } }

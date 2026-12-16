@@ -7,31 +7,59 @@ final class LiveDesktopAppLauncher: DesktopAppLauncher {
     private static let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities",
                                   NSHomeDirectory() + "/Applications", "/System/Volumes/Preboot/Cryptexes/App/System/Applications"]
 
-    func exists(_ name: String) -> Bool { find(name) != nil }
+    private struct Candidate {
+        var name: String
+        var url: URL
+    }
 
-    private func find(_ name: String) -> URL? {
-        let wanted = name.lowercased().replacingOccurrences(of: ".app", with: "").trimmingCharacters(in: .whitespaces)
-        guard !wanted.isEmpty else { return nil }
-        if let running = NSWorkspace.shared.runningApplications.first(where: { $0.localizedName?.lowercased() == wanted }), let url = running.bundleURL {
-            return url
+    private static func stripped(_ name: String) -> String {
+        name.replacingOccurrences(of: ".app", with: "").trimmingCharacters(in: .whitespaces)
+    }
+
+    /// The running regular and accessory apps (a menu bar app has no Dock icon) and the installed ones, each once.
+    private func candidates() -> [Candidate] {
+        var list: [Candidate] = []
+        var seen = Set<String>()
+        func add(_ name: String, _ url: URL) {
+            guard seen.insert(url.path).inserted else { return }
+            list.append(Candidate(name: name, url: url))
         }
-        var loose: URL?
+        for running in NSWorkspace.shared.runningApplications {
+            let policy: DesktopAppPolicy = running.activationPolicy == .regular ? .regular : running.activationPolicy == .accessory ? .accessory : .prohibited
+            guard DesktopAppFilter.accepts(bundleId: running.bundleIdentifier ?? "", policy: policy), let name = running.localizedName, let url = running.bundleURL else { continue }
+            add(name, url)
+        }
         for folder in Self.folders {
             guard let items = try? FileManager.default.contentsOfDirectory(atPath: folder) else { continue }
             for item in items where item.hasSuffix(".app") {
-                let base = String(item.dropLast(4)).lowercased()
-                let url = URL(fileURLWithPath: folder).appendingPathComponent(item)
-                if base == wanted { return url }
-                if loose == nil, base.hasPrefix(wanted) || base.replacingOccurrences(of: " ", with: "") == wanted.replacingOccurrences(of: " ", with: "") {
-                    loose = url
-                }
+                add(String(item.dropLast(4)), URL(fileURLWithPath: folder).appendingPathComponent(item))
             }
         }
-        return loose
+        return list
+    }
+
+    /// Only a name that is the same as an app's apart from case, spaces and punctuation. A partial or uncertain name is not an app yet,
+    /// so nothing opens while the user is still speaking.
+    func exists(_ name: String) -> Bool { DesktopNameMatch.exact(Self.stripped(name), among: candidates().map(\.name)) != nil }
+
+    func openResult(_ name: String) async -> DesktopAppOpen {
+        let all = candidates()
+        switch DesktopNameMatch.resolve(Self.stripped(name), candidates: all.map { [$0.name] }) {
+        case .match(let index):
+            guard let opened = await open(all[index].url) else { return .notFound(closest: [all[index].name]) }
+            return .opened(opened)
+        case .ambiguous(let indexes): return .ambiguous(indexes.map { all[$0].name })
+        case .none(let closest): return .notFound(closest: closest.map { all[$0].name })
+        }
     }
 
     func open(_ name: String) async -> String? {
-        guard let url = find(name) else { return nil }
+        let all = candidates()
+        guard case .match(let index) = DesktopNameMatch.resolve(Self.stripped(name), candidates: all.map { [$0.name] }) else { return nil }
+        return await open(all[index].url)
+    }
+
+    private func open(_ url: URL) async -> String? {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
         guard let running = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration) else { return nil }

@@ -41,7 +41,7 @@ package enum DesktopTreeText {
     private static let leaves: Set<String> = ["StaticText", "TextField", "TextArea", "Button", "PopUpButton", "Image"]
 
     package static func render(_ tree: AXNode, app: String, window: String, registry: DesktopIdRegistry,
-                               maxLines: Int = 260, maxStatic: Int = 140) -> Rendered {
+                               heading: String = "Frontmost app", maxLines: Int = 260, maxStatic: Int = 140) -> Rendered {
         var lines: [String] = []
         var items: [Int: Item] = [:]
         var twins: [String: Int] = [:]
@@ -86,7 +86,7 @@ package enum DesktopTreeText {
             }
         }
         walk(tree, indent: 0, parentLabel: "")
-        var head = "Frontmost app: \(app)"
+        var head = "\(heading): \(app)"
         head += window.isEmpty ? "\n" : "\nWindow: \"\(window)\"\n"
         let text = lines.isEmpty
             ? head + "(no readable elements; take a screenshot if you need to see the window)"

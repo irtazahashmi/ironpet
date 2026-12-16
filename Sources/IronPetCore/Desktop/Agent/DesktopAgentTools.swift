@@ -106,8 +106,14 @@ package enum DesktopAgentTools {
                                     "from_x": ["type": "number"], "from_y": ["type": "number"],
                                     "to_x": ["type": "number"], "to_y": ["type": "number"], "needs_confirmation": confirm],
                        required: []),
-        DesktopToolDef(name: "screenshot", description: "Look at the front window. Use only when the tree is not enough (canvas, unlabelled controls, checking a visual result).",
+        DesktopToolDef(name: "screenshot", description: "Look at the front window. Use only when the tree is not enough (canvas, unlabelled controls, checking a visual result). window (from list_windows) pictures another window and display pictures a whole display, both without bringing them to the front.",
+                       properties: ["window": ["type": "string", "description": "a window from list_windows, such as w2"], "display": ["type": "integer"]], required: []),
+        DesktopToolDef(name: "list_windows", description: "List the open windows on all displays (app, title, display, front). Only when the request involves another window.",
                        properties: [:], required: []),
+        DesktopToolDef(name: "read_window", description: "Read another window's elements, with ids, without bringing it to the front. Use ids only with that window.",
+                       properties: ["window": ["type": "string", "description": "a window from list_windows, such as w2"]], required: ["window"]),
+        DesktopToolDef(name: "menu_bar", description: "Without name, list menu bar items and the front app's menus. With name, open that item and read its menu (press its items by id). Use for menu bar apps and menus.",
+                       properties: ["name": ["type": "string"]], required: []),
         DesktopToolDef(name: "wait", description: "Wait for the app to finish loading, up to 3 seconds.",
                        properties: ["seconds": ["type": "number"]], required: ["seconds"]),
         DesktopToolDef(name: "wait_for_reply", description: "Wait until new text appears in the front window and stops changing, then get that text in full. For answers that take time: a chat agent's reply, a search, a build. Make it the last call of the turn, right after the action that asks. If only your own message or a sign like \"Thinking\" came back, call it again.",
@@ -134,6 +140,8 @@ package enum DesktopAgentPrompt {
     sending it is only half the job. Call wait_for_reply after sending, never done in that turn, and put the answer itself in the summary. \
     A person may take hours to reply, so after a message to a person call done unless the user said to wait.
     - Otherwise you get the new tree after your calls. Continue until the request is done, then call done with one short sentence.
+    - Other windows and menu bar apps only when the request needs them: list_windows, then read_window or screenshot with window (ids belong to their own window), \
+    and menu_bar for menu bar apps and menus. Ask the user when several items match.
     - Use screenshot only when the tree cannot tell you what you need. click and click_at are fallbacks for when press fails.
     - Set needs_confirmation=true on any action that sends a message or email, deletes something, pays or buys, or types a password. \
     The user will be asked first.

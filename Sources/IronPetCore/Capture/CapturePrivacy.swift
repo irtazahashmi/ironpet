@@ -31,6 +31,9 @@ package enum CaptureSkip: Error, Equatable, CustomStringConvertible {
 
 /// The hard floor: Swift checks that run no matter what a setting says. The user's deny list adds to it and cannot remove from it.
 package enum CaptureFloor {
+    /// What the screen shows while the Mac is locked. It is in `appFragments` too.
+    package static let loginWindow = "com.apple.loginwindow"
+
     /// Exact bundle ids, or a fragment to look for inside the lowercase bundle id.
     package static let appFragments = [
         "1password", "onepassword", "bitwarden", "lastpass", "dashlane", "keepersecurity", "keepassxc", "enpass", "me.proton.pass",

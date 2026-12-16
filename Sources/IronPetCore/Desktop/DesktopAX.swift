@@ -61,6 +61,18 @@ package protocol DesktopAX: AnyObject {
     func isFrontmost(_ app: CaptureApp) -> Bool
     /// The real pointer, for drags. Nil when the adapter cannot drive it.
     var pointerDriver: DesktopPointerDriver? { get }
+    /// Every window on every display, front window of the front app flagged. Nothing is filtered: the service applies the privacy rules.
+    func allWindows() -> [DesktopWindowRef]
+    func displays() -> [DesktopDisplay]
+    /// The running regular and accessory apps (`DesktopAppFilter`).
+    func runningApps() -> [CaptureApp]
+    /// The status items of the menu bar, and the menus (File, Edit and so on) of `front`. Read on demand only.
+    func menuBarItems(including front: CaptureApp?) -> [DesktopMenuBarItem]
+    /// Presses the item and returns its menu. The press may block while the menu is open, so a timeout counts as open. Nil when the
+    /// item opened no menu (it may have opened a window instead).
+    func openMenuBarItem(_ item: DesktopMenuBarItem) -> DesktopElement?
+    /// A PNG of one display, with these screen rectangles painted over. Nil when it cannot be captured.
+    func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data?
     /// Brings the app to the front.
     func activate(_ app: CaptureApp)
     /// The element that has the keyboard focus inside the app.
@@ -82,6 +94,12 @@ package protocol DesktopAX: AnyObject {
 extension DesktopAX {
     package func frontmostApp() -> CaptureApp? { nil }
     package var pointerDriver: DesktopPointerDriver? { nil }
+    package func allWindows() -> [DesktopWindowRef] { [] }
+    package func displays() -> [DesktopDisplay] { [] }
+    package func runningApps() -> [CaptureApp] { [] }
+    package func menuBarItems(including front: CaptureApp?) -> [DesktopMenuBarItem] { [] }
+    package func openMenuBarItem(_ item: DesktopMenuBarItem) -> DesktopElement? { nil }
+    package func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data? { nil }
 }
 
 /// Nothing is reachable. Test mode uses it, so an automated run never touches the real screen.

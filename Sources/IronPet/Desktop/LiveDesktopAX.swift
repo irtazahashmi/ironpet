@@ -33,15 +33,32 @@ final class LiveDesktopAX: DesktopAX {
     var isTrusted: Bool { AXIsProcessTrusted() }
     var screenRecordingGranted: Bool { CGPreflightScreenCaptureAccess() }
 
+    private static func policy(_ app: NSRunningApplication) -> DesktopAppPolicy {
+        switch app.activationPolicy {
+        case .regular: return .regular
+        case .accessory: return .accessory
+        default: return .prohibited
+        }
+    }
+
+    /// The running regular and accessory apps. A menu bar app (accessory) can be in front, so it counts, but the login window never does.
+    func runningApps() -> [CaptureApp] {
+        NSWorkspace.shared.runningApplications.compactMap { app in
+            guard let bundleId = app.bundleIdentifier, DesktopAppFilter.accepts(bundleId: bundleId, policy: Self.policy(app)) else { return nil }
+            return CaptureApp(bundleId: bundleId, name: app.localizedName ?? bundleId, pid: app.processIdentifier)
+        }
+    }
+
     func runningApp(matching query: String) -> CaptureApp? {
         let wanted = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !wanted.isEmpty else { return nil }
-        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.bundleIdentifier != nil }
-        func make(_ app: NSRunningApplication) -> CaptureApp {
-            CaptureApp(bundleId: app.bundleIdentifier ?? "", name: app.localizedName ?? app.bundleIdentifier ?? "", pid: app.processIdentifier)
+        let apps = runningApps()
+        if let exact = apps.first(where: { $0.bundleId.lowercased() == wanted || $0.name.lowercased() == wanted }) { return exact }
+        switch DesktopNameMatch.resolve(wanted, candidates: apps.map { [$0.name, $0.bundleId] }) {
+        case .match(let index): return apps[index]
+        case .ambiguous(let indexes): return apps[indexes[0]]
+        case .none: return nil
         }
-        if let exact = apps.first(where: { $0.bundleIdentifier?.lowercased() == wanted || $0.localizedName?.lowercased() == wanted }) { return make(exact) }
-        return apps.first { $0.localizedName?.lowercased().contains(wanted) == true }.map(make)
     }
 
     func frontmostApp() -> CaptureApp? {
@@ -264,6 +281,102 @@ final class LiveDesktopAX: DesktopAX {
     }
 
     var pointerDriver: DesktopPointerDriver? { LiveSystemPointer.shared }
+
+    func displays() -> [DesktopDisplay] {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(16, &ids, &count) == .success else { return [] }
+        let all = ids.prefix(Int(count)).map { id -> DesktopDisplay in
+            let bounds = CGDisplayBounds(id)
+            let scale = CGDisplayCopyDisplayMode(id).map { bounds.width > 0 ? Double($0.pixelWidth) / bounds.width : 1 } ?? 1
+            return DesktopDisplay(id: id, frame: DesktopRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height), scale: scale)
+        }
+        // The main display first, then the others left to right, so "display 2" does not change between calls.
+        return all.sorted { a, b in
+            let aMain = CGDisplayIsMain(a.id) != 0, bMain = CGDisplayIsMain(b.id) != 0
+            return aMain != bMain ? aMain : a.frame.x < b.frame.x
+        }
+    }
+
+    func allWindows() -> [DesktopWindowRef] {
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let known = Dictionary(uniqueKeysWithValues: runningApps().map { ($0.pid, $0) })
+        var frontSeen = false
+        var list: [DesktopWindowRef] = []
+        for entry in info {
+            guard (entry[kCGWindowLayer as String] as? Int) == 0, let pid = entry[kCGWindowOwnerPID as String] as? pid_t,
+                  let number = entry[kCGWindowNumber as String] as? UInt32, let app = known[pid],
+                  let bounds = entry[kCGWindowBounds as String] as? [String: Double],
+                  let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"], let height = bounds["Height"], width >= 50, height >= 50 else { continue }
+            var display: CGDirectDisplayID = 0
+            var count: UInt32 = 0
+            CGGetDisplaysWithPoint(CGPoint(x: x + width / 2, y: y + height / 2), 1, &display, &count)
+            // The list runs from the front to the back, so the first window of the front app is the front window.
+            let isFront = pid == frontPID && !frontSeen
+            if isFront { frontSeen = true }
+            list.append(DesktopWindowRef(app: app, title: entry[kCGWindowName as String] as? String ?? "", windowID: number,
+                                         frame: DesktopRect(x: x, y: y, width: width, height: height), displayID: display, isFront: isFront))
+        }
+        return list
+    }
+
+    private func menuTitle(_ element: AXUIElement) -> String {
+        [AXCaptureSource.string(element, "AXTitle"), AXCaptureSource.string(element, "AXDescription"), AXCaptureSource.string(element, "AXHelp")]
+            .compactMap { $0 }.first { !$0.isEmpty } ?? ""
+    }
+
+    /// Status items (AXExtrasMenuBar) of every regular and accessory app, and the menus (AXMenuBar) of the front app. Called on demand
+    /// only, because it asks every app. A slow app answers within the messaging timeout or is skipped.
+    func menuBarItems(including front: CaptureApp?) -> [DesktopMenuBarItem] {
+        guard isTrusted else { return [] }
+        var items: [DesktopMenuBarItem] = []
+        for app in runningApps() {
+            let root = source.appElement(for: app)
+            AXUIElementSetMessagingTimeout(root, 0.3)
+            if let extras = AXCaptureSource.element(root, "AXExtrasMenuBar") {
+                for child in AXCaptureSource.elements(extras, "AXChildren") {
+                    items.append(DesktopMenuBarItem(app: app, title: menuTitle(child), kind: .status, element: Box(child)))
+                }
+            }
+            if let front, front.pid == app.pid, let bar = AXCaptureSource.element(root, "AXMenuBar") {
+                for child in AXCaptureSource.elements(bar, "AXChildren") {
+                    items.append(DesktopMenuBarItem(app: app, title: menuTitle(child), kind: .appMenu, element: Box(child)))
+                }
+            }
+        }
+        return items
+    }
+
+    /// AXPress on a menu bar item can block while its menu is open, so it runs with a short messaging timeout and a timeout counts as
+    /// open. The menu is the item's AXMenu child.
+    func openMenuBarItem(_ item: DesktopMenuBarItem) -> DesktopElement? {
+        guard let element = ax(item.element) else { return nil }
+        AXUIElementSetMessagingTimeout(element, 0.5)
+        _ = AXUIElementPerformAction(element, "AXPress" as CFString)
+        for _ in 0..<5 {
+            Thread.sleep(forTimeInterval: 0.1)
+            if let menu = AXCaptureSource.elements(element, "AXChildren").first(where: { AXCaptureSource.string($0, "AXRole") == "AXMenu" }) { return Box(menu) }
+        }
+        return nil
+    }
+
+    func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data? {
+        guard let image = ScreenOCR.screenshot(ofDisplay: id) else { return nil }
+        let bounds = CGDisplayBounds(id)
+        let scale = bounds.width > 0 ? Double(image.width) / bounds.width : 1
+        guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        context.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+        for rect in blanking {
+            // Screen points from the top-left corner of the screen; the bitmap counts up from its bottom-left corner.
+            let x = (rect.x - bounds.minX) * scale, top = (rect.y - bounds.minY) * scale
+            context.fill(CGRect(x: x, y: Double(image.height) - top - rect.height * scale, width: rect.width * scale, height: rect.height * scale))
+        }
+        guard let blanked = context.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: Self.scaled(blanked, longEdge: 1_600)).representation(using: .png, properties: [:])
+    }
 
     func scroll(_ direction: DesktopScrollDirection, lines: Int, at point: DesktopPoint, to app: CaptureApp) -> DesktopMouseOutcome {
         let source = CGEventSource(stateID: .privateState)

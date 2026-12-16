@@ -46,6 +46,25 @@ enum ScreenOCR {
         return box.image
     }
 
+    /// A screenshot of display `id`, taken without writing a file. Blocks the calling thread, so it must not be the main one.
+    static func screenshot(ofDisplay id: CGDirectDisplayID, timeout: TimeInterval = 4) -> CGImage? {
+        guard CGPreflightScreenCaptureAccess() else { return nil }
+        let done = DispatchSemaphore(value: 0)
+        let box = ImageBox()
+        Task.detached {
+            defer { done.signal() }
+            guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
+                  let display = content.displays.first(where: { $0.displayID == id }) else { return }
+            let configuration = SCStreamConfiguration()
+            configuration.width = max(1, CGDisplayPixelsWide(id))
+            configuration.height = max(1, CGDisplayPixelsHigh(id))
+            configuration.showsCursor = false
+            box.image = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, excludingWindows: []), configuration: configuration)
+        }
+        guard done.wait(timeout: .now() + timeout) == .success else { return nil }
+        return box.image
+    }
+
     private final class ImageBox: @unchecked Sendable { var image: CGImage? }
 
     /// The text of window `id`: screenshot, recognize, drop the image.

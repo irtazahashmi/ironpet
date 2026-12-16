@@ -4,7 +4,7 @@ import Foundation
 /// their buttons: a button called "Send" in any app asks, and no app is trusted to skip the question.
 package enum DesktopSafety {
     private static let pattern = try! NSRegularExpression(
-        pattern: #"\b(send|sends|sending|pay|pays|paying|payment|delete|deletes|deleting|submit|submits|submitting|buy|buys|buying|purchase|purchases|check ?out|transfer|transfers)\b"#,
+        pattern: #"\b(send|sends|sending|pay|pays|paying|payment|delete|deletes|deleting|submit|submits|submitting|buy|buys|buying|purchase|purchases|check ?out|transfer|transfers|quit|quits|disconnect|disconnects)\b"#,
         options: .caseInsensitive)
 
     /// The verb that makes `text` need approval, or nil.

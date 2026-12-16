@@ -132,6 +132,7 @@ package final class DesktopAgent {
         self.timing = timing
         screen.reset()
         var result = await execute(transcript)
+        await screen.finish()
         result.actions = actionLog
         // A request the live session started early ends only once the user is done. One whose user talked on is dropped, whatever it did.
         if let gate {
