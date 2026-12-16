@@ -41,6 +41,11 @@ package final class DesktopAgent {
     package var dismissConfirmation: () -> Void = {}
     /// Moves the orange marker to a screen point, or hides it for nil.
     package var showMarker: (DesktopPoint?) -> Void = { _ in }
+    /// What to draw for the element the next action touches (outline, label, click or drag effect), or nil to clear it. Drawn while the
+    /// action runs: nothing waits for it.
+    package var showTarget: (DesktopHighlight?) -> Void = { _ in }
+    /// What the agent is doing now, for the pet, the lantern and the capsule.
+    package var onPresence: (DesktopPresence) -> Void = { _ in }
     /// A short line for the pill while the request runs.
     package var onStatus: (String) -> Void = { _ in }
     package var onState: (State) -> Void = { _ in }
@@ -162,6 +167,7 @@ package final class DesktopAgent {
         logMidTask(result: result)
         writeLog(timing.table(path: result.path, result: result.kind.rawValue))
         showMarker(nil)
+        showTarget(nil)
         stopped = false
         state = .idle
         task = nil
@@ -310,6 +316,7 @@ package final class DesktopAgent {
             if state != .paused { state = .idle }
             stopped = false
             showMarker(nil)
+            showTarget(nil)
         }
         for call in calls {
             let result = await runCall(call)
@@ -353,12 +360,14 @@ package final class DesktopAgent {
         guard state == .thinking || state == .acting else { return }
         stateBeforePause = state
         state = .paused
+        onPresence(.paused)
         onStatus("Paused. Press the shortcut to continue, or Esc twice to stop.")
     }
 
     package func resume() {
         guard state == .paused else { return }
         state = stateBeforePause
+        onPresence(.onTheWay)
         onStatus("Continuing")
     }
 
@@ -372,6 +381,7 @@ package final class DesktopAgent {
         task?.cancel()
         dismissConfirmation()
         showMarker(nil)
+        showTarget(nil)
     }
 
     /// Sets the running state without undoing a pause that landed meanwhile. A paused request keeps the new state for its resume.
@@ -515,6 +525,8 @@ package final class DesktopAgent {
         }
         let target = await screen.target(of: call)
         if let point = target.point { showMarker(point) }
+        showTarget(DesktopHighlightPlan.plan(call: call, target: target, frame: target.frame, dropFrame: target.dropFrame, dropPoint: target.dropPoint))
+        onPresence(DesktopPresence.acting(call))
         var approved = false
         if DesktopConfirmation.reason(for: call, label: target.label, secure: target.secure) != nil {
             guard await ask(DesktopConfirmation.question(for: call, label: target.label, secure: target.secure)) else {
@@ -525,7 +537,7 @@ package final class DesktopAgent {
         await waitIfPaused()
         if stopped { return DesktopToolResult(text: "stopped by the user", isError: true) }
         setRunning(.acting)
-        onStatus("Working")
+        onStatus(DesktopStepTitle.title(for: call, label: target.label, secure: target.secure))
         return await perform(call, label: "action \(call.name)", approved: approved, target: target)
     }
 
@@ -536,6 +548,7 @@ package final class DesktopAgent {
         onStatus("Waiting for the reply…")
         waiting = true
         showMarker(nil)
+        showTarget(nil)
         let started = now()
         let outcome = await DesktopReplyWatcher.watch(
             limit: DesktopReplyWatcher.limit(from: call.args["seconds"]),
@@ -580,6 +593,7 @@ package final class DesktopAgent {
     private func ask(_ question: String) async -> Bool {
         let before = state
         state = .confirming
+        onPresence(.asking)
         onStatus(question)
         let started = now()
         let yes = stopped ? false : await confirm(question)

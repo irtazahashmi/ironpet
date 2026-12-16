@@ -15,6 +15,23 @@ final class DesktopAgentPillModel: ObservableObject {
     @Published var offersSettings = false
     /// The microphone is open for a follow-up. Shown as a red microphone for as long as it is.
     @Published var micOpen = false
+    /// What the pet, the lantern and the capsule show. Derived from the mode by the controller.
+    @Published var presence: DesktopPresence = .idle
+    /// The smoothed microphone level, 0 to 1, while the microphone is open.
+    @Published var level: Double = 0
+    /// The words the open microphone just heard, shown in the capsule's mic row.
+    @Published var heard = ""
+    /// A spoken correction of the request, shown as a struck-out word and its replacement.
+    @Published var correction: DesktopCapsule.Correction?
+    /// How far a question or "Anything else?" has run down, 0 to 1.
+    @Published var countdown: Double?
+
+    var flame: DesktopFlame { DesktopLantern.flame(presence: presence, micOpen: micOpen, level: level) }
+
+    var capsule: DesktopCapsule {
+        DesktopCapsule.make(presence: presence, title: title, detail: detail, heard: heard, micOpen: micOpen, correction: correction, countdown: countdown,
+                            canRetry: false)
+    }
     var onYes: () -> Void = {}
     var onNo: () -> Void = {}
     var onStop: () -> Void = {}

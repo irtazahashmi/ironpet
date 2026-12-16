@@ -42,6 +42,8 @@ final class DesktopAgentController {
         }
     }
     var onStateChange: () -> Void = {}
+    /// The pet follows this: its animation changes, it never moves.
+    var onPresence: (DesktopPresence) -> Void = { _ in }
 
     private var timing = DesktopTiming()
     private var started = Date()
@@ -59,6 +61,13 @@ final class DesktopAgentController {
     /// The open microphone while a request runs and a few seconds after: it cuts the speech into sentences for `agent.hear`.
     private var followUp: DesktopFollowUpListener?
     private var micWindow = DesktopMicWindow()
+    private var stepPresence: DesktopPresence?
+    /// The request as said, for recognising a spoken correction.
+    private var requestText = ""
+    private var heardGeneration = 0
+    private var idleTask: Task<Void, Never>?
+    private var smoother = DesktopLevelSmoother()
+    private var lastLevelAt = Date.distantPast
     private var micWatch: Task<Void, Never>?
     /// Counts the stops (Esc, the shortcut, the x). A follow-up request that waited for the old run to end checks it before it starts.
     private var stopEpoch = 0
@@ -96,7 +105,7 @@ final class DesktopAgentController {
         }
         recorder.onStarted = { [weak self] in self?.listening() }
         recorder.onEnded = { [weak self] in self?.recordingEnded() }
-        recorder.onStartFailed = { [weak self] in self?.pill.dismiss() }
+        recorder.onStartFailed = { [weak self] in self?.dismissPill() }
         recorder.onMessage = { [weak self] text in self?.heard(text) }
         recorder.onFailure = { [weak self] message in self?.fail(message) }
         recorder.$state.removeDuplicates().sink { [weak self] state in
@@ -112,6 +121,10 @@ final class DesktopAgentController {
         agent.showMarker = { [weak self] point in self?.marker.move(to: point) }
         agent.writeLog = { Self.log.notice($0) }
         agent.onStatus = { [weak self] status in self?.working(status) }
+        agent.onPresence = { [weak self] presence in
+            self?.stepPresence = presence
+            self?.refresh()
+        }
         agent.onState = { [weak self] state in self?.agentState(state) }
         model.onYes = { [weak self] in self?.resolve(true) }
         model.onNo = { [weak self] in self?.resolve(false) }
@@ -227,6 +240,7 @@ final class DesktopAgentController {
             let mic = LiveDesktopMic()
             mic.onSamples = { [weak self, weak session] samples in
                 self?.firstAudio()
+                self?.micLevel(samples)
                 if let followUp = self?.followUp { followUp.feed(samples) } else { session?.feed(samples) }
             }
             mic.onFailure = { [weak self] message in
@@ -346,7 +360,7 @@ final class DesktopAgentController {
         agent.speechInProgress = false
         model.micOpen = false
         stopLiveMic()
-        if !agent.isRunning, model.mode == .finished || model.mode == .failed || model.title == Self.gotIt { pill.dismiss() } else { refresh() }
+        if !agent.isRunning, model.mode == .finished || model.mode == .failed || model.title == Self.gotIt { dismissPill() } else { refresh() }
         onStateChange()
     }
 
@@ -359,9 +373,40 @@ final class DesktopAgentController {
         }
     }
 
+    /// The loudness of a chunk, for the lantern's flame and the capsule's mic row. At most about 30 times a second, and only while the
+    /// microphone is open.
+    private func micLevel(_ samples: [Float]) {
+        var sum: Float = 0
+        for value in samples { sum += value * value }
+        let rms = samples.isEmpty ? 0 : (sum / Float(samples.count)).squareRoot()
+        smoother.add(DesktopLantern.level(rms: rms), seconds: Double(samples.count) / 16_000)
+        let now = Date()
+        guard now.timeIntervalSince(lastLevelAt) >= 0.033 else { return }
+        lastLevelAt = now
+        model.level = smoother.value
+    }
+
     /// A finished sentence from the open microphone.
     private func sentence(_ text: String) {
-        switch agent.hear(text) {
+        let heard = agent.hear(text)
+        if heard != .ignored {
+            model.heard = text
+            heardGeneration += 1
+            let generation = heardGeneration
+            Task { [weak self] in
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                guard let self, generation == self.heardGeneration else { return }
+                self.model.heard = ""
+                self.model.correction = nil
+                self.refresh()
+            }
+        }
+        if heard == .queued {
+            model.correction = DesktopCorrection.make(request: requestText, correction: text)
+            stepPresence = model.correction == nil ? .changingCourse : .correction
+            refresh()
+        }
+        switch heard {
         case .answered(let yes): resolve(yes)
         case .stopped(let rest): if !rest.isEmpty { startFollowUpRequest(rest) }
         case .request(let request): startFollowUpRequest(request)
@@ -409,7 +454,7 @@ final class DesktopAgentController {
         guard recorder.isActive || live != nil else { return }
         if live != nil { endLive() }
         recorder.cancel()
-        if !agent.isRunning { pill.dismiss() }
+        if !agent.isRunning { dismissPill() }
         resolve(false)
     }
 
@@ -421,7 +466,7 @@ final class DesktopAgentController {
         if live != nil { endLive() }
         agent.stop(reason: reason)
         resolve(false)
-        if !agent.isRunning { pill.dismiss() }
+        if !agent.isRunning { dismissPill() }
         marker.hide()
     }
 
@@ -453,7 +498,7 @@ final class DesktopAgentController {
 
     private func recordingEnded() {
         escape = nil
-        if !agent.isRunning, showsRecording { pill.dismiss() }
+        if !agent.isRunning, showsRecording { dismissPill() }
         onStateChange()
     }
 
@@ -496,6 +541,8 @@ final class DesktopAgentController {
     private func begin(_ transcript: String, timing: DesktopTiming, gate: DesktopActionGate? = nil) -> Task<DesktopAgentResult, Never>? {
         guard let task = agent.start(transcript: transcript, timing: timing, gate: gate) else { return nil }
         if followUp != nil { micWindow.runStarted() }
+        stepPresence = nil
+        requestText = gate == nil ? transcript : (live?.transcript ?? transcript)
         // An early request, started while the user may still talk, leaves the pill on "Listening…": it moves on once the speech is final.
         if gate != nil, live?.isListening == true { return task }
         model.mode = .working
@@ -511,7 +558,7 @@ final class DesktopAgentController {
         model.title = message
         model.detail = ""
         refresh()
-        pill.dismiss(after: 6)
+        dismissPill(after: 6)
     }
 
     // MARK: The agent's state
@@ -537,6 +584,7 @@ final class DesktopAgentController {
     }
 
     private func finished(_ result: DesktopAgentResult) {
+        stepPresence = nil
         marker.hide()
         removeMonitor()
         if followUp != nil, !agent.isRunning { micWindow.runEnded(at: Date()) }
@@ -548,7 +596,7 @@ final class DesktopAgentController {
         case .ignored:
             // Nothing came of it, so the microphone does not stay open with no pill to show its sign.
             closeFollowUp()
-            pill.dismiss()
+            dismissPill()
             return
         case .failed, .stopped, .declined:
             model.mode = result.kind == .failed ? .failed : .finished
@@ -559,10 +607,52 @@ final class DesktopAgentController {
         refresh()
         // The pill, with its microphone sign, stays for as long as the microphone is open.
         let shown: TimeInterval = followUp != nil ? DesktopMicWindow.grace + 0.5 : 3.5
-        pill.dismiss(after: model.offersSettings ? 12 : (result.kind == .failed ? 8 : shown))
+        dismissPill(after: model.offersSettings ? 12 : (result.kind == .failed ? 8 : shown))
     }
 
-    private func refresh() { pill.present(near: petFrame()) }
+    private func refresh() {
+        idleTask?.cancel()
+        updatePresence()
+        pill.present(near: petFrame())
+    }
+
+    /// What the agent is doing for the pet, the lantern and the capsule. Called whenever the pill changes.
+    private func updatePresence() {
+        let mode: DesktopPresence.Mode
+        switch model.mode {
+        case .listening: mode = .listening
+        case .working: mode = .working
+        case .paused: mode = .paused
+        case .asking: mode = .asking
+        case .finished: mode = .finished
+        case .failed: mode = .failed
+        }
+        let presence = DesktopPresence.derive(mode: mode, starting: model.title == DesktopMicStart.startingTitle, gotIt: model.title == Self.gotIt,
+                                              step: stepPresence, micOpen: model.micOpen)
+        guard presence != model.presence else { return }
+        model.presence = presence
+        onPresence(presence)
+    }
+
+    /// Hides the capsule and sends the pet back to what it was doing. Nothing runs afterwards: no timer, no display link.
+    private func dismissPill(after seconds: TimeInterval = 0) {
+        pill.dismiss(after: seconds)
+        idleTask?.cancel()
+        if seconds <= 0 { goIdle(); return }
+        idleTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            if !Task.isCancelled { self?.goIdle() }
+        }
+    }
+
+    private func goIdle() {
+        stepPresence = nil
+        model.presence = .idle
+        model.level = 0
+        model.heard = ""
+        model.correction = nil
+        onPresence(.idle)
+    }
 
     // MARK: Questions
 

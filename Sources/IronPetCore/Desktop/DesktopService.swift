@@ -1418,6 +1418,11 @@ extension DesktopService {
         }
     }
 
+    /// The frame of the element a ref names, for the outline. Nil when the ref is unknown or the element has no position.
+    package func frame(ofRef ref: String) async -> DesktopRect? {
+        await onQueue { self.lookup(ref).flatMap { self.deps.ax.frame(of: $0.element) } }
+    }
+
     /// The centre of the element a ref names, for the marker. Nil when the ref is unknown or the element has no position.
     package func center(ofRef ref: String) async -> DesktopPoint? {
         await onQueue { self.lookup(ref).flatMap { self.deps.ax.frame(of: $0.element) }?.center }

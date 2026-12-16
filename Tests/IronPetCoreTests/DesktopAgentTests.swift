@@ -9,6 +9,7 @@ final class FakeScreen: DesktopScreen {
     var tree = "Frontmost app: Chrome\n[1] button \"Submit review\"\n[2] button \"Cancel\"\n[3] passwordfield"
     var labels: [Int: String] = [1: "Submit review", 2: "Cancel"]
     var secure: Set<Int> = [3]
+    var frames: [Int: DesktopRect] = [:]
     var performed: [DesktopToolCall] = []
     var reads = 0
     var resets = 0
@@ -36,7 +37,7 @@ final class FakeScreen: DesktopScreen {
     }
     func target(of call: DesktopToolCall) async -> DesktopTarget {
         let id = call.elementID ?? 0
-        return DesktopTarget(point: DesktopPoint(x: 10, y: 20), label: labels[id] ?? "", secure: secure.contains(id))
+        return DesktopTarget(point: frames[id]?.center ?? DesktopPoint(x: 10, y: 20), label: labels[id] ?? "", secure: secure.contains(id), frame: frames[id])
     }
 
     func perform(_ call: DesktopToolCall, approved: Bool, ask: @escaping (String) async -> Bool) async -> DesktopToolResult {

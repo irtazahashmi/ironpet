@@ -106,17 +106,29 @@ package final class ServiceDesktopScreen: DesktopScreen {
         switch call.name {
         case "press", "click", "set_value", "focus":
             guard let id = call.elementID, let item = items[id] else { return DesktopTarget() }
-            return DesktopTarget(point: await service.center(ofRef: item.ref), label: item.label, secure: item.secure)
+            let frame = await service.frame(ofRef: item.ref)
+            return DesktopTarget(point: frame?.center, label: item.label, secure: item.secure, frame: frame)
         case "scroll":
             guard let id = call.elementID, let item = items[id] else { return DesktopTarget(point: window?.center) }
-            return DesktopTarget(point: await service.center(ofRef: item.ref), label: item.label)
+            let frame = await service.frame(ofRef: item.ref)
+            return DesktopTarget(point: frame?.center, label: item.label, secure: item.secure, frame: frame)
         case "click_at":
             return DesktopTarget(point: screenPoint(x: DesktopToolCall.number(call.args["x"]), y: DesktopToolCall.number(call.args["y"])))
         case "drag":
+            var target: DesktopTarget
             if let id = DesktopToolCall.int(call.args["from_id"]), let item = items[id] {
-                return DesktopTarget(point: await service.center(ofRef: item.ref), label: item.label)
+                let frame = await service.frame(ofRef: item.ref)
+                target = DesktopTarget(point: frame?.center, label: item.label, secure: item.secure, frame: frame)
+            } else {
+                target = DesktopTarget(point: screenPoint(x: DesktopToolCall.number(call.args["from_x"]), y: DesktopToolCall.number(call.args["from_y"])))
             }
-            return DesktopTarget(point: screenPoint(x: DesktopToolCall.number(call.args["from_x"]), y: DesktopToolCall.number(call.args["from_y"])))
+            if let id = DesktopToolCall.int(call.args["to_id"]), let item = items[id] {
+                target.dropFrame = await service.frame(ofRef: item.ref)
+                target.dropPoint = target.dropFrame?.center
+            } else {
+                target.dropPoint = screenPoint(x: DesktopToolCall.number(call.args["to_x"]), y: DesktopToolCall.number(call.args["to_y"]))
+            }
+            return target
         default:
             return DesktopTarget()
         }

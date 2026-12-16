@@ -1145,6 +1145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.openSettings = { [weak self] in self?.showSettings(tab: "general") }
         controller.quietReason = { [weak self] in self?.spokenMessages.quietReason() }
         controller.onStateChange = { [weak self] in self?.pet.refreshMood() }
+        controller.onPresence = { [weak self] presence in self?.pet.setDesktopPresence(presence) }
         if DesktopAgentController.debugEntryEnabled { controller.installDebugEntry() }
         desktopAgent = controller
         controller.warmLive()

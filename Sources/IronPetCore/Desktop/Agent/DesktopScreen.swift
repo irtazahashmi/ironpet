@@ -27,11 +27,20 @@ package struct DesktopTarget: Equatable {
     package var label: String
     /// A password field.
     package var secure: Bool
+    /// The element's frame, when it has one. A click by pixel or a canvas has only a point.
+    package var frame: DesktopRect?
+    /// The end of a drag: its frame, else its point.
+    package var dropFrame: DesktopRect?
+    package var dropPoint: DesktopPoint?
 
-    package init(point: DesktopPoint? = nil, label: String = "", secure: Bool = false) {
+    package init(point: DesktopPoint? = nil, label: String = "", secure: Bool = false, frame: DesktopRect? = nil,
+                 dropFrame: DesktopRect? = nil, dropPoint: DesktopPoint? = nil) {
         self.point = point
         self.label = label
         self.secure = secure
+        self.frame = frame
+        self.dropFrame = dropFrame
+        self.dropPoint = dropPoint
     }
 }
 
