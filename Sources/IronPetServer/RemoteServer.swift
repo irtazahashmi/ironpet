@@ -273,7 +273,7 @@ package final class RemoteServer {
 
     // MARK: Router
 
-    private func makeRouter() -> Router {
+    func makeRouter() -> Router {
         let router = Router()
         router.add(middleware: RemoteGate(service: service))
         addRoutes(to: router)
@@ -743,26 +743,26 @@ package final class RemoteServer {
             await self.phoneFour(context) { api, _ in RemoteDashboards(api: api).list() }
         }
         router.get("/v1/dashboards/:id/view") { [self] _, context in
-            let id = Self.parameter(context, "id")
-            return await self.phoneFour(context) { api, _ in try await RemoteDashboards(api: api).view(id) }
+            let id = Self.parameter(context, "id"), relay = RemoteDesktopHost.isLocalDesktop(context.device, local: context.local)
+            return await self.phoneFour(context) { api, _ in try await RemoteDashboards(api: api, relay: relay).view(id) }
         }
         router.post("/v1/dashboards/:id/click") { [self] request, context in
-            let id = Self.parameter(context, "id")
+            let id = Self.parameter(context, "id"), relay = RemoteDesktopHost.isLocalDesktop(context.device, local: context.local)
             let body = try await Self.object(request, context)
-            return await self.phoneFour(context) { api, _ in try await RemoteDashboards(api: api).click(id, body) }
+            return await self.phoneFour(context) { api, _ in try await RemoteDashboards(api: api, relay: relay).click(id, body) }
         }
         router.post("/v1/dashboards/:id/back") { [self] _, context in
-            let id = Self.parameter(context, "id")
-            return await self.phoneFour(context) { api, _ in try await RemoteDashboards(api: api).back(id) }
+            let id = Self.parameter(context, "id"), relay = RemoteDesktopHost.isLocalDesktop(context.device, local: context.local)
+            return await self.phoneFour(context) { api, _ in try await RemoteDashboards(api: api, relay: relay).back(id) }
         }
         router.post("/v1/dashboards/:id/answer") { [self] request, context in
-            let id = Self.parameter(context, "id")
+            let id = Self.parameter(context, "id"), relay = RemoteDesktopHost.isLocalDesktop(context.device, local: context.local)
             let body = try await Self.object(request, context)
-            return await self.phoneFour(context) { api, _ in try RemoteDashboards(api: api).answer(id, body) }
+            return await self.phoneFour(context) { api, _ in try RemoteDashboards(api: api, relay: relay).answer(id, body) }
         }
         router.post("/v1/dashboards/:id/close") { [self] _, context in
-            let id = Self.parameter(context, "id")
-            return await self.phoneFour(context) { api, _ in RemoteDashboards(api: api).close(id); return [String: Any]() }
+            let id = Self.parameter(context, "id"), relay = RemoteDesktopHost.isLocalDesktop(context.device, local: context.local)
+            return await self.phoneFour(context) { api, _ in RemoteDashboards(api: api, relay: relay).close(id); return [String: Any]() }
         }
         router.post("/v1/dashboards/:id/post") { [self] request, context in
             let id = Self.parameter(context, "id")
@@ -770,14 +770,14 @@ package final class RemoteServer {
             return await self.phoneFour(context) { api, _ in try RemoteDashboards(api: api).post(id, body) }
         }
         router.post("/v1/dashboards/:id/approve") { [self] request, context in
-            let id = Self.parameter(context, "id")
+            let id = Self.parameter(context, "id"), relay = RemoteDesktopHost.isLocalDesktop(context.device, local: context.local)
             let body = try await Self.object(request, context)
-            return await self.phoneFour(context) { api, _ in try RemoteDashboards(api: api).approve(id, body) }
+            return await self.phoneFour(context) { api, _ in try await RemoteDashboards(api: api, relay: relay).decide(id, body, approving: true) }
         }
         router.post("/v1/dashboards/:id/deny") { [self] request, context in
-            let id = Self.parameter(context, "id")
+            let id = Self.parameter(context, "id"), relay = RemoteDesktopHost.isLocalDesktop(context.device, local: context.local)
             let body = try await Self.object(request, context)
-            return await self.phoneFour(context) { api, _ in try RemoteDashboards(api: api).deny(id, body) }
+            return await self.phoneFour(context) { api, _ in try await RemoteDashboards(api: api, relay: relay).decide(id, body, approving: false) }
         }
         router.get("/v1/notifications") { [self] request, context in
             let query = Self.query(request)
