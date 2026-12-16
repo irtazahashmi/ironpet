@@ -56,6 +56,10 @@ final class DesktopAgentController {
     private var live: DesktopLiveSession?
     private var liveMic: LiveDesktopMic?
     private var micStart = DesktopMicStart()
+    /// The open microphone while a request runs and a few seconds after: it cuts the speech into sentences for `agent.hear`.
+    private var followUp: DesktopFollowUpListener?
+    private var micWindow = DesktopMicWindow()
+    private var micWatch: Task<Void, Never>?
     /// Parakeet is loaded, so a press can listen live. False until the first warm-up ends, since the first load compiles the model.
     private var liveReady = false
     private var liveWarming = false
@@ -143,6 +147,8 @@ final class DesktopAgentController {
     /// The shortcut: starts recording a request, ends the recording, resumes a paused request, or stops a running one.
     func press() {
         if agent.state == .paused { return agent.resume() }
+        // The microphone is open for a follow-up and nothing runs: the shortcut closes it.
+        if followUp != nil, !agent.isRunning { return closeFollowUp() }
         // A second press while listening live takes what was said as final, and the request starts at once.
         if let live, live.isListening { return live.endNow() }
         if agent.isRunning { return stop("shortcut") }
@@ -218,7 +224,7 @@ final class DesktopAgentController {
             let mic = LiveDesktopMic()
             mic.onSamples = { [weak self, weak session] samples in
                 self?.firstAudio()
-                session?.feed(samples)
+                if let followUp = self?.followUp { followUp.feed(samples) } else { session?.feed(samples) }
             }
             mic.onFailure = { [weak self] message in
                 self?.endLive()
@@ -268,7 +274,7 @@ final class DesktopAgentController {
             self?.refresh()
         }
         session.onCaption = { [weak self] words in self?.model.detail = words }
-        session.onSpeechEnd = { [weak self] in self?.stopLiveMic() }
+        session.onSpeechEnd = { [weak self] in self?.speechEnded() }
         session.onFinish = { [weak self] result in self?.liveFinished(result) }
         return session
     }
@@ -291,7 +297,87 @@ final class DesktopAgentController {
         refresh()
     }
 
+    /// The first request is fully said. The microphone stays open so the user can talk to the agent while it works.
+    private func speechEnded() {
+        guard liveMic != nil, quietReason() == nil else { return stopLiveMic() }
+        let listener = DesktopFollowUpListener(transcriber: LiveParakeet())
+        listener.onSentence = { [weak self] text, _ in self?.sentence(text) }
+        listener.onEarly = { [weak self] kind in self?.early(kind) }
+        listener.onSpeaking = { [weak self] speaking in self?.agent.speechInProgress = speaking }
+        followUp = listener
+        micWindow.runStarted()
+        listener.start()
+        model.micOpen = true
+        if model.mode == .listening, !agent.isRunning {
+            model.mode = .working
+            model.title = Self.gotIt
+        }
+        refresh()
+        watchMic()
+    }
+
+    /// Closes the microphone when the grace after the last request is over, or a call or meeting starts. Never in the middle of a sentence.
+    private func watchMic() {
+        micWatch?.cancel()
+        micWatch = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 250_000_000)
+                guard let self, let listener = self.followUp else { return }
+                if self.quietReason() != nil || !self.micWindow.isOpen(at: Date(), speaking: listener.speaking) {
+                    self.closeFollowUp()
+                    return
+                }
+            }
+        }
+    }
+
+    /// Closes the follow-up microphone: Esc, the shortcut, the x, the end of the grace, or a meeting.
+    private func closeFollowUp() {
+        micWatch?.cancel()
+        micWatch = nil
+        micWindow.close()
+        guard followUp != nil else { return }
+        followUp?.cancel()
+        followUp = nil
+        agent.speechInProgress = false
+        model.micOpen = false
+        stopLiveMic()
+        if !agent.isRunning, model.mode == .finished || model.mode == .failed || model.title == Self.gotIt { pill.dismiss() } else { refresh() }
+        onStateChange()
+    }
+
+    /// "stop" or "wait" at the start of a sentence still being said.
+    private func early(_ kind: DesktopInterrupt.Kind) {
+        switch kind {
+        case .stop: agent.stop(reason: "you said stop")
+        case .wait: agent.pause()
+        case .none: break
+        }
+    }
+
+    /// A finished sentence from the open microphone.
+    private func sentence(_ text: String) {
+        switch agent.hear(text) {
+        case .answered(let yes): resolve(yes)
+        case .stopped(let rest): if !rest.isEmpty { startFollowUpRequest(rest) }
+        case .request(let request): startFollowUpRequest(request)
+        case .paused, .queued, .ignored: break
+        }
+    }
+
+    /// A request from the open microphone, after the one that is winding down has ended.
+    private func startFollowUpRequest(_ text: String) {
+        Task { [weak self] in
+            for _ in 0..<150 where self?.agent.isRunning == true { try? await Task.sleep(nanoseconds: 20_000_000) }
+            guard let self, self.followUp != nil || self.agent.isRunning == false else { return }
+            self.started = Date()
+            self.timing = DesktopTiming(started: self.started)
+            self.run(text, timing: self.timing)
+        }
+    }
+
     private func endLive() {
+        closeFollowUp()
         live?.cancel()
         live = nil
         stopLiveMic()
@@ -302,7 +388,7 @@ final class DesktopAgentController {
     private func liveFinished(_ result: DesktopAgentResult) {
         let session = live
         live = nil
-        stopLiveMic()
+        if followUp == nil { stopLiveMic() }
         if session != nil, !agent.isRunning, result.path.hasPrefix("live") { agent.logLive(timing, request: session?.transcript ?? "", result: result) }
         finished(result)
         onStateChange()
@@ -319,6 +405,7 @@ final class DesktopAgentController {
 
     /// Stops listening or acting. Nothing more runs, and a question that waits is answered no.
     func stop(_ reason: String) {
+        closeFollowUp()
         if recorder.isActive { recorder.cancel() }
         if live != nil { endLive() }
         agent.stop(reason: reason)
@@ -397,6 +484,7 @@ final class DesktopAgentController {
 
     private func begin(_ transcript: String, timing: DesktopTiming, gate: DesktopActionGate? = nil) -> Task<DesktopAgentResult, Never>? {
         guard let task = agent.start(transcript: transcript, timing: timing, gate: gate) else { return nil }
+        if followUp != nil { micWindow.runStarted() }
         // An early request, started while the user may still talk, leaves the pill on "Listening…": it moves on once the speech is final.
         if gate != nil, live?.isListening == true { return task }
         model.mode = .working
@@ -440,6 +528,9 @@ final class DesktopAgentController {
     private func finished(_ result: DesktopAgentResult) {
         marker.hide()
         removeMonitor()
+        if followUp != nil { micWindow.runEnded(at: Date()) }
+        // A sentence the model never read becomes the next request.
+        if let leftover = agent.takeLeftover() { startFollowUpRequest(leftover) }
         switch result.kind {
         case .done:
             model.mode = .finished
@@ -453,7 +544,9 @@ final class DesktopAgentController {
         model.detail = ""
         model.offersSettings = result.summary == agent.missingKey
         refresh()
-        pill.dismiss(after: model.offersSettings ? 12 : (result.kind == .failed ? 8 : 3.5))
+        // The pill, with its microphone sign, stays for as long as the microphone is open.
+        let shown: TimeInterval = followUp != nil ? DesktopMicWindow.grace + 0.5 : 3.5
+        pill.dismiss(after: model.offersSettings ? 12 : (result.kind == .failed ? 8 : shown))
     }
 
     private func refresh() { pill.present(near: petFrame()) }
@@ -469,7 +562,8 @@ final class DesktopAgentController {
             model.title = question
             model.detail = "Say yes, or click Yes."
             refresh()
-            answer.start()
+            // With the microphone open, the spoken yes or no arrives as a sentence.
+            if followUp == nil { answer.start() }
             pendingTimeout = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(Self.answerTimeout * 1_000_000_000))
                 if !Task.isCancelled { self?.resolve(false) }

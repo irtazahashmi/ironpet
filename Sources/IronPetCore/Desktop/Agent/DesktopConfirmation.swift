@@ -57,4 +57,16 @@ package enum DesktopAnswer {
     package static func isYes(_ transcript: String) -> Bool {
         yes.contains(DesktopFastPath.normalize(transcript))
     }
+
+    package enum Verdict: Equatable { case yes, no, unclear }
+
+    private static let no: Set<String> = ["no", "nope", "nah", "no thanks", "no thank you", "don t", "do not", "don t do it", "do not do it", "no don t",
+                                          "cancel", "never mind", "nevermind", "stop"]
+
+    /// Only a clear yes confirms. A clear no declines. Anything else, such as other talk in the room, is neither, and the question waits.
+    package static func verdict(_ transcript: String) -> Verdict {
+        let normal = DesktopFastPath.normalize(transcript)
+        if yes.contains(normal) { return .yes }
+        return no.contains(normal) ? .no : .unclear
+    }
 }

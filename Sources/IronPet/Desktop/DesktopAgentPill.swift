@@ -13,6 +13,8 @@ final class DesktopAgentPillModel: ObservableObject {
     @Published var detail = ""
     /// A button that opens Settings, shown when the model key is missing.
     @Published var offersSettings = false
+    /// The microphone is open for a follow-up. Shown as a red microphone for as long as it is.
+    @Published var micOpen = false
     var onYes: () -> Void = {}
     var onNo: () -> Void = {}
     var onStop: () -> Void = {}
@@ -47,12 +49,19 @@ struct DesktopAgentPillView: View {
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
+            if model.micOpen {
+                Image(systemName: SharedSymbols.microphoneActive)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(Color.red)
+                    .help("The microphone is open. Say what to change, or press Esc to close it.")
+                    .accessibilityLabel("Microphone open")
+            }
             if model.mode == .asking {
                 Button("Yes", action: model.onYes).controlSize(.small)
                 Button("No", action: model.onNo).controlSize(.small)
             } else if model.offersSettings {
                 Button("Open Settings", action: model.onSettings).controlSize(.small)
-            } else if model.mode != .finished, model.mode != .failed {
+            } else if model.micOpen || (model.mode != .finished && model.mode != .failed) {
                 Button(action: model.onStop) {
                     Image(systemName: SharedSymbols.deny)
                         .font(.system(size: 10, weight: .bold))
