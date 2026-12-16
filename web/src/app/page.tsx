@@ -220,29 +220,8 @@ export default async function Home() {
       </section>
 
       {/* 8. Built in the open + Measured Trust Benchmarks */}
-      <section className="section" id="open-source" aria-labelledby="open-source-title">
-        <div className="section-intro">
-          <h2 id="open-source-title" className="section-title">
-            Built in the open
-          </h2>
-          <p className="section-sub">
-            Zero cloud servers, zero analytics, and an open-source evaluation suite you can inspect and run yourself.
-          </p>
-        </div>
-
-        <div className="trust-grid">
-          {trustCards.map((item) => (
-            <div key={item.label} className="trust-card">
-              <div className="trust-metric">
-                <span className="trust-figure">{item.figure}</span>
-                <span className="trust-label">{item.label}</span>
-              </div>
-              <p>{item.detail}</p>
-            </div>
-          ))}
-        </div>
-
-        <RepoProofCard release={release} />
+      <section className="section oss-section" id="open-source" aria-labelledby="open-source-title">
+        <RepoProofCard release={release} benchmarks={trustCards} />
       </section>
 
       {/* 9. Straight answers FAQ */}
