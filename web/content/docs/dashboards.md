@@ -23,7 +23,7 @@ Each dashboard has a row in the sidebar, and an icon in the collapsed rail after
 A dashboard is code, in the shape of a Herdr mod. It lives in `~/.ironpet/dashboards/<id>/`:
 
 - **`manifest.json`** has the title, an SF Symbol `icon`, a `color`, `count` (whether the sidebar icon shows a number) and the `capabilities` the dashboard asks for.
-- **`main.js`** default-exports a view built from native components (`Column`, `Row`, `Card`, `Text`, `Markdown`, `Web`, `Sheet`, `Stat`, `List`, `Table`, `Chart`, `Button`, `TextField`, `Search`, `Image`, `Progress`, `Divider`, `Spacer`) with click handlers. `Web` shows HTML your script builds, and nothing else in a dashboard is a web view. It runs in the same QuickJS engine as [script automations](/docs/automations/#scripts).
+- **`main.js`** default-exports a view built from native components (`Column`, `Row`, `Card`, `Text`, `Markdown`, `Web`, `Sheet`, `Stat`, `List`, `Table`, `Chart`, `Button`, `TextField`, `Search`, `Toggle`, `Picker`, `DatePicker`, `Stepper`, `Slider`, `Image`, `Progress`, `Divider`, `Spacer`) with click handlers. `Web` shows HTML your script builds, and nothing else in a dashboard is a web view. It runs in the same QuickJS engine as [script automations](/docs/automations/#scripts).
 - **`storage.json`** is the dashboard's own saved data, a JSON object up to 256 KiB. It's separate from `ironpet.db`.
 
 A small `main.js`:
@@ -147,6 +147,40 @@ export default class extends Dashboard {
 - A field takes the full width of a `Column`, and 200 points in a `Row`. Phones draw the same field with native text input and send the text to the Mac as they do on the Mac. Without the Mac the saved view is read-only, and typing does nothing.
 - A Mac or phone older than this release skips a field it does not know.
 
+### Form controls
+
+`Toggle`, `Picker`, `DatePicker`, `Stepper` and `Slider` let the person set a value. Each calls `onChange(value, cx)` when the person changes it:
+
+```js
+export default class extends Dashboard {
+  init(ctx, cx) { this.showDone = false; this.who = "All"; this.due = "2026-12-24"; this.count = 1; this.volume = 30; }
+  render(ctx) {
+    return Column([
+      Toggle({ label: "Show done", value: this.showDone, onChange: (v, cx) => { this.showDone = v; cx.notify(); } }),
+      Picker({ label: "Who", value: this.who, options: ["All", "Mine"], style: "segmented", onChange: (v, cx) => { this.who = v; cx.notify(); } }),
+      DatePicker({ label: "Due", value: this.due, onChange: (v, cx) => { this.due = v; cx.notify(); } }),
+      Stepper({ label: "Count", value: this.count, min: 0, max: 3, step: 1, onChange: (v, cx) => { this.count = v; cx.notify(); } }),
+      Slider({ value: this.volume, min: 0, max: 100, step: 5, onChange: (v, cx) => { this.volume = v; cx.notify(); } }),
+    ]);
+  }
+}
+```
+
+| Component | Props | `onChange` receives |
+|---|---|---|
+| `Toggle` | `label`, `value`, `onChange` | `true` or `false` |
+| `Picker` | `label`, `value`, `options`, `style` (`"menu"` or `"segmented"`, default `"menu"`), `onChange` | the chosen option, a string |
+| `DatePicker` | `label`, `value`, `onChange` | an ISO date string, `"2026-12-24"` |
+| `Stepper` | `label`, `value`, `min`, `max`, `step` (default 1), `onChange` | a number |
+| `Slider` | `value`, `min` (default 0), `max` (default 100), `step`, `onChange` | a number from `min` to `max` |
+
+- The value is view state. Nothing is saved to the dashboard's data unless a handler calls `ironpet.setData`. In an object dashboard the handler gets the value and no `cx`: `onChange: (v) => ironpet.setData({ done: v })`.
+- A `Stepper` at `max` ignores +, and at `min` ignores -. The handler does not run. The script also ignores a value outside the limits, an option the `Picker` does not list, and a date that does not exist.
+- A `Slider` calls `onChange` as the person drags, so keep the handler cheap. A drag sends fewer requests than moves, and never an older value after a newer one.
+- A `value` the script passes replaces what the control shows. `DatePicker` shows the date you pass in `value`, and today when `value` is missing or not an ISO date.
+- Time of day, date ranges, colours and multiple choice are not available.
+- The iPhone draws the same controls natively and sends changes to the Mac the way it does for a text field. Without the Mac the saved view is read-only. A Mac or phone older than this release skips a control it does not know.
+
 ### Item actions
 
 A list item can carry actions. On the iPhone the person swipes the row left to see them. On the Mac they right-click the row.
@@ -265,6 +299,217 @@ An open dashboard that reads the inbox, alerts, agents, notifications, automatio
 - When a dashboard is added, ironpet asks you to approve what it declares, in the Mac window or on your iPhone. Whichever you answer first decides, and the other prompt goes away.
 - When an edit adds a capability, ironpet asks again and marks the new ones. **Deny** keeps what you approved before.
 - Until you approve, the call throws. A failed click shows one line at the top of the dashboard, with Dismiss and a Details disclosure for the stack. When the click was refused for a command or host, the line names it and has an **Approve** button that approves only that command or host. The banner clears on the next successful click.
+
+## Examples to copy
+
+These two dashboards do what the Inbox and Alerts views do, written only with the components above. Copy a script into a new dashboard's `main.js` and its manifest into `manifest.json`, then approve the capabilities. A test loads both from this page, so they run as written. They work the same on the iPhone, which draws the view the Mac runs.
+
+### Example: Inbox
+
+Search, a source filter, a list that opens to a detail page, edit in a sheet, done and remove, markdown notes and an add button. The back chevron, Cmd-[ and the iPhone's back button leave the detail page.
+
+```json
+{ "title": "Inbox", "icon": "tray", "color": "blue", "capabilities": { "read": ["inbox"], "write": ["inbox"] } }
+```
+
+```js
+export default class extends Dashboard {
+  init(ctx, cx) {
+    this.query = "";
+    this.source = "All";
+    this.openId = null;
+    this.form = null;
+  }
+
+  canGoBack() { return this.openId != null; }
+
+  back(cx) { this.openId = null; cx.notify(); }
+
+  finish(id, cx) {
+    ironpet.inboxDone(id);
+    this.openId = null;
+    cx.notify();
+  }
+
+  async remove(item, cx) {
+    if (!(await ironpet.confirm(`Remove "${item.title}"?`))) return;
+    ironpet.inboxRemove(item.id);
+    this.openId = null;
+    cx.notify();
+  }
+
+  save(cx) {
+    const form = this.form;
+    if (form.title.trim() === "") return;
+    if (form.id) ironpet.inboxEdit(form.id, { title: form.title, notes: form.notes });
+    else ironpet.inboxAdd({ title: form.title, notes: form.notes });
+    this.form = null;
+    cx.notify();
+  }
+
+  render(ctx) {
+    const all = ironpet.inbox();
+    const open = all.find((item) => item.id === this.openId);
+    return Column([
+      open ? this.detail(open) : this.list(all),
+      Sheet({
+        title: this.form && this.form.id ? "Edit item" : "Add item",
+        open: this.form != null,
+        onClose: (cx) => { this.form = null; cx.notify(); },
+        children: this.form ? [
+          TextField({ placeholder: "Title", value: this.form.title, onChange: (v, cx) => { this.form.title = v; cx.notify(); } }),
+          TextField({ placeholder: "Notes, in markdown", value: this.form.notes, onChange: (v, cx) => { this.form.notes = v; cx.notify(); } }),
+          Button({ label: "Save", symbol: "checkmark", onClick: (cx) => this.save(cx) }),
+        ] : [],
+      }),
+    ]);
+  }
+
+  list(all) {
+    const sources = ["All", ...new Set(all.map((item) => item.source))];
+    const source = sources.includes(this.source) ? this.source : "All";
+    const query = this.query.trim().toLowerCase();
+    const shown = all.filter((item) =>
+      (source === "All" || item.source === source) &&
+      (query === "" || (item.title + " " + item.notes).toLowerCase().includes(query)));
+    return Column([
+      Search({ placeholder: "Search the inbox", value: this.query, onChange: (v, cx) => { this.query = v; cx.notify(); } }),
+      Row([
+        Picker({ label: "Source", value: source, options: sources, onChange: (v, cx) => { this.source = v; cx.notify(); } }),
+        Spacer(),
+        Button({ label: "Add", symbol: "plus", onClick: (cx) => { this.form = { id: null, title: "", notes: "" }; cx.notify(); } }),
+      ]),
+      all.length === 0 ? Text("Nothing in the inbox", { style: "caption" })
+        : shown.length === 0 ? Text("No item matches", { style: "caption" })
+        : List(shown.map((item) => ({
+          title: item.title,
+          caption: item.source + (item.due ? ", due " + item.due : ""),
+          symbol: "tray",
+          onClick: (cx) => { this.openId = item.id; cx.notify(); },
+          actions: [
+            { label: "Done", tone: "good", symbol: "checkmark", onClick: (cx) => this.finish(item.id, cx) },
+            { label: "Remove", tone: "bad", symbol: "trash", onClick: (cx) => this.remove(item, cx) },
+          ],
+        }))),
+    ]);
+  }
+
+  detail(item) {
+    return Column([
+      Heading(item.title),
+      Text(item.source + (item.due ? ", due " + item.due : ""), { style: "caption" }),
+      Row([
+        Button({ label: "Edit", symbol: "pencil", onClick: (cx) => { this.form = { id: item.id, title: item.title, notes: item.notes }; cx.notify(); } }),
+        Button({ label: "Done", symbol: "checkmark", tone: "good", onClick: (cx) => this.finish(item.id, cx) }),
+        Button({ label: "Remove", symbol: "trash", tone: "bad", onClick: (cx) => this.remove(item, cx) }),
+        ...(item.url ? [Button({ label: "Open link", symbol: "link", onClick: () => ironpet.open(item.url) })] : []),
+      ]),
+      ...(item.notes ? [Card({ title: "Notes", children: [Markdown(item.notes)] })] : []),
+    ]);
+  }
+}
+```
+
+The dashboard reads the inbox in `render`, so an item that an automation adds or that you finish in the Inbox view shows up without a refresh. `ironpet.inbox()` has `title`, `notes`, `due`, `url` and `source` for each item, and no labels, so this example filters by source.
+
+### Example: Alerts
+
+Search, a filter by label, a list that opens to a detail page, dismiss for one alert, and Clear all.
+
+```json
+{ "title": "Alerts", "icon": "bell", "color": "orange", "capabilities": { "read": ["alerts"], "write": ["alerts"] } }
+```
+
+```js
+export default class extends Dashboard {
+  init(ctx, cx) {
+    this.query = "";
+    this.label = "All";
+    this.openId = null;
+  }
+
+  canGoBack() { return this.openId != null; }
+
+  back(cx) { this.openId = null; cx.notify(); }
+
+  dismiss(id, cx) {
+    ironpet.alertDismiss(id);
+    this.openId = null;
+    cx.notify();
+  }
+
+  async clearAll(alerts, cx) {
+    if (!(await ironpet.confirm(`Dismiss ${alerts.length} ${alerts.length === 1 ? "alert" : "alerts"}?`))) return;
+    for (const alert of alerts) ironpet.alertDismiss(alert.id);
+    this.openId = null;
+    cx.notify();
+  }
+
+  render(ctx) {
+    const all = ironpet.alerts();
+    const open = all.find((alert) => alert.id === this.openId);
+    return open ? this.detail(open) : this.list(all);
+  }
+
+  list(all) {
+    const labels = ["All", ...new Set(all.map((alert) => alert.label).filter(Boolean))];
+    const label = labels.includes(this.label) ? this.label : "All";
+    const query = this.query.trim().toLowerCase();
+    const shown = all.filter((alert) =>
+      (label === "All" || alert.label === label) &&
+      (query === "" || (alert.title + " " + alert.subtitle).toLowerCase().includes(query)));
+    return Column([
+      Search({ placeholder: "Search the alerts", value: this.query, onChange: (v, cx) => { this.query = v; cx.notify(); } }),
+      Row([
+        Picker({ label: "Label", value: label, options: labels, onChange: (v, cx) => { this.label = v; cx.notify(); } }),
+        Spacer(),
+        ...(all.length > 0 ? [Button({ label: "Clear all", tone: "bad", symbol: "trash", onClick: (cx) => this.clearAll(all, cx) })] : []),
+      ]),
+      all.length === 0 ? Text("No alerts", { style: "caption" })
+        : shown.length === 0 ? Text("No alert matches", { style: "caption" })
+        : List(shown.map((alert) => ({
+          title: alert.title,
+          caption: alert.subtitle,
+          badge: alert.label,
+          symbol: "bell",
+          onClick: (cx) => { this.openId = alert.id; cx.notify(); },
+          actions: [{ label: "Dismiss", tone: "bad", symbol: "xmark", onClick: (cx) => this.dismiss(alert.id, cx) }],
+        }))),
+    ]);
+  }
+
+  detail(alert) {
+    return Column([
+      Text(alert.label, { style: "caption" }),
+      Heading(alert.title),
+      Row([
+        ...(alert.url ? [Button({ label: "Open", symbol: "arrow.up.right", onClick: () => ironpet.open(alert.url) })] : []),
+        Button({ label: "Dismiss", symbol: "xmark", onClick: (cx) => this.dismiss(alert.id, cx) }),
+      ]),
+      ...(alert.subtitle ? [Text(alert.subtitle)] : []),
+      Text("Received " + alert.created.slice(0, 16).replace("T", " ") + " UTC", { style: "caption" }),
+    ]);
+  }
+}
+```
+
+### Compared with the native views
+
+The Inbox and Alerts views stay. The examples cover these features of each:
+
+| Feature | Inbox view | Inbox example | Alerts view | Alerts example |
+| --- | --- | --- | --- | --- |
+| Search | Yes | Yes, title and notes | Yes | Yes, title and subtitle |
+| Filter | Label | Source (the read call has no labels) | None | Label |
+| List to detail and back | Yes | Yes, with the back gestures | Yes | Yes, with the back gestures |
+| Edit, add | Yes, in a page | Yes, in a sheet. Title and notes only | Not applicable | Not applicable |
+| Done, remove, dismiss | Yes | Yes. Remove asks first | Yes | Yes, and Clear all asks first |
+| Markdown notes | Yes | Yes | Not applicable | Not applicable |
+
+What the examples leave out, because the dashboard calls do not return it or the components cannot draw it:
+
+- Inbox: the grouping by source or date, label editing and the label menu, the due date field in the form, the Resolved today list and its Evidence page, the sources list of each item, Needs you, and the automate and ask-the-pet buttons.
+- Alerts: dismissing the alert when you open its link (the Alerts view does that, the example only opens it), the Ask button, the Details and Link fields, the related links, and the received time in your time zone (the example shows UTC).
 
 ## Feeding a dashboard from an automation
 

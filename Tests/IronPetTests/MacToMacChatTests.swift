@@ -222,7 +222,10 @@ final class MacToMacChatTests: XCTestCase {
         clients.loop(for: nodeA)?.syncNow()
         try await poll { PeerTokens(secrets: self.secretsA).token(nodeID: nodeB) != nil }
         XCTAssertNotNil(PeerTokens(secrets: secretsA).token(nodeID: nodeB))
-        XCTAssertTrue(try XCTUnwrap(clients.issuer).isCurrent(for: nodeA))
+        // B marks the token current in a step after A answers, so wait for it.
+        let issuer = try XCTUnwrap(clients.issuer)
+        try await poll { issuer.isCurrent(for: nodeA) }
+        XCTAssertTrue(issuer.isCurrent(for: nodeA))
     }
 
     /// A Mac before step 4 has no `PUT /v1/sync/peer-token` (404): it is asked again after the longest wait, not after every sync. Any

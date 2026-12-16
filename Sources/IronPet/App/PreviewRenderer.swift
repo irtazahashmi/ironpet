@@ -11,6 +11,16 @@ import UniformTypeIdentifiers
 /// Nothing here reads your sessions, alerts or chats.
 @MainActor
 enum PreviewRenderer {
+    /// Sizes on disk for the voice previews, close to the real downloads (Kokoro was measured at 111.7 MB, Supertonic-3 at 174.7 MB).
+    nonisolated static func sampleBytes(_ kind: OnDeviceVoiceModels.Kind) -> Int64 {
+        switch kind {
+        case .transcription: 482_000_000
+        case .speech: 111_669_248
+        case .whisper: 653_000_000
+        case .supertonic: 174_743_552
+        }
+    }
+
     static func run(arguments: [String]) {
         guard let index = arguments.firstIndex(of: "--render-previews"), arguments.count > index + 1 else { return }
         let dir = URL(fileURLWithPath: arguments[index + 1])
@@ -37,6 +47,7 @@ enum PreviewRenderer {
             ConfigStore.shared.usePreview(on)
             for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
                 render(Form { SpeakerSettings(meetings: nil) }.formStyle(.grouped).frame(width: 560, height: 360).panel(), to: dir, "settings-speakers" + suffix, scheme: scheme)
+                render(Form { SpeakerSettings(meetings: nil, previewLocked: true) }.formStyle(.grouped).frame(width: 560, height: 360).panel(), to: dir, "settings-speakers-locked" + suffix, scheme: scheme)
             }
             return
         }
@@ -53,6 +64,10 @@ enum PreviewRenderer {
             renderDashboardBack(to: dir)
             return
         }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "dashboard-examples" {
+            renderDashboardExamples(to: dir)
+            return
+        }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "review" {
             renderWeeklyReview(to: dir, config: config)
             return
@@ -60,6 +75,15 @@ enum PreviewRenderer {
 
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "sessions" {
             renderSessionDevices(to: dir)
+            return
+        }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "claude-agent" {
+            renderClaudeAgent(to: dir)
+            renderOnboarding(to: dir)
+            return
+        }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "chatgpt-signin" {
+            renderChatGPTSignIn(to: dir)
             return
         }
 
@@ -148,6 +172,7 @@ enum PreviewRenderer {
         }
         render(ChatView(session: Self.chatModel(voiced)).frame(width: 520, height: 640).panel(), to: dir, "chat-voice-model")
         renderBuiltinAgent(to: dir)
+        renderClaudeAgent(to: dir)
 
         let sessions = SessionStore()
         sessions.loadPreview(sampleSessions)
@@ -485,6 +510,47 @@ enum PreviewRenderer {
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
             render(VoiceSettings(model: settingsModel).frame(width: 560, height: 1500).panel(), to: dir, "settings-voice" + suffix, scheme: scheme)
         }
+        // Settings → Voice on this Mac with Whisper Turbo: downloaded and chosen with Serbian dictation, then compiling for the first time.
+        var whisperOn = patterned
+        whisperOn.voice.provider = .onDevice
+        whisperOn.voice.transcriptionModel = .whisperTurbo
+        whisperOn.voice.dictationLanguage = .serbian
+        ConfigStore.shared.usePreview(whisperOn)
+        let whisperSuite = UserDefaults(suiteName: "ironpet.preview.whisper")!
+        func whisperModels(_ whisper: OnDeviceVoiceModels.State) -> OnDeviceVoiceModels {
+            let models = OnDeviceVoiceModels(defaults: whisperSuite, engine: nil, download: { _, _ in }, filesPresent: { _ in true },
+                                             deleteFiles: { _ in }, bytesOnDisk: Self.sampleBytes)
+            models.setStatesForPreview([.transcription: .ready, .speech: .ready, .whisper: whisper])
+            return models
+        }
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(Form { OnDeviceVoiceSection(models: whisperModels(.ready)) }.formStyle(.grouped).frame(width: 560, height: 560).panel(),
+                   to: dir, "settings-voice-whisper" + suffix, scheme: scheme)
+            render(Form { OnDeviceVoiceSection(models: whisperModels(.downloading(fraction: 0.42))) }.formStyle(.grouped).frame(width: 560, height: 560).panel(),
+                   to: dir, "settings-voice-whisper-downloading" + suffix, scheme: scheme)
+        }
+        // The same pane with Supertonic-3: not downloaded, then downloaded and chosen with German dictation. Every row shows its
+        // description, grades, speed bars and size, and the "?" in the header opens the legend.
+        let supertonicSuite = UserDefaults(suiteName: "ironpet.preview.supertonic")!
+        func supertonicModels(_ supertonic: OnDeviceVoiceModels.State) -> OnDeviceVoiceModels {
+            let models = OnDeviceVoiceModels(defaults: supertonicSuite, engine: nil, download: { _, _ in }, filesPresent: { _ in true },
+                                             deleteFiles: { _ in }, bytesOnDisk: Self.sampleBytes)
+            models.setStatesForPreview([.transcription: .ready, .speech: .ready, .whisper: .notDownloaded, .supertonic: supertonic])
+            return models
+        }
+        var supertonicOn = whisperOn
+        supertonicOn.voice.transcriptionModel = .parakeetUltra
+        supertonicOn.voice.dictationLanguage = .german
+        supertonicOn.speech.choose(onDeviceModel: .supertonic3)
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            ConfigStore.shared.usePreview(whisperOn)
+            render(Form { OnDeviceVoiceSection(models: supertonicModels(.notDownloaded)) }.formStyle(.grouped).frame(width: 600, height: 900).panel(),
+                   to: dir, "settings-voice-supertonic-not-downloaded" + suffix, scheme: scheme)
+            ConfigStore.shared.usePreview(supertonicOn)
+            render(Form { OnDeviceVoiceSection(models: supertonicModels(.ready)) }.formStyle(.grouped).frame(width: 600, height: 900).panel(),
+                   to: dir, "settings-voice-supertonic" + suffix, scheme: scheme)
+            render(RatingsLegendView().padding(16).frame(width: 340).panel(), to: dir, "settings-voice-legend" + suffix, scheme: scheme)
+        }
         // The whole Settings window over the chat background.
         ConfigStore.shared.usePreview(patterned)
         for tab in ["general", "screen", "writing"] {
@@ -647,6 +713,80 @@ enum PreviewRenderer {
         }
     }
 
+    /// Claude Code's one-click download card: size offer, progress, checksum failure and offline error.
+    private static func renderClaudeAgent(to dir: URL) {
+        let release = ClaudeAgentRelease(
+            version: "2.1.332",
+            platform: "darwin-arm64",
+            binaryURL: URL(string: "https://example.test/claude")!,
+            checksum: String(repeating: "a", count: 64),
+            size: 383_795_280
+        )
+        let offer = ClaudeAgentSetup.Offer(release: release, needsRuntime: true, totalBytes: ClaudeAgent.downloadSize(of: release, needsRuntime: true))
+        let session = ChatSession(restore: false)
+        session.loadPreview(.done)
+        let model = Self.chatModel(session)
+        let states: [(String, ClaudeAgentSetup.State, ClaudeAgentSetup.Offer?)] = [
+            ("offer", .notInstalled, offer),
+            ("progress", .installing(.init(phase: "Downloading Claude Code", fraction: 0.42, detail: "178 MB of 424 MB")), offer),
+            ("checksum", .failed(ClaudeAgentError.checksumMismatch.localizedDescription), offer),
+            ("offline", .failed(ClaudeAgentError.offline("The Internet connection appears to be offline.").localizedDescription), offer),
+        ]
+        for (name, state, offer) in states {
+            let setup = ClaudeAgentSetup(executableLookup: { nil }, userExecutableLookup: { nil })
+            setup.loadPreview(state, offer: offer, source: .notInstalled, needsCLIInstall: true)
+            render(ClaudeAgentCard(session: model, setup: setup).padding(16).frame(width: 520).panel(), to: dir, "claude-agent-\(name)")
+        }
+        // User already has `claude`, but lacks Node 22+: the card must disclose Bun (source, size, SHA-256, destination).
+        let bunOnlySetup = ClaudeAgentSetup(executableLookup: { URL(fileURLWithPath: "/usr/local/bin/claude") },
+                                            userExecutableLookup: { URL(fileURLWithPath: "/usr/local/bin/claude") })
+        bunOnlySetup.loadPreview(.ready(""), offer: nil, source: .userInstalled("/usr/local/bin/claude"), needsCLIInstall: false)
+        render(ClaudeAgentCard(session: model, setup: bunOnlySetup).padding(16).frame(width: 520).panel(), to: dir, "claude-agent-bun-only")
+    }
+
+    private static func renderChatGPTSignIn(to dir: URL) {
+        let store = ConfigStore.shared
+        let savedConfig = store.config
+        defer { store.usePreview(savedConfig) }
+
+        let builtinSetup = BuiltinAgentSetup()
+        builtinSetup.loadPreview(.ready("0.65.2"))
+
+        // Settings → General: OpenAI + Sign in with ChatGPT (signed in) & Anthropic (Max/Ultra credits note).
+        for (suffix, scheme) in [("-dark", ColorScheme.dark), ("-light", .light)] {
+            var openaiCfg = savedConfig
+            openaiCfg.chat.builtinProvider = BuiltinAgentProvider.openai.rawValue
+            openaiCfg.chat.builtinOpenAIAuth = BuiltinOpenAIAuth.chatGPT.rawValue
+            store.usePreview(openaiCfg)
+
+            let signedIn = ChatGPTAccount(store: .unsupported, deferringLoad: true)
+            signedIn.loadPreview(.signedIn(account: "alex@example.com"))
+            render(Form { BuiltinAgentSection(setup: builtinSetup, chatGPT: signedIn) }
+                .formStyle(.grouped).frame(width: 580, height: 360).panel(),
+                   to: dir, "settings-builtin-chatgpt-signed-in" + suffix, scheme: scheme)
+
+            let signedOut = ChatGPTAccount(store: .unsupported, deferringLoad: true)
+            signedOut.loadPreview(.signedOut)
+            render(Form { BuiltinAgentSection(setup: builtinSetup, chatGPT: signedOut) }
+                .formStyle(.grouped).frame(width: 580, height: 360).panel(),
+                   to: dir, "settings-builtin-chatgpt-signed-out" + suffix, scheme: scheme)
+
+            let expired = ChatGPTAccount(store: .unsupported, deferringLoad: true)
+            expired.loadPreview(.expired(account: "alex@example.com"),
+                                error: "Your ChatGPT sign-in expired. Sign in again.")
+            render(Form { BuiltinAgentSection(setup: builtinSetup, chatGPT: expired) }
+                .formStyle(.grouped).frame(width: 580, height: 360).panel(),
+                   to: dir, "settings-builtin-chatgpt-expired" + suffix, scheme: scheme)
+
+            var anthropicCfg = savedConfig
+            anthropicCfg.chat.builtinProvider = BuiltinAgentProvider.anthropic.rawValue
+            store.usePreview(anthropicCfg)
+            render(Form { BuiltinAgentSection(setup: builtinSetup, chatGPT: signedOut) }
+                .formStyle(.grouped).frame(width: 580, height: 360).panel(),
+                   to: dir, "settings-builtin-anthropic-credits" + suffix, scheme: scheme)
+        }
+    }
+
     /// Made-up reply hotkey runs: a written draft, a no-reply and a failure.
     private static func sampleReplyRuns() -> [StoredReplyRun] {
         let now = Date()
@@ -791,18 +931,34 @@ enum PreviewRenderer {
         // The Agent step: agents found, none found, the built-in agent, the model pickers and a model list that could not be read.
         let claude = AgentCatalog.agent(id: "claude")!
         let models = [ChatModel(id: "opus", name: "Opus 4.5"), ChatModel(id: "sonnet", name: "Sonnet 4.5 (default)"), ChatModel(id: "haiku", name: "Haiku 4.5 (fast, cheaper)")]
-        let agentScreens: [(String, [ACPAgent], OnboardingAgentModel.Screen, OnboardingModelList, String?, String?)] = [
-            ("agent-found", [AgentCatalog.agent(id: "codex")!, claude], .pick, .loading, nil, nil),
-            ("agent-none", [], .pick, .loading, nil, nil),
-            ("agent-builtin", [], .builtin, .loading, nil, nil),
-            ("agent-models", [claude], .models, .loaded(models), "sonnet", "haiku"),
-            ("agent-models-unavailable", [claude], .models, .unavailable, nil, nil),
+        let claudeOffer = ClaudeAgentSetup.Offer(
+            release: ClaudeAgentRelease(version: "2.1.332", platform: "darwin-arm64", binaryURL: URL(string: "https://example.test/claude")!,
+                                        checksum: String(repeating: "a", count: 64), size: 383_795_280),
+            needsRuntime: false,
+            totalBytes: 383_795_280
+        )
+        let claudeDownloadSetup = ClaudeAgentSetup(executableLookup: { nil }, userExecutableLookup: { nil })
+        claudeDownloadSetup.loadPreview(.notInstalled, auth: .signedOut, offer: claudeOffer, source: .notInstalled)
+        let claudeSignedInSetup = ClaudeAgentSetup(executableLookup: { URL(fileURLWithPath: "/tmp/claude") }, userExecutableLookup: { nil })
+        claudeSignedInSetup.loadPreview(.ready("2.1.332"), auth: .signedIn(.subscription(label: "Claude Max", email: "alex@example.com")),
+                                        source: .managed("2.1.332"))
+
+        let agentScreens: [(String, [ACPAgent], OnboardingAgentModel.Screen, OnboardingModelList, String?, String?, Bool, ClaudeAgentSetup?)] = [
+            ("agent-found", [AgentCatalog.agent(id: "codex")!, claude], .pick, .loading, nil, nil, false, nil),
+            ("agent-none", [], .pick, .loading, nil, nil, false, nil),
+            ("agent-claude-desktop", [], .pick, .loading, nil, nil, true, nil),
+            ("agent-claude-download", [], .claude, .loading, nil, nil, true, claudeDownloadSetup),
+            ("agent-claude-signed-in", [], .claude, .loading, nil, nil, true, claudeSignedInSetup),
+            ("agent-builtin", [], .builtin, .loading, nil, nil, false, nil),
+            ("agent-models", [claude], .models, .loaded(models), "sonnet", "haiku", false, nil),
+            ("agent-models-unavailable", [claude], .models, .unavailable, nil, nil, false, nil),
         ]
         var agentFlow = OnboardingFlow(steps: OnboardingStep.allCases)
         agentFlow.next()
-        for (name, installed, screen, list, chat, summary) in agentScreens {
+        for (name, installed, screen, list, chat, summary, hasClaudeDesktop, claudeSetup) in agentScreens {
             let agent = OnboardingAgentModel()
-            agent.loadPreview(installed: installed, screen: screen, models: list, chat: chat, summary: summary)
+            agent.loadPreview(installed: installed, screen: screen, models: list, chat: chat, summary: summary,
+                              hasClaudeDesktop: hasClaudeDesktop, claudeSetup: claudeSetup)
             let model = OnboardingModel(flow: agentFlow, store: store, agent: agent, pet: petModel(), composio: signedOut, openSettings: { _ in })
             for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
                 render(OnboardingView(model: model), to: dir, "onboarding-\(name)-\(suffix)", scheme: scheme)
@@ -1012,6 +1168,29 @@ enum PreviewRenderer {
                 .background(Color(nsColor: .windowBackgroundColor))
             render(view, to: dir, "dashboard-media-\(suffix)", scheme: scheme)
         }
+        // The form controls: a toggle, a segmented and a menu picker, a date, a stepper at its maximum and a slider.
+        let controls = DashboardNode(type: "column", children: [
+            DashboardNode(type: "text", text: "Tasks", style: "heading"),
+            DashboardNode(type: "toggle", label: "Show done", value: "true", action: "h0"),
+            DashboardNode(type: "picker", style: "segmented", label: "Who", value: "Mine", action: "h1", options: ["All", "Mine"]),
+            DashboardNode(type: "picker", style: "menu", label: "Sort by", value: "Due date", action: "h2", options: ["Due date", "Title"]),
+            DashboardNode(type: "datepicker", label: "Due", value: "2026-12-24", action: "h3"),
+            DashboardNode(type: "stepper", label: "Count (max 3)", value: "3", action: "h4", min: 0, max: 3, step: 1),
+            DashboardNode(type: "slider", label: "Volume", value: "35", action: "h5", min: 0, max: 100, step: 5),
+            DashboardNode(type: "row", children: [
+                DashboardNode(type: "button", label: "Plain", action: "b0"),
+                DashboardNode(type: "button", label: "Good", tone: "good", symbol: "checkmark", action: "b1"),
+                DashboardNode(type: "button", label: "Warn", tone: "warn", action: "b2"),
+                DashboardNode(type: "button", label: "Bad", tone: "bad", symbol: "trash", action: "b3"),
+                DashboardNode(type: "button", label: "Info", tone: "info", action: "b4"),
+            ]),
+        ])
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            let view = DashboardNodeView(node: controls, onAction: { _ in })
+                .padding(16).frame(width: 420, alignment: .leading)
+                .background(Color(nsColor: .windowBackgroundColor))
+            render(view, to: dir, "dashboard-controls-\(suffix)", scheme: scheme)
+        }
         // A Web node: HTML in a web view, as tall as its content. The web view loads in the background, so the snapshot waits for it.
         let report = DashboardNode(type: "column", children: [DashboardNode(type: "card", text: "Report", children: [DashboardNode(type: "web", html: sampleDashboardHTML)])])
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
@@ -1084,6 +1263,67 @@ enum PreviewRenderer {
             settle()
         }
         api.close("release")
+    }
+
+    /// The Inbox and Alerts examples from `web/content/docs/dashboards.md` (read from the working directory, so run it from the repo root),
+    /// on made-up inbox items and alerts: the list, then the detail page after a tap on the first item. Nothing is written outside a
+    /// temporary folder.
+    private static func renderDashboardExamples(to dir: URL) {
+        guard let page = try? String(contentsOfFile: "web/content/docs/dashboards.md", encoding: .utf8) else { return }
+        func block(_ heading: String, _ language: String) -> String? {
+            guard let section = page.components(separatedBy: "### \(heading)\n").dropFirst().first,
+                  let code = section.components(separatedBy: "```\(language)\n").dropFirst().first else { return nil }
+            return code.components(separatedBy: "\n```").first
+        }
+        let items: [[String: Any]] = [
+            ["id": "i1", "title": "Reply to the landlord", "notes": "Ask about **the lease**.\n\n- sign the new term\n- scan the pages", "created": "2026-12-01T09:00:00Z",
+             "due": "2026-12-20", "source": "Weekly review"],
+            ["id": "i2", "title": "Fix the flaky login test", "notes": "", "created": "2026-12-02T09:00:00Z", "source": "Standup", "url": "https://example.com/pr/7"],
+            ["id": "i3", "title": "Book flights for the offsite", "notes": "Quote from Sam: cheapest on the 14th.", "created": "2026-12-03T09:00:00Z", "source": "Standup"],
+        ]
+        let alerts: [[String: Any]] = [
+            ["id": "a1", "title": "CI failed on main", "subtitle": "ironpet build 4812", "label": "CI", "created": "2026-12-10T08:30:00Z", "url": "https://example.com/ci/4812"],
+            ["id": "a2", "title": "Review requested", "subtitle": "ironpet#901 from Sam", "label": "Review", "created": "2026-12-10T09:30:00Z"],
+            ["id": "a3", "title": "Deploy finished", "subtitle": "staging, 4 minutes", "label": "Deploy", "created": "2026-12-10T10:30:00Z"],
+        ]
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-preview-dashboard-examples-\(UUID().uuidString)")
+        let api = DashboardsAPI(store: DashboardStore(paths: DashboardPaths(root: folder), watch: false),
+                                sources: .init(inbox: { items }, alerts: { alerts }))
+        let examples = [("inbox", "Example: Inbox", "Inbox", "tray", "blue", DashboardCapabilities(read: ["inbox"], write: ["inbox"])),
+                        ("alerts", "Example: Alerts", "Alerts", "bell", "orange", DashboardCapabilities(read: ["alerts"], write: ["alerts"]))]
+        for (id, heading, title, icon, color, capabilities) in examples {
+            guard let script = block(heading, "js"),
+                  (try? api.create(CreateDashboardRequest(id: id, title: title, icon: icon, color: color, capabilities: capabilities, script: script))) != nil else { return }
+            try? api.store.approve(id)
+        }
+        func settle(_ seconds: TimeInterval = 0.4) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
+        for (id, _, _, _, _, _) in examples {
+            func page() -> some View {
+                DashboardPage(id: id, dashboards: api, onOpenChat: {}, pickingIcon: .constant(nil))
+                    .frame(width: 640, height: 420).background(Color(nsColor: .windowBackgroundColor))
+            }
+            for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+                Task { _ = try? await api.view(id) }
+                settle()
+                render(page(), to: dir, "dashboard-example-\(id)-list-\(suffix)", scheme: scheme)
+                Task {
+                    guard let view = try? await api.view(id), let handler = Self.firstItemAction(in: view.root) else { return }
+                    _ = try? await api.click(DashboardClickRequest(id: id, handler: handler))
+                }
+                settle()
+                render(page(), to: dir, "dashboard-example-\(id)-detail-\(suffix)", scheme: scheme)
+                Task { _ = try? await api.back(id) }
+                settle()
+            }
+            api.close(id)
+        }
+    }
+
+    /// The handler of the first list item, which opens its detail page.
+    private static func firstItemAction(in node: DashboardNode?) -> String? {
+        guard let node else { return nil }
+        if node.type == "item", let action = node.action { return action }
+        return node.children?.lazy.compactMap { firstItemAction(in: $0) }.first
     }
 
     private static func firstAction(in node: DashboardNode?) -> String? {

@@ -60,6 +60,24 @@ final class ChatPagingTests: XCTestCase {
         model.stop()
     }
 
+    // S2: turns the Mac, the phone and an automation made keep the Mac's order when the phone reads the newest page and pages back.
+    func testTurnsFromEveryOriginKeepTheMacOrderAcrossPages() async {
+        var items: [RemoteChatItem] = []
+        let base = Date().addingTimeInterval(-10_000)
+        for n in 1...130 {
+            let origin = ["ios", nil, "automation"][n % 3]
+            let kind = n % 4 == 0 ? "notice" : (n % 4 == 1 ? "assistant" : "user")
+            items.append(RemoteChatItem(id: "x-\(n)", kind: kind, date: base.addingTimeInterval(Double(n)), order: Int64(n), origin: origin, text: "t\(n)"))
+        }
+        server.chat = RemoteChatSnapshot(items: items)
+        let model = await started()
+        await model.loadOlder()
+        await model.loadOlder()
+        await model.loadOlder()
+        XCTAssertEqual(model.items.map(\.id), items.map(\.id), "same order, none missing, none twice")
+        model.stop()
+    }
+
     // S8 (phone): with a cursor from the last answer, a reload sends it and takes only the messages that changed.
     func testAReloadAsksAfterTheCursorAndMergesOnlyWhatChanged() async {
         server.chatCursor = (epoch: "launch-1", seq: 10, changed: [])

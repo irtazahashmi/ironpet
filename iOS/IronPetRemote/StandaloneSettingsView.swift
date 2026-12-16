@@ -64,6 +64,7 @@ struct PhoneSettingsSections: View {
                                    config: Binding(get: { routing.summary ?? routing.chat }, set: { routing.summary = $0 }), idPrefix: "settings-summary")
                 }
                 ComposioSection(model: agent.composio)
+                ApprovalSection(policy: agent.approvalPolicy)
                 VoiceSettingsRows(agent: agent)
                 MeetingProcessingSection(agent: agent, sync: sync)
                 // The pet and the answers to About you were steps of the setup. They are settings now, changed whenever you like.

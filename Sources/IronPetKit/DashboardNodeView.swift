@@ -79,6 +79,12 @@ public struct DashboardNodeView: View {
     }
 
     public var body: some View {
+        content.background(DashboardSheets(nodes: sheetParent ? kids : [], scale: scale, onAction: onAction))
+    }
+
+    private var sheetParent: Bool { node.type == "column" || node.type == "row" || node.type == "card" }
+
+    @ViewBuilder private var content: some View {
         switch node.type {
         case "column":
             DashboardFlex(node: node, direction: .column, scale: scale, onAction: onAction)
@@ -112,6 +118,8 @@ public struct DashboardNodeView: View {
             Divider()
         case "textfield", "search":
             DashboardInputField(node: node, scale: scale)
+        case "toggle", "picker", "datepicker", "stepper", "slider":
+            DashboardControl(node: node, scale: scale)
         case "image":
             DashboardImage(node: node, scale: scale)
         case "progress":
@@ -125,8 +133,11 @@ public struct DashboardNodeView: View {
 
     private var kids: [DashboardNode] { node.children ?? [] }
 
+    /// The children that draw in the page. A `sheet` child draws nothing there, so it takes no spacing; see `DashboardSheets`.
     private var children: some View {
-        ForEach(Array(kids.enumerated()), id: \.offset) { _, child in DashboardNodeView(node: child, scale: scale, onAction: onAction) }
+        ForEach(Array(kids.enumerated()).filter { $0.element.type != "sheet" }, id: \.offset) { _, child in
+            DashboardNodeView(node: child, scale: scale, onAction: onAction)
+        }
     }
 
     private func tap<V: View>(_ action: String?, _ content: V) -> some View {
@@ -286,9 +297,37 @@ public struct DashboardNodeView: View {
                 .font(.system(size: 12 * scale))
                 .lineLimit(1)
             }
-            .buttonStyle(.bordered)
-            .tint(node.tone == nil ? nil : DashboardColors.tone(node.tone))
+            .modifier(DashboardButtonStyle(tone: node.tone))
         }
+    }
+}
+
+/// A button's look. Without a tone it is the system bordered button. With one, the label is in the tone's colour on a tinted fill,
+/// the same on the Mac and the iPhone, because macOS ignores `.tint` on `.bordered`.
+private struct DashboardButtonStyle: ViewModifier {
+    let tone: String?
+
+    @ViewBuilder func body(content: Content) -> some View {
+        if tone == nil {
+            content.buttonStyle(.bordered)
+        } else {
+            content.buttonStyle(DashboardToneButtonStyle(color: DashboardColors.tone(tone)))
+        }
+    }
+}
+
+private struct DashboardToneButtonStyle: ButtonStyle {
+    let color: Color
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .foregroundStyle(color)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(RoundedRectangle(cornerRadius: 7).fill(color.opacity(configuration.isPressed ? 0.3 : 0.15)))
+            .opacity(isEnabled ? 1 : 0.5)
+            .contentShape(RoundedRectangle(cornerRadius: 7))
     }
 }
 
@@ -482,7 +521,8 @@ struct DashboardFlex: View {
     }
 
     private var items: some View {
-        ForEach(Array((node.children ?? []).enumerated()), id: \.offset) { _, child in
+        // A `sheet` is out of flow, like a CSS `position: fixed` box: no item, so no gap. `DashboardSheets` attaches it.
+        ForEach(Array((node.children ?? []).enumerated()).filter { $0.element.type != "sheet" }, id: \.offset) { _, child in
             if child.type == "spacer" {
                 Spacer(minLength: 0)
             } else if grows(child) {
@@ -504,6 +544,19 @@ struct DashboardFlex: View {
 
     private func view(_ child: DashboardNode) -> DashboardNodeView {
         DashboardNodeView(node: child, scale: scale, onAction: onAction)
+    }
+}
+
+/// The `sheet` children of a `column`, `row` or `card`, attached behind it so they add no layout item and no spacing.
+struct DashboardSheets: View {
+    let nodes: [DashboardNode]
+    let scale: CGFloat
+    let onAction: (String) -> Void
+
+    var body: some View {
+        ForEach(Array(nodes.enumerated()).filter { $0.element.type == "sheet" }, id: \.offset) { _, child in
+            DashboardSheet(node: child, scale: scale, onAction: onAction)
+        }
     }
 }
 

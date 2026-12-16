@@ -67,7 +67,8 @@ else
   echo "No Developer ID Application identity found: building an unsigned release"
 fi
 
-./scripts/bundle.sh
+# bundle.sh strips the executable, so the release keeps its debug info in build/IronPet.dSYM to symbolicate crash reports.
+IRONPET_DSYM=1 ./scripts/bundle.sh
 codesign --verify --strict --verbose=2 "$APP"
 # Match in the shell, not with `codesign | grep -q`: grep exits at the first match, codesign then gets SIGPIPE, and
 # pipefail reports the whole check as failed even though the flag is there.
@@ -109,6 +110,8 @@ ARCHS=$(lipo -archs "$APP/Contents/MacOS/IronPet")
 
 rm -rf dist build/dmg-staging
 mkdir -p dist build/dmg-staging
+# Not published: the release workflow uploads only dist/IronPet-*.zip, so this stays in the run's release-dist artifact.
+ditto -c -k --keepParent build/IronPet.dSYM "dist/dSYM-$NAME.zip"
 ditto "$APP" build/dmg-staging/IronPet.app
 ln -s /Applications build/dmg-staging/Applications
 DMG="dist/$NAME.dmg"

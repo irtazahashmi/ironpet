@@ -50,7 +50,12 @@ package struct ACPAgent: Identifiable, Hashable {
     /// The executable for `program`, or nil. A configured value that is not executable gives nil; it never falls back to `command`.
     package func executable(programs: [String: String] = Config.load().config.chat.agentPrograms, path: String = LoginShell.path) -> URL? {
         if builtin { return BuiltinAgent.isInstalled ? BuiltinAgent.executable : nil }
-        return LoginShell.find(program(programs: programs), path: path)
+        if let configured = Self.configuredProgram(for: id, programs: programs) {
+            return LoginShell.find(configured, path: path)
+        }
+        if let onPath = LoginShell.find(command, path: path) { return onPath }
+        if id == ClaudeAgent.id, ClaudeAgent.isInstalled { return ClaudeAgent.executable }
+        return nil
     }
 }
 

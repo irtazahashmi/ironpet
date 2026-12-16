@@ -21,6 +21,12 @@ private final class StubApprover: ComposioApprover, @unchecked Sendable {
     func approve(title: String, detail: String) async -> Bool { asked.append(title); return answer }
 }
 
+private final class SlugApprover: ComposioApprover, @unchecked Sendable {
+    private(set) var slugs: [String] = []
+    func approve(title: String, detail: String) async -> Bool { false }
+    func approve(title: String, detail: String, slugs: [String]) async -> Bool { self.slugs = slugs; return true }
+}
+
 /// S5: with Gmail connected through Composio, "what did Anna email me today?" is answered from the mail, with no computer involved.
 final class ComposioToolsTests: XCTestCase {
     private let keys = FixedKey(key: "sk-ant")
@@ -61,5 +67,12 @@ final class ComposioToolsTests: XCTestCase {
     func testAnActionWithoutASlugIsRefused() async throws {
         let tool = try XCTUnwrap(ComposioTools.all(StubComposio(), approver: StubApprover(true)).first { $0.name == "composio_run" })
         do { _ = try await tool.run(["tools": [["arguments": [:]]]]); XCTFail("needs a slug") } catch is AgentError {}
+    }
+
+    func testTheApproverGetsTheSlugsOfTheCall() async throws {
+        let approver = SlugApprover()
+        let tool = try XCTUnwrap(ComposioTools.all(StubComposio(), approver: approver).first { $0.name == "composio_run" })
+        _ = try await tool.run(["tools": [["tool_slug": "GMAIL_SEND_EMAIL"], ["tool_slug": "SLACK_SEND_MESSAGE"]]])
+        XCTAssertEqual(approver.slugs, ["GMAIL_SEND_EMAIL", "SLACK_SEND_MESSAGE"])
     }
 }

@@ -1,6 +1,7 @@
 import FluidAudio
 import Foundation
 import IronPetCore
+import IronPetKit
 
 /// The two models that let voice run on this Mac: one transcribes, one speaks. Each downloads on its own with its own progress, so the
 /// Settings pane and the onboarding Voice step can show both and wait for `isReady`. A download starts only when a caller asks, and the
@@ -9,11 +10,39 @@ import IronPetCore
 @MainActor
 final class OnDeviceVoiceModels: ObservableObject {
     enum Kind: String, CaseIterable, Identifiable {
-        case transcription, speech
+        case transcription, speech, whisper, supertonic
         var id: String { rawValue }
 
-        var title: String { self == .transcription ? "Speech to text" : "Text to speech" }
-        var modelName: String { self == .transcription ? "Parakeet TDT 0.6B v3" : "Kokoro 82M" }
+        /// The catalog entry that describes the model: its description, languages, grades, speed and size.
+        var modelID: SpeechModelID {
+            switch self {
+            case .transcription: .parakeetUltra
+            case .speech: .kokoro
+            case .whisper: .whisperTurbo
+            case .supertonic: .supertonic3
+            }
+        }
+
+        /// What the row shows. The Mac runs Parakeet v3, so its row shows the v3 numbers and not the iPhone's Ultra ones.
+        var model: SpeechModel { self == .transcription ? SpeechModelCatalog.macParakeet : SpeechModelCatalog.model(modelID) }
+
+        /// Whether voice needs the model to run. The others are optional and download only from their own row.
+        var isOptional: Bool { self == .whisper || self == .supertonic }
+
+        var title: String {
+            switch self {
+            case .transcription: "Speech to text"
+            case .speech: "Text to speech"
+            case .whisper: "Speech to text, optional"
+            case .supertonic: "Text to speech, optional"
+            }
+        }
+
+        /// The model's name, the same one the engine picker shows.
+        var modelName: String { self == .transcription ? SpeechModelCatalog.macParakeet.name : model.name }
+
+        /// The models voice needs to run. Whisper is optional: Parakeet transcribes without it.
+        static let required: [Kind] = [.transcription, .speech]
     }
 
     enum State: Equatable {
@@ -31,7 +60,10 @@ final class OnDeviceVoiceModels: ObservableObject {
 
     /// What each download fetches, rounded. Shown before anything is downloaded; the size on disk replaces it afterwards.
     nonisolated static func estimatedBytes(_ kind: Kind) -> Int64 {
-        kind == .transcription ? 500_000_000 : 110_000_000
+        switch kind {
+        case .transcription: SpeechModelCatalog.macParakeet.estimatedBytes
+        case .speech, .whisper, .supertonic: SpeechModelCatalog.model(kind.modelID).estimatedBytes
+        }
     }
 
     /// Whether this Mac can run the models. FluidAudio's Core ML models need Apple silicon.
@@ -48,6 +80,7 @@ final class OnDeviceVoiceModels: ObservableObject {
     static let pinnedRevisions = [
         "FluidInference/parakeet-tdt-0.6b-v3-coreml": "7dd20fe6b1797d35f5e3307e8b1732d9a178edfe",
         "FluidInference/kokoro-82m-coreml": "2a6fab11d9a58509115c37b56a82a1b3357893b9",
+        SupertonicModelStore.repository: SupertonicModelStore.pinnedRevision,
     ]
 
     /// Applies `pinnedRevisions` to FluidAudio's registry. Runs before any download or load.
@@ -60,6 +93,9 @@ final class OnDeviceVoiceModels: ObservableObject {
     static let unsupportedMessage = "On-device voice needs a Mac with Apple silicon. Use a speech server instead."
 
     @Published private(set) var states: [Kind: State]
+    /// True while Whisper loads. The first load on a Mac includes Core ML's compile, which takes a minute or more.
+    @Published private(set) var whisperPreparing = false
+    static let whisperPreparingMessage = "Preparing Whisper for this device…"
     /// Downloads one model and reports progress from 0 to 1. Tests replace it.
     var download: (Kind, @escaping @Sendable (Double) -> Void) async throws -> Void
     /// Whether a model's files are on disk. Tests replace it.
@@ -92,19 +128,21 @@ final class OnDeviceVoiceModels: ObservableObject {
         }
         states = initial
         registerEngineIfReady()
+        engine?.setPreparingHandler { [weak self] preparing in Task { @MainActor in self?.whisperPreparing = preparing } }
         if let engine {
-            Task { await engine.setModelFailedHandler { [weak self] message in Task { @MainActor in self?.markSpeechFailed(message) } } }
+            Task { await engine.setModelFailedHandler { [weak self] id, message in Task { @MainActor in self?.markSpeechFailed(message, kind: id == .supertonic3 ? .supertonic : .speech) } } }
         }
     }
 
     /// A model that is on disk but cannot run, such as a truncated file. Settings shows it as failed, and Retry downloads it again.
     /// The ready flag is cleared so the next launch does not trust it, and the files are deleted so Retry fetches them whole.
-    func markSpeechFailed(_ message: String) {
-        guard state(.speech) == .ready else { return }
-        defaults.set(false, forKey: Self.readyKey(.speech))
-        states[.speech] = .failed(message)
-        OnDeviceSpeech.shared.engine = nil
-        try? deleteFiles(.speech)
+    func markSpeechFailed(_ message: String, kind: Kind = .speech) {
+        guard state(kind) == .ready else { return }
+        defaults.set(false, forKey: Self.readyKey(kind))
+        states[kind] = .failed(message)
+        // Kokoro is required for voice to run, so its failure takes the engine away. Supertonic is optional and leaves it in place.
+        if !kind.isOptional { OnDeviceSpeech.shared.engine = nil }
+        try? deleteFiles(kind)
     }
 
     private static func readyKey(_ kind: Kind) -> String { "onDeviceVoiceReady." + kind.rawValue }
@@ -118,19 +156,19 @@ final class OnDeviceVoiceModels: ObservableObject {
             guard state(kind) == .ready, !filesPresent(kind) else { continue }
             defaults.set(false, forKey: Self.readyKey(kind))
             states[kind] = .notDownloaded
-            OnDeviceSpeech.shared.engine = nil
+            if !kind.isOptional { OnDeviceSpeech.shared.engine = nil }
         }
     }
 
     /// True when both models are downloaded. The onboarding Voice step waits for this.
-    var isReady: Bool { Kind.allCases.allSatisfy { state($0) == .ready } }
+    var isReady: Bool { Kind.required.allSatisfy { state($0) == .ready } }
 
     var isDownloading: Bool { Kind.allCases.contains { if case .downloading = state($0) { return true } else { return false } } }
 
     /// The two downloads as one fraction from 0 to 1, weighted by size.
     var overallFraction: Double {
-        let total = Kind.allCases.reduce(0.0) { $0 + Double(Self.estimatedBytes($1)) }
-        let done = Kind.allCases.reduce(0.0) { sum, kind in
+        let total = Kind.required.reduce(0.0) { $0 + Double(Self.estimatedBytes($1)) }
+        let done = Kind.required.reduce(0.0) { sum, kind in
             switch state(kind) {
             case .ready: return sum + Double(Self.estimatedBytes(kind))
             case .downloading(let fraction): return sum + fraction * Double(Self.estimatedBytes(kind))
@@ -142,9 +180,10 @@ final class OnDeviceVoiceModels: ObservableObject {
 
     var totalBytesOnDisk: Int64 { Kind.allCases.reduce(0) { $0 + bytesOnDisk($1) } }
 
-    /// Starts the downloads of every model that is not ready or already downloading. Failed ones start again and resume.
+    /// Starts the downloads of every model voice needs that is not ready or already downloading. Failed ones start again and resume.
+    /// Whisper downloads only from its own row.
     func downloadAll() {
-        for kind in Kind.allCases { download(kind) }
+        for kind in Kind.required { download(kind) }
     }
 
     func download(_ kind: Kind) {
@@ -209,6 +248,52 @@ final class OnDeviceVoiceModels: ObservableObject {
         }
     }
 
+    /// Deletes Whisper's files after its loaded copy is dropped. Parakeet and Kokoro stay.
+    func removeWhisper() async { await removeOptional(.whisper) }
+
+    /// Deletes Supertonic-3's files after its loaded copy is dropped. Kokoro stays, and so does the user's choice of model.
+    func removeSupertonic() async { await removeOptional(.supertonic) }
+
+    private func removeOptional(_ kind: Kind) async {
+        precondition(kind.isOptional)
+        tasks[kind]?.cancel()
+        if let task = tasks[kind] { await task.value }
+        if kind == .whisper { await engine?.unloadTranscribers() } else { await engine?.unloadSpeakers() }
+        defaults.set(false, forKey: Self.readyKey(kind))
+        do {
+            try deleteFiles(kind)
+            states[kind] = .notDownloaded
+        } catch {
+            states[kind] = .failed("Could not delete the files: \(error.localizedDescription)")
+        }
+    }
+
+    /// Loads the engine `model` names, so the first dictation does not wait for it. Does nothing when its files are missing, and a load
+    /// that fails is tried again by the next call. Runs a short silent clip afterwards, because Core ML specialises a model on its first run.
+    func warmUp(model: SpeechModelID) async {
+        let kind: Kind = model == .whisperTurbo ? .whisper : .transcription
+        guard let engine, Self.isSupported, state(kind) == .ready else { return }
+        let start = ContinuousClock.now
+        do {
+            try await engine.warmUp(model: model)
+            _ = try? await engine.transcribe(samples: [Float](repeating: 0, count: 16_000), model: model, language: .automatic)
+            NSLog("ironpet: voice model %@ ready in %d ms", model.rawValue, Int(start.duration(to: .now) / .milliseconds(1)))
+        } catch {
+            NSLog("ironpet: voice model %@ did not warm up: %@", model.rawValue, error.localizedDescription)
+        }
+    }
+
+    /// The text-to-speech models the picker offers: the downloaded ones, and the chosen one so the picker always shows it. Kokoro comes
+    /// first. Nothing here picks a model. A chosen model that is not downloaded stays chosen and fails with "not set up".
+    func speechChoices(chosen: SpeechModelID) -> [SpeechModelID] {
+        [SpeechModelID.kokoro, .supertonic3].filter { id in
+            id == chosen || state(id == .kokoro ? .speech : .supertonic) == .ready
+        }
+    }
+
+    /// Frees the text-to-speech model that is not `model`, after the user switched.
+    func speechModelChosen(_ model: SpeechModelID) async { await engine?.releaseSpeech(except: model) }
+
     /// Shows a state without downloading anything. Used by the rendered previews.
     func setStatesForPreview(_ new: [Kind: State]) { states = new }
 
@@ -269,11 +354,15 @@ final class OnDeviceVoiceModels: ObservableObject {
         switch kind {
         case .transcription:
             try await AsrModels.download(version: .v3) { progress($0.fractionCompleted) }
+        case .whisper:
+            try await WhisperModelStore.download(progress: progress)
+        case .supertonic:
+            try await SupertonicModelStore.download(progress: progress)
         case .speech:
             let manager = KokoroAneManager(defaultVoice: "af_heart", directory: speechRoot)
             progress(0)
             // The manager has no progress callback, so report by the voice packs it fetches after the model itself.
-            try await manager.initialize(preloadVoices: Set(Synthesizer.onDeviceVoices))
+            try await manager.initialize(preloadVoices: Set(Synthesizer.kokoroVoices))
             await manager.cleanup()
             progress(1)
         }
@@ -283,6 +372,8 @@ final class OnDeviceVoiceModels: ObservableObject {
         switch kind {
         case .transcription: return AsrModels.modelsExist(at: transcriptionDirectory, version: .v3)
         case .speech: return speechFilesPresent()
+        case .whisper: return WhisperModelStore.isDownloaded()
+        case .supertonic: return SupertonicModelStore.isDownloaded()
         }
     }
 
@@ -308,7 +399,16 @@ final class OnDeviceVoiceModels: ObservableObject {
     }
 
     nonisolated static func defaultDelete(_ kind: Kind) throws {
-        try removeFolders(kind == .transcription ? [transcriptionDirectory] : speechDirectories)
+        try removeFolders(folders(kind))
+    }
+
+    private nonisolated static func folders(_ kind: Kind) -> [URL] {
+        switch kind {
+        case .transcription: [transcriptionDirectory]
+        case .speech: speechDirectories
+        case .whisper: [WhisperModelStore.root]
+        case .supertonic: [SupertonicModelStore.folder]
+        }
     }
 
     nonisolated static func removeFolders(_ directories: [URL]) throws {
@@ -318,7 +418,7 @@ final class OnDeviceVoiceModels: ObservableObject {
     }
 
     nonisolated static func defaultBytes(_ kind: Kind) -> Int64 {
-        (kind == .transcription ? [transcriptionDirectory] : speechDirectories).reduce(0) { $0 + directoryBytes($1) }
+        folders(kind).reduce(0) { $0 + directoryBytes($1) }
     }
 
     nonisolated static func directoryBytes(_ url: URL) -> Int64 {

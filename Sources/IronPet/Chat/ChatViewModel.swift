@@ -674,6 +674,7 @@ final class ChatViewModel: ObservableObject {
     func installRuntime() { read { _ in await self.api.installRuntime() } }
     func declineRuntime() { read { _ in await self.api.declineRuntime() } }
     func signIn(_ method: ChatNamedInfo) { read { _ in try? await self.api.signIn(method.id) } }
+    func signInInTerminal(_ method: ChatNamedInfo) { read { _ in try? await self.api.signIn(method.id, inTerminal: true) } }
     func retryAfterFix() { read { _ in await self.api.retryAfterFix() } }
 
     // MARK: Voice

@@ -68,6 +68,32 @@ final class SystemMicSession: MicAudioSession {
         }
     }
 
+    /// Activates the session for the muted engine of "Keep voice ready", on the session queue like every other activation.
+    static func activateForWarmEngine() async throws {
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            queue.async {
+                let session = AVAudioSession.sharedInstance()
+                do {
+                    try session.setCategory(.playAndRecord, mode: .default, options: EngineMicSource.sessionOptions)
+                    try session.setActive(true)
+                    done.resume()
+                } catch {
+                    done.resume(throwing: error)
+                }
+            }
+        }
+    }
+
+    /// Ends the session, so the system's microphone indicator goes out and other audio resumes.
+    static func deactivate() async {
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            queue.async {
+                try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+                done.resume()
+            }
+        }
+    }
+
     func activate(voiceProcessing: Bool) async throws {
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             Self.queue.async {

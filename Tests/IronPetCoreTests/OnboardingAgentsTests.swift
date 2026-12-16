@@ -30,12 +30,46 @@ final class OnboardingAgentsTests: XCTestCase {
 
     // MARK: S2 nothing installed
 
-    func testWithNothingInstalledTheBuiltInAgentIsSelectedAndTheOthersAreMissing() {
-        let list = OnboardingAgentList(installed: [BuiltinAgent.agent])
+    func testWithNothingInstalledAndNoClaudeDesktopTheBuiltInAgentIsSelectedAndClaudeIsInstallable() {
+        let list = OnboardingAgentList(installed: [BuiltinAgent.agent], hasClaudeDesktop: false)
         XCTAssertFalse(list.hasDetected)
         XCTAssertEqual(list.preselected.id, BuiltinAgent.agent.id)
-        XCTAssertEqual(list.missing.map(\.id), ["claude", "codex", "gemini", "cursor"])
+        XCTAssertEqual(list.claudeInstallable?.id, "claude")
+        XCTAssertEqual(list.missing.map(\.id), ["codex", "gemini", "cursor"])
         XCTAssertTrue(list.petLine.hasPrefix("I didn't find an AI agent on this Mac"))
+    }
+
+    func testWithNothingInstalledAndClaudeDesktopPresentClaudeCodeIsPreselected() {
+        let list = OnboardingAgentList(installed: [BuiltinAgent.agent], hasClaudeDesktop: true)
+        XCTAssertFalse(list.hasDetected)
+        XCTAssertEqual(list.preselected.id, "claude")
+        XCTAssertEqual(list.claudeInstallable?.id, "claude")
+        XCTAssertEqual(list.missing.map(\.id), ["codex", "gemini", "cursor"])
+        XCTAssertTrue(list.petLine.contains("Claude Desktop"))
+        XCTAssertTrue(list.petLine.contains("no API key"))
+    }
+
+    func testChatAgentsOffersInstalledFirstThenClaudeThenBuiltin() {
+        let codex = agent("codex")
+        let chat = ACPProbe.chatAgents(from: [codex, BuiltinAgent.agent])
+        XCTAssertEqual(chat.map(\.id), ["codex", "claude", "builtin"])
+
+        let alreadyHasClaude = ACPProbe.chatAgents(from: [agent("claude"), codex, BuiltinAgent.agent])
+        XCTAssertEqual(alreadyHasClaude.map(\.id), ["claude", "codex", "builtin"])
+
+        let empty = ACPProbe.chatAgents(from: [BuiltinAgent.agent])
+        XCTAssertEqual(empty.map(\.id), ["claude", "builtin"])
+    }
+
+    func testLaunchForMissingClaudeThrowsRuntimeMissingInsteadOfCLIMissing() {
+        let prev = ClaudeAgent.directoryOverride
+        ClaudeAgent.directoryOverride = FileManager.default.temporaryDirectory.appendingPathComponent("missing-\(UUID().uuidString)")
+        defer { ClaudeAgent.directoryOverride = prev }
+        XCTAssertThrowsError(try ACPBackend.launch(for: agent("claude"), spawner: POSIXProcessSpawner(), programs: [:], path: "/nonexistent")) { error in
+            guard let launchError = error as? ACPLaunchError, case .runtimeMissing = launchError else {
+                return XCTFail("expected ACPLaunchError.runtimeMissing, got \(error)")
+            }
+        }
     }
 
     // MARK: S3 model lists

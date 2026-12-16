@@ -25,5 +25,6 @@ check pi PI_ACP_PI_COMMAND=/usr/bin/true
 # before dead-stripping. It has its own, higher limit. The diarization models are downloaded on first use, never bundled.
 # The executable grows with features and links FluidAudio, so the limit was raised from 70 MB to 80 MB on 2026-11-26 and from 80 MB to 90 MB on 2026-12-05 (the daily journal).
 if [ -n "$(find "$APP" -size +20M ! -path "$APP/Contents/MacOS/IronPet")" ]; then echo "FAIL: a resource over 20 MB is in the app bundle"; status=1; else echo "ok: no resource over 20 MB in the bundle"; fi
-if [ -n "$(find "$APP/Contents/MacOS" -size +90M)" ]; then echo "FAIL: the executable is over 90 MB"; status=1; else echo "ok: the executable is under 90 MB"; fi
+size=$(stat -f%z "$APP/Contents/MacOS/IronPet")
+if [ -n "$(find "$APP/Contents/MacOS" -size +90M)" ]; then echo "FAIL: the executable is over 90 MB ($size bytes)"; status=1; else echo "ok: the executable is under 90 MB ($size bytes)"; fi
 exit $status

@@ -115,6 +115,19 @@ final class StandaloneVoiceTests: XCTestCase {
         XCTAssertFalse(called.value)
     }
 
+    /// #886: the final text of the phone's voice channel goes through the cleanup, unless the setting is off.
+    func testDictationTextLosesFillersUnlessTheSettingIsOff() async throws {
+        for (removing, expected) in [(true, "So I think we should go"), (false, "Um, so I think uh we should go")] {
+            let channel = LocalVoiceChannel(transcriber: StubTranscriber("Um, so I think uh we should go"), synthesizer: nil,
+                                            language: { .english }, removeFillerWords: { removing }, respond: { _ in "" })
+            let events = Task { try await collect(channel, until: isTranscript) }
+            try await speak(AudioFixture.pcm(seconds: 1), id: "f", mode: .draft, on: channel, ttsOn: false)
+            let seen = try await events.value
+            guard case .text(let text) = seen.last else { return XCTFail("a transcript arrives") }
+            XCTAssertEqual(VoiceServerMessage.parse(text), .transcript(id: "f", text: expected))
+        }
+    }
+
     func testTheDictationLanguageReachesTheModel() async throws {
         let transcriber = StubTranscriber("zdravo")
         let channel = LocalVoiceChannel(transcriber: transcriber, synthesizer: nil, language: { .serbian }, respond: { _ in "" })
@@ -184,8 +197,8 @@ final class SpeechModelSettingsTests: XCTestCase {
 
     func testTheCatalogOffersOneModelForEachKind() {
         XCTAssertEqual(SpeechModelCatalog.models(of: .speakers).map(\.id), [.speakerLabels])
-        XCTAssertEqual(SpeechModelCatalog.models(of: .transcription).map(\.id), [.parakeetUltra])
-        XCTAssertEqual(SpeechModelCatalog.models(of: .speech).map(\.id), [.kokoro])
+        XCTAssertEqual(SpeechModelCatalog.models(of: .transcription).map(\.id), [.parakeetUltra, .whisperTurbo])
+        XCTAssertEqual(SpeechModelCatalog.models(of: .speech).map(\.id), [.kokoro, .supertonic3])
     }
 
     func testTheFixtureProviderReportsProgressAndMarksTheModelPresent() async throws {

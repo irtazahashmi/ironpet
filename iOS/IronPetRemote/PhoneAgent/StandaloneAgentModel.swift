@@ -4,7 +4,7 @@ import Observation
 
 /// Where the standalone phone keeps its choices. Provider, model and endpoint are not secret, so they sit in `UserDefaults`. Keys never do.
 struct StandaloneSettings {
-    private let defaults: UserDefaults
+    let defaults: UserDefaults
     static let routingKey = "standalone.routing"
     static let progressKey = "standalone.onboarding"
     static let answersKey = "standalone.aboutYou"
@@ -91,13 +91,21 @@ final class StandaloneAgentModel {
     /// or as a chat with the Mac that runs it while that Mac is reachable. The phone's own open conversation stays as it was underneath.
     private(set) var syncedSession: StoredConversation?
     /// What the phone does with speech. Changing it saves it, and the next recording or reply uses it.
-    var voiceSettings: PhoneVoiceSettings { didSet { settings.voice = voiceSettings } }
+    var voiceSettings: PhoneVoiceSettings {
+        didSet {
+            settings.voice = voiceSettings
+            if voiceSettings.transcriptionModel != oldValue.transcriptionModel { speech.choose(voiceSettings.transcriptionModel) }
+            if voiceSettings.speechModel != oldValue.speechModel { speech.chooseSpeech(voiceSettings.speechModel) }
+        }
+    }
     /// Where this phone's meetings are processed. `processingSetting` says whether the phone itself is offered.
     var meetingProcessing: MeetingProcessingSetting.Choice { didSet { settings.meetingProcessing = meetingProcessing } }
 
     @ObservationIgnored let keys: any AgentKeyStoring
     @ObservationIgnored let composio: PhoneComposioModel
-    @ObservationIgnored let approvals = ComposioApprovalCenter()
+    /// Whether the agent asks before it sends, and the tools it may run without a card. Every turn, from the chat, voice mode or the Action button, asks through `approvals`.
+    let approvalPolicy: PhoneApprovalPolicy
+    @ObservationIgnored let approvals: ComposioApprovalCenter
     @ObservationIgnored let memory: LocalMemory
     @ObservationIgnored let inbox: PhoneInbox
     @ObservationIgnored let settings: StandaloneSettings
@@ -156,6 +164,8 @@ final class StandaloneAgentModel {
         self.keys = keys
         self.composio = composio ?? PhoneComposioModel()
         self.settings = settings
+        approvalPolicy = PhoneApprovalPolicy(defaults: settings.defaults)
+        approvals = ComposioApprovalCenter(policy: approvalPolicy)
         self.transport = transport
         self.fetcher = fetcher
         self.calendar = calendar
@@ -165,6 +175,8 @@ final class StandaloneAgentModel {
         phoneAgentEnabled = settings.phoneAgentEnabled
         self.directory = directory
         self.speech = speech ?? SpeechModelsModel()
+        self.speech.choose(settings.voice.transcriptionModel)
+        self.speech.chooseSpeech(settings.voice.speechModel)
         database = StandaloneDatabase(directory: directory)
         // Before the first sync, so voices that arrive from a Mac are stored.
         voices = StandaloneVoices(database: database, url: directory.appendingPathComponent("standalone-voices.enc"), key: { VoiceKeychain.key() })
@@ -383,6 +395,9 @@ final class StandaloneAgentModel {
 
     // MARK: Voice and meetings
 
+    /// Loads the downloaded speech models, so the first voice message does not wait for them.
+    func warmUpVoice() async { await speech.warmUp(spokenReplies: settings.voice.spokenReplies) }
+
     /// The voice socket of this phone: the speech models on the phone, and the agent on the other side of it.
     func makeVoiceChannel() -> any VoiceChannel {
         let settings = settings
@@ -391,6 +406,7 @@ final class StandaloneAgentModel {
             synthesizer: speech.speechReady ? speech.synthesizer : nil,
             language: { settings.voice.dictationLanguage },
             spokenReplies: { settings.voice.spokenReplies },
+            removeFillerWords: { settings.voice.removeFillerWords },
             respond: { [weak self] text in await self?.run(text) ?? "" })
     }
 
@@ -410,7 +426,8 @@ final class StandaloneAgentModel {
             directory: directory.appendingPathComponent("standalone-meeting-work", isDirectory: true), meetings: meetings,
             transcriber: speech.transcriber, diarizer: speech.speakerLabelsReady ? FluidDiarizer() : nil,
             makeSummarizer: { MeetingSummarizer(transport: transport, keys: keys, routing: settings.routing) },
-            voices: voices, language: { settings.voice.dictationLanguage }, audio: meetingAudio, audioEncoder: AACMeetingAudio(),
+            voices: voices, language: { settings.voice.dictationLanguage },
+            removeFillerWords: { settings.voice.removeFillerWords }, audio: meetingAudio, audioEncoder: AACMeetingAudio(),
             // Read when each chunk arrives and when the recording ends: the setting at the end decides.
             place: { [weak self] in await MainActor.run { self?.processingSetting(hostName: nil).effective ?? .thisPhone } })
     }

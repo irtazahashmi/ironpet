@@ -35,6 +35,9 @@ package enum BuiltinAgentProvider: String, CaseIterable, Identifiable, Sendable 
 
     package static let defaultProvider = BuiltinAgentProvider.anthropic
 
+    /// Where users create an Anthropic Console API key (including monthly credits from Claude Max and Ultra plans).
+    package static let anthropicKeysURL = URL(string: "https://platform.claude.com/settings/keys")!
+
     package static func resolve(_ raw: String?) -> BuiltinAgentProvider { raw.flatMap(Self.init(rawValue:)) ?? defaultProvider }
 }
 
@@ -94,6 +97,8 @@ package enum BuiltinAgentError: LocalizedError, Equatable {
     case unpackFailed(String)
     case notInstalled
     case keyMissing(BuiltinAgentProvider)
+    case chatGPTSignInRequired
+    case chatGPTSignInExpired
 
     package var errorDescription: String? {
         switch self {
@@ -104,6 +109,8 @@ package enum BuiltinAgentError: LocalizedError, Equatable {
         case .unpackFailed(let why): return "ironpet could not install the built-in agent: \(why)"
         case .notInstalled: return "The built-in agent is not downloaded yet."
         case .keyMissing(let provider): return "Add your \(provider.displayName) API key under Settings, General, Built-in agent."
+        case .chatGPTSignInRequired: return "Sign in with ChatGPT under Settings, General, Built-in agent, or switch to an OpenAI API key."
+        case .chatGPTSignInExpired: return "Your ChatGPT sign-in expired. Sign in again under Settings, General, Built-in agent."
         }
     }
 
@@ -136,7 +143,9 @@ package struct URLSessionFetcher: ReleaseFetcher {
 
     package func data(from url: URL) async throws -> Data {
         var request = URLRequest(url: url)
-        request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        if url.host == "api.github.com" {
+            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        }
         let session = URLSession(configuration: configuration)
         defer { session.finishTasksAndInvalidate() }
         let (data, response) = try await session.data(for: request)
@@ -289,18 +298,57 @@ package enum BuiltinAgent {
         BuiltinAgentProvider.resolve(config.chat.builtinProvider)
     }
 
+    /// How OpenAI authenticates when the built-in agent uses OpenAI.
+    package static func openAIAuth(config: Config = Config.load().config) -> BuiltinOpenAIAuth {
+        BuiltinOpenAIAuth.resolve(config.chat.builtinOpenAIAuth)
+    }
+
+    /// The Pi provider id for `settings.json`: `openai-codex` routes through OpenAI's ChatGPT subscription endpoint
+    /// (`chatgpt.com/backend-api/codex/responses`), while `openai` uses the Platform API with an API key.
+    package static func piProvider(for provider: BuiltinAgentProvider, openAIAuth: BuiltinOpenAIAuth = .apiKey) -> String {
+        if provider == .openai && openAIAuth == .chatGPT { return "openai-codex" }
+        return provider.rawValue
+    }
+
+    /// The child-process environment variable that carries the ChatGPT OAuth access token to Pi's `openai-codex` provider.
+    /// `auth.json` holds only `"$IRONPET_OPENAI_CODEX_ACCESS_TOKEN"`, so the token itself never touches disk.
+    package static let chatGPTTokenVariable = "IRONPET_OPENAI_CODEX_ACCESS_TOKEN"
+
+    /// Synthetic `AuthMethod` id offered in the chat sign-in card when ChatGPT sign-in is missing or expired.
+    package static let chatGPTAuthMethodID = "ironpet-chatgpt-signin"
+
+    package static func chatGPTAuthMethod(detail: String = "Sign in with your ChatGPT Plus or Pro account.") -> AuthMethod {
+        AuthMethod(json: [
+            "id": chatGPTAuthMethodID,
+            "name": "Sign in with ChatGPT",
+            "description": detail,
+            "type": "chatgpt",
+        ])
+    }
+
     // MARK: Launch
 
-    /// The environment that keeps this agent apart from a Pi the user installed, plus the key for the chosen provider.
-    package static func environment(provider: BuiltinAgentProvider, keys: BuiltinAgentKeys, configDirectory: URL) throws -> [String: String] {
-        guard let key = keys.load(provider) else { throw BuiltinAgentError.keyMissing(provider) }
-        return [
+    /// The environment that keeps this agent apart from a Pi the user installed, plus the credential for the chosen provider.
+    /// When `provider == .openai` and `openAIAuth == .chatGPT`, passes the refreshed ChatGPT OAuth access token via
+    /// `IRONPET_OPENAI_CODEX_ACCESS_TOKEN` without touching `OPENAI_API_KEY` or writing any token to disk.
+    package static func environment(provider: BuiltinAgentProvider, openAIAuth: BuiltinOpenAIAuth = .apiKey,
+                                    keys: BuiltinAgentKeys, chatGPTCredential: ChatGPTCredential? = nil,
+                                    configDirectory: URL, now: Date = Date()) throws -> [String: String] {
+        var env: [String: String] = [
             "PI_CODING_AGENT_DIR": configDirectory.path,
             "PI_CODING_AGENT_SESSION_DIR": sessionsDirectory.path,
             // Pi checks its own version and updates itself over the network. ironpet updates the program, so Pi stays quiet.
             "PI_SKIP_VERSION_CHECK": "1",
-            provider.environmentVariable: key,
         ]
+        if provider == .openai && openAIAuth == .chatGPT {
+            guard let credential = chatGPTCredential else { throw BuiltinAgentError.chatGPTSignInRequired }
+            guard !credential.isExpired(now: now) else { throw BuiltinAgentError.chatGPTSignInExpired }
+            env[chatGPTTokenVariable] = credential.accessToken
+            return env
+        }
+        guard let key = keys.load(provider) else { throw BuiltinAgentError.keyMissing(provider) }
+        env[provider.environmentVariable] = key
+        return env
     }
 
     /// Writes the settings and MCP files for one launch and returns the folder to give Pi as `PI_CODING_AGENT_DIR`.
@@ -308,18 +356,60 @@ package enum BuiltinAgent {
     /// Pi does not read the `mcpServers` an ACP client sends, so ironpet's own tools reach it through `mcp.json`. The file holds
     /// no secret. A launch whose servers carry a caller or scope (an automation, a job) gets a folder of its own, because Pi reads
     /// the file once per start and cannot see per-run values in its environment when they are empty.
-    package static func prepareConfig(provider: BuiltinAgentProvider, servers: [[String: Any]], root: URL? = nil) throws -> URL {
+    ///
+    /// When `provider == .openai` and `openAIAuth == .chatGPT`, `settings.json` sets `defaultProvider` to `"openai-codex"` and
+    /// `auth.json` maps `"openai-codex"` to `"$IRONPET_OPENAI_CODEX_ACCESS_TOKEN"` (an environment-variable reference, never a token).
+    /// Switching back to API-key mode removes `auth.json` so Pi never sees a stale subscription entry.
+    package static func prepareConfig(provider: BuiltinAgentProvider, openAIAuth: BuiltinOpenAIAuth = .apiKey,
+                                      servers: [[String: Any]], root: URL? = nil) throws -> URL {
         let base = root ?? directory
         let mcp = mcpConfig(servers)
         let folder = mcp.profile.isEmpty ? base.appendingPathComponent("config") : base.appendingPathComponent("config-\(mcp.profile)")
         let fm = FileManager.default
         try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         try fm.createDirectory(at: base.appendingPathComponent("sessions"), withIntermediateDirectories: true)
-        try writeIfChanged(JSONSerialization.data(withJSONObject: ["defaultProvider": provider.rawValue], options: [.sortedKeys, .prettyPrinted]),
+        let defaultProvider = piProvider(for: provider, openAIAuth: openAIAuth)
+        try writeIfChanged(JSONSerialization.data(withJSONObject: ["defaultProvider": defaultProvider], options: [.sortedKeys, .prettyPrinted]),
                            to: folder.appendingPathComponent("settings.json"))
         try writeIfChanged(JSONSerialization.data(withJSONObject: ["mcpServers": mcp.servers], options: [.sortedKeys, .prettyPrinted]),
                            to: folder.appendingPathComponent("mcp.json"))
+        let authFile = folder.appendingPathComponent("auth.json")
+        if provider == .openai && openAIAuth == .chatGPT {
+            let authPayload: [String: Any] = [
+                "openai-codex": [
+                    "type": "api_key",
+                    "key": "$\(chatGPTTokenVariable)",
+                ],
+            ]
+            try writeIfChanged(JSONSerialization.data(withJSONObject: authPayload, options: [.sortedKeys, .prettyPrinted]), to: authFile)
+        } else if fm.fileExists(atPath: authFile.path) {
+            try? fm.removeItem(at: authFile)
+        }
         return folder
+    }
+
+    /// Maps raw errors from Pi's `openai-codex` backend into clear user-facing messages when using Sign in with ChatGPT.
+    /// Returns `(message, needsReauth)` or `nil` when the error is unrelated or API-key mode is active.
+    package static func friendlyError(for raw: String, provider: BuiltinAgentProvider,
+                                      openAIAuth: BuiltinOpenAIAuth) -> (message: String, needsReauth: Bool)? {
+        guard provider == .openai && openAIAuth == .chatGPT else { return nil }
+        let lower = raw.lowercased()
+        let authSignals = [
+            "401", "unauthorized", "token_expired", "token expired", "invalid_token", "invalid token",
+            "invalid_grant", "refresh_token_reused", "failed to extract accountid",
+            "no api key for provider: openai-codex", "authentication failed", "sign-in expired",
+        ]
+        if authSignals.contains(where: { lower.contains($0) }) {
+            return ("Your ChatGPT sign-in expired or was revoked. Sign in again to continue.", true)
+        }
+        let limitSignals = [
+            "429", "usage_limit", "usage limit", "rate_limit", "rate limit",
+            "too many requests", "quota", "plan limit", "limit reached", "limit exceeded",
+        ]
+        if limitSignals.contains(where: { lower.contains($0) }) {
+            return ("Your ChatGPT plan's usage limit has been reached. Wait for your limit to reset, or switch to an OpenAI API key under Settings, General, Built-in agent.", false)
+        }
+        return nil
     }
 
     /// ACP `mcpServers` entries (`name`, `command`, `args`, `env` as name and value pairs) in Pi's `mcp.json` shape, and a short

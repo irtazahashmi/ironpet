@@ -107,6 +107,15 @@ package final class AutomationEngine {
     package lazy var runPoll: (Automation) async -> CommandResult = { [weak self] automation in
         await AutomationEngine.defaultRunPoll(automation, spawner: self?.env.spawner ?? UnsupportedProcessSpawner())
     }
+    /// How long a script run may take before the engine gives up on it: the script's own limit plus a grace for the kill.
+    /// A run past it is logged as failed and the automation can start again. Tests shorten it.
+    package var scriptHardDeadline: TimeInterval = AutomationScript.defaultDeadline + 10
+    /// An enabled automation that runs on an interval and has not started for this many intervals is overdue.
+    package static let overdueIntervals: Double = 2
+    /// An automation just became overdue: the automation and when it last started.
+    package var onOverdue: (_ automation: Automation, _ lastStart: Date) -> Void = { _, _ in }
+    /// An automation that was overdue started again, was paused or was deleted.
+    package var onOverdueResolved: (_ id: String) -> Void = { _ in }
     package var state = AutomationState() {
         didSet { wireStreamState() }
     }
@@ -119,6 +128,8 @@ package final class AutomationEngine {
     private var nextPollAt: [String: Date] = [:]
     private var onceFired: Set<String> = []
     private var polling: [String: Task<Void, Never>] = [:]
+    private var lastStarted: [String: Date] = [:]
+    private var overdue: Set<String> = []
     private var lastTick: Date
 
     package init(env: Environment = Environment()) {
@@ -172,6 +183,7 @@ package final class AutomationEngine {
                 activeElapsed[a.id] = 0
                 wallLast[a.id] = now
                 nextPollAt[a.id] = nil
+                lastStarted[a.id] = now
                 if before?.trigger.at != a.trigger.at { onceFired.remove(a.id) }
             }
             if let before, !Self.sameExtraction(before.trigger, a.trigger) { state.forgetSeen(a.id); polling[a.id]?.cancel(); polling[a.id] = nil }
@@ -187,6 +199,8 @@ package final class AutomationEngine {
             activeElapsed[gone.id] = nil
             wallLast[gone.id] = nil
             nextPollAt[gone.id] = nil
+            lastStarted[gone.id] = nil
+            if overdue.remove(gone.id) != nil { onOverdueResolved(gone.id) }
             state.forget(gone.id, keepHistory: keepHistoryOnRemoval.remove(gone.id) != nil)
             polling[gone.id]?.cancel()
             polling[gone.id] = nil
@@ -275,6 +289,37 @@ package final class AutomationEngine {
             }
         }
         for a in enabled where a.trigger.type == "poll" || a.trigger.type == "script" { startPollIfDue(a, now: now) }
+        checkOverdue(enabled, now: now)
+    }
+
+    /// The seconds between runs of an automation the health check watches: poll and script automations, and `interval`
+    /// automations on the wall clock. Active-clock reminders count keyboard time only, so a long break is not a stall.
+    private func watchedInterval(_ a: Automation) -> TimeInterval? {
+        switch a.trigger.type {
+        case "poll", "script": return (a.trigger.minutes ?? 2) * 60
+        case "interval" where a.trigger.clock == "wall": return (a.trigger.minutes ?? 1) * 60
+        default: return nil
+        }
+    }
+
+    /// Raises one alert for each enabled automation whose last start is older than twice its interval, and resolves it
+    /// once the automation starts again. Called at the end of every tick, after due automations started.
+    private func checkOverdue(_ enabled: [Automation], now: Date) {
+        var watched: Set<String> = []
+        for a in enabled {
+            guard let interval = watchedInterval(a) else { continue }
+            watched.insert(a.id)
+            let last = a.trigger.type == "interval" ? (wallLast[a.id] ?? now) : (lastStarted[a.id] ?? now)
+            if now.timeIntervalSince(last) > interval * Self.overdueIntervals {
+                if overdue.insert(a.id).inserted { onOverdue(a, last) }
+            } else if overdue.remove(a.id) != nil {
+                onOverdueResolved(a.id)
+            }
+        }
+        for id in overdue.subtracting(watched) {
+            overdue.remove(id)
+            onOverdueResolved(id)
+        }
     }
 
     private func tickActive(_ list: [Automation], elapsed: TimeInterval, working: Bool) {
@@ -373,6 +418,7 @@ package final class AutomationEngine {
     /// Runs one poll now, whether or not it is due. Resolves when the run has finished.
     package func pollNow(_ id: String) async {
         guard let a = automations.first(where: { $0.id == id && ($0.trigger.type == "poll" || $0.trigger.type == "script") }) else { return }
+        lastStarted[a.id] = env.now()
         await execute(poll: a, now: env.now())
     }
 
@@ -386,6 +432,7 @@ package final class AutomationEngine {
     private func startPollIfDue(_ a: Automation, now: Date) {
         guard polling[a.id] == nil, nextPollAt[a.id].map({ $0 <= now }) ?? true else { return }
         nextPollAt[a.id] = now.addingTimeInterval((a.trigger.minutes ?? 2) * 60)
+        lastStarted[a.id] = now
         polling[a.id] = Task { [weak self] in
             await self?.execute(poll: a, now: now)
             self?.polling[a.id] = nil
@@ -397,7 +444,7 @@ package final class AutomationEngine {
         let started = Date()
         let previous = state.scriptState(a.id)
         do {
-            let output = try await runScript(a.trigger.script ?? "", previous)
+            let output = try await runScriptWithin(deadline: scriptHardDeadline, script: a.trigger.script ?? "", state: previous)
             // A run that returned nothing before there was any state keeps the next run a first run.
             if !(previous == nil && output.state == "null") { state.setScriptState(a.id, output.state) }
             onActions(a, output.actions.map { $0.mapValues(\.value) }, previous == nil)
@@ -421,6 +468,38 @@ package final class AutomationEngine {
             onRecord(a.id, "failed", error.localizedDescription)
             onLog(a.id, "failed", error.localizedDescription, error.localizedDescription, Date().timeIntervalSince(started))
         }
+    }
+
+    /// Runs the script and gives up on it after `deadline` seconds: the call throws, and a result the run delivers later is
+    /// dropped. A run stuck in a command cannot hold the automation, so the next one can start.
+    private func runScriptWithin(deadline: TimeInterval, script: String, state: String?) async throws -> AutomationScript.Output {
+        let run = runScript
+        let gate = OnceGate()
+        return try await withCheckedThrowingContinuation { continuation in
+            let work = Task {
+                do {
+                    let output = try await run(script, state)
+                    if gate.claim() { continuation.resume(returning: output) }
+                } catch {
+                    if gate.claim() { continuation.resume(throwing: error) }
+                }
+            }
+            Task {
+                try? await Task.sleep(nanoseconds: UInt64(max(0, deadline) * 1_000_000_000))
+                if gate.claim() {
+                    work.cancel()
+                    continuation.resume(throwing: AutomationScript.Failure(
+                        message: "the run did not finish within its hard deadline of \(Int(deadline.rounded())) s and was abandoned"))
+                }
+            }
+        }
+    }
+
+    private final class OnceGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private var claimed = false
+        /// True for the first caller only.
+        func claim() -> Bool { lock.withLock { if claimed { return false }; claimed = true; return true } }
     }
 
     private func execute(poll a: Automation, now: Date) async {

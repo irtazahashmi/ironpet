@@ -138,35 +138,52 @@ final class WebAuthPresenter: NSObject, ASWebAuthenticationPresentationContextPr
     }
 }
 
-/// Asks before an action that sends, posts, deletes or pays. The phone's chat shows `pending` as an approval card (`PhoneChatServer` hands it to the shared chat screen as a `RemoteApproval`) and answers it.
+/// Asks before an action that sends, posts, deletes or pays, unless the policy lets it run. The phone's chat shows `pending` as an approval card (`PhoneChatServer` hands it to the shared chat screen as a `RemoteApproval`) and answers it.
 @MainActor @Observable
 final class ComposioApprovalCenter: ComposioApprover, MacToolApprover {
-    /// `runsOn` is the Mac that runs the tool, for a call to a Mac. The card shows it as "Runs on".
-    struct Request: Identifiable { let id = UUID(); let title: String; let detail: String; var runsOn: String? }
+    /// `runsOn` is the Mac that runs the tool, for a call to a Mac. The card shows it as "Runs on". `always` are the tools "Always allow" remembers.
+    struct Request: Identifiable { let id = UUID(); let title: String; let detail: String; var runsOn: String?; var always: [PhoneAllowedTool] = [] }
 
     private(set) var pending: Request?
     @ObservationIgnored private var continuation: CheckedContinuation<Bool, Never>?
+    @ObservationIgnored let policy: PhoneApprovalPolicy
+
+    init(policy: PhoneApprovalPolicy) { self.policy = policy }
 
     nonisolated func approve(title: String, detail: String) async -> Bool {
-        await ask(title: title, detail: detail, runsOn: nil)
+        await ask(title: title, detail: detail, runsOn: nil, tools: [], runs: { _ in false })
+    }
+
+    nonisolated func approve(title: String, detail: String, slugs: [String]) async -> Bool {
+        await ask(title: title, detail: detail, runsOn: nil, tools: slugs.map { PhoneAllowedTool(kind: .composio, name: $0) },
+                  runs: { $0.runsWithoutCard(composio: slugs) })
     }
 
     nonisolated func approve(title: String, detail: String, runsOn: String) async -> Bool {
-        await ask(title: title, detail: detail, runsOn: runsOn)
+        await ask(title: title, detail: detail, runsOn: runsOn, tools: [], runs: { _ in false })
     }
 
-    private nonisolated func ask(title: String, detail: String, runsOn: String?) async -> Bool {
+    nonisolated func approve(title: String, detail: String, runsOn: String, tool: String) async -> Bool {
+        await ask(title: title, detail: detail, runsOn: runsOn, tools: [PhoneAllowedTool(kind: .mac, name: tool)],
+                  runs: { $0.runsWithoutCard(macTool: tool) })
+    }
+
+    private nonisolated func ask(title: String, detail: String, runsOn: String?, tools: [PhoneAllowedTool],
+                                 runs: @escaping @MainActor @Sendable (PhoneApprovalPolicy) -> Bool) async -> Bool {
         await withCheckedContinuation { continuation in
             Task { @MainActor in
+                if runs(self.policy) { continuation.resume(returning: true); return }
                 // A second request while one is open is declined, so two cards never stack.
                 guard self.continuation == nil else { continuation.resume(returning: false); return }
                 self.continuation = continuation
-                self.pending = Request(title: title, detail: detail, runsOn: runsOn)
+                self.pending = Request(title: title, detail: detail, runsOn: runsOn, always: tools)
             }
         }
     }
 
-    func answer(_ allowed: Bool) {
+    /// `always` also remembers the tools of the card, so the next call to each runs without one.
+    func answer(_ allowed: Bool, always: Bool = false) {
+        if allowed, always, let pending { policy.allow(pending.always) }
         pending = nil
         continuation?.resume(returning: allowed)
         continuation = nil

@@ -26,6 +26,7 @@ private struct DrawingFailed: LocalizedError {
 final class PetCreationTests: XCTestCase {
     private let sheet = URL(fileURLWithPath: "/tmp/red-fox.png")
 
+    /// Gives the main actor a few turns. Only for asserting that nothing happened, where there is no state to wait for.
     private func settle() async {
         for _ in 0..<5 { await Task.yield() }
     }
@@ -45,7 +46,7 @@ final class PetCreationTests: XCTestCase {
         let creation = PetCreation(creator: creator) { applied.append($0); return "Red fox" }
 
         creation.start(description: "  a red fox with a scarf ")
-        await settle()
+        await wait { creator.isWaiting }
 
         XCTAssertEqual(creation.state, .creating(description: "a red fox with a scarf"))
         XCTAssertEqual(creator.requests, ["a red fox with a scarf"])
@@ -60,9 +61,9 @@ final class PetCreationTests: XCTestCase {
         creation.onChange = { seen.append($0) }
 
         creation.start(description: "a red fox with a scarf")
-        await settle()
+        await wait { creator.isWaiting }
         creator.finish(with: sheet)
-        await settle()
+        await wait { if case .ready = creation.state { true } else { false } }
 
         XCTAssertEqual(applied, [sheet])
         XCTAssertEqual(creation.state, .ready(description: "a red fox with a scarf", name: "Red fox"))
@@ -74,7 +75,7 @@ final class PetCreationTests: XCTestCase {
         let creator = SlowCreator()
         let creation = PetCreation(creator: creator) { _ in "x" }
         creation.start(description: "a red fox")
-        await settle()
+        await wait { creator.isWaiting }
         creation.start(description: "a blue whale")
         await settle()
         XCTAssertEqual(creator.requests, ["a red fox"])
@@ -97,9 +98,9 @@ final class PetCreationTests: XCTestCase {
         let creation = PetCreation(creator: creator) { applied.append($0); return "x" }
 
         creation.start(description: "a red fox")
-        await settle()
+        await wait { creator.isWaiting }
         creator.fail(DrawingFailed())
-        await settle()
+        await wait { if case .failed = creation.state { true } else { false } }
 
         XCTAssertEqual(creation.state, .failed(description: "a red fox", reason: "The agent stopped before it saved a sheet."))
         XCTAssertTrue(applied.isEmpty)
@@ -137,7 +138,7 @@ final class PetCreationTests: XCTestCase {
         var applied: [URL] = []
         let creation = PetCreation(creator: creator) { applied.append($0); return "x" }
         creation.start(description: "a red fox")
-        await settle()
+        await wait { creator.isWaiting }
         creation.cancel()
         creator.finish(with: sheet)
         await settle()

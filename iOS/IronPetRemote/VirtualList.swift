@@ -62,12 +62,71 @@ struct VirtualList<Row: Identifiable & Equatable, Content: View>: UIViewControll
 }
 
 /// A collection view that tells its owner after each layout, which a view controller does not hear when rows measure themselves.
+/// It also keeps the first visible row where it was: rows above or below it measure themselves while the reader scrolls, and the
+/// row the reader looks at must not move when they do.
 private final class ListView: UICollectionView {
     var onLayout: (() -> Void)?
+    /// False while the list follows its end or sets itself up, when the owner places the content itself.
+    var keepsFirstVisibleRow: () -> Bool = { false }
+    private var anchoring = false
 
     override func layoutSubviews() {
+        guard !anchoring, keepsFirstVisibleRow(), let anchor = firstVisibleRow() else {
+            super.layoutSubviews()
+            onLayout?()
+            return
+        }
         super.layoutSubviews()
+        anchoring = true
+        // The row may be somewhere else after the rows around it were measured. The offset puts it back at its distance from the top.
+        // Laying out again can measure more rows above the row, so the offset is set again until the row stays.
+        for _ in 0..<5 {
+            guard let frame = layoutAttributesForItem(at: anchor.path)?.frame else { break }
+            let moved = (frame.minY - (contentOffset.y + adjustedContentInset.top)) - anchor.distance
+            if abs(moved) <= 0.5 { break }
+            contentOffset.y += moved
+            super.layoutSubviews()
+        }
+        anchoring = false
+        remeasureShortCells(above: anchor.path)
         onLayout?()
+    }
+
+    /// A row above the kept row that grew after it was measured (an image that loaded) can stay at its old height, and then its
+    /// content is drawn over the row below it. The cell is asked to measure again.
+    private func remeasureShortCells(above path: IndexPath) {
+        let above = indexPathsForVisibleItems.filter { $0 < path }
+        // A row that left the screen starts again with no asks, and so does a row that is as tall as its content.
+        remeasureAsked = remeasureAsked.filter { above.contains($0.key) }
+        var remeasured = false
+        for other in above {
+            guard let cell = cellForItem(at: other) else { continue }
+            let target = CGSize(width: cell.bounds.width, height: UIView.layoutFittingCompressedSize.height)
+            let fitted = ceil(cell.contentView.systemLayoutSizeFitting(target, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height - 0.01)
+            if abs(fitted - cell.frame.height) <= 0.5 {
+                remeasureAsked[other] = nil
+                continue
+            }
+            // A cell that does not take the new height after a few asks is left alone, or the list would lay out for ever.
+            let asks = remeasureAsked[other, default: 0]
+            guard asks < 3 else { continue }
+            remeasureAsked[other] = asks + 1
+            cell.invalidateIntrinsicContentSize()
+            remeasured = true
+        }
+        if remeasured { setNeedsLayout() }
+    }
+    private var remeasureAsked: [IndexPath: Int] = [:]
+
+    private func firstVisibleRow() -> (path: IndexPath, distance: CGFloat)? {
+        let top = contentOffset.y + adjustedContentInset.top
+        let attributes = collectionViewLayout.layoutAttributesForElements(in: CGRect(x: 0, y: top, width: bounds.width, height: bounds.height)) ?? []
+        let cells = attributes.filter { $0.representedElementCategory == .cell && $0.frame.maxY > top }
+        // The row that crosses the top edge is the one that measures itself when it scrolls in, and every row below it moves with its
+        // change. The first row that starts on screen does not move when the row above it changes, so it is the anchor.
+        let startsOnScreen = cells.filter { $0.frame.minY >= top - 0.5 }
+        guard let first = (startsOnScreen.isEmpty ? cells : startsOnScreen).min(by: { $0.frame.minY < $1.frame.minY }) else { return nil }
+        return (first.indexPath, first.frame.minY - top)
     }
 }
 
@@ -84,34 +143,38 @@ private final class RowCell: UICollectionViewCell {
     }
 }
 
-/// A flow layout that moves the content when a row above the visible area is measured, so the rows the reader sees stay where they are.
-private final class RowLayout: UICollectionViewFlowLayout {
-    override func invalidationContext(forPreferredLayoutAttributes preferred: UICollectionViewLayoutAttributes,
-                                      withOriginalAttributes original: UICollectionViewLayoutAttributes) -> UICollectionViewLayoutInvalidationContext {
-        let context = super.invalidationContext(forPreferredLayoutAttributes: preferred, withOriginalAttributes: original)
-        if let collectionView, original.frame.minY < collectionView.contentOffset.y + collectionView.adjustedContentInset.top {
-            context.contentOffsetAdjustment.y += preferred.size.height - original.size.height
-        }
-        return context
-    }
-}
-
 @MainActor
 final class VirtualListController<Row: Identifiable & Equatable, Content: View>: UIViewController, UICollectionViewDelegate where Row.ID == String {
     let collectionView: UICollectionView
     private let listView: ListView
-    private let layout: RowLayout
+    private let layout: UICollectionViewFlowLayout
     var stats: VirtualListStats?
     var onWillShow: (String) -> Void = { _ in }
     var movingRows: Set<String> = []
     var obscuredFromY: CGFloat? {
-        didSet { if obscuredFromY != oldValue { applyInsets() } }
+        didSet { if obscuredFromY != oldValue { applyInsets(); layoutBackdrop() } }
     }
     var onFollowChange: (TranscriptFollowState) -> Void = { _ in }
     var followsEnd = true
     var safeInsets = UIEdgeInsets.zero {
         didSet { if safeInsets != oldValue { applyInsets() } }
     }
+    /// Blurs the rows that scroll under a bar floating over the list (see `obscuredFromY`), so their text never reads through the
+    /// composer or the tab bar. It takes no touches and is hidden from accessibility, so it never changes what a test or a finger reaches.
+    let backdrop: UIVisualEffectView = {
+        let view = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        view.accessibilityElementsHidden = true
+        view.isHidden = true
+        return view
+    }()
+    private let backdropFade: CAGradientLayer = {
+        let layer = CAGradientLayer()
+        layer.colors = [UIColor.clear.cgColor, UIColor.black.cgColor]
+        layer.locations = [0, 1]
+        return layer
+    }()
     /// The extra space above a chat shorter than the screen, which puts it at the bottom.
     private var shortContentInset: CGFloat = 0
 
@@ -132,7 +195,7 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
 
     init(handle: VirtualListHandle) {
         self.handle = handle
-        let layout = RowLayout()
+        let layout = UICollectionViewFlowLayout()
         layout.minimumLineSpacing = 10
         layout.sectionInset = UIEdgeInsets(top: 8, left: 16, bottom: 8, right: 16)
         layout.estimatedItemSize = CGSize(width: 358, height: 72)
@@ -141,6 +204,10 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
         collectionView = listView
         super.init(nibName: nil, bundle: nil)
         listView.onLayout = { [weak self] in self?.didLayout() }
+        listView.keepsFirstVisibleRow = { [weak self] in
+            guard let self else { return false }
+            return !self.settingUp && !self.order.isEmpty && !(self.handle.follow.pinned && self.followsEnd)
+        }
         handle.scrollToBottom = { [weak self] in self?.scrollToEnd() }
         handle.scrollToRow = { [weak self] id in self?.scroll(toRow: id) }
     }
@@ -163,6 +230,8 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
             collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
+        backdrop.layer.mask = backdropFade
+        view.addSubview(backdrop)
         let registration = UICollectionView.CellRegistration<RowCell, String> { [weak self] cell, _, id in
             guard let self, let row = self.rowsByID[id], let content = self.content else { return }
             self.stats?.configured += 1
@@ -199,7 +268,9 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
         let newOrder = rows.map(\.id)
         let structural = newOrder != order
         let wasEmpty = order.isEmpty
-        let anchor = structural && !wasEmpty ? firstVisibleAnchor() : nil
+        // An in-place change (a streamed reply ends, a read brings new text for the same ids) drops the layout's measured sizes too, so the
+        // reader's place is kept for it as well. A list that follows the end keeps the end in view instead, as for a change of order.
+        let anchor = (structural || (!stale.isEmpty && !(handle.follow.pinned && followsEnd))) && !wasEmpty ? firstVisibleAnchor() : nil
         rowsByID = newByID
         guard structural || !stale.isEmpty else { return }
 
@@ -265,11 +336,16 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
     private func firstVisibleAnchor() -> Anchor? {
         let top = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
         let candidates = collectionView.indexPathsForVisibleItems.sorted()
+        var crossing: Anchor?
         for path in candidates {
             guard let id = dataSource.itemIdentifier(for: path), !movingRows.contains(id), let cell = collectionView.cellForItem(at: path) else { continue }
-            if cell.frame.maxY > top { return Anchor(id: id, index: path.item, offset: cell.frame.minY - top) }
+            guard cell.frame.maxY > top else { continue }
+            let anchor = Anchor(id: id, index: path.item, offset: cell.frame.minY - top)
+            // The same row `ListView` keeps in place: the first one that starts on screen, or the one crossing the top edge when none does.
+            if cell.frame.minY >= top - 0.5 { return anchor }
+            if crossing == nil { crossing = anchor }
         }
-        return nil
+        return crossing
     }
 
     private func restore(_ anchor: Anchor) {
@@ -342,6 +418,7 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
         }
         alignShortContentToBottom()
         applyInsets()
+        layoutBackdrop()
         let viewport = collectionView.bounds.height
         let content = collectionView.contentSize.height
         if handle.follow.pinned, followsEnd, !order.isEmpty, !collectionView.isDragging, !collectionView.isDecelerating {
@@ -371,6 +448,24 @@ final class VirtualListController<Row: Identifiable & Equatable, Content: View>:
             bottom = max(bottom, view.convert(view.bounds, to: nil).maxY - obscuredFromY)
         }
         return bottom
+    }
+
+    /// How far the backdrop's top edge fades in, in points. A fixed length keeps the fade inside the bar's top padding when the
+    /// keyboard is up and the backdrop is tall.
+    private static var backdropFadeLength: CGFloat { 12 }
+
+    /// Covers the list from the top of the floating bar to the bottom of the screen. Its top edge fades in over a few points.
+    private func layoutBackdrop() {
+        guard let obscuredFromY, view.window != nil else { backdrop.isHidden = true; return }
+        let top = min(max(view.convert(CGPoint(x: 0, y: obscuredFromY), from: nil).y, 0), view.bounds.height)
+        backdrop.isHidden = top >= view.bounds.height
+        backdrop.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: view.bounds.height - top)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        backdropFade.frame = backdrop.bounds
+        let fade = min(1, Self.backdropFadeLength / max(backdrop.bounds.height, 1))
+        backdropFade.locations = [0, NSNumber(value: Double(fade))]
+        CATransaction.commit()
     }
 
     private func applyInsets() {

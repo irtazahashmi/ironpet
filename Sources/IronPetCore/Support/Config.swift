@@ -135,9 +135,15 @@ package struct Config: Codable, Equatable {
             baseUrl: String = "http://localhost:8000/v1",
             model: String = "mlx-community/parakeet-tdt-0.6b-v3",
             holdToTalk: Bool = true,
-            provider: VoiceProvider = .server
+            provider: VoiceProvider = .server,
+            transcriptionModel: SpeechModelID = .parakeetUltra,
+            dictationLanguage: DictationLanguage = .automatic,
+            removeFillerWords: Bool = true
         ) {
+            self.removeFillerWords = removeFillerWords
             self.provider = provider
+            self.transcriptionModel = transcriptionModel
+            self.dictationLanguage = dictationLanguage
             self.enabled = enabled
             self.baseUrl = baseUrl
             self.model = model
@@ -154,6 +160,26 @@ package struct Config: Codable, Equatable {
         /// `server` uses the base URL, model and key above. `onDevice` runs downloaded models on this Mac and ignores them.
         /// Stays `server` for every existing config file, so a configured server keeps working unchanged.
         package var provider = VoiceProvider.server
+        /// The on-device engine that turns speech into text: Parakeet, or Whisper Large v3 Turbo once it is downloaded. Parakeet is the default.
+        package var transcriptionModel = SpeechModelID.parakeetUltra
+        /// The language of on-device dictation. Automatic lets the model detect it. Serbian is written in Latin script.
+        package var dictationLanguage = DictationLanguage.automatic
+
+        // Config files from before the engine choice lack these keys, and each missing key keeps its default.
+        package init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
+            baseUrl = try c.decodeIfPresent(String.self, forKey: .baseUrl) ?? baseUrl
+            model = try c.decodeIfPresent(String.self, forKey: .model) ?? model
+            holdToTalk = try c.decodeIfPresent(Bool.self, forKey: .holdToTalk) ?? holdToTalk
+            provider = try c.decodeIfPresent(VoiceProvider.self, forKey: .provider) ?? provider
+            transcriptionModel = try c.decodeIfPresent(SpeechModelID.self, forKey: .transcriptionModel) ?? transcriptionModel
+            dictationLanguage = try c.decodeIfPresent(DictationLanguage.self, forKey: .dictationLanguage) ?? dictationLanguage
+            removeFillerWords = try c.decodeIfPresent(Bool.self, forKey: .removeFillerWords) ?? removeFillerWords
+        }
+        /// Takes "um", "uh" and stutters out of every final transcript (`TranscriptCleanup`). The Mac has no language setting, so only
+        /// the tokens that are not a word in any language go.
+        package var removeFillerWords = true
     }
 
     /// Spoken replies: Ghost reads chat replies aloud with a voice from an OpenAI-compatible speech server. Uses the
@@ -163,11 +189,13 @@ package struct Config: Codable, Equatable {
         package init(
             model: String = Speech.defaultModel,
             voice: String = Speech.defaultVoice,
-            speed: Double = Speech.defaultSpeed
+            speed: Double = Speech.defaultSpeed,
+            onDeviceModel: SpeechModelID = .kokoro
         ) {
             self.model = model
             self.voice = voice
             self.speed = speed
+            self.onDeviceModel = onDeviceModel
         }
 
         package init(from decoder: Decoder) throws {
@@ -175,6 +203,7 @@ package struct Config: Codable, Equatable {
             model = try c.decodeIfPresent(String.self, forKey: .model) ?? Speech.defaultModel
             voice = try c.decodeIfPresent(String.self, forKey: .voice) ?? Speech.defaultVoice
             speed = try c.decodeIfPresent(Double.self, forKey: .speed) ?? Speech.defaultSpeed
+            onDeviceModel = try c.decodeIfPresent(SpeechModelID.self, forKey: .onDeviceModel) ?? .kokoro
         }
 
         package var model = Speech.defaultModel
@@ -182,6 +211,18 @@ package struct Config: Codable, Equatable {
         package var voice = Speech.defaultVoice
         /// Playback speed sent with each request; 1 is the model's normal pace.
         package var speed = Speech.defaultSpeed
+        /// The text-to-speech model that runs on this Mac when voice runs "on this Mac": Kokoro, or Supertonic-3 once it is downloaded.
+        /// Only the user changes it. Kokoro is the default, and a config file from before this key keeps it.
+        package var onDeviceModel = SpeechModelID.kokoro
+
+        /// The user picked a text-to-speech model. The voice stays when the model has it, and otherwise becomes the model's default voice,
+        /// so the voice list never shows a voice from the other model. Nothing but the user's pick calls this.
+        package mutating func choose(onDeviceModel model: SpeechModelID) {
+            onDeviceModel = model
+            if !Synthesizer.onDeviceVoices(for: model).contains(voice) {
+                voice = model == .kokoro ? Speech.defaultVoice : Synthesizer.defaultOnDeviceVoice(for: model)
+            }
+        }
 
         /// Whether a speech model is set. That is all reading a reply aloud needs, from the speaker button or in voice mode.
         package var canSpeak: Bool { !model.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -776,6 +817,8 @@ package struct Config: Codable, Equatable {
         package var agentPrograms: [String: String] = [:]
         /// The model provider the built-in agent uses: `anthropic`, `openai` or `openrouter`. Its API key is in the Keychain.
         package var builtinProvider = BuiltinAgentProvider.defaultProvider.rawValue
+        /// How the built-in agent authenticates with OpenAI: `apiKey` (Keychain API key) or `chatgpt` (Sign in with ChatGPT).
+        package var builtinOpenAIAuth = BuiltinOpenAIAuth.defaultMethod.rawValue
         /// File name of the imported image in `~/.ironpet/backgrounds`.
         package var customImage: String?
         /// A paste over this many characters becomes a `pasted-text.txt` attachment.
@@ -1068,6 +1111,7 @@ package struct Config: Codable, Equatable {
         }
         if c.chat.background == ChatBackground.customID, c.chat.customImage == nil { c.chat.background = ChatBackground.defaultID }
         c.chat.builtinProvider = BuiltinAgentProvider.resolve(c.chat.builtinProvider).rawValue
+        c.chat.builtinOpenAIAuth = BuiltinOpenAIAuth.resolve(c.chat.builtinOpenAIAuth).rawValue
         c.chat.agentPrograms = c.chat.agentPrograms.compactMapValues { value in
             let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
             return trimmed.isEmpty ? nil : trimmed

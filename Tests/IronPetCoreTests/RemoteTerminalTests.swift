@@ -55,7 +55,21 @@ final class RemoteTerminalTests: XCTestCase {
         sent.reduce(into: Data()) { if case .binary(let data) = $1 { $0.append(data) } }
     }
 
+    /// A fixed wait, for a test that asserts something did not happen. It is several flush intervals long.
     private func settle() async { try? await Task.sleep(for: .milliseconds(80)) }
+
+    /// Polls `condition` until it is true, and fails with `message` after `timeout`. The output flush runs on a timer task, so a
+    /// loaded runner can take much longer than the flush interval to deliver it.
+    private func waitUntil(_ message: String, timeout: Duration = .seconds(10), file: StaticString = #filePath, line: UInt = #line,
+                           _ condition: () -> Bool) async {
+        let deadline = ContinuousClock.now + timeout
+        while !condition() {
+            guard ContinuousClock.now < deadline else { return XCTFail("timed out waiting for \(message)", file: file, line: line) }
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
+
+    private var exitedSent: Bool { texts.contains { if case .exited = $0 { return true } else { return false } } }
 
     // MARK: Wire
 
@@ -91,7 +105,7 @@ final class RemoteTerminalTests: XCTestCase {
 
         process.events.output(Data("hello".utf8))
         process.events.output(Data(" world".utf8))
-        await settle()
+        await waitUntil("the output") { output.count >= "hello world".utf8.count }
         XCTAssertEqual(String(decoding: output, as: UTF8.self), "hello world")
     }
 
@@ -99,7 +113,7 @@ final class RemoteTerminalTests: XCTestCase {
         let terminal = makeTerminal()
         open(terminal)
         process.events.output(Data(repeating: 0x61, count: TerminalWire.maxFrame * 2 + 10))
-        await settle()
+        await waitUntil("all the output") { output.count >= TerminalWire.maxFrame * 2 + 10 }
         let frames = sent.compactMap { item -> Int? in if case .binary(let data) = item { return data.count } else { return nil } }
         XCTAssertEqual(frames, [TerminalWire.maxFrame, TerminalWire.maxFrame, 10])
     }
@@ -109,17 +123,18 @@ final class RemoteTerminalTests: XCTestCase {
         open(terminal)
         // The socket never reports a write, so the backlog stays in flight and the rest waits here.
         for _ in 0..<40 { process.events.output(Data(repeating: 0x62, count: TerminalWire.maxFrame)) }
-        await settle()
+        await waitUntil("the first flush to fill the backlog") { output.count >= RemoteTerminal.maxInFlight }
         let sentBytes = output.count
         XCTAssertLessThanOrEqual(sentBytes, RemoteTerminal.maxInFlight + TerminalWire.maxFrame)
         XCTAssertEqual(process.readingChanges, [false], "the process is not read while the backlog is full")
 
         // The socket writes what it was given: the rest follows and reading resumes.
         terminal.wrote(sentBytes)
-        for _ in 0..<40 {
-            await settle()
-            terminal.wrote(output.count - sentBytes)
-            if output.count == 40 * TerminalWire.maxFrame { break }
+        var acknowledged = sentBytes
+        await waitUntil("the rest of the output") {
+            terminal.wrote(output.count - acknowledged)
+            acknowledged = output.count
+            return output.count == 40 * TerminalWire.maxFrame
         }
         XCTAssertEqual(output.count, 40 * TerminalWire.maxFrame)
         XCTAssertEqual(process.readingChanges.last, true)
@@ -153,7 +168,7 @@ final class RemoteTerminalTests: XCTestCase {
         open(terminal)
         process.events.output(Data("bye".utf8))
         process.events.exited(7)
-        await settle()
+        await waitUntil("the exit message") { exitedSent }
         XCTAssertEqual(String(decoding: output, as: UTF8.self), "bye")
         XCTAssertEqual(texts, [.opened, .exited(status: 7)])
         guard case .text = sent.last else { return XCTFail("the exit message comes after the output") }

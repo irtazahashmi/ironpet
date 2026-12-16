@@ -354,6 +354,7 @@ enum DemoData {
             ]),
             DashboardNode(type: "button", label: "Open the checklist", symbol: "list.bullet", action: "detail"),
             DashboardNode(type: "button", label: "Ask Ghost for a status", symbol: "bubble.left", action: "ask"),
+            DashboardNode(type: "terminal", height: 240, command: ["demo-agent"], approved: true),
         ])
         return RemoteDashboardView(dashboard: dashboard, root: root, updated: now)
     }

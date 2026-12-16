@@ -13,13 +13,22 @@ Chat works with Cursor, Claude Code, Codex, Gemini CLI, OpenCode and any other a
 
 If an agent says you need to sign in, ironpet shows a button. For an agent that signs in over ACP it starts the sign-in there, and for a terminal sign-in it opens Terminal with the command the agent gave.
 
+## Claude Code with a Claude subscription (no API key)
+
+If you already have a Claude Pro, Max or Team subscription — for example, through **Claude Desktop** — you can use ironpet Chat with no API key and no manual terminal setup.
+
+- **One-click setup.** Pick **Claude Code (Claude subscription)** in onboarding (preselected automatically when Claude Desktop is installed and no coding agent is found), switch to **Claude Code** in the chat's agent picker, or open Settings → General → **Claude Code (Claude subscription)**.
+- **Verified download.** If `claude` is not already on your `PATH`, ironpet shows the source and size and asks before it downloads Anthropic's official native binary from `downloads.claude.ai/claude-code-releases`, checks it against the published SHA-256 `manifest.json`, and keeps it in `~/.ironpet/agents/claude`. If your Mac has no Node 22 or newer, it also downloads Bun into `~/.ironpet/runtime`. If you already installed `claude` yourself (or set a path in Settings → General → Agent programs), ironpet keeps using yours.
+- **Browser sign-in.** Click **Sign in with Claude** to sign in through your browser on `claude.ai` (`claude auth login --claudeai`). ironpet never sees or stores your OAuth tokens or cookies. A **Sign in in Terminal** link is available as a fallback.
+- **Updates.** For ironpet's managed copy, ironpet checks `downloads.claude.ai/claude-code-releases/stable` once a day when it starts and installs updates in the background after verifying SHA-256. A failed checksum leaves the working build untouched.
+
 ## The built-in agent
 
 A Mac with no coding agent can still use chat. Pick **Built-in agent** in the agent list, or open Settings → General → Built-in agent. ironpet downloads Pi, an open source coding agent (github.com/badlogic/pi-mono), and runs it for you. You install nothing yourself and need no terminal, Node or Homebrew.
 
 - **Download.** The first time you use it, ironpet shows the size (about 90 MB, or about 50 MB when your Mac already has Node 20 or newer) and asks before it downloads. It fetches the release for your Mac's chip, checks it against the SHA-256 the release publishes, and unpacks it into `~/.ironpet/agents/builtin`. If the checksum does not match, ironpet refuses the file, deletes it and offers **Try again**. If the Mac is offline, the card says so and offers **Try again**, or you can pick another agent from the list.
 - **Updates.** ironpet looks for a newer Pi release once a day when it starts and installs it in the background. A download that fails its checksum leaves the working build in place.
-- **Model provider and key.** Choose Anthropic, OpenAI or OpenRouter and paste an API key in Settings → General → Built-in agent. The key is stored in the Keychain (item `ironpet.builtin-agent`), never in a file, and goes to Pi as an environment variable when a chat starts. Once a key is saved, the field shows it masked (its prefix and last 4 characters) with Replace and Remove buttons. Remove asks first.
+- **Model provider, API key, or ChatGPT sign-in.** Choose Anthropic, OpenAI or OpenRouter in Settings → General → Built-in agent (or during onboarding). For OpenAI, you can either paste an API key or click **Sign in with ChatGPT** to use your ChatGPT Plus or Pro subscription (covers chat, meeting summaries, background jobs, and automations). For Anthropic, Claude Max and Ultra plans include monthly API credits usable with a Console API key (`https://platform.claude.com/settings/keys`). API keys and ChatGPT OAuth tokens are stored only in the Keychain (item `ironpet.builtin-agent`), never in a file, and reach Pi through an environment variable when a chat starts. Once a key is saved, the field shows it masked (its prefix and last 4 characters) with Replace and Remove buttons. Remove asks first.
 - **Tools.** It gets the same ironpet tools as other agents: memory, tasks, automations, the screen and connected apps.
 - **Apart from your own Pi.** Its settings, sessions and program live under `~/.ironpet/agents/builtin`. It never reads or changes `~/.pi`, and a Pi you installed never sees the built-in agent's files.
 

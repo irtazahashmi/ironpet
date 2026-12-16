@@ -188,7 +188,7 @@ final class PhoneChatServer {
             threadID: Self.threadID, title: title(of: all), state: agent.isRunning ? "running" : "idle", running: agent.isRunning,
             activity: agent.isRunning ? "Working" : nil, folderLabel: deviceName(), agent: RemoteChatAgent(id: "phone", name: "Phone agent"),
             runStarted: agent.isRunning ? runStarted : nil, items: all,
-            approvals: agent.approvals.pending.map { [RemoteApproval(id: $0.id.uuidString.lowercased(), title: $0.title, detail: $0.detail, runsOn: $0.runsOn)] } ?? [])
+            approvals: agent.approvals.pending.map { [RemoteApproval(id: $0.id.uuidString.lowercased(), title: $0.title, detail: $0.detail, runsOn: $0.runsOn, canAlwaysAllow: $0.always.isEmpty ? nil : true)] } ?? [])
         if !agent.canChat { page.notice = "This phone's agent needs an API key and a model. Add them in Settings." }
         guard let limit else { return page }
         let end = before.map { id in all.firstIndex { $0.id == id } ?? 0 } ?? all.count
@@ -246,7 +246,7 @@ final class PhoneChatServer {
         case ("POST", 5, "approvals") where parts[4] == "answer", ("POST", 4, "approvals"):
             guard agent.approvals.pending != nil else { return fail(404, "not_found", "That approval is no longer waiting.") }
             let allow = json["allow"] as? Bool ?? false
-            agent.approvals.answer(allow)
+            agent.approvals.answer(allow, always: json["always"] as? Bool ?? false)
             return ok(#"{"allowed":\#(allow)}"#)
         case ("PATCH", 3, "options"): return fail(400, "invalid", "The agent on this phone has no chat settings.")
         default: return fail(404, "not_found", "The phone chat has no such page.")

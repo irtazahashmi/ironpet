@@ -42,6 +42,8 @@ struct DashboardDetailView: View {
         _model = State(initialValue: makeModel(id))
     }
 
+    @Environment(\.terminalChannelFactory) private var terminalChannel
+
     private var dashboard: RemoteDashboard? { list.dashboards.first { $0.id == model.id } ?? model.view?.dashboard }
 
     var body: some View {
@@ -61,8 +63,8 @@ struct DashboardDetailView: View {
                     DashboardNodeView(node: root) { handler in Task { await model.tap(handler) } }
                         .onDashboardValue { event in model.values.enqueue(event) { await model.tap($0.action, value: $0.value) } }
                         .environment(\.dashboardMarkdown) { AnyView(MarkdownBody(text: $0)) }
-                        .environment(\.dashboardTerminal) { [id = model.id, client = model.client] node in
-                            AnyView(PhoneTerminalCard(dashboard: id, node: node, client: client))
+                        .environment(\.dashboardTerminal) { [id = model.id, client = model.client, channel = terminalChannel] node in
+                            AnyView(PhoneTerminalCard(dashboard: id, node: node, client: client, makeChannel: channel))
                         }
                 } else if model.loaded {
                     ContentUnavailableView("Nothing to show", systemImage: "square.grid.2x2")

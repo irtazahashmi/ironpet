@@ -1,0 +1,41 @@
+{
+  "children" : [
+    {
+      "style" : "caption",
+      "text" : "CI",
+      "type" : "text"
+    },
+    {
+      "style" : "heading",
+      "text" : "CI failed on main",
+      "type" : "text"
+    },
+    {
+      "children" : [
+        {
+          "action" : "g5h0",
+          "label" : "Open",
+          "symbol" : "arrow.up.right",
+          "type" : "button"
+        },
+        {
+          "action" : "g5h1",
+          "label" : "Dismiss",
+          "symbol" : "xmark",
+          "type" : "button"
+        }
+      ],
+      "type" : "row"
+    },
+    {
+      "text" : "ironpet build 4812",
+      "type" : "text"
+    },
+    {
+      "style" : "caption",
+      "text" : "Received 2026-12-10 08:30 UTC",
+      "type" : "text"
+    }
+  ],
+  "type" : "column"
+}

@@ -100,7 +100,14 @@ struct VoiceNotice: View {
     let voice: VoiceModel
 
     var body: some View {
-        if let message = voice.errorMessage {
+        if let label = voice.loadingLabel, voice.errorMessage == nil {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text(label).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .padding(.horizontal).padding(.vertical, 6)
+            .background(.thinMaterial).accessibilityElement(children: .combine).accessibilityIdentifier("voice-loading")
+        } else if let message = voice.errorMessage {
             HStack(alignment: .top, spacing: 8) {
                 Label(message, systemImage: "mic.slash").font(.footnote).foregroundStyle(.orange)
                     .frame(maxWidth: .infinity, alignment: .leading)

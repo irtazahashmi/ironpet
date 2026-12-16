@@ -411,8 +411,10 @@ final class ConfigTests: XCTestCase {
         config.voice = Config.Voice(enabled: true, baseUrl: "https://api.groq.com/openai/v1", model: "whisper-large-v3-turbo")
         try config.save(to: file)
         XCTAssertEqual(Config.load(from: file).config, config)
-        let saved = try String(contentsOf: file, encoding: .utf8)
-        XCTAssertFalse(saved.lowercased().contains("apikey"))
+        let data = try Data(contentsOf: file)
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let voice = try XCTUnwrap(root["voice"] as? [String: Any])
+        XCTAssertFalse(voice.keys.contains { $0.lowercased().contains("apikey") })
     }
 
     func testOldConfigWithoutSpeechKeysUsesTheDefaults() throws {

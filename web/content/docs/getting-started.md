@@ -12,7 +12,7 @@ Here is everything you need to go from download to your first conversation in ab
 ## What you need
 
 - **A Mac running macOS 14 (Sonoma) or later.** The ready-to-run download is built for Apple silicon Macs (M1 and newer). Have an Intel Mac? See [Build from source](#other-ways-to-install) below.
-- **One AI tool you already use on your Mac**, signed in — such as Claude Code, Cursor, Codex, Gemini CLI or OpenCode. ironpet connects through your existing sign-in, so you never create an ironpet account or pay for separate API keys.
+- **One AI account or coding agent** — either a coding agent already on your Mac (Claude Code, Cursor, Codex, Gemini CLI, OpenCode), a **Claude subscription** (such as Claude Desktop on Pro, Max or Team — ironpet can download Claude Code and sign you in through your browser with no API key), or an API key for the built-in agent. You never create an ironpet account.
 
 <details>
 <summary>Technical note: how ironpet talks to your AI tool</summary>

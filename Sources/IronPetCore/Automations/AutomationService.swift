@@ -227,6 +227,8 @@ package final class AutomationService {
         engine.onFire = { [weak self] fire in self?.handle(fire) }
         engine.onRecord = { [weak self] id, outcome, text in self?.recordHistory(id, outcome, text) }
         engine.onLog = { [weak self] id, outcome, summary, detail, duration in self?.log(id, outcome, summary, detail: detail, duration: duration) }
+        engine.onOverdue = { [weak self] a, last in self?.raiseOverdue(a, lastStart: last) }
+        engine.onOverdueResolved = { [weak self] id in self?.resolveAlert(Self.overdueAlertID(id)) }
         engine.mayRun = { [weak self] a in !(self?.needsApproval(a) ?? false) }
         engine.onActions = { [weak self] automation, actions, firstRun in self?.perform(actions, for: automation, firstRun: firstRun) }
         engine.onDone = { [weak self] automation in self?.deleteAfterRun(automation, reason: "the script returned done") }
@@ -244,6 +246,17 @@ package final class AutomationService {
                                           title: "automations.json has a problem",
                                           body: message + ". The last good list stays active.", expires: 60))
         }
+    }
+
+    package static func overdueAlertID(_ id: String) -> String { "automation-overdue:\(id)" }
+
+    /// The health check found an automation that has not started for more than twice its interval.
+    private func raiseOverdue(_ a: Automation, lastStart: Date) {
+        let minutes = Int((engine.env.now().timeIntervalSince(lastStart) / 60).rounded())
+        alert(Signal(id: Self.overdueAlertID(a.id), title: "\(a.name) has stopped running",
+                     subtitle: "It has not started for \(minutes) min, more than twice its interval. Ironpet may need a restart.", url: nil,
+                     label: "Automation health", symbol: "exclamationmark.triangle.fill", mood: .failed), true)
+        log(a.id, "failed", "overdue: no run for \(minutes) min", detail: "The automation has not started for more than twice its interval.", duration: 0)
     }
 
     /// Stores the notice as a notification, then shows its bubble. Pressing Done on the bubble marks the notification read.

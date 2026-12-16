@@ -230,6 +230,8 @@ final class HugeTranscriptTests: XCTestCase {
     }
 
     func testHugeTranscriptIdlesAndStreams() throws {
+        // Other tests in this process raise the footprint before this one runs, so measure what this test adds.
+        let baseline = Self.footprintMB()
         let session = ChatSession(restore: false)
         // IRONPET_SHOTS: a folder with shot-0.png ... shot-23.png (large screenshots) to decode for real.
         let shots = ProcessInfo.processInfo.environment["IRONPET_SHOTS"].map { URL(fileURLWithPath: $0) }
@@ -252,7 +254,8 @@ final class HugeTranscriptTests: XCTestCase {
                 spin(1.5)
             }
         }
-        print("HUGE footprint after scrolling \(Self.footprintMB()) MB")
+        let afterScrolling = Self.footprintMB()
+        print("HUGE footprint baseline \(baseline) MB, after \(afterScrolling) MB, delta \(afterScrolling - baseline) MB")
         // Stream 2000 tokens, tracking the longest main-thread stall.
         session.items.append(.init(kind: .assistant("")))
         let last = session.items.count - 1
@@ -269,11 +272,13 @@ final class HugeTranscriptTests: XCTestCase {
             worst = max(worst, d)
         }
         print("HUGE worst stall while streaming \(worst)s")
+        let atEnd = Self.footprintMB()
+        print("HUGE footprint at end \(atEnd) MB, delta \(atEnd - baseline) MB")
         panel.close()
         XCTAssertLessThan(openStall, 2)
         XCTAssertLessThan(idle, 0.25, "idle burned \(idle)s CPU in 5s")
         XCTAssertLessThan(worst, 0.25)
-        XCTAssertLessThan(Self.footprintMB(), 300)
+        XCTAssertLessThan(atEnd - baseline, 90, "the huge transcript added \(atEnd - baseline) MB")
     }
 }
 

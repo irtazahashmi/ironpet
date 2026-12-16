@@ -22,6 +22,14 @@ extension IronPetClient: MacToolRemote {
 /// Asks the user before a Mac's tool runs. `runsOn` is the Mac's name, for the "Runs on: <name>" line of the card.
 public protocol MacToolApprover: Sendable {
     func approve(title: String, detail: String, runsOn: String) async -> Bool
+    /// The same question with the tool's name as the phone's agent sees it, `<mac>__<tool>`, so an approver can remember one tool of one Mac. The default asks without it.
+    func approve(title: String, detail: String, runsOn: String, tool: String) async -> Bool
+}
+
+extension MacToolApprover {
+    public func approve(title: String, detail: String, runsOn: String, tool: String) async -> Bool {
+        await approve(title: title, detail: detail, runsOn: runsOn)
+    }
 }
 
 /// One paired Mac the phone can ask for tools.
@@ -174,7 +182,7 @@ struct MacTool: AgentTool {
                 if result.isError { throw AgentError(result.text) }
                 return result.text
             case .needsApproval(let request):
-                let allowed = await approver.approve(title: request.title, detail: request.detail, runsOn: request.runsOn)
+                let allowed = await approver.approve(title: request.title, detail: request.detail, runsOn: request.runsOn, tool: name)
                 do {
                     outcome = try await target.remote.decide(request, approve: allowed)
                 } catch {

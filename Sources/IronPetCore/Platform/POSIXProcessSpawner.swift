@@ -175,11 +175,18 @@ package final class POSIXProcess: RunningProcess, @unchecked Sendable { // `resu
 
     package func terminate() {
         guard exit == nil else { return }
-        if leadsGroup { killpg(pid, SIGTERM) } else { kill(pid, SIGTERM) }
+        send(SIGTERM)
     }
 
+    /// The whole group when this process leads one, the process alone otherwise. Never signals pid 0, 1 or a negative pid:
+    /// `kill(0, ...)` and `kill(-1, ...)` would reach the app's own group or every process the user owns.
     package func signalGroup(_ signal: Int32) {
-        killpg(pid, signal)
+        send(signal)
+    }
+
+    private func send(_ signal: Int32) {
+        guard pid > 1 else { return }
+        if leadsGroup { killpg(pid, signal) } else { kill(pid, signal) }
     }
 
     package func waitUntilExit() {

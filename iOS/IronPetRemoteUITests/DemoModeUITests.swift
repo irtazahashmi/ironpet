@@ -69,6 +69,81 @@ final class DemoModeUITests: XCTestCase {
         attach("dashboard-approved")
     }
 
+    /// The Terminal card of the demo dashboard: a swipe inside it scrolls its scrollback, output does not pull it down again, and one tap on
+    /// the keyboard button of the key bar lowers the keyboard, the extra keys panel and the bar.
+    func testTheDashboardTerminalScrollsAndTheKeyboardButtonLowersEverything() {
+        startDemo()
+        openTab("More")
+        app.buttons["dashboard-demo-dash-release"].tap()
+        let terminal = any("dashboard-terminal")
+        // The dashboard is taller than the screen. Scroll its margin, away from the card, until the card is on screen.
+        var tries = 0
+        while !(terminal.exists && terminal.isHittable), tries < 6 {
+            app.navigationBars.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 2.5))
+                .press(forDuration: 0.05, thenDragTo: app.navigationBars.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -1)))
+            tries += 1
+        }
+        XCTAssertTrue(terminal.waitForExistence(timeout: 10) && terminal.isHittable, "the terminal card is on screen after \(tries) drags")
+        func screenText() -> String { (terminal.value as? String) ?? "" }
+        func lines() -> [String] { screenText().components(separatedBy: "\n") }
+        let footer = "(shift+tab to cycle)"
+        func wait(_ seconds: Int, for condition: () -> Bool) {
+            var waited = 0
+            while !condition(), waited < seconds * 2 {
+                Thread.sleep(forTimeInterval: 0.5)
+                waited += 1
+            }
+        }
+        /// The demo program draws a box with its footer on the last row, once per screen.
+        func assertDrawnOnce(_ context: String) {
+            XCTAssertEqual(screenText().components(separatedBy: footer).count - 1, 1, "\(context): one footer, not two: \(lines())")
+            XCTAssertEqual(lines().filter { $0.hasPrefix("+") }.count, 1, "\(context): one top border, no doubled rows: \(lines())")
+            XCTAssertTrue(lines().last { !$0.isEmpty }?.contains(footer) == true, "\(context): the footer is the last row: \(lines())")
+        }
+
+        // The program starts at 120 columns, as if another client sized its terminal. The phone's size arrives and the program
+        // redraws 1.5 s later.
+        wait(10) { screenText().contains("x") && screenText().contains("120x") }
+        XCTAssertTrue(screenText().contains("120x"), "the program first draws for the other client's 120 columns: \(lines())")
+        attach("terminal-before-size")
+        wait(15) { !screenText().contains("120x") && screenText().contains(footer) }
+        XCTAssertFalse(screenText().contains("120x"), "the program redrew for the phone's size: \(lines())")
+        assertDrawnOnce("after the phone's size")
+        attach("terminal-after-size")
+
+        terminal.swipeDown()
+        attach("terminal-scrolled-up")
+        XCTAssertTrue(screenText().contains("demo line"), "swiping down shows older lines: \(lines())")
+        XCTAssertFalse(screenText().contains(footer), "the footer scrolled out of view")
+        var up = 0
+        while !screenText().contains(footer), up < 12 {
+            terminal.swipeUp()
+            up += 1
+        }
+        XCTAssertTrue(screenText().contains(footer), "swiping up returns to the newest rows")
+
+        terminal.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.appears(timeout: 10), "tapping the terminal raises the keyboard")
+        // A fresh simulator shows iOS's one-time tip about sliding across the keys over the key bar.
+        let tip = app.buttons["Continue"]
+        if tip.appears(timeout: 3) { tip.tap() }
+        let dismiss = app.buttons["terminal-keyboard-dismiss"]
+        XCTAssertTrue(dismiss.appears(timeout: 10), "the key bar has the keyboard button")
+        dismiss.press(forDuration: 1.0)
+        attach("terminal-extra-keys")
+        XCTAssertTrue(app.buttons["terminal-keyboard-dismiss"].exists, "the key bar stays while the extra keys show")
+        app.buttons["terminal-keyboard-dismiss"].tap()
+        XCTAssertTrue(app.buttons["terminal-keyboard-dismiss"].vanishes(timeout: 10), "one tap lowers the key bar")
+        XCTAssertTrue(app.keyboards.firstMatch.vanishes(timeout: 10), "one tap lowers the keyboard and the extra keys")
+        // The grid changes with the keyboard, the phone clears its screen and the program redraws for the new size.
+        wait(15) { screenText().contains(footer) && !screenText().contains("120x") }
+        assertDrawnOnce("after the keyboard went down")
+        attach("terminal-keyboard-down")
+
+        terminal.tap()
+        XCTAssertTrue(app.keyboards.firstMatch.appears(timeout: 10), "tapping the terminal brings the keyboard back")
+    }
+
     /// A dashboard in a detail state: the back button and the edge swipe go back to its list and keep the dashboard open. In the list the
     /// same gestures leave the dashboard.
     func testTheBackGesturesStepBackInsideADashboardBeforeLeavingIt() {

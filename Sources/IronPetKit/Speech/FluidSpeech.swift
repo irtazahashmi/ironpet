@@ -31,9 +31,10 @@ public enum ParakeetSegmenter {
 }
 
 /// Parakeet Ultra on this device. The model loads from the files `FluidSpeechModelProvider` downloaded and never fetches anything, so a
-/// phone with no network keeps working. It loads on first use and stays loaded.
+/// phone with no network keeps working. It loads on first use or at `warmUp`, once for any number of callers, and stays loaded.
 public actor ParakeetTranscriber: SpeechTranscribing {
     private var manager: AsrManager?
+    private var loading: Task<AsrManager, Error>?
     private let version = AsrModelVersion.ultra
 
     public init() {}
@@ -48,17 +49,38 @@ public actor ParakeetTranscriber: SpeechTranscribing {
         return ParakeetSegmenter.segments(text: result.text, timings: result.tokenTimings ?? [], duration: Double(samples.count) / 16_000)
     }
 
-    /// Drops the loaded model, so Remove can delete its files.
-    public func unload() { manager = nil }
+    public func warmUp() async throws { _ = try await loadedManager() }
 
+    /// Drops the loaded model, so Remove can delete its files.
+    public func unload() {
+        loading?.cancel()
+        loading = nil
+        manager = nil
+    }
+
+    /// A call while the model loads joins that load, so a warm-up and a transcription never load it twice.
     private func loadedManager() async throws -> AsrManager {
         if let manager { return manager }
+        if let loading { return try await loading.value }
+        let version = version
+        let task = Task { try await Self.load(version) }
+        loading = task
+        do {
+            let loaded = try await task.value
+            if loading == task { manager = loaded; loading = nil }
+            return loaded
+        } catch {
+            if loading == task { loading = nil }
+            throw error
+        }
+    }
+
+    private static func load(_ version: AsrModelVersion) async throws -> AsrManager {
         guard AsrModels.modelsExist(at: AsrModels.defaultCacheDirectory(for: version), version: version) else { throw OnDeviceSpeechError.notSetUp }
         do {
             let models = try await AsrModels.loadFromCache(version: version)
             let loaded = AsrManager(config: .default)
             try await loaded.loadModels(models)
-            manager = loaded
             return loaded
         } catch {
             throw OnDeviceSpeechError.failed(error.localizedDescription)
@@ -70,6 +92,7 @@ public actor ParakeetTranscriber: SpeechTranscribing {
 public actor KokoroSynthesizer: SpeechSynthesizing {
     public static let voice = "af_heart"
     private var manager: KokoroAneManager?
+    private var loading: Task<KokoroAneManager, Error>?
     private let speed: Double
 
     public init(speed: Double = 1.0) { self.speed = speed }
@@ -94,18 +117,36 @@ public actor KokoroSynthesizer: SpeechSynthesizing {
         }
     }
 
+    public func warmUp() async throws { _ = try await loadedManager() }
+
     public func unload() async {
+        loading?.cancel()
+        loading = nil
         if let manager { await manager.cleanup() }
         manager = nil
     }
 
+    /// A call while the model loads joins that load, so a warm-up and a reply never load it twice.
     private func loadedManager() async throws -> KokoroAneManager {
         if let manager { return manager }
+        if let loading { return try await loading.value }
+        let task = Task { try await Self.load() }
+        loading = task
+        do {
+            let loaded = try await task.value
+            if loading == task { manager = loaded; loading = nil }
+            return loaded
+        } catch {
+            if loading == task { loading = nil }
+            throw error
+        }
+    }
+
+    private static func load() async throws -> KokoroAneManager {
         guard FluidSpeechModelProvider.speechFilesPresent() else { throw OnDeviceSpeechError.notSetUp }
         do {
-            let loaded = KokoroAneManager(defaultVoice: Self.voice, directory: FluidSpeechModelProvider.speechRoot)
+            let loaded = KokoroAneManager(defaultVoice: voice, directory: FluidSpeechModelProvider.speechRoot)
             try await loaded.initialize()
-            manager = loaded
             return loaded
         } catch {
             throw OnDeviceSpeechError.modelFailed(error.localizedDescription)
@@ -113,11 +154,15 @@ public actor KokoroSynthesizer: SpeechSynthesizing {
     }
 }
 
-/// Downloads, checks and deletes the models in FluidAudio's own folders under Application Support, the folders the Mac uses.
+/// Downloads, checks and deletes the models in FluidAudio's own folders under Application Support, the folders the Mac uses. Whisper
+/// Turbo is the exception: `WhisperModelStore` keeps it in its own folder. Supertonic-3 has its own folder inside FluidAudio's.
 public struct FluidSpeechModelProvider: SpeechModelProviding {
     /// The Hugging Face commits the models are fetched from, so a change on a repository's `main` branch cannot alter what a release
     /// downloads. Raise them together with FluidAudio. Parakeet Ultra is not pinned: it follows FluidAudio's own revision.
-    static let pinnedRevisions = ["FluidInference/kokoro-82m-coreml": "2a6fab11d9a58509115c37b56a82a1b3357893b9"]
+    static let pinnedRevisions = [
+        "FluidInference/kokoro-82m-coreml": "2a6fab11d9a58509115c37b56a82a1b3357893b9",
+        SupertonicModelStore.repository: SupertonicModelStore.pinnedRevision,
+    ]
 
     public init() { ModelRegistry.revisionOverrides.merge(Self.pinnedRevisions) { _, pinned in pinned } }
 
@@ -132,6 +177,8 @@ public struct FluidSpeechModelProvider: SpeechModelProviding {
         case .parakeetUltra: return AsrModels.modelsExist(at: Self.transcriptionDirectory, version: .ultra)
         case .kokoro: return Self.speechFilesPresent()
         case .speakerLabels: return Self.diarizerFilesPresent()
+        case .whisperTurbo: return WhisperModelStore.isDownloaded()
+        case .supertonic3: return SupertonicModelStore.isDownloaded()
         }
     }
 
@@ -156,6 +203,10 @@ public struct FluidSpeechModelProvider: SpeechModelProviding {
             progress(1)
         case .speakerLabels:
             _ = try await OfflineDiarizerModels.load(progressHandler: { progress($0.fractionCompleted) })
+        case .whisperTurbo:
+            try await WhisperModelStore.download(progress: progress)
+        case .supertonic3:
+            try await SupertonicModelStore.download(progress: progress)
         }
     }
 
@@ -173,6 +224,8 @@ public struct FluidSpeechModelProvider: SpeechModelProviding {
         case .parakeetUltra: return [transcriptionDirectory]
         case .kokoro: return speechDirectories
         case .speakerLabels: return [diarizerDirectory]
+        case .whisperTurbo: return [WhisperModelStore.root]
+        case .supertonic3: return [SupertonicModelStore.folder]
         }
     }
 

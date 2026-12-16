@@ -1,37 +1,52 @@
 import Foundation
 
-/// The agents the onboarding Agent step offers: the ones found on this Mac first, the built-in agent after them, and the well-known
-/// agents that are not installed last, greyed out.
+/// The agents the onboarding Agent step offers: the ones found on this Mac first, Claude Code (installable for Claude
+/// subscriptions when not yet installed) and the built-in agent after them, and the remaining missing agents last, greyed out.
 package struct OnboardingAgentList: Equatable {
     /// Agents the step names even when they are missing, in the order it lists them.
     package static let featured = ["claude", "codex", "gemini", "cursor"]
 
     /// Installed agents, `featured` ones first, then the rest in catalog order.
     package let detected: [ACPAgent]
+    /// Claude Code when not yet installed on this Mac, offered as a one-click install + Claude subscription sign-in option.
+    package let claudeInstallable: ACPAgent?
+    /// True when Claude Desktop (`/Applications/Claude.app`) is installed on this Mac.
+    package let hasClaudeDesktop: Bool
     package let builtin: ACPAgent
-    /// The `featured` agents that were not found.
+    /// The `featured` agents that were not found and are not offered for one-click install.
     package let missing: [ACPAgent]
 
     /// `installed` is what `ACPProbe.installed` returned. The built-in agent in it is ignored: it is always offered, and it is
     /// never "detected".
-    package init(installed: [ACPAgent], catalog: [ACPAgent] = AgentCatalog.all) {
+    package init(installed: [ACPAgent], catalog: [ACPAgent] = AgentCatalog.all, hasClaudeDesktop: Bool = ClaudeAgent.hasClaudeDesktop) {
         let found = installed.filter { !$0.builtin }
         let rank = { (agent: ACPAgent) in Self.featured.firstIndex(of: agent.id) ?? Self.featured.count }
         let catalogOrder = { (agent: ACPAgent) in catalog.firstIndex { $0.id == agent.id } ?? Int.max }
         detected = found.sorted { (rank($0), catalogOrder($0)) < (rank($1), catalogOrder($1)) }
+        self.hasClaudeDesktop = hasClaudeDesktop
+        claudeInstallable = found.contains { $0.id == ClaudeAgent.id } ? nil : catalog.first { $0.id == ClaudeAgent.id }
         builtin = catalog.first { $0.builtin } ?? BuiltinAgent.agent
-        missing = Self.featured.compactMap { id in catalog.first { $0.id == id } }.filter { agent in !found.contains { $0.id == agent.id } }
+        missing = Self.featured
+            .compactMap { id in catalog.first { $0.id == id } }
+            .filter { agent in agent.id != ClaudeAgent.id && !found.contains { $0.id == agent.id } }
     }
 
-    /// The agent that starts selected: the first one found, else the built-in agent.
-    package var preselected: ACPAgent { detected.first ?? builtin }
+    /// The agent that starts selected: the first installed agent, else Claude Code when Claude Desktop is present, else the built-in agent.
+    package var preselected: ACPAgent {
+        if let first = detected.first { return first }
+        if hasClaudeDesktop, let claudeInstallable { return claudeInstallable }
+        return builtin
+    }
 
     package var hasDetected: Bool { !detected.isEmpty }
 
     /// What the pet says above the list.
     package var petLine: String {
         guard let first = detected.first else {
-            return "I didn't find an AI agent on this Mac, and that's fine. I'll bring my own, it takes about a minute."
+            if hasClaudeDesktop, claudeInstallable != nil {
+                return "I see you have Claude Desktop! I can set up Claude Code and sign you in with the same Claude subscription — no API key needed."
+            }
+            return "I didn't find an AI agent on this Mac, and that's fine. Sign in with a Claude subscription or bring an API key with my built-in agent."
         }
         let names = detected.map(\.name)
         let list = names.count == 1 ? names[0] : names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1]

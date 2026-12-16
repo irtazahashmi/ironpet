@@ -19,8 +19,16 @@ Hold <kbd>fn</kbd> with [Wispr Flow](https://wisprflow.ai) while the chat is ope
 | --- | --- | --- |
 | Parakeet TDT 0.6B v3 | Speech to text. The same model as the default mlx-audio server | About 500 MB |
 | Kokoro 82M | Text to speech, with 28 American and British English voices | About 110 MB |
+| Whisper Large v3 Turbo (optional) | Speech to text, better for Serbian and Croatian | About 630 MB |
+| Supertonic-3 (optional) | Text to speech, speaks 31 languages including German and Croatian | About 175 MB |
 
 Nothing downloads until you press **Download**, and the button shows the size. Each model row says "Not downloaded" until its files are on disk, and has its own **Download** button, progress and size on disk. ironpet checks the disk each time the pane opens, so a model whose files were deleted shows as not downloaded again. If a download fails or is interrupted, the row shows the error with a **Retry** button, and **Retry download** retries every missing model: files already fetched are kept and continue where they stopped. A long reply is read in pieces, cut at sentence ends and then at commas, with emoji, links and code left out. If one piece fails, the others still play and the log names the length of the piece that failed. If the speech model cannot run even a short plain sentence, such as after a truncated download, its row shows as failed with **Retry**, and Retry downloads it again. **Remove** deletes both models and frees the space, and voice shows as not set up until you download them again.
+
+**Whisper Large v3 Turbo** is a second speech-to-text engine. Parakeet stays the default, and the main **Download** button never fetches Whisper. Its row has its own **Download**, progress, size on disk and **Remove**. Once it is downloaded, **Speech to text engine** offers it next to Parakeet, and **Dictation language** (Automatic, English, Serbian (Latin script) or Croatian) tells it what you speak. Serbian text always comes back in Latin script. Voice notes, dictation, spoken messages and meeting transcripts use the engine you pick, and the next one after a switch does. Switching back to Parakeet releases Whisper's memory. The wake word keeps using Parakeet. The first time Whisper loads on a Mac, Core ML compiles it for that chip, which takes a minute or more, and Settings shows "Preparing Whisper for this device…". ironpet loads the chosen engine when it opens and when it comes to the front, so a dictation does not wait for it. The files are in `~/Library/Application Support/IronPet/WhisperKit`, from `argmaxinc/whisperkit-coreml` on Hugging Face, and loading them needs no network.
+
+**Choosing a model.** Every model row shows a one-line description, a grade per language, speed bars and its size. The grade (A to F) comes from the model's published word error rate: under 5 % is A, under 10 % B, under 20 % C, under 30 % D, and more is F. A language with no published number shows "?" and a language the model does not support shows a dash. Speed is 1 to 4 bars from the time a model takes to turn 30 seconds of speech into text, or to speak one phrase: under 2 s is four bars, then 3.5 s, 7.5 s and over. A model with no published speed shows "Not rated". The "?" next to **Speech models** opens the full legend. Rows grade your dictation language, or English, German and Croatian while it is Automatic, and a row with more than five languages shows one overall grade instead. The grades come from model cards and FluidAudio's benchmarks. Kokoro scores 0.68 % word error on English and Supertonic-3 1.02 %, and neither has a published German or Croatian number. ironpet only switches models when you do: the dictation language, the text of a reply and a missing download never change the model you picked.
+
+**Supertonic-3** is a second text-to-speech model. Kokoro stays the default, and the main **Download** button and onboarding never fetch it. Its row has its own **Download**, progress, size on disk and **Remove**, which deletes only Supertonic-3. Once it is downloaded, **Spoken replies model** offers it next to Kokoro and the **Voice** list shows its ten voices, Female 1 to 5 and Male 1 to 5. Switching back to Kokoro restores a Kokoro voice and releases Supertonic-3's memory. Supertonic-3 reads the language of each text it speaks (German, Croatian and the other 29 it supports) and falls back to its language-neutral setting when the text is too short to tell. If you choose it and it is not downloaded, replies fail as "not set up" and Kokoro does not speak instead. Remove is off while it is the chosen model, on the Mac and on the iPhone.
 
 On-device voice needs a Mac with Apple silicon. On an Intel Mac, Settings says so and the speech server stays the only choice. The on-device models read WAV audio, so voice from Telegram, which arrives as Opus, is converted first when macOS can decode it. The word list's spelling fixes still apply, but its `prompt` hint is only sent to servers.
 
@@ -29,6 +37,8 @@ Choosing **A speech server** keeps everything below as it was. Existing configs 
 | Setting | `config.json` key | Notes |
 | --- | --- | --- |
 | Voice runs on | `voice.provider` | `server` (default) or `onDevice`. With `onDevice`, the base URL, models and API key are ignored |
+| Speech to text engine | `voice.transcriptionModel` | `parakeet-ultra` (default) or `whisper-turbo`, which counts only once it is downloaded. Used with `onDevice` |
+| Dictation language | `voice.dictationLanguage` | `automatic` (default), `english`, `serbian` or `croatian`. Used with `onDevice` |
 
 ## Voice notes
 
@@ -45,6 +55,7 @@ Turn on **Voice notes** under **Settings → Voice → Talk to …** (your pet's
 | Voice shortcut | `hotkeys.voice` | Default <kbd>⌥⌘V</kbd>. Registered only while voice notes are on |
 | Dictation shortcut | `hotkeys.dictation` | Default <kbd>⌃⌥Space</kbd>, empty turns it off. Any key combination with ⌘, ⌥ or ⌃, a function key, <kbd>§</kbd> alone or with modifiers, or `fn` for Fn hold-to-talk. Registered only while voice notes are on. See [Dictation in other apps](#dictation-in-other-apps) |
 | Hold to talk | `voice.holdToTalk` | Default on: hold the shortcut to record and release to transcribe. Off: press once to start and again to stop |
+| Remove filler words | `voice.removeFillerWords` | Default on. Takes "um", "uh" and stutters out of every transcript. See [Filler words](#filler-words) |
 
 **Test connection** sends a one-second tone and shows the server's answer or the error.
 
@@ -90,6 +101,21 @@ The text goes in through Accessibility. In a web editor inside a Chromium or Ele
 
 Dictation uses the same transcription server as voice notes and needs Microphone and Accessibility access. It doesn't touch the chat's own voice note.
 
+## Filler words
+
+Settings, Voice has a **Remove filler words** switch, on by default. It cleans the final text of every transcript: voice notes, dictation, spoken messages, meetings and voice from the iPhone app. Live captions while you speak are not cleaned. The switch is the same on the iPhone, under More, Settings, Voice. It runs on the device after the speech model, with no extra model and no network request.
+
+Two kinds of filler go:
+
+- Sounds that are not a word in any language. Drawn-out "eee", "aaa", "yyy", "ööö", "ăăă", "эээ", "ммм", "εεε" and "μμμ", and "uh", "uhm", "umm", "hm", "hmm", "mmm", "хм". These go in every language, also on Automatic.
+- Sounds that are fillers in one language and a real word in another. English "um", "er" and "ah", German "äh" and "ähm", French "euh", and similar lists for 24 European languages. These go only when the dictation language is set. German "um" ("at") and Portuguese "um" ("a") stay.
+
+A word said three or more times in a row becomes one: "I I I I want" is "I want". Two repeats such as "no no" stay. A comma or full stop that follows a filler goes with it, and the next word takes the capital when the filler opened the sentence: "Um, so I think" is "So I think".
+
+Real words that people use as fillers, such as "like", "also", "well" and "ovaj", stay. Removing them needs a model that reads the sentence.
+
+On the iPhone, the dictation language picker lists the languages above. The Mac has no language picker, so it removes only the sounds that are not a word in any language. Serbian and Bosnian dictation still go to the model as Croatian, so the text stays in Latin script.
+
 ## Word list
 
 Voice input spells your own names and terms correctly. Open Settings, Voice, Word list, and add a term such as a product, a tool or a teammate. Next to it you can add how the recording usually gets it wrong, for example "length fuse" for Langfuse. Separate several forms with commas.
@@ -114,6 +140,7 @@ Set it up under **Settings → Voice → … talks back** (your pet's name): pic
 | --- | --- | --- |
 | Speech model | `speech.model` | Default `mlx-community/Kokoro-82M-bf16` |
 | Voice | `speech.voice` | Default `am_puck`. Settings lists the model's voices when the server offers `/audio/voices` (mlx-audio does), and a text field otherwise |
+| Spoken replies model | `speech.onDeviceModel` | `kokoro-82m` (default) or `supertonic-3`, which speaks only once it is downloaded. Until then replies fail as "not set up" and Kokoro does not speak instead. Choosing it sets the voice to `M1` when the saved voice is not one of its ten (`F1` to `F5`, `M1` to `M5`). Used with `onDevice` |
 | Speed | `speech.speed` | Default `1.0`, from 0.5 to 2.0. Sent with each speech request |
 
 - **Upgrading.** Older config files have `speech.speakReplies`, `speech.enabled` and `voiceMode.enabled`. All three are ignored. Replies are read in voice mode and nowhere else, whatever those keys said.

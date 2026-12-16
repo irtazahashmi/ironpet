@@ -6,8 +6,8 @@ import IronPetKit
 
 private struct FakeEngine: OnDeviceSpeechEngine {
     var segments: [TimedSegment] = [TimedSegment(start: 0, end: 1, text: "hello from this mac")]
-    func transcribe(samples: [Float]) async throws -> [TimedSegment] { segments }
-    func synthesize(_ text: String, voice: String, speed: Double) async throws -> Data {
+    func transcribe(samples: [Float], model: SpeechModelID, language: DictationLanguage) async throws -> [TimedSegment] { segments }
+    func synthesize(_ text: String, voice: String, speed: Double, model: SpeechModelID) async throws -> Data {
         WAV.encode([Int16](repeating: 500, count: 100))
     }
 }
@@ -291,6 +291,40 @@ final class OnDeviceRoutingTests: XCTestCase {
         XCTAssertTrue(StubProtocol.requests.isEmpty)
     }
 
+    /// #886: the final text of the on-device engine and of a server goes through the cleanup, and `removeFillerWords` turns it off.
+    func testFinalTextLosesFillersUnlessTheSettingIsOff() async throws {
+        let registry = OnDeviceSpeech()
+        registry.engine = FakeEngine(segments: [TimedSegment(start: 0, end: 1, text: "Hmm, so I I I want hmm this")])
+        var transcriber = Transcriber(baseURL: "http://stub.test/v1", model: "m", session: stubbedSession(), onDevice: registry)
+        let cleaned = try await transcriber.transcribe(wav: wav)
+        let cleanedSegments = try await transcriber.transcribeSegments(wav: wav)
+        XCTAssertEqual(cleaned, "So I want this")
+        XCTAssertEqual(cleanedSegments.map(\.text), ["So I want this"])
+        transcriber.removeFillerWords = false
+        let raw = try await transcriber.transcribe(wav: wav)
+        XCTAssertEqual(raw, "Hmm, so I I I want hmm this")
+
+        StubProtocol.respond = { _ in (200, Data(#"{"text":"Hmm okay"}"#.utf8), nil) }
+        var server = Transcriber(baseURL: "http://stub.test/v1", model: "m", session: stubbedSession())
+        let fromWav = try await server.transcribe(wav: wav)
+        let fromOgg = try await server.transcribe(audio: Data("OggS".utf8), filename: "a.ogg", mime: "audio/ogg")
+        XCTAssertEqual(fromWav, "Okay")
+        XCTAssertEqual(fromOgg, "Okay")
+        server.removeFillerWords = false
+        let untouched = try await server.transcribe(wav: wav)
+        XCTAssertEqual(untouched, "Hmm okay")
+    }
+
+    func testTheFillerSettingIsOnByDefaultAndReachesTheTranscriber() throws {
+        var voice = Config.Voice()
+        XCTAssertTrue(voice.removeFillerWords)
+        XCTAssertTrue(Transcriber.configured(voice, apiKey: nil).removeFillerWords)
+        voice.removeFillerWords = false
+        XCTAssertFalse(Transcriber.configured(voice, apiKey: nil).removeFillerWords)
+        let decoded = try JSONDecoder().decode(Config.Voice.self, from: JSONEncoder().encode(voice))
+        XCTAssertFalse(decoded.removeFillerWords, "the setting persists")
+    }
+
     func testOnDeviceWithoutModelsFailsInsteadOfFallingBackToTheServer() async {
         let transcriber = Transcriber(baseURL: "http://stub.test/v1", model: "m", session: stubbedSession(), onDevice: OnDeviceSpeech())
         do {
@@ -388,5 +422,206 @@ final class VoiceSettingsByChoiceTests: XCTestCase {
         config.voice.provider = .server
         config.voice.provider = .onDevice
         XCTAssertEqual(config.voice.baseUrl, "http://localhost:8000/v1")
+    }
+}
+
+/// Remembers the engine and language each transcription asked for.
+private final class RecordingEngine: OnDeviceSpeechEngine, @unchecked Sendable {
+    private let lock = NSLock()
+    private var calls: [(SpeechModelID, DictationLanguage)] = []
+    var seen: [(SpeechModelID, DictationLanguage)] { lock.withLock { calls } }
+    private var wakeCalls = 0
+    var wakeWordCalls: Int { lock.withLock { wakeCalls } }
+
+    func transcribe(samples: [Float], model: SpeechModelID, language: DictationLanguage) async throws -> [TimedSegment] {
+        lock.withLock { calls.append((model, language)) }
+        return [TimedSegment(start: 0, end: 1, text: "zdravo")]
+    }
+
+    func transcribeForWakeWord(samples: [Float]) async throws -> [TimedSegment] {
+        lock.withLock { wakeCalls += 1 }
+        return []
+    }
+
+    func synthesize(_ text: String, voice: String, speed: Double, model: SpeechModelID) async throws -> Data { Data() }
+}
+
+@MainActor
+final class WhisperVoiceTests: XCTestCase {
+    /// The wake word reaches the engine's own `transcribeForWakeWord` through the protocol, not the default that would run `transcribe`.
+    func testWakeWordCallThroughTheProtocolReachesTheEnginesOwnMethod() async throws {
+        let recording = RecordingEngine()
+        let engine: any OnDeviceSpeechEngine = recording
+        _ = try await engine.transcribeForWakeWord(samples: [0])
+        XCTAssertEqual(recording.wakeWordCalls, 1)
+        XCTAssertTrue(recording.seen.isEmpty, "the wake word must not go through transcribe, which would unload Whisper")
+    }
+
+    private func models(files: OnDeviceVoiceModelsTests.Box) -> OnDeviceVoiceModels {
+        let suite = "ironpet.test.whisper." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        return OnDeviceVoiceModels(
+            defaults: defaults, engine: nil,
+            download: { kind, progress in progress(0.5); files.present.insert(kind) },
+            filesPresent: { files.present.contains($0) },
+            deleteFiles: { files.present.remove($0) },
+            bytesOnDisk: { files.present.contains($0) ? 1_000 : 0 })
+    }
+
+    /// S5: Whisper has its own row, size and Remove, and voice does not wait for it.
+    func testWhisperIsOptionalAndDownloadsOnlyFromItsOwnRow() async {
+        let files = OnDeviceVoiceModelsTests.Box()
+        let models = models(files: files)
+        models.downloadAll()
+        await models.waitForDownloads()
+        XCTAssertTrue(models.isReady, "Parakeet and Kokoro are enough")
+        XCTAssertEqual(models.state(.whisper), .notDownloaded, "the main download does not fetch 630 MB the user did not ask for")
+        XCTAssertEqual(OnDeviceVoiceModels.estimatedBytes(.whisper), 632_000_000)
+        models.download(.whisper)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.state(.whisper), .ready)
+        await models.removeWhisper()
+        XCTAssertEqual(models.state(.whisper), .notDownloaded)
+        XCTAssertTrue(models.isReady, "Remove on the Whisper row leaves the other models")
+        XCTAssertEqual(files.present, [.transcription, .speech])
+    }
+
+    func testThePickerOffersWhisperOnlyWhenItIsDownloadedAndFallsBackToParakeet() {
+        XCTAssertEqual(OnDeviceVoiceSection.availableEngines(whisperReady: false), [.parakeetUltra])
+        XCTAssertEqual(OnDeviceVoiceSection.availableEngines(whisperReady: true), [.parakeetUltra, .whisperTurbo])
+        XCTAssertEqual(OnDeviceVoiceSection.effectiveEngine(chosen: .whisperTurbo, whisperReady: false), .parakeetUltra)
+        XCTAssertEqual(OnDeviceVoiceSection.effectiveEngine(chosen: .whisperTurbo, whisperReady: true), .whisperTurbo)
+    }
+
+    /// S1 and S3 on the Mac: the engine and the dictation language in the config reach the engine, and Parakeet stays the default.
+    func testTheConfiguredEngineAndLanguageReachTheOnDeviceEngine() async throws {
+        let engine = RecordingEngine()
+        let speech = OnDeviceSpeech()
+        speech.engine = engine
+        var voice = Config.Voice(provider: .onDevice)
+        XCTAssertEqual(voice.transcriptionModel, .parakeetUltra)
+        let samples = WAV.encode([Int16](repeating: 4000, count: 16_000))
+        var transcriber = Transcriber(baseURL: "", model: "", onDevice: speech, onDeviceModel: voice.transcriptionModel, onDeviceLanguage: voice.dictationLanguage)
+        _ = try await transcriber.transcribe(wav: samples)
+        voice.transcriptionModel = .whisperTurbo
+        voice.dictationLanguage = .serbian
+        transcriber = Transcriber(baseURL: "", model: "", onDevice: speech, onDeviceModel: voice.transcriptionModel, onDeviceLanguage: voice.dictationLanguage)
+        _ = try await transcriber.transcribe(wav: samples)
+        let seen = engine.seen
+        XCTAssertEqual(seen.map(\.0), [.parakeetUltra, .whisperTurbo])
+        XCTAssertEqual(seen.map(\.1), [.automatic, .serbian])
+    }
+
+    func testAConfigWrittenBeforeTheEngineChoiceStillLoads() throws {
+        let old = Data(#"{"enabled":true,"baseUrl":"http://x/v1","model":"m","holdToTalk":false,"provider":"onDevice"}"#.utf8)
+        let voice = try JSONDecoder().decode(Config.Voice.self, from: old)
+        XCTAssertEqual(voice.provider, .onDevice)
+        XCTAssertFalse(voice.holdToTalk)
+        XCTAssertEqual(voice.transcriptionModel, .parakeetUltra)
+        XCTAssertEqual(voice.dictationLanguage, .automatic)
+        var chosen = voice
+        chosen.transcriptionModel = .whisperTurbo
+        XCTAssertEqual(try JSONDecoder().decode(Config.Voice.self, from: JSONEncoder().encode(chosen)), chosen)
+    }
+}
+
+@MainActor
+final class SupertonicVoiceTests: XCTestCase {
+    private func models(files: OnDeviceVoiceModelsTests.Box) -> OnDeviceVoiceModels {
+        let suite = "ironpet.test.supertonic." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        return OnDeviceVoiceModels(
+            defaults: defaults, engine: nil,
+            download: { kind, progress in progress(0.5); files.present.insert(kind) },
+            filesPresent: { files.present.contains($0) },
+            deleteFiles: { files.present.remove($0) },
+            bytesOnDisk: { files.present.contains($0) ? 1_000 : 0 })
+    }
+
+    /// S4: the picker offers only downloaded models, and the row describes the model before and after the download.
+    func testThePickerOffersSupertonicOnlyOnceItIsDownloaded() async {
+        let files = OnDeviceVoiceModelsTests.Box()
+        let models = models(files: files)
+        models.downloadAll()
+        await models.waitForDownloads()
+        XCTAssertEqual(models.speechChoices(chosen: .kokoro), [.kokoro])
+        models.download(.supertonic)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.speechChoices(chosen: .kokoro), [.kokoro, .supertonic3])
+        for state in [OnDeviceVoiceModels.State.notDownloaded, .ready] {
+            models.setStatesForPreview([.supertonic: state])
+            let model = OnDeviceVoiceModels.Kind.supertonic.model
+            XCTAssertEqual(model.id, .supertonic3)
+            XCTAssertFalse(model.detail.isEmpty)
+            XCTAssertEqual(model.rating(for: "en"), .grade(.a))
+            XCTAssertEqual(model.speedLevel, .four)
+            XCTAssertGreaterThan(OnDeviceVoiceModels.estimatedBytes(.supertonic), 0)
+        }
+    }
+
+    /// The row and the engine picker name the Mac's Parakeet the same way.
+    func testTheRowAndTheEnginePickerUseTheSameName() {
+        XCTAssertEqual(OnDeviceVoiceSection.engineName(.parakeetUltra), OnDeviceVoiceModels.Kind.transcription.modelName)
+        XCTAssertEqual(OnDeviceVoiceSection.engineName(.parakeetUltra), "Parakeet TDT 0.6B v3")
+        XCTAssertEqual(OnDeviceVoiceSection.engineName(.whisperTurbo), OnDeviceVoiceModels.Kind.whisper.modelName)
+        XCTAssertEqual(OnDeviceVoiceModels.Kind.supertonic.modelName, "Supertonic-3")
+        XCTAssertFalse(OnDeviceVoiceModels.Kind.supertonic.model.detail.contains("Optional"), "the title says optional, the description does not repeat it")
+    }
+
+    /// The Mac's Parakeet row describes the v3 model it runs, under the stored id.
+    func testTheMacParakeetRowDescribesV3() {
+        let model = OnDeviceVoiceModels.Kind.transcription.model
+        XCTAssertEqual(model.name, "Parakeet TDT 0.6B v3")
+        XCTAssertEqual(model.wer(for: "en"), 6.26)
+        XCTAssertEqual(OnDeviceVoiceModels.Kind.transcription.modelID, .parakeetUltra)
+    }
+
+    /// S5: a chosen model that is not downloaded stays chosen and stays in the picker. Nothing switches it.
+    func testAMissingDownloadNeverSwitchesTheChosenModel() async {
+        let files = OnDeviceVoiceModelsTests.Box()
+        let models = models(files: files)
+        models.downloadAll()
+        await models.waitForDownloads()
+        XCTAssertEqual(models.speechChoices(chosen: .supertonic3), [.kokoro, .supertonic3], "the chosen model is still shown")
+        var config = Config()
+        config.speech.choose(onDeviceModel: .supertonic3)
+        config.voice.dictationLanguage = .german
+        XCTAssertEqual(config.speech.onDeviceModel, .supertonic3, "the dictation language does not change it")
+        XCTAssertTrue(Synthesizer.onDeviceVoices(for: config.speech.onDeviceModel).contains(config.speech.voice))
+        config.speech.choose(onDeviceModel: .kokoro)
+        XCTAssertTrue(Synthesizer.kokoroVoices.contains(config.speech.voice))
+    }
+
+    /// S7: Supertonic downloads only from its own row, and Remove deletes only its files.
+    func testSupertonicDownloadsAndRemovesOnlyFromItsOwnRow() async {
+        let files = OnDeviceVoiceModelsTests.Box()
+        let models = models(files: files)
+        models.downloadAll()
+        await models.waitForDownloads()
+        XCTAssertTrue(models.isReady)
+        XCTAssertEqual(models.state(.supertonic), .notDownloaded, "the main download and onboarding fetch only Parakeet and Kokoro")
+        XCTAssertEqual(files.present, [.transcription, .speech])
+        models.download(.supertonic)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.state(.supertonic), .ready)
+        XCTAssertEqual(models.bytesOnDisk(.supertonic), 1_000)
+        await models.removeSupertonic()
+        XCTAssertEqual(models.state(.supertonic), .notDownloaded)
+        XCTAssertEqual(files.present, [.transcription, .speech], "Remove left Parakeet and Kokoro")
+        XCTAssertTrue(models.isReady)
+    }
+
+    func testAnOptionalModelThatFailsDoesNotTakeVoiceDown() async {
+        let files = OnDeviceVoiceModelsTests.Box()
+        let models = models(files: files)
+        models.downloadAll()
+        models.download(.supertonic)
+        await models.waitForDownloads()
+        models.markSpeechFailed("cannot run", kind: .supertonic)
+        XCTAssertEqual(models.state(.supertonic), .failed("cannot run"))
+        XCTAssertEqual(models.state(.speech), .ready)
+        XCTAssertTrue(models.isReady)
     }
 }
