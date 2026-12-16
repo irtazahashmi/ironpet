@@ -621,26 +621,21 @@ kbd {
 .works-strip {
   max-width: var(--page);
   margin: 0 auto;
-  padding: 20px 24px 36px;
+  padding: 52px 24px 36px;
 }
 
 .works-strip-inner {
   display: grid;
   justify-items: center;
   text-align: center;
-  gap: 14px;
-  padding: 26px 24px;
-  border-radius: 20px;
-  border: 1px solid var(--line);
-  background: var(--surface-raised);
+  gap: 24px;
 }
 
 .works-strip-label {
   font-family: var(--font-body);
-  font-size: 13px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: -0.005em;
   color: var(--muted);
 }
 
@@ -648,26 +643,58 @@ kbd {
   list-style: none;
   margin: 0;
   padding: 0;
+  max-width: 1040px;
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 8px;
+  gap: 10px 38px;
 }
 
 .works-strip-list li {
-  padding: 7px 14px;
-  border-radius: 999px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  color: var(--ink);
-  font-family: var(--font-display);
-  font-size: 14.5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 44px;
+  white-space: nowrap;
+  color: color-mix(in srgb, var(--ink) 82%, var(--muted));
+  font-family: var(--font-body);
+  font-size: 17px;
   font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
-.works-strip-sub {
-  font-size: 14.5px;
-  color: var(--muted);
+.works-logo {
+  width: 21px;
+  height: 21px;
+  flex: none;
+  color: var(--ink);
+}
+
+.works-logo-fill {
+  fill: currentColor;
+}
+
+.works-logo-stroke {
+  fill: none;
+  stroke: currentColor;
+}
+
+@media (max-width: 640px) {
+  .works-strip {
+    padding: 36px 16px 24px;
+  }
+  .works-strip-list {
+    gap: 4px 22px;
+  }
+  .works-strip-list li {
+    height: 40px;
+    font-size: 15.5px;
+    gap: 8px;
+  }
+  .works-logo {
+    width: 19px;
+    height: 19px;
+  }
 }
 
 /* Demo desktop */

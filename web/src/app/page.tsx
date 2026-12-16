@@ -9,10 +9,11 @@ import { HowItWorks } from "@/components/HowItWorks";
 import { InstallSection } from "@/components/InstallSection";
 import { RepoProofCard } from "@/components/RepoProofCard";
 import { UseCaseShowcase } from "@/components/UseCaseShowcase";
+import { WorksWithStrip } from "@/components/WorksWithStrip";
 import { formatPercent, getBenchmarks, poisonedMemoryCount } from "@/lib/benchmarks";
 import { getFaq } from "@/lib/content";
 import { latestRelease } from "@/lib/release";
-import { agents, site } from "@/lib/site";
+import { site } from "@/lib/site";
 
 const fallbackGuarantees = [
   {
@@ -122,21 +123,7 @@ export default async function Home() {
       </section>
 
       {/* 2. Works-with strip */}
-      <section className="works-strip" aria-labelledby="works-with-title">
-        <div className="works-strip-inner">
-          <h2 id="works-with-title" className="works-strip-label">
-            Works with the AI you already use
-          </h2>
-          <ul className="works-strip-list">
-            {agents.map((agent) => (
-              <li key={agent}>{agent}</li>
-            ))}
-          </ul>
-          <p className="works-strip-sub">
-            Connects to the tools already signed in on your Mac. No extra AI subscription.
-          </p>
-        </div>
-      </section>
+      <WorksWithStrip />
 
       {/* 3. How it works */}
       <section className="section" id="how" aria-labelledby="how-title">
