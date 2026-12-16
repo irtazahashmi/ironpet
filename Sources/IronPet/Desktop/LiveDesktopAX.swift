@@ -584,7 +584,9 @@ final class LiveDesktopOpener: DesktopOpener {
     }
 
     func processes(ofBundle bundleId: String) -> [Int32] {
-        NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).filter { !$0.isTerminated }.map(\.processIdentifier)
+        // A background-only process (a headless automation browser) is not a second browser the user could mean.
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
+            .filter { !$0.isTerminated && $0.activationPolicy != .prohibited }.map(\.processIdentifier)
     }
 
     private static func code(_ text: String) -> OSType { text.utf8.reduce(0) { ($0 << 8) | OSType($1) } }
@@ -603,9 +605,28 @@ final class LiveDesktopOpener: DesktopOpener {
     }
 
     /// Sends the event to the process id and reports whether the app answered without an error number.
-    private static func send(_ event: NSAppleEventDescriptor) -> Bool {
-        guard let reply = try? event.sendEvent(options: [.waitForReply], timeout: 5) else { return false }
-        return (reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? 0) == 0
+    private static func send(_ event: NSAppleEventDescriptor, what: String = "Apple event") -> Bool {
+        do {
+            let reply = try event.sendEvent(options: [.waitForReply], timeout: 5)
+            let number = reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? 0
+            if number != 0 { appleEventLog.notice("\(what) failed, error number \(number)") }
+            return number == 0
+        } catch {
+            appleEventLog.notice("\(what) could not be sent: \((error as NSError).code)")
+            return false
+        }
+    }
+
+    private static let appleEventLog = Log(subsystem: "com.ironpet", category: "desktop-apple-event")
+
+    /// The class codes of a browser's tab. Chrome's is 'CrTb' (its scripting dictionary), others use the standard 'ctab'. They are
+    /// tried in turn and the first one that works stops the loop, so a second tab never opens.
+    private static let tabClassCodes = ["CrTb", "ctab"]
+
+    /// "every": an absolute ordinal, not an enum.
+    private static func every() -> NSAppleEventDescriptor {
+        var all = CFSwapInt32HostToBig(code("all "))
+        return NSAppleEventDescriptor(descriptorType: DescType(typeAbsoluteOrdinal), bytes: &all, length: MemoryLayout<UInt32>.size) ?? NSAppleEventDescriptor(enumCode: code("all "))
     }
 
     private static func event(_ id: OSType, pid: Int32) -> NSAppleEventDescriptor {
@@ -631,25 +652,29 @@ final class LiveDesktopOpener: DesktopOpener {
             let event = Self.event(kAESetData, pid: pid)
             event.setParam(address, forKeyword: AEKeyword(keyDirectObject))
             event.setParam(NSAppleEventDescriptor(string: url.absoluteString), forKeyword: AEKeyword(keyAEData))
-            if Self.send(event) { return true }
+            if Self.send(event, what: "Set the address (tab property \(tabProperty)) in process \(pid)") { return true }
         }
         return false
     }
 
     /// Sends "make new tab at end of tabs of window 1 with properties {URL: <address>}" to the process id.
     func openTab(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool {
-        guard Self.isProcess(pid, bundleId), let window = Self.frontWindow(),
-              let tabs = Self.specifier(want: "ctab", form: "indx", data: NSAppleEventDescriptor(enumCode: Self.code("all ")), container: window) else { return false }
-        let event = Self.event(kAECreateElement, pid: pid)
-        event.setParam(NSAppleEventDescriptor(typeCode: Self.code("ctab")), forKeyword: AEKeyword(keyAEObjectClass))
-        let place = NSAppleEventDescriptor.record()
-        place.setDescriptor(NSAppleEventDescriptor(enumCode: Self.code("end ")), forKeyword: AEKeyword(keyAEPosition))
-        place.setDescriptor(tabs, forKeyword: AEKeyword(keyAEObject))
-        event.setParam(place.coerce(toDescriptorType: DescType(typeInsertionLoc)) ?? place, forKeyword: AEKeyword(keyAEInsertHere))
-        let properties = NSAppleEventDescriptor.record()
-        properties.setDescriptor(NSAppleEventDescriptor(string: url.absoluteString), forKeyword: AEKeyword(Self.code("URL ")))
-        event.setParam(properties, forKeyword: AEKeyword(keyAEPropData))
-        return Self.send(event)
+        guard Self.isProcess(pid, bundleId) else { return false }
+        for tabClass in Self.tabClassCodes {
+            guard let window = Self.frontWindow(),
+                  let tabs = Self.specifier(want: tabClass, form: "indx", data: Self.every(), container: window) else { continue }
+            let event = Self.event(kAECreateElement, pid: pid)
+            event.setParam(NSAppleEventDescriptor(typeCode: Self.code(tabClass)), forKeyword: AEKeyword(keyAEObjectClass))
+            let place = NSAppleEventDescriptor.record()
+            place.setDescriptor(NSAppleEventDescriptor(enumCode: Self.code("end ")), forKeyword: AEKeyword(keyAEPosition))
+            place.setDescriptor(tabs, forKeyword: AEKeyword(keyAEObject))
+            event.setParam(place.coerce(toDescriptorType: DescType(typeInsertionLoc)) ?? place, forKeyword: AEKeyword(keyAEInsertHere))
+            let properties = NSAppleEventDescriptor.record()
+            properties.setDescriptor(NSAppleEventDescriptor(string: url.absoluteString), forKeyword: AEKeyword(Self.code("URL ")))
+            event.setParam(properties, forKeyword: AEKeyword(keyAEPropData))
+            if Self.send(event, what: "Open a tab (class \(tabClass)) in process \(pid)") { return true }
+        }
+        return false
     }
 
     func open(_ url: URL, inBrowser bundleId: String?) -> Bool {
