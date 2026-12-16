@@ -47,6 +47,8 @@ package final class DesktopAgent {
     /// Where the timing table goes. The app writes it to ironpet's log.
     package var writeLog: (String) -> Void = { _ in }
     package var now: () -> Date = { Date() }
+    /// Sleeps for a number of seconds. A test replaces it to move `now` instead of waiting.
+    package var sleeper: (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }
     package var maxTurns = 12
     /// Blind actions (drag and click_at) allowed before a screenshot shows what they did.
     package var blindLimit = 3
@@ -75,6 +77,10 @@ package final class DesktopAgent {
     private var actionLog: [String] = []
     /// Holds the model's actions of a request the live session started before the user was sure to be done.
     private var gate: DesktopActionGate?
+    /// A wait_for_reply ran this turn. The model wrote the rest of the turn without knowing the reply, so the rest does not run.
+    private var replyUnread = false
+    /// The agent watches for a reply. Nothing is pressed, so the user's input does not pause it.
+    private var waiting = false
 
     /// Whisper writes these for silence and noise. They are never requests.
     private static let phantoms: Set<String> = ["", "thank you", "thanks for watching", "thank you for watching", "you", "bye", "okay"]
@@ -172,7 +178,8 @@ package final class DesktopAgent {
 
     /// The user's own keyboard or mouse. Pauses a running request, or stops it on Esc twice.
     package func receive(_ event: DesktopInputGuard.Event) {
-        switch input.handle(event, at: now(), running: state == .thinking || state == .acting || state == .paused, confirming: state == .confirming) {
+        switch input.handle(event, at: now(), running: state == .thinking || state == .acting || state == .paused, confirming: state == .confirming,
+                            waiting: waiting) {
         case .none: break
         case .pause: pause()
         case .stop: stop(reason: "Esc twice")
@@ -246,6 +253,7 @@ package final class DesktopAgent {
             await waitIfPaused()
             if stopped { return DesktopAgentResult(kind: .stopped, path: path, summary: "Stopped.") }
             turnResults = []
+            replyUnread = false
             setRunning(.thinking)
             onStatus("Thinking")
             let started = now()
@@ -308,6 +316,8 @@ package final class DesktopAgent {
         if stopped { return DesktopToolResult(text: "stopped by the user", isError: true) }
         if let gate, await gate.wait() == false { return DesktopToolResult(text: "stopped by the user", isError: true) }
         if call.malformed { return DesktopToolResult(text: "error: tool input was not valid JSON", isError: true) }
+        if replyUnread { return DesktopToolResult(text: "skipped: read the reply first, then decide", isError: true, how: "skipped") }
+        if call.name == "wait_for_reply" { return await waitForReply(call) }
         if call.name == "done" {
             let summary = (call.args["summary"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Done."
             finished = summary
@@ -338,6 +348,28 @@ package final class DesktopAgent {
         return await perform(call, label: "action \(call.name)", approved: approved)
     }
 
+    /// Watches the window for a reply with no model call. The state stays acting, and `waiting` keeps the user's input from pausing it.
+    private func waitForReply(_ call: DesktopToolCall) async -> DesktopToolResult {
+        guard screen.unavailable == nil else { return DesktopToolResult(text: "error: \(screen.unavailable ?? "")", isError: true) }
+        setRunning(.acting)
+        onStatus("Waiting for the reply…")
+        waiting = true
+        showMarker(nil)
+        let started = now()
+        let outcome = await DesktopReplyWatcher.watch(
+            limit: DesktopReplyWatcher.limit(from: call.args["seconds"]),
+            read: { [screen] app in await screen.readLines(app: app) },
+            now: { [weak self] in self?.now() ?? Date() },
+            sleep: { [sleeper] seconds in await sleeper(seconds) },
+            shouldStop: { [weak self] in (self?.stopped ?? true) || Task.isCancelled })
+        waiting = false
+        onStatus("Working")
+        replyUnread = true
+        let failed = outcome.ending == .noWindow || outcome.ending == .stopped
+        timing.add("action wait_for_reply", since: started, note: "\(outcome.lines.count) new lines, \(outcome.ending)")
+        return DesktopToolResult(text: outcome.text, isError: failed, how: "waited for the reply")
+    }
+
     private func perform(_ call: DesktopToolCall, label: String, approved: Bool = false) async -> DesktopToolResult {
         let started = now()
         let result = await screen.perform(call, approved: approved) { [weak self] question in
@@ -366,6 +398,7 @@ package final class DesktopAgent {
         onStatus(question)
         let started = now()
         let yes = stopped ? false : await confirm(question)
+        input.confirmed(at: now())
         timing.add("confirm", since: started, note: yes ? "allowed" : "declined")
         if !yes { declined = !stopped }
         if state == .confirming { state = before }

@@ -41,6 +41,9 @@ package protocol DesktopScreen: AnyObject {
     func reset()
     /// Reads the front window. Element ids stay the same for the whole request.
     func readTree() async -> DesktopTree
+    /// The text lines of a window, for watching a reply. Reads `app` (a name from an earlier read), or the app in front for nil. Nil
+    /// when the window cannot be read.
+    func readLines(app: String?) async -> DesktopLines?
     /// What `call` would touch, read before it runs.
     func target(of call: DesktopToolCall) async -> DesktopTarget
     /// Runs `call`. `approved` says the user already said yes, so the screen must not ask again. `ask` is how the screen asks for

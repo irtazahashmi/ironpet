@@ -72,7 +72,7 @@ final class AnthropicDesktopProviderTests: XCTestCase {
         XCTAssertEqual((json["thinking"] as? [String: Any])?["type"] as? String, "disabled")
         XCTAssertEqual((json["output_config"] as? [String: Any])?["effort"] as? String, "low")
         let tools = try XCTUnwrap(json["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 14, "the prototype's 14 tools")
+        XCTAssertEqual(tools.count, 15, "the prototype's 14 tools and wait_for_reply")
         XCTAssertTrue(tools.allSatisfy { $0["eager_input_streaming"] as? Bool == true })
         let system = try XCTUnwrap((json["system"] as? [[String: Any]])?.first)
         XCTAssertEqual(system["text"] as? String, "be quick")
@@ -125,6 +125,30 @@ final class AnthropicDesktopProviderTests: XCTestCase {
     }
 
     // MARK: The stream
+
+    func testWaitForReplyRunsOnlyAfterTheStreamEndsAndHoldsTheCallsAfterIt() async throws {
+        let transport = FakeTransport()
+        transport.batches = [
+            toolCall(index: 0, id: "a", name: "type_text", json: #"{"text": "status?"}"#) + toolCall(index: 1, id: "b", name: "wait_for_reply", json: "{}")
+                + toolCall(index: 2, id: "c", name: "done", json: #"{"summary": "x"}"#),
+            end(),
+        ]
+        let ran = LockedBox<[String]>([])
+        let turn = Task {
+            try await self.provider(transport).turn(history: [.user("go")], system: "s", tools: DesktopAgentTools.all) { call in
+                ran.append(call.name)
+                return DesktopToolResult(text: "ok")
+            }
+        }
+        for _ in 0..<500 where ran.value.isEmpty { try await Task.sleep(nanoseconds: 2_000_000) }
+        try await Task.sleep(nanoseconds: 100_000_000)
+        XCTAssertEqual(ran.value, ["type_text"], "the wait and the call after it do not run while the stream is open")
+        transport.release()
+        let result = try await turn.value
+        XCTAssertEqual(ran.value, ["type_text", "wait_for_reply", "done"], "in the model's order, after the stream ended")
+        XCTAssertEqual(result.calls.map(\.name), ["type_text", "wait_for_reply", "done"])
+        XCTAssertEqual(result.stopReason, "tool_use")
+    }
 
     func testAToolCallRunsTheMomentItFinishesStreamingNotWhenTheStreamEnds() async throws {
         let transport = FakeTransport()

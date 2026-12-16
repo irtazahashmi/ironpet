@@ -16,26 +16,33 @@ package struct DesktopInputGuard {
     package static let escapeCode: UInt16 = 53
     /// Two Esc presses this close together stop the request.
     package static let doubleEscape: TimeInterval = 0.6
+    /// After a question is answered the hand is still on the mouse, so for this long only the keyboard pauses.
+    package static let confirmGrace: TimeInterval = 2
     /// Smaller pointer moves are a jostled mouse, not the user taking over.
     package static let mouseTravel = 40.0
 
     private var lastEscape = Date.distantPast
     private var travel = 0.0
+    private var confirmedAt = Date.distantPast
 
     package init() {}
 
     /// `running` is true while the request thinks or acts. `confirming` is true while the pill asks a question, when typing the
     /// answer or moving the mouse to its button must not pause anything.
-    package mutating func handle(_ event: Event, at now: Date, running: Bool, confirming: Bool) -> Verdict {
+    /// `waiting` is true while the agent watches for a reply: nothing is pressed then, so the user may use the Mac, and only Esc twice
+    /// stops it.
+    package mutating func handle(_ event: Event, at now: Date, running: Bool, confirming: Bool, waiting: Bool = false) -> Verdict {
         if case .key(let code) = event, code == Self.escapeCode {
-            if now.timeIntervalSince(lastEscape) < Self.doubleEscape, running || confirming {
+            if now.timeIntervalSince(lastEscape) < Self.doubleEscape, running || confirming || waiting {
                 lastEscape = .distantPast
                 return .stop
             }
             lastEscape = now
             return .none
         }
-        guard running, !confirming else {
+        var keyDown = false
+        if case .key = event { keyDown = true }
+        guard running, !confirming, !waiting, keyDown || now.timeIntervalSince(confirmedAt) > Self.confirmGrace else {
             travel = 0
             return .none
         }
@@ -47,7 +54,14 @@ package struct DesktopInputGuard {
         return .pause
     }
 
+    /// A question was just answered.
+    package mutating func confirmed(at now: Date) {
+        confirmedAt = now
+        travel = 0
+    }
+
     package mutating func reset() {
+        confirmedAt = .distantPast
         travel = 0
         lastEscape = .distantPast
     }
