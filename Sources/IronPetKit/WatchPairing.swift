@@ -1,5 +1,7 @@
 import Foundation
+#if canImport(Darwin)
 import Observation
+#endif
 
 /// `POST /v1/devices/watch` request body sent by a paired iPhone to mint a separate device token for an Apple Watch.
 public struct WatchDeviceRequest: Codable, Equatable, Sendable {
@@ -152,6 +154,7 @@ public protocol WatchHandoffSession: AnyObject {
     func sendPairingMessage(_ message: [String: Any]) async throws
 }
 
+#if canImport(Darwin)
 /// Coordinates iPhone-side Apple Watch setup: requests a watch token from the Mac and hands it off to the watch.
 @MainActor
 @Observable
@@ -314,3 +317,4 @@ public final class WatchConnectionModel {
         lastError = nil
     }
 }
+#endif
