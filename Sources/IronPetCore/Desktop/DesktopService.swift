@@ -33,7 +33,8 @@ package final class DesktopService: @unchecked Sendable {
             approve: @escaping (DesktopApproval) async -> Bool = { _ in false },
             record: @escaping (DesktopActionRecord) -> Void = { _ in },
             now: @escaping () -> Date = { Date() },
-            clean: @escaping (String) -> String = { CaptureRedactor.redact($0).text }
+            clean: @escaping (String) -> String = { CaptureRedactor.redact($0).text },
+            settle: @escaping (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
         ) {
             self.ax = ax
             self.opener = opener
@@ -43,6 +44,7 @@ package final class DesktopService: @unchecked Sendable {
             self.record = record
             self.now = now
             self.clean = clean
+            self.settle = settle
         }
 
         package var ax: DesktopAX = IdleDesktopAX()
@@ -55,6 +57,8 @@ package final class DesktopService: @unchecked Sendable {
         package var now: () -> Date = { Date() }
         /// Redaction of every text that leaves ironpet, the same as for capture.
         package var clean: (String) -> String = { CaptureRedactor.redact($0).text }
+        /// Waits this many seconds, between the polls that check a window really came to the front. Tests make it instant.
+        package var settle: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
         /// Seconds. An agent asked for this read, so it may take longer than the background capture, which uses 0.2.
         package var budget = CaptureReadBudget(maxNodes: 6_000, maxTime: 1.0)
         package var ownBundleId = Bundle.main.bundleIdentifier ?? "com.ironpet.app"
@@ -90,6 +94,9 @@ package final class DesktopService: @unchecked Sendable {
     fileprivate var openMenu: CaptureApp?
     fileprivate var openMenuElement: DesktopElement?
     private static let maxEntries = 20_000
+    /// A system-wide Cmd+Tab or Cmd+backtick may have changed the front app, so the next action reads it first.
+    private let switchLock = NSLock()
+    private var switchPending = false
 
     package init(_ dependencies: Dependencies) { deps = dependencies }
 
@@ -100,6 +107,7 @@ package final class DesktopService: @unchecked Sendable {
         guard deps.enabled() else {
             return .failure(Failure(message: "Desktop control is off. The user turns it on in ironpet Settings under Screen."))
         }
+        if let failure = frontAfterSwitchFailure() { return .failure(failure) }
         switch name {
         case "desktop_snapshot":
             return await onQueue { self.snapshot(app: text("app"), window: text("window"), root: text("root"), role: text("role"), text: text("text"),
@@ -179,18 +187,25 @@ package final class DesktopService: @unchecked Sendable {
     }
 
     /// Whether an app to open runs as several processes: then the one in front is used by its pid, and with none in front nothing opens.
-    package enum ProcessCheck: Equatable { case single, inFront(String), ambiguous(String) }
+    package enum ProcessCheck: Equatable {
+        case single, inFront(String), ambiguous(String)
+        /// Several real processes and none in front: this one was used last. A headless helper an automation started never counts.
+        case chosen(pid: Int32, name: String)
+    }
 
     package func processCheck(_ name: String) async -> ProcessCheck {
         await onQueue {
-            let lookup = self.findApp(name)
-            if let app = lookup.app {
-                let wanted = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-                let same = self.deps.ax.runningApps().filter { $0.bundleId.lowercased() == wanted || $0.name.lowercased() == wanted }
-                return same.count > 1 ? .inFront(app.name) : .single
+            let wanted = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            let same = wanted.isEmpty ? [] : self.deps.ax.runningApps().filter { $0.bundleId.lowercased() == wanted || $0.name.lowercased() == wanted }
+            guard same.count > 1 else { return .single }
+            if let front = self.deps.ax.frontmostApp(), let match = same.first(where: { $0.pid == front.pid }) { return .inFront(match.name) }
+            let pids = Set(same.map(\.pid))
+            if let pid = DesktopAppChoice.process(among: self.deps.ax.processInfos().filter { pids.contains($0.pid) }),
+               let match = same.first(where: { $0.pid == pid }) {
+                return .chosen(pid: pid, name: match.name)
             }
-            if let failure = lookup.failure, failure.message.contains("several processes") { return .ambiguous(failure.message) }
-            return .single
+            return .ambiguous(self.findApp(name).failure?.message
+                               ?? "\(same[0].name) runs as several processes and none is in front. Name the window you mean.")
         }
     }
 
@@ -199,6 +214,12 @@ package final class DesktopService: @unchecked Sendable {
         if let failure = ready() { return .failure(failure) }
         let lookup = findApp(query)
         guard let app = lookup.app else { return .failure(lookup.failure ?? Failure(message: "no running app matches \(query).")) }
+        return capture(process: app, window: wanted)
+    }
+
+    /// Reads a window of exactly this process, for when the process is already known (a menu bar item belongs to one).
+    private func capture(process app: CaptureApp, window wanted: String?) -> Result<Snapshot, Failure> {
+        if let failure = ready() { return .failure(failure) }
         if let failure = checkApp(app) { return .failure(failure) }
         let windows = deps.ax.windows(of: app)
         let chosen: DesktopWindowInfo?
@@ -215,7 +236,9 @@ package final class DesktopService: @unchecked Sendable {
         return read(app: app, window: chosen, windows: windows)
     }
 
-    private func read(app: CaptureApp, window: DesktopWindowInfo, windows: [DesktopWindowInfo]) -> Result<Snapshot, Failure> {
+    /// `page` is false for a menu or a menu bar item, which is not a web page: the rule that a browser window without a readable address
+    /// is refused does not apply to it.
+    private func read(app: CaptureApp, window: DesktopWindowInfo, windows: [DesktopWindowInfo], page: Bool = true) -> Result<Snapshot, Failure> {
         if deps.privacy.isPrivateWindow(app: app, title: window.title) {
             return .failure(Failure(message: "ironpet does not read or act on a private browser window."))
         }
@@ -226,7 +249,14 @@ package final class DesktopService: @unchecked Sendable {
         // The same address and host rules as capture, so a denied page is never read or operated.
         let url = CaptureText.pageURL(in: prepared.tree)
         let probe = WindowRead(app: app, title: window.title, url: url, root: prepared.tree, windowID: window.windowID)
-        if let skip = deps.privacy.check(probe, now: deps.now()) {
+        let skip = page ? deps.privacy.check(probe, now: deps.now())
+            : (deps.privacy.checkApp(app, now: deps.now()) ?? (deps.privacy.isPrivateWindow(app: app, title: window.title) ? CaptureSkip.privateWindow : nil)
+                ?? url.flatMap { CaptureFloor.checkURL(bundleId: app.bundleId, raw: $0) }) // a menu that shows a page address still obeys the address rules
+        if let skip {
+            if skip == .unsafeURL, url == nil {
+                // A browser window behind another has no page in its tree, so its address cannot be checked. That is refused on purpose.
+                return .failure(Failure(message: "ironpet does not read or act on this window: the address of this browser window cannot be read while it is behind another window. Bring it to the front with focus_window, then read it."))
+            }
             return .failure(Failure(message: "ironpet does not read or act on this window: \(skip)."))
         }
         let title = deps.clean(window.title ?? "")
@@ -330,7 +360,7 @@ package final class DesktopService: @unchecked Sendable {
                 return .failure(Failure(message: "ironpet has no Screen Recording access. The user allows it in System Settings > Privacy & Security > Screen Recording."))
             }
             guard shot.window.windowID != nil, let png = deps.ax.screenshot(of: shot.window, app: shot.app) else {
-                return .failure(Failure(message: "could not take a picture of that window. It may be off screen, minimized or not fully drawn."))
+                return .failure(Failure(message: self.pictureFailure()))
             }
             lastShotFrame = deps.ax.frame(of: shot.window.element)
             return .success(.image(png, caption: "\(shot.app.name): \(shot.window.title ?? "window")"))
@@ -840,6 +870,15 @@ private extension DesktopService {
         if now.secure { return stop("ironpet never acts on a password field.") }
         if plan.reason == nil, DesktopSafety.keyApprovalReason(plan.stroke, element: now.shown, window: plan.windowTitle) != nil {
             return stop("the focus changed while the key was prepared. Try again.")
+        }
+        if DesktopSystemKeys.isSystemWide(plan.stroke) {
+            guard let poster = deps.ax.systemKeyPoster, poster.post(DesktopSystemKeys.sequence(for: plan.stroke)) else {
+                keyLog(plan.app, plan.windowTitle, plan.stroke, plan.focus, .failed, note: "the system-wide key could not be posted")
+                return .failure(Failure(message: "\(plan.stroke.label) could not be sent to the system. Use focus_window or open_app to switch."))
+            }
+            markSwitchPending()
+            keyLog(plan.app, plan.windowTitle, plan.stroke, plan.focus, .done, note: "sent system-wide from \(plan.app.name)")
+            return .success(.value(["ok": true, "action": "key \(plan.stroke.label)", "app": plan.app.name, "note": DesktopSystemKeys.afterNote]))
         }
         guard deps.ax.post(plan.stroke, to: plan.app) else {
             keyLog(plan.app, plan.windowTitle, plan.stroke, plan.focus, .failed, note: "the key could not be posted")
@@ -1401,6 +1440,7 @@ extension DesktopService {
     /// Reads the front window, or the first window of `app` (a bundle id or name) when one is given.
     package func readFront(app named: String? = nil) async -> Result<DesktopFrontRead, Failure> {
         guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        if let failure = frontAfterSwitchFailure() { return .failure(failure) }
         return await onQueue {
             if let failure = self.ready() { return .failure(failure) }
             var query = named
@@ -1433,6 +1473,7 @@ extension DesktopService {
     /// Types `text` into whatever has the keyboard focus in the app, as key events to that app only. Refuses a password field.
     package func typeFocused(app query: String, text: String) async -> Result<DesktopOutput, Failure> {
         guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        if let failure = frontAfterSwitchFailure() { return .failure(failure) }
         return await onQueue {
             if let failure = self.ready() { return .failure(failure) }
             let lookup = self.findApp(query)
@@ -1469,6 +1510,7 @@ extension DesktopService {
     /// and the user is asked once when either end is risky.
     package func drag(app query: String, window: String? = nil, from: DesktopDragEnd, to: DesktopDragEnd, pixels: (from: DesktopPoint, to: DesktopPoint)? = nil) async -> Result<DesktopOutput, Failure> {
         guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        if let failure = frontAfterSwitchFailure() { return .failure(failure) }
         func target(_ end: DesktopDragEnd) -> MouseTarget {
             switch end {
             case .ref(let ref): return .ref(ref)
@@ -1523,6 +1565,13 @@ package final class DesktopCancelFlag: @unchecked Sendable {
 
 // MARK: Windows, displays and the menu bar
 
+/// What bringing a window to the front did.
+package struct DesktopFocusResult: Equatable {
+    package var app: String
+    package var title: String
+    package var restored: Bool
+}
+
 /// One line of the menu bar list.
 package struct DesktopMenuBarListing: Equatable {
     package var handle: Int
@@ -1545,6 +1594,70 @@ extension DesktopService {
             if let failure = self.ready() { return .failure(failure) }
             return .success(DesktopWindowList.build(self.deps.ax.allWindows(), displays: self.deps.ax.displays(), allowed: self.windowAllowed))
         }
+    }
+
+    /// Brings one listed window to the front: the exact window, not only its app. A minimised window is restored. It reports success only
+    /// when the window really is in front afterwards. Excluded apps, password managers, private windows and denied addresses are refused
+    /// as they are for reading.
+    package func focusWindow(_ listing: DesktopWindowListing) async -> Result<DesktopFocusResult, Failure> {
+        guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        if let failure = frontAfterSwitchFailure() { return .failure(failure) }
+        return await onQueue { self.focus(window: listing) }
+    }
+
+    private func focus(window listing: DesktopWindowListing) -> Result<DesktopFocusResult, Failure> {
+        if let failure = ready() { return .failure(failure) }
+        func record(_ app: String, _ title: String, _ outcome: DesktopActionRecord.Outcome, _ note: String) {
+            deps.record(DesktopActionRecord(at: deps.now(), app: app, window: title, role: "Window", name: "", action: "focus_window", outcome: outcome, note: note))
+        }
+        func stop(_ app: String, _ title: String, _ outcome: DesktopActionRecord.Outcome, _ message: String) -> Result<DesktopFocusResult, Failure> {
+            record(app, title, outcome, message)
+            return .failure(Failure(message: message))
+        }
+        guard let app = deps.ax.runningApps().first(where: { $0.pid == listing.pid }) else {
+            return stop(listing.app, "", .failed, "that window's app is no longer running.")
+        }
+        if let failure = checkApp(app) { return stop(app.name, "", .refused, failure.message) }
+        guard let window = deps.ax.windows(of: app).first(where: { $0.windowID == listing.windowID }) else {
+            return stop(app.name, "", .failed, "that window is gone, or Accessibility cannot reach it because it is on another Space or in full screen. List the windows again.")
+        }
+        let title = deps.clean(window.title ?? listing.title)
+        if deps.privacy.isPrivateWindow(app: app, title: window.title) || deps.privacy.isPrivateWindow(app: app, title: listing.title) {
+            return stop(app.name, title, .refused, "ironpet does not read or act on a private browser window.")
+        }
+        // A denied address stops the raise too. A window whose address cannot be read (behind another window, minimised) does not: raising
+        // reads nothing, and the read after it is the one that applies the rule for an unreadable address.
+        if let live = deps.ax.read(app: app, window: window, budget: deps.budget),
+           let url = CaptureText.pageURL(in: CaptureTree.prepare(live.root, clean: deps.clean, cleanURL: CaptureURL.redact).tree),
+           let skip = CaptureFloor.checkURL(bundleId: app.bundleId, raw: url) {
+            return stop(app.name, title, .refused, "ironpet does not read or act on this window: \(skip).")
+        }
+        var restored = false
+        if deps.ax.boolean("AXMinimized", of: window.element) == true {
+            guard deps.ax.setBoolean("AXMinimized", to: false, on: window.element) else {
+                return stop(app.name, title, .failed, "\"\(title)\" is minimised and could not be restored.")
+            }
+            restored = true
+        }
+        // Raise first, activate the process, then raise again: activating can bring the app's previous key window forward.
+        _ = deps.ax.focus(window.element)
+        deps.ax.activate(app)
+        _ = deps.ax.focus(window.element)
+        for attempt in 0..<6 {
+            if isInFront(window: window, of: app) {
+                record(app.name, title, .done, restored ? "restored and brought to the front" : "brought to the front")
+                return .success(DesktopFocusResult(app: app.name, title: title, restored: restored))
+            }
+            if attempt < 5 { deps.settle(0.15) }
+        }
+        return stop(app.name, title, .failed, "\"\(title)\" of \(app.name) did not come to the front. It may be on another Space or in full screen, which ironpet cannot switch to. Nothing else was changed.")
+    }
+
+    /// The window's app is in front, it is the app's focused window, and when it is on screen it is the top window of the app.
+    private func isInFront(window: DesktopWindowInfo, of app: CaptureApp) -> Bool {
+        guard deps.ax.isFrontmost(app), let id = window.windowID,
+              deps.ax.windows(of: app).first(where: \.focused)?.windowID == id else { return false }
+        return deps.ax.allWindows().first(where: { $0.windowID == id })?.isFront ?? true
     }
 
     /// Reads another window without bringing it to the front. The element refs belong to that window.
@@ -1589,7 +1702,7 @@ extension DesktopService {
                 return .failure(Failure(message: "ironpet has no Screen Recording access. The user allows it in System Settings > Privacy & Security > Screen Recording."))
             }
             guard let png = self.deps.ax.screenshot(of: chosen, app: app) else {
-                return .failure(Failure(message: "could not take a picture of that window. It may be off screen, minimized or not fully drawn."))
+                return .failure(Failure(message: self.pictureFailure()))
             }
             self.setShotFrame(self.deps.ax.frame(of: chosen.element))
             return .success(png)
@@ -1659,14 +1772,14 @@ extension DesktopService {
                 self.openMenuElement = menu
                 if let menu {
                     let info = DesktopWindowInfo(title: item.title, windowID: nil, focused: true, element: menu)
-                    switch self.read(app: item.app, window: info, windows: []) {
+                    switch self.read(app: item.app, window: info, windows: [], page: false) {
                     case .failure(let failure): return .failure(failure)
                     case .success(let shot):
                         return .success(DesktopFrontRead(app: shot.app, windowTitle: item.title, windowFrame: self.deps.ax.frame(of: menu), tree: shot.tree, elements: shot.elements))
                     }
                 }
                 // No menu: the item opened a window (a popover). Read the app's front window.
-                switch self.capture(app: item.app.bundleId.isEmpty ? item.app.name : item.app.bundleId, window: nil) {
+                switch self.capture(process: item.app, window: nil) {
                 case .failure(let failure): return .failure(failure)
                 case .success(let shot):
                     return .success(DesktopFrontRead(app: shot.app, windowTitle: self.deps.clean(shot.window.title ?? ""),
@@ -1706,6 +1819,27 @@ extension DesktopService {
         }
     }
 
+    fileprivate func markSwitchPending() { switchLock.lock(); switchPending = true; switchLock.unlock() }
+
+    /// After a system-wide Cmd+Tab or Cmd+backtick the front app may be another one. The next action reads it first, and an app the
+    /// privacy rules refuse stops the action. The check repeats until the front app is allowed.
+    fileprivate func frontAfterSwitchFailure() -> Failure? {
+        switchLock.lock(); let pending = switchPending; switchLock.unlock()
+        guard pending else { return nil }
+        func clear() { switchLock.lock(); switchPending = false; switchLock.unlock() }
+        guard let front = deps.ax.frontmostApp() else { clear(); return nil }
+        if let failure = checkApp(front) {
+            deps.record(DesktopActionRecord(at: deps.now(), app: front.name, window: "", role: "", name: "", action: "front app after switch", outcome: .refused, note: failure.message))
+            return Failure(message: "\(failure.message) It is in front now, so nothing was done. Switch to another app first.")
+        }
+        clear()
+        return nil
+    }
+
+    fileprivate func pictureFailure() -> String {
+        "could not take a picture of that window" + (deps.ax.lastScreenshotProblem.map { ": \($0)." } ?? ". It may be off screen, minimized or not fully drawn.")
+    }
+
     /// Records what the user asked an app to open and how the name was matched.
     package func recordAppOpen(requested: String, outcome: DesktopActionRecord.Outcome, note: String) {
         deps.record(DesktopActionRecord(at: deps.now(), app: requested, window: "", role: "", name: "", action: "open_app", outcome: outcome, note: note))
@@ -1715,7 +1849,7 @@ extension DesktopService {
     fileprivate func readWithoutWindow(_ app: CaptureApp) -> Result<DesktopFrontRead, Failure> {
         if let item = deps.ax.statusItems(of: app).first {
             let info = DesktopWindowInfo(title: item.title, windowID: nil, focused: true, element: item.element)
-            if case .success(let shot) = read(app: app, window: info, windows: []) {
+            if case .success(let shot) = read(app: app, window: info, windows: [], page: false) {
                 return .success(DesktopFrontRead(app: app, windowTitle: "menu bar item " + deps.clean(item.title), windowFrame: deps.ax.frame(of: item.element),
                                                  tree: shot.tree, elements: shot.elements))
             }

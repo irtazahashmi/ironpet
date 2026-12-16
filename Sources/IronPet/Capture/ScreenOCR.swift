@@ -26,15 +26,40 @@ enum ScreenOCR {
         return lines.map(\.text)
     }
 
+    private static let problemLock = NSLock()
+    private static var problem: String?
+
+    /// Why the last window or display picture failed, in a few words, or nil when it worked. The window tools put it in their error, so
+    /// the log says which step failed.
+    static var lastProblem: String? {
+        problemLock.lock(); defer { problemLock.unlock() }
+        return problem
+    }
+
+    private static func setProblem(_ text: String?) {
+        problemLock.lock(); problem = text; problemLock.unlock()
+    }
+
     /// A screenshot of the window `id`, which must belong to `pid`, taken without writing a file. Blocks the calling thread, so it must not be the main one.
     static func screenshot(ofWindow id: CGWindowID, ownedBy pid: pid_t, timeout: TimeInterval = 3) -> CGImage? {
-        guard CGPreflightScreenCaptureAccess() else { return nil }
+        setProblem(nil)
+        guard CGPreflightScreenCaptureAccess() else { setProblem("Screen Recording access is off"); return nil }
         let done = DispatchSemaphore(value: 0)
         let box = ImageBox()
         Task.detached {
             defer { done.signal() }
-            guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
-                  let window = content.windows.first(where: { $0.windowID == id && $0.owningApplication?.processID == pid && $0.frame.width > 1 }) else { return }
+            // A window that another window covers, or that is not on this Space, is missing from the on-screen list on some systems, so
+            // the full list is tried when the first one lacks it.
+            var found: SCWindow?
+            for onScreenOnly in [true, false] {
+                guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: onScreenOnly) else {
+                    setProblem("the system would not list the windows it can capture")
+                    return
+                }
+                found = content.windows.first(where: { $0.windowID == id && $0.owningApplication?.processID == pid && $0.frame.width > 1 })
+                if found != nil { break }
+            }
+            guard let window = found else { setProblem("the system does not list this window for capture (it may be minimised, on another Space or closed)"); return }
             let filter = SCContentFilter(desktopIndependentWindow: window)
             // The window's own size in points times the display's pixels per point. A fixed 2 drew the window in the top-left quarter
             // of the picture on a display with scale 1.
@@ -47,11 +72,14 @@ enum ScreenOCR {
             configuration.height = size.height
             configuration.showsCursor = false
             configuration.ignoreShadowsSingleWindow = true // the picture is the window's frame, so a pixel maps to a point
-            guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration),
-                  filled(image) else { return }
+            guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration) else {
+                setProblem("the capture call failed")
+                return
+            }
+            guard filled(image) else { setProblem("the window is only partly drawn, so the picture would put pixels at the wrong place"); return }
             box.image = image
         }
-        guard done.wait(timeout: .now() + timeout) == .success else { return nil }
+        guard done.wait(timeout: .now() + timeout) == .success else { setProblem("the capture took more than \(Int(timeout)) seconds"); return nil }
         return box.image
     }
 

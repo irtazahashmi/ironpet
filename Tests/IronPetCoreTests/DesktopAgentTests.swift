@@ -333,6 +333,41 @@ final class DesktopAgentTests: XCTestCase {
         _ = await task?.value
     }
 
+    func testTheAgentsOwnSystemWideKeySequenceDoesNotPauseButTheUsersKeyStill() async throws {
+        provider = FakeProvider([[call("press", ["id": 2]), call("press", ["id": 2])], [done()]])
+        var states: [DesktopAgent.State] = []
+        let stroke = try XCTUnwrap(try? DesktopKeys.parse("cmd+tab").get())
+        screen.during = { [unowned self] _ in
+            guard screen.performed.count == 1 else { return }
+            for event in DesktopSystemKeys.sequence(for: stroke) { agent.receive(.key(code: event.keyCode), userData: event.marker) }
+            states.append(agent.state)
+            agent.receive(.key(code: 0)) // the user's own key
+        }
+        let task = agent.start(transcript: "go")
+        await waitUntil("paused by the user's own key") { self.agent.state == .paused }
+        XCTAssertNotEqual(states.first, .paused, "the agent's own Cmd+Tab did not pause it")
+        agent.resume()
+        _ = await task?.value
+    }
+
+    // MARK: S128
+
+    func testAFailedActionsLogLineHasItsReason() async {
+        screen.result = { _ in DesktopToolResult(text: "error: no scroll area to scroll", isError: true) }
+        let result = await run("scroll down")
+        XCTAssertNotEqual(result.kind, .done)
+        let table = logged.first ?? ""
+        let row = table.split(separator: "\n").first { $0.hasPrefix("action scroll") }.map(String.init) ?? table
+        XCTAssertTrue(row.contains("failed: no scroll area to scroll"), row)
+        XCTAssertFalse(row.contains("error:"), "the lead is dropped")
+    }
+
+    func testAFailureWithNoTextStillSaysSo() {
+        XCTAssertEqual(DesktopAgent.reason(of: DesktopToolResult(text: "", isError: true)), "no reason given")
+        let long = DesktopAgent.reason(of: DesktopToolResult(text: "error: " + String(repeating: "x", count: 400), isError: true))
+        XCTAssertEqual(long.count, 160)
+    }
+
     func testAnySmallMouseMoveDoesNotPauseButALargeOneDoes() async {
         provider = FakeProvider([[call("press", ["id": 2]), call("press", ["id": 2])], [done()]])
         screen.during = { [unowned self] _ in

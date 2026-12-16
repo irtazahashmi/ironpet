@@ -1,85 +1,145 @@
 import AppKit
+import ApplicationServices
 import IronPetCore
 
-/// Finds an app by name among the running and the installed ones and opens it.
+/// When each process last came to the front, so "open X" with two processes of X can pick the one used last.
+final class DesktopAppActivity: @unchecked Sendable { // safe: `last` is only read and written under `lock`
+    static let shared = DesktopAppActivity()
+
+    private let lock = NSLock()
+    private var last: [Int32: Date] = [:]
+
+    func noteActivated(_ pid: Int32) {
+        lock.lock(); last[pid] = Date(); lock.unlock()
+    }
+
+    func lastActivated(_ pid: Int32) -> Date? {
+        lock.lock(); defer { lock.unlock() }
+        return last[pid]
+    }
+
+    static func info(for app: NSRunningApplication, front: Int32?) -> DesktopProcessInfo {
+        DesktopProcessInfo(pid: app.processIdentifier, regular: app.activationPolicy == .regular, hidden: app.isHidden,
+                           frontmost: app.processIdentifier == front, lastActivated: shared.lastActivated(app.processIdentifier))
+    }
+}
+
+/// The Mac side of opening an app: NSWorkspace for what runs and what is installed, Accessibility for windows, an Apple event for the
+/// Dock click.
 @MainActor
-final class LiveDesktopAppLauncher: DesktopAppLauncher {
+final class LiveDesktopAppSystem: DesktopAppSystem {
     private static let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities",
                                   NSHomeDirectory() + "/Applications", "/System/Volumes/Preboot/Cryptexes/App/System/Applications"]
 
-    private struct Candidate {
-        var name: String
-        var url: URL
-    }
+    /// The installed apps are read from disk with their bundle ids, which is slower than a directory listing, so the list is kept
+    /// for a short time. Names are asked for while the user is still speaking.
+    private var installed: (at: Date, list: [DesktopAppCandidate])?
+    private static let installedLife: TimeInterval = 30
 
-    private static func stripped(_ name: String) -> String {
-        name.replacingOccurrences(of: ".app", with: "").trimmingCharacters(in: .whitespaces)
-    }
-
-    /// The running regular and accessory apps (a menu bar app has no Dock icon) and the installed ones, each once.
-    private func candidates() -> [Candidate] {
-        var list: [Candidate] = []
-        var seen = Set<String>()
-        func add(_ name: String, _ url: URL) {
-            guard seen.insert(url.path).inserted else { return }
-            list.append(Candidate(name: name, url: url))
-        }
+    func candidates() -> [DesktopAppCandidate] {
+        var list: [DesktopAppCandidate] = []
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
         for running in NSWorkspace.shared.runningApplications {
             let policy: DesktopAppPolicy = running.activationPolicy == .regular ? .regular : running.activationPolicy == .accessory ? .accessory : .prohibited
-            guard DesktopAppFilter.accepts(bundleId: running.bundleIdentifier ?? "", policy: policy), !CaptureFloor.deniesApp(running.bundleIdentifier ?? ""),
+            let bundleId = running.bundleIdentifier ?? ""
+            guard DesktopAppFilter.accepts(bundleId: bundleId, policy: policy), !CaptureFloor.deniesApp(bundleId),
                   let name = running.localizedName, let url = running.bundleURL else { continue }
-            add(name, url)
+            list.append(DesktopAppCandidate(name: name, bundleId: bundleId, path: url.path, menuBar: policy == .accessory,
+                                            processes: [DesktopAppActivity.info(for: running, front: front)]))
         }
+        return list + installedApps()
+    }
+
+    private func installedApps() -> [DesktopAppCandidate] {
+        if let installed, Date().timeIntervalSince(installed.at) < Self.installedLife { return installed.list }
+        var list: [DesktopAppCandidate] = []
         for folder in Self.folders {
             guard let items = try? FileManager.default.contentsOfDirectory(atPath: folder) else { continue }
             for item in items where item.hasSuffix(".app") {
                 // The name of a password manager never reaches the model, not even in a list of near matches.
                 guard !CaptureFloor.deniesApp(item.lowercased().replacingOccurrences(of: " ", with: "")) else { continue }
-                add(String(item.dropLast(4)), URL(fileURLWithPath: folder).appendingPathComponent(item))
+                let url = URL(fileURLWithPath: folder).appendingPathComponent(item)
+                list.append(DesktopAppCandidate(name: String(item.dropLast(4)), bundleId: Bundle(url: url)?.bundleIdentifier ?? "", path: url.path))
             }
         }
+        installed = (Date(), list)
         return list
     }
 
-    /// Only a name that is the same as an app's apart from case, spaces and punctuation. A partial or uncertain name is not an app yet,
-    /// so nothing opens while the user is still speaking.
-    func exists(_ name: String) -> Bool { DesktopNameMatch.exact(Self.stripped(name), among: candidates().map(\.name)) != nil }
-
-    func nameContinues(_ name: String) -> Bool {
-        let wanted = DesktopNameMatch.normalize(Self.stripped(name))
-        guard !wanted.isEmpty else { return false }
-        return candidates().contains { candidate in
-            let other = DesktopNameMatch.normalize(candidate.name)
-            return other.count > wanted.count && other.hasPrefix(wanted)
-        }
+    private func axApp(_ pid: Int32) -> AXUIElement? {
+        guard AXIsProcessTrusted() else { return nil }
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(root, 0.5)
+        return root
     }
 
-    func openResult(_ name: String) async -> DesktopAppOpen {
-        let all = candidates()
-        switch DesktopNameMatch.resolve(Self.stripped(name), candidates: all.map { [$0.name] }) {
-        case .match(let index):
-            guard let opened = await open(all[index].url) else { return .notFound(closest: [all[index].name]) }
-            return .opened(opened)
-        case .ambiguous(let indexes): return .ambiguous(indexes.map { all[$0].name })
-        case .none(let closest): return .notFound(closest: closest.map { all[$0].name })
-        }
+    private func windows(of pid: Int32) -> [AXUIElement]? {
+        guard let root = axApp(pid) else { return nil }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(root, "AXWindows" as CFString, &value) == .success else { return nil }
+        return value as? [AXUIElement]
     }
 
-    func open(_ name: String) async -> String? {
-        let all = candidates()
-        guard case .match(let index) = DesktopNameMatch.resolve(Self.stripped(name), candidates: all.map { [$0.name] }) else { return nil }
-        return await open(all[index].url)
+    private func isMinimised(_ window: AXUIElement) -> Bool {
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(window, "AXMinimized" as CFString, &value) == .success else { return false }
+        return (value as? Bool) == true
     }
 
-    private func open(_ url: URL) async -> String? {
+    func state(of pid: Int32) -> DesktopRunningState {
+        let app = NSRunningApplication(processIdentifier: pid)
+        let windows = windows(of: pid)
+        return DesktopRunningState(hidden: app?.isHidden ?? false, regular: app?.activationPolicy == .regular,
+                                   windows: windows?.count, minimised: windows?.filter(isMinimised).count)
+    }
+
+    func unhide(_ pid: Int32) { NSRunningApplication(processIdentifier: pid)?.unhide() }
+
+    func restoreMinimised(_ pid: Int32) {
+        guard let first = windows(of: pid)?.first(where: isMinimised) else { return }
+        AXUIElementSetAttributeValue(first, "AXMinimized" as CFString, kCFBooleanFalse)
+    }
+
+    func activate(_ pid: Int32) { NSRunningApplication(processIdentifier: pid)?.activate() }
+
+    func reopen(_ pid: Int32) {
+        let event = NSAppleEventDescriptor.appleEvent(withEventClass: AEEventClass(kCoreEventClass), eventID: AEEventID(kAEReopenApplication),
+                                                      targetDescriptor: NSAppleEventDescriptor(processIdentifier: pid),
+                                                      returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+        _ = try? event.sendEvent(options: [.noReply], timeout: 2)
+    }
+
+    func launch(_ path: String) async -> Int32? {
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.activates = true
-        guard let running = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration) else { return nil }
-        // The app is in front and has a window when the next tree is read.
-        for _ in 0..<40 where NSWorkspace.shared.frontmostApplication?.processIdentifier != running.processIdentifier {
+        return (try? await NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: configuration))?.processIdentifier
+    }
+
+    func waitForFront(_ pid: Int32) async -> Bool {
+        for _ in 0..<40 {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { return true }
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
-        try? await Task.sleep(nanoseconds: 300_000_000)
-        return url.deletingPathExtension().lastPathComponent
+        return false
     }
+
+    func settle() async { try? await Task.sleep(nanoseconds: 300_000_000) }
+}
+
+/// Finds an app by name among the running and the installed ones and opens it. The choices live in `DesktopAppOpener`.
+@MainActor
+final class LiveDesktopAppLauncher: DesktopAppLauncher {
+    private let opener = DesktopAppOpener(system: LiveDesktopAppSystem())
+
+    func exists(_ name: String) -> Bool { opener.exists(name) }
+    func nameContinues(_ name: String) -> Bool { opener.nameContinues(name) }
+
+    func openResult(_ name: String) async -> DesktopAppOpen { await opener.open(name) }
+
+    func open(_ name: String) async -> String? {
+        if case .opened(let opened) = await opener.open(name) { return opened }
+        return nil
+    }
+
+    func bringToFront(pid: Int32, name: String) async -> DesktopAppOpen { await opener.bringToFront(pid: pid, name: name) }
 }

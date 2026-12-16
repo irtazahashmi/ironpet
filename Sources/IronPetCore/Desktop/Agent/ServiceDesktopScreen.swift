@@ -10,12 +10,16 @@ package protocol DesktopAppLauncher: AnyObject {
     func open(_ name: String) async -> String?
     /// Like `open`, but says why nothing opened: several apps match the name, or none does and these are the closest.
     func openResult(_ name: String) async -> DesktopAppOpen
+    /// Brings a running process to the front: shows it, restores a minimised window, and gives it a window when it has none.
+    func bringToFront(pid: Int32, name: String) async -> DesktopAppOpen
 }
 
 package enum DesktopAppOpen: Equatable {
     case opened(String)
     case ambiguous([String])
     case notFound(closest: [String])
+    /// The app exists but did not open or did not come to the front. The text says why, in plain words.
+    case couldNotOpen(String)
 }
 
 extension DesktopAppLauncher {
@@ -24,6 +28,7 @@ extension DesktopAppLauncher {
         if let opened = await open(name) { return .opened(opened) }
         return .notFound(closest: [])
     }
+    package func bringToFront(pid: Int32, name: String) async -> DesktopAppOpen { .couldNotOpen("\(name) cannot be brought to the front from here.") }
 }
 
 /// The Mac desktop for the agent: it reads the front window and runs every call through `DesktopService`, so the privacy rules, the
@@ -172,7 +177,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         func fail(_ message: String) -> DesktopToolResult { DesktopToolResult(text: "error: \(message)", isError: true) }
         func ref(_ key: String = "id") -> String? { DesktopToolCall.int(args[key]).flatMap { items[$0]?.ref } }
         func unknown(_ key: String = "id") -> DesktopToolResult { fail("no element with id \(args[key] ?? "nil"). Use an id from the latest tree.") }
-        if ["list_windows", "read_window", "menu_bar"].contains(call.name) || (call.name == "screenshot" && (args["window"] != nil || args["display"] != nil)) {
+        if ["list_windows", "read_window", "menu_bar", "focus_window"].contains(call.name) || (call.name == "screenshot" && (args["window"] != nil || args["display"] != nil)) {
             return await windowsTool(call)
         }
         if let problem = windowMismatch(call) { return fail(problem) }
@@ -203,7 +208,10 @@ package final class ServiceDesktopScreen: DesktopScreen {
             guard !outcome.isError, args["submit"] as? Bool == true else { return outcome }
             return await tool("desktop_key", ["app": app, "key": "return"], done: outcome.text, how: outcome.how + " + return")
         case "key":
-            return await tool("desktop_key", ["app": app, "key": args["combo"] as? String ?? ""], done: "pressed \(args["combo"] as? String ?? "")")
+            let combo = args["combo"] as? String ?? ""
+            var done = "pressed \(combo)"
+            if case .success(let stroke) = DesktopKeys.parse(combo), DesktopSystemKeys.isSystemWide(stroke) { done += ". " + DesktopSystemKeys.afterNote }
+            return await tool("desktop_key", ["app": app, "key": combo], done: done)
         case "scroll":
             let pages = DesktopToolCall.number(args["amount"]) ?? 1
             let lines = max(1, min(DesktopMouse.maxScrollLines, Int((pages * Double(Self.linesPerPage)).rounded())))
@@ -246,23 +254,12 @@ package final class ServiceDesktopScreen: DesktopScreen {
             switch await service.processCheck(name) {
             case .ambiguous(let message): return DesktopToolResult(text: "error: \(message)", isError: true)
             case .inFront(let opened): return DesktopToolResult(text: "\(opened) is already in front", how: "already in front")
+            case .chosen(let pid, let chosen):
+                // Two real processes and none in front: the one used last, never an automation's helper.
+                return await openResult(await launcher.bringToFront(pid: pid, name: chosen), requested: name)
             case .single: break
             }
-            switch await launcher.openResult(name) {
-            case .opened(let opened):
-                service.recordAppOpen(requested: name, outcome: .done, note: "asked for \"\(name)\", opened \(opened)")
-                return DesktopToolResult(text: "opened \(opened)", how: "opened app")
-            case .ambiguous(let all):
-                let options = all.filter { service.allowsAppName($0) }
-                service.recordAppOpen(requested: name, outcome: .refused, note: "several apps match: " + options.joined(separator: ", "))
-                return DesktopToolResult(text: "error: several apps match \"\(name)\": \(options.joined(separator: ", ")). Ask the user which one.", isError: true)
-            case .notFound(let closest):
-                var near = closest.filter { service.allowsAppName($0) }
-                for suggestion in await service.suggestApps(for: name) where !near.contains(suggestion) { near.append(suggestion) }
-                service.recordAppOpen(requested: name, outcome: .failed, note: "no app matches" + (near.isEmpty ? "" : "; closest: " + near.joined(separator: ", ")))
-                return DesktopToolResult(text: "error: no app named \"\(name)\"." + (near.isEmpty ? "" : " The closest are: \(near.joined(separator: ", ")).")
-                                         + " Use menu_bar to look for a menu bar app.", isError: true)
-            }
+            return await openResult(await launcher.openResult(name), requested: name)
         case "open_url":
             var request: [String: Any] = ["url": args["url"] as? String ?? ""]
             if let browser = args["app"] as? String, !browser.isEmpty { request["browser"] = browser }
@@ -274,6 +271,28 @@ package final class ServiceDesktopScreen: DesktopScreen {
             return DesktopToolResult(text: "waited", how: "waited")
         default:
             return DesktopToolResult(text: "error: unknown tool \(call.name)", isError: true)
+        }
+    }
+
+    /// What the model and the log are told about an app that was asked to open.
+    private func openResult(_ outcome: DesktopAppOpen, requested name: String) async -> DesktopToolResult {
+        switch outcome {
+        case .opened(let opened):
+            service.recordAppOpen(requested: name, outcome: .done, note: "asked for \"\(name)\", opened \(opened)")
+            return DesktopToolResult(text: "opened \(opened)", how: "opened app")
+        case .ambiguous(let all):
+            let options = all.filter { service.allowsAppName($0) }
+            service.recordAppOpen(requested: name, outcome: .refused, note: "several apps match: " + options.joined(separator: ", "))
+            return DesktopToolResult(text: "error: several apps match \"\(name)\": \(options.joined(separator: ", ")). Ask the user which one.", isError: true)
+        case .notFound(let closest):
+            var near = closest.filter { service.allowsAppName($0) }
+            for suggestion in await service.suggestApps(for: name) where !near.contains(suggestion) { near.append(suggestion) }
+            service.recordAppOpen(requested: name, outcome: .failed, note: "no app matches" + (near.isEmpty ? "" : "; closest: " + near.joined(separator: ", ")))
+            return DesktopToolResult(text: "error: no app named \"\(name)\"." + (near.isEmpty ? "" : " The closest are: \(near.joined(separator: ", ")).")
+                                     + " Use menu_bar to look for a menu bar app.", isError: true)
+        case .couldNotOpen(let reason):
+            service.recordAppOpen(requested: name, outcome: .failed, note: reason)
+            return DesktopToolResult(text: "error: \(name) did not open. \(reason) Tell the user plainly that it did not open.", isError: true)
         }
     }
 
@@ -353,6 +372,33 @@ package final class ServiceDesktopScreen: DesktopScreen {
             case .success(let windows):
                 listing = Dictionary(uniqueKeysWithValues: windows.map { ($0.handle, $0) })
                 return DesktopToolResult(text: windows.isEmpty ? "No windows." : windows.map(\.line).joined(separator: "\n"), how: "listed \(windows.count) windows")
+            }
+        case "focus_window":
+            var target: DesktopWindowListing?
+            if args["window"] == nil, let other = args["other_of"] as? String {
+                // "My other window": a fresh list, and with exactly two windows of the app, the one not in front.
+                switch await service.windowList() {
+                case .failure(let failure): return fail(failure.message)
+                case .success(let windows):
+                    listing = Dictionary(uniqueKeysWithValues: windows.map { ($0.handle, $0) })
+                    switch DesktopWindowList.other(of: other, in: windows) {
+                    case .ask(let reason): return fail(reason)
+                    case .window(let window): target = window
+                    }
+                }
+            } else {
+                guard let window = listed(args["window"]) else {
+                    return fail(args["window"] == nil ? "give window (a handle from list_windows) or other_of (an app name)." : "no window \(args["window"] ?? ""). Call list_windows first.")
+                }
+                target = window
+            }
+            guard let window = target else { return fail("say which window to bring to the front.") }
+            switch await service.focusWindow(window) {
+            case .failure(let failure): return fail(failure.message)
+            case .success(let result):
+                let shown = result.title.isEmpty ? result.app : "\(result.app) - \"\(result.title)\""
+                return DesktopToolResult(text: "brought w\(window.handle) (\(shown)) to the front" + (result.restored ? ", restored from the Dock" : "")
+                                         + ". It is the front window now: its tree comes next.", how: "focused window")
             }
         case "read_window":
             guard let window = listed(args["window"]) else { return fail("no window \(args["window"] ?? ""). Call list_windows first.") }

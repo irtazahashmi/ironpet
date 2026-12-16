@@ -6,6 +6,8 @@ import XCTest
 final class FakeLauncher: DesktopAppLauncher {
     var installed: Set<String> = ["safari"]
     var opened: [String] = []
+    var broughtForward: [Int32] = []
+    func bringToFront(pid: Int32, name: String) async -> DesktopAppOpen { broughtForward.append(pid); return .opened(name) }
     func exists(_ name: String) -> Bool { installed.contains(name.lowercased()) }
     func open(_ name: String) async -> String? {
         guard exists(name) else { return nil }

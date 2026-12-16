@@ -87,13 +87,13 @@ package enum DesktopAgentTools {
         DesktopToolDef(name: "focus", description: "Give keyboard focus to an element by id.", properties: ["id": elementID], required: ["id"]),
         DesktopToolDef(name: "type_text", description: "Type text with the keyboard into whatever has focus. submit=true presses Return after.",
                        properties: ["text": ["type": "string"], "submit": ["type": "boolean"], "needs_confirmation": confirm], required: ["text"]),
-        DesktopToolDef(name: "key", description: "Press a key combination, for example \"cmd+t\", \"cmd+l\", \"return\", \"esc\", \"ctrl+tab\", \"down\".",
+        DesktopToolDef(name: "key", description: "Press a key combination, for example \"cmd+t\", \"cmd+l\", \"return\", \"esc\", \"ctrl+tab\", \"down\". cmd+tab and cmd+` go to the whole system and switch apps or windows: read the screen after them.",
                        properties: ["combo": ["type": "string"], "needs_confirmation": confirm], required: ["combo"]),
         DesktopToolDef(name: "scroll", description: "Scroll the page or a scroll area. amount is in pages (default 1).",
                        properties: ["direction": ["type": "string", "enum": ["up", "down", "left", "right"]],
                                     "amount": ["type": "number"], "id": ["type": "integer", "description": "scroll area id; omit for the main one"]],
                        required: ["direction"]),
-        DesktopToolDef(name: "open_app", description: "Open or switch to an app by name, for example \"Safari\".",
+        DesktopToolDef(name: "open_app", description: "Open an app by name, or bring it to the front when it runs (a hidden or minimised one is shown, one with no window gets one). Never starts a second copy. For one window of an app use focus_window.",
                        properties: ["name": ["type": "string"]], required: ["name"]),
         DesktopToolDef(name: "open_url", description: "Open a web address. app is the browser to use (default: the frontmost browser, else the default browser). window is a browser window by its title when several are open, such as two browser profiles; with several matches ask the user.",
                        properties: ["url": ["type": "string"], "app": ["type": "string"], "window": ["type": "string"]], required: ["url"]),
@@ -112,6 +112,9 @@ package enum DesktopAgentTools {
                        properties: [:], required: []),
         DesktopToolDef(name: "read_window", description: "Read another window's elements, with ids, without bringing it to the front. Use ids only with that window.",
                        properties: ["window": ["type": "string", "description": "a window from list_windows, such as w2"]], required: ["window"]),
+        DesktopToolDef(name: "focus_window", description: "Bring one window to the front, the exact window and not just its app. window is a handle from list_windows, such as w2. A minimised window is restored. The result says when it is not in front, for example because it is on another Space or in full screen. For \"my other window of an app\" when that app has exactly two windows, give other_of (the app's name, or empty for the front app) instead of window: it picks the one not in front, with no question. Listed titles include the browser profile, which tells two profiles apart.",
+                       properties: ["window": ["type": "string", "description": "a window from list_windows, such as w2"],
+                                    "other_of": ["type": "string", "description": "an app name: its other window, when it has exactly two"]], required: []),
         DesktopToolDef(name: "menu_bar", description: "Without name, list menu bar items and the front app's menus. With name, open that item and read its menu (press its items by id). Use for menu bar apps and menus.",
                        properties: ["name": ["type": "string"]], required: []),
         DesktopToolDef(name: "wait", description: "Wait for the app to finish loading, up to 3 seconds.",
@@ -146,6 +149,9 @@ package enum DesktopAgentPrompt {
     - Otherwise you get the new tree after your calls. Continue until the request is done, then call done with one short sentence.
     - Other windows and menu bar apps only when the request needs them: list_windows, then read_window or screenshot with window (ids belong to their own window), \
     and menu_bar for menu bar apps and menus. Ask the user when several items match.
+    - To bring a window to the front use focus_window with its handle from list_windows. "My other window" of an app with exactly two windows is the one not in front: \
+    use focus_window with other_of, no question. Listed titles include the browser profile. open_app for a whole app. cmd+tab and cmd+` through key only when asked for them.
+    - When open_app or focus_window fails, say plainly in done that it did not open or switch, and why. Never report it as done.
     - Use screenshot only when the tree cannot tell you what you need. click and click_at are fallbacks for when press fails.
     - Set needs_confirmation=true on any action that sends a message or email, deletes something, pays or buys, or types a password. \
     The user will be asked first.

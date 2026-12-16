@@ -103,6 +103,7 @@ final class FakeAX: DesktopAX {
     var ownAppInFront: Bool { ironpetInFront || ownFront }
     let targets = DesktopTargetApp()
     func frontmostApp() -> CaptureApp? {
+        frontReads += 1
         guard frontmost else { return nil }
         targets.activated(app, isOwn: false)
         return ironpetInFront ? targets.target(front: nil) { _ in true } : app
@@ -155,8 +156,11 @@ final class FakeAX: DesktopAX {
     func focus(_ element: DesktopElement) -> Bool {
         guard let e = el(element) else { return false }
         focused.append(e.node.title ?? e.node.role)
+        onFocus?(e)
         return true
     }
+    /// Runs when an element is focused or a window raised, so a test can move the front window the way the system would.
+    var onFocus: ((FakeEl) -> Void)?
 
     func screenshot(of window: DesktopWindowInfo, app: CaptureApp) -> Data? { picture }
 
@@ -179,8 +183,24 @@ final class FakeAX: DesktopAX {
         return true
     }
 
-    func isFrontmost(_ app: CaptureApp) -> Bool { frontmost }
-    func activate(_ app: CaptureApp) { activated.append(app.name); frontmost = true }
+    /// When set, only this process is in front, and `activate` moves the front to the process it is given (unless `activationWorks` is false).
+    var frontPid: Int32?
+    var activationWorks = true
+    var activatedPids: [Int32] = []
+    func isFrontmost(_ app: CaptureApp) -> Bool { frontPid.map { $0 == app.pid } ?? frontmost }
+    func activate(_ app: CaptureApp) {
+        activated.append(app.name)
+        activatedPids.append(app.pid)
+        guard activationWorks else { return }
+        frontmost = true
+        if frontPid != nil { frontPid = app.pid }
+    }
+    var systemKeyPoster: DesktopSystemKeyPoster?
+    var frontReads = 0
+    var infos: [DesktopProcessInfo]?
+    func processInfos() -> [DesktopProcessInfo] {
+        infos ?? runningApps().map { DesktopProcessInfo(pid: $0.pid, frontmost: frontPid == $0.pid) }
+    }
     func focusedElement(of app: CaptureApp) -> DesktopElement? { focusQueue.isEmpty ? focusedEl : focusQueue.removeFirst() }
     func post(_ stroke: DesktopKeyStroke, to app: CaptureApp) -> Bool {
         guard postWorks else { return false }

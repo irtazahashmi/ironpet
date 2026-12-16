@@ -80,8 +80,14 @@ package protocol DesktopAX: AnyObject {
     func openMenuBarItem(_ item: DesktopMenuBarItem) -> DesktopElement?
     /// A PNG of one display, with these screen rectangles painted over. Nil when it cannot be captured.
     func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data?
-    /// Brings the app to the front.
+    /// Brings the app to the front, showing it first when it is hidden.
     func activate(_ app: CaptureApp)
+    /// Key events for the whole system, for the two shortcuts the system handles itself (`DesktopSystemKeys`). Nil when the adapter cannot.
+    var systemKeyPoster: DesktopSystemKeyPoster? { get }
+    /// The running processes with what choosing among several of one app needs.
+    func processInfos() -> [DesktopProcessInfo]
+    /// Why the last picture of a window or display failed, in a few words, or nil when it is not known.
+    var lastScreenshotProblem: String? { get }
     /// The element that has the keyboard focus inside the app.
     func focusedElement(of app: CaptureApp) -> DesktopElement?
     /// Posts the key down and key up to the app's process only, never to the system-wide event stream. False when it could not post.
@@ -99,6 +105,12 @@ package protocol DesktopAX: AnyObject {
 }
 
 extension DesktopAX {
+    package var systemKeyPoster: DesktopSystemKeyPoster? { nil }
+    package var lastScreenshotProblem: String? { nil }
+    package func processInfos() -> [DesktopProcessInfo] {
+        let front = frontmostApp()
+        return runningApps().map { DesktopProcessInfo(pid: $0.pid, frontmost: front?.pid == $0.pid) }
+    }
     package func frontmostApp() -> CaptureApp? { nil }
     package var ownAppInFront: Bool { false }
     package var pointerDriver: DesktopPointerDriver? { nil }

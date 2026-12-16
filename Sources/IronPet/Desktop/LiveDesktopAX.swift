@@ -28,6 +28,7 @@ final class LiveDesktopAX: DesktopAX {
     private func remember(_ app: NSRunningApplication?) {
         let own = app?.processIdentifier == ProcessInfo.processInfo.processIdentifier
         targets.activated(app.flatMap(captureApp), isOwn: own)
+        if let app, !own { DesktopAppActivity.shared.noteActivated(app.processIdentifier) }
     }
 
     var isTrusted: Bool { AXIsProcessTrusted() }
@@ -73,6 +74,19 @@ final class LiveDesktopAX: DesktopAX {
             NSRunningApplication(processIdentifier: app.pid).map { !$0.isTerminated && $0.bundleIdentifier == app.bundleId } ?? false
         }
     }
+
+    /// Policy, hidden state, whether it is in front and when it was last in front, for choosing among several processes of one app.
+    func processInfos() -> [DesktopProcessInfo] {
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        return NSWorkspace.shared.runningApplications.compactMap { app in
+            guard let bundleId = app.bundleIdentifier, DesktopAppFilter.accepts(bundleId: bundleId, policy: Self.policy(app)) else { return nil }
+            return DesktopAppActivity.info(for: app, front: front)
+        }
+    }
+
+    var systemKeyPoster: DesktopSystemKeyPoster? { LiveSystemKeyPoster.shared }
+
+    var lastScreenshotProblem: String? { ScreenOCR.lastProblem }
 
     func windows(of app: CaptureApp) -> [DesktopWindowInfo] {
         guard isTrusted else { return [] }
@@ -191,7 +205,9 @@ final class LiveDesktopAX: DesktopAX {
     func isFrontmost(_ app: CaptureApp) -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == app.pid }
 
     func activate(_ app: CaptureApp) {
-        NSRunningApplication(processIdentifier: app.pid)?.activate()
+        let running = NSRunningApplication(processIdentifier: app.pid)
+        if running?.isHidden == true { running?.unhide() }
+        running?.activate()
         // Activation is asynchronous. A short wait lets the app take the keyboard focus before the keys arrive.
         Thread.sleep(forTimeInterval: 0.2)
     }
@@ -367,12 +383,20 @@ final class LiveDesktopAX: DesktopAX {
         return statusItems(in: menuBarRoot(app), of: app)
     }
 
+    /// Seconds the menu bar scan may spend on apps other than the front one.
+    private static let menuScanBudget: TimeInterval = 2.5
+
     /// Status items (AXExtrasMenuBar) of every regular and accessory app, and the menus (AXMenuBar) of the front app. Called on demand
     /// only, because it asks every app. A slow app answers within the messaging timeout or is skipped.
     func menuBarItems(including front: CaptureApp?) -> [DesktopMenuBarItem] {
         guard isTrusted else { return [] }
         var items: [DesktopMenuBarItem] = []
-        for app in runningApps() {
+        // The front app's menus come first, and the scan of the other apps stops after a time budget: each app that does not answer costs
+        // its whole messaging timeout, and 26 apps once took 5.9 s before the item was even looked for.
+        let started = Date()
+        let apps = runningApps().sorted { ($0.pid == front?.pid ? 0 : 1) < ($1.pid == front?.pid ? 0 : 1) }
+        for app in apps {
+            if app.pid != front?.pid, Date().timeIntervalSince(started) > Self.menuScanBudget { break }
             let root = menuBarRoot(app)
             items += statusItems(in: root, of: app)
             if let front, front.pid == app.pid, let bar = AXCaptureSource.element(root, "AXMenuBar") {
@@ -478,6 +502,28 @@ final class LiveSystemPointer: DesktopPointerDriver {
         let bounds = CGDisplayBounds(id)
         let scale = CGDisplayCopyDisplayMode(id).map { bounds.width > 0 ? Double($0.pixelWidth) / bounds.width : 1 } ?? 1
         return DesktopDisplay(id: id, frame: DesktopRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height), scale: scale)
+    }
+}
+
+/// Key events for the whole system, for Cmd+Tab and Cmd+backtick, which the system handles itself and never hands to one app. Every event
+/// carries `DesktopInputGuard.ownEventMarker`, so the input guard does not take the sequence for the user.
+final class LiveSystemKeyPoster: DesktopSystemKeyPoster {
+    static let shared = LiveSystemKeyPoster()
+
+    private let source = CGEventSource(stateID: .privateState)
+
+    func post(_ events: [DesktopSystemKeyEvent]) -> Bool {
+        for event in events {
+            guard let cg = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(event.keyCode), keyDown: event.down) else { return false }
+            if event.kind == .modifier { cg.type = .flagsChanged }
+            cg.flags = CGEventFlags(rawValue: event.flags.rawValue)
+            cg.setIntegerValueField(.eventSourceUserData, value: event.marker)
+            cg.post(tap: .cghidEventTap)
+            Thread.sleep(forTimeInterval: 0.03)
+        }
+        // The switcher commits when Cmd goes up and the app takes the front a moment later.
+        Thread.sleep(forTimeInterval: 0.3)
+        return true
     }
 }
 

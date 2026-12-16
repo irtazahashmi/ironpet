@@ -56,6 +56,8 @@ package enum DesktopNameMatch {
         }
         let exactOnes = order.filter { scores[$0] == 1 }
         if exactOnes.count == 1 { return .match(exactOnes[0]) }
+        // Several names are exactly the query: only those compete. A partial match does not join them.
+        if exactOnes.count > 1 { return .ambiguous(exactOnes) }
         let near = order.filter { scores[$0] >= good && scores[top] - scores[$0] < 0.1 }
         return near.count > 1 ? .ambiguous(near) : .match(top)
     }
@@ -140,4 +142,46 @@ package enum DesktopWindowList {
                                  display: (order.firstIndex(of: ref.displayID) ?? 0) + 1, front: ref.isFront, windowID: ref.windowID, pid: ref.app.pid)
         }
     }
+}
+
+/// "My other window" of an app: which listed window that means.
+package enum DesktopOtherWindow: Equatable {
+    case window(DesktopWindowListing)
+    /// The reason it is not clear, with the windows, for the model to ask the user.
+    case ask(String)
+}
+
+extension DesktopWindowList {
+    /// With exactly two windows of one process, "the other window" is the one not in front, and nothing is asked. `app` is a name or
+    /// bundle id; without it the app of the front window counts. Several processes of one app (a second browser an automation tool
+    /// started) are told apart by the one that has the front window.
+    package static func other(of app: String?, in listing: [DesktopWindowListing]) -> DesktopOtherWindow {
+        let wanted = app?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let pool: [DesktopWindowListing]
+        if wanted.isEmpty {
+            guard let front = listing.first(where: \.front) else { return .ask("no window is in front, so there is no other one. Say which window you mean.") }
+            pool = listing.filter { $0.pid == front.pid }
+        } else {
+            pool = listing.filter { $0.bundleId.lowercased() == wanted.lowercased() || DesktopNameMatch.score(wanted, $0.app) >= 0.9 }
+        }
+        guard !pool.isEmpty else { return .ask("no window of \"\(wanted)\" is open.") }
+        var pids: [Int32] = []
+        for window in pool where !pids.contains(window.pid) { pids.append(window.pid) }
+        var chosen = pool
+        if pids.count > 1 {
+            guard let front = pool.first(where: \.front) else {
+                return .ask("\(pool[0].app) runs as several processes and none has the front window. Say which window you mean.\n" + lines(pool))
+            }
+            chosen = pool.filter { $0.pid == front.pid }
+        }
+        let name = chosen[0].app
+        if chosen.count == 1 { return .ask("\(name) has only one window.") }
+        if chosen.count > 2 { return .ask("\(name) has \(chosen.count) windows, so \"the other one\" is not clear. Ask the user which one.\n" + lines(chosen)) }
+        guard let other = chosen.first(where: { !$0.front }), chosen.contains(where: \.front) else {
+            return .ask("neither window of \(name) is in front. Ask the user which one.\n" + lines(chosen))
+        }
+        return .window(other)
+    }
+
+    private static func lines(_ windows: [DesktopWindowListing]) -> String { windows.map(\.line).joined(separator: "\n") }
 }

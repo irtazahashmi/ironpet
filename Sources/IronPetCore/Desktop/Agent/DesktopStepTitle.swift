@@ -32,6 +32,7 @@ package enum DesktopStepTitle {
         case "drag": return "Dragging"
         case "screenshot": return "Looking at the screen"
         case "list_windows", "read_window": return "Looking at the windows"
+        case "focus_window": return "Switching window"
         case "menu_bar": return "Opening a menu"
         case "wait", "wait_for_reply": return "Waiting"
         case "done": return "Finishing up"

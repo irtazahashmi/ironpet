@@ -635,13 +635,22 @@ package final class DesktopAgent {
         return DesktopToolResult(text: outcome.text, isError: failed, how: "waited for the reply")
     }
 
+    /// Why a call failed, on one line for the log: the error text without its "error:" lead, cut at 160 characters. It is the tool's own
+    /// message, never the typed text.
+    static func reason(of result: DesktopToolResult) -> String {
+        var text = result.text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        if text.hasPrefix("error:") { text = String(text.dropFirst(6)).trimmingCharacters(in: .whitespaces) }
+        if text.isEmpty { return "no reason given" }
+        return text.count > 160 ? String(text.prefix(159)) + "…" : text
+    }
+
     private func perform(_ call: DesktopToolCall, label: String, approved: Bool = false, target: DesktopTarget? = nil) async -> DesktopToolResult {
         let started = now()
         let result = await screen.perform(call, approved: approved) { [weak self] question in
             guard let self else { return false }
             return await self.ask(question)
         }
-        timing.add(label, since: started, note: result.isError ? "failed" : result.how)
+        timing.add(label, since: started, note: result.isError ? "failed: " + Self.reason(of: result) : result.how)
         if result.declined { declined = true }
         if call.name == "screenshot" {
             if !result.isError { screenshots += 1; blindSinceShot = 0; shotOwed = false }
