@@ -85,7 +85,8 @@ public struct MacTools: Sendable {
             let macName = list.mac.name.isEmpty ? target.name : list.mac.name
             result.reachable.append(macName)
             let prefix = uniquePrefix(for: macName, taken: &taken)
-            for tool in list.tools {
+            // The phone has the word list tools itself and writes its own list, which reaches the Mac through sync, so the Mac's copies stay out.
+            for tool in list.tools where !WordListAgent.toolNames.contains(tool.name) {
                 let wrapped = MacTool(target: target, macName: macName, tool: tool, prefix: prefix, approver: approver)
                 result.tools.append(wrapped)
                 result.macNames[wrapped.name] = macName

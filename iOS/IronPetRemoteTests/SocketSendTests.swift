@@ -26,8 +26,12 @@ final class FakeChatSocket: ChatSocket, @unchecked Sendable {
     var spokenFlags: [Bool] { lock.lock(); defer { lock.unlock() }; return _spoken }
     private var _spoken: [Bool] = []
 
-    func sendChat(clientID: String, text: String, reply: RemoteReplyRef?, spoken: Bool) async throws -> ChatAck {
-        lock.lock(); _sent.append((clientID, text)); _replies.append(reply); _spoken.append(spoken); lock.unlock()
+    /// The `voiceInput` flag of each message in `sent`.
+    var voiceFlags: [Bool] { lock.lock(); defer { lock.unlock() }; return _voice }
+    private var _voice: [Bool] = []
+
+    func sendChat(clientID: String, text: String, reply: RemoteReplyRef?, spoken: Bool, voiceInput: Bool) async throws -> ChatAck {
+        lock.lock(); _sent.append((clientID, text)); _replies.append(reply); _spoken.append(spoken); _voice.append(voiceInput); lock.unlock()
         await onSend?()
         if refuseTexts.contains(text) { throw SocketSendError.refused(code: "invalid", message: "the message is empty") }
         switch answer {
@@ -95,6 +99,22 @@ final class SocketSendTests: XCTestCase {
         model.draft = "typed while voice mode runs"
         await model.send()
         XCTAssertEqual(socket.spokenFlags, [false])
+        model.stop()
+    }
+
+    func testADictatedDraftIsSentAsVoiceInputEvenWhenEditedAndATypedOneIsNot() async {
+        let socket = FakeChatSocket()
+        let model = await started(socket: socket)
+        model.insertDictation("iron pad is great")
+        model.draft += " really"
+        await model.send()
+        model.draft = "typed"
+        await model.send()
+        model.insertDictation("said")
+        model.draft = ""
+        model.draft = "typed after the dictation was cleared"
+        await model.send()
+        XCTAssertEqual(socket.voiceFlags, [true, false, false])
         model.stop()
     }
 

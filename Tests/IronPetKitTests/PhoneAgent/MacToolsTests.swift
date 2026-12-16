@@ -194,4 +194,9 @@ final class MacToolsTests: XCTestCase {
         let prompt = PhoneAgentPrompt.system(skills: [], standalone: true, macs: "Laptop note")
         XCTAssertTrue(prompt.contains("Laptop note"))
     }
+
+    func testTheMacsWordListToolsAreLeftOutBecauseThePhoneHasItsOwn() async throws {
+        let (tools, _) = await load(FakeMacRemote(name: "Laptop", tools: ["files_read", "word_list_add", "word_list_list"]))
+        XCTAssertEqual(tools.tools.map(\.name), ["laptop__files_read"])
+    }
 }

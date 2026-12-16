@@ -234,7 +234,7 @@ final class PhoneChatServer {
             if failSends > 0 { failSends -= 1; return fail(500, "failed", "The phone chat is set to fail this send.") }
 #endif
             ids.forEach { uploads[$0] = nil }
-            agent.send(text, photos: photos)
+            agent.send(text, photos: photos, spoken: json["voice_input"] as? Bool == true || json["spoken"] as? Bool == true)
             return ok(RemoteSendResult(outcome: "sent", threadID: Self.threadID))
         case ("POST", 4, "current") where id == "stop":
             agent.cancelRun()
