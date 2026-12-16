@@ -125,7 +125,8 @@ final class DesktopLiveSessionTests: XCTestCase {
     // MARK: S3
 
     func testTheModelStartsAfter250MsWithActionsHeldAndReleasesAfter800Ms() async {
-        makeSession { _ in "summarize this page" }
+        // The last word is decoded as the speech ends, like a real transcriber, not at the first decode.
+        makeSession { seconds in seconds < 0.3 ? "summarize" : seconds < 0.6 ? "summarize this" : "summarize this page" }
         await feed(0.6, speech: true)
         await feed(0.2, speech: false)
         XCTAssertTrue(requests.isEmpty, "200 ms is too early")
@@ -156,9 +157,88 @@ final class DesktopLiveSessionTests: XCTestCase {
         XCTAssertTrue(requests[0].gate.released)
     }
 
+    // MARK: Sound that is not words
+
+    /// Loud pulses between the words, like a fan, a keyboard or music.
+    private func pulses(_ cycles: Int, quiet: Double = 0.6) async {
+        for _ in 0..<cycles {
+            await feed(0.1, speech: true)
+            await feed(quiet, speech: false)
+        }
+    }
+
+    func testAPulseOfSoundEvery700MsDoesNotDropTheRequestAndTheWordsEndIt() async {
+        makeSession { _ in "summarize this page" }
+        await feed(0.6, speech: true)
+        await pulses(4)
+        XCTAssertEqual(requests.count, 1, "one model start, never dropped by sound")
+        XCTAssertEqual(cancelled, 0, "nothing cancelled, so the pill never went back to listening")
+        XCTAssertTrue(requests[0].gate.released, "the same words for about 0.8 s end the request though sound goes on")
+        await waitForGate()
+        XCTAssertEqual(finished.count, 1)
+        XCTAssertEqual(finished.first?.kind, .done)
+        XCTAssertFalse(timing.rows.map(\.step).contains("early model request dropped"))
+    }
+
+    func testSteadyNoiseAfterTheWordsStillEndsTheRequest() async {
+        makeSession { _ in "summarize this page" }
+        await feed(0.6, speech: true)
+        await feed(1.2, speech: true)
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertTrue(requests[0].gate.released)
+        XCTAssertEqual(cancelled, 0)
+    }
+
+    func testATrailingAndWaitsLongerThroughNoiseToo() async {
+        makeSession { _ in "summarize this and" }
+        await feed(0.6, speech: true)
+        await feed(0.7, speech: true)
+        XCTAssertEqual(requests.count, 1)
+        XCTAssertFalse(requests[0].gate.released, "the same words for 1.1 s are not enough when the sentence trails off")
+        await feed(0.6, speech: true)
+        XCTAssertTrue(requests[0].gate.released)
+    }
+
+    func testRealSpeechAfterAHalfSecondPauseStillExtendsTheRequest() async {
+        makeSession { seconds in
+            seconds < 0.3 ? "summarize" : seconds < 0.5 ? "summarize this" : seconds < 1.15 ? "summarize this page" : "summarize this page and tell me the title"
+        }
+        await feed(0.6, speech: true)
+        await feed(0.5, speech: false)
+        XCTAssertEqual(requests.count, 1)
+        await feed(0.5, speech: true)
+        XCTAssertEqual(cancelled, 1, "other words dropped the early request")
+        await feed(1.0, speech: false)
+        XCTAssertEqual(requests.count, 2)
+        XCTAssertEqual(requests[1].text, "summarize this page and tell me the title")
+        XCTAssertTrue(requests[1].gate.released)
+    }
+
+    func testRepeatedDropsAreOneLogLineWithTheirCount() async {
+        makeSession { seconds in
+            seconds < 0.4 ? "" : seconds < 0.95 ? "one" : seconds < 1.55 ? "one two" : seconds < 1.95 ? "one two three" : "one two three four"
+        }
+        await feed(0.5, speech: true)
+        await feed(0.4, speech: false)
+        await feed(0.2, speech: true)
+        await feed(0.4, speech: false)
+        await feed(0.2, speech: true)
+        await feed(0.4, speech: false)
+        await feed(0.2, speech: true)
+        await feed(1.2, speech: false)
+        await waitForGate()
+        XCTAssertGreaterThanOrEqual(cancelled, 2)
+        let rows = timing.rows.filter { $0.step == "early model request dropped" }
+        XCTAssertEqual(rows.count, 1, "one line for all the drops")
+        guard let row = rows.first else { return }
+        XCTAssertTrue(row.note.hasPrefix("\(cancelled) times"), row.note)
+    }
+
     func testTalkingOnDropsTheEarlyRequestAndItsActionsNeverRun() async {
         var speaking = true
-        makeSession { seconds in speaking ? "summarize this page" : "summarize this page and tell me the title" }
+        makeSession { seconds in
+            seconds < 0.3 ? "summarize" : seconds < 0.6 ? "summarize this" : speaking ? "summarize this page" : "summarize this page and tell me the title"
+        }
         await feed(0.6, speech: true)
         await feed(0.4, speech: false)
         XCTAssertEqual(requests.count, 1)
@@ -171,7 +251,6 @@ final class DesktopLiveSessionTests: XCTestCase {
         XCTAssertTrue(finished.isEmpty, "the dropped request reports nothing")
         let waited = await first.wait()
         XCTAssertFalse(waited, "its held actions are told to stop")
-        XCTAssertTrue(timing.rows.map(\.step).contains("early model request dropped"))
 
         await feed(1.0, speech: false)
         XCTAssertEqual(requests.count, 2)

@@ -239,7 +239,7 @@ final class DesktopAgentController {
         liveMic?.stop()
         liveMic = nil
         escape = nil
-        guard !agent.isRunning else { return }
+        guard model.mode == .listening || !agent.isRunning else { return }
         model.mode = .working
         model.title = Self.gotIt
         refresh()
@@ -351,6 +351,8 @@ final class DesktopAgentController {
 
     private func begin(_ transcript: String, timing: DesktopTiming, gate: DesktopActionGate? = nil) -> Task<DesktopAgentResult, Never>? {
         guard let task = agent.start(transcript: transcript, timing: timing, gate: gate) else { return nil }
+        // An early request, started while the user may still talk, leaves the pill on "Listening…": it moves on once the speech is final.
+        if gate != nil, live?.isListening == true { return task }
         model.mode = .working
         model.title = "Working…"
         model.detail = gate == nil ? transcript : (live?.transcript ?? "")
@@ -370,6 +372,8 @@ final class DesktopAgentController {
     // MARK: The agent's state
 
     private func working(_ status: String) {
+        // Until the speech is final the pill says "Listening…", then it only moves forward.
+        if live?.isListening == true { return }
         guard model.mode == .working || model.mode == .paused else { return }
         model.title = status
         refresh()

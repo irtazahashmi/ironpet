@@ -153,6 +153,11 @@ package final class DesktopLiveSession {
     private var loop: Task<Void, Never>?
     private var heardWords = false
     private var firstActionNoted = false
+    /// Audio time of the last decode that gave other words than the one before.
+    private var lastChangeAudio = 0.0
+    /// How many early requests were dropped, written as one log line when the session ends.
+    private var droppedCount = 0
+    private var droppedLogged = false
 
     /// A model request started before the user was certainly done.
     private final class Guess {
@@ -175,6 +180,13 @@ package final class DesktopLiveSession {
     package var transcript: String { text }
     private var audioSeconds: Double { Double(samples.count) / 16_000 }
 
+    /// How long nothing new was said. It is the silence, or the time the decoded words have stayed the same, whichever is longer, so
+    /// steady background sound cannot hold a finished sentence open, while words that keep coming still extend it.
+    private var quietFor: Double {
+        if level.forced { return 99 }
+        return max(level.silentFor, heardWords ? max(0, audioSeconds - lastChangeAudio) : 0)
+    }
+
     package func start() {
         loop = Task { [weak self] in
             while let self, !self.ended, !Task.isCancelled {
@@ -188,7 +200,7 @@ package final class DesktopLiveSession {
         guard !ended else { return }
         samples += chunk
         level.add(chunk)
-        if level.speaking, let guess { drop(guess) }
+        // Loudness alone never drops the early request: a clap, a fan or music is sound, not words. A new decode with other words does.
     }
 
     /// The user pressed the shortcut again, or the microphone had to stop: take what was said as final.
@@ -199,6 +211,7 @@ package final class DesktopLiveSession {
         ended = true
         loop?.cancel()
         if let guess { drop(guess) }
+        logDrops()
     }
 
     private func drop(_ guess: Guess) {
@@ -209,8 +222,15 @@ package final class DesktopLiveSession {
         if self.guess === guess {
             self.guess = nil
             cancelRequest()
-            timing.add("early model request dropped", ms: 0, note: "you kept talking")
+            droppedCount += 1
         }
+    }
+
+    /// One line for all the drops. The system log cuts a long entry, and the total is what shows how often the early request was wasted.
+    private func logDrops() {
+        guard droppedCount > 0, !droppedLogged else { return }
+        droppedLogged = true
+        timing.add("early model request dropped", ms: 0, note: "\(droppedCount) time\(droppedCount == 1 ? "" : "s"), you kept talking")
     }
 
     // MARK: One turn
@@ -221,18 +241,25 @@ package final class DesktopLiveSession {
             if audioSeconds > 6 || level.forced { end(.init(kind: .ignored, path: "ignored", summary: "Heard no request.")) }
             return
         }
-        let quiet = level.forced ? 99 : level.silentFor
+        let quiet = quietFor
         let speechEnd = samples.count - Int(min(level.silentFor, audioSeconds) * 16_000)
         // Decode every 150 ms while talking, and once more when a pause starts.
         let settledAudio = speechEnd + Int(Self.settleSilence * 16_000)
-        let needsSettle = quiet >= Self.settleSilence && textSamples < min(settledAudio, samples.count)
-        if needsSettle || (quiet < Self.settleSilence && samples.count - textSamples >= Self.decodeInterval) {
+        // The decode schedule follows the sound itself; `quiet` also counts time with unchanged words, which does not need a decode.
+        let silent = level.silentFor
+        let needsSettle = silent >= Self.settleSilence && textSamples < min(settledAudio, samples.count)
+        if needsSettle || (silent < Self.settleSilence && samples.count - textSamples >= Self.decodeInterval) {
             let count = samples.count
             let started = now()
             guard let heard = try? await transcriber.transcribe(samples) else { return }
             if ended { return }
             textSamples = count
             previousClauses = DesktopClauses.split(text)
+            if DesktopFastPath.normalize(heard) != DesktopFastPath.normalize(text) {
+                lastChangeAudio = Double(count) / 16_000
+                // Other words than the early request was started with: it was for a sentence that is not the one being said.
+                if let guess, DesktopFastPath.normalize(heard) != DesktopFastPath.normalize(guess.text) { drop(guess) }
+            }
             if heard != text {
                 text = heard
                 if !heardWords, !heard.isEmpty {
@@ -242,9 +269,10 @@ package final class DesktopLiveSession {
                 onCaption(heard)
             }
         }
-        let settled = quiet >= Self.settleSilence && textSamples >= min(settledAudio, samples.count)
+        // Early commands go by real silence only. The end of the request also goes by words that stopped changing while sound goes on.
+        let settled = silent >= Self.settleSilence && textSamples >= min(settledAudio, samples.count)
         advance(settled: settled)
-        if settled { considerEnding(quiet: quiet) }
+        if settled || (silent < Self.settleSilence && quiet >= Self.settleSilence) { considerEnding(quiet: quiet) }
         if audioSeconds > 30 { level.force() }
     }
 
@@ -330,8 +358,9 @@ package final class DesktopLiveSession {
         }
         // A known command that is not safe early waits for knownSilence in advance(), and the model must not start before it ran.
         if let next = matchesRan(clauses) ? clauses[ran.count] : nil, DesktopConfirmation.riskyWord(in: next) == nil,
-           parseFast(next) != nil, !(clauses.count > 1 && DesktopFastPath.isAgain(next)), quiet < Self.knownSilence + 0.2 { return }
-        if quiet >= Self.guessSilence, guess == nil { startGuess() }
+           parseFast(next) != nil, !(clauses.count > 1 && DesktopFastPath.isAgain(next)), level.silentFor < Self.knownSilence + 0.2 { return }
+        // Sound alone starts the early request later than silence does: the words have to stay the same a little longer first.
+        if max(level.silentFor, quiet - 0.3) >= Self.guessSilence, guess == nil { startGuess() }
         if quiet >= (trails ? Self.trailingSilence : Self.finalSilence), let guess, !guess.confirmed {
             timing.add("speech ended", since: timing.started, note: String(format: "%.1f s audio, %.1f s of it silence at the end", audioSeconds, min(level.silentFor, audioSeconds)))
             timing.lastWord = now().addingTimeInterval(-min(level.silentFor, audioSeconds))
@@ -368,6 +397,7 @@ package final class DesktopLiveSession {
     }
 
     private func end(_ result: DesktopAgentResult, force: Bool = false) {
+        defer { logDrops() }
         if !force {
             guard !ended else { return }
             timing.add("speech ended", since: timing.started, note: String(format: "%.1f s audio, %.1f s of it silence at the end", audioSeconds, min(level.silentFor, audioSeconds)))
