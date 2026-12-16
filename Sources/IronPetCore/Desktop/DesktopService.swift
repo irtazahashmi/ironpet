@@ -420,6 +420,39 @@ package final class DesktopService: @unchecked Sendable {
             }
         }
 
+        /// The text a type or set-value action puts in the field, when it holds a line break that an app may read as Return.
+        var typedText: String? {
+            switch self {
+            case .type(let text), .setValue(let text): return text.contains(where: \.isNewline) ? text : nil
+            default: return nil
+            }
+        }
+
+        /// Whether the text goes after what the field already holds.
+        var appendsText: Bool { if case .type = self { return true } else { return false } }
+
+        /// How a send review should treat the action: a press on a send control or a reaction, a confirm action on a field, which
+        /// submits what it holds like Return, or text with a line break typed into a field.
+        func sendMove(role: String, name: String) -> DesktopSendGuard.Move? {
+            // A line break may be Return wherever the text lands, so the guard judges the element, not its role.
+            if typedText != nil { return .returnKey }
+            guard presses else { return nil }
+            if DesktopSendGuard.mayBeControl(role: role, name: name) { return .press }
+            return DesktopSendGuard.isFieldRole(role) ? .returnKey : nil
+        }
+
+        /// Whether the action presses the element, as a click would.
+        var presses: Bool {
+            switch self {
+            case .press, .select, .check: return true
+            case .named(let name):
+                // An app may name its own action "Send". Only the actions that cannot submit anything are left out.
+                let plain = name.hasPrefix("AX") ? String(name.dropFirst(2)) : name
+                return !["ShowMenu", "ScrollToVisible", "Raise", "Cancel", "Increment", "Decrement", "ShowAlternateUI", "ShowDefaultUI"].contains(plain)
+            case .focus, .setValue, .type, .expand: return false
+            }
+        }
+
         /// Text the agent supplied that decides what the action touches, so it counts for approval like the element's own text.
         package var approvalTexts: [String] {
             if case .select(let text?) = self { return [text] }
@@ -475,7 +508,39 @@ package final class DesktopService: @unchecked Sendable {
         case .stop(let failure): return .failure(failure)
         case .go(let found, let elementReason):
             entry = found
-            if let reason = elementReason ?? DesktopSafety.approvalReason(element: action.approvalTexts, window: nil) {
+            // A press on a send control or a reaction asks the question that names the message and the person. The window is read only
+            // when the element's role and name could be one.
+            var review: DesktopSendGuard.Review?
+            var aimedAt = found.element
+            var move = action.sendMove(role: found.role, name: found.name)
+            if move == nil, action.presses {
+                // The element may be the icon inside a Send button, which names nothing itself.
+                let cover = await onQueue { () -> DesktopElement? in
+                    guard let frame = self.deps.ax.frame(of: found.element) else { return nil }
+                    return self.controlUnder(frame.center, app: found.app, window: found.window)
+                }
+                if let cover { move = .press; aimedAt = cover }
+            }
+            if let move {
+                review = await onQueue {
+                    var payload: String?
+                    if let typed = action.typedText {
+                        // The question names what the field will hold, so a line break in the typed text is judged on the whole message.
+                        payload = action.appendsText ? (self.deps.ax.attributes(of: found.element)?.value ?? "") + typed : typed
+                    }
+                    return self.sendReview(move, app: found.app, window: found.window, title: found.windowTitle, element: aimedAt, payload: payload)
+                }
+            }
+            if let review {
+                asked = true
+                let approval = DesktopApproval(title: review.question,
+                                               detail: "\(entry.windowTitle.isEmpty ? "" : "Window: \(clip(entry.windowTitle)). ")Approval needed because \(review.reason).",
+                                               sendsMessage: true)
+                guard await ask(approval) else {
+                    log(entry, action, .declined, note: review.reason)
+                    return .failure(Failure(message: "the user declined this action."))
+                }
+            } else if let reason = elementReason ?? DesktopSafety.approvalReason(element: action.approvalTexts, window: nil) {
                 asked = true
                 let approval = DesktopApproval(title: "\(action.label) \(entry.role.lowercased()) \"\(clip(entry.name))\" in \(entry.app.name)",
                                                detail: "\(entry.windowTitle.isEmpty ? "" : "Window: \(clip(entry.windowTitle)). ")Approval needed because \(reason).")
@@ -616,6 +681,35 @@ package final class DesktopService: @unchecked Sendable {
     }
 
     private func clip(_ text: String) -> String { text.count > 60 ? String(text.prefix(59)) + "…" : text }
+
+    /// The question to ask before `move` posts a message to a person, or nil when it posts nothing. The window is read again, so the
+    /// draft and the recipient are what the app shows now. Runs on the queue.
+    fileprivate func sendReview(_ move: DesktopSendGuard.Move, app: CaptureApp, window: DesktopWindowInfo, title: String, element: DesktopElement?,
+                                payload: String? = nil) -> DesktopSendGuard.Review? {
+        var root: AXNode?
+        var target: AXNode?
+        if let read = deps.ax.read(app: app, window: window, budget: deps.budget) {
+            root = read.root
+            if let element, let index = read.elements.firstIndex(where: { deps.ax.sameElement($0, element) }) {
+                let listed = DesktopSendGuard.preorder(read.root)
+                if listed.indices.contains(index) { target = listed[index] }
+            }
+        }
+        if target == nil, let element { target = deps.ax.attributes(of: element) }
+        return DesktopSendGuard.review(move: move, app: app, ownBundleId: deps.ownBundleId, windowTitle: title, root: root, target: target, payload: payload)
+    }
+
+    /// A send control or a reaction whose frame holds `point`, when the element that is there is only a part of it: the unnamed icon or
+    /// label inside a Send button. Only small controls count, so a large group that mentions a heart does not. Runs on the queue.
+    fileprivate func controlUnder(_ point: DesktopPoint, app: CaptureApp, window: DesktopWindowInfo) -> DesktopElement? {
+        guard let read = deps.ax.read(app: app, window: window, budget: deps.budget) else { return nil }
+        let listed = DesktopSendGuard.preorder(read.root)
+        for (index, node) in listed.enumerated() where read.elements.indices.contains(index) && DesktopSendGuard.couldBeControl(node) {
+            let element = read.elements[index]
+            if let frame = deps.ax.frame(of: element), frame.width <= 400, frame.height <= 150, frame.contains(point) { return element }
+        }
+        return nil
+    }
 }
 
 // MARK: Select, check and expand
@@ -818,6 +912,8 @@ private extension DesktopService {
         var stroke: DesktopKeyStroke
         var focus: Focus
         var reason: String?
+        /// Set when the key posts a message to a person: the question to ask, in place of the generic one.
+        var send: DesktopSendGuard.Review?
     }
 
     /// The element that has the keyboard focus, as far as approval and the log need it.
@@ -826,18 +922,37 @@ private extension DesktopService {
         var name = ""
         var shown: [String] = []
         var secure = false
+        /// The element itself, so a later read can tell whether the focus moved. It is not part of equality.
+        var element: DesktopElement?
+
+        static func == (a: Focus, b: Focus) -> Bool { a.role == b.role && a.name == b.name && a.shown == b.shown && a.secure == b.secure }
     }
 
     func focus(of app: CaptureApp) -> Focus { describe(deps.ax.focusedElement(of: app)) }
 
+    /// A plain Return or Enter, or one with Command, may post a message. Shift, Option and Control with Return make a new line.
+    static func sendMove(_ stroke: DesktopKeyStroke) -> DesktopSendGuard.Move? {
+        // Space on a focused Send button presses it.
+        if stroke.keyCode == DesktopKeys.spaceCode { return stroke.hasCommand ? nil : .press }
+        let others: DesktopKeyFlags = [.maskCommand, .maskAlternate, .maskControl]
+        // Cmd+Shift+D sends a mail.
+        if stroke.keyCode == 2, stroke.hasCommand, stroke.flags.contains(.maskShift) { return .mailSend }
+        // Control+M and Control+J are a carriage return and a line feed in a text field.
+        if stroke.flags == .maskControl, stroke.keyCode == 46 || stroke.keyCode == 38 { return .returnKey }
+        guard stroke.isReturn else { return nil }
+        // Command, Control and Option with Return send in some apps. Shift alone makes a new line, but Shift with another modifier may send.
+        if stroke.flags.contains(.maskShift), stroke.flags.isDisjoint(with: others) { return nil }
+        return !stroke.flags.isDisjoint(with: others) ? .commandReturn : .returnKey
+    }
+
     /// What approval and the log need to know about an element: its role, name and shown text, or only that it is secure.
     func describe(_ element: DesktopElement?) -> Focus {
         guard let element, let live = deps.ax.attributes(of: element) else { return Focus() }
-        if live.isSecure { return Focus(role: live.role, secure: true) }
+        if live.isSecure { return Focus(role: live.role, secure: true, element: element) }
         let node = CaptureTree.prepare(live, clean: deps.clean).tree
         var shown = [node.title, node.description].compactMap { $0 }
         if !CaptureTree.isInput(node) { shown += [node.value].compactMap { $0 } }
-        return Focus(role: node.role, name: node.name ?? "", shown: shown)
+        return Focus(role: node.role, name: node.name ?? "", shown: shown, element: element)
     }
 
     func keyLog(_ app: CaptureApp, _ window: String, _ stroke: DesktopKeyStroke, _ focus: Focus, _ outcome: DesktopActionRecord.Outcome, note: String) {
@@ -868,8 +983,10 @@ private extension DesktopService {
         }
         let current = focus(of: app)
         if current.secure { return refuse(Failure(message: "ironpet never acts on a password field."), window: title) }
-        let reason = DesktopSafety.keyApprovalReason(stroke, element: current.shown, window: title)
-        return .success(KeyPlan(app: app, window: shot.window, windowTitle: title, stroke: stroke, focus: current, reason: reason))
+        var reason = DesktopSafety.keyApprovalReason(stroke, element: current.shown, window: title)
+        let send = Self.sendMove(stroke).flatMap { sendReview($0, app: app, window: shot.window, title: title, element: current.element) }
+        if send != nil { reason = DesktopSendGuard.reason }
+        return .success(KeyPlan(app: app, window: shot.window, windowTitle: title, stroke: stroke, focus: current, reason: reason, send: send))
     }
 
     func pressKey(app query: String, window: String?, key: String) async -> Result<DesktopOutput, Failure> {
@@ -885,8 +1002,9 @@ private extension DesktopService {
         case .success(let value): plan = value
         }
         if let reason = plan.reason {
-            let approval = DesktopApproval(title: "press \(stroke.label) in \(plan.app.name)",
-                                           detail: "\(plan.windowTitle.isEmpty ? "" : "Window: \(clip(plan.windowTitle)). ")Approval needed because \(reason).")
+            let approval = DesktopApproval(title: plan.send?.question ?? "press \(stroke.label) in \(plan.app.name)",
+                                           detail: "\(plan.windowTitle.isEmpty ? "" : "Window: \(clip(plan.windowTitle)). ")Approval needed because \(reason).",
+                                           sendsMessage: plan.send != nil)
             guard await ask(approval) else {
                 keyLog(plan.app, plan.windowTitle, stroke, plan.focus, .declined, note: reason)
                 return .failure(Failure(message: "the user declined this action."))
@@ -912,6 +1030,16 @@ private extension DesktopService {
         if now.secure { return stop("ironpet never acts on a password field.") }
         if plan.reason == nil, DesktopSafety.keyApprovalReason(plan.stroke, element: now.shown, window: plan.windowTitle) != nil {
             return stop("the focus changed while the key was prepared. Try again.")
+        }
+        // The question named one field. If the focus moved, the message may be another one, so the key waits for a new question.
+        if let move = Self.sendMove(plan.stroke) {
+            let again = sendReview(move, app: plan.app, window: plan.window, title: plan.windowTitle, element: now.element)
+            // The yes was for one message to one person, and the question is what names it. A different question (the focus moved to
+            // another message, the draft changed, another person) needs a new yes. The same question stays approved even when the
+            // focus handle is a new object, so an approved Return always goes through.
+            if again?.question != plan.send?.question {
+                return stop("the focus or the message changed while the key was prepared. Try again.")
+            }
         }
         if DesktopSystemKeys.isSystemWide(plan.stroke) {
             guard let poster = deps.ax.systemKeyPoster, poster.post(DesktopSystemKeys.sequence(for: plan.stroke)) else {
@@ -977,6 +1105,12 @@ private extension DesktopService {
         var name: String
         var found: Bool
         var reason: String?
+        /// The element the action is aimed at, when there is one, so a drop can be judged by what it lands on.
+        var element: DesktopElement?
+        /// Set when a click posts a message to a person: the question to ask, in place of the generic one.
+        var send: DesktopSendGuard.Review?
+        /// A send control or a reaction that the point is over, when the element under it is only a part of it.
+        var control: DesktopElement?
 
         /// Two aims with the same signature touch the same thing in the same place.
         var signature: String { "\(app.pid)|\(windowTitle)|\(role)|\(name)|\(point.x),\(point.y)" }
@@ -1045,8 +1179,9 @@ private extension DesktopService {
         if let reason = planned.reason {
             asked = true
             let what = planned.found ? " \(planned.role.lowercased()) \"\(clip(planned.name))\"" : " at a point"
-            let approval = DesktopApproval(title: "\(kind.label)\(what) in \(planned.app.name)",
-                                           detail: "\(planned.windowTitle.isEmpty ? "" : "Window: \(clip(planned.windowTitle)). ")Approval needed because \(reason).")
+            let approval = DesktopApproval(title: planned.send?.question ?? "\(kind.label)\(what) in \(planned.app.name)",
+                                           detail: "\(planned.windowTitle.isEmpty ? "" : "Window: \(clip(planned.windowTitle)). ")Approval needed because \(reason).",
+                                           sendsMessage: planned.send != nil)
             guard await ask(approval) else {
                 mouseLog(planned, kind, .declined, note: reason)
                 return .failure(Failure(message: "the user declined this action."))
@@ -1072,6 +1207,7 @@ private extension DesktopService {
         }
         let app: CaptureApp, window: DesktopWindowInfo, title: String
         var role = "", name = "", reason: String?
+        var aimed: DesktopElement?
         let point: DesktopPoint
         switch target {
         case .ref(let ref):
@@ -1082,6 +1218,7 @@ private extension DesktopService {
             case .go(let entry, let elementReason):
                 app = entry.app; window = entry.window; title = entry.windowTitle
                 role = entry.role; name = entry.name; reason = elementReason
+                aimed = entry.element
                 guard let frame = ax.frame(of: entry.element), frame.width > 0, frame.height > 0 else {
                     return refuse(Failure(message: "this element has no position on screen. Use app with x and y instead."), app: app, window: title, role: role, name: name)
                 }
@@ -1115,7 +1252,8 @@ private extension DesktopService {
             }
         }
         // What is under the point decides too: a password field refuses, and a button that says send, pay or delete asks.
-        let under = describe(ax.element(at: point, in: app))
+        let underElement = ax.element(at: point, in: app)
+        let under = describe(underElement)
         if under.secure { return refuse(Failure(message: "ironpet never acts on a password field."), app: app, window: title, role: role, name: name) }
         var found = !under.role.isEmpty
         if case .point = target {
@@ -1125,9 +1263,24 @@ private extension DesktopService {
             found = true
         }
         if reason == nil { reason = DesktopSafety.approvalReason(element: under.shown, window: nil) }
+        // A click on a send control or a reaction asks the question that names the message and the person.
+        var send: DesktopSendGuard.Review?
+        var control: DesktopElement?
+        var touched = aimed ?? underElement
+        if kind.isClick, !(DesktopSendGuard.mayBeControl(role: role, name: name) || DesktopSendGuard.mayBeControl(role: under.role, name: under.name)),
+           let inside = controlUnder(point, app: app, window: window) {
+            control = inside
+            touched = inside
+        }
+        if case .click = kind, let touched,
+           control != nil || DesktopSendGuard.mayBeControl(role: role, name: name) || DesktopSendGuard.mayBeControl(role: under.role, name: under.name) {
+            send = sendReview(.click, app: app, window: window, title: title, element: touched)
+            if send != nil { reason = DesktopSendGuard.reason }
+        }
         // Scrolling presses nothing, so it never asks. The checks above still apply.
-        if !kind.isClick { reason = nil }
-        return .success(MouseAim(app: app, window: window, windowTitle: title, point: point, role: role, name: name, found: found, reason: reason))
+        if !kind.isClick { reason = nil; send = nil; control = nil }
+        return .success(MouseAim(app: app, window: window, windowTitle: title, point: point, role: role, name: name, found: found, reason: reason,
+                                 element: aimed ?? underElement, send: send, control: control))
     }
 
     /// Whether `now` is the place `planned` was aimed at. The app, the window and the point must be the same. What `aim` found under a
@@ -1550,6 +1703,11 @@ extension DesktopService {
                 return .failure(Failure(message: message))
             }
             if current.secure { return refuse("ironpet never acts on a password field.") }
+            // A line break in typed text can act as Return. If that could send a message, the text goes in without it and the Return
+            // goes through the key tool, which asks.
+            if text.contains(where: \.isNewline), self.sendReview(.returnKey, app: app, window: shot.window, title: title, element: current.element, payload: text) != nil {
+                return refuse("the text has a line break, which can send a message to a person. Type it without the line break, then use the key tool for return, and the user is asked.")
+            }
             guard self.deps.ax.typeText(text, to: app) else {
                 self.deps.record(DesktopActionRecord(at: self.deps.now(), app: app.name, window: title, role: current.role, name: current.name,
                                                      action: "type", outcome: .failed, note: "the key events could not be posted"))
@@ -1593,10 +1751,19 @@ extension DesktopService {
             return .failure(Failure(message: "ironpet cannot move the pointer for a drag on this Mac."))
         }
         var asked = false
-        if let reason = start.reason ?? end.reason {
+        // A drag that ends on a message field, or starts or ends on a send control, may post a message.
+        var send = end.send
+        if send == nil, let landing = end.control ?? end.element {
+            send = await onQueue { self.sendReview(.drag, app: end.app, window: end.window, title: end.windowTitle, element: landing, payload: start.name) }
+        }
+        if send == nil, let grabbed = start.control ?? start.element, start.control != nil || DesktopSendGuard.mayBeControl(role: start.role, name: start.name) {
+            send = await onQueue { self.sendReview(.press, app: start.app, window: start.window, title: start.windowTitle, element: grabbed) }
+        }
+        if let reason = send.map({ _ in DesktopSendGuard.reason }) ?? start.reason ?? end.reason {
             asked = true
-            let approval = DesktopApproval(title: "drag in \(start.app.name)",
-                                           detail: "\(start.windowTitle.isEmpty ? "" : "Window: \(clip(start.windowTitle)). ")Approval needed because \(reason).")
+            let approval = DesktopApproval(title: send?.question ?? "drag in \(start.app.name)",
+                                           detail: "\(start.windowTitle.isEmpty ? "" : "Window: \(clip(start.windowTitle)). ")Approval needed because \(reason).",
+                                           sendsMessage: send != nil)
             guard await ask(approval) else {
                 mouseLog(start, .drag(to: end.point), .declined, note: reason)
                 return .failure(Failure(message: "the user declined this action."))

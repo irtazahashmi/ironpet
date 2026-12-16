@@ -32,6 +32,9 @@ package struct DesktopTarget: Equatable {
     /// The end of a drag: its frame, else its point.
     package var dropFrame: DesktopRect?
     package var dropPoint: DesktopPoint?
+    /// The screen asks about a message to a person itself, with the text and the recipient, so the pill's own question about a button
+    /// that says "send" would only ask twice.
+    package var asksAboutSending = false
 
     package init(point: DesktopPoint? = nil, label: String = "", secure: Bool = false, frame: DesktopRect? = nil,
                  dropFrame: DesktopRect? = nil, dropPoint: DesktopPoint? = nil) {

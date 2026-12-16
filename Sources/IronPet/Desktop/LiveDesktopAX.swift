@@ -216,6 +216,12 @@ final class LiveDesktopAX: DesktopAX {
         AXCaptureSource.element(source.appElement(for: app), "AXFocusedUIElement").map { Box($0) }
     }
 
+    func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool {
+        if a === b { return true }
+        guard let a, let b, let left = ax(a), let right = ax(b) else { return false }
+        return CFEqual(left, right)
+    }
+
     func post(_ stroke: DesktopKeyStroke, to app: CaptureApp) -> Bool {
         // A private source keeps the key state of the real keyboard out of the event. postToPid sends to this process only.
         let source = CGEventSource(stateID: .privateState)

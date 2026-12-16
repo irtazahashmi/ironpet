@@ -317,6 +317,21 @@ final class DesktopFollowUpTests: XCTestCase {
         _ = await task?.value
     }
 
+    func testAYesThatIsPartOfTheQuestionsOwnVoiceNeverConfirms() async {
+        makeAgent([[call("press", ["id": 1])], [call("done")]])
+        var release: CheckedContinuation<Bool, Never>?
+        agent.confirm = { _ in await withCheckedContinuation { release = $0 } }
+        let task = agent.start(transcript: "submit")
+        for _ in 0..<200 where agent.state != .confirming { try? await Task.sleep(nanoseconds: 10_000_000) }
+        XCTAssertEqual(agent.state, .confirming)
+        // The question names the word, and its voice is still being heard or ended seconds ago: the yes is its echo.
+        agent.echo.began("Send \"yes\" to Nora?")
+        XCTAssertEqual(agent.hear("yes"), .ignored, "a yes that matches the question's own words is not an answer")
+        XCTAssertEqual(agent.state, .confirming)
+        release?.resume(returning: false)
+        _ = await task?.value
+    }
+
     func testWithNothingRunningASentenceIsANewRequestAndStopIsNothing() {
         makeAgent([])
         XCTAssertEqual(agent.hear("open Calendar"), .request("open Calendar"))

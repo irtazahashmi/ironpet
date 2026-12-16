@@ -189,3 +189,50 @@ package final class CapturePrivacy {
         return CaptureFloor.isBrowser(read.app.bundleId) ? .unsafeURL : nil
     }
 }
+
+/// Which kind of app a bundle id or a page address belongs to, for the one rule that needs it: whether pressing Return or a send
+/// button posts a message to a person (`DesktopSendGuard`). The lists sit here, with the other app lists, and the desktop code
+/// reads only the answers. A kind that is not on a list is not a mistake: the rule then looks at roles and labels, and a field it
+/// cannot place makes it ask.
+package enum CaptureAppKinds {
+    /// Fragments of a lowercase bundle id.
+    private static let terminals = [
+        "com.apple.terminal", "com.googlecode.iterm2", "dev.warp", "net.kovidgoyal.kitty", "alacritty", "com.github.wez.wezterm", "co.zeit.hyper",
+        "com.mitchellh.ghostty", "org.tabby", "com.cmuxterm"
+    ]
+
+    private static let editors = [
+        "com.apple.dt.xcode", "com.microsoft.vscode", "com.vscodium", "com.sublimetext", "com.jetbrains.", "com.apple.textedit", "com.apple.notes",
+        "md.obsidian", "dev.zed.zed", "com.panic.nova", "com.macromates.textmate", "org.vim.macvim", "com.microsoft.word", "com.apple.iwork.pages",
+        "abnerworks.typora", "com.todesktop.230313mzl4w4u92",
+    ]
+
+    /// Assistants that answer the user: a message typed into them goes to a model, not to a person.
+    private static let aiChats = ["com.anthropic.claudefordesktop", "com.anthropic.claude", "com.openai.chat", "com.openai.codex", "ai.perplexity"]
+
+    private static let aiChatHosts = [
+        "claude.ai", "chatgpt.com", "chat.openai.com", "gemini.google.com", "perplexity.ai", "copilot.microsoft.com", "grok.com", "chat.mistral.ai",
+    ]
+
+    private static let mails = ["com.apple.mail", "com.microsoft.outlook", "com.readdle.smartemail", "it.bloop.airmail", "com.superhuman", "com.freron.mailmate"]
+
+    private static func has(_ bundleId: String, in fragments: [String]) -> Bool {
+        let lower = bundleId.lowercased()
+        return !lower.isEmpty && fragments.contains { lower.contains($0) }
+    }
+
+    /// ironpet's own bundle ids, helpers and test builds included.
+    package static func isOwn(_ bundleId: String) -> Bool { bundleId.lowercased().hasPrefix("com.ironpet") }
+    /// A known browser, or a bundle id that calls itself one.
+    package static func isBrowserLike(_ bundleId: String) -> Bool { CaptureFloor.isBrowser(bundleId) || bundleId.lowercased().contains("browser") }
+    package static func isTerminal(_ bundleId: String) -> Bool { has(bundleId, in: terminals) }
+    package static func isEditor(_ bundleId: String) -> Bool { has(bundleId, in: editors) }
+    package static func isAIChat(_ bundleId: String) -> Bool { has(bundleId, in: aiChats) }
+    package static func isMail(_ bundleId: String) -> Bool { has(bundleId, in: mails) }
+
+    /// Whether a page address is an assistant's chat.
+    package static func isAIChatPage(_ url: String) -> Bool {
+        guard let host = URLComponents(string: url)?.host?.lowercased() else { return false }
+        return aiChatHosts.contains { host == $0 || host.hasSuffix("." + $0) }
+    }
+}

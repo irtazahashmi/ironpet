@@ -27,6 +27,8 @@ package struct DesktopAgentResult: Equatable {
 @MainActor
 package final class DesktopAgent {
     package enum State: Equatable { case idle, thinking, acting, paused, confirming }
+    /// When the question that waits was asked, so a yes can be checked against the agent's own voice since then.
+    private var confirmingSince: Date?
 
     package var screen: DesktopScreen
     package var fastPath: DesktopFastPath
@@ -225,7 +227,10 @@ package final class DesktopAgent {
                 return .stopped(rest: rest)
             }
             switch DesktopAnswer.verdict(text) {
-            case .yes: noteMidTask(arrived, "confirmed"); return .answered(true)
+            case .yes:
+                // The question may take seconds to read out, so a yes is judged against everything said since it was asked.
+                if let since = confirmingSince, echo.isEcho(text, from: since, to: arrived, path: "answer") { return .ignored }
+                noteMidTask(arrived, "confirmed"); return .answered(true)
             case .no: noteMidTask(arrived, "declined"); return .answered(false)
             case .unclear: noteMidTask(arrived, "ignored, not a clear yes or no"); return .ignored
             }
@@ -596,7 +601,8 @@ package final class DesktopAgent {
         showTarget(DesktopHighlightPlan.plan(call: call, target: target, frame: target.frame, dropFrame: target.dropFrame, dropPoint: target.dropPoint))
         onPresence(DesktopPresence.acting(call))
         var approved = false
-        if DesktopConfirmation.reason(for: call, label: target.label, secure: target.secure) != nil {
+        if DesktopConfirmation.reason(for: call, label: target.label, secure: target.secure) != nil,
+           !(target.asksAboutSending && DesktopConfirmation.onlySendsMessage(call, label: target.label, secure: target.secure)) {
             guard await ask(DesktopConfirmation.question(for: call, label: target.label, secure: target.secure)) else {
                 return DesktopToolResult(text: "the user declined", isError: true, how: "declined", declined: true)
             }
@@ -713,6 +719,7 @@ package final class DesktopAgent {
     private func ask(_ question: String) async -> Bool {
         let before = state
         state = .confirming
+        confirmingSince = now()
         onPresence(.asking)
         onStatus(question)
         let started = now()
@@ -721,6 +728,7 @@ package final class DesktopAgent {
         timing.add("confirm", since: started, note: yes ? "allowed" : "declined")
         if !yes { declined = !stopped }
         if state == .confirming { state = before }
+        confirmingSince = nil
         return yes
     }
 }

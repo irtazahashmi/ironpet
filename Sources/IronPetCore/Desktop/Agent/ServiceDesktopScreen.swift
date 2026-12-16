@@ -116,6 +116,26 @@ package final class ServiceDesktopScreen: DesktopScreen {
     }
 
     package func target(of call: DesktopToolCall) async -> DesktopTarget {
+        var target = await elementTarget(of: call)
+        target.asksAboutSending = servicePutsQuestion(call)
+        return target
+    }
+
+    /// Whether the service asks about the message itself for this call, so the pill's own question would only ask twice. It does only
+    /// for a press, click or drag on an element whose role and name could be a send control or a reaction.
+    private func servicePutsQuestion(_ call: DesktopToolCall) -> Bool {
+        func control(_ id: Int?) -> Bool {
+            guard let id, let item = items[id] else { return false }
+            return DesktopSendGuard.mayBeControl(role: item.role, name: item.label)
+        }
+        switch call.name {
+        case "press", "click": return control(call.elementID)
+        case "drag": return control(DesktopToolCall.int(call.args["from_id"])) || control(DesktopToolCall.int(call.args["to_id"]))
+        default: return false
+        }
+    }
+
+    private func elementTarget(of call: DesktopToolCall) async -> DesktopTarget {
         switch call.name {
         case "hover" where call.elementID == nil:
             return DesktopTarget(point: screenPoint(x: DesktopToolCall.number(call.args["x"]), y: DesktopToolCall.number(call.args["y"])))
@@ -165,7 +185,9 @@ package final class ServiceDesktopScreen: DesktopScreen {
     package func perform(_ call: DesktopToolCall, approved: Bool, ask: @escaping (String) async -> Bool) async -> DesktopToolResult {
         let declined = Flag()
         let approver: @Sendable (DesktopApproval) async -> Bool = { approval in
-            if approved { return true }
+            // An earlier yes covers the question it was asked about. A message to a person is asked again with its own words, because
+            // "Press Send?" did not say what would be sent or to whom.
+            if approved, !approval.sendsMessage { return true }
             let yes = await ask(approval.title)
             if !yes { declined.set() }
             return yes

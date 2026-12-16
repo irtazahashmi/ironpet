@@ -180,7 +180,9 @@ final class DesktopKeysAndActionsTests: XCTestCase {
         let declined = await failure("desktop_key", ["app": "Notes", "key": "return"])
         XCTAssertTrue(declined.contains("declined"), declined)
         XCTAssertEqual(approvals.count, 1)
-        XCTAssertTrue(approvals[0].title.contains("return"), approvals[0].title)
+        // S140: Return on a focused Send button posts a message, so the question names the message and the person (here neither can be read).
+        XCTAssertTrue(approvals[0].title.hasPrefix("Send a message?"), approvals[0].title)
+        XCTAssertTrue(approvals[0].sendsMessage)
         XCTAssertTrue(ax.posted.isEmpty)
         XCTAssertEqual(records.map(\.outcome), [.declined])
         XCTAssertEqual(records[0].action, "key return")
@@ -208,11 +210,22 @@ final class DesktopKeysAndActionsTests: XCTestCase {
     func testPlainKeysNeverAskEvenInARiskyContext() async throws {
         ax.windowTitle = "Delete account"
         ax.focusedEl = sendButton
-        for key in ["a", "tab", "shift+tab", "escape", "down", "space", "shift+a"] {
+        for key in ["a", "tab", "shift+tab", "escape", "down", "shift+a"] {
             try await value("desktop_key", ["app": "Notes", "key": key])
         }
         XCTAssertTrue(approvals.isEmpty)
-        XCTAssertEqual(ax.posted.count, 7)
+        XCTAssertEqual(ax.posted.count, 6)
+    }
+
+    /// Space presses the button that has the focus, so on a Send button it posts a message and asks (S140).
+    func testSpaceOnAFocusedSendButtonAsks() async throws {
+        ax.focusedEl = sendButton
+        answer = false
+        let declined = await failure("desktop_key", ["app": "Notes", "key": "space"])
+        XCTAssertTrue(declined.contains("declined"), declined)
+        XCTAssertEqual(approvals.count, 1)
+        XCTAssertTrue(approvals[0].sendsMessage)
+        XCTAssertTrue(ax.posted.isEmpty)
     }
 
     func testReturnInASafeContextDoesNotAsk() async throws {

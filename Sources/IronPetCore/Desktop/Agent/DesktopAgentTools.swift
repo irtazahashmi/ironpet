@@ -68,7 +68,7 @@ package struct DesktopToolResult: @unchecked Sendable {
 
 /// The agent's tools, the ones the Steer prototype proved: element actions first, coordinates and screenshots as fallbacks.
 package enum DesktopAgentTools {
-    private static let confirm: [String: Any] = ["type": "boolean", "description": "true if this action sends, deletes, pays, buys or enters a password"]
+    private static let confirm: [String: Any] = ["type": "boolean", "description": "true if this action deletes, pays, buys or enters a password. A message to a person needs no flag, the app always asks first"]
     private static let elementID: [String: Any] = ["type": "integer", "description": "element id from the latest tree"]
 
     /// Tools that run only after the model's stream has ended, with every call that follows them. They take long, and a stream nobody
@@ -162,8 +162,9 @@ package enum DesktopAgentPrompt {
     - A control that only shows on hover: hover over its row or element, then read the new tree. A context menu: show_menu. An element may list \"actions:\" such as ShowMenu or Increment.
     - When a result says nothing changed on screen, the press or click did not work. Try another way or tell the user, do not report it as done.
     - Use screenshot only when the tree cannot tell you what you need. click and click_at are fallbacks for when press fails.
-    - Set needs_confirmation=true on any action that sends a message or email, deletes something, pays or buys, or types a password. \
-    The user will be asked first.
+    - Set needs_confirmation=true on any action that deletes something, pays or buys, or types a password. The user will be asked first. \
+    A message to a person (Return in a message field, submit=true, a Send button, a reaction) is asked about by the app itself, with the text and the recipient, \
+    so do not flag it and do not ask the user in words first. If the user says no, tell them it was not sent.
     - The request may come with earlier requests of this conversation. Use them to understand words like "it", "the other one" or "an hour later", \
     and to answer questions about what you did. Do not repeat earlier actions unless asked. The screen shows what is true now.
     - If the request is unclear or impossible, call done and say why. Never guess passwords.

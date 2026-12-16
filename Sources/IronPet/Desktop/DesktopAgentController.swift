@@ -134,7 +134,12 @@ final class DesktopAgentController {
         recorder.$state.removeDuplicates().sink { [weak self] state in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.recorderState(state) } } // the handler runs on the main thread
         }.store(in: &cancellables)
-        answer.onMessage = { [weak self] text in self?.resolve(DesktopAnswer.isYes(text)) }
+        answer.onMessage = { [weak self] text in
+            guard let self else { return }
+            // The question is spoken while the microphone listens, so a yes that is part of its own voice is not an answer.
+            if DesktopAnswer.isYes(text), self.agent.echo.isEcho(text, from: self.askedAt, to: Date(), path: "answer") { return self.resolve(false) }
+            self.resolve(DesktopAnswer.isYes(text))
+        }
         answer.onEnded = { [weak self] in self?.resolve(false) }
         answer.onFailure = { _ in }
 
@@ -891,8 +896,11 @@ final class DesktopAgentController {
         voice.speak(line, id: UUID())
     }
 
+    private var askedAt = Date()
+
     private func ask(_ question: String) async -> Bool {
         resolve(false)
+        askedAt = Date()
         speak(DesktopSpeechPolicy.question(question, speakReplies: config().desktopControl.speakReplies))
         return await withCheckedContinuation { continuation in
             pending = continuation

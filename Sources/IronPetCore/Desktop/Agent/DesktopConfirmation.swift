@@ -34,6 +34,14 @@ package enum DesktopConfirmation {
         return nil
     }
 
+    /// Whether the only reason `call` asks is a label that says send. The service then asks its own question about the message and the
+    /// person, so the pill's generic one is dropped and the user is asked once.
+    package static func onlySendsMessage(_ call: DesktopToolCall, label: String, secure: Bool) -> Bool {
+        guard !call.needsConfirmation, !secure, ["press", "click", "click_at", "set_value", "type_text", "drag"].contains(call.name) else { return false }
+        guard let word = riskyWord(in: label) else { return false }
+        return ["send", "sends", "sending"].contains(word)
+    }
+
     /// The question the pill asks.
     package static func question(for call: DesktopToolCall, label: String, secure: Bool) -> String {
         switch call.name {

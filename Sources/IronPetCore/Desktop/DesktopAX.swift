@@ -90,6 +90,8 @@ package protocol DesktopAX: AnyObject {
     var lastScreenshotProblem: String? { get }
     /// The element that has the keyboard focus inside the app.
     func focusedElement(of app: CaptureApp) -> DesktopElement?
+    /// Whether two handles name the same element. A live adapter hands out a new handle on every read, so identity is not enough there.
+    func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool
     /// Posts the key down and key up to the app's process only, never to the system-wide event stream. False when it could not post.
     func post(_ stroke: DesktopKeyStroke, to app: CaptureApp) -> Bool
     /// Types the text into the app's focused element as key events, to the app's process only. False when it could not post.
@@ -105,6 +107,7 @@ package protocol DesktopAX: AnyObject {
 }
 
 extension DesktopAX {
+    package func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool { a === b }
     package var systemKeyPoster: DesktopSystemKeyPoster? { nil }
     package var lastScreenshotProblem: String? { nil }
     package func processInfos() -> [DesktopProcessInfo] {
