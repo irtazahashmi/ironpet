@@ -18,10 +18,13 @@ import SwiftUI
 public extension SharedTheme {
     /// The window and chat background, light or dark with the colour scheme.
     static let window: Color = {
-        #if canImport(UIKit)
         func rgb(_ hex: UInt32) -> (Double, Double, Double) {
             (Double((hex >> 16) & 0xFF) / 255, Double((hex >> 8) & 0xFF) / 255, Double(hex & 0xFF) / 255)
         }
+        #if os(watchOS)
+        let d = rgb(windowDark)
+        return Color(red: d.0, green: d.1, blue: d.2)
+        #elseif canImport(UIKit)
         let l = rgb(windowLight), d = rgb(windowDark)
         return Color(UIColor { $0.userInterfaceStyle == .dark ? UIColor(red: d.0, green: d.1, blue: d.2, alpha: 1) : UIColor(red: l.0, green: l.1, blue: l.2, alpha: 1) })
         #else

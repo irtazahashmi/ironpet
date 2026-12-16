@@ -1,4 +1,4 @@
-#if canImport(SwiftUI)
+#if canImport(SwiftUI) && !os(watchOS)
 import SwiftUI
 
 /// One accuracy chip, styled the way Handy styles its grade chips (https://github.com/cjpais/Handy, MIT): A is solid, B is filled
