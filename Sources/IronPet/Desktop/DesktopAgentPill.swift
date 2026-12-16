@@ -36,6 +36,7 @@ final class DesktopAgentPillModel: ObservableObject {
     var onNo: () -> Void = {}
     var onStop: () -> Void = {}
     var onSettings: () -> Void = {}
+    var onResume: () -> Void = {}
 
     var symbol: String {
         switch mode {
@@ -49,55 +50,105 @@ final class DesktopAgentPillModel: ObservableObject {
     }
 }
 
+/// The capsule: one look for every state, light and dark. Only its buttons take clicks.
 struct DesktopAgentPillView: View {
     @ObservedObject var model: DesktopAgentPillModel
+    @Environment(\.colorScheme) private var scheme
+
+    private var capsule: DesktopCapsule { model.capsule }
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: model.symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(model.mode == .listening ? Color.red : model.mode == .failed ? Color.orange : Color.accentColor)
-                .frame(width: 18)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(model.title).font(.system(size: 13, weight: .semibold)).lineLimit(2)
-                if !model.detail.isEmpty {
-                    Text(model.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2).truncationMode(.head)
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .top, spacing: 10) {
+                icon
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(capsule.title).font(.system(size: 13, weight: .semibold)).lineLimit(2)
+                    detail
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                trailing
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            if model.micOpen {
-                Image(systemName: SharedSymbols.microphoneActive)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(Color.red)
-                    .help("The microphone is open. Say what to change, or press Esc to close it.")
-                    .accessibilityLabel("Microphone open")
-            }
-            if model.mode == .asking {
-                Button("Yes", action: model.onYes).controlSize(.small)
-                Button("No", action: model.onNo).controlSize(.small)
-            } else if model.offersSettings {
-                Button("Open Settings", action: model.onSettings).controlSize(.small)
-            } else if model.micOpen || (model.mode != .finished && model.mode != .failed) {
-                Button(action: model.onStop) {
-                    Image(systemName: SharedSymbols.deny)
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.secondary)
-                        .frame(width: 22, height: 22)
-                        .background(Color.primary.opacity(0.08), in: Circle())
+            if let countdown = capsule.countdown {
+                GeometryReader { proxy in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(Color.primary.opacity(0.1))
+                        Capsule().fill(Color.orange).frame(width: proxy.size.width * min(1, max(0, 1 - countdown)))
+                    }
                 }
-                .buttonStyle(.plain)
-                .help("Stop (Esc twice)")
-                .accessibilityLabel("Stop the desktop agent")
+                .frame(height: 3)
+            }
+            if let row = capsule.micRow {
+                Divider().opacity(0.5)
+                HStack(spacing: 6) {
+                    Image(systemName: SharedSymbols.microphoneActive).font(.system(size: 11)).foregroundStyle(Color.orange)
+                    Text(row).font(.system(size: 11)).foregroundStyle(capsule.micHeard ? Color.primary : Color.secondary).lineLimit(1)
+                    Spacer(minLength: 0)
+                    Image(systemName: "flame.fill").font(.system(size: 9 + 6 * model.level)).foregroundStyle(Color.orange)
+                        .opacity(model.micOpen ? 1 : 0.3)
+                }
             }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 9)
-        .frame(width: 320)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(Color.primary.opacity(0.1)))
+        .padding(.vertical, 10)
+        .frame(width: 340)
+        .background(scheme == .dark ? Color(white: 0.13) : Color(white: 0.985), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Desktop agent: \(model.title)")
+        .accessibilityLabel("Desktop agent: \(capsule.title)")
+    }
+
+    private var icon: some View {
+        let name: String, color: Color
+        switch capsule.icon {
+        case .flame: (name, color) = ("flame.fill", .orange)
+        case .check: (name, color) = ("checkmark", .green)
+        case .blue: (name, color) = ("flame.fill", .blue)
+        case .warning: (name, color) = ("exclamationmark.triangle.fill", .red)
+        }
+        return Image(systemName: name).font(.system(size: 13, weight: .semibold)).foregroundStyle(color)
+            .frame(width: 28, height: 28).background(Color.primary.opacity(0.08), in: Circle()).accessibilityHidden(true)
+    }
+
+    @ViewBuilder private var detail: some View {
+        if let fix = capsule.correction {
+            (Text(fix.struck).strikethrough().foregroundColor(.secondary) + Text(" ") + Text(fix.inserted).bold().foregroundColor(.orange))
+                .font(.system(size: 11))
+        } else if !capsule.detail.isEmpty {
+            Text(capsule.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2).truncationMode(.head)
+        }
+    }
+
+    @ViewBuilder private var trailing: some View {
+        if model.offersSettings {
+            Button("Open Settings", action: model.onSettings).controlSize(.small)
+        } else if !capsule.buttons.isEmpty {
+            HStack(spacing: 6) {
+                ForEach(capsule.buttons, id: \.title) { button in
+                    Button(button.title) { action(for: button) }.controlSize(.small).buttonStyle(.bordered)
+                        .tint(button.role == .stop ? .red : button.role == .primary ? .orange : nil)
+                }
+            }
+        } else if capsule.showsStop {
+            Button(action: model.onStop) {
+                HStack(spacing: 4) {
+                    Image(systemName: "stop.fill").font(.system(size: 8))
+                    Text("Stop").font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundStyle(.white).padding(.horizontal, 9).padding(.vertical, 4).background(Color.red, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Stop (Esc)")
+            .accessibilityLabel("Stop the desktop agent")
+        }
+    }
+
+    private func action(for button: DesktopCapsule.Button) {
+        switch (button.title, model.mode) {
+        case ("Yes", _): model.onYes()
+        case ("No", _): model.onNo()
+        case ("Carry on", _): model.onResume()
+        default: model.onStop()
+        }
     }
 }
 
@@ -121,16 +172,16 @@ final class DesktopAgentPillPanel {
         panel.contentView = host
     }
 
-    /// Shows the pill above the pet, or below it near the top of the screen. It follows the content, so a longer line grows it.
-    func present(near pet: CGRect) {
+    /// Shows the capsule beside the pet, never over `avoid` (the target's frame, Cocoa coordinates), on the pet's display. It follows the
+    /// content, so a longer line grows it.
+    func present(near pet: CGRect, avoid: CGRect? = nil) {
         hideTask?.cancel()
         let size = host.fittingSize
-        let screen = NSScreen.screens.first { $0.frame.intersects(pet) }?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
-        var origin = CGPoint(x: pet.midX - size.width / 2, y: pet.maxY + 6)
-        if origin.y + size.height > screen.maxY { origin.y = pet.minY - size.height - 6 }
-        origin.x = min(max(origin.x, screen.minX + 8), screen.maxX - size.width - 8)
-        origin.y = min(max(origin.y, screen.minY + 8), screen.maxY - size.height - 8)
-        panel.setFrame(CGRect(origin: origin, size: size), display: true)
+        func rect(_ r: CGRect) -> DesktopRect { DesktopRect(x: r.minX, y: r.minY, width: r.width, height: r.height) }
+        let frame = DesktopCapsulePlacement.frame(size: (size.width, size.height), pet: rect(pet), target: avoid.map(rect),
+                                                  screens: NSScreen.screens.map { rect($0.visibleFrame) })
+        panel.setFrame(CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height), display: true)
+        panel.sharingType = .none
         panel.orderFrontRegardless()
     }
 

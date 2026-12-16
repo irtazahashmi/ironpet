@@ -47,6 +47,13 @@ enum ScreenOCR {
     }
 
     /// A screenshot of display `id`, taken without writing a file. Blocks the calling thread, so it must not be the main one.
+    /// This app's own windows (the pet, the capsule, the agent's flame and outline) are never part of a picture of a display.
+    private static func ownOverlayWindows(in content: SCShareableContent) -> [SCWindow] {
+        let ids = Set(DesktopOverlayWindows.excluded(windows: content.windows.map { (id: $0.windowID, pid: $0.owningApplication?.processID ?? -1) },
+                                                      ownPid: ProcessInfo.processInfo.processIdentifier))
+        return content.windows.filter { ids.contains($0.windowID) }
+    }
+
     static func screenshot(ofDisplay id: CGDirectDisplayID, timeout: TimeInterval = 4) -> CGImage? {
         guard CGPreflightScreenCaptureAccess() else { return nil }
         let done = DispatchSemaphore(value: 0)
@@ -59,7 +66,7 @@ enum ScreenOCR {
             configuration.width = max(1, CGDisplayPixelsWide(id))
             configuration.height = max(1, CGDisplayPixelsHigh(id))
             configuration.showsCursor = false
-            box.image = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, excludingWindows: []), configuration: configuration)
+            box.image = try? await SCScreenshotManager.captureImage(contentFilter: SCContentFilter(display: display, excludingWindows: ownOverlayWindows(in: content)), configuration: configuration)
         }
         guard done.wait(timeout: .now() + timeout) == .success else { return nil }
         return box.image

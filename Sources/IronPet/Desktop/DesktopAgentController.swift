@@ -15,6 +15,9 @@ final class DesktopAgentController {
     private let model = DesktopAgentPillModel()
     private lazy var pill = DesktopAgentPillPanel(model: model)
     private let marker = DesktopMarker()
+    private lazy var lantern = DesktopLanternPanel(model: model)
+    /// The frame of the element being acted on (Cocoa coordinates), so the capsule stays off it.
+    private var targetFrame: CGRect?
     /// Records the spoken yes or no to a question.
     private let answer = SpokenMessageRecorder()
     private let transport = URLSessionDesktopTransport()
@@ -119,6 +122,10 @@ final class DesktopAgentController {
         agent.confirm = { [weak self] question in await self?.ask(question) ?? false }
         agent.dismissConfirmation = { [weak self] in self?.resolve(false) }
         agent.showMarker = { [weak self] point in self?.marker.move(to: point) }
+        agent.showTarget = { [weak self] highlight in
+            self?.marker.show(highlight)
+            self?.noteTarget(highlight)
+        }
         agent.writeLog = { Self.log.notice($0) }
         agent.onStatus = { [weak self] status in self?.working(status) }
         agent.onPresence = { [weak self] presence in
@@ -130,6 +137,7 @@ final class DesktopAgentController {
         model.onNo = { [weak self] in self?.resolve(false) }
         model.onStop = { [weak self] in self?.stop("pill") }
         model.onSettings = { [weak self] in self?.openSettings() }
+        model.onResume = { [weak self] in self?.agent.resume() }
     }
 
     /// The model the Settings choice names, or nil with the reason in `agent.missingKey`, so no request is sent.
@@ -613,7 +621,14 @@ final class DesktopAgentController {
     private func refresh() {
         idleTask?.cancel()
         updatePresence()
-        pill.present(near: petFrame())
+        pill.present(near: petFrame(), avoid: targetFrame)
+        lantern.update(near: petFrame())
+    }
+
+    private func noteTarget(_ highlight: DesktopHighlight?) {
+        guard case .outline(let rect)? = highlight?.shape else { targetFrame = nil; return }
+        let height = NSScreen.screens.first?.frame.height ?? 0
+        targetFrame = CGRect(x: rect.x, y: height - rect.y - rect.height, width: rect.width, height: rect.height)
     }
 
     /// What the agent is doing for the pet, the lantern and the capsule. Called whenever the pill changes.
@@ -646,6 +661,8 @@ final class DesktopAgentController {
     }
 
     private func goIdle() {
+        lantern.hide()
+        targetFrame = nil
         stepPresence = nil
         model.presence = .idle
         model.level = 0
