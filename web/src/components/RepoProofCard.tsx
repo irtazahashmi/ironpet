@@ -64,22 +64,25 @@ export function RepoProofCard({
 
   return (
     <div className="oss-wrap">
-      {/* Dawn-sky open-source showcase */}
+      {/* Glacier-mint & frost open-source showcase */}
       <div className="oss-hero">
         <div className="oss-hero-grid">
           <div className="oss-copy">
-            <span className="oss-eyebrow">OPEN SOURCE</span>
+            <div className="oss-eyebrow-row">
+              <span className="oss-eyebrow">OPEN SOURCE</span>
+              <span className="oss-license-pill">MIT · Zero telemetry</span>
+            </div>
             <h2 id="open-source-title" className="oss-title">
               Built in the open
             </h2>
             <p className="oss-lede">
-              ironpet is MIT licensed. Read every line, inspect every safety check, and run it on your own terms. Zero
-              cloud servers, zero analytics, and every network call documented in plain English.
+              Read every line, inspect every safety rule, and run ironpet completely on your own Mac. No vendor cloud,
+              no hidden analytics, and every network call documented in plain English.
             </p>
             <div className="oss-actions">
               <a className="oss-btn is-dark" href={site.repo}>
                 <StarOutlineIcon size={15} />
-                <span>Star</span>
+                <span>Star on GitHub</span>
                 {starText && (
                   <>
                     <span className="oss-btn-sep" aria-hidden="true" />
@@ -206,12 +209,15 @@ export function RepoProofCard({
         <div className="oss-cards">
           <a className="oss-card" href={site.repo}>
             <div className="oss-card-top">
-              <span className="oss-card-icon is-coral" aria-hidden="true">
-                <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-                  <polyline points="16 18 22 12 16 6" />
-                  <polyline points="8 6 2 12 8 18" />
-                </svg>
-              </span>
+              <div className="oss-card-meta">
+                <span className="oss-card-icon is-teal" aria-hidden="true">
+                  <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                    <polyline points="16 18 22 12 16 6" />
+                    <polyline points="8 6 2 12 8 18" />
+                  </svg>
+                </span>
+                <span className="oss-card-chip">MIT License</span>
+              </div>
               <span className="oss-card-arrow" aria-hidden="true">
                 <ArrowUpRightIcon />
               </span>
@@ -222,28 +228,34 @@ export function RepoProofCard({
 
           <Link className="oss-card" href="/docs/benchmarks/">
             <div className="oss-card-top">
-              <span className="oss-card-icon is-blue" aria-hidden="true">
-                <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M9 3h6M10 3v6.5L5.2 18a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 9.5V3" />
-                  <path d="M7.5 15h9" />
-                </svg>
-              </span>
+              <div className="oss-card-meta">
+                <span className="oss-card-icon is-blue" aria-hidden="true">
+                  <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M9 3h6M10 3v6.5L5.2 18a2 2 0 0 0 1.7 3h10.2a2 2 0 0 0 1.7-3L14 9.5V3" />
+                    <path d="M7.5 15h9" />
+                  </svg>
+                </span>
+                <span className="oss-card-chip">Open Evals</span>
+              </div>
               <span className="oss-card-arrow" aria-hidden="true">
                 <ArrowUpRightIcon />
               </span>
             </div>
-            <h3>Run the open evals</h3>
+            <h3>Run the benchmarks</h3>
             <p>Every task, memory recall, and safety check is open source and runnable locally.</p>
           </Link>
 
           <Link className="oss-card" href="/docs/privacy/">
             <div className="oss-card-top">
-              <span className="oss-card-icon is-mint" aria-hidden="true">
-                <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                  <path d="M9 12l2 2 4-4" />
-                </svg>
-              </span>
+              <div className="oss-card-meta">
+                <span className="oss-card-icon is-indigo" aria-hidden="true">
+                  <svg width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                    <path d="M9 12l2 2 4-4" />
+                  </svg>
+                </span>
+                <span className="oss-card-chip">0 Cloud Calls</span>
+              </div>
               <span className="oss-card-arrow" aria-hidden="true">
                 <ArrowUpRightIcon />
               </span>
