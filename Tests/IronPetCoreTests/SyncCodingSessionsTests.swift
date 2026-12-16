@@ -51,7 +51,7 @@ final class SyncCodingSessionsTests: XCTestCase {
     // MARK: S1 and S2
 
     /// S2: a state change on the Mac is logged, and the phone shows it after it applies the log.
-    func testASessionChangeOnTheMacShowsOnThePhoneAfterTheSync() throws {
+    func testASessionChangeOnTheMacShowsOnThePhoneAfterTheSync() async throws {
         let mac = try Mac(), phone = StandaloneDatabase(directory: directory)
         mac.show([session("claude:a", .running), session("claude:b", .done)])
         try phone.apply(try mac.changes())
@@ -67,7 +67,7 @@ final class SyncCodingSessionsTests: XCTestCase {
     }
 
     /// S2: a session the Mac marked as seen leaves the phone's list too.
-    func testASessionThatLeavesTheMacsListLeavesThePhonesList() throws {
+    func testASessionThatLeavesTheMacsListLeavesThePhonesList() async throws {
         let mac = try Mac(), phone = StandaloneDatabase(directory: directory)
         mac.show([session("claude:a", .done), session("claude:b", .running)])
         try phone.apply(try mac.changes())
@@ -77,7 +77,7 @@ final class SyncCodingSessionsTests: XCTestCase {
     }
 
     /// S1: the sessions are in the phone's database, so a launch with the Mac away reads them.
-    func testTheSyncedSessionsAreThereAfterTheDatabaseOpensAgain() throws {
+    func testTheSyncedSessionsAreThereAfterTheDatabaseOpensAgain() async throws {
         let mac = try Mac()
         mac.show([session("claude:a", .needsInput, detail: "Allow npm test?")])
         do { try StandaloneDatabase(directory: directory).apply(try mac.changes()) }
@@ -88,7 +88,7 @@ final class SyncCodingSessionsTests: XCTestCase {
     }
 
     /// A session that finished and is asked about again comes back, though its delete was logged.
-    func testASessionThatComesBackAfterItsDeleteShowsAgain() throws {
+    func testASessionThatComesBackAfterItsDeleteShowsAgain() async throws {
         let mac = try Mac(), phone = StandaloneDatabase(directory: directory)
         mac.show([session("claude:a", .done)])
         try phone.apply(try mac.changes())
@@ -103,7 +103,7 @@ final class SyncCodingSessionsTests: XCTestCase {
     // MARK: S3
 
     /// S3: a phone that never synced sessions from this Mac shows none for it, and the sessions of another Mac never show as its.
-    func testOnlyTheSessionsOfTheNamedMacShow() throws {
+    func testOnlyTheSessionsOfTheNamedMacShow() async throws {
         let one = try Mac(), two = try Mac(), phone = StandaloneDatabase(directory: directory)
         XCTAssertEqual(try phoneSessions(phone, of: one), [], "nothing synced yet")
         one.show([session("claude:a", .running)])
@@ -117,7 +117,7 @@ final class SyncCodingSessionsTests: XCTestCase {
     }
 
     /// S3: a record under one Mac's id that another node logged is not that Mac's session.
-    func testAnotherNodeCannotLogASessionUnderAMacsId() throws {
+    func testAnotherNodeCannotLogASessionUnderAMacsId() async throws {
         let one = try Mac(), two = try Mac(), phone = StandaloneDatabase(directory: directory)
         let forged = RemoteAgent(id: "claude:fake", workspace: "evil")
         try two.database.write { try SyncLog.logCodingSession($0, forged, node: one.node) }
@@ -129,7 +129,7 @@ final class SyncCodingSessionsTests: XCTestCase {
 
     /// S4: a phone that does not know the kind keeps working: the changes are merged into its log and nothing reads them. A Mac that
     /// does not send the kind leaves the list empty.
-    func testAnUnknownKindAndAMissingKindAreBothHandled() throws {
+    func testAnUnknownKindAndAMissingKindAreBothHandled() async throws {
         let mac = try Mac(), phone = StandaloneDatabase(directory: directory)
         let version = FieldVersion(wallMs: 1_800_000_000_000, counter: 1, node: mac.node)
         let future = Change(id: Change.id(node: mac.node, sequence: 1), recordType: "future_kind", recordID: "x", field: "name", op: .set, value: "\"a\"",
@@ -142,7 +142,7 @@ final class SyncCodingSessionsTests: XCTestCase {
     }
 
     /// S4: another Mac that receives the records takes them into its log and changes nothing of its own.
-    func testAnotherMacTakesTheRecordsWithoutChangingItsOwnData() throws {
+    func testAnotherMacTakesTheRecordsWithoutChangingItsOwnData() async throws {
         let one = try Mac(), two = try Mac()
         one.show([session("claude:a", .running)])
         let before = try two.changes().count
@@ -155,7 +155,7 @@ final class SyncCodingSessionsTests: XCTestCase {
     // MARK: Size
 
     /// A pass with nothing new logs nothing, and a session that only touched its time is not logged again.
-    func testALogPassLogsOnlyWhatTheAgentsTabDraws() throws {
+    func testALogPassLogsOnlyWhatTheAgentsTabDraws() async throws {
         let mac = try Mac()
         mac.show([session("claude:a", .running)])
         let rows = mac.sessionRows
@@ -167,7 +167,7 @@ final class SyncCodingSessionsTests: XCTestCase {
     }
 
     /// Sessions that end leave only their delete, so a day of sessions does not stay in the log, on the Mac or on the phone.
-    func testEndedSessionsLeaveOnlyTheirDeleteInTheLogOfTheMacAndThePhone() throws {
+    func testEndedSessionsLeaveOnlyTheirDeleteInTheLogOfTheMacAndThePhone() async throws {
         let mac = try Mac(), phone = StandaloneDatabase(directory: directory)
         for round in 0..<20 {
             let id = "claude:s\(round)"
@@ -186,7 +186,7 @@ final class SyncCodingSessionsTests: XCTestCase {
     }
 
     /// The Mac logs the most urgent hundred, and an earlier run's sessions that are not listed now are deleted at the first pass.
-    func testTheLogHoldsAHundredSessionsAndAFreshRunDeletesTheOldOnes() throws {
+    func testTheLogHoldsAHundredSessionsAndAFreshRunDeletesTheOldOnes() async throws {
         let mac = try Mac()
         mac.show((0..<130).map { session("claude:s\($0)", .running, at: TimeInterval($0)) })
         XCTAssertEqual(try mac.database.read { try SyncLog.loggedCodingSessions($0, node: mac.node) }.count, SyncLog.maxCodingSessions)
@@ -198,7 +198,7 @@ final class SyncCodingSessionsTests: XCTestCase {
 
     /// Nothing of a terminal goes into a record: a failed tool's error text, the last reply and the edited files stay on the Mac, and every
     /// field is cut to a length.
-    func testTheFieldsAreOnlyWhatARowDrawsAndAFailedToolsOutputStaysOnTheMac() throws {
+    func testTheFieldsAreOnlyWhatARowDrawsAndAFailedToolsOutputStaysOnTheMac() async throws {
         let mac = try Mac()
         var failed = session("claude:f", .failed, detail: "npm ERR! secret=hunter2", edited: ["/work/demo-app/a.swift", "/work/demo-app/b.swift"])
         failed.lastResponse = String(repeating: "x", count: 5_000)
