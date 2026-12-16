@@ -1144,6 +1144,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.onStateChange = { [weak self] in self?.pet.refreshMood() }
         if DesktopAgentController.debugEntryEnabled { controller.installDebugEntry() }
         desktopAgent = controller
+        controller.warmLive()
     }
 
     /// Offers the tools of the paired Macs and of the phones with an open tool channel to this Mac's agent. A call that needs approval
