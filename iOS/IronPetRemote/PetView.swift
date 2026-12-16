@@ -21,7 +21,14 @@ struct PetView: View {
             ScrollView {
                 VStack(spacing: 20) {
                     hero
+                    if model.pet == nil, model.localOnly, model.loaded {
+                        Text(PetModel.notSynced).foregroundStyle(.secondary).accessibilityIdentifier("pet-not-synced")
+                    }
                     ForEach(model.bubbles) { BubbleCard(bubble: $0, model: model) }
+                    if let notice = model.notice {
+                        Text(notice).font(.footnote).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityIdentifier("pet-notice")
+                    }
                     tricks
                     TodayList(model: today, open: open)
                 }

@@ -1,9 +1,9 @@
 import IronPetKit
 import SwiftUI
 
-/// The screens of the paired Mac that the phone still reads live, while that Mac answers. Each waits for the sync of its data:
-/// The live Pet #942. Screen text has no issue yet and is undecided. Every other tab reads the
-/// phone's own database (`AppTabs`).
+/// The paired Mac's own screens and its client. Screen text and the Mac's settings are read live, while that Mac answers. Every other
+/// tab reads the phone's own database (`AppTabs`), and so does the Pet tab (#942): `pet` shows the state the Mac synced, and only its
+/// tricks, bubble buttons and sheet downloads go to the Mac.
 @MainActor
 final class MacLiveScreens {
     let pairing: PairedDevice
@@ -22,7 +22,7 @@ final class MacLiveScreens {
     private let nudge: SyncNudge
 
     /// `network` is the phone's own health, the one the strip on the tabs follows, so a read that fails here and a sync that fails say the same thing.
-    init(pairing: PairedDevice, model: AppModel, network: NetworkHealth, sync: StandaloneSync) {
+    init(pairing: PairedDevice, model: AppModel, network: NetworkHealth, sync: StandaloneSync, database: StandaloneDatabase, node: @escaping () -> String?) {
         self.pairing = pairing
         self.network = network
         let backend = TabsBackend.paired(pairing)
@@ -31,8 +31,11 @@ final class MacLiveScreens {
         let events = backend.events
         self.events = events
         let unauthorized: () -> Void = { [weak model] in model?.handleUnauthorized() }
-        let pet = PetModel(client: client, events: events, cache: AssetCache(directory: backend.assetsDirectory), network: network, onUnauthorized: unauthorized)
-        // The Home Screen widget and the Live Activity show the real pet.
+        // The pet reads the phone's database, which the sync of this Mac fills, so it has no event socket of its own.
+        let pet = PetModel(client: client, events: NoEvents(), cache: AssetCache(directory: backend.assetsDirectory), network: network, onUnauthorized: unauthorized)
+        pet.local = LocalPet(database: database, node: node)
+        pet.localOnly = true
+        // The Home Screen widget and the Live Activity show the real pet, from the synced state while the Mac is away.
         pet.publishesPresence = true
         self.pet = pet
         screen = ScreenModel(client: client, events: events, gate: TranscriptGate(authenticator: backend.authenticator, reason: "Show screen text"),

@@ -137,6 +137,31 @@ final class MockSyncLog: @unchecked Sendable {
 
     private var loggedToday: [String: [String: String]] = [:]
 
+    /// The pet the Mac shows, as it logs it: one `pet_state` record under its node id, with only the fields that changed since the last
+    /// call. Nothing deletes it.
+    func setPetState(_ pet: RemotePet, bubbles: [RemoteBubble], spriteHash: String?, backgroundHash: String?) {
+        lock.lock(); defer { lock.unlock() }
+        let fields = Self.petStateFields(pet, bubbles: bubbles, spriteHash: spriteHash, backgroundHash: backgroundHash)
+        for (field, value) in fields.sorted(by: { $0.key < $1.key }) where loggedPetState[field] != value {
+            changes.append(make("pet_state", node, field, .set, value: value))
+        }
+        loggedPetState = fields
+    }
+
+    /// The fields of a `pet_state` record, each as the JSON text the log holds. A bubble keeps only what its card draws.
+    static func petStateFields(_ pet: RemotePet, bubbles: [RemoteBubble], spriteHash: String?, backgroundHash: String?) -> [String: String] {
+        func text(_ value: String?) -> String { value.flatMap { (try? JSONEncoder().encode($0)).flatMap { String(data: $0, encoding: .utf8) } } ?? "null" }
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys]
+        func json<T: Encodable>(_ value: T) -> String { (try? encoder.encode(value)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]" }
+        let drawn = bubbles.map { RemoteBubble(id: $0.id, symbol: $0.symbol, title: $0.title, subtitle: $0.subtitle, body: $0.body, lines: $0.lines, actions: $0.actions, macOnly: $0.macOnly) }
+        return ["name": text(pet.name), "mood": text(pet.mood), "badge": "\(pet.badge)", "tricks": text(json(pet.tricks)), "background": text(pet.background),
+                "accent": text(pet.accent), "accent_dark": text(pet.accentDark), "sprite_hash": text(spriteHash), "background_hash": text(backgroundHash),
+                "bubbles": text(json(drawn))]
+    }
+
+    private var loggedPetState: [String: String] = [:]
+
     private static func alertFields(_ alert: RemoteAlert) -> [String: String] {
         func text(_ value: String?) -> String {
             value.flatMap { (try? JSONEncoder().encode($0)).flatMap { String(data: $0, encoding: .utf8) } } ?? "null"

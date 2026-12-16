@@ -555,6 +555,10 @@ final class MockIronPetServer: @unchecked Sendable {
         syncLog.setAlerts(alerts)
         lock.lock(); let today = Array(_today.values); lock.unlock()
         syncLog.setToday(today)
+        lock.lock()
+        let petState = (pet: _pet, bubbles: _bubbles, sprite: _assets.first { $0.id == "pet.sprite" }?.sha256, background: _assets.first { $0.id == "chat.background" }?.sha256)
+        lock.unlock()
+        syncLog.setPetState(petState.pet, bubbles: petState.bubbles, spriteHash: petState.sprite, backgroundHash: petState.background)
         respond(connection, 200, syncLog.page(since: vector, limit: body["limit"] as? Int, stream: stream))
     }
 

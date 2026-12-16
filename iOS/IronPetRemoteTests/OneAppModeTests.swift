@@ -135,7 +135,7 @@ final class OneAppModeTests: XCTestCase {
         let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), settings: StandaloneSettings(defaults: defaults), directory: directory)
         let model = AppModel(store: MemoryCredentialStore(pairing), resumeDefaults: defaults)
         let phone = PhoneCore(model: model, agent: agent)
-        let live = MacLiveScreens(pairing: pairing, model: model, network: phone.sync.health, sync: phone.sync)
+        let live = MacLiveScreens(pairing: pairing, model: model, network: phone.sync.health, sync: phone.sync, database: agent.database, node: { nil })
         // The voice model is shared with the Action button, so an earlier test may have wired it.
         var sent = 0
         var transcribed = 0
