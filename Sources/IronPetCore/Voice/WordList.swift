@@ -37,27 +37,16 @@ package final class WordListStore: ObservableObject {
     /// Adds a term, or merges the misheard forms into the entry that already has the same spelling (ignoring case). The entry that
     /// exists keeps its source.
     package func add(_ term: String, misheard: [String] = [], source: WordTerm.Source = .hand) {
-        let spelled = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard let entry = WordTerm.merged(terms.first { $0.id == spelled.lowercased() }, term: term, forms: misheard, source: source) else { return }
+        guard let entry = WordTerms.adding(term, misheard: misheard, source: source, to: terms) else { return }
         save(entry)
     }
 
     /// Replaces the entry `id` names. Renaming onto another entry's spelling is refused. The entry keeps its source.
     @discardableResult
     package func update(id: String, term: String, misheard: [String]) -> Bool {
-        let spelled = term.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !spelled.isEmpty, let existing = terms.first(where: { $0.id == id }) else { return false }
-        if spelled.lowercased() != id, terms.contains(where: { $0.id == spelled.lowercased() }) { return false }
-        let entry = WordTerm(term: spelled, misheard: Self.cleaned(misheard, excluding: spelled), source: existing.source)
+        guard let entry = WordTerms.editing(id: id, term: term, misheard: misheard, in: terms) else { return false }
         do {
-            // A rename removes the old term and writes the new one in one transaction, so a failure cannot lose the term.
-            try database.write {
-                if entry.id != id {
-                    try WordTerms.remove($0, id)
-                    try WordTerms.logDelete($0, id)
-                }
-                try WordTerms.put($0, entry)
-            }
+            try database.write { try WordTerms.replace($0, id: id, with: entry) }
         } catch {
             VoiceTiming.log.notice("Could not save the word list: \(error.localizedDescription)")
         }
@@ -81,10 +70,7 @@ package final class WordListStore: ObservableObject {
 
     private func delete(_ id: String) {
         do {
-            try database.write {
-                try WordTerms.remove($0, id)
-                try WordTerms.logDelete($0, id)
-            }
+            try database.write { try WordTerms.delete($0, id) }
         } catch {
             VoiceTiming.log.notice("Could not delete from the word list: \(error.localizedDescription)")
         }
@@ -114,6 +100,4 @@ package final class WordListStore: ObservableObject {
             VoiceTiming.log.notice("Could not move the old word list into the database: \(error.localizedDescription)")
         }
     }
-
-    private static func cleaned(_ forms: [String], excluding term: String) -> [String] { WordTerm.cleanedForms(forms, excluding: term) }
 }

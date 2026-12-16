@@ -83,9 +83,19 @@ public actor WhisperTranscriber: SpeechTranscribing {
     }
 
     public func transcribe(samples: [Float]) async throws -> [TimedSegment] {
+        try await transcribe(samples: samples, prompt: nil)
+    }
+
+    /// `prompt` goes to Whisper as its previous text, so the terms in it lean the spelling. The special tokens are dropped from it.
+    public func transcribe(samples: [Float], prompt: String?) async throws -> [TimedSegment] {
         let kit = try await loadedKit()
+        var promptTokens: [Int]?
+        if let prompt, !prompt.isEmpty, let tokenizer = kit.tokenizer {
+            promptTokens = tokenizer.encode(text: " " + prompt).filter { $0 < tokenizer.specialTokens.specialTokenBegin }
+        }
         let options = DecodingOptions(task: .transcribe, language: nil, usePrefillPrompt: true,
-                                      detectLanguage: true, skipSpecialTokens: true, withoutTimestamps: false)
+                                      detectLanguage: true, skipSpecialTokens: true, withoutTimestamps: false,
+                                      promptTokens: promptTokens)
         let results: [TranscriptionResult]
         do {
             results = try await kit.transcribe(audioArray: samples, decodeOptions: options)

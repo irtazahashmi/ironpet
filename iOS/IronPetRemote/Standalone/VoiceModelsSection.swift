@@ -101,6 +101,7 @@ extension VoiceSettingsRows {
 /// The voice choices of Settings: the speech model, spoken replies on or off, and filler word removal.
 struct VoiceSettingsRows: View {
     @Bindable var agent: StandaloneAgentModel
+    let sync: StandaloneSync
 
     var body: some View {
         Section {
@@ -120,6 +121,9 @@ struct VoiceSettingsRows: View {
             }
             .accessibilityIdentifier("voice-keep-ready")
             Toggle("Remove filler words", isOn: $agent.voiceSettings.removeFillerWords).accessibilityIdentifier("voice-remove-fillers")
+            NavigationLink { WordListView(model: agent.wordListModel, syncRevision: sync.revision) } label: {
+                LabeledContent("Word list", value: agent.wordListModel.rows.isEmpty ? "" : "\(agent.wordListModel.rows.count)")
+            }.accessibilityIdentifier("word-list-link")
         } header: {
             Text("Voice")
         } footer: {

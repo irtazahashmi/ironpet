@@ -1,31 +1,24 @@
 import Foundation
 
-/// The phone's word list: the `word_terms` table of `StandaloneDatabase`, logged for sync as on the Mac. The agent's tools read and write it,
-/// and the change log carries it to the paired Macs.
-// @unchecked Sendable: the only state is the `Database`, which runs every write on its own serial queue.
+/// The phone's word list as its agent's tools use it. Every read, write and log goes through `PhoneWordList`, the same code the editor
+/// in Settings and the transcription paths use, so an agent's add and a user's edit cannot differ.
+// @unchecked Sendable: the only state is the `PhoneWordList`, which is itself safe to share.
 public final class LocalWordList: WordListHost, @unchecked Sendable {
-    private let database: Database
+    private let list: PhoneWordList
 
-    public init(database: StandaloneDatabase) { self.database = database.database }
+    public init(list: PhoneWordList) { self.list = list }
+    public convenience init(database: StandaloneDatabase) { self.init(list: PhoneWordList(database: database)) }
 
-    package func terms() async throws -> [WordTerm] { try database.read { try WordTerms.all($0) } }
+    package func terms() async throws -> [WordTerm] { list.terms }
 
     /// Adds `term` with `heardAs`, or merges the form into the entry with the same spelling (ignoring case). The write is kept when the
     /// sealing key is not loaded yet, and logged later by `catchUp`.
     package func add(term: String, heardAs: String) async throws -> WordTerm {
-        if let reason = database.unavailableReason { throw AgentError("The phone's database is unavailable: \(reason)") }
-        let id = term.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        let entry: WordTerm? = try database.read { db in
-            WordTerm.merged(try WordTerms.all(db).first { $0.id == id }, term: term, forms: [heardAs], source: .agent)
-        }
-        guard let entry else { throw AgentError("term is required") }
-        try database.write { try WordTerms.put($0, entry) }
-        catchUp()
+        if let reason = list.unavailableReason { throw AgentError("The phone's database is unavailable: \(reason)") }
+        guard let entry = list.added(term, misheard: [heardAs], source: .agent) else { throw AgentError("term is required") }
         return entry
     }
 
     /// Logs the terms the change log lacks. Run again once the sealing key is loaded.
-    public func catchUp() {
-        try? database.write { try WordTerms.catchUp($0) }
-    }
+    public func catchUp() { list.catchUp() }
 }
