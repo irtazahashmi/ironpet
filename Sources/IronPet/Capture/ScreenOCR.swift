@@ -46,7 +46,6 @@ enum ScreenOCR {
         return box.image
     }
 
-    /// A screenshot of display `id`, taken without writing a file. Blocks the calling thread, so it must not be the main one.
     /// This app's own windows (the pet, the capsule, the agent's flame and outline) are never part of a picture of a display.
     private static func ownOverlayWindows(in content: SCShareableContent) -> [SCWindow] {
         let ids = Set(DesktopOverlayWindows.excluded(windows: content.windows.map { (id: $0.windowID, pid: $0.owningApplication?.processID ?? -1) },
@@ -54,6 +53,7 @@ enum ScreenOCR {
         return content.windows.filter { ids.contains($0.windowID) }
     }
 
+    /// A screenshot of display `id`, taken without writing a file. Blocks the calling thread, so it must not be the main one.
     static func screenshot(ofDisplay id: CGDirectDisplayID, timeout: TimeInterval = 4) -> CGImage? {
         guard CGPreflightScreenCaptureAccess() else { return nil }
         let done = DispatchSemaphore(value: 0)

@@ -90,9 +90,9 @@ How a request runs:
 - Simple requests skip the model. "Scroll down", "go back", "new tab", "press command shift t", "open Safari", "open apple.com" and "again" run at once.
 - Anything else goes to the model with the window's elements, each with a stable id. The model calls tools (press, set value, focus, type, key, scroll, open app, open URL, click, click at a point, drag, screenshot, wait, wait for reply, done). Each call runs as soon as it finishes streaming, without waiting for the rest of the reply. Waiting for a reply is the exception: it and every call after it start once the model has finished its reply.
 - A screenshot is taken only after blind actions (a click at a point or a drag), at most 3 blind actions in a row and 3 screenshots per request.
-- An orange dot marks the element the agent is about to act on.
+- A glowing orange outline with a short label marks the element the agent is about to act on, or a ring when only a point is known. A small flame flies there from a lantern beside the pet, which stays where it is. With Reduce Motion on, nothing flies and the outline only fades. The outline and flame never take clicks and never appear in the agent's screenshots.
 
-Before anything that looks like sending, deleting, paying or typing a password, the dot appears and the pill asks. Say "yes" or press **Yes** to continue. Anything else, including silence, cancels the request. The model can also ask for a confirmation itself. A password field is never typed into: the desktop rules still refuse it after a yes.
+Before anything that looks like sending, deleting, paying or typing a password, the outline appears and the capsule asks. Say "yes" or press **Yes** to continue. Anything else, including silence, cancels the request. The model can also ask for a confirmation itself. A password field is never typed into: the desktop rules still refuse it after a yes.
 
 To stop, press the shortcut again or press <kbd>⎋</kbd> twice. Touching the keyboard, clicking, scrolling or moving the pointer a long way pauses the request, and the shortcut resumes it. Nothing pauses while a question waits, and the pointer is ignored for 2 seconds after you answer one, so moving to **Yes** does not pause the request. Typing still does.
 
@@ -102,7 +102,7 @@ Right after ironpet starts, its own window can be in front and no other app is r
 
 ### Two processes of one app
 
-A browser can run twice with separate profiles, for example yours and one an automation tool started. ironpet then addresses the process in front by its process id, never the app by name. open_url with tab "current" goes to that process, or fails when it cannot be sure the address reached it, and so does a new tab while two processes run and none is chosen. Other tools that take an app by name use the process in front, and fail when several run and none is in front. Name the window you mean with `window` (a title from list_windows) to choose a process. Several windows with a matching title are refused and the agent asks which one.
+A browser can run twice with separate profiles, for example yours and one an automation tool started. ironpet then addresses the process in front by its process id, never the app by name. open_url goes to that process, with tab "current" or a new tab, and fails when it cannot be sure the address reached it. With two processes running and none in front, nothing opens until you name a window. Other tools that take an app by name use the process in front, and fail when several run and none is in front. Name the window you mean with `window` (a title from list_windows) to choose a process. Several windows with a matching title are refused and the agent asks which one.
 
 ### Other windows, displays and menu bar apps
 

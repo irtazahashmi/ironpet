@@ -10,25 +10,11 @@ struct DesktopLanternView: View {
 
     var body: some View {
         let flame = model.flame
-        let color: Color = flame.mode == .blue ? .blue : .orange
-        ZStack {
-            RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color(white: 0.16)).frame(width: 22, height: 28)
-                .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(Color.white.opacity(0.35), lineWidth: 1))
-            if flame.mode != .out && flame.mode != .hidden {
-                Image(systemName: "flame.fill")
-                    .font(.system(size: 18))
-                    .foregroundStyle(color)
-                    .scaleEffect(0.5 + flame.height * 0.9, anchor: .bottom)
-                    .shadow(color: color.opacity(0.8), radius: 4 + 4 * flame.height)
-                    .offset(y: 2)
-            } else {
-                Image(systemName: "smoke").font(.system(size: 12)).foregroundStyle(Color.gray.opacity(0.7))
-            }
-        }
-        .frame(width: 36, height: 44)
-        .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: flame.height)
-        .animation(.easeInOut(duration: 0.15), value: flame.mode)
-        .accessibilityHidden(true)
+        LanternDrawing(flameHeight: flame.height, lit: flame.mode != .out && flame.mode != .hidden, blue: flame.mode == .blue)
+            .frame(width: 36, height: 44)
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.08), value: flame.height)
+            .animation(.easeInOut(duration: 0.15), value: flame.mode)
+            .accessibilityHidden(true)
     }
 }
 

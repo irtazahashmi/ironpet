@@ -159,7 +159,7 @@ final class DesktopLanternTests: XCTestCase {
         let listening = DesktopCapsule.make(presence: .listening, title: "Listening", detail: "Put the harbour walk on Saturday", micOpen: true)
         XCTAssertEqual(listening.icon, .flame)
         XCTAssertTrue(listening.showsStop)
-        XCTAssertNil(listening.micRow, "the words are the detail while listening")
+        XCTAssertEqual(listening.micRow, "Say what to do", "listening has the mic row with its flames; the words are the detail")
 
         let working = DesktopCapsule.make(presence: .typing, title: "Moving it to Saturday at 10", detail: "Put the harbour walk on Saturday", micOpen: true)
         XCTAssertEqual(working.micRow, DesktopCapsule.micOpenText)
@@ -187,7 +187,9 @@ final class DesktopLanternTests: XCTestCase {
 
     func testACorrectionStrikesTheOldWordAndMarksTheNewOne() {
         let fix = DesktopCorrection.make(request: "Put the harbour walk on Saturday at ten", correction: "No, make it Sunday")
-        XCTAssertEqual(fix, DesktopCapsule.Correction(struck: "Saturday", inserted: "Sunday"))
+        XCTAssertEqual(fix, DesktopCapsule.Correction(struck: "Saturday", inserted: "Sunday", request: "Put the harbour walk on Saturday at ten"))
+        XCTAssertEqual(fix?.parts?.before, "Put the harbour walk on ")
+        XCTAssertEqual(fix?.parts?.after, " at ten")
         XCTAssertNil(DesktopCorrection.make(request: "Open Safari", correction: "No, make it Sunday"), "nothing to strike")
         XCTAssertNil(DesktopCorrection.make(request: "Put it on Saturday", correction: "and tell Nora"), "not a correction")
     }

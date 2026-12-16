@@ -138,6 +138,10 @@ final class DesktopAgentController {
         model.onStop = { [weak self] in self?.stop("pill") }
         model.onSettings = { [weak self] in self?.openSettings() }
         model.onResume = { [weak self] in self?.agent.resume() }
+        model.onRetry = { [weak self] in
+            guard let self, !self.requestText.isEmpty else { return }
+            self.startFollowUpRequest(self.requestText)
+        }
     }
 
     /// The model the Settings choice names, or nil with the reason in `agent.missingKey`, so no request is sent.
@@ -644,6 +648,7 @@ final class DesktopAgentController {
         }
         let presence = DesktopPresence.derive(mode: mode, starting: model.title == DesktopMicStart.startingTitle, gotIt: model.title == Self.gotIt,
                                               step: stepPresence, micOpen: model.micOpen)
+        model.canRetry = presence == .failed && !requestText.isEmpty
         guard presence != model.presence else { return }
         model.presence = presence
         onPresence(presence)
@@ -661,6 +666,8 @@ final class DesktopAgentController {
     }
 
     private func goIdle() {
+        // A pending "heard" clear must not redraw the capsule after it is gone.
+        heardGeneration += 1
         lantern.hide()
         targetFrame = nil
         stepPresence = nil

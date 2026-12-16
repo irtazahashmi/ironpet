@@ -30,13 +30,16 @@ final class DesktopAgentPillModel: ObservableObject {
 
     var capsule: DesktopCapsule {
         DesktopCapsule.make(presence: presence, title: title, detail: detail, heard: heard, micOpen: micOpen, correction: correction, countdown: countdown,
-                            canRetry: false)
+                            canRetry: canRetry, yesTitle: title.lowercased().hasPrefix("send") ? "Yes, send" : "Yes")
     }
     var onYes: () -> Void = {}
     var onNo: () -> Void = {}
     var onStop: () -> Void = {}
     var onSettings: () -> Void = {}
     var onResume: () -> Void = {}
+    var onRetry: () -> Void = {}
+    /// A failed request can be run again: it starts from the screen as it is now, and every risky step asks again.
+    @Published var canRetry = false
 
     var symbol: String {
         switch mode {
@@ -56,35 +59,32 @@ struct DesktopAgentPillView: View {
     @Environment(\.colorScheme) private var scheme
 
     private var capsule: DesktopCapsule { model.capsule }
+    private var yellow: Color { Color(red: 1, green: 0.78, blue: 0.24) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .top, spacing: 10) {
                 icon
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(capsule.title).font(.system(size: 13, weight: .semibold)).lineLimit(2)
+                    Text(capsule.title).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.tail)
                     detail
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
-                trailing
-            }
-            if let countdown = capsule.countdown {
-                GeometryReader { proxy in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(Color.primary.opacity(0.1))
-                        Capsule().fill(Color.orange).frame(width: proxy.size.width * min(1, max(0, 1 - countdown)))
-                    }
+                if model.offersSettings {
+                    Button("Open Settings", action: model.onSettings).controlSize(.small)
+                } else if capsule.showsStop {
+                    stop
                 }
-                .frame(height: 3)
             }
+            if let countdown = capsule.countdown { bar(countdown) }
+            if !capsule.buttons.isEmpty && !model.offersSettings { buttons }
             if let row = capsule.micRow {
                 Divider().opacity(0.5)
                 HStack(spacing: 6) {
                     Image(systemName: SharedSymbols.microphoneActive).font(.system(size: 11)).foregroundStyle(Color.orange)
-                    Text(row).font(.system(size: 11)).foregroundStyle(capsule.micHeard ? Color.primary : Color.secondary).lineLimit(1)
+                    Text(row).font(.system(size: 11)).foregroundStyle(capsule.micHeard ? Color.primary : Color.secondary).lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 0)
-                    Image(systemName: "flame.fill").font(.system(size: 9 + 6 * model.level)).foregroundStyle(Color.orange)
-                        .opacity(model.micOpen ? 1 : 0.3)
+                    FlameRow(level: model.micOpen || capsule.presence == .listening ? model.level : 0)
                 }
             }
         }
@@ -97,56 +97,88 @@ struct DesktopAgentPillView: View {
         .accessibilityLabel("Desktop agent: \(capsule.title)")
     }
 
-    private var icon: some View {
-        let name: String, color: Color
-        switch capsule.icon {
-        case .flame: (name, color) = ("flame.fill", .orange)
-        case .check: (name, color) = ("checkmark", .green)
-        case .blue: (name, color) = ("flame.fill", .blue)
-        case .warning: (name, color) = ("exclamationmark.triangle.fill", .red)
+    private func bar(_ countdown: Double) -> some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.primary.opacity(0.1))
+                Capsule().fill(LinearGradient(colors: [Color(red: 1, green: 0.85, blue: 0.4), Color(red: 1, green: 0.5, blue: 0.15)], startPoint: .leading, endPoint: .trailing))
+                    .frame(width: proxy.size.width * min(1, max(0, 1 - countdown)))
+                TwoToneFlame().frame(width: 9, height: 12).offset(x: max(0, proxy.size.width * min(1, max(0, 1 - countdown)) - 5), y: -3)
+            }
         }
-        return Image(systemName: name).font(.system(size: 13, weight: .semibold)).foregroundStyle(color)
-            .frame(width: 28, height: 28).background(Color.primary.opacity(0.08), in: Circle()).accessibilityHidden(true)
+        .frame(height: 6)
+    }
+
+    private var icon: some View {
+        Group {
+            switch capsule.icon {
+            case .flame: TwoToneFlame().frame(width: 13, height: 17)
+            case .blue: TwoToneFlame(blue: true).frame(width: 13, height: 17)
+            case .check: Image(systemName: "checkmark").font(.system(size: 13, weight: .bold)).foregroundStyle(Color.green)
+            case .warning: Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 13, weight: .semibold)).foregroundStyle(Color.red)
+            }
+        }
+        .frame(width: 28, height: 28).background(scheme == .dark ? Color(white: 0.2) : Color.primary.opacity(0.08), in: Circle()).accessibilityHidden(true)
     }
 
     @ViewBuilder private var detail: some View {
-        if let fix = capsule.correction {
-            (Text(fix.struck).strikethrough().foregroundColor(.secondary) + Text(" ") + Text(fix.inserted).bold().foregroundColor(.orange))
-                .font(.system(size: 11))
+        if let fix = capsule.correction, let parts = fix.parts {
+            (Text(parts.before) + Text(fix.struck).strikethrough().foregroundColor(.secondary) + Text(" ")
+                + Text(fix.inserted).bold().foregroundColor(scheme == .dark ? yellow : .orange) + Text(parts.after))
+                .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2).truncationMode(.tail)
         } else if !capsule.detail.isEmpty {
-            Text(capsule.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2).truncationMode(.head)
+            Text(capsule.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2).truncationMode(.tail)
         }
     }
 
-    @ViewBuilder private var trailing: some View {
-        if model.offersSettings {
-            Button("Open Settings", action: model.onSettings).controlSize(.small)
-        } else if !capsule.buttons.isEmpty {
-            HStack(spacing: 6) {
-                ForEach(capsule.buttons, id: \.title) { button in
-                    Button(button.title) { action(for: button) }.controlSize(.small).buttonStyle(.bordered)
-                        .tint(button.role == .stop ? .red : button.role == .primary ? .orange : nil)
-                }
+    private var stop: some View {
+        Button(action: model.onStop) {
+            HStack(spacing: 4) {
+                Image(systemName: "stop.fill").font(.system(size: 8))
+                Text("Stop").font(.system(size: 11, weight: .semibold))
             }
-        } else if capsule.showsStop {
-            Button(action: model.onStop) {
-                HStack(spacing: 4) {
-                    Image(systemName: "stop.fill").font(.system(size: 8))
-                    Text("Stop").font(.system(size: 11, weight: .semibold))
+            .foregroundStyle(.white).padding(.horizontal, 9).padding(.vertical, 4).background(Color.red, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("Stop (Esc)")
+        .accessibilityLabel("Stop the desktop agent")
+    }
+
+    /// A full-width row: the main button filled (dark in light mode, yellow in dark mode), the others quiet.
+    private var buttons: some View {
+        HStack(spacing: 8) {
+            ForEach(capsule.buttons, id: \.title) { button in
+                Button { action(for: button) } label: {
+                    Text(button.title).font(.system(size: 12, weight: .semibold)).frame(maxWidth: .infinity).padding(.vertical, 7)
+                        .foregroundStyle(foreground(button)).background(background(button), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
                 }
-                .foregroundStyle(.white).padding(.horizontal, 9).padding(.vertical, 4).background(Color.red, in: Capsule())
+                .buttonStyle(.plain)
             }
-            .buttonStyle(.plain)
-            .help("Stop (Esc)")
-            .accessibilityLabel("Stop the desktop agent")
+        }
+    }
+
+    private func foreground(_ button: DesktopCapsule.Button) -> Color {
+        switch button.role {
+        case .primary, .done: return scheme == .dark ? Color(white: 0.1) : .white
+        case .stop: return .red
+        case .secondary: return .primary
+        }
+    }
+
+    private func background(_ button: DesktopCapsule.Button) -> Color {
+        switch button.role {
+        case .primary, .done: return scheme == .dark ? yellow : Color(white: 0.12)
+        case .stop: return Color.red.opacity(0.12)
+        case .secondary: return Color.primary.opacity(0.09)
         }
     }
 
     private func action(for button: DesktopCapsule.Button) {
-        switch (button.title, model.mode) {
-        case ("Yes", _): model.onYes()
-        case ("No", _): model.onNo()
-        case ("Carry on", _): model.onResume()
+        switch button.title {
+        case "Yes", "Yes, send": model.onYes()
+        case "No": model.onNo()
+        case "Carry on": model.onResume()
+        case "Try again": model.onRetry()
         default: model.onStop()
         }
     }

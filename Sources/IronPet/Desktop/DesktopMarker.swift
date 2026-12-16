@@ -78,6 +78,9 @@ final class DesktopMarker {
 
 /// Core Animation layers only: they animate when told to and cost nothing while still.
 final class DesktopOverlayCanvas: NSView {
+    /// Draws the ripple, sparks and ember trail as still shapes, for pictures made without a screen.
+    var still = false
+
     enum Shape { case outline(CGRect), ring(CGPoint) }
 
     private let orange = NSColor(srgbRed: 1, green: 0.62, blue: 0.2, alpha: 1)
@@ -116,9 +119,7 @@ final class DesktopOverlayCanvas: NSView {
         label.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
         labelBack.addSublayer(label)
         layer?.addSublayer(labelBack)
-        let image = NSImage(systemSymbolName: "flame.fill", accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 22, weight: .regular).applying(.init(paletteColors: [orange])))
-        flame.contents = image
+        flame.contents = MainActor.assumeIsolated { NSImage.flame(size: CGSize(width: 24, height: 28)) }
         flame.bounds = CGRect(x: 0, y: 0, width: 24, height: 28)
         flame.shadowColor = orange.cgColor
         flame.shadowOpacity = 0.9
@@ -158,13 +159,37 @@ final class DesktopOverlayCanvas: NSView {
         label.string = text
         label.frame = CGRect(x: 9, y: 4, width: width - 18, height: 16)
         labelBack.bounds = CGRect(x: 0, y: 0, width: width, height: 24)
-        labelBack.position = CGPoint(x: min(max(frame.maxX + 8 + width / 2, width / 2 + 4), bounds.width - width / 2 - 4), y: min(frame.midY, bounds.height - 16))
+        // Right of the target when it fits, else below it, so the label never covers the outline.
+        if frame.maxX + 8 + width + 4 <= bounds.width {
+            labelBack.position = CGPoint(x: frame.maxX + 8 + width / 2, y: min(frame.midY, bounds.height - 16))
+        } else {
+            let x = min(max(frame.minX + width / 2, width / 2 + 4), bounds.width - width / 2 - 4)
+            labelBack.position = CGPoint(x: x, y: frame.minY >= 36 ? frame.minY - 18 : frame.maxY + 18)
+        }
         labelBack.opacity = text.isEmpty ? 0 : 1
         CATransaction.commit()
         if effect == .click { ripple(at: CGPoint(x: frame.midX, y: frame.midY), calm: calm) }
     }
 
     private func ripple(at point: CGPoint, calm: Bool) {
+        if still {
+            let ring = CAShapeLayer()
+            ring.path = CGPath(ellipseIn: CGRect(x: -18, y: -18, width: 36, height: 36), transform: nil)
+            ring.position = point
+            ring.fillColor = nil
+            ring.strokeColor = orange.withAlphaComponent(0.7).cgColor
+            ring.lineWidth = 2
+            layer?.addSublayer(ring)
+            for angle in stride(from: 0.0, to: 2 * Double.pi, by: Double.pi / 3) {
+                let spark = CALayer()
+                spark.backgroundColor = orange.cgColor
+                spark.bounds = CGRect(x: 0, y: 0, width: 4, height: 4)
+                spark.cornerRadius = 2
+                spark.position = CGPoint(x: point.x + 30 * cos(angle), y: point.y + 30 * sin(angle))
+                layer?.addSublayer(spark)
+            }
+            return
+        }
         if calm {
             let tighten = CABasicAnimation(keyPath: "lineWidth")
             tighten.fromValue = 4
@@ -242,6 +267,17 @@ final class DesktopOverlayCanvas: NSView {
         fly.timingFunction = CAMediaTimingFunction(name: .easeOut)
         flame.add(fly, forKey: "fly")
         guard start != rest else { return }
+        if still {
+            for index in 1...4 {
+                let ember = CALayer()
+                ember.backgroundColor = orange.withAlphaComponent(0.85 - 0.15 * CGFloat(index)).cgColor
+                ember.bounds = CGRect(x: 0, y: 0, width: 6 - CGFloat(index) * 0.8, height: 6 - CGFloat(index) * 0.8)
+                ember.cornerRadius = 3
+                ember.position = CGPoint(x: rest.x + (start.x - rest.x) * CGFloat(index) / 5, y: rest.y + (start.y - rest.y) * CGFloat(index) / 5)
+                layer?.addSublayer(ember)
+            }
+            return
+        }
         for index in 1...3 {
             let ember = CALayer()
             ember.backgroundColor = orange.cgColor

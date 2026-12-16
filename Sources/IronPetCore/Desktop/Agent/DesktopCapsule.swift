@@ -16,9 +16,18 @@ package struct DesktopCapsule: Equatable {
         /// The word that no longer holds (struck out) and the one that replaces it (highlighted).
         package var struck: String
         package var inserted: String
-        package init(struck: String, inserted: String) {
+        /// The request as first said, so the capsule can show all of it with the old word struck out.
+        package var request: String
+        package init(struck: String, inserted: String, request: String = "") {
             self.struck = struck
             self.inserted = inserted
+            self.request = request
+        }
+
+        /// The request split around the struck word: text before it, and text after it. Nil when the word is not in the request.
+        package var parts: (before: String, after: String)? {
+            guard let range = request.range(of: struck) else { return nil }
+            return (String(request[..<range.lowerBound]), String(request[range.upperBound...]))
         }
     }
 
@@ -44,20 +53,21 @@ package struct DesktopCapsule: Equatable {
 
     /// The capsule for a state.
     package static func make(presence: DesktopPresence, title: String, detail: String = "", heard: String = "", micOpen: Bool = false,
-                             correction: Correction? = nil, countdown: Double? = nil, canRetry: Bool = false) -> DesktopCapsule {
+                             correction: Correction? = nil, countdown: Double? = nil, canRetry: Bool = false, yesTitle: String = "Yes") -> DesktopCapsule {
         var capsule = DesktopCapsule(presence: presence, icon: .flame, title: title, detail: detail, correction: correction, micRow: nil,
                                      micHeard: false, buttons: [], showsStop: true, countdown: nil)
         switch presence {
         case .idle, .activated:
             capsule.title = title.isEmpty ? "Starting the microphone\u{2026}" : title
         case .listening:
-            break
+            capsule.micRow = "Say what to do"
+            capsule.micHeard = false
         case .gotIt, .correction:
             capsule.icon = .check
         case .onTheWay, .clicking, .typing, .dragging, .changingCourse:
             break
         case .asking:
-            capsule.buttons = [Button("Yes", .primary), Button("No", .secondary)]
+            capsule.buttons = [Button(yesTitle, .primary), Button("No", .secondary)]
             capsule.countdown = countdown
         case .paused:
             capsule.icon = .blue
@@ -108,7 +118,7 @@ package enum DesktopCorrection {
         } else { return nil }
         let old = words(request).filter(kind)
         guard old.count == 1, let struck = old.first, struck.lowercased() != key else { return nil }
-        return DesktopCapsule.Correction(struck: struck, inserted: inserted)
+        return DesktopCapsule.Correction(struck: struck, inserted: inserted, request: request)
     }
 
     private static func words(_ text: String) -> [String] {
