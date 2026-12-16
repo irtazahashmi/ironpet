@@ -35,7 +35,8 @@ package struct Config: Codable, Equatable {
         replyDraft: ReplyDraft = ReplyDraft(),
         journal: Journal = Journal(),
         remote: Remote = Remote(),
-        updates: Updates = Updates()
+        updates: Updates = Updates(),
+        apiKeys: APIKeyList = APIKeyList()
     ) {
         self.pet = pet
         self.chat = chat
@@ -64,6 +65,7 @@ package struct Config: Codable, Equatable {
         self.journal = journal
         self.remote = remote
         self.updates = updates
+        self.apiKeys = apiKeys
     }
 
     package struct Pet: Codable, Equatable {
@@ -1097,6 +1099,8 @@ package struct Config: Codable, Equatable {
     package var journal = Journal()
     package var remote = Remote()
     package var updates = Updates()
+    /// The saved API keys by id and title, and which key each feature uses. The values live in the secret store.
+    package var apiKeys = APIKeyList()
 
     package static let file = Paths.root.appendingPathComponent("config.json")
 
@@ -1160,6 +1164,7 @@ package struct Config: Codable, Equatable {
         if c.openIn.isEmpty { c.openIn = Config().openIn }
         c.editors = c.editors.filter { !$0.name.isEmpty && !$0.bundleId.isEmpty }
         c.nudges.workHours = c.nudges.workHours.sanitized()
+        c.apiKeys = c.apiKeys.sanitized()
         c.reminders.idleResetMinutes = max(1, c.reminders.idleResetMinutes)
         c.reminders.snoozeMinutes = max(1, c.reminders.snoozeMinutes)
         c.automations.logRetentionDays = min(365, max(1, c.automations.logRetentionDays))
@@ -1268,8 +1273,13 @@ package final class ConfigStore {
     package let changes = ChangeSignal()
     package private(set) var config: Config {
         willSet { changes.send() }
-        didSet { if config != oldValue { events?.publish(.settingsChanged) } }
+        didSet {
+            apiKeyMirror.set(config.apiKeys)
+            if config != oldValue { events?.publish(.settingsChanged) }
+        }
     }
+    /// The key list for readers off the main actor (`APIKeys.value(for:)`). It follows `config`.
+    package nonisolated let apiKeyMirror = APIKeyMirror()
     /// Where changes are published for API clients.
     package weak var events: APIEventBus?
     package private(set) var error: String? { willSet { changes.send() } }
@@ -1282,6 +1292,7 @@ package final class ConfigStore {
     private init() {
         persists = true
         (config, error) = Config.load()
+        apiKeyMirror.set(config.apiKeys)
         stamp = Self.modificationDate()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.reloadIfChanged() }
@@ -1292,6 +1303,7 @@ package final class ConfigStore {
     package init(memory config: Config) {
         persists = false
         self.config = config.sanitized()
+        apiKeyMirror.set(self.config.apiKeys)
     }
 
     /// For `--render-previews`: uses `config` in memory only, never saves it, and stops watching the file.

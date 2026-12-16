@@ -49,12 +49,12 @@ extension OnboardingModel {
         answer(OnboardingVoice.onDeviceAnswer)
     }
 
-    /// Sends the API one quiet clip. Nothing is stored unless it accepts the clip, so a wrong key never reaches the Keychain.
+    /// Sends the API one quiet clip. The settings change only after the server accepts the clip.
     private func confirmAPI() {
         guard !apiChecking else { return }
         apiError = nil
         let text = apiURL
-        let key = apiKey
+        let key = voiceKey.load() ?? ""
         let url = OnboardingVoice.parseBaseURL(text)
         let known = url.flatMap(OnboardingVoice.models(for:))
         let transcriptionModel = known?.transcription ?? SettingsAPI.live.config.voice.model
@@ -67,11 +67,6 @@ extension OnboardingModel {
             guard flow.current == .voice else { return }
             if let failure { apiError = failure; return }
             guard let url else { return }
-            let trimmedKey = key.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmedKey.isEmpty, !voiceKey.save(trimmedKey) {
-                apiError = "Could not save the key to the Keychain."
-                return
-            }
             voiceModels.cancel()
             SettingsAPI.live.update {
                 $0.voice.provider = .server
@@ -83,7 +78,6 @@ extension OnboardingModel {
                     $0.speech.voice = known.voice
                 }
             }
-            apiKey = ""
             answer(OnboardingVoice.apiAnswer(baseURL: url))
             next()
         }
@@ -219,12 +213,11 @@ struct OnboardingVoiceStep: View {
             }
             .padding(.top, 8)
             field("API key") {
-                SecureField("sk-…", text: $model.apiKey)
-                    .focused($focus, equals: .key)
+                APIKeyPicker(use: .voice, label: "API key").labelsHidden()
                     .accessibilityIdentifier("onboarding.voice.key")
             }
             .padding(.top, 5)
-            Label("Kept in the Keychain.", systemImage: "lock").font(.system(size: 11)).foregroundStyle(.secondary).padding(.top, 5)
+            Label("Keys are kept in the Keychain.", systemImage: "lock").font(.system(size: 11)).foregroundStyle(.secondary).padding(.top, 5)
             if model.apiChecking {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)

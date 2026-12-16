@@ -13,7 +13,7 @@ Press **Sign up or sign in with Composio**. Your browser opens Composio's page, 
 
 The sign-in is kept in the Keychain (`ironpet.composio`) and renewed on its own, so it still works after a restart. **Sign out** deletes it, and agents started afterwards cannot reach Composio.
 
-If you prefer your own Composio API key, open **Use my own API key**, paste it and press **Save key**.
+If you prefer your own Composio API key, pick one in the **Use my own API key** drop-down, or choose **Add new key…** to save one. See [API keys](/docs/api-keys/).
 
 ## Using your apps
 

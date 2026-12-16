@@ -18,7 +18,9 @@ final class SettingsModel: ObservableObject {
     /// The adapters the settings pages use: the voice key's secret store and the process spawner that probes for agents.
     /// `AppDelegate` sets the Mac one before the window can open.
     var platform: Platform = .unsupported
-    var voiceKey: VoiceKey { VoiceKey(store: platform.secrets) }
+    /// The saved API keys. `AppDelegate` sets the real list; the default finds no key.
+    var apiKeys = APIKeys.unsupported
+    var voiceKey: VoiceKey { VoiceKey(store: platform.secrets, keys: apiKeys) }
     /// The Composio sign-in, for Settings → Connections. Nil in preview renders.
     var composio: ComposioAPI?
     /// Set once the app has built it, before the window can open.
@@ -172,6 +174,7 @@ struct SettingsView: View {
         Page(tag: "automations", title: "Automations", symbol: "clock.arrow.2.circlepath"),
         Page(tag: "integrations", title: "Integrations", symbol: "puzzlepiece.extension"),
         Page(tag: "connections", title: "Connections", symbol: "link"),
+        Page(tag: "keys", title: "API keys", symbol: "key"),
         Page(tag: "voice", title: "Voice", symbol: SharedSymbols.microphone),
         Page(tag: "meetings", title: "Meetings", symbol: "person.2.wave.2"),
         Page(tag: "usage", title: "Usage", symbol: "chart.bar"),
@@ -230,6 +233,7 @@ struct SettingsView: View {
         case "writing": WritingStyleSettings(model: model)
         case "automations": AutomationSettingsPage(model: model)
         case "connections": ConnectionsSettings(model: model)
+        case "keys": APIKeysSettings()
         case "integrations": IntegrationsSettings(telegram: model.telegram)
         case "voice": VoiceSettings(model: model)
         case "meetings": MeetingSettings(model: model)
@@ -532,9 +536,6 @@ struct VoiceSettings: View {
     @State private var baseUrl = SettingsAPI.live.config.voice.baseUrl
     @State private var modelName = SettingsAPI.live.config.voice.model
     @State private var speechModel = SettingsAPI.live.config.speech.model
-    @State private var key = ""
-    @State private var keySaved = false
-    @State private var keyError = false
     @State private var testing = false
     @State private var testResult: (ok: Bool, text: String)?
 
@@ -575,23 +576,7 @@ struct VoiceSettings: View {
                 TextField("Speech model", text: $speechModel)
                     .onSubmit(saveServer)
                     .onChange(of: speechModel) { saveServer() }
-                LabeledContent("API key") {
-                    HStack {
-                        SecureField(keySaved ? "Saved in Keychain" : "Optional", text: $key)
-                            .onSubmit(saveKey)
-                            .multilineTextAlignment(.trailing)
-                        if !key.isEmpty { Button("Save", action: saveKey) }
-                        if keySaved && key.isEmpty {
-                            Button("Remove") {
-                                model.voiceKey.delete()
-                                keySaved = false
-                            }
-                        }
-                    }
-                }
-                if keyError {
-                    Text("Could not save the key to the Keychain.").font(.caption).foregroundStyle(.red)
-                }
+                APIKeyPicker(use: .voice, label: "API key")
                 LabeledContent("Connection") {
                     HStack {
                         if testing { ProgressView().controlSize(.small) }
@@ -607,14 +592,13 @@ struct VoiceSettings: View {
             } header: {
                 Text("Server")
             } footer: {
-                Text("One OpenAI-style server does both: /audio/transcriptions for voice notes and /audio/speech for replies. ironpet ships no models. While voice notes are off, nothing is sent except a reply you read with its speaker button; with a remote server, recordings and reply text leave your Mac. The key is kept in your Keychain. For mlx-audio with Kokoro, run: uvx --from \"mlx-audio[server]\" --with \"misaki[en]\" mlx_audio.server")
+                Text("One OpenAI-style server does both: /audio/transcriptions for voice notes and /audio/speech for replies. ironpet ships no models. While voice notes are off, nothing is sent except a reply you read with its speaker button; with a remote server, recordings and reply text leave your Mac. The key is one of the keys in Settings, API keys. For mlx-audio with Kokoro, run: uvx --from \"mlx-audio[server]\" --with \"misaki[en]\" mlx_audio.server")
                     .font(.caption).foregroundStyle(.secondary)
                     .textSelection(.enabled)
             }
             }
         }
         .formStyle(.grouped)
-        .onAppear { keySaved = model.voiceKey.isSet }
     }
 
     private func saveServer() {
@@ -625,16 +609,9 @@ struct VoiceSettings: View {
         }
     }
 
-    private func saveKey() {
-        keyError = !model.voiceKey.save(key)
-        keySaved = model.voiceKey.isSet
-        if !keyError { key = "" }
-    }
-
     /// Sends one second of a quiet tone: enough to prove the URL, key and model are accepted without needing speech.
     private func testConnection() {
         saveServer()
-        if !key.isEmpty { saveKey() }
         testing = true
         testResult = nil
         let transcriber = Transcriber(baseURL: baseUrl, model: modelName, apiKey: model.voiceKey.load(), timeout: 30)

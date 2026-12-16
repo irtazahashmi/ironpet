@@ -167,7 +167,6 @@ final class OnboardingVoiceStepTests: XCTestCase {
         model.voiceCheck = VoiceAPICheck(session: FailingAPI.session, timeout: 5)
         model.voiceSelection = .api
         model.apiURL = "https://api.example.com/v1"
-        model.apiKey = "sk-wrong"
         model.confirmVoice()
         XCTAssertTrue(model.apiChecking)
         try await waitUntil { !model.apiChecking }
@@ -176,7 +175,6 @@ final class OnboardingVoiceStepTests: XCTestCase {
         XCTAssertEqual(model.flow.current, .voice, "a failed check keeps the user on the step")
         XCTAssertNil(model.flow.answer(for: .voice))
         XCTAssertEqual(SettingsAPI.live.config.voice, Config.Voice(), "settings stay as they were")
-        XCTAssertEqual(model.apiKey, "sk-wrong", "the user can correct the key")
     }
 
     func testSkippingWhileTheAPICheckRunsSavesNothingAndDoesNotMove() async throws {
@@ -184,7 +182,6 @@ final class OnboardingVoiceStepTests: XCTestCase {
         model.voiceCheck = VoiceAPICheck(session: AcceptingAPI.session, timeout: 5)
         model.voiceSelection = .api
         model.apiURL = "https://api.example.com/v1"
-        model.apiKey = "sk-ok"
         model.confirmVoice()
         model.skip()
         XCTAssertEqual(model.flow.current, .ready)

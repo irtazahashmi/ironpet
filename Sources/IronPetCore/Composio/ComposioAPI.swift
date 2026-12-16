@@ -39,6 +39,8 @@ package final class ComposioAPI: ObservableObject {
     package func signOut() { account.signOut() }
     /// Reads the saved credential off the main thread. See `ComposioAccount.loadCredential()`.
     package func loadCredential() async { await account.loadCredential() }
+    /// Reads the credential again after the key it uses was replaced or another was picked.
+    package func reloadCredential() async { await account.reloadCredential() }
     @discardableResult package func renewIfNeeded() async -> Bool { await account.renewIfNeeded() }
     package func scheduleRenewal() { account.scheduleRenewal() }
     package func refreshApps() async { await account.refreshApps() }
