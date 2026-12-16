@@ -15,7 +15,14 @@ final class LiveDesktopMic {
     private var observer: NSObjectProtocol?
     private var running = false
 
-    init(engine: ConversationEngine? = nil) { self.engine = engine ?? AVConversationEngine(voiceProcessing: false) }
+    private let voiceProcessing: Bool
+
+    /// `voiceProcessing` cancels the agent's own voice out of the microphone signal, the way voice mode does. It is on while the agent
+    /// speaks its replies, so the speakers do not feed back into what it hears.
+    init(engine: ConversationEngine? = nil, voiceProcessing: Bool = false) {
+        self.voiceProcessing = voiceProcessing
+        self.engine = engine ?? AVConversationEngine(voiceProcessing: voiceProcessing)
+    }
 
     /// Reads the input device and prepares an engine on a background queue, so the first real start does not pay for the audio system
     /// waking up. Nothing is started and no tap is installed, so no audio is captured and the microphone indicator stays off. Skipped
@@ -33,6 +40,7 @@ final class LiveDesktopMic {
 
     func start() throws {
         guard !running else { return }
+        if voiceProcessing { try engine.enableVoiceProcessing() }
         try install()
         running = true
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine.notificationSource, queue: .main) { [weak self] _ in
@@ -48,6 +56,7 @@ final class LiveDesktopMic {
         observer = nil
         engine.removeTap()
         engine.stop()
+        if voiceProcessing { engine.disableVoiceProcessing() }
     }
 
     private func install() throws {

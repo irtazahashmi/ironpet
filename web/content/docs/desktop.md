@@ -131,6 +131,18 @@ You can use the Mac during the wait, because the agent presses nothing and your 
 
 The same app, window, password and screen capture rules as the tools above apply, because the agent uses them.
 
+### Desktop mode
+
+The shortcut turns desktop mode on. The microphone stays open across requests, with no press per sentence and no idle timeout, until you press the shortcut again, press Esc twice, or click Off in the capsule. One Esc stops the current task and keeps the mode on. Esc is taken from other apps only while a task runs and for a moment after you stop it; while the mode only listens, it is not taken.
+
+A call, a meeting recording or a locked screen close the microphone. The mode resumes by itself when they end. Starting voice mode turns desktop mode off, and the other way round, so the two never hold the microphone together. Without live transcription (Settings, Act while I talk), the shortcut still records one request per press.
+
+### Speaking replies
+
+With "Speak replies" on (the default), the agent says its summaries, answers, errors and yes/no questions with the voice, speed and output device of voice mode. Simple actions such as scroll, new tab and back stay silent. The capsule still shows the text. While the agent speaks, the microphone uses voice processing, and a sentence that repeats the words being spoken is ignored, so the agent does not hear itself. Talking over it stops the voice once your words are recognised. After a failure, saying "try again" does what the Try again button does.
+
+When the Mac is locked, a request gets the answer "The Mac is locked, so I cannot see or use the screen." before anything is read.
+
 ### Acting while you talk
 
 With **Act while I talk** on, ironpet transcribes on the Mac while you speak and starts acting before you finish. It decodes everything you have said so far with Parakeet v3 every 150 ms and shows the words in the pill. It uses the speech model that voice already downloaded, so there is no second download. Nothing is sent to a server for the transcript.

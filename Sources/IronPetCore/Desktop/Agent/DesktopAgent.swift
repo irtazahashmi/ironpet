@@ -52,6 +52,15 @@ package final class DesktopAgent {
     package var mainAgentName: () -> String = { "the main agent" }
     /// The chat started this request (`desktop_do`) and waits for it, so it must not wait on that chat turn in return.
     package var startedByChat = false
+    /// What the agent's voice is saying, so it does not hear itself.
+    package var echo = DesktopEchoGuard()
+    /// The user spoke over the agent's voice, so the voice stops.
+    package var onBargeIn: () -> Void = {}
+    /// The Failed capsule shows: "try again" does what its button does.
+    package var retryActive = false
+    /// Whether the screen is locked. A locked Mac gets a plain answer before anything is read.
+    package var locked: () -> Bool = { false }
+    package static let lockedMessage = "The Mac is locked, so I cannot see or use the screen."
     /// The latest answers from the main agent, so text taken from them is typed only after a yes. In memory only.
     private var mainAnswers: [String] = []
     /// A question to the main agent is waiting.
@@ -191,10 +200,15 @@ package final class DesktopAgent {
     package func hear(_ text: String) -> DesktopHeard {
         speechInProgress = false
         let arrived = now()
+        // The agent's own voice through the speakers is never a request, an interruption or an answer.
+        if echo.isEcho(text, at: arrived) { return .ignored }
         guard !Self.phantoms.contains(DesktopFastPath.normalize(text)), acceptsSentence(text) else { return .ignored }
-        let kind = DesktopInterrupt.classify(text)
+        // The user talks over the agent's voice: it stops at once.
+        if echo.isSpeaking { onBargeIn() }
+        let kind = DesktopInterrupt.classify(text, retryActive: retryActive)
         switch state {
         case .idle:
+            if kind == .retry { return .retry }
             if case .stop(let rest) = kind { return rest.isEmpty ? .ignored : .request(rest) }
             if case .wait(let rest) = kind { return rest.isEmpty ? .ignored : .request(rest) }
             return .request(text)
@@ -225,7 +239,7 @@ package final class DesktopAgent {
                 spoken.append(DesktopSpoken(text: rest, arrived: arrived))
                 midTask.append(MidTask(arrived: arrived))
                 return .queued
-            case .none:
+            case .none, .retry:
                 spoken.append(DesktopSpoken(text: text, arrived: arrived))
                 midTask.append(MidTask(arrived: arrived))
                 return .queued
@@ -410,6 +424,7 @@ package final class DesktopAgent {
         if stopped { return DesktopAgentResult(kind: .stopped, path: "stopped", summary: "Stopped.") }
         let normalized = DesktopFastPath.normalize(transcript)
         if Self.phantoms.contains(normalized) { return DesktopAgentResult(kind: .ignored, path: "ignored", summary: "Heard no request.") }
+        if locked() { return DesktopAgentResult(kind: .failed, path: "locked", summary: Self.lockedMessage) }
         if let problem = screen.unavailable { return DesktopAgentResult(kind: .failed, path: "error", summary: problem) }
         let again = DesktopFastPath.isAgain(transcript)
         if let calls = fastPath.parse(transcript, last: lastCalls) {

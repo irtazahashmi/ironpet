@@ -38,6 +38,11 @@ final class DesktopAgentPillModel: ObservableObject {
     var onSettings: () -> Void = {}
     var onResume: () -> Void = {}
     var onRetry: () -> Void = {}
+    var onOff: () -> Void = {}
+    /// Desktop mode is on: the capsule shows the Off control.
+    @Published var modeOn = false
+    /// Waiting for the next request: a small capsule.
+    @Published var compact = false
     /// A failed request can be run again: it starts from the screen as it is now, and every risky step asks again.
     @Published var canRetry = false
 
@@ -62,6 +67,36 @@ struct DesktopAgentPillView: View {
     private var yellow: Color { Color(red: 1, green: 0.78, blue: 0.24) }
 
     var body: some View {
+        if model.compact { compactBody } else { fullBody }
+    }
+
+    /// Desktop mode waiting for the next request: one line with the flames and the Off control.
+    private var compactBody: some View {
+        HStack(spacing: 8) {
+            Image(systemName: SharedSymbols.microphoneActive).font(.system(size: 11)).foregroundStyle(Color.orange)
+            Text(capsule.title).font(.system(size: 12, weight: .semibold)).lineLimit(1)
+            FlameRow(level: model.level, count: 5, size: 12)
+            offButton
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 7)
+        .background(scheme == .dark ? Color(white: 0.13) : Color(white: 0.985), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12)))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Desktop agent: \(capsule.title)")
+    }
+
+    private var offButton: some View {
+        Button(action: model.onOff) {
+            Text("Off").font(.system(size: 11, weight: .semibold)).foregroundStyle(.primary)
+                .padding(.horizontal, 9).padding(.vertical, 3).background(Color.primary.opacity(0.1), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .help("Turn desktop mode off (the shortcut or Esc twice also do)")
+        .accessibilityLabel("Turn desktop mode off")
+    }
+
+    private var fullBody: some View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(alignment: .top, spacing: 10) {
                 icon
@@ -85,6 +120,7 @@ struct DesktopAgentPillView: View {
                     Text(row).font(.system(size: 11)).foregroundStyle(capsule.micHeard ? Color.primary : Color.secondary).lineLimit(1).truncationMode(.tail)
                     Spacer(minLength: 0)
                     FlameRow(level: model.micOpen || capsule.presence == .listening ? model.level : 0)
+                    if model.modeOn { offButton }
                 }
             }
         }

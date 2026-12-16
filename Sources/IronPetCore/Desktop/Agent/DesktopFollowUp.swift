@@ -8,6 +8,8 @@ package enum DesktopInterrupt {
         /// Pause now. `rest` is what comes after, or empty.
         case wait(rest: String)
         case none
+        /// "try again", while the Failed capsule shows: the same as its button.
+        case retry
     }
 
     private static let stopWords: Set<String> = ["stop", "cancel", "abort", "halt", "nevermind", "never mind", "forget it"]
@@ -17,9 +19,10 @@ package enum DesktopInterrupt {
     private static let connectors: Set<String> = ["and", "then", "okay", "ok", "so", "please"]
 
     /// Only a sentence that starts with the word counts, as the whole sentence or at its start.
-    package static func classify(_ text: String) -> Kind {
+    package static func classify(_ text: String, retryActive: Bool = false) -> Kind {
         let tokens = text.split(whereSeparator: { $0 == " " || $0 == "\n" }).map(String.init)
         guard !tokens.isEmpty else { return .none }
+        if retryActive, isRetry(tokens) { return .retry }
         for length in [2, 1] where tokens.count >= length {
             let head = DesktopFastPath.normalize(tokens[0..<length].joined(separator: " "))
             let isStop = stopWords.contains(head)
@@ -28,6 +31,20 @@ package enum DesktopInterrupt {
             return isStop ? .stop(rest: rest) : .wait(rest: rest)
         }
         return .none
+    }
+
+    private static let retryPhrases: Set<String> = ["try again", "retry", "try that again", "do it again", "please try again", "have another go", "give it another go"]
+
+    /// The whole sentence, or its start ("try again please"), is a retry.
+    private static func isRetry(_ tokens: [String]) -> Bool {
+        let words = tokens.map { DesktopFastPath.normalize($0) }.filter { !$0.isEmpty }
+        for length in [4, 3, 2, 1] where words.count >= length {
+            if retryPhrases.contains(words[0..<length].joined(separator: " ")) {
+                let rest = words[length...].filter { !["please", "now", "thanks", "thank", "you"].contains($0) }
+                return rest.isEmpty
+            }
+        }
+        return false
     }
 
     private static func trimmed(_ tokens: [String]) -> String {
@@ -54,6 +71,8 @@ package enum DesktopHeard: Equatable {
     case ignored
     /// Nothing runs, so this is a new request.
     case request(String)
+    /// "try again" while the Failed capsule shows.
+    case retry
 }
 
 /// A sentence the user said while a request ran, kept until the model reads it.
@@ -75,6 +94,8 @@ package enum DesktopMidTaskLog {
 package struct DesktopMicWindow {
     package static let grace: TimeInterval = 6
 
+    /// Desktop mode: the mic stays open between requests with no grace, until `close()`.
+    package var persistent = false
     private var closed = true
     private var running = false
     private var endedAt: Date?
@@ -103,7 +124,7 @@ package struct DesktopMicWindow {
     /// `speaking`: words are being said right now, so the mic does not close in the middle of a sentence.
     package func isOpen(at now: Date, speaking: Bool = false) -> Bool {
         if closed { return false }
-        if running || speaking { return true }
+        if running || speaking || persistent { return true }
         guard let endedAt else { return false }
         return now.timeIntervalSince(endedAt) < Self.grace
     }

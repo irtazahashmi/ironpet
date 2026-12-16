@@ -1150,8 +1150,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.voiceKey = voiceKey
         controller.petFrame = { [weak self] in self?.pet.panel.frame ?? .zero }
         controller.openSettings = { [weak self] in self?.showSettings(tab: "general") }
-        controller.quietReason = { [weak self] in self?.spokenMessages.quietReason() }
+        controller.quietReason = { [weak self] in
+            if WakeWordController.screenLocked() { return "a locked screen" }
+            return self?.spokenMessages.quietReason()
+        }
+        controller.voiceModeActive = { [weak self] in self?.spokenMessages.recorder.isActive == true }
+        controller.onModeChange = { [weak self] on in
+            // Desktop mode holds the microphone: the wake phrase listener hands it over, and gives it back when the mode ends.
+            if on { self?.spokenMessages.conversationStarted() } else { self?.spokenMessages.conversationEnded() }
+        }
         controller.onStateChange = { [weak self] in self?.pet.refreshMood() }
+        spokenMessages.willStart = { [weak controller] in controller?.turnModeOff("voice mode started") }
         controller.onPresence = { [weak self] presence in self?.pet.setDesktopPresence(presence) }
         if DesktopAgentController.debugEntryEnabled { controller.installDebugEntry() }
         desktopAgent = controller

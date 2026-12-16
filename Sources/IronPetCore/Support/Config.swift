@@ -406,8 +406,9 @@ package struct Config: Codable, Equatable {
     /// default. Actions on elements that say send, pay, delete, submit or buy always wait for your approval.
     package struct DesktopControl: Codable, Equatable {
         package init(enabled: Bool = false, agentEndPauseSeconds: Double = DesktopControl.defaultAgentEndPauseSeconds,
-                     agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "", actWhileTalking: Bool = true) {
+                     agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "", actWhileTalking: Bool = true, speakReplies: Bool = true) {
             self.actWhileTalking = actWhileTalking
+            self.speakReplies = speakReplies
             self.enabled = enabled
             self.agentEndPauseSeconds = agentEndPauseSeconds
             self.agentProvider = agentProvider
@@ -422,7 +423,12 @@ package struct Config: Codable, Equatable {
             agentProvider = (try? c.decodeIfPresent(DesktopAgentProvider.self, forKey: .agentProvider)) ?? agentProvider
             agentModel = try c.decodeIfPresent(String.self, forKey: .agentModel) ?? agentModel
             actWhileTalking = try c.decodeIfPresent(Bool.self, forKey: .actWhileTalking) ?? actWhileTalking
+            speakReplies = try c.decodeIfPresent(Bool.self, forKey: .speakReplies) ?? speakReplies
         }
+
+        /// Speak the answers, summaries, errors and yes/no questions of the desktop agent with the voice mode's voice. Simple fast-path
+        /// actions stay silent.
+        package var speakReplies = true
 
         package var enabled = false
         /// Which model the desktop agent runs on: an Anthropic key, an OpenAI key, or the ChatGPT plan through the Codex CLI.

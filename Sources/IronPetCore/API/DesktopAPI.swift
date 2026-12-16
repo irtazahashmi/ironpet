@@ -16,6 +16,8 @@ package final class DesktopAPI {
     package var runTask: (@MainActor (String) async -> DesktopAgentResult?)?
     /// Whether the desktop agent waits for an answer from this chat. A `desktop_do` then returns an error, so the two cannot wait on each other.
     package var isAskingMain: (@MainActor () -> Bool)?
+    /// Whether the screen is locked. `desktop_do` then says so at once instead of failing on the login window.
+    package var isLocked: (@MainActor () -> Bool)?
 
     package var enabled: Bool { settings.config.desktopControl.enabled }
 
@@ -30,6 +32,7 @@ package final class DesktopAPI {
     private func doTask(_ task: String?) async -> Result<DesktopOutput, DesktopService.Failure> {
         guard enabled else { return .failure(.init(message: "Desktop control is off. The user turns it on in ironpet Settings under Screen.")) }
         guard let task = task?.trimmingCharacters(in: .whitespacesAndNewlines), !task.isEmpty else { return .failure(.init(message: "task is required.")) }
+        if isLocked?() == true { return .failure(.init(message: DesktopAgent.lockedMessage)) }
         if isAskingMain?() == true {
             return .failure(.init(message: "The desktop agent is waiting for an answer from this chat, so it cannot start a desktop task from here. Answer its question first."))
         }

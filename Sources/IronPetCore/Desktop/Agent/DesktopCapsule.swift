@@ -89,7 +89,9 @@ package struct DesktopCapsule: Equatable {
         }
         // The mic row shows while the mic is open after the first sentence, never in the listening state (the words are the detail).
         if micOpen, presence != .listening, presence != .idle, presence != .activated {
-            if !heard.isEmpty {
+            if presence == .failed {
+                capsule.micRow = canRetry ? "or say try again" : micOpenText
+            } else if !heard.isEmpty {
                 capsule.micRow = "\u{201C}\(heard)\u{201D}"
                 capsule.micHeard = true
             } else {
