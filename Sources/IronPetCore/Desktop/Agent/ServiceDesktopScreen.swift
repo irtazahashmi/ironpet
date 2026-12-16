@@ -10,7 +10,7 @@ package protocol DesktopAppLauncher: AnyObject {
 
 /// The Mac desktop for the agent: it reads the front window and runs every call through `DesktopService`, so the privacy rules, the
 /// password rule and the approval gate are the ones the `desktop_*` tools have. It only adds the ids, the marker position and the
-/// mapping from the agent's 14 tools to the service's calls.
+/// mapping from the agent's tools to the service's calls.
 @MainActor
 package final class ServiceDesktopScreen: DesktopScreen {
     private let service: DesktopService
@@ -50,6 +50,11 @@ package final class ServiceDesktopScreen: DesktopScreen {
             window = front.windowFrame
             return DesktopTree(text: rendered.text, count: rendered.lineCount)
         }
+    }
+
+    package func readLines(app: String?) async -> DesktopLines? {
+        guard case .success(let front) = await service.readFront(app: app) else { return nil }
+        return DesktopLines(app: front.app.bundleId.isEmpty ? front.app.name : front.app.bundleId, lines: DesktopReplyWatcher.textLines(in: front.tree))
     }
 
     package func target(of call: DesktopToolCall) async -> DesktopTarget {
