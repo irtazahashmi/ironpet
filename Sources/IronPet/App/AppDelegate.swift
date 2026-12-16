@@ -1199,13 +1199,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return self?.spokenMessages.quietReason()
         }
         controller.voiceModeActive = { [weak self] in self?.spokenMessages.recorder.isActive == true }
-        controller.endVoiceMode = { [weak self] in self?.spokenMessages.recorder.cancel() }
+        // Whichever of voice mode and desktop mode starts second ends the other, so they never both hold the microphone.
+        let arbiter = MicArbiter { [weak self, weak controller] owner in
+            switch owner {
+            case .voice: self?.spokenMessages.recorder.cancel()
+            case .desktop: controller?.turnModeOff("voice mode started")
+            }
+        }
         controller.onModeChange = { [weak self] on in
             // Desktop mode holds the microphone: the wake phrase listener hands it over, and gives it back when the mode ends.
-            if on { self?.spokenMessages.conversationStarted() } else { self?.spokenMessages.conversationEnded() }
+            if on {
+                arbiter.acquire(.desktop)
+                self?.spokenMessages.conversationStarted()
+            } else {
+                arbiter.release(.desktop)
+                self?.spokenMessages.conversationEnded()
+            }
         }
         controller.onStateChange = { [weak self] in self?.pet.refreshMood() }
-        spokenMessages.willStart = { [weak controller] in controller?.turnModeOff("voice mode started") }
+        spokenMessages.willStart = { arbiter.acquire(.voice) }
         controller.onPresence = { [weak self] presence in self?.pet.setDesktopPresence(presence) }
         if DesktopAgentController.debugEntryEnabled { controller.installDebugEntry() }
         desktopAgent = controller

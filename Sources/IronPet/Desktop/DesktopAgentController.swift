@@ -86,7 +86,6 @@ final class DesktopAgentController {
     /// Voice mode holds the microphone, so desktop mode turns off.
     var voiceModeActive: () -> Bool = { false }
     /// Ends voice mode, so desktop mode can take the microphone.
-    var endVoiceMode: () -> Void = {}
     /// The request as said, for recognising a spoken correction.
     private var requestText = ""
     private var heardGeneration = 0
@@ -228,7 +227,6 @@ final class DesktopAgentController {
             return startListening()
         }
         // Voice mode holds the microphone: starting desktop mode ends it.
-        if voiceModeActive() { endVoiceMode() }
         mode.turnOn()
         micWindow.persistent = true
         model.modeOn = true
