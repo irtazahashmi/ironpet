@@ -123,8 +123,8 @@ export function InstallSection({ release: initialRelease }: { release: Release }
           <span className="install-tag">iOS 17 or later</span>
           <h3>On your iPhone</h3>
           <p>
-            Answer approvals, chat, record room meetings, and check Inbox directly over your own Wi-Fi or Tailscale —
-            no relay cloud.
+            Answer approvals, chat, record room meetings, and check Inbox directly over your own Wi-Fi or Tailscale,
+            with no relay cloud.
           </p>
           <div className="install-cta-row">
             <AppStoreBadge height={44} />

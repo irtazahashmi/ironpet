@@ -24,7 +24,7 @@ const steps: Step[] = [
     bullets: [
       "Press ⇧⌥⌘G to ask about your front window, or drag around any chart, email or form.",
       "Click Ghost to chat, dictate into any app, or trigger voice mode from your iPhone Action button.",
-      "Zero copy-pasting — your pet sees only what you explicitly share.",
+      "Zero copy-pasting. Your pet sees only what you explicitly share.",
     ],
     docHref: "/docs/screen/",
     docLabel: "Screen help & voice",
@@ -36,7 +36,7 @@ const steps: Step[] = [
     summary: "Builds plain, editable Memory pages for every person, project, and preference right on your Mac.",
     bullets: [
       "Learns who leads each project, what you promised, and how you prefer replies written.",
-      "Every page is plain and editable — rename, merge, inspect sources, or delete anytime.",
+      "Every page is plain and editable. Rename, merge, inspect sources, or delete anytime.",
       "Stored locally in ~/.ironpet on your Mac, never synced to an ironpet cloud.",
     ],
     docHref: "/docs/memory/",
@@ -61,7 +61,7 @@ const steps: Step[] = [
     title: "You stay in charge",
     summary: "Risky commands and actions pause for Allow / Deny right beside your pet (or on your iPhone). Press Esc to cancel.",
     bullets: [
-      "Command and edit approvals appear right next to Ghost — hit ⌘↩ to allow or Esc to cancel.",
+      "Command and edit approvals appear right next to Ghost. Hit ⌘↩ to allow or Esc to cancel.",
       "Away from your desk? Answer the exact same Allow / Deny card from the iPhone app.",
       "Voice, meetings, screen help, Telegram and iPhone sync all stay off until you turn them on.",
     ],
@@ -264,8 +264,8 @@ export function HowItWorks() {
                   <div className={`how-approval-result is-${approvalState}`}>
                     <span>
                       {approvalState === "allowed"
-                        ? "Allowed — command ran with your explicit approval."
-                        : "Denied — nothing ran, and the agent stopped cleanly."}
+                        ? "Allowed. The command ran with your explicit approval."
+                        : "Denied. Nothing ran, and the agent stopped cleanly."}
                     </span>
                     <button
                       type="button"

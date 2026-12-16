@@ -283,8 +283,8 @@ function AgentsPreview() {
               <div className={`how-approval-result is-${decision}`}>
                 <span>
                   {decision === "allowed"
-                    ? "Allowed — 24 tests passed in 3.2s."
-                    : "Denied — command blocked, agent notified."}
+                    ? "Allowed. 24 tests passed in 3.2s."
+                    : "Denied. Command blocked, agent notified."}
                 </span>
                 <button type="button" className="how-btn-reset" onClick={() => setDecision("pending")}>
                   Reset
@@ -294,7 +294,7 @@ function AgentsPreview() {
           </div>
 
           <p className="sc-parallel-note">
-            Run parallel pets for parallel tasks — each repo or branch gets its own companion on screen.
+            Run parallel pets for parallel tasks. Each repo or branch gets its own companion on screen.
           </p>
         </div>
       </div>
@@ -355,7 +355,7 @@ function BreaksPreview() {
               {status === "prompt" ? (
                 <>
                   <strong>Drink some water</strong>
-                  <p>Take a sip and rest your eyes for 20 seconds — Ghost drinks along with you.</p>
+                  <p>Take a sip and rest your eyes for 20 seconds while Ghost drinks along with you.</p>
                   <div className="sc-breaks-actions">
                     <button type="button" className="is-primary" onClick={() => setStatus("done")}>
                       Done
@@ -585,7 +585,7 @@ export function UseCaseShowcase() {
                       <i />
                       <i />
                     </span>
-                    <span>Q3 Budget.xlsx — Selected region</span>
+                    <span>Q3 Budget.xlsx · Selected region</span>
                     <kbd>⇧⌥⌘G</kbd>
                   </div>
                   <div className="how-mini-sheet">
@@ -601,7 +601,7 @@ export function UseCaseShowcase() {
                     </div>
                     <div className="how-sheet-row">
                       <span>Lisbon staging seats</span>
-                      <span>—</span>
+                      <span>$0</span>
                       <span>$1,420 (6 new)</span>
                     </div>
                   </div>
@@ -620,7 +620,7 @@ export function UseCaseShowcase() {
                       <div className="pet-text">
                         <p>
                           October hosting rose <strong>24% (+$1,420)</strong> because of the 6 Lisbon staging seats added
-                          on Oct 4. Everything else in rows 12–18 stayed flat — no copy-pasting needed.
+                          on Oct 4. Everything else in rows 12–18 stayed flat, with no copy-pasting needed.
                         </p>
                       </div>
                     </div>

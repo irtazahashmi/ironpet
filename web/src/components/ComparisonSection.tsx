@@ -1,7 +1,7 @@
 const rows = [
   {
     aspect: "Price",
-    ironpet: "$0 — MIT open source. Uses the AI CLI/account you already have.",
+    ironpet: "$0, MIT open source. Uses the AI CLI/account you already have.",
     cloud: "$20–$200/mo across separate chat, meeting, and automation subscriptions.",
   },
   {

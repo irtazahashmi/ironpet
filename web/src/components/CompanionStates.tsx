@@ -27,7 +27,7 @@ const states: CompanionState[] = [
     statusPill: "Standing by",
     statusTone: "neutral",
     bubbleTitle: "Quietly on standby",
-    bubbleBody: "Move your cursor over the stage — Ghost watches where you point.",
+    bubbleBody: "Move your cursor over the stage. Ghost watches where you point.",
   },
   {
     id: "working",
@@ -82,7 +82,7 @@ const states: CompanionState[] = [
     statusPill: "Water break",
     statusTone: "teal",
     bubbleTitle: "Time for a glass of water",
-    bubbleBody: "Only active keyboard minutes count — never interrupts a call.",
+    bubbleBody: "Only active keyboard minutes count, so it never interrupts a call.",
   },
 ];
 
@@ -222,7 +222,7 @@ export function CompanionStates() {
                   </>
                 ) : waitingDecision === "allowed" ? (
                   <>
-                    <p className="companion-bubble-title">Allowed — tests passed</p>
+                    <p className="companion-bubble-title">Allowed · tests passed</p>
                     <p className="companion-bubble-body">
                       Ghost ran the command after you approved and jumped when it finished.
                     </p>
@@ -234,7 +234,7 @@ export function CompanionStates() {
                   </>
                 ) : (
                   <>
-                    <p className="companion-bubble-title">Denied — nothing ran</p>
+                    <p className="companion-bubble-title">Denied · nothing ran</p>
                     <p className="companion-bubble-body">
                       The command was blocked and the agent was told no.
                     </p>

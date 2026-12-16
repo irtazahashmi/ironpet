@@ -103,18 +103,13 @@ export default async function Home() {
       <section className="hero">
         <div className="hero-glow" aria-hidden="true" />
         <div className="hero-copy hero-copy-wide">
-          <a className="hero-announce" href="#iphone">
-            <span className="hero-announce-tag">New</span>
-            ironpet for iPhone is on the App Store
-            <span aria-hidden="true">→</span>
-          </a>
           <div className="hero-title-row">
-            <h1>A local AI companion on your Mac.</h1>
+            <h1>Your personal AI superhero.</h1>
             <div id="hero-pet-anchor" className="hero-pet-anchor" aria-hidden="true" />
           </div>
           <p className="lede">
-            Remembers your work, captures your meetings, runs quiet background checks, and watches your coding agents —
-            all locally on your Mac, always asking first.
+            Remembers your work, captures your meetings, runs quiet background checks, and watches your coding agents.
+            All locally on your Mac, always asking first.
           </p>
           <DownloadButtons
             release={release}
@@ -150,13 +145,13 @@ export default async function Home() {
             How it works
           </h2>
           <p className="section-sub">
-            Four quiet steps — from asking about your screen to keeping every risky action under your eye.
+            Four quiet steps, from asking about your screen to keeping every risky action under your eye.
           </p>
         </div>
         <HowItWorks />
       </section>
 
-      {/* 4. What you can hand over — interactive showcase */}
+      {/* 4. What you can hand over: interactive showcase */}
       <section className="section" id="use-cases" aria-labelledby="use-cases-title">
         <div className="section-intro">
           <h2 id="use-cases-title" className="section-title">
@@ -197,7 +192,7 @@ export default async function Home() {
               alt="The six pets waving: Ghost the direwolf, Mochi the mint wolf, a hamster, a panda, a bunny and a cat"
               loading="lazy"
             />
-            <Link className="pets-dream" href="/docs/pets/" aria-label="Your dream pet — learn how to create a custom pet">
+            <Link className="pets-dream" href="/docs/pets/" aria-label="Your dream pet: learn how to create a custom pet">
               <svg viewBox="0 0 384 476" width={384} height={476} aria-hidden="true">
                 <rect
                   x="56"
@@ -236,7 +231,7 @@ export default async function Home() {
             <h2 id="iphone-title">Your companion, now in your pocket</h2>
             <p className="iphone-lede">
               The ironpet iPhone app keeps you connected to your pet when you step away from your desk. It talks only
-              to your own Mac, over your Wi-Fi or Tailscale — no ironpet cloud, no account.
+              to your own Mac, over your Wi-Fi or Tailscale. No ironpet cloud, no account.
             </p>
             <ul className="iphone-points">
               {iphonePoints.map((point) => (
