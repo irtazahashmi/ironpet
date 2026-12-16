@@ -519,6 +519,94 @@ final class RemoteDesktopHostTests: XCTestCase {
     }
 
 
+    // MARK: Dashboards hosted on another Mac (#1000)
+
+    /// What a viewer's relayed calls reach, recorded.
+    private final class RelayHost: DashboardHostClient, @unchecked Sendable { // safe: every access takes `lock`
+        private let lock = NSLock()
+        private var recorded: [String] = []
+        var calls: [String] { lock.lock(); defer { lock.unlock() }; return recorded }
+        private func record(_ call: String) { lock.lock(); recorded.append(call); lock.unlock() }
+        static let summary = RemoteDashboard(id: "work", title: "Work", icon: "chart.bar", approval: "pending", pendingTokens: ["run:gh pr list"], decided: false)
+        func dashboards() async throws -> [RemoteDashboard] { record("list"); return [Self.summary] }
+        func dashboardView(id: String) async throws -> RemoteDashboardView {
+            record("view \(id)"); return RemoteDashboardView(dashboard: Self.summary, root: DashboardNode(type: "text", text: "from the host"))
+        }
+        func dashboardClick(id: String, handler: String, value: String?) async throws -> RemoteDashboardClick { record("click \(id) \(handler)"); return RemoteDashboardClick() }
+        func dashboardBack(id: String) async throws -> RemoteDashboardClick { record("back \(id)"); return RemoteDashboardClick() }
+        func dashboardAnswer(id: String, confirm: String, yes: Bool) async throws -> Bool { record("answer \(id)"); return true }
+        func closeDashboard(id: String) async throws { record("close \(id)") }
+        func approveDashboard(id: String, tokens: [String]) async throws -> RemoteDashboard { record("approve \(id)"); return Self.summary }
+        func denyDashboard(id: String, tokens: [String]) async throws -> RemoteDashboard { record("deny \(id)"); return Self.summary }
+        func postDashboard(id: String, data: [String: Any]) async throws { record("post \(id)") }
+    }
+
+    private func hostedElsewhere() throws -> RelayHost {
+        let host = RelayHost()
+        let store = h.api.dashboards.store
+        store.node = "node_00000000000000bb"
+        try store.create(id: "work", manifest: DashboardManifest(title: "Work", capabilities: DashboardCapabilities(run: ["gh pr list"]), host: "node_00000000000000aa"),
+                         script: "export default { view() { return Text('x') } };")
+        h.api.dashboards.hosting = DashboardHosting(node: { "node_00000000000000bb" }, name: { _ in "Mac A" }, client: { _ in host })
+        return host
+    }
+
+    private func dashboardCalls(as token: String, headers: [String: String] = [:]) async throws -> [RemoteReply] {
+        [try await call("GET", "/v1/dashboards/work/view", as: token, headers: headers),
+         try await call("POST", "/v1/dashboards/work/click", as: token, ["handler": "h0"], headers: headers),
+         try await call("POST", "/v1/dashboards/work/back", as: token, [:], headers: headers),
+         try await call("POST", "/v1/dashboards/work/answer", as: token, ["confirm": "c1", "yes": true], headers: headers),
+         try await call("POST", "/v1/dashboards/work/close", as: token, [:], headers: headers),
+         try await call("POST", "/v1/dashboards/work/approve", as: token, ["tokens": ["run:gh pr list"]], headers: headers),
+         try await call("POST", "/v1/dashboards/work/deny", as: token, ["tokens": ["run:gh pr list"]], headers: headers)]
+    }
+
+    func testTheLocalDesktopsDashboardRequestsRelayToTheHostingMac() async throws {
+        let host = try hostedElsewhere()
+        let replies = try await dashboardCalls(as: desktop)
+        XCTAssertEqual(replies.first?.status, 200)
+        XCTAssertNil(replies.first?.json["notice"])
+        XCTAssertEqual(host.calls, ["view work", "click work h0", "back work", "answer work", "close work", "approve work", "deny work"])
+    }
+
+    func testAForwardedDashboardRequestIsNeverRelayed() async throws {
+        let host = try hostedElsewhere()
+        let view = try await call("GET", "/v1/dashboards/work/view", as: desktop, headers: ["X-Forwarded-For": "100.64.0.9"])
+        XCTAssertEqual(view.json["notice"] as? String, "Runs on Mac A, not reachable")
+        _ = try await dashboardCalls(as: desktop, headers: ["X-Forwarded-For": "100.64.0.9"])
+        _ = try await dashboardCalls(as: phone, headers: ["Forwarded": "for=100.64.0.9"])
+        XCTAssertEqual(host.calls, [], "nothing reaches Mac A")
+        let front = try await viaFront("GET", "/v1/dashboards/work/view", token: desktop)
+        XCTAssertEqual(front.json["notice"] as? String, "Runs on Mac A, not reachable", "the front listener counts as forwarded")
+        _ = try await viaFront("POST", "/v1/dashboards/work/click", token: desktop, ["handler": "h0"])
+        XCTAssertEqual(host.calls, [])
+    }
+
+    func testAPhoneOverLoopbackWithNoForwardedHeaderIsNotRelayed() async throws {
+        let host = try hostedElsewhere()
+        let view = try await call("GET", "/v1/dashboards/work/view", as: phone)
+        XCTAssertEqual(view.json["notice"] as? String, "Runs on Mac A, not reachable")
+        _ = try await dashboardCalls(as: phone)
+        XCTAssertEqual(host.calls, [], "only the local desktop app relays, not a phone on the same machine")
+    }
+
+    func testARequestFromANonLoopbackAddressIsNeverRelayed() async throws {
+        let host = try hostedElsewhere()
+        let router = try XCTUnwrap(h.controller.server).makeRouter()
+        var fields = HTTPFields()
+        fields.append(HTTPField(name: .authorization, value: "Bearer \(desktop)"))
+        fields.append(HTTPField(name: .contentType, value: "application/json"))
+        let get = await router.respond(Request(method: .get, target: "/v1/dashboards/work/view", headers: fields), fromLoopback: false)
+        XCTAssertEqual(get.status.code, 200)
+        let tap = Request(method: .post, target: "/v1/dashboards/work/click", headers: fields,
+                          body: RequestBody(buffer: ByteBuffer(string: #"{"handler":"h0"}"#)))
+        _ = await router.respond(tap, fromLoopback: false)
+        XCTAssertEqual(host.calls, [], "the desktop's own token from another address reaches nothing on Mac A")
+        // The same token from loopback does relay.
+        _ = await router.respond(Request(method: .get, target: "/v1/dashboards/work/view", headers: fields), fromLoopback: true)
+        XCTAssertEqual(host.calls, ["view work"])
+    }
+
     /// A request on the listener the bundled TLS front connects to. Its connections always count as forwarded.
     private func viaFront(_ method: String, _ path: String, token: String? = nil, _ body: [String: Any]? = nil) async throws -> RemoteReply {
         let port = try XCTUnwrap(h.controller.server!.frontPort, "the host has no front listener")

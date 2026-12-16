@@ -104,6 +104,10 @@ pub struct Dashboard {
     pub pending_tokens: Vec<String>,
     /// False until the person was asked once.
     pub decided: bool,
+    /// The node of the Mac that runs the dashboard. None from a host older than the field.
+    pub host: Option<String>,
+    /// The name of that Mac for the notice. None when the host does not know it.
+    pub host_name: Option<String>,
 }
 
 impl Dashboard {
@@ -136,6 +140,9 @@ pub struct DashboardView {
     pub confirm: Option<Confirm>,
     /// True while the script is in a detail state, so Back sends `/back` instead of leaving.
     pub can_go_back: Option<bool>,
+    /// "Runs on <name>, not reachable" while the host that runs the dashboard cannot be reached: `root` is the last view it logged.
+    /// The view is read-only then.
+    pub notice: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
@@ -822,16 +829,60 @@ impl DashboardsModel {
         }
     }
 
-    pub fn can_go_back(&self) -> bool {
-        matches!(self.open.as_ref().and_then(|o| o.view.as_ref()), Some(Ok(v)) if v.can_go_back == Some(true))
+    /// The notice of the open view while it is read-only: the host that runs the dashboard cannot be reached and the view is the
+    /// last one it logged. Taps, field changes, confirms, Approve and Deny do nothing until a view comes without it.
+    pub fn read_only(&self) -> Option<&str> {
+        match self.open.as_ref()?.view.as_ref()? {
+            Ok(v) => v.notice.as_deref().filter(|n| !n.is_empty()),
+            Err(_) => None,
+        }
     }
 
-    /// The question the script waits on.
+    /// Queues what the person did. False, and nothing queued, while the view is read-only or no dashboard is open.
+    pub fn send(&mut self, event: Outgoing) -> bool {
+        if self.read_only().is_some() {
+            return false;
+        }
+        let Some(open) = self.open.as_mut() else { return false };
+        open.queue.push(event);
+        true
+    }
+
+    /// Remembers what the person set on a control at once. False while the view is read-only.
+    pub fn set_control(&mut self, path: &str, value: &str) -> bool {
+        if self.read_only().is_some() {
+            return false;
+        }
+        let Some(open) = self.open.as_mut() else { return false };
+        open.controls.set(path, value);
+        true
+    }
+
+    /// Back goes to the host, so it is not offered while the view is read-only.
+    pub fn can_go_back(&self) -> bool {
+        self.read_only().is_none()
+            && matches!(self.open.as_ref().and_then(|o| o.view.as_ref()), Some(Ok(v)) if v.can_go_back == Some(true))
+    }
+
+    /// The question the script waits on. None while the view is read-only, since the answer would not reach the script.
     pub fn confirm(&self) -> Option<&Confirm> {
+        if self.read_only().is_some() {
+            return None;
+        }
         match self.open.as_ref()?.view.as_ref()? {
             Ok(v) => v.confirm.as_ref(),
             Err(_) => None,
         }
+    }
+
+    /// The dashboard and the list a decision sends. None while the view is read-only or nothing is pending.
+    pub fn decision(&self) -> Option<(String, Vec<String>)> {
+        if self.read_only().is_some() {
+            return None;
+        }
+        let open = self.open.as_ref()?;
+        let Some(Ok(view)) = &open.view else { return None };
+        view.dashboard.can_decide().then(|| (open.id.clone(), view.dashboard.pending_tokens.clone()))
     }
 
     /// The person answered. The question leaves the view at once, so the dialog does not show twice.
@@ -1451,5 +1502,81 @@ mod picker_tests {
         assert_eq!(symbol_icon("no.such.symbol"), "icons/dash-grid.svg");
         assert_eq!(updated_label("2026-12-14T09:44:00Z", crate::inbox::epoch("2026-12-14T09:44:20Z").unwrap()).as_deref(), Some("Updated now"));
         assert_eq!(updated_label("2026-12-14T09:40:00Z", crate::inbox::epoch("2026-12-14T09:44:20Z").unwrap()).as_deref(), Some("Updated 4 min. ago"));
+    }
+}
+
+#[cfg(test)]
+mod viewer_tests {
+    use super::*;
+
+    const NOTICE: &str = "Runs on Mac A, not reachable";
+
+    fn view(notice: Option<&str>, pending: bool) -> DashboardView {
+        let mut v: DashboardView = serde_json::from_str(
+            r#"{"dashboard":{"id":"d1","title":"Board","approval":"pending","pending_tokens":["run:gh pr list"],"decided":false},
+                "root":{"type":"column","children":[{"type":"button","label":"Go","action":"go"},{"type":"toggle","value":"false","action":"t"}]},
+                "confirm":{"id":"c1","text":"Sure?"},"can_go_back":true}"#,
+        )
+        .unwrap();
+        v.notice = notice.map(String::from);
+        if !pending {
+            v.dashboard.approval = "approved".into();
+        }
+        v
+    }
+
+    fn open_model(notice: Option<&str>) -> DashboardsModel {
+        let mut model = DashboardsModel::with_list(vec![Dashboard { id: "d1".into(), ..Dashboard::default() }]);
+        model.open("d1");
+        model.apply_view("d1", Ok(view(notice, true)));
+        model
+    }
+
+    #[test]
+    fn a_view_with_a_notice_is_read_only_and_sends_and_queues_nothing() {
+        let mut model = open_model(Some(NOTICE));
+        assert_eq!(model.read_only(), Some(NOTICE));
+        assert!(!model.send(Outgoing::click("go")));
+        assert!(!model.send(Outgoing::change("t", "true")));
+        assert!(!model.send(Outgoing::submit("s", "x")));
+        assert!(!model.set_control("0.1", "true"));
+        assert_eq!(model.current().unwrap().queue.waiting(), 0);
+        assert!(!model.current().unwrap().queue.busy());
+        assert_eq!(model.current().unwrap().controls.value("0.1", &Node::default()), "");
+        assert!(model.confirm().is_none(), "no question to answer");
+        assert!(model.decision().is_none(), "Approve and Deny do nothing");
+        assert!(!model.can_go_back());
+    }
+
+    #[test]
+    fn a_later_view_without_the_notice_is_interactive_again() {
+        let mut model = open_model(Some(NOTICE));
+        assert!(!model.send(Outgoing::click("go")));
+        model.apply_view("d1", Ok(view(None, true)));
+        assert_eq!(model.read_only(), None);
+        assert!(model.send(Outgoing::click("go")));
+        assert_eq!(model.current_mut().unwrap().queue.take_next(), Some(Outgoing::click("go")));
+        assert!(model.set_control("0.1", "true"));
+        assert_eq!(model.confirm().map(|c| c.id.as_str()), Some("c1"));
+        assert_eq!(model.decision(), Some(("d1".to_string(), vec!["run:gh pr list".to_string()])));
+        assert!(model.can_go_back());
+        // And the notice can come back.
+        model.apply_view("d1", Ok(view(Some(NOTICE), true)));
+        assert!(!model.send(Outgoing::click("go")));
+    }
+
+    #[test]
+    fn the_list_keeps_the_host_and_its_name_and_an_older_host_still_parses() {
+        let list: DashboardList = serde_json::from_str(
+            r#"{"dashboards":[{"id":"a","title":"A","host":"node_00000000000000aa","host_name":"Mac A"},{"id":"b","title":"B"}]}"#,
+        )
+        .unwrap();
+        assert_eq!(list.dashboards[0].host.as_deref(), Some("node_00000000000000aa"));
+        assert_eq!(list.dashboards[0].host_name.as_deref(), Some("Mac A"));
+        assert_eq!(list.dashboards[1].host, None);
+        assert_eq!(list.dashboards[1].host_name, None);
+        let view: DashboardView = serde_json::from_str(r#"{"dashboard":{"id":"a","title":"A","host":"n","host_name":"Mac A"},"notice":"Runs on Mac A, not reachable"}"#).unwrap();
+        assert_eq!(view.dashboard.host_name.as_deref(), Some("Mac A"));
+        assert_eq!(view.notice.as_deref(), Some(NOTICE));
     }
 }
