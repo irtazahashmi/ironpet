@@ -78,7 +78,8 @@ The ChatGPT plan runs `codex app-server` in the background with its shell, web s
 | Setting | Key | Notes |
 |---|---|---|
 | Shortcut | `hotkeys.desktopAgent` | Default <kbd>⌃⌥D</kbd>. Empty turns it off. Settings → Screen → Desktop control → Desktop agent. |
-| End of message pause | `desktopControl.agentEndPauseSeconds` | Default 0.9 seconds, 0.3 to 5. How long you stay quiet before the request starts. Chat's own pause is separate. |
+| Act while I talk | `desktopControl.actWhileTalking` | Default on. See [Acting while you talk](#acting-while-you-talk). |
+| End of message pause | `desktopControl.agentEndPauseSeconds` | Default 0.9 seconds, 0.3 to 5. How long you stay quiet before the request starts. It applies only when Act while I talk is off or the speech model is still loading. Chat's own pause is separate. |
 | Model provider | `desktopControl.agentProvider` | `anthropic` (default), `openai` or `chatgpt`. |
 | Model name | `desktopControl.agentModel` | Empty (default) uses the provider's default model. |
 
@@ -95,6 +96,18 @@ To stop, press the shortcut again or press <kbd>⎋</kbd> twice. Touching the ke
 
 The same app, window, password and screen capture rules as the tools above apply, because the agent uses them.
 
+### Acting while you talk
+
+With **Act while I talk** on, ironpet transcribes on the Mac while you speak and starts acting before you finish. It decodes everything you have said so far with Parakeet v3 every 150 ms and shows the words in the pill. It uses the speech model that voice already downloaded, so there is no second download. Nothing is sent to a server for the transcript.
+
+- ironpet splits what it heard into commands at commas, "and" and "then".
+- A command that is finished and easy to undo runs at once, while you talk. These are opening an app or a web page, scrolling, a new tab, switching tab, back and forward. A command is finished when more words follow it and two decodes in a row agree, or after 150 ms of silence.
+- Any other phrase that skips the model, such as "close tab" or "again", waits for 350 ms of silence. A command that says send, delete, pay or the like never runs early, and goes to the model, which asks first.
+- After 250 ms of silence the rest of the request goes to the model. Its actions are held. They run after 800 ms of silence, or 1.5 seconds when the sentence trails off, as in "open Safari and". If you talk on before that, ironpet drops the request and none of its actions run. It sends a new one at your next pause.
+- Pressing the shortcut again ends the request at once.
+
+The first time, Parakeet loads in the background, and the first load on a Mac compiles the model, which can take minutes. Until it is loaded, and whenever Act while I talk is off, the shortcut records the request and waits out the end pause as described above.
+
 ### From the chat
 
 A chat agent can start the same loop with `desktop_do(task)`, for a multi-step task in the front window ("click Merge in the open PR"). The loop shows the same pill and marker, asks before sending, deleting or paying, pauses on your keyboard or mouse, and stops on <kbd>⎋</kbd> twice, or on the shortcut when Voice is on. The tool returns when the loop ends. A task you stop or refuse comes back as an error, so the agent cannot report it as done. A second call while the loop is running, or while the shortcut is recording, returns a busy error. It does not need Voice, only Desktop control and the model you picked for the desktop agent.
@@ -106,6 +119,16 @@ Every request writes one table to the log, with a row per step (listen, transcri
 ```sh
 log show --last 5m --predicate 'subsystem == "com.ironpet" && category == "desktop-agent"'
 ```
+
+A request that listened live has these rows in place of listen and transcribe:
+
+| Row | Meaning |
+|---|---|
+| `first words` | When the first words were heard, in seconds of audio, and how long the decode took |
+| `first early action` | When the first command ran, and whether you were still talking |
+| `model start` | When the model request was sent, with its actions held |
+| `early model request dropped` | You talked on, so the request was thrown away |
+| `held actions released` | When the pause was long enough for the held actions to run |
 
 The table never contains what you said, typed text or element names.
 

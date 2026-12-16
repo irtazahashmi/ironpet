@@ -73,6 +73,8 @@ package final class DesktopAgent {
     private var turnResults: [DesktopMessage.Result] = []
     private var finished: String?
     private var actionLog: [String] = []
+    /// Holds the model's actions of a request the live session started before the user was sure to be done.
+    private var gate: DesktopActionGate?
 
     /// Whisper writes these for silence and noise. They are never requests.
     private static let phantoms: Set<String> = ["", "thank you", "thanks for watching", "thank you for watching", "you", "bye", "okay"]
@@ -87,19 +89,20 @@ package final class DesktopAgent {
     /// Starts a request from a transcript. This is the entry the voice shortcut uses, and the one the voice router and `desktop_do`
     /// call. Returns the task so a caller can wait for the result.
     @discardableResult
-    package func start(transcript: String, timing: DesktopTiming = DesktopTiming()) -> Task<DesktopAgentResult, Never>? {
+    package func start(transcript: String, timing: DesktopTiming = DesktopTiming(), gate: DesktopActionGate? = nil) -> Task<DesktopAgentResult, Never>? {
         guard state == .idle else { return nil }
         // Set before the task runs, so a second call cannot start while this one waits for its first turn.
         state = .thinking
         stopped = false
-        let task = Task { await self.run(transcript: transcript, timing: timing) }
+        let task = Task { await self.run(transcript: transcript, timing: timing, gate: gate) }
         self.task = task
         return task
     }
 
     /// Runs a request to its end and returns how it went. The timing table is written to the log first.
-    package func run(transcript: String, timing: DesktopTiming) async -> DesktopAgentResult {
+    package func run(transcript: String, timing: DesktopTiming, gate: DesktopActionGate? = nil) async -> DesktopAgentResult {
         state = .thinking
+        self.gate = gate
         declined = false
         input.reset()
         blindSinceShot = 0
@@ -112,12 +115,57 @@ package final class DesktopAgent {
         screen.reset()
         var result = await execute(transcript)
         result.actions = actionLog
+        // A request the live session started early ends only once the user is done. One whose user talked on is dropped, whatever it did.
+        if let gate {
+            if await gate.wait() == false { result = DesktopAgentResult(kind: .ignored, path: "dropped", summary: "You kept talking.") }
+            self.gate = nil
+        }
         writeLog(timing.table(path: result.path, result: result.kind.rawValue))
         showMarker(nil)
         stopped = false
         state = .idle
         task = nil
         return result
+    }
+
+    // MARK: Live requests
+
+    /// A live request begins: the next early actions and the model request share `timing`, and the screen forgets the last request.
+    package func beginLive(timing: DesktopTiming) {
+        self.timing = timing
+        screen.reset()
+    }
+
+    /// The calls for a spoken clause when it is a fast-path phrase, with "again" repeating the last request.
+    package func parseFast(_ text: String) -> [DesktopToolCall]? { fastPath.parse(text, last: lastCalls) }
+
+    /// Runs the calls of clauses the user finished while still talking, on the front window. They go through the same checks as any
+    /// call (the marker, the question, pausing, stopping). Returns the first failure, or nil. Runs nothing and returns an error while a request runs.
+    package func runEarly(_ calls: [DesktopToolCall]) async -> String? {
+        // A dropped model request ends a moment after `stop`, so give it up to 2 s before giving up on the early command.
+        var waited = 0
+        while state != .idle, waited < 200 {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+            waited += 1
+        }
+        guard state == .idle else { return "Another request is running." }
+        setRunning(.acting)
+        defer {
+            if state != .paused { state = .idle }
+            stopped = false
+            showMarker(nil)
+        }
+        for call in calls {
+            let result = await runCall(call)
+            if result.isError { return result.text }
+        }
+        lastCalls = calls
+        return nil
+    }
+
+    /// Writes the timing table of a live request that ended without a model call.
+    package func logLive(_ timing: DesktopTiming, path: String, result: DesktopAgentResult.Kind) {
+        writeLog(timing.table(path: path, result: result.rawValue))
     }
 
     // MARK: Pause and stop
@@ -258,6 +306,7 @@ package final class DesktopAgent {
     private func runCall(_ call: DesktopToolCall) async -> DesktopToolResult {
         await waitIfPaused()
         if stopped { return DesktopToolResult(text: "stopped by the user", isError: true) }
+        if let gate, await gate.wait() == false { return DesktopToolResult(text: "stopped by the user", isError: true) }
         if call.malformed { return DesktopToolResult(text: "error: tool input was not valid JSON", isError: true) }
         if call.name == "done" {
             let summary = (call.args["summary"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Done."

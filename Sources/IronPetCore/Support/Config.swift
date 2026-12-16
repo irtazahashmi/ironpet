@@ -406,7 +406,8 @@ package struct Config: Codable, Equatable {
     /// default. Actions on elements that say send, pay, delete, submit or buy always wait for your approval.
     package struct DesktopControl: Codable, Equatable {
         package init(enabled: Bool = false, agentEndPauseSeconds: Double = DesktopControl.defaultAgentEndPauseSeconds,
-                     agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "") {
+                     agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "", actWhileTalking: Bool = true) {
+            self.actWhileTalking = actWhileTalking
             self.enabled = enabled
             self.agentEndPauseSeconds = agentEndPauseSeconds
             self.agentProvider = agentProvider
@@ -420,6 +421,7 @@ package struct Config: Codable, Equatable {
             agentEndPauseSeconds = try c.decodeIfPresent(Double.self, forKey: .agentEndPauseSeconds) ?? agentEndPauseSeconds
             agentProvider = (try? c.decodeIfPresent(DesktopAgentProvider.self, forKey: .agentProvider)) ?? agentProvider
             agentModel = try c.decodeIfPresent(String.self, forKey: .agentModel) ?? agentModel
+            actWhileTalking = try c.decodeIfPresent(Bool.self, forKey: .actWhileTalking) ?? actWhileTalking
         }
 
         package var enabled = false
@@ -427,6 +429,10 @@ package struct Config: Codable, Equatable {
         package var agentProvider = DesktopAgentProvider.anthropic
         /// The model for `agentProvider`. Empty means that provider's default (`DesktopAgentProvider.defaultModel`).
         package var agentModel = ""
+        /// Act while the user talks: the desktop agent transcribes on the Mac with Parakeet as the words come, runs finished commands
+        /// that are easy to undo during speech, and starts the model request at the first short pause. Off, or while Parakeet is not
+        /// loaded, the agent records the request and waits out `agentEndPauseSeconds`.
+        package var actWhileTalking = true
         /// The model the next request uses: `agentModel`, or the provider's default when it is blank.
         package var effectiveAgentModel: String {
             let model = agentModel.trimmingCharacters(in: .whitespacesAndNewlines)

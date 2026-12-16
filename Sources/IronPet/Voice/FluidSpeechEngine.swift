@@ -44,6 +44,16 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
 
     func warmUp(model: SpeechModelID) async throws { try await transcribers.warmUp(using: Self.usable(model)) }
 
+    /// The words in `samples`, from the Parakeet the wake word uses, for the desktop agent's live transcription. It never touches
+    /// the switcher, so Whisper stays loaded.
+    func transcribeLive(samples: [Float]) async throws -> String { try await parakeet.transcribeText(samples: samples) }
+
+    /// Loads Parakeet and runs one decode, so the first live request does not wait. The first load on a Mac compiles the model.
+    func warmUpLive() async throws {
+        try await parakeet.warmUp()
+        _ = try await parakeet.transcribeText(samples: [Float](repeating: 0, count: 16_000))
+    }
+
     /// Whisper when it is downloaded, Parakeet otherwise, so a removed model never leaves dictation failing with "not set up".
     private static func usable(_ model: SpeechModelID) -> SpeechModelID {
         guard let store = WhisperModelStore.store(for: model) else { return model }
@@ -101,6 +111,14 @@ actor ParakeetV3Transcriber: SpeechTranscribing {
         let padded = samples.count < 16_000 ? samples + [Float](repeating: 0, count: 16_000 - samples.count) : samples
         let result = try await manager.transcribe(padded, decoderState: &state)
         return FluidSpeechEngine.segments(text: result.text, timings: result.tokenTimings ?? [], duration: Double(samples.count) / 16_000)
+    }
+
+    /// The text of `samples` alone, for live transcription: no tokens and no segments.
+    func transcribeText(samples: [Float]) async throws -> String {
+        let manager = try await loadedASR()
+        var state = TdtDecoderState.make(decoderLayers: await manager.decoderLayerCount)
+        let padded = samples.count < 16_000 ? samples + [Float](repeating: 0, count: 16_000 - samples.count) : samples
+        return try await manager.transcribe(padded, decoderState: &state).text.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     func warmUp() async throws { _ = try await loadedASR() }

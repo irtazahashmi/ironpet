@@ -52,6 +52,12 @@ final class DesktopAgentController {
     private var pendingTimeout: Task<Void, Never>?
     private var cancellables: Set<AnyCancellable> = []
     private var lastMouse: CGPoint?
+    /// The live request in progress, and its microphone. Nil when the recorder path runs.
+    private var live: DesktopLiveSession?
+    private var liveMic: LiveDesktopMic?
+    /// Parakeet is loaded, so a press can listen live. False until the first warm-up ends, since the first load compiles the model.
+    private var liveReady = false
+    private var liveWarming = false
     private static let log = Log(subsystem: "com.ironpet", category: "desktop-agent")
 
     static let escapeHotKeyID: UInt32 = 16
@@ -123,13 +129,15 @@ final class DesktopAgentController {
         Task { await codex.shutdown() }
     }
 
-    var isActive: Bool { recorder.isActive || agent.isRunning }
+    var isActive: Bool { recorder.isActive || agent.isRunning || live != nil }
 
     // MARK: Shortcut
 
     /// The shortcut: starts recording a request, ends the recording, resumes a paused request, or stops a running one.
     func press() {
         if agent.state == .paused { return agent.resume() }
+        // A second press while listening live takes what was said as final, and the request starts at once.
+        if let live, live.isListening { return live.endNow() }
         if agent.isRunning { return stop("shortcut") }
         if recorder.isActive { return recorder.press() }
         startListening()
@@ -139,13 +147,118 @@ final class DesktopAgentController {
         started = Date()
         timing = DesktopTiming(started: started)
         transcribingSince = nil
-        recorder.start()
+        switch DesktopListenMode.choose(actWhileTalking: config().desktopControl.actWhileTalking, parakeetLoaded: liveReady) {
+        case .live: startLive()
+        case .recorder:
+            warmLive()
+            recorder.start()
+        }
         if let provider = makeProvider() { Task { await provider.warm() } }
+    }
+
+    // MARK: Live listening
+
+    /// Loads Parakeet in the background so the next press can listen live. A press before it is loaded uses the recorder.
+    func warmLive() {
+        guard !liveReady, !liveWarming, config().desktopControl.enabled, config().desktopControl.actWhileTalking,
+              let engine = OnDeviceSpeech.shared.engine as? FluidSpeechEngine else { return }
+        liveWarming = true
+        Task { [weak self] in
+            let started = Date()
+            let loaded = (try? await engine.warmUpLive()) != nil
+            self?.liveWarming = false
+            self?.liveReady = loaded
+            Self.log.notice("Live transcription \(loaded ? "ready" : "did not load") after \(Int(Date().timeIntervalSince(started))) s.")
+        }
+    }
+
+    private func startLive() {
+        if let reason = quietReason() {
+            fail("Voice doesn't listen during \(reason).")
+            return
+        }
+        let session = makeLiveSession()
+        Task { [weak self] in
+            guard await VoiceController.microphoneAllowed() else {
+                self?.endLive()
+                self?.fail("ironpet can't use the microphone. Allow it under System Settings → Privacy & Security → Microphone, then try again.")
+                return
+            }
+            guard let self, self.live === session else { return }
+            let mic = LiveDesktopMic()
+            mic.onSamples = { [weak session] samples in session?.feed(samples) }
+            mic.onFailure = { [weak self] message in
+                self?.endLive()
+                self?.fail(message)
+            }
+            do { try mic.start() } catch {
+                endLive()
+                fail("The microphone would not start. Check the input device and try again.")
+                return
+            }
+            liveMic = mic
+            listening()
+            session.start()
+        }
+    }
+
+    private func makeLiveSession() -> DesktopLiveSession {
+        let session = DesktopLiveSession(transcriber: LiveParakeet(), timing: timing, parseFast: { [weak self] in self?.agent.parseFast($0) })
+        live = session
+        agent.beginLive(timing: timing)
+        session.runEarly = { [weak self] calls in await self?.agent.runEarly(calls) }
+        session.startRequest = { [weak self] text, gate in await self?.startHeldRequest(text, gate: gate) ?? DesktopAgentResult(kind: .stopped, path: "stopped", summary: "Stopped.") }
+        session.cancelRequest = { [weak self] in
+            self?.agent.stop(reason: "you kept talking")
+            // The user talks on, so the pill goes back to listening.
+            self?.model.mode = .listening
+            self?.model.title = "Listening…"
+            self?.refresh()
+        }
+        session.onCaption = { [weak self] words in self?.model.detail = words }
+        session.onSpeechEnd = { [weak self] in self?.stopLiveMic() }
+        session.onFinish = { [weak self] result in self?.liveFinished(result) }
+        return session
+    }
+
+    /// Starts the model request of a live session. A request the user cut short can still be winding down, so this waits for it.
+    private func startHeldRequest(_ text: String, gate: DesktopActionGate) async -> DesktopAgentResult {
+        for _ in 0..<100 where agent.isRunning && !gate.dropped { try? await Task.sleep(nanoseconds: 20_000_000) }
+        guard !gate.dropped else { return DesktopAgentResult(kind: .ignored, path: "dropped", summary: "You kept talking.") }
+        guard let task = begin(text, timing: timing, gate: gate) else { return DesktopAgentResult(kind: .failed, path: "error", summary: "The desktop agent is busy.") }
+        return await task.value
+    }
+
+    private func stopLiveMic() {
+        liveMic?.stop()
+        liveMic = nil
+        escape = nil
+        guard !agent.isRunning else { return }
+        model.mode = .working
+        model.title = Self.gotIt
+        refresh()
+    }
+
+    private func endLive() {
+        live?.cancel()
+        live = nil
+        stopLiveMic()
+    }
+
+    /// The live request ended: with early actions only, with the model's result, or with nothing heard.
+    private func liveFinished(_ result: DesktopAgentResult) {
+        let session = live
+        live = nil
+        stopLiveMic()
+        if session != nil, !agent.isRunning, result.path.hasPrefix("live") { agent.logLive(timing, path: result.path, result: result.kind) }
+        finished(result)
+        onStateChange()
     }
 
     /// Drops a recording that has not become a request yet. A request that is running goes on.
     func cancelRecording() {
-        guard recorder.isActive else { return }
+        guard recorder.isActive || live != nil else { return }
+        if live != nil { endLive() }
         recorder.cancel()
         if !agent.isRunning { pill.dismiss() }
         resolve(false)
@@ -154,6 +267,7 @@ final class DesktopAgentController {
     /// Stops listening or acting. Nothing more runs, and a question that waits is answered no.
     func stop(_ reason: String) {
         if recorder.isActive { recorder.cancel() }
+        if live != nil { endLive() }
         agent.stop(reason: reason)
         resolve(false)
         if !agent.isRunning { pill.dismiss() }
@@ -218,7 +332,7 @@ final class DesktopAgentController {
     /// The chat's `desktop_do` tool: runs a task like a spoken one and returns how it ended, or nil when a request or a recording is
     /// already going. The pill, the marker, the questions, pausing and stopping are the shortcut's.
     func runForChat(_ task: String) async -> DesktopAgentResult? {
-        guard !recorder.isActive, let running = begin(task, timing: DesktopTiming()) else { return nil }
+        guard !recorder.isActive, live == nil, let running = begin(task, timing: DesktopTiming()) else { return nil }
         let result = await withTaskCancellationHandler {
             await running.value
         } onCancel: {
@@ -228,11 +342,11 @@ final class DesktopAgentController {
         return result
     }
 
-    private func begin(_ transcript: String, timing: DesktopTiming) -> Task<DesktopAgentResult, Never>? {
-        guard let task = agent.start(transcript: transcript, timing: timing) else { return nil }
+    private func begin(_ transcript: String, timing: DesktopTiming, gate: DesktopActionGate? = nil) -> Task<DesktopAgentResult, Never>? {
+        guard let task = agent.start(transcript: transcript, timing: timing, gate: gate) else { return nil }
         model.mode = .working
         model.title = "Working…"
-        model.detail = transcript
+        model.detail = gate == nil ? transcript : (live?.transcript ?? "")
         model.offersSettings = false
         refresh()
         return task
@@ -355,6 +469,33 @@ final class DesktopAgentController {
     /// a microphone. It stays off in a normal launch, since any local process could post it.
     static var debugEntryEnabled: Bool { CommandLine.arguments.contains("--desktop-agent-debug") }
 
+    /// Plays a 16 kHz WAV into a live session at speaking speed, then two seconds of silence, so the live rows of the timing table can be
+    /// checked without a microphone. Waits for Parakeet to load first, which compiles the model on the first run.
+    private func runLiveWAV(path: String) {
+        guard live == nil, !recorder.isActive, !agent.isRunning, let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return }
+        let samples = WAV.floatSamples(of: data)
+        guard !samples.isEmpty else { return }
+        Task { [weak self] in
+            guard let self, let engine = OnDeviceSpeech.shared.engine as? FluidSpeechEngine else { return }
+            if !liveReady {
+                liveReady = (try? await engine.warmUpLive()) != nil
+                guard liveReady else { return }
+            }
+            started = Date()
+            timing = DesktopTiming(started: started)
+            let session = makeLiveSession()
+            listening()
+            session.start()
+            let chunk = 1_600
+            let padded = samples + [Float](repeating: 0, count: 32_000)
+            for offset in stride(from: 0, to: padded.count, by: chunk) {
+                guard live === session, session.isListening else { return }
+                session.feed(Array(padded[offset..<min(offset + chunk, padded.count)]))
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+    }
+
     func installDebugEntry() {
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.ironpet.desktop-agent.run"), object: nil, queue: .main) { [weak self] note in
             let text = note.object as? String ?? ""
@@ -365,6 +506,12 @@ final class DesktopAgentController {
                 self.run(text, timing: self.timing)
             }
         }
-        Self.log.notice("Desktop agent debug entry on: post com.ironpet.desktop-agent.run with a transcript.")
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.ironpet.desktop-agent.live"), object: nil, queue: .main) { [weak self] note in
+            let path = note.object as? String ?? ""
+            MainActor.assumeIsolated { // the handler runs on the main thread
+                self?.runLiveWAV(path: path)
+            }
+        }
+        Self.log.notice("Desktop agent debug entry on: post com.ironpet.desktop-agent.run with a transcript, or com.ironpet.desktop-agent.live with the path of a 16 kHz WAV.")
     }
 }

@@ -33,6 +33,7 @@
             "sessionRolloverMB" : 50
           },
           "desktopControl" : {
+            "actWhileTalking" : true,
             "agentEndPauseSeconds" : 0.9,
             "agentModel" : "",
             "agentProvider" : "anthropic",
@@ -257,6 +258,7 @@
             "sessionRolloverMB" : 50
           },
           "desktopControl" : {
+            "actWhileTalking" : true,
             "agentEndPauseSeconds" : 0.9,
             "agentModel" : "",
             "agentProvider" : "anthropic",
@@ -478,6 +480,7 @@
             "sessionRolloverMB" : 50
           },
           "desktopControl" : {
+            "actWhileTalking" : true,
             "agentEndPauseSeconds" : 0.9,
             "agentModel" : "",
             "agentProvider" : "anthropic",
