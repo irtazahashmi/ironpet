@@ -225,3 +225,11 @@ Every action is logged with its time, app, window, element role and name, action
 **Settings → Desktop agent → Speech to text** has its own choice, and changing it never changes Voice. On this Mac (the default) the agent transcribes with Parakeet, and the section shows the same download row as Settings → Voice. Nothing downloads until you click. While the model compiles the pill says "Loading speech…".
 
 With a speech server you set an address, a model name and a key (a key picked in the section, else the Voice key). ironpet finds the end of each sentence on this Mac and sends that sentence once. Silence and noise are never sent, so Act while I talk is unavailable. A missing key, a wrong address or a failed request appears in the pill, and ironpet does not fall back to another engine. The section says your speech goes to that server.
+
+## Usage and estimated cost
+
+**Settings → Usage** lists the desktop agent as its own feature, with its own colour in the chart and its share of the range. Every model request is recorded with the model, the time it took and the input, output, cache read and cache write tokens the provider reported. A request you stop, or that ironpet drops because you kept talking, is recorded too when the provider already reported tokens, because it is paid for. A cancelled stream records only what the provider reported before it ended. Speech to text through a server counts under Desktop agent speech to text. A command run from the fast path makes no model request and records nothing. The ChatGPT plan through the Codex CLI reports no tokens, so it records nothing.
+
+The Anthropic and OpenAI APIs return tokens, not a cost. ironpet computes an estimate when it records the request, from a public price list, and shows it with a ~. The estimate is stored with the day of the list, so a later price change does not rewrite history. A model that is not on the list shows "no price" and its tokens, never 0. Costs that Claude Code or another agent reports stay as reported.
+
+The usage table holds no words you said and no screen text.

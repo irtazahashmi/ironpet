@@ -366,7 +366,7 @@ final class DesktopAgentController {
         let key = DesktopSpeechKey.load(picked: APIKeys.live.selectedValue(for: .desktopSpeech), voiceKey: voiceKey)
         return DesktopServerTranscriber(send: { samples in
             let pcm = samples.map { Int16(max(-1, min(1, $0)) * 32_767) }
-            return try await Transcriber(baseURL: baseURL, model: modelName, apiKey: key, timeout: 30).transcribe(wav: WAV.encode(pcm))
+            return try await Transcriber(baseURL: baseURL, model: modelName, apiKey: key, timeout: 30, usageFeature: .desktopTranscription).transcribe(wav: WAV.encode(pcm))
         }, onError: { [weak self] message in
             Task { @MainActor in self?.fail(message) }
         })
@@ -382,7 +382,7 @@ final class DesktopAgentController {
             case .device:
                 return try await Transcriber(baseURL: "", model: "", apiKey: nil, timeout: 30, onDevice: OnDeviceSpeech.shared, onDeviceModel: .parakeetUltra).transcribe(wav: wav)
             case .server(let baseURL, let modelName):
-                return try await Transcriber(baseURL: baseURL, model: modelName, apiKey: key, timeout: 30).transcribe(wav: wav)
+                return try await Transcriber(baseURL: baseURL, model: modelName, apiKey: key, timeout: 30, usageFeature: .desktopTranscription).transcribe(wav: wav)
             }
         }
         recorder.transcribe = transcribe

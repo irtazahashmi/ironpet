@@ -523,6 +523,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // The app's one database. Features add their migrations to this list, in version order.
         let database = Database.open(path: Paths.root.appendingPathComponent("ironpet.db"), migrations: AppMigrations.all).database
         UsageStore.shared = UsageStore(database: database)
+        DesktopUsageReporter.live = DesktopUsageReporter(
+            store: { UsageStore.shared },
+            prices: DesktopPriceList(file: Paths.root.appendingPathComponent("desktop-prices.json"), fetcher: URLSessionPriceFetcher()))
         // The word list is in the database and syncs. The old word-list.json is read into it once.
         let words = WordListStore(database: database, legacyURL: WordListStore.defaultURL)
         VoiceVocabulary.shared = VoiceVocabulary(wordList: words)

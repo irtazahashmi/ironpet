@@ -21,10 +21,27 @@ enum UsageFormat {
         return parts.map { "\($0.0) \(count($0.1))" }.joined(separator: "  ")
     }
 
-    static func cost(_ value: Double?, currency: String?) -> String {
+    /// `estimated` marks a cost computed from a public price list, not one the agent reported.
+    static func cost(_ value: Double?, currency: String?, estimated: Bool = false) -> String {
         guard let value else { return notReported }
         let symbol = (currency == nil || currency == "USD") ? "$" : (currency ?? "") + " "
-        return symbol + value.formatted(.number.precision(.fractionLength(value < 1 ? 4 : 2)))
+        return (estimated ? "~" : "") + symbol + value.formatted(.number.precision(.fractionLength(value < 1 ? 4 : 2)))
+    }
+
+    /// The cost cell of a row. A row of tokens with no price says so, never 0.
+    static func rowCost(_ row: UsageRow) -> String {
+        if row.cost == nil, row.feature == .desktopAgent, (row.totalTokens ?? 0) > 0 { return "no price" }
+        return cost(row.cost, currency: row.currency, estimated: row.priceDate != nil)
+    }
+
+    /// A feature's share of the range, by cost when any cost is known, else by tokens. Nil when the total is zero.
+    static func share(of feature: UsageFeature, in summary: UsageSummary) -> String? {
+        let byCost = summary.rangeCost > 0
+        func value(_ row: UsageRow) -> Double { byCost ? (row.cost ?? 0) : Double(row.totalTokens ?? 0) }
+        let total = summary.rows.reduce(0) { $0 + value($1) }
+        guard total > 0 else { return nil }
+        let part = summary.rows.filter { $0.feature == feature }.reduce(0) { $0 + value($1) }
+        return (part / total).formatted(.percent.precision(.fractionLength(0))) + (byCost ? " of cost" : " of tokens")
     }
 
     /// The line above the chart. Today is always there, whatever range is selected.
@@ -110,7 +127,7 @@ struct UsageSettings: View {
                     Text("\(summary.uncostedEvents) \(summary.uncostedEvents == 1 ? "request" : "requests") in this range reported no cost and count as 0.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Text("Only what ironpet runs itself: chat (Telegram included), automation prompts, meeting summaries and transcription. Band sessions and Claude Code or Codex sessions started elsewhere are not counted. Numbers come from the harness or provider, never estimated, and stay on this Mac.")
+                Text("Only what ironpet runs itself: chat (Telegram included), automation prompts, meeting summaries and transcription. Band sessions and Claude Code or Codex sessions started elsewhere are not counted. Numbers come from the harness or provider. A cost marked ~ is an estimate for the desktop agent: tokens times a public price list that ironpet fetches at most once a day, kept with the day it is from. \"no price\" means the model is not on that list. Everything stays on this Mac.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("By feature and model") {
@@ -291,7 +308,10 @@ struct UsageSettings: View {
         return VStack(alignment: .leading, spacing: 10) {
             ForEach(UsageFeature.allCases.filter { feature in summary.rows.contains { $0.feature == feature } }, id: \.self) { feature in
                 VStack(alignment: .leading, spacing: 6) {
-                    Text(feature.title).fontWeight(.semibold)
+                    HStack {
+                        Text(feature.title).fontWeight(.semibold)
+                        if let share = UsageFormat.share(of: feature, in: summary) { Text(share).font(.caption).foregroundStyle(.secondary) }
+                    }
                     ForEach(summary.rows.filter { $0.feature == feature }) { row in
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 12) {
@@ -299,7 +319,7 @@ struct UsageSettings: View {
                                 Spacer(minLength: 8)
                                 Text("\(row.requests) \(feature.isTranscription ? "requests" : "turns")")
                                 Text(UsageFormat.time(row.duration ?? row.audioSeconds)).frame(minWidth: 60, alignment: .trailing)
-                                if showCost { Text(UsageFormat.cost(row.cost, currency: row.currency)).frame(minWidth: 56, alignment: .trailing) }
+                                if showCost { Text(UsageFormat.rowCost(row)).frame(minWidth: 56, alignment: .trailing) }
                             }
                             .monospacedDigit()
                             Text(UsageFormat.tokenLine(row)).font(.caption).foregroundStyle(.secondary).monospacedDigit()
