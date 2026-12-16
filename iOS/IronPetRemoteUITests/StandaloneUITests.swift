@@ -71,6 +71,23 @@ final class StandaloneUITests: XCTestCase {
         scrollUntilHittable(element(app, "voice-model-picker"), in: app)
         XCTAssertTrue(element(app, "voice-spoken-replies").exists)
         XCTAssertFalse(element(app, "voice-language").exists, "the language is detected, so there is no picker")
+        // S4 of #979: the Word list opens from the voice settings, takes a term and removes it again.
+        scrollUntilHittable(element(app, "word-list-link"), in: app)
+        element(app, "word-list-link").tap()
+        let newTerm = app.textFields["word-list-new-term"]
+        XCTAssertTrue(newTerm.appears(timeout: 5), "the Word list opens")
+        newTerm.tap()
+        newTerm.typeText("Langfuse")
+        app.buttons["word-list-add"].tap()
+        let row = element(app, "word-list-row-langfuse")
+        XCTAssertTrue(row.appears(timeout: 5), "the list shows the new term")
+        row.swipeLeft()
+        let delete = app.buttons["word-list-delete-langfuse"]
+        XCTAssertTrue(delete.appears(timeout: 5), "a swipe offers Delete")
+        delete.tap()
+        XCTAssertTrue(pollUntil(timeout: 5, { !row.exists }), "the list drops the deleted term")
+        app.navigationBars.buttons.element(boundBy: 0).tap()
+        XCTAssertTrue(element(app, "voice-spoken-replies").appears(timeout: 5), "Back returns to Settings")
         scrollUntilHittable(element(app, "pet-mochi"), in: app)
         element(app, "pet-mochi").tap()
         let name = app.textFields["pet-name"]

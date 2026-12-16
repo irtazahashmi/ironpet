@@ -17,6 +17,10 @@ public actor SwitchingTranscriber: SpeechTranscribing {
         try await transcribe(samples: samples, using: model())
     }
 
+    public func transcribe(samples: [Float], prompt: String?) async throws -> [TimedSegment] {
+        try await select(model()).transcribe(samples: samples, prompt: prompt)
+    }
+
     public func warmUp() async throws { try await warmUp(using: model()) }
 
     /// A call that names its engine, for a caller that holds the choice itself and has no closure to give.

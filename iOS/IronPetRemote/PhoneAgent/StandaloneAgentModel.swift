@@ -114,6 +114,11 @@ final class StandaloneAgentModel {
     @ObservationIgnored let database: StandaloneDatabase
     /// The phone's named voices, kept in step with the change log so they sync to the paired Macs.
     @ObservationIgnored let voices: StandaloneVoices
+    /// The word list that syncs with the Macs, and what dictation, voice mode and meetings read from it.
+    @ObservationIgnored let wordList: PhoneWordList
+    @ObservationIgnored let vocabulary: SpokenVocabulary
+    /// The rows of Settings → Voice → Word list. One for the whole session, so the count in Voice and the list agree.
+    @ObservationIgnored private(set) lazy var wordListModel = WordListModel(list: wordList)
     @ObservationIgnored let chats: LocalChatStore
     /// The chats with Mac sessions, kept while a message in one of them still waits to be sent.
     @ObservationIgnored let sessionChats = SessionChats()
@@ -185,6 +190,11 @@ final class StandaloneAgentModel {
         meetingAudio = PhoneMeetingAudio(directory: directory.appendingPathComponent("standalone-meeting-audio", isDirectory: true), database: database)
         recordings = MeetingRecordingQueue(folder: directory.appendingPathComponent("standalone-recordings", isDirectory: true))
         memory = LocalMemory(database: database)
+        // After the voices, so the key that seals a term in the change log is attached when the list logs one.
+        let words = PhoneWordList(database: database)
+        wordList = words
+        let remembered = memory
+        vocabulary = SpokenVocabulary(wordList: words, entityNames: { ((try? remembered.pages()) ?? []).map(\.name) })
         // Pages that earlier versions wrote as "About me: <question>" move into the `me` page.
         memory.moveAboutMePages()
         inbox = PhoneInbox(store: MemoryInboxQueueStore(), remote: LocalInboxRemote(database: database))
@@ -406,6 +416,7 @@ final class StandaloneAgentModel {
             synthesizer: speech.speechReady ? speech.synthesizer : nil,
             spokenReplies: { settings.voice.spokenReplies },
             removeFillerWords: { settings.voice.removeFillerWords },
+            vocabulary: vocabulary,
             respond: { [weak self] text in await self?.run(text) ?? "" })
     }
 
@@ -426,7 +437,7 @@ final class StandaloneAgentModel {
             transcriber: speech.transcriber, diarizer: speech.speakerLabelsReady ? FluidDiarizer() : nil,
             makeSummarizer: { MeetingSummarizer(transport: transport, keys: keys, routing: settings.routing) },
             voices: voices,
-            removeFillerWords: { settings.voice.removeFillerWords }, audio: meetingAudio, audioEncoder: AACMeetingAudio(),
+            removeFillerWords: { settings.voice.removeFillerWords }, vocabulary: vocabulary, audio: meetingAudio, audioEncoder: AACMeetingAudio(),
             // Read when each chunk arrives and when the recording ends: the setting at the end decides.
             place: { [weak self] in await MainActor.run { self?.processingSetting(hostName: nil).effective ?? .thisPhone } })
     }

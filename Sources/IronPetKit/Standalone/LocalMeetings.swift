@@ -255,6 +255,7 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
     private let voices: VoiceStore?
     private let voiceSync: SyncVoices?
     private let removeFillerWords: @Sendable () -> Bool
+    private let vocabulary: SpokenVocabulary
     private let audio: PhoneMeetingAudio?
     private let audioEncoder: (any MeetingAudioEncoding)?
     private let place: @Sendable () async -> MeetingProcessingSetting.Choice
@@ -271,7 +272,7 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
     public init(directory: URL, meetings: LocalMeetingStore, transcriber: any SpeechTranscribing, diarizer: (any SpeakerDiarizing)?,
                 makeSummarizer: @escaping @Sendable () -> MeetingSummarizer?, voicesURL: URL? = nil,
                 voiceKey: (@Sendable () -> Data?)? = nil, voices sharedVoices: StandaloneVoices? = nil,
-                removeFillerWords: @escaping @Sendable () -> Bool = { true },
+                removeFillerWords: @escaping @Sendable () -> Bool = { true }, vocabulary: SpokenVocabulary = .none,
                 audio: PhoneMeetingAudio? = nil, audioEncoder: (any MeetingAudioEncoding)? = nil,
                 place: @escaping @Sendable () async -> MeetingProcessingSetting.Choice = { .thisPhone }) {
         work = directory
@@ -283,6 +284,7 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
         self.diarizer = diarizer
         self.makeSummarizer = makeSummarizer
         self.removeFillerWords = removeFillerWords
+        self.vocabulary = vocabulary
         if let sharedVoices {
             voices = sharedVoices.store
             voiceSync = sharedVoices.sync
@@ -311,8 +313,9 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
     }
 
     private func transcribeChunk(wav: URL, data: Data, result: URL) async throws {
-        let spoken = try await transcriber.transcribe(samples: PCMSamples.floats(fromWAV: data))
-        let segments = TranscriptCleanup.cleanAutomatically(spoken, enabled: removeFillerWords())
+        let spoken = try await transcriber.transcribe(samples: PCMSamples.floats(fromWAV: data), prompt: vocabulary.prompt())
+        // Each segment is corrected after the filler words are gone, as the Mac does for a meeting chunk.
+        let segments = await vocabulary.correct(TranscriptCleanup.cleanAutomatically(spoken, enabled: removeFillerWords()))
         // A chunk the diarizer cannot read keeps its text and loses only the labels.
         let chunk = try? await diarizer?.diarize(wav: wav)
         let stored = ChunkResult(
