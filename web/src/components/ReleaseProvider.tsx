@@ -60,14 +60,12 @@ export function ReleaseProvider({ initial, children }: { initial: Release; child
           fetch(RELEASE_API_URL, {
             headers: { Accept: "application/vnd.github+json" },
             signal: controller.signal,
-          }),
+          }).catch(() => null),
           fetch(REPO_API_URL, {
             headers: { Accept: "application/vnd.github+json" },
             signal: controller.signal,
           }).catch(() => null),
         ]);
-
-        if (!releaseRes.ok) return;
 
         let stars = initial.stars;
         if (repoRes?.ok) {
@@ -75,6 +73,15 @@ export function ReleaseProvider({ initial, children }: { initial: Release; child
           if (typeof repo.stargazers_count === "number") {
             stars = repo.stargazers_count;
           }
+        }
+
+        if (!releaseRes?.ok) {
+          if (stars !== initial.stars && !controller.signal.aborted) {
+            const updated = { ...initial, stars };
+            setRelease(updated);
+            writeCachedRelease(updated);
+          }
+          return;
         }
 
         const payload = (await releaseRes.json()) as GitHubReleasePayload;
