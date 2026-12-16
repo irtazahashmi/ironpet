@@ -520,7 +520,8 @@ export function UseCaseShowcase() {
                 className={`sc-step-pill${!isOpen ? " is-active" : ""}`}
                 onClick={showNotification}
               >
-                1. Pet notifies
+                <span className="sc-step-dot" aria-hidden="true" />
+                <span>1. Pet notifies</span>
               </button>
               <button
                 type="button"
@@ -529,10 +530,13 @@ export function UseCaseShowcase() {
                 className={`sc-step-pill${isOpen ? " is-active" : ""}`}
                 onClick={openNow}
               >
-                {active.isBreak ? "2. Break logged" : "2. Window opens"}
+                <span className="sc-step-dot" aria-hidden="true" />
+                <span>{active.isBreak ? "2. Break logged" : "2. Window opens"}</span>
               </button>
             </div>
-            <p className="sc-subtitle-text">{subtitle}</p>
+            <p key={`${active.id}-${isOpen ? "open" : "notify"}`} className="sc-subtitle-text">
+              {subtitle}
+            </p>
           </div>
         </div>
       </div>

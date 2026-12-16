@@ -3716,50 +3716,82 @@ kbd {
 
 /* Live subtitle bar beneath the stage */
 .sc-subtitle-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px 14px;
-  padding: 12px 14px;
-  border-radius: 14px;
+  display: grid;
+  gap: 12px;
+  padding: 18px 20px;
+  border-radius: 18px;
   background: var(--surface-raised);
-  border: 1px solid var(--line);
+  border: 1px solid rgb(28 32 38 / 8%);
+  box-shadow:
+    0 1px 3px rgb(28 32 38 / 4%),
+    0 10px 26px -14px rgb(28 32 38 / 12%);
 }
 
 .sc-step-pills {
   display: inline-flex;
+  justify-self: start;
   gap: 4px;
-  padding: 3px;
+  padding: 4px;
   border-radius: 999px;
   background: var(--surface-sunken);
   border: 1px solid var(--line);
-  flex: none;
 }
 
 .sc-step-pill {
-  height: 26px;
-  padding: 0 11px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 13px;
   border: 0;
   border-radius: 999px;
   background: transparent;
   color: var(--muted);
-  font: 600 12px/1 var(--font-body);
+  font: 600 12.5px/1 var(--font-body);
   cursor: pointer;
   transition: background 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.sc-step-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.35;
+  transition: background 0.16s ease, opacity 0.16s ease, transform 0.16s ease;
 }
 
 .sc-step-pill.is-active {
   background: var(--surface-raised);
   color: var(--ink);
-  box-shadow: 0 1px 3px rgb(28 32 38 / 10%);
+  box-shadow: 0 1px 4px rgb(28 32 38 / 12%);
+}
+
+.sc-step-pill.is-active .sc-step-dot {
+  background: var(--accent);
+  opacity: 1;
 }
 
 .sc-subtitle-text {
   margin: 0;
-  font-size: 13.5px;
-  line-height: 1.45;
-  color: var(--muted);
-  flex: 1 1 240px;
+  font-family: var(--font-display);
+  font-size: clamp(16px, 1.55vw, 18px);
+  font-weight: 500;
+  line-height: 1.42;
+  letter-spacing: -0.014em;
+  color: var(--ink);
+  animation: sc-subtitle-in 0.28s cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@keyframes sc-subtitle-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 @media (max-width: 640px) {
