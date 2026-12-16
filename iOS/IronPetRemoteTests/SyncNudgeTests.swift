@@ -53,7 +53,7 @@ final class SyncNudgeTests: XCTestCase {
         let nudge = SyncNudge(events: events, debounce: .milliseconds(20), nudge: { syncs += 1 })
         nudge.start()
         defer { nudge.stop() }
-        events.emit(RemoteEvent.petMood, seq: 1)
+        events.emit("usage.changed", seq: 1)
         events.emit(RemoteEvent.chatItem, seq: 3)
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(syncs, 0)

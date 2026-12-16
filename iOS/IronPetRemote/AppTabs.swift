@@ -1,9 +1,10 @@
 import IronPetKit
 import SwiftUI
 
-/// The tabs of the app, paired or not. Chat, Inbox, Memory, Automations, Dashboards and Meetings read the phone's own database, which the
-/// syncs with the paired Macs keep current, so they open with the Mac away. A chat is a session on the phone or on a Mac. A phone with a Mac
-/// paired also shows that Mac's live screens (`MacLiveScreens`) while it answers. Without one, those screens say how to pair a computer.
+/// The tabs of the app, paired or not. Pet, Chat, Inbox, Memory, Automations, Dashboards and Meetings read the phone's own database, which
+/// the syncs with the paired Macs keep current, so they open with the Mac away. A chat is a session on the phone or on a Mac. A phone with a
+/// Mac paired also has that Mac's own screens (`MacLiveScreens`: Screen text and the Mac's settings), which it reads while the Mac answers.
+/// Without a Mac, those screens say how to pair a computer.
 struct AppTabs: View {
     let model: AppModel
     let phone: PhoneCore
@@ -63,7 +64,7 @@ struct AppTabs: View {
         today.local = LocalToday(database: phone.agent.database, node: macNode)
         today.localOnly = true
         _today = State(initialValue: today)
-        let live = pairing.map { MacLiveScreens(pairing: $0, model: model, network: phone.sync.health, sync: phone.sync) }
+        let live = pairing.map { MacLiveScreens(pairing: $0, model: model, network: phone.sync.health, sync: phone.sync, database: phone.agent.database, node: macNode) }
         agents.actions = live?.client
         alerts.actions = live?.client
         _live = State(initialValue: live)
@@ -119,7 +120,7 @@ struct AppTabs: View {
         .onChange(of: tab) { _, next in model.lastTab = next }
         // A sync run may have brought new rows, so the tabs that read the phone's database read it again.
         .onChange(of: phone.sync.revision) { _, _ in
-            Task { await inbox.reload(); await memory.reload(); await automations.reload(); await dashboards.reload(); await agents.reload(); await alerts.reload(); await today.reload() }
+            Task { await inbox.reload(); await memory.reload(); await automations.reload(); await dashboards.reload(); await agents.reload(); await alerts.reload(); await today.reload(); await live?.pet.reload() }
         }
         // The tab bar loses Agents when the Mac turns tracking off; leave the tab first so the selection never points at nothing.
         .onChange(of: tracksAgents) { _, tracks in if !tracks, tab == .agents { tab = .pet } }
@@ -142,7 +143,7 @@ struct AppTabs: View {
         .pairingSummarySheet(phone.sync)
     }
 
-    /// The Pet tab: the Mac's live pet while a Mac is paired (#942), else the screen that pairs one.
+    /// The Pet tab: the pet the paired Mac synced (#942), else the screen that pairs one.
     @ViewBuilder private var petTab: some View {
         if let live {
             PetView(model: live.pet, today: today, app: model, client: live.client, open: open)

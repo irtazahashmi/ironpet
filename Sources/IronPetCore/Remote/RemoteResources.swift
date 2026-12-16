@@ -25,15 +25,19 @@ package struct RemoteResources {
 
     // MARK: Pet
 
-    package func pet() async -> [String: Any] {
+    package func pet() async -> [String: Any] { RemoteWire.object(await petDTO().pet) }
+
+    /// The pet as the phone draws it, with the hashes of its sheet and custom background, which the Pet sync logs (`PetStateLog`).
+    package func petDTO() async -> (pet: RemotePet, spriteHash: String?, backgroundHash: String?) {
         let state = api.pet.state()
         let assets = await api.pet.manifest().assets
         let config = api.settings.config
         let accent = api.pet.accent()
-        return RemoteWire.object(RemotePet(name: config.pet.name, mood: state.mood, badge: state.badge, tricks: api.pet.tricks(),
-                                           background: config.chat.background, sprite: assets.contains { $0.id == "pet.sprite" } ? "pet.sprite" : nil,
-                                           backgroundAsset: assets.contains { $0.id == "chat.background" } ? "chat.background" : nil,
-                                           accent: accent?.light, accentDark: accent?.dark))
+        let sprite = assets.first { $0.id == "pet.sprite" }, background = assets.first { $0.id == "chat.background" }
+        let pet = RemotePet(name: config.pet.name, mood: state.mood, badge: state.badge, tricks: api.pet.tricks(),
+                            background: config.chat.background, sprite: sprite == nil ? nil : "pet.sprite",
+                            backgroundAsset: background == nil ? nil : "chat.background", accent: accent?.light, accentDark: accent?.dark)
+        return (pet, sprite?.sha256, background?.sha256)
     }
 
     package func trick(_ name: String) throws -> [String: Any] {
@@ -49,14 +53,17 @@ package struct RemoteResources {
         !bubble.macOnly || (desktop && bubble.id.hasPrefix("telegram:"))
     }
 
-    package func bubbles(desktop: Bool = false) -> [String: Any] {
-        RemoteWire.object(BubbleListResponse(bubbles: api.bubbles.list().map { bubble in
+    package func bubbles(desktop: Bool = false) -> [String: Any] { RemoteWire.object(BubbleListResponse(bubbles: bubbleDTOs(desktop: desktop))) }
+
+    /// The bubbles beside the pet as the phone draws them. The Pet sync logs the same list (`PetStateLog`).
+    package func bubbleDTOs(desktop: Bool = false) -> [RemoteBubble] {
+        api.bubbles.list().map { bubble in
             let answerable = Self.answerable(bubble, desktop: desktop)
             return RemoteBubble(id: bubble.id, symbol: bubble.symbol, title: bubble.title, subtitle: bubble.subtitle, body: bubble.body,
-                         lines: bubble.lines.map(\.text),
-                         actions: answerable ? bubble.actions.map { RemoteBubbleAction(id: $0.id, title: $0.title, style: $0.style) } : [],
-                         macOnly: !answerable, expires: bubble.expires, notificationID: bubble.notificationID)
-        }))
+                                lines: bubble.lines.map(\.text),
+                                actions: answerable ? bubble.actions.map { RemoteBubbleAction(id: $0.id, title: $0.title, style: $0.style) } : [],
+                                macOnly: !answerable, expires: bubble.expires, notificationID: bubble.notificationID)
+        }
     }
 
     /// Presses a button. The action id is the one `bubbles()` listed, so an id that is unknown, belongs to a bubble that is gone or to a
