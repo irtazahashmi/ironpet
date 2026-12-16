@@ -426,11 +426,14 @@ package struct Config: Codable, Equatable {
             agentModel = try c.decodeIfPresent(String.self, forKey: .agentModel) ?? agentModel
             actWhileTalking = try c.decodeIfPresent(Bool.self, forKey: .actWhileTalking) ?? actWhileTalking
             speakReplies = try c.decodeIfPresent(Bool.self, forKey: .speakReplies) ?? speakReplies
+            speech = try? c.decodeIfPresent(DesktopSpeechChoice.self, forKey: .speech)
         }
 
         /// Speak the answers, summaries, errors and yes/no questions of the desktop agent with the voice mode's voice. Simple fast-path
         /// actions stay silent.
         package var speakReplies = true
+        /// Where the desktop agent's speech-to-text runs. Nil keeps the earlier behaviour (Parakeet on this Mac for live listening).
+        package var speech: DesktopSpeechChoice?
 
         package var enabled = false
         /// Which model the desktop agent runs on: an Anthropic key, an OpenAI key, or the ChatGPT plan through the Codex CLI.
