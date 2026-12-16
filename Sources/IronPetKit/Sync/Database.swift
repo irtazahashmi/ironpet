@@ -195,10 +195,11 @@ package final class Database {
         writeQueue.sync { try? writer.script("PRAGMA wal_checkpoint(TRUNCATE);") }
     }
 
-    /// Switches the file to incremental auto-vacuum and rebuilds it, so free pages are returned. `VACUUM` cannot run in a transaction.
-    package func vacuumIncremental() throws {
+    /// Rebuilds the file with `VACUUM` and sets its auto-vacuum mode (2 is incremental, 0 is none), so free pages are returned.
+    /// `VACUUM` cannot run in a transaction.
+    package func vacuumIncremental(autoVacuum: Int64 = Database.incrementalAutoVacuum) throws {
         try writeQueue.sync {
-            try writer.script("PRAGMA auto_vacuum = INCREMENTAL;")
+            try writer.script("PRAGMA auto_vacuum = \(autoVacuum);")
             try writer.script("VACUUM;")
         }
     }

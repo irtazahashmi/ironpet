@@ -1,5 +1,4 @@
 import XCTest
-import SQLite3
 import IronPetKit
 @testable import IronPetCore
 
@@ -184,18 +183,20 @@ final class SyncPruneTests: XCTestCase {
     }
 
     // S5
+    /// A database file made before incremental auto-vacuum: the mode is none and the schema is the app's.
     private func legacyDatabaseFile(in folder: URL) throws -> URL {
         let url = folder.appendingPathComponent("ironpet.db")
-        var handle: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(url.path, &handle), SQLITE_OK)
-        // A file with a table already is a file made before incremental auto-vacuum.
-        XCTAssertEqual(sqlite3_exec(handle, "CREATE TABLE legacy_marker(x)", nil, nil, nil), SQLITE_OK)
-        sqlite3_close(handle)
+        let database = try Database(path: url, migrations: [])
+        try database.vacuumIncremental(autoVacuum: 0)
         return url
     }
 
     private func diskBytes(_ url: URL) -> Int {
-        ["", "-wal"].reduce(0) { $0 + ((try? FileManager.default.attributesOfItem(atPath: url.path + $1)[.size] as? Int) ?? 0) }
+        ["", "-wal"].reduce(0) { total, suffix in
+            // The size is an Int on Apple platforms and a UInt64 elsewhere.
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path + suffix))?[.size]
+            return total + ((size as? UInt64).map { Int($0) } ?? (size as? Int) ?? 0)
+        }
     }
 
     func testAnExistingLargeDatabaseIsPrunedOnceAndShrinks() throws {

@@ -1,12 +1,14 @@
 import XCTest
 @testable import IronPetKit
-#if canImport(SQLite3)
-import SQLite3
 
 /// The phone's `standalone.db` from before pruning shrinks when the phone opens it (#1019).
 final class StandaloneCompactionSizeTests: XCTestCase {
     private func diskBytes(_ url: URL) -> Int {
-        ["", "-wal"].reduce(0) { $0 + ((try? FileManager.default.attributesOfItem(atPath: url.path + $1)[.size] as? Int) ?? 0) }
+        ["", "-wal"].reduce(0) { total, suffix in
+            // The size is an Int on Apple platforms and a UInt64 elsewhere.
+            let size = (try? FileManager.default.attributesOfItem(atPath: url.path + suffix))?[.size]
+            return total + ((size as? UInt64).map { Int($0) } ?? (size as? Int) ?? 0)
+        }
     }
 
     func testAStandaloneDatabaseWithThousandsOfReplacedDashboardChangesShrinks() throws {
@@ -14,11 +16,8 @@ final class StandaloneCompactionSizeTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appendingPathComponent(StandaloneDatabase.fileName)
-        // A file that already has a table was made before incremental auto-vacuum.
-        var handle: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(url.path, &handle), SQLITE_OK)
-        XCTAssertEqual(sqlite3_exec(handle, "CREATE TABLE legacy_marker(x)", nil, nil, nil), SQLITE_OK)
-        sqlite3_close(handle)
+        let legacy = try Database(path: url, migrations: [])
+        try legacy.vacuumIncremental(autoVacuum: 0)
 
         let payload = String(repeating: "x", count: 2000)
         let start = Date(timeIntervalSince1970: 1_800_000_000)
@@ -51,4 +50,3 @@ final class StandaloneCompactionSizeTests: XCTestCase {
         XCTAssertEqual(try reopened.read { try $0.rows("PRAGMA auto_vacuum").first?.first as? Int64 }, Database.incrementalAutoVacuum)
     }
 }
-#endif

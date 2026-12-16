@@ -1,7 +1,5 @@
 import XCTest
 @testable import IronPetKit
-#if canImport(SQLite3)
-import SQLite3
 
 final class StandaloneCompactionTests: XCTestCase {
     func testAStandaloneDatabaseFromBeforePruningIsCompactedOnceInTheBackground() throws {
@@ -9,10 +7,8 @@ final class StandaloneCompactionTests: XCTestCase {
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let url = folder.appendingPathComponent(StandaloneDatabase.fileName)
-        var handle: OpaquePointer?
-        XCTAssertEqual(sqlite3_open(url.path, &handle), SQLITE_OK)
-        XCTAssertEqual(sqlite3_exec(handle, "CREATE TABLE legacy_marker(x)", nil, nil, nil), SQLITE_OK)
-        sqlite3_close(handle)
+        let legacy = try Database(path: url, migrations: [])
+        try legacy.vacuumIncremental(autoVacuum: 0)
 
         let phone = StandaloneDatabase(directory: folder)
         let deadline = Date().addingTimeInterval(10)
@@ -23,4 +19,3 @@ final class StandaloneCompactionTests: XCTestCase {
         XCTAssertEqual(try reopened.database.read { try $0.rows("PRAGMA auto_vacuum").first?.first as? Int64 }, Database.incrementalAutoVacuum)
     }
 }
-#endif
