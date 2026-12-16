@@ -192,7 +192,7 @@ struct DeviceRow: Identifiable, Equatable {
     var symbol: String {
         switch kind {
         case .phone: return "iphone"
-        case .mac: return "laptopcomputer"
+        case .mac, .windows: return "laptopcomputer"
         case .watch: return "applewatch"
         }
     }
