@@ -5,6 +5,8 @@ import FoundationNetworking
 import IronPetCore
 import IronPetKit
 import IronPetServer
+import NIOCore
+import NIOPosix
 
 /// What the host listens on.
 package struct HostSettings: Sendable {
@@ -54,8 +56,21 @@ package final class HostApp {
         #endif
     }
 
+    /// The Composio account, whose credential stays in this process: agents reach Composio's tools through `agentListener` and never hold it.
+    package let composio: ComposioAPI
+    /// The loopback listener behind `ironpet mcp`, running while the host does.
+    private var agentListener: AgentListener?
+    /// The port this host wrote to `Paths.portFile`, nil when it left a running app's file alone.
+    private var publishedPort: Int?
+    /// The token a request to `agentListener` carries. Also in `Paths.tokenFile`, readable by this user only.
+    private let agentToken: String
+
     package init(settings: HostSettings = HostSettings(), spawner: ProcessSpawner? = nil, petCreator: PetCreator? = nil,
-                       now: @escaping () -> Date = Date.init) throws {
+                 composioTransport: @escaping ComposioOAuth.Transport = { request in
+                     let (data, response) = try await URLSession.shared.data(for: request)
+                     return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
+                 },
+                 now: @escaping () -> Date = Date.init) throws {
         self.settings = settings
         try Paths.ensureRoot()
         let spawner = spawner ?? Self.defaultSpawner
@@ -116,6 +131,9 @@ package final class HostApp {
         // The desktop app's voice key and Composio account. The secrets stay in the host's own store.
         let secrets = FileSecretStore.host()
         server.secrets = secrets
+        let composio = ComposioAPI(store: ComposioCredentialStore(store: secrets), transport: composioTransport)
+        self.composio = composio
+        agentToken = try Self.loadAgentToken()
         // The built-in agent: its keys stay in the host's secret store, and its download runs on this host's spawner.
         BuiltinAgent.keys = BuiltinAgentKeys(store: secrets)
         BuiltinAgentSetup.shared.spawner = spawner
@@ -138,10 +156,6 @@ package final class HostApp {
         api.attach(onboardingHost: firstRun)
         server.identityRotated = { [weak self] in try? self?.writeIdentity() }
         server.serveFront = true
-        let composio = ComposioAPI(store: ComposioCredentialStore(store: secrets), transport: { request in
-            let (data, response) = try await URLSession.shared.data(for: request)
-            return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
-        })
         server.composio = composio
         server.composioRedirect = { HostComposioRedirect() }
         server.reviewInbox = { [reviewer] in reviewer.reviewAllNow() }
@@ -165,6 +179,11 @@ package final class HostApp {
         telegram.showPairingRequests(show: { bubbleStore.show($0) }, dismiss: { bubbleStore.dismiss($0) }, petName: { config.config.pet.name })
         if config.config.telegram.enabled { telegram.setEnabled(true) }
         Task { await composio.loadCredential(); composio.scheduleRenewal() }
+        // Every agent session gets ironpet's own entry, and Composio's tools come through it, so no session holds the credential.
+        if let executable = Bundle.main.executablePath {
+            let servers = MCPEndpoint.defaultServers(executable: executable, isolatedRoot: Paths.isIsolated ? Paths.root.path : nil)
+            ACPBackend.defaultMCPServers = { servers }
+        }
         if settings.autoAllowPairing {
             service.onPairingRequest = { [service] request in service.decide(request.id, allow: true) }
         }
@@ -191,7 +210,85 @@ package final class HostApp {
         service.identity.ensure()
         try writeIdentity()
         try await server.start(port: port, secureAddress: nil)
+        do { try await startAgentListener() } catch {
+            await server.stop()
+            throw error
+        }
         return server.port ?? port
+    }
+
+    /// Starts the listener `ironpet mcp` posts to, on a free loopback port, and writes the port where the bridge looks for it.
+    private func startAgentListener() async throws {
+        let listener = AgentListener(token: agentToken, transport: HostTransport.make()) { [weak self] path, body, caller, agent in
+            await self?.agentRequest(path: path, body: body, caller: caller, agent: agent) ?? ("503 Service Unavailable", Data())
+        }
+        let port = try await listener.start()
+        agentListener = listener
+        if await Self.publishPort(port, in: Paths.portFile) { publishedPort = port }
+    }
+
+    /// Writes `port` to `file`, unless the file names a port that answers: a Mac app sharing this data folder is running there, and its
+    /// bridge must keep finding it. Returns whether it wrote.
+    static func publishPort(_ port: Int, in file: URL) async -> Bool {
+        if let existing = Self.port(in: file), await answers(existing) { return false }
+        return (try? String(port).write(to: file, atomically: true, encoding: .utf8)) != nil
+    }
+
+    /// Removes `file` only while it still holds `port`, the host's own.
+    static func retirePort(_ port: Int, in file: URL) {
+        if Self.port(in: file) == port { try? FileManager.default.removeItem(at: file) }
+    }
+
+    private static func port(in file: URL) -> Int? {
+        (try? String(contentsOf: file, encoding: .utf8)).flatMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
+    /// Whether something accepts a connection on 127.0.0.1:`port`.
+    private static func answers(_ port: Int) async -> Bool {
+        guard let channel = try? await ClientBootstrap(group: MultiThreadedEventLoopGroup.singleton).connect(host: "127.0.0.1", port: port).get() else { return false }
+        try? await channel.close().get()
+        return true
+    }
+
+    /// Runs one MCP request from an agent's bridge, with Composio's tools next to ironpet's own.
+    private func agentRequest(path: String, body: Data, caller: String?, agent: String?) async -> (status: String, body: Data) {
+        var headers: [String: String] = [:]
+        if let caller { headers[MCPEndpoint.callerHeader] = caller }
+        if let agent { headers[MCPEndpoint.agentHeader] = agent }
+        let request = HTTPRequest(method: "POST", path: path, headers: headers, body: body)
+        let api = api, composio = composio
+        return await withCheckedContinuation { continuation in
+            MCPEndpoint.route(request, automations: { api.automations }, tasks: { api.tasks }, screen: { api.screen },
+                              desktop: { api.desktop }, memory: { api.memory }, assistant: { api.assistant },
+                              notifications: { api.notifications }, records: { api.records }, agentRecords: { api.agentRecords },
+                              chat: { api.chat }, dashboards: { api.dashboards }, journal: { api.journal }, composio: { composio },
+                              respond: { continuation.resume(returning: ($0, $1)) })
+        }
+    }
+
+    /// The token in `Paths.tokenFile`, made with mode 0600 when it does not exist yet. On Windows the file inherits the access list of
+    /// `%LOCALAPPDATA%\IronPet`, which belongs to the current user (the folder of every other secret the host keeps).
+    static func loadAgentToken() throws -> String {
+        let file = Paths.tokenFile
+        // A file that others could read is replaced, since its token may already be known.
+        #if os(Windows)
+        let mode = 0o600  // Windows reports a synthetic mode (0o666), so it says nothing about who can read the file.
+        #else
+        let mode = (try? FileManager.default.attributesOfItem(atPath: file.path)[.posixPermissions] as? Int) ?? 0o600
+        #endif
+        if mode & 0o077 == 0, let existing = try? String(contentsOf: file, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines), existing.count >= 32 {
+            return existing
+        }
+        let token = (0..<32).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+        try? FileManager.default.removeItem(at: file)
+        // The file exists with mode 0600 before the token goes in, so no other user can read it, not even briefly.
+        // A platform that ignores POSIX modes (Windows) still creates the file, in the user's own folder.
+        if !FileManager.default.createFile(atPath: file.path, contents: nil, attributes: [.posixPermissions: 0o600]),
+           !FileManager.default.createFile(atPath: file.path, contents: nil) {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        try Data(token.utf8).write(to: file)
+        return token
     }
 
     /// Writes `cert.der` and `key.pem` into `tlsFolder`. The key file is readable by this user only.
@@ -208,7 +305,13 @@ package final class HostApp {
         try Data(material.key.pemRepresentation.utf8).write(to: key)
     }
 
-    package func stop() async { await server.stop() }
+    package func stop() async {
+        await agentListener?.stop()
+        agentListener = nil
+        if let port = publishedPort { Self.retirePort(port, in: Paths.portFile) }
+        publishedPort = nil
+        await server.stop()
+    }
 
     /// A link that pairs a client with this host, with a new single-use code, over plain HTTP on 127.0.0.1. Nil while it does not listen.
     package func pairingLink() -> PairingLink? {
