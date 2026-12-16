@@ -115,6 +115,41 @@ final class LiveDesktopAppSystem: DesktopAppSystem {
         return (try? await NSWorkspace.shared.openApplication(at: URL(fileURLWithPath: path), configuration: configuration))?.processIdentifier
     }
 
+    func openRunning(_ pid: Int32) async {
+        guard let running = NSRunningApplication(processIdentifier: pid), let url = running.bundleURL else { activate(pid); return }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        configuration.createsNewApplicationInstance = false
+        _ = try? await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+        // With several processes of one bundle, the workspace may have picked another one. This one is the one meant.
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid { running.activate() }
+    }
+
+    func raise(_ pid: Int32) {
+        guard let root = axApp(pid) else { return }
+        AXUIElementSetAttributeValue(root, "AXFrontmost" as CFString, kCFBooleanTrue)
+        if let window = windows(of: pid)?.first(where: { !isMinimised($0) }) { AXUIElementPerformAction(window, "AXRaise" as CFString) }
+    }
+
+    func hiddenReason(_ pid: Int32) -> String? {
+        guard let windows = windows(of: pid) else { return nil }
+        if windows.isEmpty { return "running with no window on this Space" }
+        for window in windows {
+            var value: CFTypeRef?
+            if AXUIElementCopyAttributeValue(window, "AXFullScreen" as CFString, &value) == .success, (value as? Bool) == true { return "in full screen on its own Space" }
+        }
+        return nil
+    }
+
+    func waitForFront(_ pid: Int32, within seconds: Double) async -> Bool {
+        let tries = max(1, Int(seconds / 0.05))
+        for _ in 0..<tries {
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { return true }
+            try? await Task.sleep(nanoseconds: 50_000_000)
+        }
+        return NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+    }
+
     func waitForFront(_ pid: Int32) async -> Bool {
         for _ in 0..<40 {
             if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { return true }

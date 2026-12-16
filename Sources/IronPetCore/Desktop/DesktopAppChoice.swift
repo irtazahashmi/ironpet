@@ -154,6 +154,22 @@ package protocol DesktopAppSystem: AnyObject {
     func waitForFront(_ pid: Int32) async -> Bool
     /// A short pause after a step, so the window it opens exists when the next tree is read.
     func settle() async
+    /// Brings the running process forward the way a launch does (`openApplication` on its own bundle, activating). macOS honours
+    /// `NSRunningApplication.activate()` from a background app only some of the time, so this is the first move.
+    func openRunning(_ pid: Int32) async
+    /// Sets AXFrontmost on the app and raises its window. Needs Accessibility, so it is the second move.
+    func raise(_ pid: Int32)
+    /// Waits up to `seconds` for the process to be in front.
+    func waitForFront(_ pid: Int32, within seconds: Double) async -> Bool
+    /// Why the app cannot be in front, only when that was actually checked (full screen, no window on this Space). Nil otherwise.
+    func hiddenReason(_ pid: Int32) -> String?
+}
+
+extension DesktopAppSystem {
+    package func openRunning(_ pid: Int32) async { activate(pid) }
+    package func raise(_ pid: Int32) {}
+    package func waitForFront(_ pid: Int32, within seconds: Double) async -> Bool { await waitForFront(pid) }
+    package func hiddenReason(_ pid: Int32) -> String? { nil }
 }
 
 /// Opens an app by name: brings a running copy to the front, or starts the app when it is not running. Never starts a second copy.
@@ -201,18 +217,28 @@ package final class DesktopAppOpener {
             switch step {
             case .unhide: system.unhide(pid)
             case .restoreMinimised: system.restoreMinimised(pid)
-            case .activate: system.activate(pid)
+            case .activate: await system.openRunning(pid)
             case .reopen:
                 system.reopen(pid)
                 await system.settle()
             }
         }
-        guard await system.waitForFront(pid) else {
-            return .couldNotOpen("\(name) is running but did not come to the front. It may be on another Space or in full screen.")
+        // The first move usually works. When it does not, a second one goes through Accessibility, then the check runs again.
+        var front = await system.waitForFront(pid, within: Self.firstWait)
+        if !front {
+            system.raise(pid)
+            front = await system.waitForFront(pid, within: 1.5)
+        }
+        guard front else {
+            let why = system.hiddenReason(pid).map { " It is \($0)." } ?? " macOS did not bring it forward after two tries."
+            return .couldNotOpen("\(name) is running but did not come to the front.\(why)")
         }
         await system.settle()
         return .opened(name)
     }
+
+    /// How long the first move gets before the second one starts.
+    package static let firstWait = 0.3
 
     private func launch(_ app: DesktopAppCandidate) async -> DesktopAppOpen {
         guard let pid = await system.launch(app.path) else { return .couldNotOpen("macOS did not start \(app.name).") }

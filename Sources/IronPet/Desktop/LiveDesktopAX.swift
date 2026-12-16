@@ -207,7 +207,28 @@ final class LiveDesktopAX: DesktopAX {
     func activate(_ app: CaptureApp) {
         let running = NSRunningApplication(processIdentifier: app.pid)
         if running?.isHidden == true { running?.unhide() }
-        running?.activate()
+        // `activate()` from a background app is honoured only some of the time. Opening the running copy's own bundle with activation
+        // is what a launch does and always worked, so it goes first. If the app is not in front after about 300 ms, Accessibility sets
+        // AXFrontmost and raises its window.
+        if let running, let url = running.bundleURL {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            configuration.createsNewApplicationInstance = false
+            NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in }
+        } else {
+            running?.activate()
+        }
+        var waited = 0.0
+        while waited < 0.3, NSWorkspace.shared.frontmostApplication?.processIdentifier != app.pid {
+            Thread.sleep(forTimeInterval: 0.05)
+            waited += 0.05
+        }
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier != app.pid {
+            running?.activate()
+            AXUIElementSetAttributeValue(source.appElement(for: app), "AXFrontmost" as CFString, kCFBooleanTrue)
+            if let window = windows(of: app).first(where: { $0.windowID != nil }) { _ = focus(window.element) }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
         // Activation is asynchronous. A short wait lets the app take the keyboard focus before the keys arrive.
         Thread.sleep(forTimeInterval: 0.2)
     }
