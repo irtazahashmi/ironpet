@@ -75,12 +75,24 @@ package final class DesktopAgent {
     private var turnResults: [DesktopMessage.Result] = []
     private var finished: String?
     private var actionLog: [String] = []
+    /// What ran since the last request was kept, as short lines for the conversation. Early actions of a live request are in it too.
+    private var memoryActions: [String] = []
+    private var conversation = DesktopConversation()
     /// Holds the model's actions of a request the live session started before the user was sure to be done.
     private var gate: DesktopActionGate?
     /// A wait_for_reply ran this turn. The model wrote the rest of the turn without knowing the reply, so the rest does not run.
     private var replyUnread = false
     /// The agent watches for a reply. Nothing is pressed, so the user's input does not pause it.
     private var waiting = false
+
+    /// Earlier requests that the next request would carry along.
+    package var earlierRequests: Int { conversation.count(at: now()) }
+
+    /// Forgets the earlier requests: the next one starts with no history.
+    package func newConversation() { conversation.clear() }
+
+    /// Drops the actions of a live request that ended before it became one, when nothing is running.
+    package func discardUnrecordedActions() { if state == .idle { memoryActions = [] } }
 
     /// Whisper writes these for silence and noise. They are never requests.
     private static let phantoms: Set<String> = ["", "thank you", "thanks for watching", "thank you for watching", "you", "bye", "okay"]
@@ -126,6 +138,7 @@ package final class DesktopAgent {
             if await gate.wait() == false { result = DesktopAgentResult(kind: .ignored, path: "dropped", summary: "You kept talking.") }
             self.gate = nil
         }
+        remember(transcript, result: result)
         writeLog(timing.table(path: result.path, result: result.kind.rawValue))
         showMarker(nil)
         stopped = false
@@ -139,6 +152,7 @@ package final class DesktopAgent {
     /// A live request begins: the next early actions and the model request share `timing`, and the screen forgets the last request.
     package func beginLive(timing: DesktopTiming) {
         self.timing = timing
+        memoryActions = []
         screen.reset()
     }
 
@@ -170,8 +184,19 @@ package final class DesktopAgent {
     }
 
     /// Writes the timing table of a live request that ended without a model call.
-    package func logLive(_ timing: DesktopTiming, path: String, result: DesktopAgentResult.Kind) {
-        writeLog(timing.table(path: path, result: result.rawValue))
+    package func logLive(_ timing: DesktopTiming, request: String, result: DesktopAgentResult) {
+        remember(request, result: result)
+        writeLog(timing.table(path: result.path, result: result.kind.rawValue))
+    }
+
+    /// Keeps a finished request for the next ones. A request nobody made (noise, a dropped guess) is not kept.
+    private func remember(_ transcript: String, result: DesktopAgentResult) {
+        defer { memoryActions = [] }
+        // A missing key or an unavailable screen (path "error") is not a request the model saw.
+        guard result.kind != .ignored, result.path != "error" else { return }
+        // A live request carries a note of the actions it already ran. Those are in `memoryActions`, so the words are what comes before.
+        let words = transcript.components(separatedBy: DesktopLiveSession.alreadyDoneMarker).first ?? transcript
+        conversation.add(request: words, actions: memoryActions, answer: result.summary, at: now())
     }
 
     // MARK: Pause and stop
@@ -241,12 +266,17 @@ package final class DesktopAgent {
         let request = again && !lastRequest.isEmpty ? lastRequest : transcript
         guard let provider = makeProvider() else { return DesktopAgentResult(kind: .failed, path: "error", summary: missingKey) }
         let path = provider.name
+        var sent = request
+        if let earlier = conversation.earlier(at: now()) {
+            sent += "\n\n" + earlier
+            timing.add("conversation", ms: 0, note: "\(conversation.count(at: now())) earlier request(s) sent along")
+        }
         setRunning(.acting)
         onStatus("Reading the window")
         var history: [DesktopMessage] = []
         let tree = await readTree(label: "tree read")
         if let failure = tree.failure { return DesktopAgentResult(kind: .failed, path: path, summary: failure) }
-        history.append(.user(DesktopAgentPrompt.firstMessage(request: request, screen: tree.text, now: now())))
+        history.append(.user(DesktopAgentPrompt.firstMessage(request: sent, screen: tree.text, now: now())))
         var lastText = ""
         let turnLimit = max(maxTurns, provider.turnLimit ?? 0)
         for turn in 1...turnLimit {
@@ -345,7 +375,7 @@ package final class DesktopAgent {
         if stopped { return DesktopToolResult(text: "stopped by the user", isError: true) }
         setRunning(.acting)
         onStatus("Working")
-        return await perform(call, label: "action \(call.name)", approved: approved)
+        return await perform(call, label: "action \(call.name)", approved: approved, target: target)
     }
 
     /// Watches the window for a reply with no model call. The state stays acting, and `waiting` keeps the user's input from pausing it.
@@ -365,12 +395,13 @@ package final class DesktopAgent {
         waiting = false
         onStatus("Working")
         replyUnread = true
+        memoryActions.append("waited for the reply")
         let failed = outcome.ending == .noWindow || outcome.ending == .stopped
         timing.add("action wait_for_reply", since: started, note: "\(outcome.lines.count) new lines, \(outcome.ending)")
         return DesktopToolResult(text: outcome.text, isError: failed, how: "waited for the reply")
     }
 
-    private func perform(_ call: DesktopToolCall, label: String, approved: Bool = false) async -> DesktopToolResult {
+    private func perform(_ call: DesktopToolCall, label: String, approved: Bool = false, target: DesktopTarget? = nil) async -> DesktopToolResult {
         let started = now()
         let result = await screen.perform(call, approved: approved) { [weak self] question in
             guard let self else { return false }
@@ -384,7 +415,10 @@ package final class DesktopAgent {
             blindSinceShot += 1
             shotOwed = true
         }
-        if !result.isError, !["screenshot", "done", "wait"].contains(call.name) { actionLog.append(call.name) }
+        if !result.isError, !["screenshot", "done", "wait"].contains(call.name) {
+            actionLog.append(call.name)
+            memoryActions.append(DesktopConversation.describe(call, label: target?.label ?? "", secure: target?.secure ?? false))
+        }
         if !result.isError, call.elementID == nil, call.args["from_id"] == nil, !["screenshot", "done", "wait"].contains(call.name) {
             replayable.append(call)
         }

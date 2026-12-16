@@ -122,6 +122,12 @@ final class DesktopAgentController {
         }
     }
 
+    /// Earlier requests the next one would carry along, for the "New conversation" menu item.
+    var earlierRequests: Int { agent.earlierRequests }
+
+    /// "New conversation": the next request carries no history.
+    func newConversation() { agent.newConversation() }
+
     /// Quits the Codex app-server, so no child process outlives the app.
     func shutdown() {
         stop("quit")
@@ -243,6 +249,7 @@ final class DesktopAgentController {
         live?.cancel()
         live = nil
         stopLiveMic()
+        agent.discardUnrecordedActions()
     }
 
     /// The live request ended: with early actions only, with the model's result, or with nothing heard.
@@ -250,7 +257,7 @@ final class DesktopAgentController {
         let session = live
         live = nil
         stopLiveMic()
-        if session != nil, !agent.isRunning, result.path.hasPrefix("live") { agent.logLive(timing, path: result.path, result: result.kind) }
+        if session != nil, !agent.isRunning, result.path.hasPrefix("live") { agent.logLive(timing, request: session?.transcript ?? "", result: result) }
         finished(result)
         onStateChange()
     }

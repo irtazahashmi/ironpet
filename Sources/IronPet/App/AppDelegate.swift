@@ -2303,9 +2303,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         login.state = LoginItem.isEnabled ? .on : .off
         let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: ",")
         for item in [system, login, settings] { item.target = self }
-        return [meetingMenuItem(), roomMenuItem(), captureMenuItem(), settings, automationsMenuItem(), integrationsMenuItem(), system, login]
+        return [meetingMenuItem(), roomMenuItem(), captureMenuItem(), newDesktopConversationMenuItem(), settings, automationsMenuItem(), integrationsMenuItem(), system, login]
             .compactMap { $0 } + versionMenuItems()
     }
+
+    /// "New conversation" for the desktop agent, shown while it remembers earlier requests.
+    private func newDesktopConversationMenuItem() -> NSMenuItem? {
+        guard let earlier = desktopAgent?.earlierRequests, earlier > 0 else { return nil }
+        let item = NSMenuItem(title: "New desktop conversation (remembers \(earlier) request\(earlier == 1 ? "" : "s"))",
+                              action: #selector(newDesktopConversation), keyEquivalent: "")
+        item.target = self
+        return item
+    }
+
+    @objc private func newDesktopConversation() { desktopAgent?.newConversation() }
 
     private static let appVersion = AppVersion(info: Bundle.main.infoDictionary)
 

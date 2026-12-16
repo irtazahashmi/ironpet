@@ -137,6 +137,8 @@ package enum DesktopAgentPrompt {
     - Use screenshot only when the tree cannot tell you what you need. click and click_at are fallbacks for when press fails.
     - Set needs_confirmation=true on any action that sends a message or email, deletes something, pays or buys, or types a password. \
     The user will be asked first.
+    - The request may come with earlier requests of this conversation. Use them to understand words like "it", "the other one" or "an hour later", \
+    and to answer questions about what you did. Do not repeat earlier actions unless asked. The screen shows what is true now.
     - If the request is unclear or impossible, call done and say why. Never guess passwords.
     """
 
