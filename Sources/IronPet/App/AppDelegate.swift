@@ -135,6 +135,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var voiceStore: VoiceStore?
     private var voiceKeys: VoiceKeyProvider?
     private var voiceSync: SyncVoices?
+    /// Logs the coding sessions the Agents views list, so a paired phone shows them with this Mac away.
+    private var codingSessionLog: CodingSessionLog?
     /// The Mac chat window's state, on top of `ChatAPI`. Built with the API.
     var chatModel: ChatViewModel!
     private lazy var logWindow = AutomationLogWindow(api: { [weak self] in self?.api?.automations })
@@ -505,6 +507,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             if sync.needsCatchUp { voiceKeys.warm(allowingPrompt: false) }
         }
         syncFiles.scheduleCatchUp(threads: ThreadStore.directory, meetings: Paths.meetings)
+        let sessionLog = CodingSessionLog(database: database, store: self.store)
+        codingSessionLog = sessionLog
+        sessionLog.start()
         // Agent 1's chat restored its thread before the log was open, so the thread it shows is logged here (sync step 4).
         syncFiles.current(agent: chat.ownerAgentID, thread: chat.threadID)
         // The automation store read its file before the change log was open: this read logs what changed since the last launch.

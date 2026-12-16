@@ -52,6 +52,8 @@ package enum SyncLog {
         memoryEntity: ["type", "name", "aliases", "identifiers", "mentions", "ref", "sources"],
         memoryClaim: ["entity", "date", "sources", "pinned"],
         memoryLink: ["first_seen", "last_seen", "count", "sources"],
+        // A session id comes back when a finished session is asked about again, so its delete is not final.
+        codingSession: codingSessionFields,
     ]
 
     /// Whether a record with this tombstone is deleted, given the stored version of each of its fields. A record with no tombstone is

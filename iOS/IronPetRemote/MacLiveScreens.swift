@@ -2,7 +2,7 @@ import IronPetKit
 import SwiftUI
 
 /// The screens of the paired Mac that the phone still reads live, while that Mac answers. Each waits for the sync of its data:
-/// Agents #939, Alerts #940, Today #941, the live Pet #942. Screen text has no issue yet and is undecided. Every other tab reads the
+/// Alerts #940, Today #941, the live Pet #942. Screen text has no issue yet and is undecided. Every other tab reads the
 /// phone's own database (`AppTabs`).
 @MainActor
 final class MacLiveScreens {
@@ -12,7 +12,6 @@ final class MacLiveScreens {
     let network: NetworkHealth
     let pet: PetModel
     let today: TodayModel
-    let agents: AgentsModel
     let alerts: AlertsModel
     let screen: ScreenModel
     /// The Mac's own settings, shown beside the phone's in Settings.
@@ -39,7 +38,6 @@ final class MacLiveScreens {
         pet.publishesPresence = true
         self.pet = pet
         today = TodayModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
-        agents = AgentsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
         alerts = AlertsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
         screen = ScreenModel(client: client, events: events, gate: TranscriptGate(authenticator: backend.authenticator, reason: "Show screen text"),
                              network: network, onUnauthorized: unauthorized)
@@ -69,7 +67,7 @@ final class MacLiveScreens {
         uploads.stop()
         voice.stop()
         network.stopPathMonitor()
-        pet.stop(); today.stop(); agents.stop(); alerts.stop(); screen.stop(); settings.stop()
+        pet.stop(); today.stop(); alerts.stop(); screen.stop(); settings.stop()
         screen.gate.lock()
     }
 

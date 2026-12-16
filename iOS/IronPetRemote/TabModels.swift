@@ -339,7 +339,25 @@ final class AgentsModel: SocketModel {
     var running: [RemoteAgent] { agents.filter { $0.status == .running } }
     var finished: [RemoteAgent] { agents.filter { $0.status == .done || $0.status == .failed } }
 
+    /// The sessions the phone's database holds for the paired Mac (`localOnly`, which the phone's tabs use), read without asking the Mac.
+    /// The demo Mac is the only screen left that reads them live.
+    @ObservationIgnored var local: LocalCodingSessions?
+    @ObservationIgnored var localOnly = false
+    /// Where Mark as seen and Ask Ghost go: the paired Mac. Nil without one, and then they say a Mac is needed.
+    @ObservationIgnored var actions: IronPetClient?
+    /// Sessions the person marked as seen. The copy on this phone still lists them until the next sync, so they stay hidden until then.
+    @ObservationIgnored private var hidden: Set<String> = []
+
+    static let needsMac = "This needs your Mac, and it can't be reached now. Try again when it is back."
+
     override func reload() async {
+        if localOnly {
+            let list = (try? local?.list()) ?? []
+            hidden.formIntersection(list.map(\.id))
+            agents = list.filter { !hidden.contains($0.id) }
+            loaded = true
+            return
+        }
         if let list = await read({ try await self.client.agents() }) { agents = list }
     }
 
@@ -347,14 +365,34 @@ final class AgentsModel: SocketModel {
         if event.kind == RemoteEvent.agentsChanged { debouncer.run("agents") { [weak self] in await self?.reload() } }
     }
 
-    func detail(_ id: String) async -> RemoteAgent? { await read { try await self.client.agent(id: id) } }
-
-    func acknowledge(_ agent: RemoteAgent) async {
-        if await run({ try await self.client.acknowledgeAgent(id: agent.id) }) != nil { await reload() }
+    func detail(_ id: String) async -> RemoteAgent? {
+        if localOnly { return try? local?.get(id) }
+        return await read { try await self.client.agent(id: id) }
     }
 
+    /// Marks a finished session as seen on the Mac. It changes the Mac's list, so it needs the Mac: without an answer the session stays,
+    /// and `notice` says why. Returns whether the Mac took it.
+    @discardableResult
+    func acknowledge(_ agent: RemoteAgent) async -> Bool {
+        notice = nil
+        guard let remote = actions ?? (localOnly ? nil : client) else { notice = Self.needsMac; return false }
+        guard await run({ try await remote.acknowledgeAgent(id: agent.id) }) != nil else { notice = failureNotice(); return false }
+        if localOnly { hidden.insert(agent.id) }
+        await reload()
+        return true
+    }
+
+    /// Asks Ghost on the Mac about a session. Ghost answers in the chat on the Mac, so it needs the Mac too.
     func ask(_ agent: RemoteAgent) async {
-        if await run({ try await self.client.askAboutAgent(id: agent.id) }) != nil { notice = "Sent to Ghost. The answer is in the chat on your Mac." }
+        notice = nil
+        guard let remote = actions ?? (localOnly ? nil : client) else { notice = Self.needsMac; return }
+        notice = await run({ try await remote.askAboutAgent(id: agent.id) }) != nil ? "Sent to Ghost. The answer is in the chat on your Mac." : failureNotice()
+    }
+
+    /// An answer of the Mac in its own words, else that the Mac is needed.
+    private func failureNotice() -> String {
+        if let lastError, !RequestRetry.isTransient(lastError), let message = errorMessage { return message }
+        return Self.needsMac
     }
 }
 

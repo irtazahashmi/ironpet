@@ -37,6 +37,10 @@ final class SyncNudgeTests: XCTestCase {
 
         events.emit(RemoteEvent.meetingsChanged, seq: 4)
         try await waitUntil { syncs == 2 }
+
+        // A coding session that changed is synced data too (#939).
+        events.emit(RemoteEvent.agentsChanged, seq: 5)
+        try await waitUntil { syncs == 3 }
     }
 
     func testAnEventAboutSomethingThatIsNotSyncedAsksNothing() async throws {
@@ -46,7 +50,7 @@ final class SyncNudgeTests: XCTestCase {
         nudge.start()
         defer { nudge.stop() }
         events.emit(RemoteEvent.alertsChanged, seq: 1)
-        events.emit(RemoteEvent.agentsChanged, seq: 2)
+        events.emit(RemoteEvent.petMood, seq: 2)
         events.emit(RemoteEvent.chatItem, seq: 3)
         try await Task.sleep(for: .milliseconds(200))
         XCTAssertEqual(syncs, 0)
