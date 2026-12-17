@@ -51,7 +51,7 @@ Turn off each source with its switch in Settings → Memory. A meeting summarise
 
 Every new chat starts with up to about 4 KB of your own claims, 6 KB of the current project's and 2 KB about people (the people the first message names, then the most recently noted). Pinned claims on your page come first and are always included, so newer notes never push them out. The rest are added newest first, and only whole claims.
 
-Say "forget that I use pnpm" and your pet removes the claim and tells you what went. The removed claim stays in the page's history until you undo it.
+Say "forget that I use pnpm" and your pet removes the claim and tells you what went. The removed claim stays in the page's history until you undo it. When your pet answers from memory, it says so visibly so you can spot anything wrong; when it corrects an outdated or wrong claim, it calls `memory_remember` with `replaces` and `reason`, moving the old claim into the page's history.
 
 ### Memory tools
 
@@ -59,7 +59,7 @@ The agent in a chat can use these tools:
 
 | Tool | What it does |
 | --- | --- |
-| `memory_remember` | Saves a claim |
+| `memory_remember` | Saves a claim, optionally replacing outdated claims on the same page (`replaces`, `reason`) |
 | `memory_forget` | Removes a claim |
 | `memory_merge` | Folds duplicate pages of one type into one (`keep`, `merge`); see [Merging pages](#merging-pages) |
 | `memory_page` | Reads one page with its claims and where each came from |

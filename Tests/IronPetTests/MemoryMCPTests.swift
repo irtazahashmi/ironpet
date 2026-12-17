@@ -287,4 +287,104 @@ final class MemoryMCPTests: XCTestCase {
         XCTAssertNil(MemoryMCP.project(nil))
         XCTAssertEqual(MemoryMCP.source(thread: nil), "agent")
     }
+
+    func testRememberReplacesExistingClaimByRefWithReasonAndUndoRestoresIt() async throws {
+        _ = try await call("memory_remember", ["text": "Uses npm for packages", "scope": "me"])
+        let page = try await call("memory_page", ["name": "me"])
+        let oldRef = try XCTUnwrap((page.value["claims"] as? [[String: Any]])?.first?["id"] as? String)
+        let reason = "Memory claimed npm; user corrected to pnpm in chat"
+        let replaced = try await call("memory_remember", [
+            "text": "Uses pnpm for packages",
+            "scope": "me",
+            "replaces": [oldRef],
+            "reason": reason,
+        ])
+        XCTAssertFalse(replaced.isError, replaced.text)
+        XCTAssertEqual(store.claims(of: "me").map(\.text), ["Uses pnpm for packages"])
+        XCTAssertEqual(store.history(of: "me").map(\.text), ["Uses npm for packages"])
+        let change = try XCTUnwrap(store.recentChanges().first)
+        XCTAssertEqual(change.action, .replaced)
+        XCTAssertEqual(change.reason, reason)
+        XCTAssertEqual(change.source, "chat:3f2a9c1d")
+        let staleSearch = try await call("memory_search", ["query": "npm", "kinds": ["note"]])
+        XCTAssertEqual(staleSearch.value["count"] as? Int, 0)
+        let freshSearch = try await call("memory_search", ["query": "pnpm", "kinds": ["note"]])
+        XCTAssertEqual(freshSearch.value["count"] as? Int, 1)
+        try store.undo(change).get()
+        XCTAssertEqual(store.claims(of: "me").map(\.text), ["Uses npm for packages"])
+    }
+
+    func testRememberReplacesHandlesUnknownRefInvalidTypeCapAndAutomationReason() async throws {
+        _ = try await call("memory_remember", ["text": "Uses zsh", "scope": "me"])
+        let unknown = try await call("memory_remember", [
+            "text": "Uses fish",
+            "scope": "me",
+            "replaces": ["claim_000000000000"],
+            "reason": "Unknown ref should not drop unrelated claims",
+        ])
+        XCTAssertFalse(unknown.isError, unknown.text)
+        XCTAssertEqual(Set(store.claims(of: "me").map(\.text)), ["Uses zsh", "Uses fish"])
+        XCTAssertEqual(store.recentChanges().first?.action, .added)
+
+        let notArray = try await call("memory_remember", ["text": "Uses bash", "scope": "me", "replaces": "claim_000000000000"])
+        XCTAssertTrue(notArray.isError)
+        XCTAssertTrue(notArray.text.contains("replaces must be an array"), notArray.text)
+
+        let nonStringItems = try await call("memory_remember", ["text": "Uses bash", "scope": "me", "replaces": [123]])
+        XCTAssertTrue(nonStringItems.isError)
+        XCTAssertTrue(nonStringItems.text.contains("replaces must be an array"), nonStringItems.text)
+
+        let tooMany = (0...MemoryNote.maxForget).map { "claim_00000000000\($0)" }
+        let capped = try await call("memory_remember", ["text": "Uses bash", "scope": "me", "replaces": tooMany])
+        XCTAssertTrue(capped.isError)
+        XCTAssertTrue(capped.text.contains("at most \(MemoryNote.maxForget)"), capped.text)
+
+        _ = try await call("memory_remember", ["text": "Leads payments", "scope": "people", "person": "Ana"])
+        let anaRef = try XCTUnwrap(store.claims(of: EntityMatcher.personID("Ana")).first?.ref)
+        let noReason = try await call("memory_remember", [
+            "text": "Leads billing",
+            "scope": "people",
+            "person": "Ana",
+            "replaces": [anaRef],
+        ], caller: "automation:mail")
+        XCTAssertTrue(noReason.isError)
+        XCTAssertTrue(noReason.text.contains("needs a reason"), noReason.text)
+        XCTAssertEqual(store.claims(of: EntityMatcher.personID("Ana")).map(\.text), ["Leads payments"])
+
+        let withReason = try await call("memory_remember", [
+            "text": "Leads billing",
+            "scope": "people",
+            "person": "Ana",
+            "replaces": [anaRef],
+            "reason": "Memory said payments; mail signature says Billing Lead",
+        ], caller: "automation:mail")
+        XCTAssertFalse(withReason.isError, withReason.text)
+        XCTAssertEqual(store.claims(of: EntityMatcher.personID("Ana")).map(\.text), ["Leads billing"])
+    }
+
+    func testMemoryToolSchemasIncludeReplacesReasonAndCreditGuidance() throws {
+        let byName = Dictionary(uniqueKeysWithValues: MemoryMCP.tools.compactMap { tool in
+            (tool["name"] as? String).map { ($0, tool) }
+        })
+        let remember = try XCTUnwrap(byName["memory_remember"])
+        let schema = try XCTUnwrap(remember["inputSchema"] as? [String: Any])
+        let properties = try XCTUnwrap(schema["properties"] as? [String: Any])
+        let required = try XCTUnwrap(schema["required"] as? [String])
+        let replaces = try XCTUnwrap(properties["replaces"] as? [String: Any])
+        let items = try XCTUnwrap(replaces["items"] as? [String: Any])
+        let reason = try XCTUnwrap(properties["reason"] as? [String: Any])
+        XCTAssertEqual(replaces["type"] as? String, "array")
+        XCTAssertEqual(items["type"] as? String, "string")
+        XCTAssertEqual(reason["type"] as? String, "string")
+        XCTAssertFalse(required.contains("replaces"))
+        XCTAssertFalse(required.contains("reason"))
+        let rememberDescription = try XCTUnwrap(remember["description"] as? String)
+        XCTAssertTrue(rememberDescription.contains("replaces"))
+        XCTAssertTrue(rememberDescription.contains("reason"))
+
+        for name in ["memory_page", "memory_search", "memory_get"] {
+            let description = try XCTUnwrap(byName[name]?["description"] as? String)
+            XCTAssertTrue(description.contains("say visibly"), "\(name) should tell agents to credit memory")
+        }
+    }
 }
