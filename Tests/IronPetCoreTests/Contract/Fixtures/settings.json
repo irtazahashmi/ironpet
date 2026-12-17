@@ -45,6 +45,7 @@
             "agentEndPauseSeconds" : 0.9,
             "agentModel" : "",
             "agentProvider" : "anthropic",
+            "companion" : "flame",
             "enabled" : false
           },
           "editors" : [
@@ -280,6 +281,7 @@
             "agentEndPauseSeconds" : 0.9,
             "agentModel" : "",
             "agentProvider" : "anthropic",
+            "companion" : "flame",
             "enabled" : false
           },
           "editors" : [
@@ -512,6 +514,7 @@
             "agentEndPauseSeconds" : 0.9,
             "agentModel" : "",
             "agentProvider" : "anthropic",
+            "companion" : "flame",
             "enabled" : false
           },
           "editors" : [
