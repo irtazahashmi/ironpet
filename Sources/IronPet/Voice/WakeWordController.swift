@@ -22,7 +22,7 @@ final class WakeWordController {
     /// Called when a conversation ended for lack of speech, to show the pet is waiting again.
     var onBackToWaiting: () -> Void = {}
     /// The sound that marks it. Tests replace it.
-    var playEndSound: () -> Void = { NSSound(named: "Tink")?.play() }
+    var playEndSound: () -> Void = { OwnSound.play("Tink") }
 
     private weak var spoken: SpokenMessageController?
     private var inputWatcher: DefaultInputWatcher?

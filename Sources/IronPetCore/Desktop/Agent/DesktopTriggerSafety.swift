@@ -73,6 +73,23 @@ package enum DesktopTriggerSafety {
     private static let spoken: [String: [String]] = ["cmd": ["command", "cmd"], "ctrl": ["control", "ctrl"], "opt": ["option", "alt", "opt"],
                                                      "return": ["return", "enter"], "esc": ["escape", "esc"], "delete": ["delete", "backspace"]]
 
+    /// The words that name each sound. "double snap" and "snap twice" name the double snap only, so they do not make a snap rule.
+    private static func soundNamed(_ trigger: DesktopTrigger, in said: [String]) -> Bool {
+        let double = ["double snap", "double snaps", "snap twice", "snaps twice"].map(words)
+        switch trigger {
+        case .phrase: return false
+        case .doubleSnap: return double.contains { contains(said, $0) }
+        case .clap: return ["clap", "claps", "clapping"].contains { said.contains($0) }
+        case .snap:
+            var rest = said
+            for pair in double where pair.count == 2 {
+                while let at = (0..<max(rest.count - 1, 0)).first(where: { Array(rest[$0..<($0 + 2)]) == pair }) { rest.removeSubrange(at..<(at + 2)) }
+            }
+            return ["snap", "snaps", "snapping"].contains { rest.contains($0) } || contains(rest, ["click", "my", "fingers"])
+                || contains(rest, ["click", "your", "fingers"])
+        }
+    }
+
     /// Whether the user's own words hold `text`, such as the phrase of a rule they ask to forget.
     package static func said(_ text: String, transcript: String, spoken sentences: [String]) -> Bool {
         var needle = words(text)
@@ -87,7 +104,7 @@ package enum DesktopTriggerSafety {
         let said = ([transcript] + sentences).flatMap { words($0) }
         switch trigger {
         case .phrase(let phrase): guard contains(said, words(phrase)) else { return false }
-        default: guard let name = trigger.soundName, contains(said, words(name)) else { return false }
+        default: guard soundNamed(trigger, in: said) else { return false }
         }
         switch action {
         case .press(let label): guard contains(said, words(label)) else { return false }

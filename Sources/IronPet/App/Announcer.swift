@@ -388,7 +388,7 @@ final class Announcer {
     }
 
     private func chime() {
-        NSSound(named: "Pop")?.play()
+        OwnSound.play("Pop")
     }
 
     static func approvalID(_ id: UUID) -> String { "approval:\(id.uuidString)" }

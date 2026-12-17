@@ -153,7 +153,8 @@ extension DesktopAgent {
         guard requestFromUser, !startedByChat else { return reply(DesktopTriggerText.refusedWords, error: true) }
         guard modeOn() else { return reply("Rules work only in desktop mode. Turn it on with the shortcut first.", error: true) }
         let trigger = args["trigger"] as? [String: Any] ?? [:]
-        let words = (trigger["phrase"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        var words = (trigger["phrase"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let sound = Self.soundTrigger(trigger["kind"] as? String), let name = sound.soundName { words = name }
         switch op {
         case "forget":
             guard DesktopTriggerSafety.said(words, transcript: userTranscript, spoken: heardWords) else { return reply(DesktopTriggerText.refusedWords, error: true) }
@@ -165,10 +166,22 @@ extension DesktopAgent {
         }
     }
 
+    /// The sound a trigger kind of the tool names, or nil for a phrase or a kind that is not known.
+    private static func soundTrigger(_ kind: String?) -> DesktopTrigger? {
+        switch kind {
+        case "snap": return .snap
+        case "double_snap": return .doubleSnap
+        case "clap": return .clap
+        default: return nil
+        }
+    }
+
     private func saveRule(_ args: [String: Any], trigger: [String: Any], words: String, store: DesktopTriggerRules,
                           reply: (String, Bool) -> DesktopToolResult) async -> DesktopToolResult {
         func fail(_ text: String) -> DesktopToolResult { reply(text, true) }
-        if let kind = trigger["kind"] as? String, kind != "phrase" { return fail("Only a phrase can start a rule for now.") }
+        let kind = trigger["kind"] as? String
+        let sound = Self.soundTrigger(kind)
+        if let kind, kind != "phrase", sound == nil { return fail("A rule starts with a phrase, a snap, a double snap or a clap.") }
         let action = args["action"] as? [String: Any] ?? [:]
         if action["type"] != nil || action["text"] != nil { return fail(DesktopTriggerText.refusedAction) }
         let press = (action["press"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -176,12 +189,12 @@ extension DesktopAgent {
         guard press.isEmpty != key.isEmpty else { return fail(DesktopTriggerText.nothingToPress) }
         let what: DesktopTriggerAction = press.isEmpty ? .key(key) : .press(press)
         if case .key(let combo) = what, case .failure = DesktopKeys.parse(combo) { return fail("\"\(combo)\" is not a key combination I know.") }
-        if let why = DesktopTriggerSafety.phraseRefusal(words) { return fail(why) }
+        if sound == nil, let why = DesktopTriggerSafety.phraseRefusal(words) { return fail(why) }
         if let why = DesktopTriggerSafety.refusal(for: what, label: press, secure: false) { return fail(why) }
-        let phrase = DesktopFastPath.normalize(words)
+        let when = sound ?? .phrase(DesktopFastPath.normalize(words))
         let everywhere = (args["where"] as? String) == "everywhere"
         let always = (args["lasts"] as? String) == "always"
-        guard DesktopTriggerSafety.userWords(transcript: userTranscript, spoken: heardWords, trigger: .phrase(phrase), action: what,
+        guard DesktopTriggerSafety.userWords(transcript: userTranscript, spoken: heardWords, trigger: when, action: what,
                                              everywhere: everywhere, always: always) else { return fail(DesktopTriggerText.refusedWords) }
         var app: String?
         var appName = "any app"
@@ -190,7 +203,7 @@ extension DesktopAgent {
             app = probe.app
             appName = probe.name.isEmpty ? probe.app : probe.name
         }
-        let rule = DesktopTriggerRule(trigger: .phrase(phrase), action: what, app: app, appName: appName, lasts: always ? .always : .session,
+        let rule = DesktopTriggerRule(trigger: when, action: what, app: app, appName: appName, lasts: always ? .always : .session,
                                       sends: DesktopTriggerSafety.sends(what, label: press), created: now())
         guard store.canSave(rule) else { return fail(DesktopTriggerText.full(DesktopTriggerRules.limit)) }
         // A rule that sends is asked about once, when it is made.

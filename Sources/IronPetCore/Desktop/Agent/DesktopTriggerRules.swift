@@ -95,6 +95,15 @@ package final class DesktopTriggerRules {
     /// Whether any enabled rule, in any app, has this trigger. A cheap check before the front app is read.
     package func hasEnabledRule(for trigger: DesktopTrigger) -> Bool { rules.contains { $0.enabled && $0.trigger == trigger } }
 
+    /// Whether any enabled rule starts with a snap, a double snap or a clap. The microphone is listened to for sounds only then.
+    package var hasEnabledSound: Bool {
+        rules.contains { rule in
+            guard rule.enabled else { return false }
+            if case .phrase = rule.trigger { return false }
+            return true
+        }
+    }
+
     package func summary() -> String {
         rules.isEmpty ? "There are no rules." : rules.map { DesktopTriggerText.settingsLine($0) }.joined(separator: "\n")
     }

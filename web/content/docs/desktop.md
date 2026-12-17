@@ -189,6 +189,17 @@ In desktop mode you can teach the agent a standing rule by voice: "from now on, 
 
 To remove one, say "forget ship it". Settings → Desktop agent → Triggers lists every rule with a switch and a Remove button.
 
+### Snap, double snap and clap
+
+A rule can start with a sound instead of a phrase: "from now on, when I snap my fingers, press Send", "when I double snap, press Next" or "when I clap, press cmd+s". The rule is made the same way as a phrase rule and has the same limits (one control or one key combination, a 2 second Cancel for a message, the same safety checks).
+
+- **What it needs.** Desktop mode on and at least one enabled sound rule. The open microphone is checked for a short loud sound, and Apple's sound classifier on your Mac decides whether it was a snap or a clap. Nothing listens for sounds while desktop mode is off, or when no sound rule is on.
+- **Nothing is recorded.** Sounds stay in memory for at most 1.5 seconds, are never saved to a file and are never sent anywhere. The log says that a snap or a clap was heard, never the sound.
+- **Double snap.** Two snaps 0.15 to 0.7 seconds apart. With both a snap rule and a double snap rule, the snap rule fires 0.8 seconds after a single snap, so it can tell the two apart. With only a snap rule, it fires at once.
+- **Its own sounds.** A snap that arrives while ironpet speaks, up to 2 seconds after it, or within a second of one of its chimes (Pop, Tink) does nothing.
+- **A question or a countdown.** A snap does not answer a question. During the 2 second wait of a rule that sends, a snap, double snap or clap that matches an enabled rule cancels it.
+- **Turn it off.** Switch the rule off or remove it in Settings → Desktop agent → Triggers, or say "forget the snap". With no sound rule on, the microphone is not checked for sounds.
+
 ### Speaking replies
 
 With "Speak replies" on (the default), the agent says its summaries, answers, errors and yes/no questions with the voice, speed and output device of voice mode. Simple actions such as scroll, new tab and back stay silent. The capsule still shows the text. While the agent speaks, the microphone uses voice processing, and a sentence that repeats the words being spoken is ignored, so the agent does not hear itself. Talking over it stops the voice once your words are recognised. After a failure, saying "try again" does what the Try again button does.

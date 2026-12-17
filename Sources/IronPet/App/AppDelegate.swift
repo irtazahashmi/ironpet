@@ -633,7 +633,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         settingsModel.pets.api = api.pet
         let remoteController = RemoteController(api: api, settings: api.settings, database: database, bubbles: announcer.bubbles,
-                                                chime: { NSSound(named: "Pop")?.play() }, activity: log)
+                                                chime: { OwnSound.play("Pop") }, activity: log)
         remote = remoteController
         settingsModel.remote = remoteController
         remoteController.reconcile()

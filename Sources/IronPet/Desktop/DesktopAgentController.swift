@@ -68,6 +68,11 @@ final class DesktopAgentController {
     private var live: DesktopLiveSession?
     private var liveMic: LiveDesktopMic?
     private var micStart = DesktopMicStart()
+    /// Snap, double snap and clap rules. It lives here, not on the microphone, so its state survives the microphone being replaced for
+    /// each live session. Nil when Apple's classifier cannot be built.
+    private var sounds: DesktopSoundTriggers?
+    /// Samples reach the sound detector only while desktop mode is on and an enabled sound rule exists.
+    private var soundTriggersActive: Bool { mode.isOn && agent.triggers?.hasEnabledSound == true }
     /// The open microphone while a request runs and a few seconds after: it cuts the speech into sentences for `agent.hear`.
     private var followUp: DesktopFollowUpListener?
     private var micWindow = DesktopMicWindow()
@@ -153,6 +158,14 @@ final class DesktopAgentController {
             self?.noteTarget(highlight)
         }
         agent.writeLog = { Self.log.notice($0) }
+        if let classifier = LiveSoundClassifier() {
+            let sounds = DesktopSoundTriggers(classifier: classifier)
+            sounds.isActive = { [weak self] in self?.soundTriggersActive ?? false }
+            sounds.hasRule = { [weak self] in self?.agent.triggers?.hasEnabledRule(for: $0) ?? false }
+            sounds.emit = { [weak self] in self?.agent.startTrigger($0) }
+            sounds.log = { Self.log.notice($0) }
+            self.sounds = sounds
+        }
         if let service = agent.screen as? ServiceDesktopScreen {
             service.drawSink = { [weak self] shapes, window, app in
                 MainActor.assumeIsolated { self?.drawing(shapes, window: window, app: app) } // ServiceDesktopScreen is main-actor, so this runs on the main thread
@@ -265,6 +278,7 @@ final class DesktopAgentController {
         guard mode.isOn || alreadyOff else { return }
         mode.turnOff()
         agent.triggers?.clearSession()
+        sounds?.reset()
         micWindow.persistent = false
         model.modeOn = false
         modeWatch?.cancel()
@@ -305,6 +319,7 @@ final class DesktopAgentController {
         guard mode.isOn else { return }
         mode.turnOff()
         agent.triggers?.clearSession()
+        sounds?.reset()
         micWindow.persistent = false
         model.modeOn = false
         model.compact = false
@@ -502,6 +517,7 @@ final class DesktopAgentController {
             mic.onSamples = { [weak self, weak session] samples in
                 self?.firstAudio()
                 self?.micLevel(samples)
+                if self?.soundTriggersActive == true { self?.sounds?.feed(samples) }
                 if let followUp = self?.followUp { followUp.feed(samples) } else { session?.feed(samples) }
             }
             mic.onFailure = { [weak self] message in
@@ -1190,6 +1206,25 @@ final class DesktopAgentController {
         }
     }
 
+    /// Feeds a 16 kHz WAV into the sound detector at speaking speed, as if the microphone heard it. The mode must be on with a sound
+    /// rule. The file has half a second of quiet in front of the sound, since the detector learns the room's level first.
+    private func runSoundWAV(path: String) {
+        guard soundTriggersActive, let sounds, let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else {
+            Self.log.notice("Sound debug entry needs desktop mode on, an enabled snap, double snap or clap rule and a readable WAV.")
+            return
+        }
+        let samples = WAV.floatSamples(of: data)
+        guard !samples.isEmpty else { return }
+        Task { [weak self] in
+            let padded = [Float](repeating: 0, count: 8_000) + samples + [Float](repeating: 0, count: 24_000)
+            for offset in stride(from: 0, to: padded.count, by: 1_600) {
+                guard self?.soundTriggersActive == true else { return }
+                sounds.feed(Array(padded[offset..<min(offset + 1_600, padded.count)]))
+                try? await Task.sleep(nanoseconds: 100_000_000)
+            }
+        }
+    }
+
     func installDebugEntry() {
         DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.ironpet.desktop-agent.run"), object: nil, queue: .main) { [weak self] note in
             let text = note.object as? String ?? ""
@@ -1206,6 +1241,12 @@ final class DesktopAgentController {
                 self?.runLiveWAV(path: path)
             }
         }
-        Self.log.notice("Desktop agent debug entry on: post com.ironpet.desktop-agent.run with a transcript, or com.ironpet.desktop-agent.live with the path of a 16 kHz WAV.")
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.ironpet.desktop-agent.sound"), object: nil, queue: .main) { [weak self] note in
+            let path = note.object as? String ?? ""
+            MainActor.assumeIsolated { // the handler runs on the main thread
+                self?.runSoundWAV(path: path)
+            }
+        }
+        Self.log.notice("Desktop agent debug entry on: post com.ironpet.desktop-agent.run with a transcript, or com.ironpet.desktop-agent.live or com.ironpet.desktop-agent.sound with the path of a 16 kHz WAV.")
     }
 }
