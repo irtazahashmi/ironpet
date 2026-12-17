@@ -15,7 +15,7 @@ Use a command, an API or a file first. Use these tools for what only the app's w
 
 ## See what the desktop agent did with `desktop_activity`
 
-`desktop_activity` is read-only. It returns the desktop agent's requests from the last hour, newest first (`limit` 1 to 20, default 10): when each ran, whether the user spoke it or `desktop_do` sent it, the user's words, the actions it took, how it ended (running, done, failed, stopped, declined) and its answer. A request that is running comes first, with the actions so far. Call it before you give the desktop agent a step, so you do not repeat what it did, and when the user asks what it did. It holds no typed text, query strings or password field names.
+`desktop_activity` is read-only. It returns the desktop agent's requests from the last hour, newest first (`limit` 1 to 20, default 10): when each ran, whether the user spoke it or `desktop_do` sent it, the user's words, the actions it took, how it ended (running, done, failed, stopped, declined) and its answer. When it passed a request to the main assistant, the action line says why. A request that is running comes first, with the actions so far. Call it before you give the desktop agent a step, so you do not repeat what it did, and when the user asks what it did. It holds no typed text, query strings or password field names.
 
 ## Hand a multi-step task to `desktop_do`
 
