@@ -928,7 +928,17 @@ package final class DesktopAgent {
     /// Runs one call: waits while paused, checks the limits, shows the marker, asks when it must, then acts.
     /// An error of a text tool may quote the document, so what the user and the summary see leaves it out.
     private static func userFacing(_ result: DesktopToolResult, _ call: DesktopToolCall) -> String {
-        DesktopTextTools.names.contains(call.name) && !result.declined ? "The text edit did not work." : result.text
+        if DesktopTextTools.names.contains(call.name), !result.declined { return "The text edit did not work." }
+        // A failed scroll says why in its first sentence. The rest is advice for the model.
+        // Only the two "view did not move" errors are cut. Any other scroll error keeps its full text.
+        let moveErrors = ["error: the page did not scroll.", "error: the view did not move."]
+        if call.name == "scroll", !result.declined, moveErrors.contains(where: result.text.hasPrefix) {
+            let text = String(result.text.dropFirst(7))
+            let first = text.components(separatedBy: ". ").first ?? text
+            let sentence = first.hasSuffix(".") ? first : first + "."
+            return sentence.prefix(1).uppercased() + sentence.dropFirst()
+        }
+        return result.text
     }
 
     private func runCall(_ call: DesktopToolCall) async -> DesktopToolResult {
