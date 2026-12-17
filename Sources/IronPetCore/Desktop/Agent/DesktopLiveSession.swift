@@ -194,6 +194,8 @@ package final class DesktopLiveSession {
     /// Whether the session still listens. False once the speech ended, the request was cancelled, or it finished.
     package var isListening: Bool { !ended }
     package var transcript: String { text }
+    /// Listening, with no words heard and nobody speaking. A request of the chat may take the microphone's place.
+    package var waitsForWords: Bool { !ended && text.isEmpty && guess == nil && !level.speaking && !heardWords }
     private var audioSeconds: Double { Double(samples.count) / 16_000 }
 
     /// How long nothing new was said. It is the silence, or the time the decoded words have stayed the same, whichever is longer, so
