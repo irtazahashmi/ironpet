@@ -76,6 +76,11 @@ package struct DesktopCapsule: Equatable {
                 capsule.title = step
                 capsule.detail = title
             }
+            // A rule that sends waits 2 seconds with a Cancel.
+            if let countdown {
+                capsule.countdown = countdown
+                capsule.buttons = [Button("Cancel", .secondary)]
+            }
         case .asking:
             capsule.titleLines = 2
             capsule.buttons = [Button(yesTitle, .primary), Button("No", .secondary)]

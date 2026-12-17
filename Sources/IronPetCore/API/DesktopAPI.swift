@@ -19,6 +19,9 @@ package final class DesktopAPI {
     /// Whether the screen is locked. `desktop_do` then says so at once instead of failing on the login window.
     package var isLocked: (@MainActor () -> Bool)?
 
+    /// The rules the user made by voice. The app sets it, and `DesktopAPI+Triggers.swift` is what Settings calls.
+    package var triggerStore: DesktopTriggerRules?
+
     package var enabled: Bool { settings.config.desktopControl.enabled }
 
     /// Runs one `desktop_*` tool by name. The MCP endpoint calls it with the agent's arguments.

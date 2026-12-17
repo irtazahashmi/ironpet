@@ -82,16 +82,30 @@ package protocol DesktopScreen: AnyObject {
     /// What a handed-over request carries from the front window. Nil when the privacy rules or a change of the front window leave nothing
     /// that may go, and for a screen that has no windows.
     func handoverContext(with: DesktopHandoverWith) async -> DesktopHandoverContext?
+    /// The control in the front window that is named `named`: none, one, or how many. Reads the window again.
+    func findControl(named: String) async -> DesktopFoundControl
+    /// Runs the call of a voice rule. `consent` answers every approval the screen's own rules raise, and the screen asks nobody else.
+    func performForRule(_ call: DesktopToolCall, consent: @escaping @Sendable (DesktopApproval) -> Bool) async -> DesktopToolResult
     /// The request was stopped: a recording under way ends and its file is deleted.
     func cancelRecording()
+}
+
+package enum DesktopFoundControl: Equatable {
+    case none
+    /// `id` is the element id of the latest read, so a call can name it.
+    case one(id: Int, label: String, role: String, secure: Bool)
+    case several(Int)
 }
 
 package struct DesktopFrontProbe: Equatable {
     package var app: String
     package var frame: DesktopRect?
-    package init(app: String, frame: DesktopRect?) {
+    /// The app's name as the user knows it. Empty when only `app` is known.
+    package var name = ""
+    package init(app: String, frame: DesktopRect?, name: String = "") {
         self.app = app
         self.frame = frame
+        self.name = name
     }
 }
 
@@ -103,4 +117,8 @@ extension DesktopScreen {
     package func frontWindowProbe() async -> DesktopFrontProbe? { nil }
     package func appNameContinues(_ name: String) -> Bool { false }
     package func handoverContext(with: DesktopHandoverWith) async -> DesktopHandoverContext? { nil }
+    package func findControl(named: String) async -> DesktopFoundControl { .none }
+    package func performForRule(_ call: DesktopToolCall, consent: @escaping @Sendable (DesktopApproval) -> Bool) async -> DesktopToolResult {
+        await perform(call, approved: true) { question in consent(DesktopApproval(title: question, detail: "")) }
+    }
 }
