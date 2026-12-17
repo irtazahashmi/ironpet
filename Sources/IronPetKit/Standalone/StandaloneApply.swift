@@ -260,7 +260,7 @@ private struct StandaloneTables {
 
 extension StandaloneTables {
     /// A meeting another device recorded is stored with the transcript that device logged and no lines or speakers, and nothing is
-    /// processed for it: no recording of it exists here. A meeting this phone recorded keeps its own lines and takes only a title from
+    /// processed for it: no recording of it exists here. A meeting this phone recorded keeps its own lines and takes only a title and notes from
     /// the log. A deleted meeting goes, whichever device recorded it. The merge makes a delete final, so a rename logged before it
     /// does not bring the meeting back.
     fileprivate func meeting(_ ref: String) throws {
@@ -275,17 +275,17 @@ extension StandaloneTables {
             // only when that is another device. One this phone processed keeps its own lines.
             let processedElsewhere = Self.text(values[MeetingProcessing.processedByField] ?? nil).map { $0 != node } ?? false
             let columns = (stored[0] as? String) == node
-                ? (processedElsewhere ? ["title", "transcript", "summary"] : ["title"])
-                : ["recorder", "started_at", "duration", "title", "transcript", "summary"]
+                ? (processedElsewhere ? ["title", "notes", "transcript", "summary"] : ["title", "notes"])
+                : ["recorder", "started_at", "duration", "title", "notes", "transcript", "summary"]
             let present = columns.filter { values.keys.contains($0) && (($0 != "started_at" && $0 != "duration") || Self.number(values[$0] ?? nil) != nil) }
             guard !present.isEmpty else { return }
             try db.execute("UPDATE standalone_meetings SET \(present.map { "\($0) = ?" }.joined(separator: ", ")) WHERE ref = ?",
                            present.map { Self.meetingValue($0, values[$0] ?? nil) } + [ref])
         } else if let started = Self.number(values["started_at"] ?? nil), let recorder = Self.text(values["recorder"] ?? nil) {
             try db.execute("""
-                INSERT INTO standalone_meetings(id, ref, started_at, duration, lines, speakers, summary, recorder, title, transcript) VALUES(?, ?, ?, ?, '[]', '[]', ?, ?, ?, ?)
+                INSERT INTO standalone_meetings(id, ref, started_at, duration, lines, speakers, summary, recorder, title, transcript, notes) VALUES(?, ?, ?, ?, '[]', '[]', ?, ?, ?, ?, ?)
                 """, [ref, ref, started, Self.number(values["duration"] ?? nil) ?? 0, Self.text(values["summary"] ?? nil), recorder,
-                      Self.text(values["title"] ?? nil), Self.text(values["transcript"] ?? nil)])
+                      Self.text(values["title"] ?? nil), Self.text(values["transcript"] ?? nil), Self.text(values["notes"] ?? nil)])
         }
     }
 

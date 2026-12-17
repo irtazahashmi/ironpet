@@ -61,6 +61,10 @@ package final class MeetingProcessingMac {
     /// Transcribes and summarises one meeting. Throws with the reason when it cannot, which releases the claim.
     package func process(ref: String) async throws -> MeetingProcessing.Output {
         guard let folder = Self.folder(ref: ref, root: root) else { throw RegenerationError(message: "The meeting is not on this Mac.") }
+        // The summary is built around the notes, which may still wait to be written into the folder.
+        if let log, let ref = MeetingIdentity.storedRef(folder: folder) {
+            SyncedMeetings.writeNotes(id: ref, in: folder, log: log)
+        }
         // The compressed file becomes chunks. A folder with its own WAV chunks (a meeting this Mac recorded) is read as it is, even when
         // it also holds an `audio.m4a` made for a device that asked: decoding that too would transcribe the meeting twice.
         let audio = folder.appendingPathComponent(Self.audioName)

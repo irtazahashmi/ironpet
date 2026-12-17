@@ -6,7 +6,7 @@ import IronPetKit
 ///
 /// A meeting another device recorded gets a folder with its title, transcript and summary and no audio chunks. Nothing here starts a
 /// transcript or a summary: `MeetingProcessingHost` does, for the meetings designated to this Mac that have audio here. A meeting this Mac recorded keeps its
-/// files and takes only a title from the log. A deleted meeting's folder goes to the Trash, whichever device recorded it.
+/// files and takes only a title and notes from the log. A deleted meeting's folder goes to the Trash, whichever device recorded it.
 ///
 /// The stamp of each folder written here is kept (`SyncFiles.keep`), and `SyncFiles.meeting` logs only the title of a meeting another
 /// device recorded, so a synced meeting never comes back from this Mac as its own change.
@@ -62,6 +62,7 @@ package enum SyncedMeetings {
             }
             // A meeting this Mac recorded takes the texts too when another device processed it (`MeetingProcessing`).
             let processedElsewhere = (merged.value(MeetingProcessing.processedByField) as? String).map { $0 != node } ?? false
+            writeNotes(id: id, in: folder, log: log)
             if let text = write(merged, in: folder, includingTexts: !recordedHere || processedElsewhere) {
                 result.summaries.append(Summary(folder: folder, text: text))
             }
@@ -101,6 +102,16 @@ package enum SyncedMeetings {
             return nil
         }
         return folder
+    }
+
+    /// The notes of another device, for every meeting. Notes this Mac wrote last are left alone: its file is at least as new as the
+    /// log, which gets a typed change a moment after the file does. Notes typed here that the log does not have yet are logged first,
+    /// so the later of the two edits wins and a change from another device does not overwrite what was just typed.
+    package static func writeNotes(id: String, in folder: URL, log: SyncFiles) {
+        log.logUnloggedNotes(folder)
+        guard let merged = log.merged(SyncLog.meeting, id), merged.fieldNodes[MeetingNotes.field] != log.nodeID,
+              let text = merged.value(MeetingNotes.field) as? String else { return }
+        if (try? MeetingNotes.save(text, in: folder)) == true { log.keepNotes(folder) }
     }
 
     /// The title always; the transcript and summary only for a meeting another device recorded. A field no device logged is left as it
