@@ -33,6 +33,8 @@ package protocol MeetingRecorder: AnyObject {
     var theirLevels: LevelBuffer { get }
     var counts: (done: Int, waiting: Int, failed: Int) { get }
     var recentLines: [MeetingLine] { get }
+    /// Every transcript line so far, in the order the chunks finished.
+    var lines: [MeetingLine] { get }
     var summary: MeetingSummaryState { get }
     var canRegenerateSummary: Bool { get }
     var regeneratingSummary: Bool { get }
@@ -57,6 +59,8 @@ package protocol MeetingRecorder: AnyObject {
     func stop() throws
     func dismiss()
     func confirmDiscard()
+    /// The recording bubble's close button: asks whether to save, keep recording or discard, and does what the user picks.
+    func confirmEnd()
     func retryFailed()
     func openTranscript()
     func openSummary()
@@ -89,6 +93,7 @@ package final class UnsupportedMeetingRecorder: MeetingRecorder {
     package let theirLevels = LevelBuffer()
     package var counts: (done: Int, waiting: Int, failed: Int) { (0, 0, 0) }
     package var recentLines: [MeetingLine] { [] }
+    package var lines: [MeetingLine] { [] }
     package var summary: MeetingSummaryState { .none }
     package var canRegenerateSummary: Bool { false }
     package var regeneratingSummary: Bool { false }
@@ -111,6 +116,7 @@ package final class UnsupportedMeetingRecorder: MeetingRecorder {
     package func stop() throws { throw error }
     package func dismiss() {}
     package func confirmDiscard() {}
+    package func confirmEnd() {}
     package func retryFailed() {}
     package func openTranscript() {}
     package func openSummary() {}

@@ -116,6 +116,30 @@ final class MeetingNotesPromptTests: XCTestCase {
         XCTAssertTrue(prompt.contains("--- notes.md ---\n- budget is 40k"))
     }
 
+    /// The close button's alert: Save is first, Continue Recording second, Discard third. Anything else keeps recording.
+    func testEndAlertResponsesMapToActions() {
+        XCTAssertEqual(MeetingController.endChoice(for: .alertFirstButtonReturn), .save)
+        XCTAssertEqual(MeetingController.endChoice(for: .alertSecondButtonReturn), .continueRecording)
+        XCTAssertEqual(MeetingController.endChoice(for: .alertThirdButtonReturn), .discard)
+        XCTAssertEqual(MeetingController.endChoice(for: .abort), .continueRecording)
+    }
+
+    /// A note sent from the bubble is a stamped line, and a folder that is not the recording's is ignored.
+    func testAddRecordingNoteWritesAStampedLine() async throws {
+        let controller = controller()
+        let api = MeetingsAPI(recorder: controller, library: MeetingLibrary(root: root))
+        try await start(controller)
+        let folder = try XCTUnwrap(api.recordingFolder)
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        api.addRecordingNote("  first ", in: folder, at: date)
+        api.addRecordingNote("   ", in: folder, at: date)
+        api.addRecordingNote("second", in: folder, at: date)
+        api.addRecordingNote("late", in: root.appendingPathComponent("another"), at: date)
+        let stamp = MeetingNotes.stampedLine("x", at: date).dropLast(1)
+        XCTAssertEqual(api.recordingNotes, "\(stamp)first\n\(stamp)second")
+        controller.discard()
+    }
+
     /// S2: the app quits without a stop. The next launch reads the meeting and its notes from disk.
     func testNotesOfARecordingThatWasNeverStoppedAreInTheMeetingAfterARelaunch() async throws {
         var controller: MeetingController? = self.controller()
@@ -161,11 +185,22 @@ final class MeetingNotesPromptTests: XCTestCase {
 
     // MARK: The bubble's keys
 
-    private func textViews(in view: NSView) -> [NSTextView] {
-        ((view as? NSTextView).map { [$0] } ?? []) + view.subviews.flatMap { textViews(in: $0) }
+    /// The note field is a one-line `TextField`. It is an `NSTextField` until it has the keyboard, then its field editor is an `NSTextView`.
+    private func noteFields(in view: NSView) -> [NSTextField] {
+        ((view as? NSTextField).flatMap { $0.isEditable ? [$0] : nil } ?? []) + view.subviews.flatMap { noteFields(in: $0) }
     }
 
-    /// Return in the notes adds a line and does not press Stop, and the panel never gives the field the keyboard by itself.
+    /// Types `text` and presses Return in the field that has the keyboard.
+    private func typeAndSubmit(_ text: String, in panel: NSPanel) throws {
+        let editor = try XCTUnwrap(panel.firstResponder as? NSTextView, "the note field has the keyboard")
+        editor.insertText(text, replacementRange: editor.selectedRange())
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                   windowNumber: panel.windowNumber, context: nil, characters: "\r",
+                                                   charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        if !panel.performKeyEquivalent(with: event) { panel.sendEvent(event) }
+    }
+
+    /// Return in the note field adds a stamped line and does not end the recording, and the panel never gives the field the keyboard by itself.
     func testReturnInTheNotesAddsALineAndDoesNotStopTheRecording() async throws {
         let controller = controller()
         controller.meetingConfig = { var m = Config.Meetings(); m.autoSummary = false; return m }
@@ -176,19 +211,15 @@ final class MeetingNotesPromptTests: XCTestCase {
         defer { panel.dismiss(); controller.stop() }
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertFalse(panel.firstResponder is NSTextView, "the field does not take the keyboard by itself")
-        let field = try XCTUnwrap(textViews(in: try XCTUnwrap(panel.contentView)).first)
+        let field = try XCTUnwrap(noteFields(in: try XCTUnwrap(panel.contentView)).first)
         panel.makeKeyAndOrderFront(nil)
         XCTAssertTrue(panel.makeFirstResponder(field))
         try await Task.sleep(for: .milliseconds(500))
-        field.insertText("one", replacementRange: field.selectedRange())
-        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                                   windowNumber: panel.windowNumber, context: nil, characters: "\r",
-                                                   charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
-        if !panel.performKeyEquivalent(with: event) { panel.sendEvent(event) }
+        try typeAndSubmit("one", in: panel)
         try await Task.sleep(for: .milliseconds(500))
-        XCTAssertEqual(controller.phase, .recording, "Return did not press Stop")
-        XCTAssertEqual(field.string, "one\n")
-        XCTAssertEqual(api.recordingNotes, "one\n")
+        XCTAssertEqual(controller.phase, .recording, "Return did not stop the recording")
+        XCTAssertTrue(api.recordingNotes.hasSuffix("] one"), api.recordingNotes)
+        XCTAssertEqual(field.stringValue, "", "the field is empty after the note is sent")
     }
 
     // MARK: The bubble panel (#1043)
@@ -217,20 +248,15 @@ final class MeetingNotesPromptTests: XCTestCase {
         defer { panel.orderOut(nil); controller.stop() }
         XCTAssertFalse(panel.isKeyWindow, "the bubble is not key by itself")
         XCTAssertFalse(panel.firstResponder is NSTextView, "the field does not take the keyboard by itself")
-        let field = try XCTUnwrap(textViews(in: try XCTUnwrap(panel.contentView)).first)
+        let field = try XCTUnwrap(noteFields(in: try XCTUnwrap(panel.contentView)).first)
         XCTAssertTrue(panel.canBecomeKey)
         panel.makeKey()
         XCTAssertTrue(panel.makeFirstResponder(field))
         try await Task.sleep(for: .milliseconds(300))
-        field.insertText("one", replacementRange: field.selectedRange())
-        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
-                                                   windowNumber: panel.windowNumber, context: nil, characters: "\r",
-                                                   charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
-        if !panel.performKeyEquivalent(with: event) { panel.sendEvent(event) }
+        try typeAndSubmit("one", in: panel)
         try await Task.sleep(for: .milliseconds(500))
-        XCTAssertEqual(controller.phase, .recording, "Return did not press Stop")
-        XCTAssertEqual(field.string, "one\n")
-        XCTAssertEqual(api.recordingNotes, "one\n")
+        XCTAssertEqual(controller.phase, .recording, "Return did not stop the recording")
+        XCTAssertTrue(api.recordingNotes.hasSuffix("] one"), api.recordingNotes)
 
         // S4: Esc does nothing.
         panel.cancelOperation(nil)

@@ -24,6 +24,7 @@ final class FakeMeetingRecorder: MeetingRecorder {
     let theirLevels = LevelBuffer()
     var counts: (done: Int, waiting: Int, failed: Int) = (0, 0, 0)
     var recentLines: [MeetingLine] = []
+    var lines: [MeetingLine] = []
     var summary: MeetingSummaryState = .none
     var canRegenerateSummary = false
     var regeneratingSummary = false
@@ -42,6 +43,7 @@ final class FakeMeetingRecorder: MeetingRecorder {
     func stop() throws { calls.append("stop") }
     func dismiss() { calls.append("dismiss") }
     func confirmDiscard() { calls.append("confirmDiscard") }
+    func confirmEnd() { calls.append("confirmEnd") }
     func retryFailed() { calls.append("retryFailed") }
     func openTranscript() { calls.append("openTranscript") }
     func openSummary() { calls.append("openSummary") }
@@ -158,8 +160,9 @@ final class PlatformServicesFacadeTests: XCTestCase {
         api.meetings.dismiss()
         api.meetings.retryFailed()
         api.meetings.confirmDiscard()
+        api.meetings.confirmEnd()
         api.meetings.regenerateSummary()
-        XCTAssertEqual(recorder.calls, ["start", "stop", "dismiss", "retryFailed", "confirmDiscard", "regenerateSummary"])
+        XCTAssertEqual(recorder.calls, ["start", "stop", "dismiss", "retryFailed", "confirmDiscard", "confirmEnd", "regenerateSummary"])
         XCTAssertEqual(api.meetings.status.phase, "recording")
         XCTAssertEqual(api.meetings.status.appName, "Zoom")
 

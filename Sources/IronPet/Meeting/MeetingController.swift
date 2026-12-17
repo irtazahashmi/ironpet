@@ -165,9 +165,14 @@ final class MeetingController: ObservableObject {
     }
 
     /// For the preview renderer: the bubble of a running recording, with nothing captured.
-    func loadPreviewRecording(folder: URL, appName: String) {
+    func loadPreviewRecording(folder: URL, appName: String, lines: [MeetingLine] = [], waiting: Bool = false) {
         self.folder = folder
         self.appName = appName
+        self.lines = lines
+        if waiting {
+            let chunk = ChunkInfo(track: .them, index: 0, url: folder, offset: 0, duration: 30, silent: false)
+            jobs = [MeetingJob(chunk: chunk, state: .waiting(attempts: 0, lastError: nil, notBefore: .distantFuture))]
+        }
         startedAt = Date().addingTimeInterval(-754)
         setPhase(.recording)
     }
@@ -424,6 +429,41 @@ final class MeetingController: ObservableObject {
         alert.addButton(withTitle: "Keep Recording")
         alert.buttons.first?.hasDestructiveAction = true
         if alert.runModal() == .alertFirstButtonReturn { discard() }
+    }
+
+    /// What the close button's alert does for each button.
+    enum EndChoice: Equatable { case save, continueRecording, discard }
+
+    /// Maps an alert response to the button. Buttons are added in the order Save, Continue Recording, Discard.
+    static func endChoice(for response: NSApplication.ModalResponse) -> EndChoice {
+        switch response {
+        case .alertFirstButtonReturn: return .save
+        case .alertThirdButtonReturn: return .discard
+        default: return .continueRecording
+        }
+    }
+
+    /// The recording bubble's close button: asks whether to save, keep recording or discard.
+    func confirmEnd() {
+        guard phase == .recording else { return }
+        let alert = NSAlert()
+        alert.messageText = "End this recording?"
+        alert.informativeText = "Save keeps the transcript and notes. Discard deletes the recording and everything transcribed so far."
+        if let icon = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 40, weight: .regular)
+                .applying(.init(paletteColors: [.systemRed]))) {
+            alert.icon = icon
+        }
+        alert.addButton(withTitle: "Save")
+        let keep = alert.addButton(withTitle: "Continue Recording")
+        keep.keyEquivalent = "\u{1b}"
+        let discardButton = alert.addButton(withTitle: "Discard")
+        discardButton.hasDestructiveAction = true
+        switch Self.endChoice(for: alert.runModal()) {
+        case .save: stop()
+        case .continueRecording: break
+        case .discard: discard()
+        }
     }
 
     /// For quitting the app mid-meeting: writes the audio captured so far, and marks what was not yet transcribed.
