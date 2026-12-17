@@ -189,11 +189,12 @@ final class DesktopAgentTests: XCTestCase {
         XCTAssertTrue(results[0].outcome.isError)
     }
 
-    func testTheLoopStopsAfterTwelveTurns() async {
-        provider = FakeProvider(Array(repeating: [call("press", ["id": 2])], count: 20))
+    func testTheLoopStopsAfterFortyTurns() async {
+        // Each turn scrolls by another amount, so the repeat guard never stops it before the turn limit.
+        provider = FakeProvider((0..<60).map { [call("scroll", ["direction": "down", "amount": Double($0 + 1)])] })
         let result = await run("loop forever")
         XCTAssertEqual(result.kind, .failed)
-        XCTAssertEqual(provider?.histories.count, 12)
+        XCTAssertEqual(provider?.histories.count, 40)
     }
 
     // MARK: Confirmation (S2)
@@ -448,11 +449,11 @@ final class DesktopAgentTests: XCTestCase {
         XCTAssertEqual(image, Data([1]))
     }
 
-    func testAtMostThreeScreenshotsPerRequest() async {
+    func testAtMostThirtyScreenshotsPerRequest() async {
         let shot = call("screenshot")
-        provider = FakeProvider([[shot, shot, shot, shot], [done()]])
+        provider = FakeProvider([Array(repeating: shot, count: 31), [done()]])
         screen.result = { call in call.name == "screenshot" ? DesktopToolResult(text: "shot", image: Data([1])) : DesktopToolResult(text: "ok") }
         _ = await run("look")
-        XCTAssertEqual(screen.performed.filter { $0.name == "screenshot" }.count, 3)
+        XCTAssertEqual(screen.performed.filter { $0.name == "screenshot" }.count, 30)
     }
 }
