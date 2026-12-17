@@ -66,6 +66,10 @@ enum PreviewRenderer {
             }
             return
         }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "desktop-triggers" {
+            renderDesktopTriggers(to: dir)
+            return
+        }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "dashboard-back" {
             renderDashboardBack(to: dir)
             return
@@ -1853,6 +1857,36 @@ enum PreviewRenderer {
             try? summary.write(to: url.appendingPathComponent("summary.md"), atomically: true, encoding: .utf8)
         }
         return root
+    }
+
+    /// Settings → Desktop agent → Triggers with three rules and with none, and the pill while a rule that sends counts down, light and dark.
+    private static func renderDesktopTriggers(to dir: URL) {
+        func api(_ rules: [DesktopTriggerRule]) -> DesktopAPI {
+            let desktop = DesktopAPI(service: DesktopService(DesktopService.Dependencies(privacy: CapturePrivacy())),
+                                     settings: SettingsAPI(store: ConfigStore(memory: Config())))
+            let store = DesktopTriggerRules(file: nil)
+            for rule in rules { _ = store.save(rule) }
+            desktop.triggerStore = store
+            return desktop
+        }
+        let rules = [
+            DesktopTriggerRule(trigger: .phrase("ship it"), action: .press("Send"), app: "com.apple.mail", appName: "Mail", lasts: .session, sends: true),
+            DesktopTriggerRule(trigger: .phrase("save it"), action: .key("cmd+s"), app: "com.apple.Notes", appName: "Notes", lasts: .always, sends: false, enabled: false),
+            DesktopTriggerRule(trigger: .phrase("next song"), action: .press("Next"), app: nil, appName: "any app", lasts: .always, sends: false),
+        ]
+        let model = DesktopAgentPillModel()
+        model.mode = .working
+        model.presence = .onTheWay
+        model.title = "Sending\u{2026}"
+        model.detail = "ship it"
+        model.countdown = 0.45
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(Form { DesktopTriggerSettings(desktop: api(rules)) }.formStyle(.grouped).frame(width: 560, height: 250).panel(), to: dir,
+                   "settings-desktop-triggers" + suffix, scheme: scheme)
+            render(Form { DesktopTriggerSettings(desktop: api([])) }.formStyle(.grouped).frame(width: 560, height: 170).panel(), to: dir,
+                   "settings-desktop-triggers-empty" + suffix, scheme: scheme)
+            render(DesktopAgentPillView(model: model).padding(16), to: dir, "desktop-pill-sending" + suffix, scheme: scheme)
+        }
     }
 
     /// The recording bubble with and without notes, and a meeting's page with notes.

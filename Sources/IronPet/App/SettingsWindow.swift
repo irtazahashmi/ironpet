@@ -37,6 +37,8 @@ final class SettingsModel: ObservableObject {
     var capture: ScreenAPI?
     /// The daily journal, for its switch and its delete button on the Screen tab.
     var journal: JournalAPI?
+    /// The desktop agent's rules, for Settings → Desktop agent → Triggers. Nil in preview renders.
+    var desktop: DesktopAPI?
     /// The desktop actions agents took, newest first.
     var desktopLog: () -> [ActivityEvent] = { [] }
     /// Ghost's memory, built with the database. Nil only before the app has started.

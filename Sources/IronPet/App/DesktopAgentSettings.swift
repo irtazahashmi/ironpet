@@ -27,6 +27,7 @@ struct DesktopAgentSettings: View {
         Form {
             notice
             agentSection
+            DesktopTriggerSettings(desktop: model.desktop)
             speechSection
         }
         .formStyle(.grouped)

@@ -175,6 +175,20 @@ The shortcut turns desktop mode on. The microphone stays open across requests, w
 
 A call, a meeting recording or a locked screen close the microphone. The mode resumes by itself when they end. Starting voice mode turns desktop mode off, and the other way round, so the two never hold the microphone together. Without live transcription (Settings, Act while I talk), the shortcut still records one request per press.
 
+### Triggers
+
+In desktop mode you can teach the agent a standing rule by voice: "from now on, when I say ship it, press Send". The agent says the rule back in one sentence, and from then on saying "ship it" in that app presses the control, with no model call. A rule does one thing: it presses one named control or one key combination, such as Send or cmd+return. It never types text or clicks a position, and a rule has no steps.
+
+- **Where.** The rule works in the app that was in front when you made it. Say "in any app" to make it work everywhere.
+- **How long.** A rule lasts until desktop mode turns off. Say "and keep it" or "always" and it stays until you remove it, also after a restart.
+- **What you say.** The whole sentence must be the phrase. "Ship it" fires the rule, "ship it to Dana" does not. Phrases the agent already understands, such as "yes", "stop", "scroll down" or "open Safari", cannot be triggers.
+- **Sending.** A rule that sends a message (Send, Submit, cmd+return) asks you once when you make it. When it fires, the pill says "Sending…" and counts down 2 seconds with a Cancel button before it presses. Cancel, Esc, saying "stop", "cancel" or "no", or saying a trigger phrase again within those 2 seconds sends nothing.
+- **What it refuses.** The agent will not make or run a rule that deletes, pays or types a password, and it checks the control again when the rule fires. If the window has no control with that name, or two, it presses nothing and says so.
+- **Only your own words.** A rule is made only from what you said. A request from the chat, or a name the agent read on screen, cannot make one.
+- **Twenty rules.** The same phrase in the same app replaces the old rule.
+
+To remove one, say "forget ship it". Settings → Desktop agent → Triggers lists every rule with a switch and a Remove button.
+
 ### Speaking replies
 
 With "Speak replies" on (the default), the agent says its summaries, answers, errors and yes/no questions with the voice, speed and output device of voice mode. Simple actions such as scroll, new tab and back stay silent. The capsule still shows the text. While the agent speaks, the microphone uses voice processing, and a sentence that repeats the words being spoken is ignored, so the agent does not hear itself. Talking over it stops the voice once your words are recognised. After a failure, saying "try again" does what the Try again button does.

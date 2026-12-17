@@ -16,7 +16,7 @@ package enum DesktopConfirmation {
     }
 
     /// Key combos that send, delete or close in most apps, whatever has the focus.
-    private static let riskyCombos: Set<String> = ["cmd+delete", "cmd+backspace", "cmd+return", "cmd+enter", "cmd+shift+delete"]
+    package static let riskyCombos: Set<String> = ["cmd+delete", "cmd+backspace", "cmd+return", "cmd+enter", "cmd+shift+delete"]
 
     /// Why `call` needs the user's yes first, or nil. `label` is what the target element shows, `secure` whether it is a password field.
     package static func reason(for call: DesktopToolCall, label: String, secure: Bool) -> String? {

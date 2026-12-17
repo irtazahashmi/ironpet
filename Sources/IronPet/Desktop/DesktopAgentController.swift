@@ -181,6 +181,12 @@ final class DesktopAgentController {
             self?.voice.stop()
         }
         agent.locked = { WakeWordController.screenLocked() }
+        agent.modeOn = { [weak self] in self?.mode.isOn == true }
+        agent.onCountdown = { [weak self] value in
+            guard let self, self.model.countdown != value else { return }
+            self.model.countdown = value
+            if self.model.mode == .working { self.refresh() }
+        }
         // Every voice player writes what it says into the shared guard, so the chat's read-aloud and spoken updates are covered too.
         agent.echo = .shared
         agent.echo.log = { Self.log.notice($0) }
@@ -252,6 +258,7 @@ final class DesktopAgentController {
         // `DesktopMode.esc` ends the mode itself on the second Esc, and the controller still has to close what it holds.
         guard mode.isOn || alreadyOff else { return }
         mode.turnOff()
+        agent.triggers?.clearSession()
         micWindow.persistent = false
         model.modeOn = false
         modeWatch?.cancel()
@@ -290,6 +297,7 @@ final class DesktopAgentController {
     private func modeFailed() {
         guard mode.isOn else { return }
         mode.turnOff()
+        agent.triggers?.clearSession()
         micWindow.persistent = false
         model.modeOn = false
         model.compact = false
@@ -826,6 +834,7 @@ final class DesktopAgentController {
         // Set only once this call owns the request. A refused second call must not clear the flag of the request that is running.
         guard let running = begin(task, timing: DesktopTiming()) else { return nil }
         agent.startedByChat = true
+        agent.requestFromUser = false
         defer { agent.startedByChat = false }
         let result = await withTaskCancellationHandler {
             await running.value
@@ -838,6 +847,8 @@ final class DesktopAgentController {
 
     private func begin(_ transcript: String, timing: DesktopTiming, gate: DesktopActionGate? = nil) -> Task<DesktopAgentResult, Never>? {
         guard let task = agent.start(transcript: transcript, timing: timing, gate: gate) else { return nil }
+        // Every request this controller starts is the user's voice, except the chat's, which `runForChat` marks right after.
+        agent.requestFromUser = true
         clearDrawing("next request")
         if followUp != nil { micWindow.runStarted() }
         stepPresence = nil
