@@ -1,4 +1,5 @@
 import AppKit
+import CoreGraphics
 import IronPetCore
 import SwiftUI
 
@@ -61,8 +62,8 @@ struct StarShape: Shape {
         let outer = min(rect.width, rect.height) * 0.54, inner = outer * 0.45
         for index in 0..<10 {
             let radius = index.isMultiple(of: 2) ? outer : inner
-            let angle = -Double.pi / 2 + Double(index) * Double.pi / 5
-            let point = CGPoint(x: center.x + radius * cos(angle), y: center.y + radius * sin(angle))
+            let angle = CGFloat(-Double.pi / 2 + Double(index) * Double.pi / 5)
+            let point = CGPoint(x: center.x + radius * CoreGraphics.cos(angle), y: center.y + radius * CoreGraphics.sin(angle))
             if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
         }
         path.closeSubpath()
