@@ -1161,10 +1161,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         var dependencies = DesktopService.Dependencies(privacy: capture.privacy)
         dependencies.ax = LiveDesktopAX()
         dependencies.opener = LiveDesktopOpener()
+        dependencies.capturer = LiveDesktopCapturer()
+        dependencies.clipboard = LiveDesktopClipboard()
+        // Pictures an earlier run left in the temporary folder go now.
+        dependencies.captureFiles.sweepLeftovers()
         // An automated run must not read or operate the real screen.
         if TestControl.isEnabled {
             dependencies.ax = IdleDesktopAX()
             dependencies.opener = IdleDesktopOpener()
+            dependencies.capturer = IdleDesktopCapturer()
+            dependencies.clipboard = IdleDesktopClipboard()
         }
         dependencies.enabled = { ConfigStore.shared.config.desktopControl.enabled }
         dependencies.approve = { request in await approvals.ask(request) }
@@ -1200,6 +1206,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         dependencies.approve = { _ in false }
         let screen = ServiceDesktopScreen(service: DesktopService(dependencies), launcher: LiveDesktopAppLauncher())
         let controller = DesktopAgentController(screen: screen, keys: { BuiltinAgent.keys }, config: { ConfigStore.shared.config })
+        controller.agent.clearCaptures = { [files = dependencies.captureFiles] in files.deleteAll() }
         controller.voiceKey = voiceKey
         controller.agent.triggers = DesktopTriggerRules(file: Paths.root.appendingPathComponent("desktop-triggers.json"))
         controller.petFrame = { [weak self] in self?.pet.panel.frame ?? .zero }

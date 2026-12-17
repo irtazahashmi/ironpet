@@ -160,6 +160,11 @@ final class DesktopAgentController {
             service.drawAvoid = { [weak self] in MainActor.assumeIsolated { self?.pillArea() ?? [] } } // called from the main-actor screen
         }
         agent.onStatus = { [weak self] status in self?.working(status) }
+        agent.onCapture = { [weak self] preview in
+            guard let self, self.model.captured != preview else { return }
+            self.model.captured = preview
+            if self.model.mode == .working { self.refresh() }
+        }
         agent.onSteps = { [weak self] line in
             guard let self, self.model.step != line else { return }
             self.model.step = line
@@ -217,6 +222,7 @@ final class DesktopAgentController {
     /// Quits the Codex app-server, so no child process outlives the app.
     func shutdown() {
         stop("quit")
+        agent.clearCaptures()
         let codex = codex
         Task { await codex.shutdown() }
     }
@@ -273,6 +279,7 @@ final class DesktopAgentController {
         escape = nil
         onModeChange(false)
         dismissPill()
+        agent.clearCaptures()
     }
 
     /// While the mode is on: voice mode taking the microphone turns it off, and a call, a meeting recording or a locked screen close the

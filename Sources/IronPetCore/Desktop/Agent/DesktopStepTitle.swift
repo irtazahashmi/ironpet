@@ -37,6 +37,7 @@ package enum DesktopStepTitle {
         case "show_menu": return shown.isEmpty ? "Opening a menu" : "Opening the menu of \u{201C}\(shown)\u{201D}"
         case "drag": return "Dragging"
         case "screenshot": return "Looking at the screen"
+        case "capture": return DesktopCaptureText.stepTitle(label: call.args["label"] as? String)
         case "list_windows", "read_window": return "Looking at the windows"
         case "focus_window": return "Switching window"
         case "menu_bar": return "Opening a menu"
