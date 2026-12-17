@@ -382,6 +382,14 @@ final class DesktopAgentTests: XCTestCase {
         XCTAssertFalse(row.contains("error:"), "the lead is dropped")
     }
 
+    func testAScrollThatDidNotMoveThePageIsNeverDone() async {
+        screen.result = { _ in DesktopToolResult(text: "error: the page did not scroll. The wheel and Page Down both left the view as it was. Try scroll with the id.", isError: true) }
+        let result = await run("scroll down")
+        XCTAssertEqual(result.kind, .failed)
+        XCTAssertNotEqual(result.summary, "Done.")
+        XCTAssertEqual(result.summary, "The page did not scroll.")
+    }
+
     func testAFailureWithNoTextStillSaysSo() async {
         XCTAssertEqual(DesktopAgent.reason(of: DesktopToolResult(text: "", isError: true)), "no reason given")
         let long = DesktopAgent.reason(of: DesktopToolResult(text: "error: " + String(repeating: "x", count: 400), isError: true))

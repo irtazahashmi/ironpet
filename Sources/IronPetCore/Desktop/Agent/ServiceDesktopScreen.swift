@@ -62,6 +62,12 @@ package final class ServiceDesktopScreen: DesktopScreen {
     /// Points of wheel scroll for one "page".
     private static let linesPerPage = 12
 
+    /// Waits between the checks of whether a scroll moved the view. A test replaces it so it does not sleep.
+    package var pause: (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }
+    /// How long a scroll may take to show, and how often it is checked. A browser scrolls smoothly, so its frames move for a while.
+    private static let moveWait = 0.6
+    private static let movePoll = 0.1
+
     package init(service: DesktopService, launcher: DesktopAppLauncher) {
         self.service = service
         self.launcher = launcher
@@ -333,9 +339,29 @@ package final class ServiceDesktopScreen: DesktopScreen {
         case "scroll":
             let pages = DesktopToolCall.number(args["amount"]) ?? 1
             let lines = max(1, min(DesktopMouse.maxScrollLines, Int((pages * Double(Self.linesPerPage)).rounded())))
+            let direction = (args["direction"] as? String ?? "down").lowercased()
+            let vertical = direction == "up" || direction == "down"
             var request: [String: Any] = ["direction": args["direction"] as? String ?? "down", "amount": lines]
             if let ref = ref() { request["ref"] = ref } else { request["app"] = app }
-            return await tool("desktop_scroll", request, done: "scrolled \(request["direction"] ?? "")")
+            let probeRef = ref()
+            let before = await service.viewProbe(app: app, ref: probeRef, horizontal: !vertical)
+            let scrolled = await tool("desktop_scroll", request, done: "scrolled \(request["direction"] ?? "")")
+            // With nothing to compare (no element under any probe point) the scroll is taken as it was posted.
+            guard !scrolled.isError, let before else { return scrolled }
+            if await viewMoved(from: before, app: app, ref: probeRef, horizontal: !vertical) { return scrolled }
+            guard vertical else {
+                return fail("the view did not move. Scrolling \(direction) left it as it was.")
+            }
+            let name = direction == "down" ? "Page Down" : "Page Up"
+            for _ in 0..<max(1, Int(pages.rounded())) {
+                let key = await tool("desktop_key", ["app": app, "key": direction == "down" ? "pagedown" : "pageup"], done: "pressed \(name)")
+                if key.isError { return key }
+            }
+            if await viewMoved(from: before, app: app, ref: probeRef, horizontal: false) {
+                return DesktopToolResult(text: "scrolled \(direction) (the wheel did nothing, \(name) worked)", how: "scroll + \(name)")
+            }
+            return fail("the page did not scroll. The wheel and \(name) both left the view as it was. "
+                        + "Try scroll with the id of the page's scroll area, or click into the page first.")
         case "click_at":
             guard let (x, y) = windowPoint(x: DesktopToolCall.number(args["x"]), y: DesktopToolCall.number(args["y"])) else {
                 return fail("take a screenshot first")
@@ -363,6 +389,17 @@ package final class ServiceDesktopScreen: DesktopScreen {
         default:
             return await runWithoutFront(call)
         }
+    }
+
+    /// Polls the view probe until it differs from `before`, for about `moveWait` seconds.
+    private func viewMoved(from before: [String], app: String, ref: String?, horizontal: Bool) async -> Bool {
+        var waited = 0.0
+        while waited < Self.moveWait {
+            await pause(Self.movePoll)
+            waited += Self.movePoll
+            if let now = await service.viewProbe(app: app, ref: ref, horizontal: horizontal), DesktopService.viewChanged(before, now) { return true }
+        }
+        return false
     }
 
     private func runWithoutFront(_ call: DesktopToolCall) async -> DesktopToolResult {

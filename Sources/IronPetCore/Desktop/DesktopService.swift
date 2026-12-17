@@ -1826,6 +1826,40 @@ extension DesktopService {
         await onQueue { self.lookup(ref).flatMap { self.deps.ax.frame(of: $0.element) } }
     }
 
+    /// What a scroll would change, for telling whether it did: the role and frame of the element under three points on the centre line
+    /// of the window (or of the element `ref` names), at 25%, 50% and 75%. Vertical scrolls use the vertical line, horizontal ones the
+    /// horizontal line. Roles and frames only, never a value. Nil when no point has an element, so the check cannot tell.
+    package func viewProbe(app query: String, ref: String?, horizontal: Bool) async -> [String]? {
+        await onQueue {
+            let ax = self.deps.ax
+            let app: CaptureApp, area: DesktopRect
+            if let ref {
+                guard let entry = self.lookup(ref), let frame = ax.frame(of: entry.element) else { return nil }
+                app = entry.app
+                area = frame
+            } else {
+                guard let found = self.findApp(query).app else { return nil }
+                let windows = ax.windows(of: found)
+                guard let window = windows.first(where: \.focused) ?? windows.first, let frame = ax.frame(of: window.element) else { return nil }
+                app = found
+                area = frame
+            }
+            guard area.width > 0, area.height > 0 else { return nil }
+            var seen = false
+            let entries = [0.25, 0.5, 0.75].map { share -> String in
+                let point = horizontal ? area.screenPoint(x: area.width * share, y: area.height / 2) : area.screenPoint(x: area.width / 2, y: area.height * share)
+                guard let element = ax.element(at: point, in: app), let frame = ax.frame(of: element) else { return "none" }
+                seen = true
+                let role = ax.attributes(of: element)?.role ?? ""
+                return "\(role) \(Int(frame.x.rounded())),\(Int(frame.y.rounded())),\(Int(frame.width.rounded())),\(Int(frame.height.rounded()))"
+            }
+            return seen ? entries : nil
+        }
+    }
+
+    /// Whether two probes differ at any point.
+    package static func viewChanged(_ before: [String], _ after: [String]) -> Bool { before != after }
+
     /// The centre of the element a ref names, for the marker. Nil when the ref is unknown or the element has no position.
     package func center(ofRef ref: String) async -> DesktopPoint? {
         await onQueue { self.lookup(ref).flatMap { self.deps.ax.frame(of: $0.element) }?.center }

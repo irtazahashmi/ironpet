@@ -194,6 +194,8 @@ final class DesktopAgentScreenTests: XCTestCase {
     }
 
     func testScrollingTheMainAreaPostsWheelEventsOverTheWindow() async {
+        // Nothing is under the probe points here, so the move check cannot tell and the scroll counts as done (S5).
+        ax.hitTest = { _ in nil }
         _ = await screen.readTree()
         let result = await run("scroll", ["direction": "down", "amount": 1.0])
         XCTAssertFalse(result.isError, result.text)
@@ -204,6 +206,88 @@ final class DesktopAgentScreenTests: XCTestCase {
         XCTAssertEqual(ax.scrolls.last?.lines, 5)
         _ = await run("scroll", ["direction": "down", "amount": 3])
         XCTAssertEqual(ax.scrolls.last?.lines, 20, "capped")
+    }
+
+    // MARK: Scroll that must move the view
+
+    /// A page whose content shifts by `offset` points: the hit test answers with an element placed at that offset.
+    private func pageThat(shiftedBy trigger: @escaping (inout Double, String) -> Void) -> FakeEl {
+        let content = FakeEl(AXNode(role: "Group", description: "Content"))
+        var offset = 0.0
+        content.frame = DesktopRect(x: -1000, y: 50, width: 800, height: 600)
+        ax.hitTest = { _ in content }
+        let move: (String) -> Void = { name in trigger(&offset, name); content.frame = DesktopRect(x: -1000, y: 50 - offset, width: 800, height: 600) }
+        ax.onScroll = { move("wheel \($0.rawValue)") }
+        ax.onKey = { move($0.label) }
+        screen.pause = { _ in }
+        return content
+    }
+
+    func testAScrollThatMovesTheViewPostsOneWheelAndNoKey() async {
+        _ = pageThat { offset, name in if name == "wheel down" { offset += 200 } }
+        _ = await screen.readTree()
+        let result = await run("scroll", ["direction": "down"])
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertEqual(result.text, "scrolled down")
+        XCTAssertEqual(ax.scrolls.count, 1)
+        XCTAssertTrue(ax.posted.isEmpty)
+    }
+
+    func testAWheelThatDoesNothingFallsBackToPageDown() async {
+        _ = pageThat { offset, name in if name == "pagedown" { offset += 500 } }
+        _ = await screen.readTree()
+        let result = await run("scroll", ["direction": "down"])
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertTrue(result.text.contains("Page Down"), result.text)
+        XCTAssertEqual(result.how, "scroll + Page Down")
+        XCTAssertEqual(ax.scrolls.count, 1)
+        XCTAssertEqual(ax.posted.map(\.0.label), ["pagedown"])
+        XCTAssertEqual(ax.posted.map(\.1), [4242], "to the same app")
+    }
+
+    func testPageDownRepeatsPerPage() async {
+        _ = pageThat { offset, name in if name == "pagedown" { offset += 500 } }
+        _ = await screen.readTree()
+        _ = await run("scroll", ["direction": "down", "amount": 2.0])
+        XCTAssertEqual(ax.posted.map(\.0.label), ["pagedown", "pagedown"])
+    }
+
+    func testNeitherTheWheelNorPageDownMovingTheViewIsAnError() async {
+        _ = pageThat { _, _ in }
+        _ = await screen.readTree()
+        let result = await run("scroll", ["direction": "down"])
+        XCTAssertTrue(result.isError)
+        XCTAssertTrue(result.text.contains("the page did not scroll"), result.text)
+        XCTAssertEqual(ax.posted.map(\.0.label), ["pagedown"])
+    }
+
+    func testScrollingUpFallsBackToPageUp() async {
+        _ = pageThat { offset, name in if name == "pageup" { offset -= 500 } }
+        _ = await screen.readTree()
+        let result = await run("scroll", ["direction": "up"])
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertEqual(ax.posted.map(\.0.label), ["pageup"])
+    }
+
+    func testSidewaysScrollWithNoMovementSendsNoKey() async {
+        _ = pageThat { _, _ in }
+        _ = await screen.readTree()
+        for direction in ["left", "right"] {
+            let result = await run("scroll", ["direction": direction])
+            XCTAssertTrue(result.isError, result.text)
+            XCTAssertTrue(result.text.contains("did not move"), result.text)
+        }
+        XCTAssertTrue(ax.posted.isEmpty)
+    }
+
+    func testWithNoElementToCompareTheScrollIsTakenAsPosted() async {
+        ax.hitTest = { _ in nil }
+        screen.pause = { _ in }
+        _ = await screen.readTree()
+        let result = await run("scroll", ["direction": "down"])
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertEqual(ax.scrolls.count, 1)
+        XCTAssertTrue(ax.posted.isEmpty)
     }
 
     func testTypingGoesToTheFocusedFieldAndReturnFollowsWhenAsked() async {
@@ -484,6 +568,8 @@ final class DesktopAgentScreenTests: XCTestCase {
     }
 
     func testAFastPathScrollThroughTheRealScreenNeedsNoModel() async {
+        ax.hitTest = { _ in nil }
+        screen.pause = { _ in }
         let agent = DesktopAgent(screen: screen)
         agent.makeProvider = { XCTFail("no model"); return nil }
         var table = ""
@@ -492,5 +578,14 @@ final class DesktopAgentScreenTests: XCTestCase {
         XCTAssertEqual(result.kind, .done, result.summary)
         XCTAssertEqual(ax.scrolls.count, 1)
         XCTAssertTrue(table.contains("action scroll"), table)
+    }
+
+    func testAFastPathScrollThatMovesNothingDoesNotSayDone() async {
+        _ = pageThat { _, _ in }
+        let agent = DesktopAgent(screen: screen)
+        agent.makeProvider = { XCTFail("no model"); return nil }
+        let result = await agent.run(transcript: "scroll down", timing: DesktopTiming())
+        XCTAssertEqual(result.kind, .failed)
+        XCTAssertEqual(result.summary, "The page did not scroll.")
     }
 }

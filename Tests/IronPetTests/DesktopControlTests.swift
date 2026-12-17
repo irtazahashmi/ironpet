@@ -214,6 +214,10 @@ final class FakeAX: DesktopAX {
     var activated: [String] = []
     var posted: [(DesktopKeyStroke, Int32)] = []
     var onPost: (() -> Void)?
+    /// Runs when a key is posted, so a page can move when Page Down arrives.
+    var onKey: ((DesktopKeyStroke) -> Void)?
+    /// Runs when a wheel scroll is posted, so a page can move when it arrives.
+    var onScroll: ((DesktopScrollDirection) -> Void)?
     var postWorks = true
     var focusedEl: FakeEl?
     /// Focus answers handed out one per call before `focusedEl` takes over, to move the focus between two reads.
@@ -251,6 +255,7 @@ final class FakeAX: DesktopAX {
     func post(_ stroke: DesktopKeyStroke, to app: CaptureApp) -> Bool {
         guard postWorks else { return false }
         posted.append((stroke, app.pid))
+        onKey?(stroke)
         // Esc closes the menu a test opened.
         if stroke.label == "escape" { if let onPost { onPost() } else { menuTree?.gone = true } }
         return true
@@ -305,6 +310,7 @@ final class FakeAX: DesktopAX {
     func scroll(_ direction: DesktopScrollDirection, lines: Int, at point: DesktopPoint, to app: CaptureApp) -> DesktopMouseOutcome {
         guard postWorks else { return .failed }
         scrolls.append((direction, lines, point, app.pid))
+        onScroll?(direction)
         return .posted(cursorMoved: cursorMoves)
     }
 }
