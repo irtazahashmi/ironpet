@@ -13,6 +13,8 @@ final class FakeEl {
     var frame: DesktopRect?
     /// Boolean attributes such as AXSelected and AXDisclosing.
     var bools: [String: Bool] = [:]
+    /// The element's AXSelectedText.
+    var selected: String?
     /// The selection or caret, in UTF-16 units. Nil until a test or a call sets one: a write to AXSelectedText then appends, as before.
     var selection: NSRange?
     /// False for an app that does not take a selection range.
@@ -185,6 +187,7 @@ final class FakeAX: DesktopAX {
         return true
     }
     func selectedText(of element: DesktopElement) -> String? {
+        if let chosen = el(element)?.selected { return chosen }
         guard let e = el(element), let range = e.selection, let value = e.node.value as NSString?, NSMaxRange(range) <= value.length else { return nil }
         return value.substring(with: range)
     }
@@ -198,7 +201,14 @@ final class FakeAX: DesktopAX {
     /// Runs when an element is focused or a window raised, so a test can move the front window the way the system would.
     var onFocus: ((FakeEl) -> Void)?
 
-    func screenshot(of window: DesktopWindowInfo, app: CaptureApp) -> Data? { picture }
+    /// Pictures taken, and what happens while one is taken (a test moves the front window there).
+    var shots = 0
+    var onScreenshot: (() -> Void)?
+    func screenshot(of window: DesktopWindowInfo, app: CaptureApp) -> Data? { shots += 1; onScreenshot?(); return picture }
+
+    /// The window `window(containing:)` names, when it is not the app's own window.
+    var containingWindow: DesktopElement?
+    func window(containing element: DesktopElement) -> DesktopElement? { containingWindow ?? window }
 
     var frontmost = true
     var activated: [String] = []

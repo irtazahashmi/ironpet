@@ -612,6 +612,11 @@ package final class ChatSession {
     private var replyStream = ReplySpeech.Stream()
     /// `speech.stopCount` when the turn started. A higher count means the user cut the speech short, so the rest of the turn is not read.
     private var turnSpeechStops = 0
+    /// The user talked over the message that was being read (`cutReply`). The rest of that message stays silent, and the next message of
+    /// the turn, the one after its next tool call, is read again.
+    private var replyCut = false
+    /// A tool call ended the assistant message, and no text of the next one has come yet.
+    private var replyEndedByTool = false
     /// Something of the running turn was actually handed to the speaker, not skipped.
     private var turnSpoke = false
     /// True once an approval card was shown during the running turn. The user took part, so a quiet reply stays visible.
@@ -648,6 +653,20 @@ package final class ChatSession {
         speechChanges = [self.speech.changes.observe { [weak self] in self?.changes.send() }]
         // Chats of several agents share one speaker, so the first chat (agent 1's) keeps its failure messages.
         if self.speech.onFailure == nil { self.speech.onFailure = { [weak self] message in self?.items.append(Item(kind: .error(message))) } }
+    }
+
+    /// The user talked over the reply: its voice stops, and the rest of the message that was being read is not read. What the agent writes
+    /// after its next tool call is read again. Esc and the stop button still end the reading for the whole turn, because they stop the
+    /// speech without this call. Does nothing while the chat is not speaking, so a stop that nothing was playing for never silences a turn.
+    package func cutReply() {
+        guard let reading = speech.speakingID, turnSpeaks, items.contains(where: { $0.id == reading }) else { return }
+        speech.stop()
+        if replyEndedByTool {
+            // The message being read already ended at its tool call, so the next one is read.
+            turnSpeechStops = speech.stopCount
+        } else {
+            replyCut = true
+        }
     }
 
     /// Reads a reply aloud, or stops it when it is the one being read.
@@ -1224,6 +1243,8 @@ package final class ChatSession {
         turnReadAloudBySender = client != nil && readAloudBySender && automation == nil && !silent
         replyStream = ReplySpeech.Stream()
         turnSpeechStops = speech.stopCount
+        replyCut = false
+        replyEndedByTool = false
         turnSpoke = false
         turnAskedApproval = false
         if let client { onTurn?(client, .started) }
@@ -1928,7 +1949,18 @@ package final class ChatSession {
             onSpokenTurnEnded?(true)
         case .assistant, .toolStarted, .toolFinished:
             // A tool call ends the message before it, so its last sentence is read now, while the tool runs.
-            if case .toolStarted = event { speakPieces(replyStream.finish()) }
+            if case .assistant = event { replyEndedByTool = false }
+            if case .toolStarted = event {
+                replyEndedByTool = true
+                let tail = replyStream.finish()
+                if replyCut {
+                    // The message the user talked over ends here. Its tail stays unread, and the next message is read.
+                    replyCut = false
+                    turnSpeechStops = speech.stopCount
+                } else {
+                    speakPieces(tail)
+                }
+            }
             applyTranscript(event)
             // Each sentence is read as soon as it is complete, while the rest of the reply is still being written.
             if case .assistant(let text) = event, turnSpeaks || turnReadAloudBySender { speakPieces(replyStream.add(text)) }

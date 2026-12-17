@@ -79,6 +79,9 @@ package protocol DesktopScreen: AnyObject {
     func userTookMouse()
     /// The app and window frame in front now, for a drawing that must go when its window moves, closes or loses the front. Nil when unknown.
     func frontWindowProbe() async -> DesktopFrontProbe?
+    /// What a handed-over request carries from the front window. Nil when the privacy rules or a change of the front window leave nothing
+    /// that may go, and for a screen that has no windows.
+    func handoverContext(with: DesktopHandoverWith) async -> DesktopHandoverContext?
     /// The control in the front window that is named `named`: none, one, or how many. Reads the window again.
     func findControl(named: String) async -> DesktopFoundControl
     /// Runs the call of a voice rule. `consent` answers every approval the screen's own rules raise, and the screen asks nobody else.
@@ -113,6 +116,7 @@ extension DesktopScreen {
     package func cancelRecording() {}
     package func frontWindowProbe() async -> DesktopFrontProbe? { nil }
     package func appNameContinues(_ name: String) -> Bool { false }
+    package func handoverContext(with: DesktopHandoverWith) async -> DesktopHandoverContext? { nil }
     package func findControl(named: String) async -> DesktopFoundControl { .none }
     package func performForRule(_ call: DesktopToolCall, consent: @escaping @Sendable (DesktopApproval) -> Bool) async -> DesktopToolResult {
         await perform(call, approved: true) { question in consent(DesktopApproval(title: question, detail: "")) }

@@ -224,4 +224,221 @@ final class SpeechPlayerTests: XCTestCase {
         XCTAssertEqual(failures.count, 1)
         XCTAssertEqual(clips.played, [])
     }
+    // MARK: Holds (the desktop agent's turn to talk)
+
+    private func holdWhile(_ flag: @escaping () -> Bool) {
+        speech.holds = flag
+        speech.holdPoll = { _ in try await Task.sleep(nanoseconds: 2_000_000) }
+    }
+
+    func testPiecesWaitWhileTheUserSpeaksAndAllPlayAfterwards() async {
+        var held = true
+        holdWhile { held }
+        speech.enqueue("One.", id: UUID())
+        speech.enqueue("Two.", id: UUID())
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertTrue(clips.played.isEmpty, "nothing plays while the user speaks or the agent asks")
+        XCTAssertTrue(speech.isSpeaking, "the pieces are still queued")
+        held = false
+        await waitUntilIdle()
+        XCTAssertEqual(clips.played, ["One.", "Two."], "no sentence is lost, and the order stays")
+    }
+
+    func testAPieceThatIsHeldHoldsBetweenClipsToo() async {
+        var held = false
+        holdWhile { held }
+        clips.hold = true
+        speech.enqueue("One.", id: UUID())
+        speech.enqueue("Two.", id: UUID())
+        for _ in 0..<200 where clips.played.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
+        held = true
+        clips.hold = false
+        clips.finish()
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertEqual(clips.played, ["One."], "the second piece waits for the agent to finish")
+        held = false
+        await waitUntilIdle()
+        XCTAssertEqual(clips.played, ["One.", "Two."])
+    }
+
+    func testAHeldPieceIsNotInTheEchoGuardUntilItsClipPlays() async {
+        DesktopEchoGuard.shared.clear()
+        var held = true
+        holdWhile { held }
+        clips.hold = true
+        speech.enqueue("The meeting moved to Thursday.", id: UUID())
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertFalse(DesktopEchoGuard.shared.isSpeaking, "a line that waits is not speaking, so the user's next sentence is not talking over it")
+        held = false
+        for _ in 0..<200 where clips.played.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertTrue(DesktopEchoGuard.shared.isSpeaking, "it is registered when its clip starts")
+        clips.hold = false
+        clips.finish()
+        await waitUntilIdle()
+        XCTAssertFalse(DesktopEchoGuard.shared.isSpeaking, "and ended with the reading")
+        DesktopEchoGuard.shared.clear()
+    }
+
+    func testAStopWhilePiecesAreHeldDropsThemAll() async {
+        holdWhile { true }
+        speech.enqueue("One.", id: UUID())
+        speech.enqueue("Two.", id: UUID())
+        try? await Task.sleep(nanoseconds: 30_000_000)
+        speech.stop()
+        speech.holds = { false }
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertTrue(clips.played.isEmpty)
+        XCTAssertFalse(speech.isSpeaking)
+    }
+    // MARK: S8: the answer through the speakers
+
+    @MainActor
+    private final class QuietScreen: DesktopScreen {
+        var unavailable: String? { nil }
+        func appExists(_ name: String) -> Bool { false }
+        func reset() {}
+        func readTree() async -> DesktopTree { DesktopTree(text: "", count: 0) }
+        func readLines(app: String?) async -> DesktopLines? { nil }
+        func target(of call: DesktopToolCall) async -> DesktopTarget { DesktopTarget() }
+        func perform(_ call: DesktopToolCall, approved: Bool, ask: @escaping (String) async -> Bool) async -> DesktopToolResult { DesktopToolResult(text: "ok") }
+    }
+
+    func testAnAnswerThePlayerReadsIsNeitherARequestNorABargeInWhenTheMicrophoneHearsIt() async {
+        DesktopEchoGuard.shared.clear()
+        let agent = DesktopAgent(screen: QuietScreen(), fastPath: DesktopFastPath(appExists: { _ in false }))
+        agent.echo = .shared
+        var barged = 0
+        agent.onBargeIn = { barged += 1 }
+        clips.hold = true
+        speech.enqueue("You have three new emails, and one is from Nora about Thursday.", id: UUID())
+        for _ in 0..<200 where clips.played.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(agent.hear("You have three new emails and one is from Nora about Thursday"), .ignored, "whole")
+        XCTAssertEqual(agent.hear("yo have tree new email wand one is from nora a bout thursday"), .ignored, "garbled")
+        XCTAssertEqual(agent.hear("one is from Nora"), .ignored, "a part of it")
+        XCTAssertEqual(barged, 0, "and none of it stops the reading")
+        // Something the user says over it still does.
+        XCTAssertEqual(agent.hear("open the calendar instead"), .request("open the calendar instead"))
+        XCTAssertEqual(barged, 1)
+        clips.hold = false
+        clips.finish()
+        await waitUntilIdle()
+        DesktopEchoGuard.shared.clear()
+    }
+
+    // MARK: S9: the desktop agent's own turns (through ChatVoiceSharing)
+
+    private func sharing(_ link: ChatVoiceLink = ChatVoiceLink()) -> ChatVoiceSharing {
+        let sharing = ChatVoiceSharing()
+        sharing.link = link
+        speech.holds = { sharing.holds }
+        speech.holdPoll = { _ in try await Task.sleep(nanoseconds: 2_000_000) }
+        return sharing
+    }
+
+    func testTheAnswerWaitsWhileTheDesktopAgentSpeaksAndThenPlaysEverySentence() async {
+        var agentSpeaking = true
+        let sharing = sharing()
+        sharing.ownVoiceSpeaking = { agentSpeaking }
+        speech.enqueue("One.", id: UUID())
+        speech.enqueue("Two.", id: UUID())
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertTrue(clips.played.isEmpty)
+        agentSpeaking = false
+        await waitUntilIdle()
+        XCTAssertEqual(clips.played, ["One.", "Two."])
+    }
+
+    func testTheAnswerWaitsWhileAQuestionWaitsAndAQuestionMidReadingPausesTheClip() async {
+        var events: [String] = []
+        var asking = false
+        let link = ChatVoiceLink(isSpeaking: { true }, isPlaying: { !self.clips.played.isEmpty && asking == false }, pause: { events.append("pause") },
+                                 resume: { events.append("resume") }, cutMessage: {}, canSpeak: { true })
+        let sharing = sharing(link)
+        sharing.questionWaiting = { asking }
+        clips.hold = true
+        speech.enqueue("One.", id: UUID())
+        speech.enqueue("Two.", id: UUID())
+        for _ in 0..<200 where clips.played.isEmpty { try? await Task.sleep(nanoseconds: 5_000_000) }
+        // A question comes up while "One." plays.
+        sharing.questionAsked()
+        asking = true
+        XCTAssertEqual(events, ["pause"])
+        clips.hold = false
+        clips.finish()
+        try? await Task.sleep(nanoseconds: 60_000_000)
+        XCTAssertEqual(clips.played, ["One."], "\"Two.\" waits for the answer")
+        // The user's voice letting go meanwhile does not restart the clip.
+        sharing.voiceCutResumed()
+        XCTAssertEqual(events, ["pause"])
+        asking = false
+        sharing.questionResolved()
+        XCTAssertEqual(events, ["pause", "resume"])
+        await waitUntilIdle()
+        XCTAssertEqual(clips.played, ["One.", "Two."], "no sentence is lost")
+    }
+
+    func testAQuestionWhileNothingPlaysPausesNothing() async {
+        var events: [String] = []
+        let sharing = sharing(ChatVoiceLink(isPlaying: { false }, pause: { events.append("pause") }, resume: { events.append("resume") }))
+        sharing.questionAsked()
+        sharing.questionResolved()
+        XCTAssertTrue(events.isEmpty)
+    }
+
+    func testAnOpenQuestionHoldsTheAnswerPastThirtySeconds() {
+        var clock = Date(timeIntervalSince1970: 1_000)
+        let sharing = ChatVoiceSharing()
+        sharing.now = { clock }
+        sharing.questionWaiting = { true }
+        XCTAssertTrue(sharing.holds)
+        clock.addTimeInterval(120)
+        XCTAssertTrue(sharing.holds, "only the answer, its timeout or Esc ends it")
+        sharing.ownVoiceSpeaking = { true }
+        sharing.questionWaiting = { false }
+        clock.addTimeInterval(120)
+        XCTAssertTrue(sharing.holds, "and the agent's own voice holds until its clip ends")
+    }
+
+    func testAUserWhoKeepsTalkingHoldsTheAnswerPastThirtySeconds() {
+        var clock = Date(timeIntervalSince1970: 1_000)
+        var words = "open"
+        let sharing = ChatVoiceSharing()
+        sharing.now = { clock }
+        sharing.liveTranscript = { words }
+        sharing.userSpeaking = { true }
+        for step in 0..<10 {
+            clock.addTimeInterval(6)
+            words += " word\(step)"
+            XCTAssertTrue(sharing.holds, "talking for \(step * 6) s")
+        }
+        // Talking without a new decode still counts while speech is heard.
+        clock.addTimeInterval(60)
+        XCTAssertTrue(sharing.holds)
+    }
+
+    func testAStaleTranscriptReleasesTheAnswer() {
+        var clock = Date(timeIntervalSince1970: 1_000)
+        let sharing = ChatVoiceSharing()
+        sharing.now = { clock }
+        sharing.liveTranscript = { "thank you" }
+        XCTAssertTrue(sharing.holds, "a fresh transcript holds")
+        clock.addTimeInterval(5)
+        XCTAssertTrue(sharing.holds)
+        clock.addTimeInterval(6)
+        XCTAssertFalse(sharing.holds, "unchanged for \(Int(sharing.staleAfter)) s with no speech: left over, so it lets go")
+        sharing.liveTranscript = { "thank you for" }
+        XCTAssertTrue(sharing.holds, "a new word holds again")
+    }
+
+    func testAStaleTranscriptLetsTheQueuedAnswerPlay() async {
+        var clock = Date(timeIntervalSince1970: 1_000)
+        let sharing = sharing()
+        sharing.now = { clock }
+        sharing.liveTranscript = { "thank you" }
+        speech.holdPoll = { _ in clock.addTimeInterval(3); try await Task.sleep(nanoseconds: 1_000_000) }
+        speech.enqueue("One.", id: UUID())
+        speech.enqueue("Two.", id: UUID())
+        await waitUntilIdle()
+        XCTAssertEqual(clips.played, ["One.", "Two."])
+    }
 }

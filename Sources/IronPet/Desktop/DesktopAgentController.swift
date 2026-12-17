@@ -51,6 +51,35 @@ final class DesktopAgentController {
         agent.mainAsker = asker
         agent.mainAgentName = name
     }
+    /// The name "Passed to <name>" shows: the agent whose chat takes the request.
+    func connectHandoverName(_ name: @escaping () -> String) { agent.handoverAgentName = name }
+
+    /// Gives the desktop agent a way to pass a request to the main chat agent (`hand_over`).
+    func connectHandover(_ send: @escaping (DesktopHandoverRequest) async -> DesktopHandoverResult) {
+        agent.handOver = send
+    }
+
+    /// Shares the room with the chat's voice, which reads the answer of a handed-over request.
+    lazy var sharing: ChatVoiceSharing = {
+        let sharing = ChatVoiceSharing()
+        sharing.userSpeaking = { [weak self] in
+            guard let self else { return false }
+            return self.agent.speechInProgress || self.followUp?.speaking == true
+        }
+        sharing.liveTranscript = { [weak self] in
+            guard let live = self?.live, live.isListening else { return "" }
+            return live.transcript
+        }
+        sharing.ownVoiceSpeaking = { [weak self] in self?.voice.isSpeaking == true }
+        sharing.questionWaiting = { [weak self] in self?.pending != nil }
+        return sharing
+    }()
+    var chatVoice: ChatVoiceLink {
+        get { sharing.link }
+        set { sharing.link = newValue }
+    }
+    var holdsChatVoice: Bool { sharing.holds }
+
     var isAskingMain: Bool { agent.askingMain }
     /// The pet follows this: its animation changes, it never moves.
     var onPresence: (DesktopPresence) -> Void = { _ in }
@@ -184,6 +213,9 @@ final class DesktopAgentController {
         agent.onBargeIn = { [weak self] in
             self?.voiceCut.confirmed()
             self?.voice.stop()
+            // The user talks over the chat's answer: that message stops. Never when the chat is not speaking, since any stop of the shared
+            // speaker silences the rest of a running turn.
+            if self?.chatVoice.isSpeaking() == true { self?.chatVoice.cutMessage() }
         }
         agent.locked = { WakeWordController.screenLocked() }
         agent.modeOn = { [weak self] in self?.mode.isOn == true }
@@ -498,7 +530,7 @@ final class DesktopAgentController {
                 return
             }
             guard let self, self.live === session else { return }
-            let mic = LiveDesktopMic(voiceProcessing: config().desktopControl.speakReplies)
+            let mic = LiveDesktopMic(voiceProcessing: config().desktopControl.speakReplies || chatVoice.canSpeak())
             mic.onSamples = { [weak self, weak session] samples in
                 self?.firstAudio()
                 self?.micLevel(samples)
@@ -649,14 +681,15 @@ final class DesktopAgentController {
     /// resume it after 0.6 s. If the speakers keep pausing it, the cut gives up for this reply and says so in the log.
     private func cutVoice(rms: Float, seconds: Double) {
         let wasDisabled = voiceCut.disabled
-        switch voiceCut.feed(rms: rms, seconds: seconds, voicePlaying: voice.isPlayingAudio) {
-        case .pause: voice.pause()
-        case .resume: voice.resume()
+        switch voiceCut.feed(rms: rms, seconds: seconds, voicePlaying: voice.isPlayingAudio || chatVoice.isPlaying()) {
+        case .pause: voice.pause(); sharing.voiceCutPaused()
+        case .resume: voice.resume(); sharing.voiceCutResumed()
         case .none: break
         }
         if voiceCut.disabled, !wasDisabled {
             Self.log.notice("Voice cut gave up for this reply: the reply paused itself \(DesktopVoiceCut.selfPauseLimit) times with no words after it, so its own sound reaches the microphone (level \(String(format: "%.3f", rms)))")
             voice.resume()
+            chatVoice.resume()
         }
     }
 
@@ -1090,6 +1123,8 @@ final class DesktopAgentController {
     private func ask(_ question: String) async -> Bool {
         resolve(false)
         askedAt = Date()
+        // A clip of the chat's answer that plays now waits until the question is answered. Pieces behind it wait through `holdsChatVoice`.
+        sharing.questionAsked()
         speak(DesktopSpeechPolicy.question(question, speakReplies: config().desktopControl.speakReplies))
         return await withCheckedContinuation { continuation in
             pending = continuation
@@ -1109,6 +1144,7 @@ final class DesktopAgentController {
     private func resolve(_ yes: Bool) {
         guard let continuation = pending else { return }
         pending = nil
+        sharing.questionResolved()
         pendingTimeout?.cancel()
         pendingTimeout = nil
         answer.cancel()

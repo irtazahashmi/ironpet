@@ -28,9 +28,15 @@ final class FakeScreen: DesktopScreen {
     func reset() { resets += 1 }
     var mouseTaken = 0
     func userTookMouse() { mouseTaken += 1 }
+    /// Replaces the tree, for a window the privacy rules refuse.
+    var treeOverride: DesktopTree?
+    func readTree() async -> DesktopTree { reads += 1; return treeOverride ?? DesktopTree(text: tree, count: 3) }
+    /// What a handed-over request carries, and what it asked for.
+    var handover: DesktopHandoverContext?
+    var handoverAsked: [DesktopHandoverWith] = []
+    func handoverContext(with: DesktopHandoverWith) async -> DesktopHandoverContext? { handoverAsked.append(with); return handover }
     var recordingCancels = 0
     func cancelRecording() { recordingCancels += 1 }
-    func readTree() async -> DesktopTree { reads += 1; return DesktopTree(text: tree, count: 3) }
     /// What each text read returns, in order. The last one repeats.
     var textReads: [DesktopLines?] = []
     var textReadCount = 0

@@ -48,7 +48,12 @@ package enum ScreenMCP {
 
     package static let names: Set<String> = Set(tools.compactMap { $0["name"] as? String })
 
-    package struct Failure: Error { let message: String }
+    package struct Failure: Error {
+        let message: String
+        /// The privacy rules refused the window: an excluded app, a password manager, a private window, a denied or unreadable address.
+        /// Not a text match, so a message can change without losing the flag.
+        var refusedByPrivacy = false
+    }
 
     package static func row(_ capture: StoredCapture, _ calendar: Calendar, ref: String? = nil) -> [String: Any] {
         var row: [String: Any] = ["id": capture.id, "time": format(capture.at, calendar), "app": capture.appName, "bundle_id": capture.app,

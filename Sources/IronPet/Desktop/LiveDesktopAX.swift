@@ -250,6 +250,11 @@ final class LiveDesktopAX: DesktopAX {
         AXCaptureSource.element(source.appElement(for: app), "AXFocusedUIElement").map { Box($0) }
     }
 
+    func window(containing element: DesktopElement) -> DesktopElement? {
+        guard let el = ax(element) else { return nil }
+        return AXCaptureSource.element(el, "AXWindow").map { Box($0) }
+    }
+
     func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool {
         if a === b { return true }
         guard let a, let b, let left = ax(a), let right = ax(b) else { return false }

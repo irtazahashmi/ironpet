@@ -1194,6 +1194,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             DesktopMainAsker(send: { question in try await chat.send(SendChatRequest(text: question, origin: origin)).outcome },
                              listen: { handler in chat.onTurn { who, event in if who == origin { handler(event) } } }),
             name: { chat.agentName ?? "the main agent" })
+        // A request the desktop agent hands over goes to the chat of the active agent, as a spoken message does in voice mode.
+        let router = voiceRouter()
+        desktopAgent?.connectHandover { request in await router.handOver(request) }
+        desktopAgent?.connectHandoverName { router.targetName }
+        let speech = self.chat.speech
+        let reading = { [weak self] in self?.api.chats.session(for: self?.api.chats.activeAgentID) }
+        desktopAgent?.chatVoice = ChatVoiceLink(
+            isSpeaking: { speech.isSpeaking },
+            isPlaying: { (speech as? SpeechPlayer)?.isPlayingAudio ?? false },
+            pause: { (speech as? SpeechPlayer)?.pause() },
+            resume: { (speech as? SpeechPlayer)?.resume() },
+            cutMessage: { reading()?.cutReply() },
+            canSpeak: { speech.isEnabled() })
+        (speech as? SpeechPlayer)?.holds = { [weak self] in self?.desktopAgent?.holdsChatVoice ?? false }
         registerLocalClient()
         settingsModel.desktopLog = { [weak self] in
             self?.activity?.events(in: DateInterval(start: Date().addingTimeInterval(-ActivityLog.retention), end: Date().addingTimeInterval(60)), kinds: [.desktopAction]).reversed() ?? []

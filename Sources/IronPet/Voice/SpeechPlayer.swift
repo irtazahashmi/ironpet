@@ -30,7 +30,7 @@ final class SpeechPlayer: ObservableObject {
     private var reader: SpeechChunkReader?
     private var saying: Task<Void, Error>?
     /// Pieces of a turn's reply waiting to play, each already being synthesized.
-    private var queued: [(id: UUID, audio: Task<Data, Error>)] = []
+    private var queued: [(id: UUID, text: String, audio: Task<Data, Error>)] = []
     private var draining: Task<Void, Never>?
     private(set) var stopCount = 0
     /// The lines this player wrote into the echo guard and has not ended.
@@ -41,6 +41,12 @@ final class SpeechPlayer: ObservableObject {
     /// How long the output must be quiet before the next clip needs the lead-in again.
     static let quietAfter: Duration = .seconds(2)
     var sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    /// True while a queued piece must wait for its turn to play: the user speaks, the desktop agent talks, or its question waits. The
+    /// piece stays queued, and nothing is dropped. Checked before each clip. The desktop agent sets it.
+    var holds: () -> Bool = { false }
+    /// How often a held piece checks `holds` again.
+    var holdPoll: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    static let holdInterval: Duration = .milliseconds(50)
     private var lastClipEnded: ContinuousClock.Instant?
 
     init(player: ClipPlaying? = nil) {
@@ -81,8 +87,9 @@ final class SpeechPlayer: ObservableObject {
     /// and the pieces play one at a time in the order they were added. Does not replace what is being read.
     func enqueue(_ text: String, id: UUID) {
         let synthesize = synthesize
-        queued.append((id, Task { try await synthesize(text) }))
-        echoLines.append(DesktopEchoGuard.shared.began(text))
+        // The echo guard hears of the line when its clip starts, not now: a line that waits would count as speaking, and the user's next
+        // sentence as talking over it.
+        queued.append((id, text, Task { try await synthesize(text) }))
         if speakingID == nil {
             speakingID = id
             phase = .preparing
@@ -110,6 +117,11 @@ final class SpeechPlayer: ObservableObject {
             do {
                 let audio = try await piece.audio.value
                 try Task.checkCancellation()
+                while holds() {
+                    try await holdPoll(Self.holdInterval)
+                    try Task.checkCancellation()
+                }
+                echoLines.append(DesktopEchoGuard.shared.began(piece.text))
                 phase = .playing
                 try await playClip(audio)
             } catch is CancellationError {
