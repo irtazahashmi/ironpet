@@ -505,6 +505,14 @@ package final class ChatSession {
     package var onAutomationAnswer: ((String, String) -> Void)?
     /// A turn ended in this thread, so its quiet time starts.
     package var onTurnEnded: ((String) -> Void)?
+    /// Something happened that a voice client may answer or must forget: a reply that was read aloud, or a message sent to this chat.
+    package var onMoved: ((Move) -> Void)?
+    package enum Move: Equatable {
+        /// A turn ended and its reply was read aloud. The text is what was read.
+        case replyRead(String)
+        /// The user, or a client on their behalf, sent a message.
+        case userSent
+    }
     /// The chat has nothing running or queued any more, after the reply was read aloud if it is read. The flag is true when the turn
     /// failed or was stopped. The Mac's spoken messages listen again on it.
     package var onSpokenTurnEnded: ((_ failed: Bool) -> Void)?
@@ -619,6 +627,8 @@ package final class ChatSession {
     private var replyEndedByTool = false
     /// Something of the running turn was actually handed to the speaker, not skipped.
     private var turnSpoke = false
+    /// The sentences of this turn that were read aloud.
+    private var turnSpokenText: [String] = []
     /// True once an approval card was shown during the running turn. The user took part, so a quiet reply stays visible.
     private var turnAskedApproval = false
     /// True during a call or a meeting recording, when a reply is not read aloud on its own. Set by `AppDelegate`.
@@ -1170,6 +1180,7 @@ package final class ChatSession {
                               voiceInput: Bool = false) -> LocalSend {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty || !files.isEmpty, isLocalThread else { return .ignored }
+        onMoved?(.userSent)
         speech.stop()
         // This stop ends the reading of the turn before it. A steered message joins the running turn, whose reply is read again.
         turnSpeechStops = speech.stopCount
@@ -1246,6 +1257,7 @@ package final class ChatSession {
         replyCut = false
         replyEndedByTool = false
         turnSpoke = false
+        turnSpokenText = []
         turnAskedApproval = false
         if let client { onTurn?(client, .started) }
         automationRun = automation
@@ -1489,6 +1501,7 @@ package final class ChatSession {
             onTurn?(origin, .failed("This chat runs on another device."))
             return
         }
+        onMoved?(.userSent)
         guard !isRunning else {
             queue.append(QueuedMessage(text: prompt, attachments: files, origin: origin, reply: reply, readAloudBySender: readAloud, voiceInput: voiceInput))
             onTurn?(origin, .queued)
@@ -1981,6 +1994,7 @@ package final class ChatSession {
                 onAttention?(error == nil ? "\(name) finished your task" : "\(name)'s task failed")
             }
             turnSpeaks = false
+            if error == nil, turnSpoke { onMoved?(.replyRead(turnSpokenText.joined(separator: " "))) }
             if error == nil { sendNextQueued() } else { restoreQueue(reason: "The turn before it failed, so this message did not run.") }
             if error != nil || (!isRunning && queue.isEmpty) { onSpokenTurnEnded?(error != nil) }
             rolloverIfDue()
@@ -2000,6 +2014,7 @@ package final class ChatSession {
         let id = items.last { if case .assistant = $0.kind { true } else { false } }?.id ?? UUID()
         for piece in pieces {
             turnSpoke = true
+            turnSpokenText.append(piece)
             try? speech.enqueue(piece, id: id)
         }
     }

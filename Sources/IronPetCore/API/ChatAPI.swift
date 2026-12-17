@@ -668,6 +668,7 @@ package final class ChatAPI {
     private var listeners: [UUID: (ChatOrigin, ChatTurnEvent) -> Void] = [:]
     private var pieceListeners: [UUID: (ChatOrigin, String?) -> Void] = [:]
     private var formListeners: [UUID: () -> Void] = [:]
+    private var moveListeners: [UUID: (ChatSession.Move) -> Void] = [:]
     private var backgroundListeners: [UUID: (BackgroundPermissions.Request?, UUID?, BackgroundPermissions.Outcome?) -> Void] = [:]
     private var stopBackground: (() -> Void)?
 
@@ -708,6 +709,10 @@ package final class ChatAPI {
             guard let self else { return }
             for listener in Array(pieceListeners.values) { listener(origin, piece) }
         }
+        session.onMoved = { [weak self] move in
+            guard let self else { return }
+            for listener in Array(moveListeners.values) { listener(move) }
+        }
         session.onFormsChanged = { [weak self] in
             guard let self else { return }
             for listener in Array(formListeners.values) { listener() }
@@ -746,6 +751,17 @@ package final class ChatAPI {
         formListeners[id] = listener
         return { [weak self] in self?.formListeners[id] = nil }
     }
+
+    /// Hears that a reply was read aloud when its turn ended, and that a message was sent to this chat.
+    @discardableResult
+    package func onMoved(_ listener: @escaping (ChatSession.Move) -> Void) -> () -> Void {
+        let id = UUID()
+        moveListeners[id] = listener
+        return { [weak self] in self?.moveListeners[id] = nil }
+    }
+
+    /// What the chat waits for right now, read at once: tool approvals of this chat and the forms that are open.
+    package func waiting() -> (approvals: Int, forms: [ChatFormInfo]) { (session.approvals.count, currentForms) }
 
     /// Forgets an origin's queued messages and the answer it was waiting for.
     package func cancel(from origin: ChatOrigin) async { session.cancel(from: origin) }

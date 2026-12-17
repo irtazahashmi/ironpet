@@ -1198,6 +1198,33 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let router = voiceRouter()
         desktopAgent?.connectHandover { request in await router.handOver(request) }
         desktopAgent?.connectHandoverName { router.targetName }
+        // A spoken answer to a question the main agent asked goes to its chat. The active agent's chat is the one that is read aloud.
+        desktopAgent?.connectFollowUps(
+            waiting: { [weak self] in
+                guard let self, let active = try? self.api.chats.api(for: self.api.chats.activeAgentID) else { return .nothing }
+                let waiting = active.waiting()
+                return DesktopMainWaiting.from(approvals: waiting.approvals, forms: waiting.forms)
+            },
+            send: { [weak self] answer in
+                guard let self else { return }
+                switch answer {
+                case .words(let text): router.routeSpoken(text)
+                case .choice(let form, let field, let value):
+                    guard let active = try? self.api.chats.api(for: self.api.chats.activeAgentID) else { return }
+                    Task {
+                        try? await active.answerForm(AnswerFormRequest(id: form, field: field, value: .one(value)))
+                        try? await active.submitForm(form)
+                    }
+                case .tell: break
+                }
+            })
+        api.chats.onMoved = { [weak self] agent, move in
+            guard let self, agent == self.api.chats.activeAgentID else { return }
+            switch move {
+            case .replyRead(let text): self.desktopAgent?.mainReplyRead(text)
+            case .userSent: self.desktopAgent?.mainChatMoved()
+            }
+        }
         let speech = self.chat.speech
         let reading = { [weak self] in self?.api.chats.session(for: self?.api.chats.activeAgentID) }
         desktopAgent?.chatVoice = ChatVoiceLink(

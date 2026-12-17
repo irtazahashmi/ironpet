@@ -59,6 +59,21 @@ final class DesktopAgentController {
         agent.handOver = send
     }
 
+    /// Lets a spoken answer reach the main agent: what its chat waits for, and how an answer is sent (words, a choice, or a notice).
+    func connectFollowUps(waiting: @escaping () -> DesktopMainWaiting, send: @escaping (DesktopMainAnswer) -> Void) {
+        agent.mainWaiting = waiting
+        sendToMain = send
+    }
+    private var sendToMain: (DesktopMainAnswer) -> Void = { _ in }
+
+    /// A reply of the main agent was read aloud. When it ends with a question, a short answer goes to it.
+    func mainReplyRead(_ text: String) {
+        agent.mainQuestion = DesktopMainQuestion.ending(text, at: Date())
+    }
+
+    /// Something was sent to the main agent's chat, so its last question is no longer the one the user means.
+    func mainChatMoved() { agent.mainQuestion = nil }
+
     /// Shares the room with the chat's voice, which reads the answer of a handed-over request.
     lazy var sharing: ChatVoiceSharing = {
         let sharing = ChatVoiceSharing()
@@ -590,6 +605,8 @@ final class DesktopAgentController {
             self?.model.title = "Listening…"
             self?.refresh()
         }
+        session.isAnswer = { [weak self] words in self?.agent.mainAnswer(for: words) != nil }
+        session.onAnswer = { [weak self] words in self?.sentence(words, heardAt: Date()) }
         session.onCaption = { [weak self] words in self?.model.detail = words }
         session.onSpeechEnd = { [weak self] in self?.speechEnded() }
         session.onFinish = { [weak self] result in self?.liveFinished(result) }
@@ -730,10 +747,27 @@ final class DesktopAgentController {
         switch heard {
         case .retry: model.onRetry()
         case .answered(let yes): resolve(yes)
+        case .toMain(let answer): answerMain(answer)
         case .stopped(let rest): if !rest.isEmpty { startFollowUpRequest(rest) }
         case .request(let request): startFollowUpRequest(request)
         case .paused, .queued, .ignored: break
         }
+    }
+
+    /// A spoken answer for the main agent: its words, a choice in its form, or a notice that says what to click. The log holds no words.
+    private func answerMain(_ answer: DesktopMainAnswer) {
+        switch answer {
+        case .words: Self.log.notice("A spoken answer went to the main agent")
+        case .choice: Self.log.notice("A spoken choice answered the main agent's form")
+        case .tell: Self.log.notice("A spoken answer was not sent: the main agent waits for a click")
+        }
+        if case .tell(let notice) = answer {
+            model.detail = notice
+            speak(notice)
+            refresh()
+            return
+        }
+        sendToMain(answer)
     }
 
     /// A request from the open microphone, after the one that is winding down has ended. Esc, the shortcut and the x end it before it

@@ -73,6 +73,8 @@ package enum DesktopHeard: Equatable {
     case request(String)
     /// "try again" while the Failed capsule shows.
     case retry
+    /// An answer to the main agent. The app sends it, or says what to click.
+    case toMain(DesktopMainAnswer)
 }
 
 /// A sentence the user said while a request ran, kept until the model reads it.

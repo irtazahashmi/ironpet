@@ -134,6 +134,11 @@ package final class DesktopLiveSession {
     package var cancelRequest: () -> Void = {}
     /// The words heard so far, for the caption.
     package var onCaption: (String) -> Void = { _ in }
+    /// Whether the words so far answer a question of the main agent, such as a lone "yes". Such a sentence is no request: it ends the
+    /// session at the final pause, with no model request, and `onAnswer` gets it.
+    package var isAnswer: (String) -> Bool = { _ in false }
+    /// The sentence that answers the main agent's question.
+    package var onAnswer: (String) -> Void = { _ in }
     /// Called once when the microphone can stop.
     package var onSpeechEnd: () -> Void = {}
     /// Called once with how the request ended.
@@ -376,6 +381,16 @@ package final class DesktopLiveSession {
 
     private func considerEnding(quiet: Double) {
         guard !busy else { return }
+        // "yes" to the main agent's question: no request starts for it, and no early model request waits for the pause.
+        if ran.isEmpty, !DesktopFastPath.normalize(text).isEmpty, isAnswer(text) {
+            if let guess { drop(guess) }
+            if quiet >= Self.finalSilence {
+                let answer = text
+                end(.init(kind: .ignored, path: "answer", summary: "Answered the main agent."))
+                onAnswer(answer)
+            }
+            return
+        }
         let clauses = DesktopClauses.split(text)
         if clauses.isEmpty {
             if quiet >= Self.finalSilence { end(.init(kind: .ignored, path: "ignored", summary: "Heard no request.")) }
