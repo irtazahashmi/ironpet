@@ -1028,6 +1028,13 @@ package final class DesktopAgent {
         return DesktopToolResult(text: text, isError: isError, how: "asked the main agent")
     }
 
+    /// The model's one-line reason for a hand-over, on one line and at most 120 characters.
+    static func handOverReason(_ value: Any?) -> String {
+        let flat = ((value as? String) ?? "").split(whereSeparator: \.isNewline).joined(separator: " ")
+            .trimmingCharacters(in: .whitespaces)
+        return flat.isEmpty ? "no reason given" : String(flat.prefix(120))
+    }
+
     /// `hand_over`: passes the user's own words to the main chat agent, with the front window as context when the privacy rules allow one,
     /// and ends the request. The model writes no text of it. A request the chat started waits for this one, so it cannot hand over to it.
     private func handOverCall(_ call: DesktopToolCall) async -> DesktopToolResult {
@@ -1060,7 +1067,9 @@ package final class DesktopAgent {
             shotOwed = false
             let summary = "Passed to \(name)"
             finished = summary
-            memoryActions.append("passed the request to \(name)")
+            let line = "passed the request to \(name): \(Self.handOverReason(call.args["reason"]))"
+            memoryActions.append(line)
+            activity.action(line)
             return DesktopToolResult(text: "ok. The request is with \(name). Your part is over.", finished: summary, how: "handed over")
         }
     }

@@ -207,6 +207,42 @@ final class DesktopHandoverTests: XCTestCase {
         XCTAssertEqual(sent.first?.words, "check my email\nand also the calendar")
     }
 
+    // MARK: Reason and prompt
+
+    func testTheHandOverReasonGoesIntoTheActivityLine() async {
+        _ = make([[call("hand_over", ["reason": "needs a fact from memory"])]])
+        _ = await run("what did I decide about the launch")
+        let actions = agent.activity.entries(at: Date()).first?.actions ?? []
+        XCTAssertEqual(actions.filter { $0.contains("passed the request to") }, ["passed the request to Ghost: needs a fact from memory"], "\(actions)")
+    }
+
+    func testAHandOverWithoutAReasonStillPassesAndSaysSo() async {
+        _ = make([[call("hand_over")]])
+        let result = await run("check my email")
+        XCTAssertEqual(result.summary, "Passed to Ghost")
+        let actions = agent.activity.entries(at: Date()).first?.actions ?? []
+        XCTAssertTrue(actions.contains("passed the request to Ghost: no reason given"), "\(actions)")
+    }
+
+    func testALongReasonIsFlattenedAndClipped() {
+        let reason = DesktopAgent.handOverReason("line one\nline two " + String(repeating: "x", count: 200))
+        XCTAssertFalse(reason.contains("\n"))
+        XCTAssertEqual(reason.count, 120)
+    }
+
+    func testThePromptLetsTheAgentDoOnScreenWorkItself() {
+        let prompt = DesktopAgentPrompt.system
+        for text in ["an explanation or an answer", "a tool or access you lack", "you do not know how"] {
+            XCTAssertTrue(prompt.contains(text), text)
+        }
+        let handOverText = DesktopAgentTools.all.first { $0.name == "hand_over" }?.description ?? ""
+        for text in [prompt, handOverText] {
+            XCTAssertFalse(text.contains("mail, calendar"))
+            XCTAssertFalse(text.contains("lunchtime"))
+            XCTAssertNil(text.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression), "no clock times")
+        }
+    }
+
     // MARK: S7
 
     func testARefusedWindowStillLetsTheRequestReachTheModel() async {
