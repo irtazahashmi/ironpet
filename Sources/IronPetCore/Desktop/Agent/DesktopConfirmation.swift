@@ -20,10 +20,12 @@ package enum DesktopConfirmation {
 
     /// Why `call` needs the user's yes first, or nil. `label` is what the target element shows, `secure` whether it is a password field.
     package static func reason(for call: DesktopToolCall, label: String, secure: Bool) -> String? {
+        // A password field is refused by the service without a question, for the text tools.
+        if DesktopTextTools.names.contains(call.name), secure { return nil }
         if call.needsConfirmation { return "the model marked it as sending, deleting, paying or entering a password" }
         if secure { return "it types into a password field" }
         switch call.name {
-        case "press", "click", "click_at", "set_value", "type_text", "drag":
+        case "press", "click", "click_at", "set_value", "type_text", "edit_text", "drag":
             if let word = riskyWord(in: label) { return "the element says \"\(word)\"" }
         case "key":
             let combo = (call.args["combo"] as? String ?? "").lowercased().replacingOccurrences(of: " ", with: "")
@@ -37,7 +39,7 @@ package enum DesktopConfirmation {
     /// Whether the only reason `call` asks is a label that says send. The service then asks its own question about the message and the
     /// person, so the pill's generic one is dropped and the user is asked once.
     package static func onlySendsMessage(_ call: DesktopToolCall, label: String, secure: Bool) -> Bool {
-        guard !call.needsConfirmation, !secure, ["press", "click", "click_at", "set_value", "type_text", "drag"].contains(call.name) else { return false }
+        guard !call.needsConfirmation, !secure, ["press", "click", "click_at", "set_value", "type_text", "edit_text", "drag"].contains(call.name) else { return false }
         guard let word = riskyWord(in: label) else { return false }
         return ["send", "sends", "sending"].contains(word)
     }
@@ -47,6 +49,7 @@ package enum DesktopConfirmation {
     package static func question(for call: DesktopToolCall, label: String, secure: Bool, payment: DesktopPayment? = nil) -> String {
         if let payment, !secure, DesktopPayment.isPayControl(label) { return payment.question }
         switch call.name {
+        case "edit_text": return "Change the text in \(label.isEmpty ? "this field" : "\"\(clip(label, 40))\"")?"
         case "type_text", "set_value": return secure ? "Type into a password field?" : "Type \"\(clip(call.args["text"] as? String ?? "", 40))\"?"
         case "key": return "Press \(call.args["combo"] as? String ?? "this key")?"
         default: return label.isEmpty ? "Do this?" : "Press \"\(clip(label, 40))\"?"

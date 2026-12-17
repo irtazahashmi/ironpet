@@ -149,6 +149,7 @@ package enum DesktopAgentTools {
                                     "done": ["type": "array", "items": ["type": "integer"]], "not_found": ["type": "array", "items": ["type": "integer"]],
                                     "reason": ["type": "string", "description": "why the not_found parts were not found"], "current": ["type": "integer"]],
                        required: []),
+    ] + DesktopTextTools.all + [
         DesktopToolDef(name: "done", description: "Finish. summary is one short sentence for the user, or up to three when they asked a question. Call it when the request is done or you are stuck. Never say an edit worked when its last result was an error or the value read back did not change.",
                        properties: ["summary": ["type": "string"]], required: ["summary"]),
     ]
@@ -180,6 +181,9 @@ package enum DesktopAgentPrompt {
     - When open_app or focus_window fails, say plainly in done that it did not open or switch, and why. Never report it as done.
     - A control that only shows on hover: hover over its row or element, then read the new tree. A context menu: show_menu. An element may list \"actions:\" such as ShowMenu or Increment.
     - When a result says nothing changed on screen, the press or click did not work. Try another way or tell the user, do not report it as done.
+    - To change part of a text, use edit_text with the passage and the new text, not set_value, which replaces the whole value. Read the text first with read_text when the tree cuts it. \
+    When edit_text finds the passage more than once, quote more text around the one the user meant, or ask. After an error never say the edit worked. \
+    Editing text that is open in the front window is a screen action for you, whether the request is about mail, a note, a file or code.
     - Use screenshot only when the tree cannot tell you what you need. click and click_at are fallbacks for when press fails.
     - Set needs_confirmation=true on any action that deletes something, pays or buys, or types a password. The user will be asked first. \
     A message to a person (Return in a message field, submit=true, a Send button, a reaction) is asked about by the app itself, with the text and the recipient, \
