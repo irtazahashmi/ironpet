@@ -25,7 +25,8 @@ package enum ZoomRosterParser {
             if let tile = tile(node, text) { tiles.append(tile) } else { unreadable = true }
         }
         guard !unreadable, !tiles.isEmpty else { return nil }
-        return CallRoster(tiles: tiles, localName: localName(in: windows))
+        return CallRoster(tiles: tiles, localName: localName(in: windows),
+                          windowFrame: meeting.width > 0 && meeting.height > 0 ? meeting.frame : nil)
     }
 
     private static func tile(_ node: CallNode, _ text: String) -> CallTile? {

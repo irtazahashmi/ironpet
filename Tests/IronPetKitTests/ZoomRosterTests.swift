@@ -36,6 +36,7 @@ final class ZoomRosterTests: XCTestCase {
         let roster = try XCTUnwrap(read(ZoomFixtures.galleryThree))
         let tile = try XCTUnwrap(roster.tiles.first { $0.name == "Tomas Berg" })
         XCTAssertEqual(tile.frame, CallFrame(x: 1160, y: 735, width: 1120, height: 630))
+        XCTAssertEqual(roster.windowFrame, CallFrame(x: 0, y: 31, width: 3440, height: 1409))
     }
 
     func testGalleryWithNobodyUnmutedNamesNoOne() throws {

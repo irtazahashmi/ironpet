@@ -195,7 +195,7 @@ When you record the Zoom app with **Recognise speakers in meetings** on, ironpet
 A voice with no stored voiceprint and no name from you gets the name Zoom showed while it spoke, when that name covers more than half of the voice's speaking time.
 
 - **Speaker view.** Zoom promotes the person talking to the large tile, so ironpet uses that tile's name when their microphone is on. Zoom never promotes you.
-- **Gallery view.** Zoom marks no speaker. ironpet uses a name only when exactly one other participant has a microphone on.
+- **Gallery view.** Zoom draws a green frame around the tile of the person talking, and ironpet uses that tile's name. When the frame is on no tile or on two, ironpet falls back to a name only when exactly one other participant has a microphone on. Finding the frame needs the Screen Recording permission ironpet already uses for screen reading, and ironpet never asks for it here. Without it, only the fallback applies. About once a second during the recording, ironpet takes a picture of the Zoom meeting window in memory, reads a few pixels along each tile's edge, and drops the picture. It saves and sends no picture.
 - **Otherwise.** The voice stays `Speaker N`. ironpet never guesses a name: a window it cannot read, a tile it does not understand, two participants speaking, or a name that is not a clear majority all leave the voice unnamed.
 
 A stored voiceprint always wins, and a name you give is never replaced. Names must match exactly, so "Tomas" and "Tomás" are two people. This works with Zoom set to English, because ironpet reads Zoom's English labels. Teams and Google Meet in Chrome are not read yet.

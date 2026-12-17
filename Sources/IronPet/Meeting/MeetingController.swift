@@ -351,7 +351,7 @@ final class MeetingController: ObservableObject {
 
     /// Reads the call app's window once a second and records who it showed as speaking.
     private func startRoster(_ reader: CallRosterReading, since start: Date) {
-        let sampler = CallRosterSampler(reader: reader)
+        let sampler = CallRosterSampler(reader: reader, frameReader: reader is ZoomRosterReader ? ZoomSpeakerFrameReader() : nil)
         rosterSampler = sampler
         let started = generation
         sampler.start { [weak self] at, speaker in
