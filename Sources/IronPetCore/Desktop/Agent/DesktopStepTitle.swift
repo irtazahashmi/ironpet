@@ -22,6 +22,10 @@ package enum DesktopStepTitle {
         case "set_value", "type_text":
             if secure { return "Filling in a field" }
             return shown.isEmpty ? "Typing" : "Typing into \u{201C}\(shown)\u{201D}"
+        case "edit_text":
+            if secure { return "Filling in a field" }
+            return shown.isEmpty ? "Editing the text" : "Editing \u{201C}\(shown)\u{201D}"
+        case "read_text": return "Reading the text"
         case "key":
             let combo = clean(call.args["combo"] as? String ?? "")
             return combo.isEmpty ? "Pressing a key" : "Pressing \(combo)"

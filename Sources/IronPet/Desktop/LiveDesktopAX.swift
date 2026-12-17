@@ -250,11 +250,6 @@ final class LiveDesktopAX: DesktopAX {
         AXCaptureSource.element(source.appElement(for: app), "AXFocusedUIElement").map { Box($0) }
     }
 
-    func selectedText(of element: DesktopElement) -> String? {
-        guard let el = ax(element) else { return nil }
-        return AXCaptureSource.string(el, "AXSelectedText")
-    }
-
     func window(containing element: DesktopElement) -> DesktopElement? {
         guard let el = ax(element) else { return nil }
         return AXCaptureSource.element(el, "AXWindow").map { Box($0) }
@@ -504,7 +499,7 @@ final class LiveDesktopAX: DesktopAX {
         return .posted(cursorMoved: false)
     }
 
-    private func ax(_ element: DesktopElement) -> AXUIElement? { (element as? Box)?.element }
+    func ax(_ element: DesktopElement) -> AXUIElement? { (element as? Box)?.element }
 }
 
 /// The real pointer. Events go to the HID tap, so the window server and the apps see a user's mouse: drag tracking in many apps follows the real

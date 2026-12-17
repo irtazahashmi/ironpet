@@ -86,6 +86,9 @@ public final class StandaloneDatabase: @unchecked Sendable {
         .init(647, "phone: the host of each synced dashboard") { db in
             try db.script("ALTER TABLE standalone_dashboards ADD COLUMN host TEXT;")
         },
+        .init(649, "phone: the notes typed about a meeting") { db in
+            try db.script("ALTER TABLE standalone_meetings ADD COLUMN notes TEXT;")
+        },
     ]
 
     /// Memory in the Mac's model (`memory_entities` and `memory_claims`), with the ids pages had before as second names, and the

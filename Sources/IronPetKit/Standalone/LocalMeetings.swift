@@ -50,16 +50,20 @@ public struct LocalMeeting: Codable, Equatable, Identifiable, Sendable {
     public var title: String?
     /// `transcript.md` of a meeting another device recorded, as that device logged it. Such a meeting has no `lines` or `speakers` here.
     public var syncedTranscript: String?
+    /// What the user typed about the meeting, on any device.
+    public var notes: String?
 
     /// A meeting this phone recorded and has not processed: no text, no summary and no reason for none. It waits for the device that
     /// processes it, which sends the text back through sync.
     public var isWaiting: Bool { lines.isEmpty && summary == nil && summaryError == nil && syncedTranscript == nil }
 
     public init(id: String, startedAt: Date, duration: TimeInterval, lines: [Line], speakers: [Speaker], summary: String? = nil, summaryError: String? = nil,
-                recorder: String? = nil, ref: String? = nil, title: String? = nil, syncedTranscript: String? = nil) {
+                recorder: String? = nil, ref: String? = nil, title: String? = nil, syncedTranscript: String? = nil,
+                notes: String? = nil) {
         self.id = id; self.startedAt = startedAt; self.duration = duration; self.lines = lines; self.speakers = speakers
         self.summary = summary; self.summaryError = summaryError
         self.recorder = recorder; self.ref = ref; self.title = title; self.syncedTranscript = syncedTranscript
+        self.notes = notes
     }
 
     /// `transcript.md` as the Mac writes it.
@@ -83,7 +87,9 @@ public final class LocalMeetingStore: @unchecked Sendable {
 
     public init(database: StandaloneDatabase) { self.database = database.database }
 
-    static let columns = "id, started_at, duration, lines, speakers, summary, summary_error, recorder, title, transcript, ref"
+    /// The columns of migration 641, which logs every meeting before later columns exist.
+    static let columnsBeforeNotes = "id, started_at, duration, lines, speakers, summary, summary_error, recorder, title, transcript, ref"
+    static let columns = columnsBeforeNotes + ", notes"
 
     public func meetings() -> [LocalMeeting] {
         do {
@@ -131,6 +137,16 @@ public final class LocalMeetingStore: @unchecked Sendable {
         }
     }
 
+    /// Saves the notes of a meeting, whichever device recorded it. Only the notes are logged.
+    public func setNotes(id: String, _ notes: String) {
+        perform("save the notes of a meeting") { db in
+            guard let row = try db.rows("SELECT ref, notes FROM standalone_meetings WHERE id = ?", [id]).first, let ref = row[0] as? String,
+                  notes != (row[1] as? String ?? "") else { return }
+            try db.execute("UPDATE standalone_meetings SET notes = ? WHERE id = ?", [notes, id])
+            try SyncLog.log(db, SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: [(MeetingNotes.field, notes)]), agent: .default)
+        }
+    }
+
     /// Updates one meeting in one transaction.
     func update(id: String, _ change: (inout LocalMeeting) -> Void) -> LocalMeeting? {
         var updated: LocalMeeting?
@@ -165,13 +181,14 @@ public final class LocalMeetingStore: @unchecked Sendable {
         let recorder = meeting.recorder ?? node
         let ref = try meeting.ref ?? (db.rows("SELECT ref FROM standalone_meetings WHERE id = ?", [meeting.id]).first?.first as? String) ?? newRef()
         try db.execute("""
-            INSERT INTO standalone_meetings(id, started_at, duration, lines, speakers, summary, summary_error, recorder, title, transcript, ref)
-            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO standalone_meetings(id, started_at, duration, lines, speakers, summary, summary_error, recorder, title, transcript, ref, notes)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET started_at = excluded.started_at, duration = excluded.duration, lines = excluded.lines,
                 speakers = excluded.speakers, summary = excluded.summary, summary_error = excluded.summary_error, recorder = excluded.recorder,
-                title = excluded.title, transcript = excluded.transcript, ref = excluded.ref
+                title = excluded.title, transcript = excluded.transcript, ref = excluded.ref,
+                notes = excluded.notes
             """, [meeting.id, meeting.startedAt.timeIntervalSince1970, meeting.duration, lines, speakers, meeting.summary, meeting.summaryError,
-                  recorder, meeting.title, meeting.syncedTranscript, ref])
+                  recorder, meeting.title, meeting.syncedTranscript, ref, meeting.notes])
         guard let recorder, recorder == node else { return }
         try SyncLog.log(db, snapshot(meeting, ref: ref, recorder: recorder), agent: .default)
     }
@@ -183,7 +200,7 @@ public final class LocalMeetingStore: @unchecked Sendable {
 
     /// Logs every meeting again, under its `ref`, so the log has the fields of this version (migration 641). Before this version a
     /// meeting was logged under its recording id, which no other device could match with its own meeting: that record is deleted.
-    static func logAll(_ db: Database.Connection, columns: String = LocalMeetingStore.columns) throws {
+    static func logAll(_ db: Database.Connection, columns: String = LocalMeetingStore.columnsBeforeNotes) throws {
         for row in try db.rows("SELECT \(columns) FROM standalone_meetings") {
             if let id = row[0] as? String, try !db.rows("SELECT 1 FROM sync_changes WHERE record_type = ? AND record_id = ? LIMIT 1", [SyncLog.meeting, id]).isEmpty {
                 try SyncLog.logDelete(db, SyncLog.meeting, id, agent: .default)
@@ -202,6 +219,8 @@ public final class LocalMeetingStore: @unchecked Sendable {
         // The marker of a meeting this phone processed. A waiting meeting, and one another device processed (its text came by sync),
         // leave the field to the device that claimed it.
         if !meeting.isWaiting, meeting.syncedTranscript == nil { fields.append((MeetingProcessing.processedByField, recorder)) }
+        // No notes logs nothing, so a meeting saved again never clears notes another device typed.
+        if let notes = meeting.notes { fields.append((MeetingNotes.field, notes)) }
         return SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: fields)
     }
 
@@ -212,7 +231,7 @@ public final class LocalMeetingStore: @unchecked Sendable {
               let speakers = (row[4] as? String).flatMap({ try? decoder.decode([LocalMeeting.Speaker].self, from: Data($0.utf8)) }) else { return nil }
         return LocalMeeting(id: id, startedAt: Date(timeIntervalSince1970: started), duration: duration, lines: lines, speakers: speakers,
                             summary: row[5] as? String, summaryError: row[6] as? String, recorder: row[7] as? String, ref: row[10] as? String,
-                            title: row[8] as? String, syncedTranscript: row[9] as? String)
+                            title: row[8] as? String, syncedTranscript: row[9] as? String, notes: row.count > 11 ? row[11] as? String : nil)
     }
 }
 
@@ -256,6 +275,8 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
     private let voiceSync: SyncVoices?
     private let removeFillerWords: @Sendable () -> Bool
     private let vocabulary: SpokenVocabulary
+    private let notes: @Sendable (String) -> String
+    public var acceptsNotesWithoutAudio: Bool { true }
     private let audio: PhoneMeetingAudio?
     private let audioEncoder: (any MeetingAudioEncoding)?
     private let place: @Sendable () async -> MeetingProcessingSetting.Choice
@@ -273,6 +294,7 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
                 makeSummarizer: @escaping @Sendable () -> MeetingSummarizer?, voicesURL: URL? = nil,
                 voiceKey: (@Sendable () -> Data?)? = nil, voices sharedVoices: StandaloneVoices? = nil,
                 removeFillerWords: @escaping @Sendable () -> Bool = { true }, vocabulary: SpokenVocabulary = .none,
+                notes: @escaping @Sendable (String) -> String = { _ in "" },
                 audio: PhoneMeetingAudio? = nil, audioEncoder: (any MeetingAudioEncoding)? = nil,
                 place: @escaping @Sendable () async -> MeetingProcessingSetting.Choice = { .thisPhone }) {
         work = directory
@@ -285,6 +307,7 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
         self.makeSummarizer = makeSummarizer
         self.removeFillerWords = removeFillerWords
         self.vocabulary = vocabulary
+        self.notes = notes
         if let sharedVoices {
             voices = sharedVoices.store
             voiceSync = sharedVoices.sync
@@ -328,9 +351,18 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
         // Checked first, so a retry while the database is unavailable makes no summary request.
         guard meetings.isAvailable else { throw AgentError("The meeting could not be saved on the phone.") }
         let folder = work.appendingPathComponent(id, isDirectory: true)
+        let typed = MeetingNotes.meaningful(notes(id))
+        if count == 0 {
+            // Notes and no audio: nothing to transcribe here or on the host, and the notes are kept.
+            let empty = LocalMeeting(id: id, startedAt: startedAt, duration: 0, lines: [], speakers: [], summaryError: "No audio was recorded.", notes: typed)
+            guard meetings.save(empty) else { throw AgentError("The meeting could not be saved on the phone.") }
+            return
+        }
         if await handsOver() {
             // No text yet: the meeting is saved as waiting, and the job host (`MeetingProcessingHost`) fills it in after the audio syncs.
-            let waiting = LocalMeeting(id: id, startedAt: startedAt, duration: Double(count * MeetingRecordingFormat.chunkSeconds), lines: [], speakers: [])
+            // The notes are saved in the same write, so the host has them by the time it can claim the meeting.
+            let waiting = LocalMeeting(id: id, startedAt: startedAt, duration: Double(count * MeetingRecordingFormat.chunkSeconds), lines: [], speakers: [],
+                                       notes: typed)
             guard meetings.save(waiting) else { throw AgentError("The meeting could not be saved on the phone.") }
             keepAudio(of: id, chunks: count, in: folder)
             try? FileManager.default.removeItem(at: folder)
@@ -371,11 +403,11 @@ public final class LocalMeetingProcessor: MeetingRecordingTransport, @unchecked 
         }
         var meeting = LocalMeeting(
             id: id, startedAt: startedAt, duration: Double(count * MeetingRecordingFormat.chunkSeconds), lines: finished,
-            speakers: table.speakers.map { .init(id: $0.id, name: $0.name, seconds: $0.seconds, centroid: $0.centroid) })
+            speakers: table.speakers.map { .init(id: $0.id, name: $0.name, seconds: $0.seconds, centroid: $0.centroid) }, notes: typed)
         if finished.isEmpty {
             meeting.summaryError = "Nobody was heard in this recording."
         } else if let summarizer = makeSummarizer() {
-            do { meeting.summary = try await summarizer.summarize(transcript: meeting.transcript) } catch { meeting.summaryError = Self.reason(error) }
+            do { meeting.summary = try await summarizer.summarize(transcript: meeting.transcript, notes: typed) } catch { meeting.summaryError = Self.reason(error) }
         } else {
             meeting.summaryError = "Connect a model in Settings to get a summary."
         }

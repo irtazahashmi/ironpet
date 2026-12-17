@@ -126,9 +126,17 @@ struct SessionsPreview: View {
         if ProcessInfo.processInfo.arguments.contains("--preview-settings") {
             // Settings of a phone paired with a computer.
             NavigationStack { PhoneOwnSettingsView(app: seeded.app, agent: seeded.agent, sync: seeded.sync) }
+        } else if ProcessInfo.processInfo.arguments.contains("--preview-meeting-detail") {
+            // The page of "Release planning", with its notes. Needs `--preview-meetings` for the sample meetings.
+            NavigationStack { StandaloneMeetingDetail(model: seeded.agent.meetingsModel, meetingID: "synced-1") }
         } else if ProcessInfo.processInfo.arguments.contains("--preview-meetings") {
             // The Meetings screen on its own, with the sample meetings of `seedMeetings`.
             NavigationStack { StandaloneMeetingsView(agent: seeded.agent, sync: seeded.sync) }
+                .onAppear {
+                    if ProcessInfo.processInfo.arguments.contains("--preview-meeting-recording") {
+                        seeded.agent.meetingRecorder.loadPreview(notes: "- ship Friday, not Monday\n- ask Ana about pricing")
+                    }
+                }
         } else if ProcessInfo.processInfo.arguments.contains("--preview-pairing-summary") {
             // The sheet after a first sync with the MacBook Pro, with sample counts.
             StandaloneContent(agent: seeded.agent, voice: seeded.voice, sync: seeded.sync).pairingSummarySheet(seeded.sync)
@@ -165,6 +173,7 @@ struct SessionsPreview: View {
                          title: title, syncedTranscript: "# Meeting\n[10:30:05] Me: Shall we ship on Friday?\n[10:31:40] Them: Yes.\n")
         }
         agent.meetings.save(synced("synced-1", ref: arrived, title: "Release planning", summary: "Ship on Friday.", ago: 3600))
+        agent.meetings.setNotes(id: "synced-1", "- ship Friday, not Monday\n- ask Ana about pricing")
         agent.meetings.save(synced("synced-2", ref: waiting, title: "Design review", summary: "Keep Settings in its own window.", ago: 90_000))
         let speech: [Int16] = (0..<WAV.sampleRate * 95).map { index in
             let frequency: Double = 180 + Double(index % 16_000) / 80

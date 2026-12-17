@@ -82,6 +82,28 @@ final class MeetingRecorderTests: XCTestCase {
         for _ in 0..<300 where !condition() { try await Task.sleep(nanoseconds: 10_000_000) }
     }
 
+    /// #919: what is typed while the phone records is on disk at once, and a relaunch after the app was killed still has it.
+    func testNotesTypedWhileRecordingSurviveTheAppBeingKilled() async throws {
+        let folder = dir.appendingPathComponent("recordings")
+        let queue = MeetingRecordingQueue(folder: folder)
+        let mic = ScriptedMic()
+        let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: FakeActivity())
+        recorder.start()
+        try await wait { recorder.currentID != nil }
+        let id = try XCTUnwrap(recorder.currentID)
+        recorder.notes = "budget is 40k"
+        XCTAssertEqual(queue.notes(id), "budget is 40k")
+        mic.feed(seconds: 31)
+        try await wait { queue.pending.first?.chunkCount == 1 }
+
+        // Nothing is stopped: a new queue and recorder on the same folder are a relaunch.
+        let relaunched = MeetingRecordingQueue(folder: folder)
+        _ = MeetingRecorder(queue: relaunched, makeSource: { ScriptedMic() }, activity: FakeActivity())
+        XCTAssertEqual(relaunched.pending.map(\.stopped), [true])
+        XCTAssertEqual(relaunched.notes(id), "budget is 40k")
+        recorder.stop()
+    }
+
     // S1
     func testRecordAndStopSendsEveryChunkToTheMacAndCompletesTheRecording() async throws {
         let mac = RecordingMac()
