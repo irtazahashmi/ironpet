@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @testable import IronPetCore
 
 /// S56, S59: the models.dev price file, the cost it gives and the once a day list. The file is a small synthetic stand-in with the same

@@ -1,4 +1,7 @@
 import XCTest
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 @testable import IronPetCore
 
 /// S29 and S32: what the pill and the settings section say when speech to text cannot start as asked.
