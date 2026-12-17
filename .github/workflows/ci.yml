@@ -8,10 +8,10 @@ on:
 permissions:
   contents: read
 
-# A newer push to a PR branch cancels that PR's older run. Every push to main gets its own group and always runs to the end.
+# A newer push cancels the older run on the same ref: a PR's older run, or the older main run when a newer commit lands on main.
 concurrency:
-  group: ci-${{ github.event_name == 'push' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   # Which expensive jobs this change needs. Push to main always runs everything.
@@ -212,8 +212,11 @@ jobs:
       # The prefix on each line is the seconds since xcodebuild started, so the log shows when the destination
       # resolves, when the runner starts and when the first test runs. pipefail makes a failed test fail the step.
       # Runs after a failed unit step too, so one run reports both. It is skipped when the build or the boot failed.
+      # The timeout is 1.2 times the longest "UI tests" step among the last 10 successful main runs, which was 72.2 min,
+      # so 87 min (measured 2026-12-17). A timeout fails the step, and the test results are still uploaded.
       - name: UI tests
         if: ${{ !cancelled() && steps.boot.outcome == 'success' }}
+        timeout-minutes: 87
         run: |
           set -euo pipefail
           xctestrun=$(find "$RUNNER_TEMP/dd/Build/Products" -maxdepth 1 -name '*.xctestrun')
@@ -270,9 +273,10 @@ jobs:
           done
 
   # Branch protection requires a check named "build". Skipped Mac and iOS jobs count as OK for docs-only PRs.
+  # A cancelled run skips this gate, so a superseded run is not reported as failed.
   build:
     needs: [changes, test, scripts, ios]
-    if: always()
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
