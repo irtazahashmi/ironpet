@@ -63,6 +63,10 @@ The host asks before it pairs a device. A request prints a line with its id, and
 
 The host starts agent CLIs the way the Mac app does, through ACP. It finds them on `PATH`, including `.exe` and `.cmd` files, and it does not read a login shell. Claude Code and Codex need Node 22 or newer, because ironpet drives them through its bundled adapters. The host tries every `node` on `PATH` in order and uses the first that is new enough. When there is none, the chat of a paired Windows app offers to download Node.js (`node-v24.22.1-win-x64.zip` from nodejs.org, 38 MB, 94 MB once unpacked). The host checks the download against the published SHA-256 and keeps only `node.exe` in its `runtime` folder.
 
+### Composio tools
+
+While you are signed in to Composio, the host gives its agents Composio's tools through ironpet's own MCP server, the way the Mac app does. Every agent session gets one MCP entry, which runs `IronPetHost mcp`. That bridge posts to a second listener the host opens on a free port of `127.0.0.1`, which serves the MCP routes only. The host writes the port to `port` (it leaves the file alone when it names a port that answers, as when the Mac app shares the folder, and removes it on exit only while it holds the host's own port) and a random token to `token` in its data folder, and the listener answers 401 to a request without the token. The host lists Composio's tools there and passes each call to Composio with the credential it holds, so no agent session is given the credential, and it is in no process argument. Anyone who can read the data folder's `token` file can call these tools. On Windows the file inherits the folder's access list, which is the current user's profile. On macOS and Linux the host creates it with mode 0600.
+
 ## Shell commands in automations
 
 A Windows machine has no `sh`. A shell source or shell action in an automation runs with `cmd.exe /d /s /c`, so write it in cmd syntax. PowerShell is not used. Poll and stream automations run the same way.
