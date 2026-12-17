@@ -48,25 +48,17 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertFalse(mode.isOn)
     }
 
-    func testOnlyAReplyThatIsNotAFastPathActionIsSpoken() async {
-        let done = DesktopAgentResult(kind: .done, path: "claude-haiku", summary: "Harbour walk is on Sunday.")
-        XCTAssertEqual(DesktopSpeechPolicy.line(for: done, speakReplies: true), "Harbour walk is on Sunday.")
-        XCTAssertNil(DesktopSpeechPolicy.line(for: done, speakReplies: false), "the setting off keeps it silent")
-        let fast = DesktopAgentResult(kind: .done, path: "fast path, no model call", summary: "Done.")
-        XCTAssertNil(DesktopSpeechPolicy.line(for: fast, speakReplies: true), "scroll, new tab and back stay silent")
-        let failed = DesktopAgentResult(kind: .failed, path: "error", summary: "I couldn't find the Send button.")
-        XCTAssertEqual(DesktopSpeechPolicy.line(for: failed, speakReplies: true), "I couldn't find the Send button.")
-        XCTAssertNil(DesktopSpeechPolicy.line(for: DesktopAgentResult(kind: .stopped, path: "stopped", summary: "Stopped."), speakReplies: true))
-        XCTAssertEqual(DesktopSpeechPolicy.question("Send this to Nora?", speakReplies: true), "Send this to Nora?")
-        XCTAssertNil(DesktopSpeechPolicy.question("Send this to Nora?", speakReplies: false))
-        XCTAssertTrue(Config().desktopControl.speakReplies, "default on")
+    func testAnOldConfigWithSpeakRepliesStillLoads() async throws {
+        let old = try JSONDecoder().decode(Config.DesktopControl.self, from: Data(#"{"enabled":true,"speakReplies":true}"#.utf8))
+        XCTAssertTrue(old.enabled)
+        let off = try JSONDecoder().decode(Config.DesktopControl.self, from: Data(#"{"speakReplies":false}"#.utf8))
+        XCTAssertEqual(off, Config.DesktopControl())
+        let encoded = String(decoding: try JSONEncoder().encode(Config.DesktopControl()), as: UTF8.self)
+        XCTAssertFalse(encoded.contains("speakReplies"))
     }
 
-    func testTheSettingKeepsItsDefaultInAnOldConfig() async throws {
-        let old = try JSONDecoder().decode(Config.DesktopControl.self, from: Data(#"{"enabled":true}"#.utf8))
-        XCTAssertTrue(old.speakReplies)
-        let off = try JSONDecoder().decode(Config.DesktopControl.self, from: Data(#"{"speakReplies":false}"#.utf8))
-        XCTAssertFalse(off.speakReplies)
+    func testThePromptSaysToTakeTheFastestRouteFirst() {
+        XCTAssertTrue(DesktopAgentPrompt.system.contains("Take the fastest route first: a key shortcut, open_url, open_app or a menu command"))
     }
 
     // MARK: The agent's own voice

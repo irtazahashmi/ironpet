@@ -76,7 +76,6 @@ struct DesktopAgentSettings: View {
                                                      set: { on in update { $0.actWhileTalking = on } }))
                 .disabled(!act.available)
             if let reason = act.reason { Text(reason).font(.caption).foregroundStyle(.secondary) }
-            Toggle("Speak replies", isOn: Binding(get: { control.speakReplies }, set: { on in update { $0.speakReplies = on } }))
             Stepper(value: Binding(get: { control.agentEndPauseSeconds }, set: { value in update { $0.agentEndPauseSeconds = value } }),
                     in: Config.DesktopControl.agentEndPauseRange, step: 0.1) {
                 Text("End the request after \(control.agentEndPauseSeconds, specifier: "%.1f") s of silence")
@@ -84,7 +83,7 @@ struct DesktopAgentSettings: View {
         } header: {
             Text("Desktop agent")
         } footer: {
-            Text("Press the shortcut, say what to do on screen, and the agent does it in the front window. With Act while I talk on, ironpet transcribes on this Mac as you speak and runs finished commands that are easy to undo before you stop. The end pause applies only when it is off or the speech model is still loading. The model is an Anthropic or OpenAI key from the API key list (with none selected it uses the built-in agent's key), or the ChatGPT plan through the Codex CLI. Leave the model name blank for the default. It asks in a pill before anything that sends, deletes, pays or types a password: say yes or click Yes, and anything else cancels. Moving the mouse or pressing a key pauses it, the shortcut resumes it, and the shortcut or Esc twice stops it.")
+            Text("Press the shortcut, say what to do on screen, and the agent does it in the front window. With Act while I talk on, ironpet transcribes on this Mac as you speak and runs finished commands that are easy to undo before you stop. The end pause applies only when it is off or the speech model is still loading. The model is an Anthropic or OpenAI key from the API key list (with none selected it uses the built-in agent's key), or the ChatGPT plan through the Codex CLI. Leave the model name blank for the default. It asks in a pill before anything that sends, deletes, pays or types a password: say yes or click Yes, and anything else cancels. It never speaks; answers and questions show beside the pet. Moving the mouse or pressing a key pauses it, the shortcut resumes it, and the shortcut or Esc twice stops it.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

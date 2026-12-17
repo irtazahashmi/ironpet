@@ -181,7 +181,7 @@ final class DesktopAgentController {
         }.store(in: &cancellables)
         answer.onMessage = { [weak self] text in
             guard let self else { return }
-            // The question is spoken while the microphone listens, so a yes that is part of its own voice is not an answer.
+            // The chat's read-aloud can play while a question waits, so a yes that is part of its voice is not an answer.
             if DesktopAnswer.isYes(text), self.agent.echo.isEcho(text, from: self.askedAt, to: Date(), path: "answer") { return self.resolve(false) }
             self.resolve(DesktopAnswer.isYes(text))
         }
@@ -545,7 +545,7 @@ final class DesktopAgentController {
                 return
             }
             guard let self, self.live === session else { return }
-            let mic = LiveDesktopMic(voiceProcessing: config().desktopControl.speakReplies || chatVoice.canSpeak())
+            let mic = LiveDesktopMic(voiceProcessing: chatVoice.canSpeak())
             mic.onSamples = { [weak self, weak session] samples in
                 self?.firstAudio()
                 self?.micLevel(samples)
@@ -763,7 +763,6 @@ final class DesktopAgentController {
         }
         if case .tell(let notice) = answer {
             model.detail = notice
-            speak(notice)
             refresh()
             return
         }
@@ -929,8 +928,7 @@ final class DesktopAgentController {
         } onCancel: {
             Task { @MainActor [weak self] in self?.agent.stop(reason: "the chat request ended") }
         }
-        let ending = DesktopChatTurn.ending(of: result, modeListened: modeListened, replacedSession: turn == .runReplacingSession,
-                                            speakReplies: config().desktopControl.speakReplies)
+        let ending = DesktopChatTurn.ending(of: result, modeListened: modeListened, replacedSession: turn == .runReplacingSession)
         finished(ending.result)
         return ending.result
     }
@@ -1021,7 +1019,6 @@ final class DesktopAgentController {
         model.offersSettings = result.summary == agent.missingKey
         model.compact = false
         refresh()
-        speak(DesktopSpeechPolicy.line(for: result, speakReplies: config().desktopControl.speakReplies))
         // The pill, with its microphone sign, stays for as long as the microphone is open.
         let shown: TimeInterval = mode.isOn ? 8 : (followUp != nil ? DesktopMicWindow.grace + 0.5 : 3.5)
         dismissPill(after: model.offersSettings ? 12 : (result.kind == .failed ? 8 : shown))
@@ -1159,23 +1156,14 @@ final class DesktopAgentController {
 
     // MARK: Questions
 
-    /// Asks in the pill and listens for a spoken answer. A click on Yes, or a spoken yes, continues. Anything else cancels.
-    /// Says a line with the voice mode's voice. The agent's own voice is remembered so it is never heard as a request.
-    private func speak(_ line: String?) {
-        guard let line, voice.isEnabled(), quietReason() == nil else { return }
-        // The player writes the line into the echo guard when it starts reading and when it ends.
-        voiceCut.newReply()
-        voice.speak(line, id: UUID())
-    }
-
     private var askedAt = Date()
 
+    /// Asks in the pill and listens for a spoken answer. A click on Yes, or a spoken yes, continues. Anything else cancels.
     private func ask(_ question: String) async -> Bool {
         resolve(false)
         askedAt = Date()
         // A clip of the chat's answer that plays now waits until the question is answered. Pieces behind it wait through `holdsChatVoice`.
         sharing.questionAsked()
-        speak(DesktopSpeechPolicy.question(question, speakReplies: config().desktopControl.speakReplies))
         return await withCheckedContinuation { continuation in
             pending = continuation
             model.mode = .asking

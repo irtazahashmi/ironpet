@@ -45,8 +45,7 @@
             "agentEndPauseSeconds" : 0.9,
             "agentModel" : "",
             "agentProvider" : "anthropic",
-            "enabled" : false,
-            "speakReplies" : true
+            "enabled" : false
           },
           "editors" : [
 
@@ -279,8 +278,7 @@
             "agentEndPauseSeconds" : 0.9,
             "agentModel" : "",
             "agentProvider" : "anthropic",
-            "enabled" : false,
-            "speakReplies" : true
+            "enabled" : false
           },
           "editors" : [
 
@@ -510,8 +508,7 @@
             "agentEndPauseSeconds" : 0.9,
             "agentModel" : "",
             "agentProvider" : "anthropic",
-            "enabled" : false,
-            "speakReplies" : true
+            "enabled" : false
           },
           "editors" : [
 

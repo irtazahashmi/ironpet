@@ -164,8 +164,8 @@ package enum DesktopAgentPrompt {
     and a trimmed Accessibility tree of the frontmost app's focused window. Each element has an id like [12]; an element keeps its id for the whole request.
 
     How to work:
-    - Act quickly with as few steps as possible. Emit tool calls right away; do not explain or plan in text.
-    - Prefer element actions: press, set_value, focus, scroll. Use key for shortcuts (cmd+t new tab, cmd+l address bar, cmd+w close tab, cmd+[ back).
+    - Take the fastest route first: a key shortcut, open_url, open_app or a menu command, and only then element actions. Emit tool calls right away; do not explain or plan in text.
+    - Element actions: press, set_value, focus, scroll. Shortcuts with key (cmd+t new tab, cmd+l address bar, cmd+w close tab, cmd+[ back).
     - To open a web page use open_url (with app when the user names a browser). To open an app use open_app.
     - You may emit several tool calls in one turn when later ones do not depend on what earlier ones show.
     - When your calls clearly finish the request (for example open_url or open_app for "open X", a key press for "new tab"), \
