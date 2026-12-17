@@ -64,6 +64,10 @@ final class MeetingRecorder: RoomRecording {
     private(set) var startedAt: Date?
     /// The recording that is running, so the list of waiting recordings does not show it twice.
     private(set) var currentID: String?
+    /// What the user typed about the running recording. Each change is written to the recording's folder at once.
+    var notes = "" {
+        didSet { if let currentID { queue.setNotes(currentID, notes) } }
+    }
     /// Why the last recording could not start or ended early, in words for the screen.
     var message: String?
 
@@ -98,6 +102,16 @@ final class MeetingRecorder: RoomRecording {
     }
 
     deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+
+    #if DEBUG
+    /// For screenshots: the screen of a running recording, with no microphone.
+    func loadPreview(notes: String) {
+        state = .recording
+        currentID = "preview"
+        startedAt = Date()
+        self.notes = notes
+    }
+    #endif
 
     var isRecording: Bool { state != .idle }
     var isStarting: Bool { state == .starting }
@@ -176,6 +190,7 @@ final class MeetingRecorder: RoomRecording {
     private func run(_ stream: AsyncStream<Data>) async throws {
         let recording = try queue.begin()
         let started = recording.startedAt
+        notes = ""
         currentID = recording.id
         startedAt = started
         state = .recording

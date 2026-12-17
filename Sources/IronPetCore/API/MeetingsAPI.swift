@@ -274,6 +274,37 @@ package final class MeetingsAPI {
         return await Task.detached { try? String(contentsOf: url, encoding: .utf8) }.value
     }
 
+    // MARK: Notes
+
+    /// Counts changes to notes, so an open editor reads them again.
+    package var notesRevision: Int { library.notesRevision }
+
+    /// The notes of a meeting, empty when it has none.
+    package func notes(_ id: String) -> String {
+        (try? record(id)).map { MeetingNotes.read($0.folder) } ?? ""
+    }
+
+    /// Saves what the user typed. Allowed while the meeting is recorded or rebuilt.
+    package func saveNotes(_ id: String, _ text: String) throws {
+        try writeNotes(text, in: record(id).folder)
+    }
+
+    /// The notes of the meeting being recorded, for the recording bubble.
+    package var recordingNotes: String { recorder.folder.map(MeetingNotes.read) ?? "" }
+
+    /// The meeting the recording bubble's notes belong to.
+    package var recordingFolder: URL? { recorder.folder }
+
+    /// `folder` is the recording the text was typed for, so a late keystroke cannot land in the next meeting.
+    package func saveRecordingNotes(_ text: String, in folder: URL?) {
+        guard let folder, folder == recorder.folder else { return }
+        try? writeNotes(text, in: folder)
+    }
+
+    private func writeNotes(_ text: String, in folder: URL) throws {
+        do { try library.saveNotes(text, in: folder) } catch { throw APIError.failed("Could not save the notes: \(error.localizedDescription)") }
+    }
+
     /// Moves the meeting's folder to the Trash. The meeting being recorded or rebuilt cannot be deleted.
     package func delete(_ id: String) throws {
         let record = try record(id)

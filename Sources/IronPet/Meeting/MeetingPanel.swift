@@ -75,6 +75,8 @@ struct MeetingView: View {
     /// In the pet's bubble, which supplies the padding, width and background.
     var embedded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var notes = ""
+    @FocusState private var notesFocused: Bool
 
     var body: some View {
         if embedded { content } else { content.padding(16).frame(width: 340, alignment: .leading)
@@ -94,6 +96,19 @@ struct MeetingView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .onAppear { notes = controller.recordingNotes }
+        // The meeting's page or another device may have changed the notes, and a new recording starts empty.
+        .onChange(of: controller.notesRevision) { notes = controller.recordingNotes }
+        .onChange(of: controller.recordingFolder) { notes = controller.recordingNotes }
+    }
+
+    private var notesField: some View {
+        let folder = controller.recordingFolder
+        return MeetingNotesEditor(text: Binding(get: { notes }, set: { notes = $0; controller.saveRecordingNotes($0, in: folder) }),
+                                  focused: $notesFocused)
+            .frame(height: 72)
+            // AppKit hands a new window's first text view the keyboard. Only a click may do that here.
+            .onAppear { DispatchQueue.main.async { notesFocused = false } }
     }
 
     // MARK: Picker
@@ -157,6 +172,7 @@ struct MeetingView: View {
             }
             chunkStatus
             lines
+            notesField
             if let notice = controller.notice {
                 Text(notice).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
@@ -168,7 +184,8 @@ struct MeetingView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .tint(.red)
-                .keyboardShortcut(.defaultAction)
+                // Return adds a line while the notes have the keyboard.
+                .keyboardShortcut(notesFocused ? nil : .defaultAction)
             }
         }
     }
@@ -226,6 +243,8 @@ struct MeetingView: View {
             }
             chunkStatus
             lines
+            // The summary is not asked for yet while the last chunks are transcribed.
+            if controller.phase == .finishing { notesField }
             HStack {
                 if controller.phase == .finishing { Button("Cancel") { controller.confirmDiscard() } }
                 Spacer()
@@ -276,6 +295,33 @@ struct MeetingView: View {
             }
             .controlSize(.small)
         }
+    }
+}
+
+/// The plain text field for a meeting's notes, in the recording bubble and on the meeting's page. It never takes the focus by
+/// itself, so the call app keeps the keyboard until the user clicks it.
+struct MeetingNotesEditor: View {
+    @Binding var text: String
+    var focused: FocusState<Bool>.Binding
+    var size: CGFloat = 12
+
+    var body: some View {
+        TextEditor(text: $text)
+            .font(.system(size: size))
+            .focused(focused)
+            .scrollContentBackground(.hidden)
+            .padding(.horizontal, 3)
+            .padding(.vertical, 6)
+            .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+            .overlay(alignment: .topLeading) {
+                if text.isEmpty {
+                    Text("Notes. The summary is built around them.")
+                        .font(.system(size: size)).foregroundStyle(.tertiary)
+                        .padding(.horizontal, 8).padding(.vertical, 6)
+                        .allowsHitTesting(false)
+                }
+            }
+            .accessibilityLabel("Meeting notes")
     }
 }
 

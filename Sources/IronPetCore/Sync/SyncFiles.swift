@@ -96,6 +96,54 @@ package final class SyncFiles: @unchecked Sendable {
 
     // MARK: Meetings
 
+    /// `logUnloggedNotes` on the log's queue, for notes typed on this Mac. It logs the notes alone, and a meeting the log does not have
+    /// yet not at all: while a meeting records, its transcript is half written, and the end of the recording logs the whole meeting.
+    package func scheduleMeeting(_ folder: URL) {
+        queue.async { [self] in logUnloggedNotes(folder, wholeIfNew: false) }
+    }
+
+    /// Logs the notes typed on this Mac that the log does not have yet, and nothing else of the meeting, so a change another device made
+    /// cannot overwrite them (`SyncedMeetings.writeNotes`). The notes part of the folder's stamp says whether the file changed since it
+    /// was logged or written from the log. A meeting with no stamp yet is logged whole, as the catch-up would, unless `wholeIfNew` is false.
+    package func logUnloggedNotes(_ folder: URL, wholeIfNew: Bool = true) {
+        let url = folder.appendingPathComponent(MeetingNotes.fileName)
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        // `meeting` takes the removal lock too, and `NSLock` is not recursive, so a new meeting is logged after this one is released.
+        let isNew: Bool = {
+            removal.lock()
+            defer { removal.unlock() }
+            let key = Self.key(folder)
+            guard let stored = stamps(SyncLog.meeting)[key] else { return true }
+            let parts = stored.components(separatedBy: "|")
+            let current = Self.stamp(url)
+            let known = Self.meetingFiles.count + 1
+            guard (parts.count > known ? parts[known] : nil) != current, let snapshot = meetingSnapshot(folder) else { return false }
+            let notes = SyncLog.Snapshot(type: SyncLog.meeting, id: snapshot.id, fields: snapshot.fields.filter { $0.0 == MeetingNotes.field })
+            let kept = (Array(parts.prefix(known)) + [current]).joined(separator: "|")
+            _ = write("the notes of a meeting") { db in
+                try SyncLog.log(db, notes, agent: .default)
+                try Self.remember(db, path: key, type: SyncLog.meeting, id: snapshot.id, stamp: kept)
+            }
+            return false
+        }()
+        if isNew && wholeIfNew { meeting(folder) }
+    }
+
+    /// Records the notes file as the log's, after sync wrote it, so `logUnloggedNotes` does not log the log's own text again as a newer
+    /// change that would overwrite an edit that merged meanwhile. The other parts of the stamp stay, so the catch-up still sees them.
+    package func keepNotes(_ folder: URL) {
+        removal.lock()
+        defer { removal.unlock() }
+        let key = Self.key(folder)
+        guard let stored = stamps(SyncLog.meeting)[key] else { return }
+        let known = Self.meetingFiles.count + 1
+        let kept = (Array(stored.components(separatedBy: "|").prefix(known)) + [Self.stamp(folder.appendingPathComponent(MeetingNotes.fileName))])
+            .joined(separator: "|")
+        _ = write("the notes of a meeting") { db in
+            try db.execute("UPDATE sync_files SET stamp = ? WHERE path = ?", [kept, key])
+        }
+    }
+
     /// Logs a meeting as it is on disk now, under the meeting's `meeting_` ref. A meeting this Mac recorded is logged with its
     /// `recorder` (this Mac's node), start, length, title, transcript and summary; a missing file is `null`. A meeting another device
     /// recorded (sync wrote its folder) is logged with its title only, the one thing this Mac can change in it. Rewriting a file with the
@@ -122,13 +170,16 @@ package final class SyncFiles: @unchecked Sendable {
         // A meeting keeps the recorder it was first logged with. The first log of a meeting with none is by the Mac that recorded it.
         let node = nodeID
         let recorder = meetingRecorders()[ref] ?? node
+        // Notes are logged only once the file exists, so a folder sync has not written yet never logs them as cleared.
+        let notes: [(String, Database.Value)] = (try? String(contentsOf: folder.appendingPathComponent(MeetingNotes.fileName), encoding: .utf8))
+            .map { [(MeetingNotes.field, $0)] } ?? []
         guard let recorder, recorder == node, let started = MeetingLibrary.date(folderName: folder.lastPathComponent) else {
-            return SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: [("title", texts["title"] ?? nil)])
+            return SyncLog.Snapshot(type: SyncLog.meeting, id: ref, fields: [("title", texts["title"] ?? nil)] + notes)
         }
         // Another device processed this meeting: its transcript and summary are the log's, and a file this Mac has not written yet must
         // not log them as missing.
         let claimed = (try? database.read { try MeetingProcessing.fields($0, ref: ref)?.processedBy }) ?? nil
-        var fields: [(String, Database.Value)] = [("recorder", recorder), ("started_at", started.timeIntervalSince1970)]
+        var fields: [(String, Database.Value)] = [("recorder", recorder), ("started_at", started.timeIntervalSince1970)] + notes
         if let duration = MeetingDuration.of(folder: folder) { fields.append(("duration", duration)) }
         if let claimed, claimed != node {
             fields.append(("title", texts["title"] ?? nil))
@@ -343,6 +394,8 @@ package final class SyncFiles: @unchecked Sendable {
         package var id: String
         /// Each logged field as its JSON text. A field no node logged is missing.
         package var fields: [String: String]
+        /// The node that wrote each field's value.
+        package var fieldNodes: [String: String] = [:]
         package var deleted: Bool
         /// The node of the record's first change, and of its latest one.
         package var firstNode: String?
@@ -371,16 +424,17 @@ package final class SyncFiles: @unchecked Sendable {
     private static func merged(_ db: Database.Connection, _ type: String, _ id: String) throws -> Merged {
         var fields: [String: String] = [:]
         var tombstone: FieldVersion?
+        var writers: [String: String] = [:]
         for row in try db.rows("SELECT field, value, version FROM sync_versions WHERE record_type = ? AND record_id = ?", [type, id]) {
             guard let field = row[0] as? String, let value = row[1] as? String else { continue }
-            if field.isEmpty { tombstone = (row[2] as? String).flatMap(FieldVersion.init) } else { fields[field] = value }
+            if field.isEmpty { tombstone = (row[2] as? String).flatMap(FieldVersion.init) } else { fields[field] = value; writers[field] = (row[2] as? String).flatMap(FieldVersion.init)?.node }
         }
         let nodes = try db.rows("SELECT node_id, version FROM sync_changes WHERE record_type = ? AND record_id = ?", [type, id])
             .compactMap { row -> (String, FieldVersion)? in
                 guard let node = row[0] as? String, let version = (row[1] as? String).flatMap(FieldVersion.init) else { return nil }
                 return (node, version)
             }
-        return Merged(id: id, fields: fields, deleted: SyncLog.deleted(type, tombstone: tombstone) { _ in nil },
+        return Merged(id: id, fields: fields, fieldNodes: writers, deleted: SyncLog.deleted(type, tombstone: tombstone) { _ in nil },
                       firstNode: nodes.min { $0.1 < $1.1 }?.0, lastNode: nodes.max { $0.1 < $1.1 }?.0)
     }
 
@@ -693,6 +747,10 @@ package final class SyncFiles: @unchecked Sendable {
     /// The stamps of a meeting's text files, with the version of the fields logged. Raising the
     /// version makes the catch-up log every meeting again, which gave meetings the `recorder`, `started_at` and `duration` fields.
     static func meetingStamp(_ folder: URL) -> String {
-        (["v2"] + meetingFiles.map { stamp(folder.appendingPathComponent($0.file)) }).joined(separator: "|")
+        var parts = ["v2"] + meetingFiles.map { stamp(folder.appendingPathComponent($0.file)) }
+        // Only a meeting with notes has a fifth part, so adding notes did not log every meeting again.
+        let notes = folder.appendingPathComponent(MeetingNotes.fileName)
+        if FileManager.default.fileExists(atPath: notes.path) { parts.append(stamp(notes)) }
+        return parts.joined(separator: "|")
     }
 }
