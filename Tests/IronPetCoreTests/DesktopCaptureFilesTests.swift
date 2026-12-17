@@ -53,6 +53,17 @@ final class DesktopCaptureFilesTests: XCTestCase {
         XCTAssertTrue(files.list().isEmpty)
     }
 
+    func testAVideoFileIsKeptAndSweptLikeAPicture() throws {
+        let url = try files.reserve(label: "chart", extension: "mp4", at: moment)
+        XCTAssertTrue(url.lastPathComponent.hasSuffix("-chart.mp4"), url.lastPathComponent)
+        try Data([1]).write(to: url)
+        XCTAssertEqual(files.list(), [url])
+        let second = try files.reserve(label: "chart", extension: "mp4", at: moment)
+        XCTAssertNotEqual(url, second, "a second recording in the same second gets a number")
+        DesktopCaptureFiles(directory: folder).sweepLeftovers()
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+    }
+
     func testLeftoversAreSweptAtLaunchAndOtherFilesAreKept() throws {
         let old = try files.write(Data([1]), label: "old", at: moment)
         let other = folder.appendingPathComponent("notes.txt")

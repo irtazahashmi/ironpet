@@ -286,6 +286,16 @@ For "take a screenshot of this chart and attach it to an email to Leah" the agen
 - Each picture is also saved as `capture-<date>-<label>.png` in a temporary folder, and the result gives its path. When an app takes no attachment from a paste, the agent says so and gives that path. The files outlive the request. They are deleted when you start a new conversation, when the next request starts after it expired (10 minutes), when desktop mode turns off, and when ironpet quits or starts.
 - After a capture the pill shows a small preview of the picture (at most 120 points wide) and a line such as "Captured the chart". It clears when the next request starts.
 
+### Recording a few seconds
+
+With `seconds` the `capture` tool records a video instead of a picture, for "record three seconds of this and attach it". The default is 3 seconds and the longest is 30. A longer request records 30 seconds and the result says so. The target is the same as for a picture: an element, a window, a region of the latest screenshot, or the front window.
+
+- The video is an H.264 `.mp4` at 30 frames a second with no sound and no cursor, at most 1920 pixels on the long edge. The clipboard holds the file, which Mail, Messages and Slack attach when you paste. The result also gives the path for an app's attach dialog.
+- The pill shows "Recording 3 s…" while it runs, then the first frame and a line such as "Recorded 3 s of the chart". Your typing does not pause the agent during a recording. Stop, or Esc twice, ends it, deletes the file and pastes nothing.
+- The privacy rules of a picture apply before it starts. A password field in the area refuses the recording, because it cannot be painted over moving content.
+- They keep applying while it runs. Every half second ironpet checks again. The recording stops, the partial file is deleted and the result says why when capture is paused, the screen locks, an excluded app's or a private window moves into the area, the recorded window turns private or its app becomes excluded, or a password field takes the focus. The pill then shows "Not captured" and the reason.
+- A recording of a region leaves out ironpet's own pill, marker, lantern and drawing. A recording counts as one screenshot toward the request's limit.
+
 ## Drawing on the screen
 
 For "where do I change this?", "show me" and "what is this" questions the agent can draw on the screen while it answers. The `draw` tool takes up to 12 shapes: a box, circle, underline, arrow, freehand line or a short text label (at most 4 labels, 40 characters each, plain text). A shape sits at an element (its frame plus a little padding) or at pixels of the latest screenshot.

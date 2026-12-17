@@ -24,11 +24,17 @@ final class FakeCapturer: DesktopCapturer {
 
 final class FakeClipboard: DesktopClipboard {
     var puts: [Data] = []
+    var files: [URL] = []
     var restores = 0
     var accepts = true
     func put(png: Data) -> Bool {
         guard accepts else { return false }
         puts.append(png)
+        return true
+    }
+    func put(file: URL) -> Bool {
+        guard accepts else { return false }
+        files.append(file)
         return true
     }
     func restoreIfUnchanged() { restores += 1 }
@@ -554,6 +560,20 @@ final class DesktopCaptureTests: XCTestCase {
         _ = adapter.put(png: try smallPNG())
         adapter.restoreIfUnchanged()
         XCTAssertEqual(board.string(forType: .string), "my note")
+    }
+
+    func testTheClipboardHoldsAFileUrlForAVideoAndTheOldTextComesBack() throws {
+        let board = board()
+        board.clearContents()
+        board.setString("my note", forType: .string)
+        let adapter = LiveDesktopClipboard(board: board)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("capture-test-\(UUID().uuidString).mp4")
+        XCTAssertTrue(adapter.put(file: file))
+        XCTAssertEqual(board.data(forType: .fileURL).flatMap { URL(dataRepresentation: $0, relativeTo: nil)?.path }, file.path)
+        XCTAssertNil(board.string(forType: .string))
+        adapter.restoreIfUnchanged()
+        XCTAssertEqual(board.string(forType: .string), "my note")
+        XCTAssertNil(board.data(forType: .fileURL))
     }
 
     func testSomethingElseWrittenAfterTheCaptureIsLeftAlone() throws {

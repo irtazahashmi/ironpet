@@ -536,6 +536,7 @@ package final class DesktopAgent {
         for index in midTask.indices where midTask[index].outcome == nil && midTask[index].seen == nil { midTask[index].outcome = "dropped by the stop" }
         spoken = []
         task?.cancel()
+        screen.cancelRecording()
         dismissConfirmation()
         showMarker(nil)
         showTarget(nil)
@@ -965,6 +966,13 @@ package final class DesktopAgent {
 
     private func perform(_ call: DesktopToolCall, label: String, approved: Bool = false, target: DesktopTarget? = nil) async -> DesktopToolResult {
         let started = now()
+        // A recording holds this call for up to 30 s. `waiting` keeps the user's typing from pausing it, and Stop and Esc twice still work.
+        let recording = call.name == "capture" ? DesktopCaptureRequest.seconds(from: call.args)?.seconds : nil
+        if let recording {
+            waiting = true
+            onStatus(DesktopCaptureText.recordingStatus(seconds: recording))
+        }
+        defer { if recording != nil { waiting = false } }
         let result = await screen.perform(call, approved: approved) { [weak self] question in
             guard let self else { return false }
             return await self.ask(question)

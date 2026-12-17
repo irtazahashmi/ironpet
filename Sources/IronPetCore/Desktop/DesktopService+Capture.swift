@@ -7,7 +7,7 @@ extension DesktopService {
     static let maxCaptureWindows = 4
 
     /// What a capture is about to take: the plan, and where it is taken from.
-    private struct CaptureAim {
+    struct CaptureAim {
         enum Source { case window(id: UInt32, pid: Int32), display(id: UInt32) }
         var source: Source
         var plan: DesktopCapturePlan
@@ -23,13 +23,14 @@ extension DesktopService {
         if let failure = blockedFailure() { return .failure(failure) }
         checkHover()
         if let failure = frontAfterSwitchFailure() { return .failure(DesktopCaptureFailure(failure.message, refused: true)) }
+        if let seconds = request.seconds { return await record(request, seconds: seconds) }
         return await onQueue { self.takeCapture(request) }
     }
 
     /// Puts the clipboard back as it was before the first capture of the request, unless something else wrote to it since.
     package func restoreClipboard() { deps.clipboard.restoreIfUnchanged() }
 
-    private func blockedFailure() -> DesktopCaptureFailure? {
+    func blockedFailure() -> DesktopCaptureFailure? {
         guard deps.privacy.isBlocked(now: deps.now()) else { return nil }
         let reason = deps.privacy.checkApp(CaptureApp(bundleId: "", name: "", pid: 0), now: deps.now()) == .locked
             ? "The screen is locked, so nothing was captured." : "Capture is paused, so nothing was captured."
@@ -85,7 +86,7 @@ extension DesktopService {
 
     // MARK: Aiming
 
-    private func resolve(_ request: DesktopCaptureRequest) -> Result<CaptureAim, DesktopCaptureFailure> {
+    func resolve(_ request: DesktopCaptureRequest) -> Result<CaptureAim, DesktopCaptureFailure> {
         let label = request.label.trimmingCharacters(in: .whitespacesAndNewlines)
         switch request.target {
         case .front(let app):
@@ -216,14 +217,14 @@ extension DesktopService {
     }
 
     /// Why a window in the region keeps the picture from being taken, by kind. It never names an excluded app.
-    private func refusal(for ref: DesktopWindowRef) -> String {
+    func refusal(for ref: DesktopWindowRef) -> String {
         if ref.app.bundleId == CaptureFloor.loginWindow { return "the login window is in that area, so nothing was captured." }
         if CaptureFloor.deniesApp(ref.app.bundleId) { return "a password manager or protected system window is in that area, so nothing was captured." }
         if checkApp(ref.app) != nil { return "a window of an app that is excluded from capture is in that area, so nothing was captured." }
         return "a private browser window is in that area, so nothing was captured."
     }
 
-    private static func sameFrame(_ a: DesktopRect, _ b: DesktopRect) -> Bool {
+    static func sameFrame(_ a: DesktopRect, _ b: DesktopRect) -> Bool {
         abs(a.x - b.x) <= 2 && abs(a.y - b.y) <= 2 && abs(a.width - b.width) <= 2 && abs(a.height - b.height) <= 2
     }
 

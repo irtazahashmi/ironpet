@@ -83,6 +83,8 @@ package protocol DesktopScreen: AnyObject {
     func findControl(named: String) async -> DesktopFoundControl
     /// Runs the call of a voice rule. `consent` answers every approval the screen's own rules raise, and the screen asks nobody else.
     func performForRule(_ call: DesktopToolCall, consent: @escaping @Sendable (DesktopApproval) -> Bool) async -> DesktopToolResult
+    /// The request was stopped: a recording under way ends and its file is deleted.
+    func cancelRecording()
 }
 
 package enum DesktopFoundControl: Equatable {
@@ -108,6 +110,7 @@ extension DesktopScreen {
     /// The request ended. A screen that opened something (a menu) closes it.
     package func finish() async {}
     package func userTookMouse() {}
+    package func cancelRecording() {}
     package func frontWindowProbe() async -> DesktopFrontProbe? { nil }
     package func appNameContinues(_ name: String) -> Bool { false }
     package func findControl(named: String) async -> DesktopFoundControl { .none }
