@@ -106,6 +106,9 @@ package final class DesktopAgent {
     private var lastCalls: [DesktopToolCall] = []
     private var lastRequest = ""
     private var replayable: [DesktopToolCall] = []
+    /// Edits of this request that were read back. The tree does not show an edit past the first 80 characters of a field, so the count
+    /// goes into what the stuck check compares, and a run of good edits is not taken for a loop. A failed edit and a select do not count.
+    private var verifiedEdits = 0
     private var blindSinceShot = 0
     private var screenshots = 0
     private var shotOwed = false
@@ -231,6 +234,7 @@ package final class DesktopAgent {
         lastTreeShown = nil
         lastShot = nil
         replayable = []
+        verifiedEdits = 0
         finished = nil
         actionLog = []
         spoken = []
@@ -412,7 +416,7 @@ package final class DesktopAgent {
         }
         for call in calls {
             let result = await runCall(call)
-            if result.isError { return result.text }
+            if result.isError { return Self.userFacing(result, call) }
         }
         lastCalls = calls
         return nil
@@ -521,7 +525,7 @@ package final class DesktopAgent {
             var kind = DesktopAgentResult.Kind.done
             for call in calls {
                 let result = await runCall(call)
-                if result.isError { summary = result.text; kind = result.declined ? .declined : (stopped ? .stopped : .failed); break }
+                if result.isError { summary = Self.userFacing(result, call); kind = result.declined ? .declined : (stopped ? .stopped : .failed); break }
             }
             if kind == .done { lastCalls = calls }
             return DesktopAgentResult(kind: kind, path: again ? "fast path (again)" : "fast path, no model call", summary: summary)
@@ -655,7 +659,7 @@ package final class DesktopAgent {
             // Nothing changing on screen is a loop, not progress. A sentence from the user is new information and starts the counts again.
             if said.isEmpty {
                 let held = turnResults.contains { $0.outcome.how == "held" }
-                switch progress.record(calls: outcome.calls, tree: next.shown, shot: shot, held: held) {
+                switch progress.record(calls: outcome.calls, tree: next.shown + (verifiedEdits > 0 ? "\n(\(verifiedEdits) verified edits)" : ""), shot: shot, held: held) {
                 case .fine: break
                 case .warn:
                     note += "\n(" + DesktopProgress.warning + ")"
@@ -779,6 +783,11 @@ package final class DesktopAgent {
     }
 
     /// Runs one call: waits while paused, checks the limits, shows the marker, asks when it must, then acts.
+    /// An error of a text tool may quote the document, so what the user and the summary see leaves it out.
+    private static func userFacing(_ result: DesktopToolResult, _ call: DesktopToolCall) -> String {
+        DesktopTextTools.names.contains(call.name) && !result.declined ? "The text edit did not work." : result.text
+    }
+
     private func runCall(_ call: DesktopToolCall) async -> DesktopToolResult {
         await waitIfPaused()
         if stopped { return DesktopToolResult(text: "stopped by the user", isError: true) }
@@ -823,7 +832,7 @@ package final class DesktopAgent {
             }
             approved = true
         }
-        if !approved, ["type_text", "set_value"].contains(call.name), let text = call.args["text"] as? String,
+        if !approved, ["type_text", "set_value", "edit_text"].contains(call.name), let text = call.args["text"] as? String,
            DesktopMainAsker.repeats(mainAnswers, in: text) {
             guard await ask("Type text from \(mainAgentName())'s answer?") else {
                 return DesktopToolResult(text: "the user declined", isError: true, how: "declined", declined: true)
@@ -912,7 +921,9 @@ package final class DesktopAgent {
             guard let self else { return false }
             return await self.ask(question)
         }
-        timing.add(label, since: started, note: result.isError ? "failed: " + Self.reason(of: result) : result.how)
+        // An error of a text tool may quote the document, so its note says only that it failed.
+        timing.add(label, since: started, note: result.isError ? (DesktopTextTools.names.contains(call.name) ? "failed" : "failed: " + Self.reason(of: result)) : result.how)
+        if !result.isError, call.name == "edit_text", (call.args["action"] as? String) != "select" { verifiedEdits += 1 }
         if result.declined { declined = true }
         if call.name == "screenshot" {
             if !result.isError { screenshots += 1; blindSinceShot = 0; shotOwed = false }
@@ -931,7 +942,8 @@ package final class DesktopAgent {
             memoryActions.append(line)
             runLines.append(line)
         }
-        if !result.isError, call.elementID == nil, call.args["from_id"] == nil, !["screenshot", "done", "wait"].contains(call.name) {
+        if !result.isError, call.elementID == nil, call.args["from_id"] == nil, !["screenshot", "done", "wait"].contains(call.name),
+           !DesktopTextTools.names.contains(call.name) {
             replayable.append(call)
         }
         return result

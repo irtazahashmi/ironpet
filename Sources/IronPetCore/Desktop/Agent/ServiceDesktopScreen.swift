@@ -155,7 +155,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         switch call.name {
         case "hover" where call.elementID == nil:
             return DesktopTarget(point: screenPoint(x: DesktopToolCall.number(call.args["x"]), y: DesktopToolCall.number(call.args["y"])))
-        case "press", "click", "set_value", "focus", "hover", "show_menu":
+        case "press", "click", "set_value", "edit_text", "read_text", "focus", "hover", "show_menu":
             guard let id = call.elementID, let item = items[id] else { return DesktopTarget() }
             let frame = await service.frame(ofRef: item.ref)
             return DesktopTarget(point: frame?.center, label: item.label, secure: item.secure, frame: frame)
@@ -230,7 +230,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         }
         if let problem = windowMismatch(call) { return fail(problem) }
         guard let front = service.frontApp() else {
-            if ["press", "set_value", "focus", "type_text", "key", "scroll", "click", "click_at", "drag", "screenshot", "hover", "show_menu", "draw"].contains(call.name) {
+            if ["press", "set_value", "edit_text", "read_text", "focus", "type_text", "key", "scroll", "click", "click_at", "drag", "screenshot", "hover", "show_menu", "draw"].contains(call.name) {
                 return fail(DesktopTargetApp.nothingToControl)
             }
             return await runWithoutFront(call)
@@ -290,6 +290,20 @@ package final class ServiceDesktopScreen: DesktopScreen {
             let outcome = await tool("desktop_set_value", ["ref": ref, "text": args["text"] as? String ?? ""], done: "set [\(call.elementID ?? 0)]")
             guard !outcome.isError, args["submit"] as? Bool == true else { return outcome }
             return await tool("desktop_key", ["app": app, "key": "return"], done: outcome.text, how: outcome.how + " + return")
+        case "read_text":
+            if args["id"] != nil, ref() == nil { return unknown() }
+            return textResult(await service.readText(ref: ref(), offset: DesktopToolCall.int(args["offset"]) ?? 0), id: call.elementID)
+        case "edit_text":
+            if args["id"] != nil, ref() == nil { return unknown() }
+            let name = (args["action"] as? String)?.trimmingCharacters(in: .whitespaces).lowercased() ?? "replace"
+            guard let mode = DesktopTextEditor.Mode(rawValue: name.isEmpty ? "replace" : name) else {
+                return fail("action is replace, insert_before, insert_after or select.")
+            }
+            guard let find = args["find"] as? String, !find.isEmpty else { return fail("find is required: the passage to change, quoted exactly as read_text shows it.") }
+            guard mode == .select || args["text"] is String else {
+                return fail("text is required. Give an empty text with replace to delete the passage.")
+            }
+            return textResult(await service.editText(ref: ref(), mode: mode, find: find, text: args["text"] as? String ?? ""), id: call.elementID)
         case "type_text":
             let outcome = await tool(.typeFocused(app: app, text: args["text"] as? String ?? ""), done: "typed")
             guard !outcome.isError, args["submit"] as? Bool == true else { return outcome }
@@ -553,6 +567,24 @@ package final class ServiceDesktopScreen: DesktopScreen {
         case hoverPoint(app: String, window: String?, x: Double, y: Double)
     }
 
+    /// The result of `read_text` or `edit_text`. Its text may hold the document, so it goes to the model only.
+    private func textResult(_ result: Result<DesktopOutput, DesktopService.Failure>, id: Int?) -> DesktopToolResult {
+        switch result {
+        case .failure(let failure):
+            return DesktopToolResult(text: "error: \(failure.message)", isError: true, declined: failure.message.hasPrefix("the user declined"))
+        case .success(let output):
+            guard case .value(let value) = output, let info = value as? [String: Any] else { return DesktopToolResult(text: "error: no result", isError: true) }
+            let place = id.map { "[\($0)]" } ?? "the focused text"
+            if let text = info["text"] as? String {
+                let offset = info["offset"] as? Int ?? 0, total = info["total"] as? Int ?? text.utf16.count
+                var out = "Text of \(place), characters \(offset) to \(offset + text.utf16.count) of \(total). \(info["note"] as? String ?? "")\n---\n\(text)\n---"
+                if let next = info["next_offset"] as? Int { out += "\nMore follows: call read_text again with offset \(next)." }
+                return DesktopToolResult(text: out, how: "read text")
+            }
+            return DesktopToolResult(text: "edited \(place). \(info["note"] as? String ?? "")", how: info["action"] as? String ?? "edit text")
+        }
+    }
+
     private func tool(_ name: String, _ args: [String: Any], done: String, how: String? = nil) async -> DesktopToolResult {
         await tool(.tool(name, args), done: done, how: how)
     }
@@ -570,7 +602,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         }
         switch result {
         case .failure(let failure):
-            return DesktopToolResult(text: "error: \(failure.message)", isError: true, declined: failure.message.contains("declined"))
+            return DesktopToolResult(text: "error: \(failure.message)", isError: true, declined: failure.message.hasPrefix("the user declined"))
         case .success(let output):
             var method = how ?? ""
             if how == nil, case .value(let value) = output, let info = value as? [String: Any], let action = info["action"] as? String { method = action }

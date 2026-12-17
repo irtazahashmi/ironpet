@@ -9,7 +9,7 @@ package enum DesktopPresence: String, CaseIterable, Equatable {
     package static func acting(_ call: DesktopToolCall) -> DesktopPresence {
         switch call.name {
         case "press", "click", "click_at", "focus", "show_menu": return .clicking
-        case "type_text", "set_value": return .typing
+        case "type_text", "set_value", "edit_text": return .typing
         case "drag": return .dragging
         default: return .onTheWay
         }
