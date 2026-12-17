@@ -51,7 +51,7 @@ package final class AgentChats: AgentProcessLauncher {
     }
     private var defaultHooked = false
     private func hookMoves(_ id: String, _ api: ChatAPI) {
-        api.onMoved { [weak self] move in self?.onMoved?(id, move) }
+        _ = api.onMoved { [weak self] move in self?.onMoved?(id, move) }
     }
     /// The bus a new chat publishes its events on.
     package weak var events: APIEventBus?
