@@ -470,6 +470,21 @@ package final class DesktopService: @unchecked Sendable {
         return matches.count == 1 ? matches.first?.value : nil
     }
 
+    /// The total and the shop of the window an app shows, read now. Run on the queue.
+    private func payment(app: CaptureApp, window: DesktopWindowInfo) -> DesktopPayment {
+        guard let live = deps.ax.read(app: app, window: window, budget: deps.budget) else {
+            return DesktopPayment.read(lines: [], pageURL: nil, app: app.name)
+        }
+        let prepared = CaptureTree.prepare(live.root, clean: deps.clean, cleanURL: CaptureURL.redact)
+        return DesktopPayment.read(lines: DesktopReplyWatcher.textLines(in: prepared.tree), pageURL: CaptureText.pageURL(in: prepared.tree), app: app.name)
+    }
+
+    /// The payment question for the front window, for the agent's own question before it presses a button that pays.
+    package func paymentOfFront() async -> DesktopPayment? {
+        guard case .success(let front) = await readFront() else { return nil }
+        return DesktopPayment.read(lines: DesktopReplyWatcher.textLines(in: front.tree), pageURL: CaptureText.pageURL(in: front.tree), app: front.app.name)
+    }
+
     private func staleRef(_ ref: String) -> Failure {
         Failure(message: "ref \(ref) is not known or its element changed. Take a new desktop_snapshot or desktop_find and use the refs from it.")
     }
@@ -542,8 +557,13 @@ package final class DesktopService: @unchecked Sendable {
                 }
             } else if let reason = elementReason ?? DesktopSafety.approvalReason(element: action.approvalTexts, window: nil) {
                 asked = true
-                let approval = DesktopApproval(title: "\(action.label) \(entry.role.lowercased()) \"\(clip(entry.name))\" in \(entry.app.name)",
-                                               detail: "\(entry.windowTitle.isEmpty ? "" : "Window: \(clip(entry.windowTitle)). ")Approval needed because \(reason).")
+                var title = "\(action.label) \(entry.role.lowercased()) \"\(clip(entry.name))\" in \(entry.app.name)"
+                // A button that pays asks with the total and the shop, read from the window now.
+                let pays = action.presses && ([entry.name] + entry.shown).contains(where: DesktopPayment.isPayControl)
+                if pays { title = await onQueue { self.payment(app: entry.app, window: entry.window) }.question }
+                let approval = DesktopApproval(title: title,
+                                               detail: "\(entry.windowTitle.isEmpty ? "" : "Window: \(clip(entry.windowTitle)). ")Approval needed because \(reason).",
+                                               paysMoney: pays)
                 guard await ask(approval) else {
                     log(entry, action, .declined, note: reason)
                     return .failure(Failure(message: "the user declined this action."))
@@ -1045,9 +1065,13 @@ private extension DesktopService {
         case .success(let value): plan = value
         }
         if let reason = plan.reason {
-            let approval = DesktopApproval(title: plan.send?.question ?? "press \(stroke.label) in \(plan.app.name)",
+            // Return on a focused button that pays asks with the total and the shop, read from the window now.
+            let pays = plan.send == nil && plan.focus.shown.contains(where: DesktopPayment.isPayControl)
+            var title = plan.send?.question ?? "press \(stroke.label) in \(plan.app.name)"
+            if pays { title = await onQueue { self.payment(app: plan.app, window: plan.window) }.question }
+            let approval = DesktopApproval(title: title,
                                            detail: "\(plan.windowTitle.isEmpty ? "" : "Window: \(clip(plan.windowTitle)). ")Approval needed because \(reason).",
-                                           sendsMessage: plan.send != nil)
+                                           sendsMessage: plan.send != nil, paysMoney: pays)
             guard await ask(approval) else {
                 keyLog(plan.app, plan.windowTitle, stroke, plan.focus, .declined, note: reason)
                 return .failure(Failure(message: "the user declined this action."))

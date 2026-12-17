@@ -48,12 +48,19 @@ package struct DesktopCapsule: Equatable {
     package var showsStop: Bool
     /// A countdown bar (a question that times out, "Anything else?"), 0 to 1, or nil.
     package var countdown: Double?
+    /// Lines the title may take. A question gets two, so a total in "Pay €42.10 at shop.example?" is never cut.
+    package var titleLines = 1
+    /// Lines the detail may take. The end of a task gets four, since it says what is done and what is left.
+    package var detailLines = 2
 
     package static let micOpenText = "Mic open, talk any time"
 
     /// The capsule for a state.
+    /// `step` is the part of a request with steps that is being worked on ("3 of 8: butter"). While the agent works it becomes the
+    /// title and the action becomes the detail. `canResume` makes the Failed capsule's button say "Continue".
     package static func make(presence: DesktopPresence, title: String, detail: String = "", heard: String = "", micOpen: Bool = false,
-                             correction: Correction? = nil, countdown: Double? = nil, canRetry: Bool = false, yesTitle: String = "Yes") -> DesktopCapsule {
+                             correction: Correction? = nil, countdown: Double? = nil, canRetry: Bool = false, yesTitle: String = "Yes",
+                             step: String? = nil, canResume: Bool = false) -> DesktopCapsule {
         var capsule = DesktopCapsule(presence: presence, icon: .flame, title: title, detail: detail, correction: correction, micRow: nil,
                                      micHeard: false, buttons: [], showsStop: true, countdown: nil)
         switch presence {
@@ -65,8 +72,12 @@ package struct DesktopCapsule: Equatable {
         case .gotIt, .correction:
             capsule.icon = .check
         case .onTheWay, .clicking, .typing, .dragging, .changingCourse:
-            break
+            if let step, !step.isEmpty {
+                capsule.title = step
+                capsule.detail = title
+            }
         case .asking:
+            capsule.titleLines = 2
             capsule.buttons = [Button(yesTitle, .primary), Button("No", .secondary)]
             capsule.countdown = countdown
         case .paused:
@@ -77,20 +88,23 @@ package struct DesktopCapsule: Equatable {
             capsule.icon = .check
             capsule.buttons = [Button("Done", .done)]
             capsule.showsStop = false
+            capsule.detailLines = 4
         case .anythingElse:
             capsule.icon = .check
             capsule.buttons = [Button("Done", .done)]
             capsule.showsStop = false
             capsule.countdown = countdown
+            capsule.detailLines = 4
         case .failed:
             capsule.icon = .warning
-            capsule.buttons = canRetry ? [Button("Try again", .primary), Button("Close", .secondary)] : [Button("Close", .secondary)]
+            capsule.buttons = canRetry ? [Button(canResume ? "Continue" : "Try again", .primary), Button("Close", .secondary)] : [Button("Close", .secondary)]
             capsule.showsStop = false
+            capsule.detailLines = 4
         }
         // The mic row shows while the mic is open after the first sentence, never in the listening state (the words are the detail).
         if micOpen, presence != .listening, presence != .idle, presence != .activated {
             if presence == .failed {
-                capsule.micRow = canRetry ? "or say try again" : micOpenText
+                capsule.micRow = canRetry ? (canResume ? "or say continue" : "or say try again") : micOpenText
             } else if !heard.isEmpty {
                 capsule.micRow = "\u{201C}\(heard)\u{201D}"
                 capsule.micHeard = true

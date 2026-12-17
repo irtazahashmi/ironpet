@@ -38,6 +38,12 @@ package struct DesktopConversation {
 
     package mutating func clear() { entries = [] }
 
+    /// Takes out the newest entry whose request is `request`, such as one that ended early and is going on.
+    package mutating func removeLast(matching request: String) {
+        let kept = Self.clip(request, 300)
+        if let index = entries.lastIndex(where: { $0.request == kept }) { entries.remove(at: index) }
+    }
+
     /// The text to put after a new request so the model sees the earlier ones, oldest first. Nil when none count.
     package func earlier(at now: Date) -> String? {
         let kept = current(at: now)

@@ -301,7 +301,7 @@ package struct CodexDesktopProvider: DesktopModelProvider {
     package var name: String { model.isEmpty ? "ChatGPT plan" : "ChatGPT plan \(model)" }
 
     /// One request may take many more steps than a model that batches calls, because each call is its own turn.
-    package var turnLimit: Int? { 36 }
+    package var turnLimit: Int? { 200 }
 
     package func warm() async { try? await server.start() }
 

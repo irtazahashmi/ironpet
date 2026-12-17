@@ -185,6 +185,38 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertEqual(failed.buttons.map(\.title), ["Try again", "Close"])
     }
 
+    func testAStepIsTheTitleWhileWorkingAndTheActionIsTheDetail() async {
+        for presence in [DesktopPresence.onTheWay, .clicking, .typing, .dragging, .changingCourse] {
+            let working = DesktopCapsule.make(presence: presence, title: "Pressing \u{201C}Add butter\u{201D}", detail: "put these in the cart", step: "3 of 8: butter")
+            XCTAssertEqual(working.title, "3 of 8: butter", "\(presence)")
+            XCTAssertEqual(working.detail, "Pressing \u{201C}Add butter\u{201D}", "\(presence)")
+        }
+        let plain = DesktopCapsule.make(presence: .clicking, title: "Pressing \u{201C}Add butter\u{201D}", detail: "put one thing in the cart")
+        XCTAssertEqual(plain.title, "Pressing \u{201C}Add butter\u{201D}", "without steps it looks as today")
+        XCTAssertEqual(plain.detail, "put one thing in the cart")
+        let empty = DesktopCapsule.make(presence: .clicking, title: "Pressing", detail: "x", step: "")
+        XCTAssertEqual(empty.title, "Pressing")
+        // A question and the paused state keep their titles, and the question may use two lines so a total is never cut.
+        let asking = DesktopCapsule.make(presence: .asking, title: "Pay \u{20AC}42.10 at shop.example?", step: "8 of 8: pay")
+        XCTAssertEqual(asking.title, "Pay \u{20AC}42.10 at shop.example?")
+        XCTAssertEqual(asking.titleLines, 2)
+        let paused = DesktopCapsule.make(presence: .paused, title: "Paused. You have the mouse", step: "3 of 8: butter")
+        XCTAssertEqual(paused.title, "Paused. You have the mouse")
+        XCTAssertEqual(plain.titleLines, 1)
+        XCTAssertEqual(plain.detailLines, 2)
+    }
+
+    func testTheEndOfATaskHasFourLinesOfDetailAndAFailedOneOffersContinue() async {
+        XCTAssertEqual(DesktopCapsule.make(presence: .finished, title: "Done").detailLines, 4)
+        XCTAssertEqual(DesktopCapsule.make(presence: .anythingElse, title: "Done").detailLines, 4)
+        let failed = DesktopCapsule.make(presence: .failed, title: "Stuck at 4 of 8: butter", detail: "I stopped because...", canRetry: true, canResume: true)
+        XCTAssertEqual(failed.detailLines, 4)
+        XCTAssertEqual(failed.buttons.map(\.title), ["Continue", "Close"])
+        let micFailed = DesktopCapsule.make(presence: .failed, title: "x", micOpen: true, canRetry: true, canResume: true)
+        XCTAssertEqual(micFailed.micRow, "or say continue")
+        XCTAssertEqual(DesktopCapsule.make(presence: .failed, title: "x", canRetry: true).buttons.map(\.title), ["Try again", "Close"])
+    }
+
     func testACorrectionStrikesTheOldWordAndMarksTheNewOne() async {
         let fix = DesktopCorrection.make(request: "Put the harbour walk on Saturday at ten", correction: "No, make it Sunday")
         XCTAssertEqual(fix, DesktopCapsule.Correction(struck: "Saturday", inserted: "Sunday", request: "Put the harbour walk on Saturday at ten"))
