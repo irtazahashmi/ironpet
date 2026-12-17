@@ -249,6 +249,19 @@ The Anthropic and OpenAI APIs return tokens, not a cost. ironpet computes an est
 
 The usage table holds no words you said and no screen text.
 
+### Capturing and attaching
+
+For "take a screenshot of this chart and attach it to an email to Leah" the agent has a `capture` tool. It takes a picture of one element (by its id), a window (from `list_windows`), or a region of the latest screenshot (x, y, width and height in its pixels). With none of them it pictures the front window. The picture goes on the clipboard, and the agent pastes it with Cmd+V or uses the app's attach control, then looks at the draft to check that the attachment shows. With `to` set to `file` the picture is only kept in a temporary file.
+
+- An element or window picture is the window's own picture, cut to the element. A window on top of it never shows. A region of a screenshot of a whole display is a picture of that display, without ironpet's own pill, marker and drawing.
+- Pictures use the screen's own pixels, at most 4096 on the long edge. The model gets a copy scaled to 800 pixels on the long edge, so it can check the result. That copy counts toward the request's screenshot limit.
+- Any password field in the picture is painted black. Capturing a password field by itself is refused.
+- The same rules as for reading apply. Nothing is captured while capture is paused or the screen is locked, from an excluded app, a password manager, a private browser window or a denied address, or from ironpet's own windows. A region that overlaps such a window, or more than 4 windows, is refused and the result says why. It never names an excluded app. The pill then shows "Not captured" and the reason.
+- Capturing and pasting send nothing and ask nothing. Attaching a picture is not sending: the agent finishes without pressing Send unless you said to send, and Send still asks its own question.
+- The clipboard holds the picture as PNG and TIFF until the request ends. Then your earlier clipboard contents come back, unless you or another app copied something in the meantime, which is left alone.
+- Each picture is also saved as `capture-<date>-<label>.png` in a temporary folder, and the result gives its path. When an app takes no attachment from a paste, the agent says so and gives that path. The files outlive the request. They are deleted when you start a new conversation, when the next request starts after it expired (10 minutes), when desktop mode turns off, and when ironpet quits or starts.
+- After a capture the pill shows a small preview of the picture (at most 120 points wide) and a line such as "Captured the chart". It clears when the next request starts.
+
 ## Drawing on the screen
 
 For "where do I change this?", "show me" and "what is this" questions the agent can draw on the screen while it answers. The `draw` tool takes up to 12 shapes: a box, circle, underline, arrow, freehand line or a short text label (at most 4 labels, 40 characters each, plain text). A shape sits at an element (its frame plus a little padding) or at pixels of the latest screenshot.

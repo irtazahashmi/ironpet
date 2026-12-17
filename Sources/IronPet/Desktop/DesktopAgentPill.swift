@@ -49,6 +49,15 @@ final class DesktopAgentPillModel: ObservableObject {
     @Published var canResume = false
     /// The part being worked on ("3 of 8: butter"), or nil for a request with no steps.
     @Published var step: String?
+    /// What the last `capture` took (a small picture and a line), or why it took nothing. Cleared when the next request starts.
+    @Published var captured: DesktopCapturePreview?
+
+    /// The size a captured picture is drawn at: at most 120 points wide, in proportion.
+    static func thumbnailSize(pixelWidth: Double, pixelHeight: Double) -> CGSize {
+        guard pixelWidth > 0, pixelHeight > 0 else { return .zero }
+        let width = min(120, pixelWidth)
+        return CGSize(width: width, height: pixelHeight * width / pixelWidth)
+    }
 
     var symbol: String {
         switch mode {
@@ -116,6 +125,7 @@ struct DesktopAgentPillView: View {
                 }
             }
             if let countdown = capsule.countdown { bar(countdown) }
+            if let captured = model.captured { capturedRow(captured) }
             if !capsule.buttons.isEmpty && !model.offersSettings { buttons }
             if let row = capsule.micRow {
                 Divider().opacity(0.5)
@@ -135,6 +145,26 @@ struct DesktopAgentPillView: View {
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Desktop agent: \(capsule.title)")
+    }
+
+    /// The picture a capture took with its line, or the line that says why nothing was captured.
+    @ViewBuilder private func capturedRow(_ captured: DesktopCapturePreview) -> some View {
+        if let data = captured.thumbnail, let image = NSImage(data: data) {
+            let rep = image.representations.first
+            let size = DesktopAgentPillModel.thumbnailSize(pixelWidth: Double(rep?.pixelsWide ?? Int(image.size.width)),
+                                                           pixelHeight: Double(rep?.pixelsHigh ?? Int(image.size.height)))
+            HStack(alignment: .center, spacing: 8) {
+                Image(nsImage: image).resizable().interpolation(.high).frame(width: size.width, height: size.height)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(Color.primary.opacity(0.15)))
+                Text(captured.line).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2)
+                Spacer(minLength: 0)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Captured: \(captured.line)")
+        } else {
+            Text(captured.line).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(3).truncationMode(.tail)
+        }
     }
 
     private func bar(_ countdown: Double) -> some View {

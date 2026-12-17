@@ -62,10 +62,14 @@ package final class DesktopService: @unchecked Sendable {
         /// Seconds. An agent asked for this read, so it may take longer than the background capture, which uses 0.2.
         package var budget = CaptureReadBudget(maxNodes: 6_000, maxTime: 1.0)
         package var ownBundleId = Bundle.main.bundleIdentifier ?? "com.ironpet.app"
+        /// The `capture` tool: takes the picture, holds it on the clipboard and keeps it in a temporary file. All idle until the app sets them.
+        package var capturer: DesktopCapturer = IdleDesktopCapturer()
+        package var clipboard: DesktopClipboard = IdleDesktopClipboard()
+        package var captureFiles = DesktopCaptureFiles()
     }
 
     /// An element of the last read of a window.
-    private struct Entry {
+    struct Entry {
         var element: DesktopElement
         var window: DesktopWindowInfo
         var app: CaptureApp
@@ -78,7 +82,7 @@ package final class DesktopService: @unchecked Sendable {
         var shown: [String]
     }
 
-    private struct Snapshot {
+    struct Snapshot {
         var app: CaptureApp
         var window: DesktopWindowInfo
         var windows: [DesktopWindowInfo]
@@ -86,9 +90,9 @@ package final class DesktopService: @unchecked Sendable {
         var elements: Int
     }
 
-    private let deps: Dependencies
+    let deps: Dependencies
     private let queue = DispatchQueue(label: "ironpet.desktop", qos: .userInitiated)
-    private var entries: [String: Entry] = [:]
+    var entries: [String: Entry] = [:]
     fileprivate var lastShotFrame: DesktopRect?
     fileprivate var menuItems: [DesktopMenuBarItem] = []
     fileprivate var openMenu: CaptureApp?
@@ -155,20 +159,20 @@ package final class DesktopService: @unchecked Sendable {
         }
     }
 
-    private func onQueue<T>(_ work: @escaping () -> T) async -> T {
+    func onQueue<T>(_ work: @escaping () -> T) async -> T {
         await withCheckedContinuation { continuation in queue.async { continuation.resume(returning: work()) } }
     }
 
     // MARK: Reading
 
-    private func ready() -> Failure? {
+    func ready() -> Failure? {
         guard deps.ax.isTrusted else {
             return Failure(message: "ironpet has no Accessibility access. The user allows it in System Settings > Privacy & Security > Accessibility.")
         }
         return nil
     }
 
-    private func checkApp(_ app: CaptureApp) -> Failure? {
+    func checkApp(_ app: CaptureApp) -> Failure? {
         if app.bundleId == deps.ownBundleId { return Failure(message: "ironpet does not operate its own windows.") }
         if let skip = deps.privacy.checkApp(app, now: deps.now()) {
             return Failure(message: "ironpet does not read or act on \(app.name): \(skip).")
@@ -217,7 +221,7 @@ package final class DesktopService: @unchecked Sendable {
     }
 
     /// Reads one window and registers its elements. `window` is a part of its title; without it the focused window is read.
-    private func capture(app query: String, window wanted: String?) -> Result<Snapshot, Failure> {
+    func capture(app query: String, window wanted: String?) -> Result<Snapshot, Failure> {
         if let failure = ready() { return .failure(failure) }
         let lookup = findApp(query)
         guard let app = lookup.app else { return .failure(lookup.failure ?? Failure(message: "no running app matches \(query).")) }
@@ -245,7 +249,7 @@ package final class DesktopService: @unchecked Sendable {
 
     /// `page` is false for a menu or a menu bar item, which is not a web page: the rule that a browser window without a readable address
     /// is refused does not apply to it.
-    private func read(app: CaptureApp, window: DesktopWindowInfo, windows: [DesktopWindowInfo], page: Bool = true) -> Result<Snapshot, Failure> {
+    func read(app: CaptureApp, window: DesktopWindowInfo, windows: [DesktopWindowInfo], page: Bool = true) -> Result<Snapshot, Failure> {
         if deps.privacy.isPrivateWindow(app: app, title: window.title) {
             return .failure(Failure(message: "ironpet does not read or act on a private browser window."))
         }
@@ -462,7 +466,7 @@ package final class DesktopService: @unchecked Sendable {
         }
     }
 
-    private func lookup(_ ref: String) -> Entry? {
+    func lookup(_ ref: String) -> Entry? {
         let wanted = ref.hasPrefix("#") ? String(ref.dropFirst()) : ref
         if let exact = entries[wanted] { return exact }
         guard wanted.count >= 6 else { return nil }
@@ -1897,7 +1901,7 @@ package struct DesktopMenuBarListing: Equatable {
 
 extension DesktopService {
     /// Whether a window may be listed, read or pictured: its app is not excluded, paused, a password manager or ironpet, and it is not private.
-    private func windowAllowed(_ ref: DesktopWindowRef) -> Bool {
+    func windowAllowed(_ ref: DesktopWindowRef) -> Bool {
         ref.app.bundleId != CaptureFloor.loginWindow && checkApp(ref.app) == nil && !deps.privacy.isPrivateWindow(app: ref.app, title: ref.title)
     }
 
@@ -2143,7 +2147,7 @@ extension DesktopService {
 
     /// After a system-wide Cmd+Tab or Cmd+backtick the front app may be another one. The next action reads it first, and an app the
     /// privacy rules refuse stops the action. The check repeats until the front app is allowed.
-    fileprivate func frontAfterSwitchFailure() -> Failure? {
+    func frontAfterSwitchFailure() -> Failure? {
         switchLock.lock(); let pending = switchPending; switchLock.unlock()
         guard pending else { return nil }
         func clear() { switchLock.lock(); switchPending = false; switchLock.unlock() }
@@ -2156,7 +2160,7 @@ extension DesktopService {
         return nil
     }
 
-    fileprivate func pictureFailure() -> String {
+    func pictureFailure() -> String {
         "could not take a picture of that window" + (deps.ax.lastScreenshotProblem.map { ": \($0)." } ?? ". It may be off screen, minimized or not fully drawn.")
     }
 
@@ -2297,7 +2301,7 @@ extension DesktopService {
 
     /// Runs before every read and action. A pointer that is no longer where the hover put it was moved by the user, so nothing holds it
     /// any more and it is left where the user put it.
-    fileprivate func checkHover() {
+    func checkHover() {
         hoverLock.lock()
         guard let hold = hoverHold else { hoverLock.unlock(); return }
         let here = deps.ax.pointerDriver?.location()
