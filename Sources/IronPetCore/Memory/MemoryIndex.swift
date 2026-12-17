@@ -135,6 +135,11 @@ package final class MemoryIndex: @unchecked Sendable { // `database` serializes 
             CREATE TABLE memory_unpinned(entity TEXT NOT NULL, key TEXT NOT NULL, text TEXT NOT NULL, at REAL NOT NULL,
                                          PRIMARY KEY(entity, key));
             """),
+        // When the event or state in a claim happened (nullable yyyy-MM-dd bounds), separate from `date` (when it was last said).
+        .init(650, "memory: occurred_start and occurred_end on claims", sql: """
+            ALTER TABLE memory_claims ADD COLUMN occurred_start TEXT;
+            ALTER TABLE memory_claims ADD COLUMN occurred_end TEXT;
+            """),
     ]
 
     package enum Kind: String, CaseIterable, Codable {

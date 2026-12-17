@@ -897,6 +897,8 @@ package struct Config: Codable, Equatable {
             recallBytesMe: Int = 4_000,
             recallBytesProject: Int = 6_000,
             recallBytesPeople: Int = 2_000,
+            autoRecall: Bool = true,
+            autoRecallTokens: Int = Memory.defaultAutoRecallTokens,
             learnFromScreen: Bool = false,
             maxClaimsPerEntity: Int = Memory.defaultMaxClaimsPerEntity,
             noteMaxLength: Int = 240
@@ -912,6 +914,8 @@ package struct Config: Codable, Equatable {
             self.recallBytesMe = recallBytesMe
             self.recallBytesProject = recallBytesProject
             self.recallBytesPeople = recallBytesPeople
+            self.autoRecall = autoRecall
+            self.autoRecallTokens = autoRecallTokens
             self.learnFromScreen = learnFromScreen
             self.maxClaimsPerEntity = maxClaimsPerEntity
             self.noteMaxLength = noteMaxLength
@@ -939,6 +943,10 @@ package struct Config: Codable, Equatable {
         package var recallBytesMe = 4_000
         package var recallBytesProject = 6_000
         package var recallBytesPeople = 2_000
+        /// Automatically recall relevant memory claims before each user chat turn and inject them into the prompt sent to the agent.
+        package var autoRecall = true
+        /// Token budget for automatic pre-turn memory recall. `0` disables injection.
+        package var autoRecallTokens = Memory.defaultAutoRecallTokens
         /// Off: the digest also reads the text of the user's screen captures, and only sends it to the agent the user picked for the digest.
         package var learnFromScreen = false
         /// A page with more valid claims than this is merged by the digest: the oldest unpinned facts are combined into fewer ones.
@@ -949,10 +957,12 @@ package struct Config: Codable, Equatable {
         package static let defaultReflectMaxNotes = 8
         package static let defaultReflectMaxInputChars = 24_000
         package static let defaultReflectTimeoutSeconds = 180
+        package static let defaultAutoRecallTokens = 400
         package static let reflectMaxNotesRange = 1...20
         package static let reflectMaxInputCharsRange = 2_000...200_000
         package static let reflectTimeoutSecondsRange = 30...1_800
         package static let recallBytesRange = 500...50_000
+        package static let autoRecallTokensRange = 0...2_000
         package static let digestMinutesRange = 15...1_440
         package static let maxClaimsPerEntityRange = 10...200
         package static let noteMaxLengthRange = 40...2_000
@@ -1183,6 +1193,7 @@ package struct Config: Codable, Equatable {
         c.memory.recallBytesMe = clamp(c.memory.recallBytesMe, Memory.recallBytesRange)
         c.memory.recallBytesProject = clamp(c.memory.recallBytesProject, Memory.recallBytesRange)
         c.memory.recallBytesPeople = clamp(c.memory.recallBytesPeople, Memory.recallBytesRange)
+        c.memory.autoRecallTokens = clamp(c.memory.autoRecallTokens, Memory.autoRecallTokensRange)
         c.memory.digestMinutes = clamp(c.memory.digestMinutes, Memory.digestMinutesRange)
         c.tasks.inboxScanMinutes = clamp(c.tasks.inboxScanMinutes, Tasks.inboxScanMinutesRange)
         c.tasks.inboxReviewMinutes = clamp(c.tasks.inboxReviewMinutes, Tasks.inboxReviewMinutesRange)

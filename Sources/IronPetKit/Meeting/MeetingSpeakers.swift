@@ -55,6 +55,8 @@ package struct MeetingSpeaker: Identifiable, Equatable {
     /// The user chose "Ignore" or "Two people mixed", so ironpet stops asking and never stores this voice.
     package var dismissed = false
     package var mixed = false
+    /// The name came from the call app's window, not from a stored voice or the user. Later evidence may replace it.
+    package var callNamed = false
     package var clip: SpeakerClip?
     package var clipLength: TimeInterval = 0
 
@@ -122,6 +124,7 @@ package struct MeetingSpeakerTable: Equatable {
                     keep.centroid = SpeakerMatcher.merge(keep.centroid, oldSeconds: keep.seconds, gone.centroid, newSeconds: gone.seconds)
                     keep.seconds += gone.seconds
                     if gone.clipLength > keep.clipLength { keep.clip = gone.clip; keep.clipLength = gone.clipLength }
+                    if keep.name == nil { keep.callNamed = gone.callNamed }
                     keep.name = keep.name ?? gone.name
                     // A voice the user told ironpet to ignore stays ignored after a merge.
                     keep.dismissed = keep.dismissed || gone.dismissed
@@ -139,9 +142,24 @@ package struct MeetingSpeakerTable: Equatable {
         return remap
     }
 
+    /// Names unknown voices after the participant the call app showed as speaking while they spoke. A voice with a stored
+    /// voiceprint or a name the user gave keeps it. A voice with no clear match stays unnamed.
+    /// `turns` are the voice's speaking times in seconds from the start of the meeting.
+    package mutating func nameFromCall(turns: [Int: [ClosedRange<TimeInterval>]], timeline: SpeakerTimeline) {
+        for index in speakers.indices {
+            let speaker = speakers[index]
+            guard speaker.name == nil || speaker.callNamed, speaker.personId == nil, !speaker.dismissed, !speaker.mixed,
+                  let spoken = turns[speaker.id] else { continue }
+            let name = CallVoiceNaming.name(forTurns: spoken, in: timeline)
+            speakers[index].name = name
+            speakers[index].callNamed = name != nil
+        }
+    }
+
     package mutating func setName(_ id: Int, _ name: String?) {
         guard let index = speakers.firstIndex(where: { $0.id == id }) else { return }
         speakers[index].name = name
+        speakers[index].callNamed = false
         speakers[index].suggestion = nil
         if name != nil { speakers[index].dismissed = false }
     }

@@ -60,6 +60,11 @@ final class MeetingController: ObservableObject {
     @Published private(set) var regeneratingSummary = false
     private(set) var startedAt: Date?
     private(set) var folder: URL?
+    /// Who the call app showed as speaking, while a Zoom meeting records. Names and times only.
+    private var callTimeline = SpeakerTimeline()
+    /// Each voice's speaking times in meeting seconds, to name it from `callTimeline`.
+    private var callTurns: [Int: [ClosedRange<TimeInterval>]] = [:]
+    private var rosterSampler: CallRosterSampler?
     let myLevels = LevelBuffer()
     let theirLevels = LevelBuffer()
 
@@ -240,7 +245,7 @@ final class MeetingController: ObservableObject {
                 Task { @MainActor in self?.micFailed(message) }
             }
             await begin(mic: mic, them: system, room: room, appName: room ? AudioApps.roomMeetingName : picked.name,
-                        lengths: ChunkLengths(), expected: expected, title: title)
+                        lengths: ChunkLengths(), expected: expected, title: title, rosterReader: Self.rosterReader(for: picked))
             if phase == .recording { rememberChoice(picked.key) }
         }
     }
@@ -271,8 +276,14 @@ final class MeetingController: ObservableObject {
         }
     }
 
+    /// The reader for the app being recorded, or nil for an app with none. Each call app gets its own reader.
+    private static func rosterReader(for choice: AudioChoice) -> CallRosterReading? {
+        guard case .app(let app) = choice, app.bundleID == ZoomRosterParser.bundleID else { return nil }
+        return ZoomRosterReader()
+    }
+
     private func begin(mic: TrackSource, them: TrackSource?, room: Bool, appName: String, lengths: ChunkLengths,
-                       expected: Int, title: String? = nil) async {
+                       expected: Int, title: String? = nil, rosterReader: CallRosterReading? = nil) async {
         // Cancelled while permissions were being checked.
         guard expected == generation else { return }
         let start = Date()
@@ -335,6 +346,18 @@ final class MeetingController: ObservableObject {
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
         setPhase(.recording)
+        if let rosterReader, !room, them != nil, recogniseSpeakers() { startRoster(rosterReader, since: start) }
+    }
+
+    /// Reads the call app's window once a second and records who it showed as speaking.
+    private func startRoster(_ reader: CallRosterReading, since start: Date) {
+        let sampler = CallRosterSampler(reader: reader)
+        rosterSampler = sampler
+        let started = generation
+        sampler.start { [weak self] at, speaker in
+            guard let self, started == generation, phase == .recording else { return }
+            callTimeline.record(at: at.timeIntervalSince(start), speaker: speaker)
+        }
     }
 
     /// The microphone died mid-meeting. The other track keeps recording, and the notice tells the user.
@@ -366,6 +389,8 @@ final class MeetingController: ObservableObject {
     /// Ends the recording, transcribes what is left, and then summarizes.
     func stop() {
         guard phase == .recording else { return }
+        rosterSampler?.stop()
+        rosterSampler = nil
         setPhase(.finishing)
         timer?.invalidate()
         timer = nil
@@ -524,7 +549,9 @@ final class MeetingController: ObservableObject {
                 for speaker in speakers.speakers {
                     guard let id = ids[speaker.localId] else { continue }
                     turns += speaker.turns.map { SpeakerTurn(speakerId: id, start: $0.lowerBound, end: $0.upperBound) }
+                    callTurns[id, default: []] += speaker.turns.map { ($0.lowerBound + chunk.offset)...($0.upperBound + chunk.offset) }
                 }
+                if !callTimeline.samples.isEmpty { speakerTable.nameFromCall(turns: callTurns, timeline: callTimeline) }
             }
             lines += MeetingTranscript.lines(from: segments, track: chunk.track, offset: chunk.offset, turns: turns)
             refreshSpeakerNames()
@@ -685,6 +712,7 @@ final class MeetingController: ObservableObject {
             for index in lines.indices {
                 if let id = lines[index].speakerId, let to = remap[id] { lines[index].speakerId = to }
             }
+            for (from, to) in remap { callTurns[to, default: []] += callTurns.removeValue(forKey: from) ?? [] }
             refreshSpeakerNames()
         }
         writeTranscript()
@@ -811,6 +839,10 @@ final class MeetingController: ObservableObject {
         inFlight?.cancel()
         timer?.invalidate()
         timer = nil
+        rosterSampler?.stop()
+        rosterSampler = nil
+        callTimeline = SpeakerTimeline()
+        callTurns = [:]
         summaryTimeout?.cancel()
         summaryTask?.cancel()
         summaryTask = nil

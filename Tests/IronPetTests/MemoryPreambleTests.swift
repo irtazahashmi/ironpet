@@ -93,4 +93,74 @@ final class MemoryPreambleTests: XCTestCase {
         XCTAssertTrue(text.contains("say so visibly"))
         XCTAssertFalse(text.contains("Don't mention memory unless it helps."))
     }
+
+    func testFollowUpChatTurnInjectsAutoRecallWithoutMutatingStoredUserMessage() async throws {
+        let savedConfig = ConfigStore.shared.config
+        let previousAutoRecall = ChatSession.autoRecallBuilder
+        let previousAutoRecallSync = ChatSession.autoRecallBuilderSync
+        defer {
+            ConfigStore.shared.usePreview(savedConfig)
+            ChatSession.autoRecallBuilder = previousAutoRecall
+            ChatSession.autoRecallBuilderSync = previousAutoRecallSync
+        }
+
+        _ = try store.remember("Deployment pipeline uses Buildkite", scope: .topic, entity: "CI", source: "chat:a").get()
+        ChatSession.autoRecallBuilder = { [store] query, preamble in
+            await MemoryPreamble.buildAutoRecall(query: query, store: store!, excludingPreamble: preamble)
+        }
+        ChatSession.autoRecallBuilderSync = { [store] query, preamble in
+            MemoryPreamble.buildAutoRecallSync(query: query, store: store!, excludingPreamble: preamble)
+        }
+
+        var on = savedConfig
+        on.memory.autoRecall = true
+        on.memory.autoRecallTokens = 400
+        ConfigStore.shared.usePreview(on)
+
+        let h = ChatHarness(); let session = h.session
+        session.workspace = workspace
+        var turns: [ACPTurn] = []
+        session.turnRunner = { turn, emit in
+            turns.append(turn)
+            emit(.session("sess-1"))
+            emit(.finished(error: nil))
+        }
+
+        // Turn 1 establishes the session.
+        h.model.input = "hello"
+        await h.model.sendNow()
+        for _ in 0..<50 where turns.count < 1 || session.isRunning { try await Task.sleep(nanoseconds: 10_000_000) }
+
+        // Turn 2 is a follow-up turn (no preamble), so pre-turn recall injects the matching claim into turn.prompt.
+        let followUp = "What does our deployment pipeline use?"
+        h.model.input = followUp
+        await h.model.sendNow()
+        for _ in 0..<50 where turns.count < 2 || session.isRunning { try await Task.sleep(nanoseconds: 10_000_000) }
+
+        let secondTurn = try XCTUnwrap(turns.dropFirst().first)
+        XCTAssertNil(secondTurn.preamble, "follow-up turns do not resend the first-turn preamble")
+        XCTAssertTrue(secondTurn.prompt.contains("<recalled-memory>"), secondTurn.prompt)
+        XCTAssertTrue(secondTurn.prompt.contains("Deployment pipeline uses Buildkite"), secondTurn.prompt)
+        XCTAssertTrue(secondTurn.prompt.hasSuffix(followUp), secondTurn.prompt)
+
+        // The displayed/stored user message in the thread history must stay untouched.
+        let userTexts = session.items.compactMap { item -> String? in
+            if case .user(let text) = item.kind { return text }
+            return nil
+        }
+        XCTAssertEqual(userTexts.last, followUp)
+
+        // Turning autoRecall off skips injection on the next turn.
+        var off = savedConfig
+        off.memory.autoRecall = false
+        ConfigStore.shared.usePreview(off)
+
+        h.model.input = followUp
+        await h.model.sendNow()
+        for _ in 0..<50 where turns.count < 3 || session.isRunning { try await Task.sleep(nanoseconds: 10_000_000) }
+
+        let thirdTurn = try XCTUnwrap(turns.dropFirst(2).first)
+        XCTAssertFalse(thirdTurn.prompt.contains("<recalled-memory>"), thirdTurn.prompt)
+        XCTAssertEqual(thirdTurn.prompt, followUp)
+    }
 }

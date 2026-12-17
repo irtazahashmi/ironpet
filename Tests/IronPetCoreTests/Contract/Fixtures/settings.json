@@ -96,6 +96,8 @@
             "transcriptCharacters" : 300000
           },
           "memory" : {
+            "autoRecall" : true,
+            "autoRecallTokens" : 400,
             "digestMinutes" : 60,
             "learnFromMeetings" : true,
             "learnFromScreen" : false,
@@ -329,6 +331,8 @@
             "transcriptCharacters" : 300000
           },
           "memory" : {
+            "autoRecall" : true,
+            "autoRecallTokens" : 400,
             "digestMinutes" : 60,
             "learnFromMeetings" : true,
             "learnFromScreen" : false,
@@ -559,6 +563,8 @@
             "transcriptCharacters" : 300000
           },
           "memory" : {
+            "autoRecall" : true,
+            "autoRecallTokens" : 400,
             "digestMinutes" : 60,
             "learnFromMeetings" : true,
             "learnFromScreen" : false,

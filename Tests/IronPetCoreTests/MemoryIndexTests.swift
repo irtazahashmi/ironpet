@@ -122,4 +122,12 @@ final class MemoryIndexTests: XCTestCase {
         XCTAssertEqual(index.search("pragma").count, 1)
         XCTAssertEqual(index.search("weekly releases").count, 1)
     }
+
+    func testMigration650AddsOccurredColumnsToMemoryClaims() throws {
+        let columns = try index.database.read { db in
+            try db.rows("PRAGMA table_info(memory_claims)").compactMap { $0[1] as? String }
+        }
+        XCTAssertTrue(columns.contains("occurred_start"))
+        XCTAssertTrue(columns.contains("occurred_end"))
+    }
 }

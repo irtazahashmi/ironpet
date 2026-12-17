@@ -8,6 +8,32 @@ import Foundation
 /// A dated line of what Ghost knows about an entity, with the sources that said it. A claim that stops being true keeps its row with
 /// `invalidAt` set, so it leaves the page and stays in its history.
 package struct MemoryClaim: Equatable, Identifiable, Codable {
+    package init(
+        id: Int64,
+        ref: String,
+        entity: String,
+        text: String,
+        date: String,
+        sources: [String],
+        invalidAt: Date?,
+        pinned: Bool,
+        work: Bool,
+        occurredStart: String? = nil,
+        occurredEnd: String? = nil
+    ) {
+        self.id = id
+        self.ref = ref
+        self.entity = entity
+        self.text = text
+        self.date = date
+        self.sources = sources
+        self.invalidAt = invalidAt
+        self.pinned = pinned
+        self.work = work
+        self.occurredStart = occurredStart
+        self.occurredEnd = occurredEnd
+    }
+
     package let id: Int64
     /// The public `claim_<hex>` ref that agents cite. It never changes and is never reused.
     package let ref: String
@@ -23,6 +49,10 @@ package struct MemoryClaim: Equatable, Identifiable, Codable {
     /// True when a note on the user's page is about current work: a project, organization, tool, issue or PR, or money. False on
     /// every other page and on notes written before the scan tagged them.
     package let work: Bool
+    /// `yyyy-MM-dd`, when the event or state in this claim began (or happened, when `occurredEnd` is nil). Nil when unspecified.
+    package let occurredStart: String?
+    /// `yyyy-MM-dd`, when the event or state in this claim ended. Nil when unspecified or single-day / open-ended.
+    package let occurredEnd: String?
 
     package var note: MemoryNote {
         MemoryNote(text: text, date: date.isEmpty ? nil : date, source: sources.last ?? MemoryNote.userSource)
@@ -135,6 +165,9 @@ package final class EntityMemoryStore: MemoryStore {
         let note: MemoryNote
         let target: Target
         let bumped: Bool
+        /// True when a late-arriving text tried to replace a strictly newer claim, so the incoming fact was stored in history
+        /// without invalidating the newer claim.
+        var historical: Bool = false
     }
 
     /// A `Database.write` that logs the pages, claims and links it touched in the sync change log, in the same transaction.
@@ -238,14 +271,18 @@ package final class EntityMemoryStore: MemoryStore {
     package func replace(_ replacing: [String], with raw: String, scope: MemoryScope, person: String? = nil, project: ProjectKey? = nil,
                          entity: String? = nil, source: String, reason: String? = nil, changeSource: String? = nil) -> Result<MemoryNote, MemoryError> {
         replace(replacing, with: raw, scope: scope, person: person, project: project, entity: entity, source: source, reason: reason,
-                changeSource: changeSource, pin: false, work: nil)
+                changeSource: changeSource, pin: false, work: nil, occurredStart: nil, occurredEnd: nil, statedAt: nil)
     }
 
     /// `replace`, as the scan writes a note. `pin` pins the claim, unless the user unpinned or edited that fact (`isUnpinned`). `work`
     /// tags it as about current work or not; nil leaves the tag of a claim that is already there, and a new claim untagged.
+    /// `occurredStart` / `occurredEnd` record when the event or state happened (`yyyy-MM-dd`), separate from `date` (when it was stated).
+    /// `statedAt` is the incoming text's timestamp (defaults to `now()`): if `replacing` targets a claim whose stated `date` is strictly
+    /// newer than `statedAt`, that newer claim is kept active and the incoming fact is recorded in history instead of overwriting it.
     package func replace(_ replacing: [String], with raw: String, scope: MemoryScope, person: String? = nil, project: ProjectKey? = nil,
                          entity: String? = nil, source: String, reason: String? = nil, changeSource: String? = nil,
-                         pin: Bool, work: Bool?) -> Result<MemoryNote, MemoryError> {
+                         pin: Bool = false, work: Bool? = nil, occurredStart: String? = nil, occurredEnd: String? = nil,
+                         statedAt: Date? = nil) -> Result<MemoryNote, MemoryError> {
         let text: String
         switch MemoryNote.clean(raw) {
         case .success(let cleaned): text = cleaned
@@ -257,7 +294,9 @@ package final class EntityMemoryStore: MemoryStore {
         case .failure(let failure): return .failure(failure)
         }
         let at = now()
-        let day = MemoryNote.day(at, calendar: calendar)
+        let stated = statedAt ?? at
+        let day = MemoryNote.day(stated, calendar: calendar)
+        let occurred = MemoryNote.cleanOccurred(start: occurredStart, end: occurredEnd)
         let key = MemoryNote.normalized(text)
         let old = Set(replacing.map(MemoryNote.normalized).filter { !$0.isEmpty && $0 != key })
         // A claim is named by its text or by its `claim_` ref, which the digest prompt lists.
@@ -267,44 +306,67 @@ package final class EntityMemoryStore: MemoryStore {
         do {
             outcome = try syncedWrite { db -> Result<Written, MemoryError> in
                 let valid = try Self.claims(db, where: "entity = ? AND invalid_at IS NULL", [target.id])
-                let removed = valid.filter { !$0.pinned && (old.contains(MemoryNote.normalized($0.text)) || refs.contains($0.ref.lowercased())) }
+                let matched = valid.filter { !$0.pinned && (old.contains(MemoryNote.normalized($0.text)) || refs.contains($0.ref.lowercased())) }
                 // Refused before anything is written, so a refusal leaves no page, mention or claim behind.
-                guard removed.count <= MemoryNote.maxForget else {
-                    return .failure(MemoryError(message: "a note may replace at most \(MemoryNote.maxForget) others; \(removed.count) match"))
+                guard matched.count <= MemoryNote.maxForget else {
+                    return .failure(MemoryError(message: "a note may replace at most \(MemoryNote.maxForget) others; \(matched.count) match"))
                 }
+                let newer = matched.filter { MemoryNote.isDay($0.date) && MemoryNote.isDay(day) && $0.date > day }
+                let removed = matched.filter { !(MemoryNote.isDay($0.date) && MemoryNote.isDay(day) && $0.date > day) }
                 try Self.ensureEntity(db, target)
                 try db.execute("UPDATE memory_entities SET mentions = mentions + 1 WHERE id = ?", [target.id])
                 try Self.addSource(db, target.id, source)
-                // The same fact again: its claim moves to today and gains the source, and no second copy is added. Older claims it makes
-                // wrong are still invalidated.
+                // Late-arrival guard: a proposal from older text must never overwrite a claim whose stated date is strictly newer.
+                // Keep the newer claim active and store the incoming older fact as an already-invalidated historical claim.
+                if !newer.isEmpty {
+                    let existing = valid.first(where: { MemoryNote.normalized($0.text) == key })
+                    if let existing {
+                        return .success(Written(claim: existing.id, removed: [], note: MemoryNote(text: existing.text, date: day, source: source),
+                                                target: target, bumped: true, historical: true))
+                    }
+                    try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, work, ref, occurred_start, occurred_end, node_id, agent_id) VALUES(?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)",
+                                   [target.id, text, day, source, at.timeIntervalSince1970, work == true ? 1 : 0, try Self.reference(.claim, db),
+                                    occurred.start, occurred.end] + Provenance.current(db, agent: agent).columns)
+                    let claim = try Self.lastID(db)
+                    return .success(Written(claim: claim, removed: [], note: MemoryNote(text: text, date: day, source: source),
+                                            target: target, bumped: false, historical: true))
+                }
+                // The same fact again: its claim moves to the newer stated day and gains the source, and no second copy is added. Older
+                // claims it makes wrong are still invalidated.
                 if let same = valid.first(where: { MemoryNote.normalized($0.text) == key }) {
-                    try db.execute("UPDATE memory_claims SET date = ?, sources = ? WHERE id = ?",
-                                   [day, Self.joined(Self.merged(same.sources, [source])), same.id])
+                    let latestDay = (MemoryNote.isDay(same.date) && MemoryNote.isDay(day) && same.date > day) ? same.date : day
+                    let nextStart = occurred.start ?? same.occurredStart
+                    let nextEnd = occurred.end ?? same.occurredEnd
+                    try db.execute("UPDATE memory_claims SET date = ?, sources = ?, occurred_start = ?, occurred_end = ? WHERE id = ?",
+                                   [latestDay, Self.joined(Self.merged(same.sources, [source])), nextStart, nextEnd, same.id])
                     try Self.tag(db, same, pin: pin, work: work, also: text)
                     for stale in removed {
                         try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, stale.id])
                     }
-                    return .success(Written(claim: same.id, removed: removed, note: MemoryNote(text: same.text, date: day, source: source),
+                    return .success(Written(claim: same.id, removed: removed, note: MemoryNote(text: same.text, date: latestDay, source: source),
                                             target: target, bumped: true))
                 }
-                // The same fact in other words: the claim already on this page moves to today and gains the source, and its text stays. Only
-                // valid, unpinned claims that this call does not replace count, so a pinned note is never touched.
+                // The same fact in other words: the claim already on this page moves to the newer stated day and gains the source, and
+                // its text stays. Only valid, unpinned claims that this call does not replace count, so a pinned note is never touched.
                 let replacedIDs = Set(removed.map(\.id))
                 let candidates = valid.filter { !$0.pinned && !replacedIDs.contains($0.id) }
                 if let near = NearDuplicate.best(for: text, in: candidates, text: \.text) {
-                    try db.execute("UPDATE memory_claims SET date = ?, sources = ? WHERE id = ?",
-                                   [day, Self.joined(Self.merged(near.sources, [source])), near.id])
+                    let latestDay = (MemoryNote.isDay(near.date) && MemoryNote.isDay(day) && near.date > day) ? near.date : day
+                    let nextStart = occurred.start ?? near.occurredStart
+                    let nextEnd = occurred.end ?? near.occurredEnd
+                    try db.execute("UPDATE memory_claims SET date = ?, sources = ?, occurred_start = ?, occurred_end = ? WHERE id = ?",
+                                   [latestDay, Self.joined(Self.merged(near.sources, [source])), nextStart, nextEnd, near.id])
                     try Self.tag(db, near, pin: pin, work: work, also: text)
                     for stale in removed {
                         try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, stale.id])
                     }
-                    return .success(Written(claim: near.id, removed: removed, note: MemoryNote(text: near.text, date: day, source: source),
+                    return .success(Written(claim: near.id, removed: removed, note: MemoryNote(text: near.text, date: latestDay, source: source),
                                             target: target, bumped: true))
                 }
                 let pinned = try pin && !Self.isUnpinned(db, entity: target.id, text)
-                try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, work, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)",
-                               [target.id, text, day, source, pinned ? 1 : 0, work == true ? 1 : 0, try Self.reference(.claim, db)]
-                                   + Provenance.current(db, agent: agent).columns)
+                try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, work, ref, occurred_start, occurred_end, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
+                               [target.id, text, day, source, pinned ? 1 : 0, work == true ? 1 : 0, try Self.reference(.claim, db),
+                                occurred.start, occurred.end] + Provenance.current(db, agent: agent).columns)
                 let claim = try Self.lastID(db)
                 for stale in removed {
                     try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, stale.id])
@@ -319,6 +381,9 @@ package final class EntityMemoryStore: MemoryStore {
         case .failure(let failure):
             return .failure(failure)
         case .success(let written):
+            if written.historical {
+                return .success(written.note)
+            }
             if written.bumped {
                 // The same fact again is not a change, but each older claim it removed is logged as a forget, so Undo can bring it back.
                 for stale in written.removed {
@@ -1029,13 +1094,13 @@ package final class EntityMemoryStore: MemoryStore {
                 }
                 let sources = Self.merged(old.sources, [source])
                 let ref = try Self.reference(.claim, db)
-                try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, work, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)",
-                               [old.entity, text, day, Self.joined(sources), old.pinned ? 1 : 0, old.work ? 1 : 0, ref] + Provenance.current(db, agent: agent).columns)
+                try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, work, ref, occurred_start, occurred_end, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
+                               [old.entity, text, day, Self.joined(sources), old.pinned ? 1 : 0, old.work ? 1 : 0, ref, old.occurredStart, old.occurredEnd] + Provenance.current(db, agent: agent).columns)
                 let newID = try Self.lastID(db)
                 try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, old.id])
                 // The user decided how this pinned fact reads, so the scan never pins either wording on its own again.
                 if old.pinned { try Self.rememberUnpinned(db, entity: old.entity, [old.text, text], at: at) }
-                let claim = MemoryClaim(id: newID, ref: ref, entity: old.entity, text: text, date: day, sources: sources, invalidAt: nil, pinned: old.pinned, work: old.work)
+                let claim = MemoryClaim(id: newID, ref: ref, entity: old.entity, text: text, date: day, sources: sources, invalidAt: nil, pinned: old.pinned, work: old.work, occurredStart: old.occurredStart, occurredEnd: old.occurredEnd)
                 return .success((claim, old, entity))
             }
         } catch {
@@ -1151,11 +1216,11 @@ package final class EntityMemoryStore: MemoryStore {
                     }
                     let sources = Self.merged(claim.sources, [source])
                     let ref = try Self.reference(.claim, db)
-                    try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, work, ref, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)",
-                                   [entity.id, cleaned, day, Self.joined(sources), claim.pinned ? 1 : 0, claim.work ? 1 : 0, ref] + Provenance.current(db, agent: agent).columns)
+                    try db.execute("INSERT INTO memory_claims(entity, text, date, sources, invalid_at, pinned, work, ref, occurred_start, occurred_end, node_id, agent_id) VALUES(?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)",
+                                   [entity.id, cleaned, day, Self.joined(sources), claim.pinned ? 1 : 0, claim.work ? 1 : 0, ref, claim.occurredStart, claim.occurredEnd] + Provenance.current(db, agent: agent).columns)
                     let newID = try Self.lastID(db)
                     try db.execute("UPDATE memory_claims SET invalid_at = ? WHERE id = ?", [at.timeIntervalSince1970, claim.id])
-                    let updated = MemoryClaim(id: newID, ref: ref, entity: entity.id, text: cleaned, date: day, sources: sources, invalidAt: nil, pinned: claim.pinned, work: claim.work)
+                    let updated = MemoryClaim(id: newID, ref: ref, entity: entity.id, text: cleaned, date: day, sources: sources, invalidAt: nil, pinned: claim.pinned, work: claim.work, occurredStart: claim.occurredStart, occurredEnd: claim.occurredEnd)
                     rewritten.append((claim, updated))
                     validIDs.append(newID)
                 }
@@ -1694,20 +1759,22 @@ package final class EntityMemoryStore: MemoryStore {
 
     nonisolated private static func claims(_ db: Database.Connection, where condition: String, order: String = "date DESC, id DESC",
                                            _ args: [Database.Value]) throws -> [MemoryClaim] {
-        try db.rows("SELECT id, entity, text, date, sources, invalid_at, pinned, ref, work FROM memory_claims WHERE \(condition) ORDER BY \(order)",
+        try db.rows("SELECT id, entity, text, date, sources, invalid_at, pinned, ref, work, occurred_start, occurred_end FROM memory_claims WHERE \(condition) ORDER BY \(order)",
                     args).compactMap(claim)
     }
 
     nonisolated private static func claim(_ db: Database.Connection, id: Int64) throws -> MemoryClaim? {
-        try db.rows("SELECT id, entity, text, date, sources, invalid_at, pinned, ref, work FROM memory_claims WHERE id = ?", [id]).first.flatMap(claim)
+        try db.rows("SELECT id, entity, text, date, sources, invalid_at, pinned, ref, work, occurred_start, occurred_end FROM memory_claims WHERE id = ?", [id]).first.flatMap(claim)
     }
 
     nonisolated private static func claim(_ row: [Database.Value]) -> MemoryClaim? {
         guard let id = row[0] as? Int64, let entity = row[1] as? String, let text = row[2] as? String,
               let ref = row[7] as? String else { return nil }
+        let occurredStart = row.count > 9 ? MemoryNote.cleanDay(row[9] as? String) : nil
+        let occurredEnd = row.count > 10 ? MemoryNote.cleanDay(row[10] as? String) : nil
         return MemoryClaim(id: id, ref: ref, entity: entity, text: text, date: row[3] as? String ?? "", sources: lines(row[4] as? String),
                            invalidAt: (row[5] as? Double).map(Date.init(timeIntervalSince1970:)), pinned: (row[6] as? Int64 ?? 0) != 0,
-                           work: (row[8] as? Int64 ?? 0) != 0)
+                           work: (row[8] as? Int64 ?? 0) != 0, occurredStart: occurredStart, occurredEnd: occurredEnd)
     }
 
     nonisolated private static func link(_ row: [Database.Value]) -> MemoryLink? {
