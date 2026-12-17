@@ -128,7 +128,7 @@ package enum ApprovalRules {
     /// page's history, so none of them can lose anything, except `memory_merge`, which deletes the merged pages for good and so still asks.
     /// Of the assistant tools, those that start, steer or stop a job still ask.
     package static let ownTaskTools: Set<String> = Set(["inbox_list", "inbox_get", "inbox_note", "inbox_add", "inbox_done", "inbox_remove", "inbox_resolve",
-                                         "screen_search", "screen_window", RecordMCP.name,
+                                         "screen_search", "screen_window", "desktop_activity", RecordMCP.name,
                                          // The dashboard tools that only read. Creating, editing, deleting and posting still ask.
                                          "dashboards_list", "dashboards_get", "dashboards_data"]).union(plainNamedTools)
 

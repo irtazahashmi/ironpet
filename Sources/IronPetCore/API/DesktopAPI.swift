@@ -22,18 +22,44 @@ package final class DesktopAPI {
     /// The rules the user made by voice. The app sets it, and `DesktopAPI+Triggers.swift` is what Settings calls.
     package var triggerStore: DesktopTriggerRules?
 
+    /// What the desktop agent did lately. The app sets it.
+    package var activity: DesktopActivity?
+    package var now: () -> Date = { Date() }
+
     package var enabled: Bool { settings.config.desktopControl.enabled }
 
     /// Runs one `desktop_*` tool by name. The MCP endpoint calls it with the agent's arguments.
     package func callTool(_ name: String, _ args: [String: Any]) async -> Result<DesktopOutput, DesktopService.Failure> {
         if name == "desktop_do" { return await doTask(args["task"] as? String) }
+        if name == "desktop_activity" { return activityText(limit: (args["limit"] as? Int) ?? (args["limit"] as? Double).flatMap { $0.isFinite ? Int(min(max($0, -1000), 1000)) : nil }) }
         return await service.call(name, args)
     }
+
+    /// `desktop_activity`: the desktop agent's recent requests as plain text, one block per request, newest first.
+    private func activityText(limit: Int?) -> Result<DesktopOutput, DesktopService.Failure> {
+        guard enabled else { return .failure(.init(message: Self.offMessage)) }
+        guard let activity else { return .failure(.init(message: "The desktop agent is not available right now.")) }
+        let now = now()
+        let entries = activity.entries(limit: limit, at: now)
+        guard !entries.isEmpty else { return .success(.value("The desktop agent has not run a request in the last hour.")) }
+        let time = Date.FormatStyle(date: .omitted, time: .shortened)
+        let blocks = entries.map { entry -> String in
+            let minutes = Int(now.timeIntervalSince(entry.at) / 60)
+            var lines = ["\(entry.at.formatted(time)) (\(minutes == 0 ? "just now" : "\(minutes) min ago")), \(entry.source.rawValue), \(entry.outcome.rawValue)",
+                         "request: \(entry.request)"]
+            if !entry.actions.isEmpty { lines.append("actions: " + entry.actions.joined(separator: "; ")) }
+            if entry.outcome != .running { lines.append("answer: \(entry.summary)") }
+            return lines.joined(separator: "\n")
+        }
+        return .success(.value(blocks.joined(separator: "\n\n")))
+    }
+
+    private static let offMessage = "Desktop control is off. The user turns it on in ironpet Settings under Screen."
 
     /// `desktop_do`: the same loop as the shortcut, with the same questions in the pill, marker, pause and stop. A request that ended
     /// without finishing is an error, so the chat agent does not report it as done.
     private func doTask(_ task: String?) async -> Result<DesktopOutput, DesktopService.Failure> {
-        guard enabled else { return .failure(.init(message: "Desktop control is off. The user turns it on in ironpet Settings under Screen.")) }
+        guard enabled else { return .failure(.init(message: Self.offMessage)) }
         guard let task = task?.trimmingCharacters(in: .whitespacesAndNewlines), !task.isEmpty else { return .failure(.init(message: "task is required.")) }
         if isLocked?() == true { return .failure(.init(message: DesktopAgent.lockedMessage)) }
         if isAskingMain?() == true {

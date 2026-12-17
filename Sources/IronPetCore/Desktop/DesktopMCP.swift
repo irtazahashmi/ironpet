@@ -25,6 +25,11 @@ package enum DesktopMCP {
                 + "Use it for the screen step of a request the user spoke, such as \"find the invoice and open it in Preview\": do your own part, then hand the screen step over. It also works while voice mode listens. "
                 + "It waits up to 30 seconds while the user is speaking or another desktop request runs. It returns an error when that wait runs out, and when the user refuses or stops it. The desktop agent does not read its summary aloud, so report the result yourself.",
              "inputSchema": ["type": "object", "properties": ["task": text("What to do, in one plain sentence")], "required": ["task"]]],
+            ["name": "desktop_activity",
+             "description": "Read-only. What ironpet's desktop agent did lately: its requests from the last hour, newest first, each with when it ran, whether the user spoke it or desktop_do sent it, "
+                + "the user's words, the actions it took, how it ended (running, done, failed, stopped, declined) and its answer. The request running now comes first, with the actions so far. "
+                + "Use it before you give the helper a step, or when the user asks what it did. It holds no typed text, web address queries or password field names, and it changes nothing.",
+             "inputSchema": ["type": "object", "properties": ["limit": ["type": "integer", "minimum": 1, "maximum": 20, "description": "How many requests, 1 to 20. Default 10"]]]],
             ["name": "desktop_snapshot",
              "description": "Read an app's window live. Returns an outline, one element per line: its role, its text, the number of children and a ref on every element. "
                 + "With root (a ref): the outline of that subtree, deeper. With role (such as button, textfield, row): the elements with that role, optionally only those whose text contains text. "
