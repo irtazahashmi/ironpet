@@ -177,6 +177,18 @@ When a meeting is done, a bubble says new voices were found, with a **Label spea
 - **Ignore** and **Two people mixed** stop ironpet asking and keep the voice out of the store.
 - Naming a voice rewrites `transcript.md`. The list then offers **Regenerate summary**, which runs the summary again with the new names. Nothing runs until you press it, and the old summary is kept as `summary.prev.md`.
 
+### Names from the Zoom window
+
+When you record the Zoom app with **Recognise speakers in meetings** on, ironpet reads the Zoom meeting window through Accessibility once a second, and only while the recording runs. It keeps each participant's name, whether their microphone is on, and the time. It reads no chat, shared screen or video. It needs the Accessibility permission ironpet already uses for other features, so no new prompt appears.
+
+A voice with no stored voiceprint and no name from you gets the name Zoom showed while it spoke, when that name covers more than half of the voice's speaking time.
+
+- **Speaker view.** Zoom promotes the person talking to the large tile, so ironpet uses that tile's name when their microphone is on. Zoom never promotes you.
+- **Gallery view.** Zoom marks no speaker. ironpet uses a name only when exactly one other participant has a microphone on.
+- **Otherwise.** The voice stays `Speaker N`. ironpet never guesses a name: a window it cannot read, a tile it does not understand, two participants speaking, or a name that is not a clear majority all leave the voice unnamed.
+
+A stored voiceprint always wins, and a name you give is never replaced. Names must match exactly, so "Tomas" and "Tomás" are two people. This works with Zoom set to English, because ironpet reads Zoom's English labels. Teams and Google Meet in Chrome are not read yet.
+
 ### Next meetings
 
 | Match with a stored voiceprint | Result |
