@@ -35,6 +35,10 @@ package struct DesktopTarget: Equatable {
     /// The screen asks about a message to a person itself, with the text and the recipient, so the pill's own question about a button
     /// that says "send" would only ask twice.
     package var asksAboutSending = false
+    /// The total and the shop, read from the window when the target is a button that pays. Nil for any other target.
+    package var payment: DesktopPayment?
+    /// The screen asks the payment question itself, from a fresh read, so the pill's own question would only ask twice.
+    package var asksAboutPaying = false
 
     package init(point: DesktopPoint? = nil, label: String = "", secure: Bool = false, frame: DesktopRect? = nil,
                  dropFrame: DesktopRect? = nil, dropPoint: DesktopPoint? = nil) {

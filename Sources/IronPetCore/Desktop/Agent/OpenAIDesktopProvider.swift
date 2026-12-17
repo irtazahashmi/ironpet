@@ -110,7 +110,8 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
         await execute(reader.finish())
         for call in held { _ = await run(call) }
         return DesktopTurn(text: reader.text, calls: calls, stopReason: reader.stopReason, headers: headers, firstCall: firstCall,
-                           total: Date().timeIntervalSince(start))
+                           total: Date().timeIntervalSince(start), usage: reader.usage.isEmpty ? nil : reader.usage,
+                           cost: reporter?.cost(provider: "openai", model: model, usage: reader.usage))
     }
 }
 

@@ -10,6 +10,8 @@ final class FakeScreen: DesktopScreen {
     var labels: [Int: String] = [1: "Submit review", 2: "Cancel"]
     var secure: Set<Int> = [3]
     var frames: [Int: DesktopRect] = [:]
+    /// What the page shows for a button that pays, by element id.
+    var payments: [Int: DesktopPayment] = [:]
     var performed: [DesktopToolCall] = []
     var reads = 0
     var resets = 0
@@ -45,7 +47,9 @@ final class FakeScreen: DesktopScreen {
     }
     func target(of call: DesktopToolCall) async -> DesktopTarget {
         let id = call.elementID ?? 0
-        return DesktopTarget(point: frames[id]?.center ?? DesktopPoint(x: 10, y: 20), label: labels[id] ?? "", secure: secure.contains(id), frame: frames[id])
+        var target = DesktopTarget(point: frames[id]?.center ?? DesktopPoint(x: 10, y: 20), label: labels[id] ?? "", secure: secure.contains(id), frame: frames[id])
+        target.payment = payments[id]
+        return target
     }
 
     func perform(_ call: DesktopToolCall, approved: Bool, ask: @escaping (String) async -> Bool) async -> DesktopToolResult {
@@ -195,12 +199,17 @@ final class DesktopAgentTests: XCTestCase {
         XCTAssertTrue(results[0].outcome.isError)
     }
 
-    func testTheLoopStopsAfterFortyTurns() async {
-        // Each turn scrolls by another amount, so the repeat guard never stops it before the turn limit.
-        provider = FakeProvider((0..<60).map { [call("scroll", ["direction": "down", "amount": Double($0 + 1)])] })
+    func testTheLoopStopsAfterOneHundredTwentyTurns() async {
+        // Each turn scrolls by another amount and the tree changes, so the progress check never stops it before the turn limit.
+        agent.turnStep = 1_000 // a provider that reports no tokens would be asked at 60 turns, which another test covers
+        provider = FakeProvider((0..<150).map { [call("scroll", ["direction": "down", "amount": Double($0 + 1)])] })
+        var scrolls = 0
+        screen.during = { [unowned self] _ in scrolls += 1; screen.tree = "Frontmost app: Chrome\n[1] button \"Submit review\"\nscrolled \(scrolls)" }
         let result = await run("loop forever")
         XCTAssertEqual(result.kind, .failed)
-        XCTAssertEqual(provider?.histories.count, 40)
+        XCTAssertEqual(provider?.histories.count, 120)
+        XCTAssertTrue(result.resumable)
+        XCTAssertTrue(result.summary.contains("120 steps") && result.summary.contains("continue"), result.summary)
     }
 
     // MARK: Confirmation (S2)
@@ -455,11 +464,13 @@ final class DesktopAgentTests: XCTestCase {
         XCTAssertEqual(image, Data([1]))
     }
 
-    func testAtMostThirtyScreenshotsPerRequest() async {
+    func testAtMostAsManyScreenshotsAsTheTurnLimit() async {
+        // Old pictures are dropped from the history, so the turn limit is the only picture limit.
+        agent.maxTurns = 8
         let shot = call("screenshot")
-        provider = FakeProvider([Array(repeating: shot, count: 31), [done()]])
+        provider = FakeProvider([Array(repeating: shot, count: 9), [done()]])
         screen.result = { call in call.name == "screenshot" ? DesktopToolResult(text: "shot", image: Data([1])) : DesktopToolResult(text: "ok") }
         _ = await run("look")
-        XCTAssertEqual(screen.performed.filter { $0.name == "screenshot" }.count, 30)
+        XCTAssertEqual(screen.performed.filter { $0.name == "screenshot" }.count, 8)
     }
 }

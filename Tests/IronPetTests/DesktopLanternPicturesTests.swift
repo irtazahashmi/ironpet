@@ -109,7 +109,7 @@ final class DesktopLanternPicturesTests: XCTestCase {
         guard let folder = ProcessInfo.processInfo.environment["IRONPET_V4_PICTURES"] else { throw XCTSkip("set IRONPET_V4_PICTURES to render") }
         try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
         struct Case { var name: String; var mode: DesktopAgentPillModel.Mode; var presence: DesktopPresence; var title: String; var detail: String
-            var mic = false; var level = 0.0; var heard = ""; var fix: DesktopCapsule.Correction?; var countdown: Double? }
+            var mic = false; var level = 0.0; var heard = ""; var fix: DesktopCapsule.Correction?; var countdown: Double?; var step: String?; var resumable = false }
         let request = "Put the harbour walk on Saturday at ten, and tell Nora"
         let cases = [
             Case(name: "01-activated", mode: .working, presence: .activated, title: "Starting the microphone\u{2026}", detail: ""),
@@ -127,6 +127,11 @@ final class DesktopLanternPicturesTests: XCTestCase {
             Case(name: "11-finished", mode: .finished, presence: .finished, title: "Harbour walk is on Sunday", detail: ""),
             Case(name: "12-anything-else", mode: .finished, presence: .anythingElse, title: "Harbour walk is on Sunday", detail: "", mic: true, countdown: 0.5),
             Case(name: "13-failed", mode: .failed, presence: .failed, title: "I couldn't find the Send button", detail: "Nothing was sent"),
+            Case(name: "14-steps", mode: .working, presence: .clicking, title: "Pressing \u{201C}Add butter\u{201D}", detail: "", step: "3 of 8: butter"),
+            Case(name: "15-pay-question", mode: .asking, presence: .asking, title: "Pay \u{20AC}42.10 at shop.example?", detail: "", countdown: 0.6),
+            Case(name: "16-stuck-continue", mode: .failed, presence: .failed, title: "Stuck at 4 of 8: butter",
+                 detail: "I stopped at step 4 of 8: butter because 5 actions in a row changed nothing on screen. 3 of 8 done: milk, eggs, flour. Left: butter, sugar, salt, tea, rice. The last action was: Pressing \u{201C}Add butter\u{201D}. Say continue to go on from here.",
+                 resumable: true),
         ]
         for scheme in [ColorScheme.light, .dark] {
             for item in cases {
@@ -141,6 +146,8 @@ final class DesktopLanternPicturesTests: XCTestCase {
                 model.correction = item.fix
                 model.countdown = item.countdown
                 model.canRetry = item.presence == .failed
+                model.canResume = item.resumable
+                model.step = item.step
                 let view = HStack(alignment: .center, spacing: 14) {
                     DesktopLanternView(model: model)
                     DesktopAgentPillView(model: model)

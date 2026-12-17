@@ -27,16 +27,36 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
 
     /// The request body for a turn. Public to the module so a test can read it.
     package func body(history: [DesktopMessage], system: String, tools: [DesktopToolDef]) throws -> Data {
+        var messages = Self.wire(history)
+        // From the third turn on the history is cached up to its last block. Not earlier: a cache write costs 25% more than a plain
+        // input token, and a request of one or two turns would never read it.
+        if history.count >= Self.cacheFrom { Self.markCache(&messages) }
         var body: [String: Any] = [
             "model": model, "max_tokens": 4096, "stream": true,
             "tools": tools.map { ["name": $0.name, "description": $0.description, "input_schema": $0.schema, "eager_input_streaming": true] as [String: Any] },
-            "messages": Self.wire(history),
+            "messages": messages,
             "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]],
             "output_config": ["effort": "low"],
         ]
         // Haiku accepts thinking off at low effort, and that is its fastest setting.
         if model.hasPrefix("claude-haiku-5") { body["thinking"] = ["type": "disabled"] }
         return try JSONSerialization.data(withJSONObject: body)
+    }
+
+    /// The history length (messages) from which the last block is cached: the request, and two turns of two messages each.
+    package static let cacheFrom = 5
+
+    /// Puts `cache_control` on the last content block of the last message.
+    static func markCache(_ messages: inout [[String: Any]]) {
+        guard var last = messages.popLast() else { return }
+        defer { messages.append(last) }
+        let mark: [String: Any] = ["type": "ephemeral"]
+        if let text = last["content"] as? String {
+            last["content"] = [["type": "text", "text": text, "cache_control": mark] as [String: Any]]
+        } else if var blocks = last["content"] as? [[String: Any]], !blocks.isEmpty {
+            blocks[blocks.count - 1]["cache_control"] = mark
+            last["content"] = blocks
+        }
     }
 
     /// The history as Messages API messages.
@@ -114,7 +134,8 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
         reporter?.report(provider: "anthropic", model: model, duration: Date().timeIntervalSince(start), usage: reader.usage)
         for call in held { _ = await run(call) }
         return DesktopTurn(text: reader.text, calls: calls, stopReason: reader.stopReason, headers: headers, firstCall: firstCall,
-                           total: Date().timeIntervalSince(start))
+                           total: Date().timeIntervalSince(start), usage: reader.usage.isEmpty ? nil : reader.usage,
+                           cost: reporter?.cost(provider: "anthropic", model: model, usage: reader.usage))
     }
 }
 

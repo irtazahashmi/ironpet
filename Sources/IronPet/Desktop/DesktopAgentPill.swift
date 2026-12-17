@@ -30,7 +30,7 @@ final class DesktopAgentPillModel: ObservableObject {
 
     var capsule: DesktopCapsule {
         DesktopCapsule.make(presence: presence, title: title, detail: detail, heard: heard, micOpen: micOpen, correction: correction, countdown: countdown,
-                            canRetry: canRetry, yesTitle: title.lowercased().hasPrefix("send") ? "Yes, send" : "Yes")
+                            canRetry: canRetry, yesTitle: title.lowercased().hasPrefix("send") ? "Yes, send" : "Yes", step: step, canResume: canResume)
     }
     var onYes: () -> Void = {}
     var onNo: () -> Void = {}
@@ -45,6 +45,10 @@ final class DesktopAgentPillModel: ObservableObject {
     @Published var compact = false
     /// A failed request can be run again: it starts from the screen as it is now, and every risky step asks again.
     @Published var canRetry = false
+    /// The failed request can go on from where it stopped, so the button says "Continue" and does not start again.
+    @Published var canResume = false
+    /// The part being worked on ("3 of 8: butter"), or nil for a request with no steps.
+    @Published var step: String?
 
     var symbol: String {
         switch mode {
@@ -101,7 +105,7 @@ struct DesktopAgentPillView: View {
             HStack(alignment: .top, spacing: 10) {
                 icon
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(capsule.title).font(.system(size: 13, weight: .semibold)).lineLimit(1).truncationMode(.tail)
+                    Text(capsule.title).font(.system(size: 13, weight: .semibold)).lineLimit(capsule.titleLines).truncationMode(.tail)
                     detail
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -163,7 +167,7 @@ struct DesktopAgentPillView: View {
                 + Text(fix.inserted).bold().foregroundColor(scheme == .dark ? yellow : .orange) + Text(parts.after))
                 .font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2).truncationMode(.tail)
         } else if !capsule.detail.isEmpty {
-            Text(capsule.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2).truncationMode(.tail)
+            Text(capsule.detail).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(capsule.detailLines).truncationMode(.tail)
         }
     }
 
@@ -214,7 +218,7 @@ struct DesktopAgentPillView: View {
         case "Yes", "Yes, send": model.onYes()
         case "No": model.onNo()
         case "Carry on": model.onResume()
-        case "Try again": model.onRetry()
+        case "Try again", "Continue": model.onRetry()
         default: model.onStop()
         }
     }

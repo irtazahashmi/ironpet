@@ -189,6 +189,11 @@ final class DesktopAgentController {
             service.drawAvoid = { [weak self] in MainActor.assumeIsolated { self?.pillArea() ?? [] } } // called from the main-actor screen
         }
         agent.onStatus = { [weak self] status in self?.working(status) }
+        agent.onSteps = { [weak self] line in
+            guard let self, self.model.step != line else { return }
+            self.model.step = line
+            if self.model.mode == .working { self.refresh() }
+        }
         agent.onPresence = { [weak self] presence in
             self?.stepPresence = presence
             self?.refresh()
@@ -213,7 +218,8 @@ final class DesktopAgentController {
         agent.echo.log = { Self.log.notice($0) }
         model.onRetry = { [weak self] in
             guard let self, !self.requestText.isEmpty else { return }
-            self.startFollowUpRequest(self.requestText)
+            // A request that stopped part way goes on from there. Running it again would repeat the steps that are done.
+            self.startFollowUpRequest(self.model.canResume && self.agent.canContinue ? "continue" : self.requestText)
         }
     }
 
@@ -871,7 +877,8 @@ final class DesktopAgentController {
         model.compact = false
         escRelease?.cancel()
         if mode.isOn { armEscape() }
-        requestText = gate == nil ? transcript : (live?.transcript ?? transcript)
+        // "continue" goes on with the request that stopped, so a later "try again" must not run the word "continue" as a request.
+        if !(DesktopResume.isContinue(transcript) && agent.canContinue) { requestText = gate == nil ? transcript : (live?.transcript ?? transcript) }
         // An early request, started while the user may still talk, leaves the pill on "Listening…": it moves on once the speech is final.
         if gate != nil, live?.isListening == true { return task }
         model.mode = .working
@@ -938,8 +945,11 @@ final class DesktopAgentController {
         case .failed, .stopped, .declined:
             model.mode = result.kind == .failed ? .failed : .finished
         }
-        model.title = result.summary
-        model.detail = ""
+        // An early end has a short line for the title and the full account below it.
+        model.title = result.headline ?? result.summary
+        model.detail = result.headline == nil ? "" : result.summary
+        model.canResume = result.resumable && result.kind == .failed
+        model.step = nil
         model.offersSettings = result.summary == agent.missingKey
         model.compact = false
         refresh()
@@ -1007,6 +1017,8 @@ final class DesktopAgentController {
     private func goIdle() {
         model.compact = false
         model.canRetry = false
+        model.canResume = false
+        model.step = nil
         agent.retryActive = false
         // A pending "heard" clear must not redraw the capsule after it is gone.
         heardGeneration += 1

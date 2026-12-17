@@ -140,6 +140,12 @@ package final class ServiceDesktopScreen: DesktopScreen {
     package func target(of call: DesktopToolCall) async -> DesktopTarget {
         var target = await elementTarget(of: call)
         target.asksAboutSending = servicePutsQuestion(call)
+        // A button that pays: the window is read now, so the question has the total that is on the page at this moment.
+        if ["press", "click"].contains(call.name), !target.secure, DesktopPayment.isPayControl(target.label) {
+            target.payment = await service.paymentOfFront() ?? DesktopPayment(total: nil, shop: "this page")
+            // The service asks about it itself, with a fresh read, so the pill's own question would only ask twice.
+            target.asksAboutPaying = true
+        }
         return target
     }
 
@@ -209,7 +215,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         let approver: @Sendable (DesktopApproval) async -> Bool = { approval in
             // An earlier yes covers the question it was asked about. A message to a person is asked again with its own words, because
             // "Press Send?" did not say what would be sent or to whom.
-            if approved, !approval.sendsMessage { return true }
+            if approved, !approval.sendsMessage, !approval.paysMoney { return true }
             let yes = await ask(approval.title)
             if !yes { declined.set() }
             return yes

@@ -53,6 +53,25 @@ final class DesktopHandoverTests: XCTestCase {
         XCTAssertEqual(sent.count, 1)
     }
 
+    func testAHandedOverRequestWithOpenStepsEndsWithoutAReminderOrMissingParts() async {
+        _ = make([[call("steps", ["items": ["buy butter", "buy milk", "buy eggs"]]), call("hand_over")]])
+        let result = await run("buy butter, milk and eggs")
+        XCTAssertEqual(result.kind, .done)
+        XCTAssertTrue(result.handedOver)
+        XCTAssertEqual(result.summary, "Passed to Ghost", "no \"not done\" text for the open steps")
+        XCTAssertFalse(result.resumable)
+        XCTAssertNil(result.headline)
+        XCTAssertEqual(sent.count, 1)
+    }
+
+    func testContinueAfterAHandOverStartsNothingToResume() async {
+        let provider = make([[call("hand_over")], [call("done", ["summary": "Nothing to continue."])]])
+        _ = await run("check my email")
+        _ = await run("continue")
+        XCTAssertEqual(sent.map(\.words), ["check my email"], "continue does not send the first request again")
+        XCTAssertEqual(provider.histories.count, 2)
+    }
+
     func testNothingIsSaidAloudForAHandOver() async {
         let result = DesktopAgentResult(kind: .done, path: "Fake", summary: "Passed to Ghost", handedOver: true)
         XCTAssertNil(DesktopSpeechPolicy.line(for: result, speakReplies: true))

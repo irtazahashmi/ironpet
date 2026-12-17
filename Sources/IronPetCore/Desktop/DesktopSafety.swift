@@ -10,8 +10,9 @@ package enum DesktopSafety {
     /// The verb that makes `text` need approval, or nil.
     package static func riskyVerb(in text: String) -> String? {
         let range = NSRange(text.startIndex..., in: text)
-        guard let match = pattern.firstMatch(in: text, range: range), let found = Range(match.range, in: text) else { return nil }
-        return text[found].lowercased()
+        if let match = pattern.firstMatch(in: text, range: range), let found = Range(match.range, in: text) { return text[found].lowercased() }
+        // The words of other languages, and "complete order" and "confirm order".
+        return DesktopPayment.payWord(in: text)
     }
 
     /// Why an action needs the user's approval, or nil when it does not. `element` is what the element shows (its name, and its value
@@ -43,7 +44,8 @@ extension DesktopSafety {
 
 /// What the user was asked about an action.
 package struct DesktopApproval: Equatable {
-    package init(id: UUID = UUID(), title: String, detail: String, runsOn: String? = nil, sendsMessage: Bool = false) {
+    package init(id: UUID = UUID(), title: String, detail: String, runsOn: String? = nil, sendsMessage: Bool = false, paysMoney: Bool = false) {
+        self.paysMoney = paysMoney
         self.id = id
         self.title = title
         self.detail = detail
@@ -59,6 +61,8 @@ package struct DesktopApproval: Equatable {
     /// The title is the question "Send \"...\" to Danilo?" for a message to a person. An earlier yes to another question does not
     /// answer it, so a caller that passes approvals through must still ask.
     package var sendsMessage = false
+    /// The title asks "Pay €42.10 at shop.example?". An earlier yes to another question does not answer it either.
+    package var paysMoney = false
 }
 
 /// One action an agent took or tried, as the log keeps it.
