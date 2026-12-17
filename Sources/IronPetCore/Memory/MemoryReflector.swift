@@ -373,7 +373,7 @@ package final class MemoryReflector {
         // writes me.md, and a replace from it must quote the text (`refusal`).
         let notes = currentNotes(input.project, about: input.text, outside: input.outside)
         let prompt = Self.prompt(input: input.text, kind: input.kind, notes: notes, outside: input.outside,
-                                 hasProject: input.project != nil, projectName: input.project?.name, petName: petName())
+                                 hasProject: input.project != nil, projectName: input.project?.name, petName: petName(), today: now())
         let answer = await runner(prompt, reader)
         // Forget Everything, or the switch turned off, while the agent ran.
         guard generation == started, job.allowed(by: self.config()) else {
@@ -762,7 +762,7 @@ package final class MemoryReflector {
     }
 
     package static func prompt(input: String, kind: String, notes: [(String, String)], outside: Bool, hasProject: Bool, projectName: String? = nil,
-                               petName: String) -> String {
+                               petName: String, today: Date = Date()) -> String {
         var scopes = outside ? [] : ["\"me\" for the user's own preferences, habits and facts about them"]
         let here = hasProject ? "; leave entity out only for a fact about this chat's own folder" + (projectName.map { " (\($0))" } ?? "") : ""
         scopes.append("\"project\" for a product, codebase or client engagement, with its name in \"entity\"" + here)
@@ -777,6 +777,7 @@ package final class MemoryReflector {
         // The text is `prompts/memory-reflection.md`. The scope list, the rule for outside text and the notes are built here.
         return Prompts.render(id: "memory-reflection", [
             "pet": petName, "kind": kind, "scopes": scopes.joined(separator: "; "), "rule": rule, "notes": current, "input": input,
+            "today": MemoryNote.day(today),
             "maxLength": String(MemoryNote.maxLength), "maxNotes": String(maxNotes), "maxEntities": String(maxEntities),
         ])
     }

@@ -23,7 +23,7 @@ package enum Prompts {
         PromptInfo(id: "time-review", title: "Weekly review: where the time went", placeholders: [], required: []),
         PromptInfo(id: "job-instructions", title: "Jobs: what the background agent is told", placeholders: ["id", "title", "folder"], required: []),
         PromptInfo(id: "memory-reflection", title: "Memory: learning from a chat",
-                   placeholders: ["pet", "kind", "scopes", "notes", "rule", "input", "maxLength", "maxNotes"], required: []),
+                   placeholders: ["pet", "kind", "scopes", "notes", "rule", "input", "today", "maxLength", "maxNotes", "maxEntities"], required: []),
         PromptInfo(id: "memory-resort", title: "Memory: moving notes to the page they are about",
                    placeholders: ["pet", "pages", "notes"], required: []),
         PromptInfo(id: "memory-cleanup", title: "Memory: cleanup of misfiled notes and duplicate pages",
