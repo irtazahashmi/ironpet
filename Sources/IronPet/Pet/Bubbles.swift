@@ -43,6 +43,19 @@ struct BubbleStackView: View {
     }
 }
 
+/// The meeting bubble. It watches the meeting itself, to show the hide button only in phases that have no × of their own.
+private struct MeetingBubbleContent<Close: View>: View {
+    @ObservedObject var controller: MeetingsAPI
+    let closeButton: Close
+
+    var body: some View {
+        MeetingView(controller: controller, embedded: true).overlay(alignment: .topTrailing) {
+            // While recording, the header's × ends the recording, so a second one would be ambiguous.
+            if controller.phase != .recording { closeButton }
+        }
+    }
+}
+
 private struct BubbleView: View {
     let bubble: Bubble
     let tail: HorizontalEdge?
@@ -55,7 +68,7 @@ private struct BubbleView: View {
     var body: some View {
         Group {
             if bubble.contentKind == .meeting, let controller = meetings() {
-                MeetingView(controller: controller, embedded: true).overlay(alignment: .topTrailing) { closeButton }
+                MeetingBubbleContent(controller: controller, closeButton: closeButton)
             } else {
                 standard
             }

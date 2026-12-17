@@ -17,7 +17,9 @@ Recording people without their consent is illegal in many places. The first meet
 
 Choose **Start meeting transcript…** from your pet's menu, or press the meeting shortcut if you set one. A small panel asks which app to record. A running Zoom, Teams, Webex, Slack or FaceTime is preselected, then your last choice, then a running browser. **All system audio** is always offered, and ironpet's own sound is always left out. The first time, macOS asks for Microphone and Screen & System Audio Recording access.
 
-While recording, a bubble next to your pet shows a recording dot, the elapsed time, a live level for Me (your microphone) and Them (the app), the last few transcript lines, and **Stop** and **Cancel**. Cancel asks first, then deletes the meeting folder. If you close the bubble (the × on hover), your pet shows a red **Recording** button until the meeting ends. Click it to show the bubble again.
+While recording, a compact bubble next to your pet shows a red dot, the app name, a level meter for Me (your microphone) and Them (the app) with the elapsed time, and the newest timeline entry. The chevron expands the bubble into one timeline of the speakers' turns and your notes in time order. Lines from one speaker join into a paragraph, and a grey "transcribing…" line ends the timeline while chunks wait.
+
+The × in the bubble's header asks **End this recording?** with three buttons. **Save** stops and keeps the recording, **Continue Recording** closes the alert, and **Discard** stops and deletes the meeting folder with everything transcribed so far. The bubble has no hide button while recording. After you stop, the hide × shows on hover again, and a hidden bubble leaves a red **Recording** or progress button on your pet that shows it again.
 
 The bubble also has a field for your notes; see [Notes](#notes).
 
@@ -56,11 +58,11 @@ The recordings are yours, so ironpet never deletes them. Remove a folder when yo
 
 ### Server trouble
 
-A chunk that fails to transcribe stays on disk and is retried with a growing delay while recording continues. The panel shows how many are waiting. A chunk that still fails when you stop gets a line like `[14:02:00–14:04:05] (not transcribed: <reason>)`. **Retry** in the panel tries it again.
+A chunk that fails to transcribe stays on disk and is retried with a growing delay while recording continues. The timeline ends with "transcribing…" while chunks wait, and the transcribing bubble shows how many. A chunk that still fails when you stop gets a line like `[14:02:00–14:04:05] (not transcribed: <reason>)`. **Retry** in the panel tries it again.
 
 ## Notes
 
-Type what mattered to you while a meeting records: in the recording bubble on the Mac, or on the Meetings screen while the iPhone records. The text is saved as you type, so it is still there if ironpet or the app quits before you stop. On the Mac it is `notes.md` in the meeting's folder. Return adds a line. It does not press **Stop**, and the field takes the keyboard only when you click it.
+Type what mattered to you while a meeting records: in the recording bubble on the Mac, or on the Meetings screen while the iPhone records. On the iPhone the text is saved as you type, so it is still there if the app quits before you stop. On the Mac the bubble has a one-line field, and a note you have not sent is not saved. Return or the arrow button adds the note with the time of day as a `[HH:mm:ss] text` line in `notes.md` in the meeting's folder, and the note appears in the timeline as "Note m:ss". The arrow stays grey while the field is empty. The field takes the keyboard only when you click it.
 
 The summary is built around your notes. It covers each of them, keeps their order and wording where it can, and takes the details from the transcript. A long transcript is shortened for the summary agent, your notes never are. A meeting without notes is summarised as it always was.
 

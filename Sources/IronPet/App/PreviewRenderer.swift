@@ -59,6 +59,7 @@ enum PreviewRenderer {
         // The notes of a meeting: in the recording bubble, empty and typed, and on the meeting's page.
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "meeting-notes" {
             renderMeetingNotes(to: dir)
+            renderMeetingBubble(to: dir)
             return
         }
         // The Keep recordings row of the meeting settings, at its default (30 days) with no change log behind it.
@@ -1950,6 +1951,37 @@ enum PreviewRenderer {
             render(Form { DesktopTriggerSettings(desktop: api([])) }.formStyle(.grouped).frame(width: 560, height: 170).panel(), to: dir,
                    "settings-desktop-triggers-empty" + suffix, scheme: scheme)
             render(DesktopAgentPillView(model: model).padding(16), to: dir, "desktop-pill-sending" + suffix, scheme: scheme)
+        }
+    }
+
+    /// The recording bubble: compact, expanded with notes and a waiting chunk, and a note being typed.
+    private static func renderMeetingBubble(to dir: URL) {
+        let root = sampleMeetings()
+        let folder = root.appendingPathComponent("2026-11-16-0930")
+        let lines = [
+            MeetingLine(track: .them, start: 60, text: "So the refund goes back to the original card.", speaker: "Speaker 2"),
+            MeetingLine(track: .them, start: 118, text: "The account credit is removed on the same day.", speaker: "Speaker 2"),
+            MeetingLine(track: .them, start: 210, text: "Agreed. And for the refunds already in the queue, how long does it take until the customer sees the money?", speaker: "Speaker 1"),
+            MeetingLine(track: .them, start: 227, text: "Three to five days on the card. So the refund goes back to the original card, and the account credit is removed on the same day.", speaker: "Speaker 2"),
+        ]
+        let controller = MeetingController()
+        controller.loadPreviewRecording(folder: folder, appName: "Zoom", lines: lines, waiting: true)
+        let library = MeetingLibrary(root: root)
+        library.reload()
+        let api = MeetingsAPI(recorder: controller, library: library)
+        let started = MeetingTimeline.secondsOfDay(controller.startedAt ?? Date())
+        let stamp = { (elapsed: Int) -> String in
+            let t = (started + elapsed) % 86_400
+            return String(format: "[%02d:%02d:%02d]", t / 3600, t % 3600 / 60, t % 60)
+        }
+        try? FileManager.default.removeItem(at: folder.appendingPathComponent(MeetingNotes.fileName))
+        try? MeetingNotes.save("\(stamp(204)) Ask finance for the double-charge numbers per month", in: folder)
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(MeetingView(controller: api, embedded: true).padding(12).frame(width: 300).panel(), to: dir, "meeting-bubble-compact" + suffix, scheme: scheme)
+            render(MeetingView(controller: api, embedded: true, expanded: true).padding(12).frame(width: 300).panel(), to: dir,
+                   "meeting-bubble-expanded" + suffix, scheme: scheme)
+            render(MeetingView(controller: api, embedded: true, draft: "Send the deck to Ana").padding(12).frame(width: 300).panel(), to: dir,
+                   "meeting-bubble-typing" + suffix, scheme: scheme)
         }
     }
 
