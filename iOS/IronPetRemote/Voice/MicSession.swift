@@ -55,6 +55,12 @@ extension MicAudioSession {
 protocol SessionDriver: Sendable {
     func activate(voiceProcessing: Bool) throws
     func deactivate()
+    /// Sets the category for a session a call owns. The system activated it already, so this never calls `setActive`.
+    func configureForCall(voiceProcessing: Bool) throws
+}
+
+extension SessionDriver {
+    func configureForCall(voiceProcessing: Bool) throws {}
 }
 
 struct AVSessionDriver: SessionDriver {
@@ -65,6 +71,30 @@ struct AVSessionDriver: SessionDriver {
     }
 
     func deactivate() { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+
+    func configureForCall(voiceProcessing: Bool) throws { try Self.configureCallSession(voiceProcessing: voiceProcessing) }
+
+    /// The category of a call's session: no `mixWithOthers`, because the call owns the session. Setting it again resets the mode, so
+    /// it is set only when it differs.
+    static func configureCallSession(voiceProcessing: Bool) throws {
+        let session = AVAudioSession.sharedInstance()
+        let mode: AVAudioSession.Mode = voiceProcessing ? .voiceChat : .default
+        let options: AVAudioSession.CategoryOptions = [.defaultToSpeaker, .allowBluetooth]
+        let matches = session.category == .playAndRecord && session.mode == mode && session.categoryOptions.isSuperset(of: options)
+            && !session.categoryOptions.contains(.mixWithOthers)
+        guard !matches else { return }
+        try session.setCategory(.playAndRecord, mode: mode, options: options)
+    }
+}
+
+/// True while a call owns the audio session. `setActive(false)` during a call breaks the call's audio, and `setActive(true)` is the
+/// system's job, so every path that activates or deactivates the session checks this first.
+final class CallHold: @unchecked Sendable { // Safe: every access to `held` takes `lock`.
+    private let lock = NSLock()
+    private var held = false
+
+    var isHeld: Bool { lock.withLock { held } }
+    func set(_ value: Bool) { lock.withLock { held = value } }
 }
 
 /// Counts activations, so a deactivation requested before one can tell it is stale.
@@ -84,15 +114,20 @@ final class SystemMicSession: MicAudioSession {
     private static let queue = DispatchQueue(label: "dev.ironpet.remote.audio-session", qos: .userInitiated)
     /// Shared by every activation path, because the audio session is global.
     static let epoch = ActivationEpoch()
+    /// Shared like the epoch, because the call and the audio session are global.
+    static let callHold = CallHold()
 
     private let driver: SessionDriver
     private let queue: DispatchQueue
     private let epoch: ActivationEpoch
+    private let callHold: CallHold
 
-    init(driver: SessionDriver = AVSessionDriver(), queue: DispatchQueue = SystemMicSession.queue, epoch: ActivationEpoch = SystemMicSession.epoch) {
+    init(driver: SessionDriver = AVSessionDriver(), queue: DispatchQueue = SystemMicSession.queue, epoch: ActivationEpoch = SystemMicSession.epoch,
+         callHold: CallHold = SystemMicSession.callHold) {
         self.driver = driver
         self.queue = queue
         self.epoch = epoch
+        self.callHold = callHold
     }
 
     /// Activates the session for a reply clip. The microphone may have set the voice chat mode, which cancels echo, so the category is
@@ -106,7 +141,8 @@ final class SystemMicSession: MicAudioSession {
                     if session.category != .playAndRecord {
                         try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker, .allowBluetooth])
                     }
-                    try session.setActive(true)
+                    // The call's session is active already, and activating it again is the system's job.
+                    if !callHold.isHeld { try session.setActive(true) }
                     MicLog.session.info("activation succeeded for playback")
                     done.resume()
                 } catch {
@@ -123,6 +159,8 @@ final class SystemMicSession: MicAudioSession {
         epoch.bump()
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             queue.async {
+                // A call owns the session: the muted engine has nothing to activate, and its category would reset the call's mode.
+                if callHold.isHeld { return done.resume() }
                 let session = AVAudioSession.sharedInstance()
                 do {
                     try session.setCategory(.playAndRecord, mode: .default, options: EngineMicSource.sessionOptions)
@@ -141,7 +179,7 @@ final class SystemMicSession: MicAudioSession {
         let requested = epoch.current
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
             queue.async {
-                if epoch.current == requested { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
+                if epoch.current == requested, !callHold.isHeld { try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
                 done.resume()
             }
         }
@@ -150,8 +188,8 @@ final class SystemMicSession: MicAudioSession {
     func deactivate() async {
         let requested = epoch.current
         await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
-            queue.async { [driver, epoch] in
-                if epoch.current == requested { driver.deactivate() }
+            queue.async { [driver, epoch, callHold] in
+                if epoch.current == requested, !callHold.isHeld { driver.deactivate() }
                 done.resume()
             }
         }
@@ -159,17 +197,21 @@ final class SystemMicSession: MicAudioSession {
 
     func release() {
         let requested = epoch.current
-        queue.async { [driver, epoch] in
-            if epoch.current == requested { driver.deactivate() }
+        queue.async { [driver, epoch, callHold] in
+            if epoch.current == requested, !callHold.isHeld { driver.deactivate() }
         }
     }
 
     func activate(voiceProcessing: Bool) async throws {
         epoch.bump()
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
-            queue.async { [driver] in
+            queue.async { [driver, callHold] in
                 do {
-                    try driver.activate(voiceProcessing: voiceProcessing)
+                    if callHold.isHeld {
+                        try driver.configureForCall(voiceProcessing: voiceProcessing)
+                    } else {
+                        try driver.activate(voiceProcessing: voiceProcessing)
+                    }
                     done.resume()
                 } catch {
                     done.resume(throwing: error)

@@ -314,7 +314,8 @@ final class EngineMicSource: MicSource, @unchecked Sendable {
     private func interruptionEnded(shouldResume: Bool) {
         let waiting = locked { state == .interrupted }
         guard waiting else { return }
-        guard shouldResume else { return die(MicError.interrupted) }
+        // A call keeps the session for the whole of voice mode, so Siri or another app that took the microphone hands it back to the call.
+        guard shouldResume || SystemMicSession.callHold.isHeld else { return die(MicError.interrupted) }
         scheduleRebuild(after: .zero, resumingInterruption: true)
     }
 

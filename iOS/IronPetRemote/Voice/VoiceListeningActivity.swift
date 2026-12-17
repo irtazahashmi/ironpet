@@ -5,12 +5,13 @@ import os
 
 /// What voice mode is doing, as the Live Activity shows it.
 enum VoicePhase: String, Codable, Hashable {
-    case listening, hearing, connecting, sending, waiting, replying, stopped, failed
+    case listening, hearing, muted, connecting, sending, waiting, replying, stopped, failed
 
     var title: LocalizedStringResource {
         switch self {
         case .listening: "IronPet is listening"
         case .hearing: "Hearing you"
+        case .muted: "Muted"
         case .connecting: "Connecting to your Mac"
         case .sending: "Sending to your Mac"
         case .waiting: "Waiting for the reply"

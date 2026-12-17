@@ -40,6 +40,17 @@ final class ScreenAwake {
     }
 }
 
+/// The first answer of two, the call that started or the timeout, and no other.
+@MainActor
+private final class CallStartRace {
+    var done: CheckedContinuation<Bool, Never>?
+
+    func finish(_ started: Bool) {
+        done?.resume(returning: started)
+        done = nil
+    }
+}
+
 /// The phone's side of the voice socket: the mic button, the transcript it gets back, and the spoken replies.
 ///
 /// A tap on the mic streams audio to the Mac. A second tap ends the stream, and the Mac answers with the text. In voice mode the Mac
@@ -89,6 +100,8 @@ final class VoiceModel {
     @ObservationIgnored var onVoiceModeChange: ((Bool) -> Void)?
     /// Why the last start did not listen. Nil after a start that worked. `VoiceLaunch` turns it into the message the system shows.
     @ObservationIgnored private(set) var startFailure: VoiceStartFailure?
+    /// True while the call is muted from the system or AirPods. No audio is sent and the turn detector waits.
+    private(set) var muted = false { didSet { if muted != oldValue { publishActivity() } } }
     /// The pause after speech that ends a voice mode message. Seconds. Shared default with the Mac, `voiceMode.endPauseSeconds`.
     @ObservationIgnored var endPause: TimeInterval = VoiceTurnDetector.defaultEndPause
     /// Seconds with nothing said before voice mode ends. Shared default with the Mac, `voiceMode.silenceSeconds`.
@@ -190,6 +203,14 @@ final class VoiceModel {
     @ObservationIgnored private let screen: ScreenAwake
     @ObservationIgnored private let openChannel: () -> any VoiceChannel
     @ObservationIgnored private let makeMic: () -> any MicSource
+    /// The call voice mode runs in. Nil outside the app (tests), in demo mode, with `DebugVoice` and where there are no calls.
+    @ObservationIgnored private let call: (any VoiceCallControlling)?
+    /// True while this model's call runs.
+    @ObservationIgnored private var callOn = false
+    /// The system ended the call before voice mode was on, while the microphone started.
+    @ObservationIgnored private var hungUpEarly = false
+    /// How long the system has to activate the call's audio session before voice mode runs without a call.
+    static var callTimeout: Duration = .seconds(5)
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var channel: (any VoiceChannel)?
     @ObservationIgnored private var listener: Task<Void, Never>?
@@ -219,8 +240,10 @@ final class VoiceModel {
     /// How long the Mac has to answer a finished recording with its text before the phone gives up.
     static var transcribeTimeout: Duration = .seconds(30)
 
-    init(player: ReplyPlayer, defaults: UserDefaults = .standard, openChannel: @escaping () -> any VoiceChannel, makeMic: @escaping () -> any MicSource, idleTimer: (any IdleTimerControl)? = nil) {
+    init(player: ReplyPlayer, defaults: UserDefaults = .standard, openChannel: @escaping () -> any VoiceChannel, makeMic: @escaping () -> any MicSource, idleTimer: (any IdleTimerControl)? = nil,
+         call: (any VoiceCallControlling)? = nil) {
         self.player = player
+        self.call = call
         screen = ScreenAwake(app: idleTimer)
         self.defaults = defaults
         self.openChannel = openChannel
@@ -241,7 +264,7 @@ final class VoiceModel {
     var activitySnapshot: VoiceActivitySnapshot {
         VoiceActivitySnapshot(voiceModeOn: voiceModeOn, recording: state == .recording, hearing: turn?.hasSpeech == true,
                               transcribing: state == .transcribing, connecting: connecting, speaking: speaking,
-                              waitingForReply: waitingForReply, level: lastLevel,
+                              waitingForReply: waitingForReply, muted: muted, level: lastLevel,
                               replyText: (readingItem ?? announcedReply).flatMap(replyText), reason: endReason)
     }
 
@@ -322,12 +345,74 @@ final class VoiceModel {
         case .idle: await beginRecording(voiceMode: true)
         default:
             guard voiceModeOn else { return }
-            // Turned off while listening, while the message uploads or while the reply plays: nothing partial is sent.
-            if state == .recording { await cancelRecording() } else { endVoiceMode() }
-            // Whatever the Mac is still making for this voice mode stops with it.
-            await stopSpeaking()
-            try? await channel?.send(text: VoiceClientMessage.ttsEnable(false).json)
+            await turnOffVoiceMode()
         }
+    }
+
+    /// Turned off while listening, while the message uploads or while the reply plays: nothing partial is sent.
+    private func turnOffVoiceMode() async {
+        if state == .recording { await cancelRecording() } else { endVoiceMode() }
+        // Whatever the Mac is still making for this voice mode stops with it.
+        await stopSpeaking()
+        try? await channel?.send(text: VoiceClientMessage.ttsEnable(false).json)
+    }
+
+    // MARK: Call
+
+    /// Asks for the call and waits for its audio session. A refused call, a timeout or no controller leaves voice mode as it was
+    /// before calls: it runs without one.
+    private func startCall() async {
+        guard let call else { return }
+        call.onEndedBySystem = { [weak self] in Task { @MainActor in await self?.callEndedBySystem() } }
+        call.onMuteChanged = { [weak self] muted in Task { @MainActor in self?.muted = muted } }
+        muted = false
+        hungUpEarly = false
+        let timeout = Self.callTimeout
+        // Not a task group: a call that never activates would hold the group open past the timeout.
+        let race = CallStartRace()
+        let started = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            race.done = done
+            Task { @MainActor in
+                do { try await call.start(); race.finish(true) } catch {
+                    Self.logger.error("the call did not start: \(error.localizedDescription, privacy: .public)")
+                    race.finish(false)
+                }
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: timeout)
+                race.finish(false)
+            }
+        }
+        if started {
+            callOn = true
+        } else {
+            Self.logger.error("voice mode runs without a call: it did not start in time or was refused")
+            call.end()
+            call.onEndedBySystem = nil
+            call.onMuteChanged = nil
+        }
+    }
+
+    /// Ends the call after voice mode ended. Does nothing without a call, so every end path sends one end request at most.
+    private func endCall() {
+        muted = false
+        guard callOn, let call else { return }
+        callOn = false
+        call.onEndedBySystem = nil
+        call.onMuteChanged = nil
+        call.end()
+    }
+
+    /// Hang up from the lock screen, AirPods, the Dynamic Island or Control Center, or a real incoming call. The system ended the call
+    /// already, so voice mode ends the way the waveform button ends it.
+    private func callEndedBySystem() async {
+        guard callOn else { return }
+        callOn = false
+        call?.onEndedBySystem = nil
+        call?.onMuteChanged = nil
+        muted = false
+        guard voiceModeOn else { return hungUpEarly = true }
+        await turnOffVoiceMode()
     }
 
     /// Starts voice mode for the Action button and Shortcuts. Does nothing when it already runs. True when the phone listens.
@@ -366,6 +451,7 @@ final class VoiceModel {
         voiceModeOn = false
         turn = nil
         stopReconnecting(keepDeadline: false)
+        endCall()
     }
 
     // MARK: Reconnecting
@@ -513,6 +599,8 @@ final class VoiceModel {
             startFailure = .macUnreachable
             return
         }
+        // One call for the whole voice mode: the turns after the first find it open. The mic opens only after the system activated it.
+        if voiceMode, !voiceModeOn, call != nil, !callOn { await startCall() }
         let source = makeMic()
         let audio: AsyncStream<Data>
         do { audio = try await source.start() } catch {
@@ -525,8 +613,15 @@ final class VoiceModel {
             default: startFailure = .microphoneUnavailable(error.localizedDescription)
             }
             errorMessage = error.localizedDescription
+            hungUpEarly = false
             // Listening is impossible, so voice mode ends and the message names the reason.
-            if voiceModeOn { endVoiceMode(reason: error.localizedDescription) }
+            if voiceModeOn { endVoiceMode(reason: error.localizedDescription) } else { endCall() }
+            return
+        }
+        // The system hung up while the microphone started. Voice mode never began, so nothing listens without its call.
+        if hungUpEarly {
+            hungUpEarly = false
+            source.stop()
             return
         }
         source.onFailure = { [weak self, weak source] reason in
@@ -578,6 +673,8 @@ final class VoiceModel {
         pump = Task { [weak self] in
             var framer = VoiceFramer()
             for await pcm in audio {
+                // Muted from the system: nothing is sent and the detector waits, so the silence does not end the turn.
+                if self?.muted == true { continue }
                 let level = Self.level(of: pcm)
                 levels.record(level)
                 self?.listen(level: level, samples: pcm.count / MemoryLayout<Int16>.size)

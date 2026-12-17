@@ -1,0 +1,313 @@
+import CallKit
+import XCTest
+import IronPetKit
+@testable import IronPetRemote
+
+/// A call the test drives: it activates at once, or when the test says, and the system can end or mute it.
+@MainActor
+final class FakeVoiceCall: VoiceCallControlling {
+    private(set) var startRequests = 0
+    private(set) var endRequests = 0
+    private(set) var isActive = false
+    /// When true, `start()` waits for `activate()`.
+    var manualActivation = false
+    /// The error `start()` throws, to model iOS refusing the call.
+    var refusal: String?
+    var onEndedBySystem: (() -> Void)?
+    var onMuteChanged: ((Bool) -> Void)?
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    func start() async throws {
+        startRequests += 1
+        if let refusal { throw VoiceCallError(reason: refusal) }
+        isActive = true
+        if manualActivation { await withCheckedContinuation { waiting = $0 } }
+    }
+
+    func activate() {
+        waiting?.resume()
+        waiting = nil
+    }
+
+    func end() {
+        endRequests += 1
+        isActive = false
+    }
+
+    func systemEnds() {
+        isActive = false
+        onEndedBySystem?()
+    }
+
+    func systemMutes(_ muted: Bool) { onMuteChanged?(muted) }
+}
+
+private final class CallChannel: VoiceChannel, @unchecked Sendable {
+    private let lock = NSLock()
+    private var texts: [String] = []
+    private var binaries = 0
+    private let stream: AsyncThrowingStream<VoiceInbound, Error>
+    private let continuation: AsyncThrowingStream<VoiceInbound, Error>.Continuation
+
+    init() { (stream, continuation) = AsyncThrowingStream.makeStream() }
+
+    var messages: [VoiceClientMessage] { lock.withLock { texts.compactMap(VoiceClientMessage.parse) } }
+    var frames: Int { lock.withLock { binaries } }
+    var cancels: Int { messages.filter { if case .cancel = $0 { true } else { false } }.count }
+    var ends: Int { messages.filter { if case .end = $0 { true } else { false } }.count }
+    var ttsDisabled: Int { messages.filter { if case .ttsEnable(false) = $0 { true } else { false } }.count }
+
+    func send(text: String) async throws { lock.withLock { texts.append(text) } }
+    func send(binary: Data) async throws { lock.withLock { binaries += 1 } }
+    func incoming() -> AsyncThrowingStream<VoiceInbound, Error> { stream }
+    func close() { continuation.finish() }
+}
+
+@MainActor
+private final class QuietEngine: ClipEngine {
+    var onFailure: (@MainActor (String) -> Void)?
+    var onRouteChange: (@MainActor () -> Void)?
+    func play(_ wav: Data, leadIn: TimeInterval, onFinish: @escaping @MainActor () -> Void) throws {}
+    func stop() {}
+}
+
+private final class CallIdle: IdleTimerControl {
+    var isIdleTimerDisabled = false
+}
+
+private final class CallMic: MicSource, @unchecked Sendable {
+    private var continuation: AsyncStream<Data>.Continuation?
+    private(set) var started = false
+    private(set) var stopped = false
+    var onFailure: (@Sendable (String) -> Void)?
+
+    func start() async throws -> AsyncStream<Data> {
+        started = true
+        let (stream, continuation) = AsyncStream<Data>.makeStream()
+        self.continuation = continuation
+        return stream
+    }
+
+    func stop() {
+        stopped = true
+        continuation?.finish()
+    }
+
+    func feed(loud: Bool, seconds: Double) {
+        for _ in 0..<Int((seconds * 10).rounded()) {
+            var pcm = Data()
+            for _ in 0..<1_600 { withUnsafeBytes(of: Int16(loud ? 16_000 : 0).littleEndian) { pcm.append(contentsOf: $0) } }
+            continuation?.yield(pcm)
+        }
+    }
+}
+
+private final class RecordingDriver: SessionDriver, @unchecked Sendable {
+    private let lock = NSLock()
+    private var log: [String] = []
+    var calls: [String] { lock.withLock { log } }
+    func activate(voiceProcessing: Bool) throws { lock.withLock { log.append("activate") } }
+    func deactivate() { lock.withLock { log.append("deactivate") } }
+    func configureForCall(voiceProcessing: Bool) throws { lock.withLock { log.append("configureForCall") } }
+}
+
+@MainActor
+final class VoiceCallTests: XCTestCase {
+    private final class Phases { var values: [VoicePhase] = [] }
+
+    private func rig(call: FakeVoiceCall?) -> (voice: VoiceModel, mic: CallMic, channel: CallChannel, phases: Phases) {
+        let channel = CallChannel()
+        let mic = CallMic()
+        let voice = VoiceModel(player: ReplyPlayer(engine: QuietEngine()), defaults: UserDefaults(suiteName: "voice-call-\(UUID().uuidString)")!,
+                               openChannel: { channel }, makeMic: { mic }, idleTimer: CallIdle(), call: call)
+        let phases = Phases()
+        voice.onActivity = { phases.values.append($0.phase) }
+        return (voice, mic, channel, phases)
+    }
+
+    private func poll(_ timeout: Double = 5, _ condition: () -> Bool) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline { try? await Task.sleep(nanoseconds: 5_000_000) }
+    }
+
+    // S1
+    func testStartingVoiceModeRequestsACallAndTheMicOpensAfterTheSystemActivatesIt() async {
+        let call = FakeVoiceCall()
+        call.manualActivation = true
+        let (voice, mic, _, _) = rig(call: call)
+        let start = Task { await voice.voiceModeTapped() }
+        await poll { call.startRequests == 1 }
+        XCTAssertEqual(call.startRequests, 1)
+        try? await Task.sleep(for: .milliseconds(50))
+        XCTAssertFalse(mic.started, "the microphone waits for the call's audio session")
+        XCTAssertFalse(voice.voiceModeOn)
+        call.activate()
+        await start.value
+        XCTAssertTrue(mic.started)
+        XCTAssertTrue(voice.voiceModeOn)
+        XCTAssertEqual(call.startRequests, 1)
+    }
+
+    // S1
+    func testTheTurnsAfterTheFirstReuseTheCall() async throws {
+        let call = FakeVoiceCall()
+        let (voice, mic, channel, _) = rig(call: call)
+        await voice.voiceModeTapped()
+        mic.feed(loud: true, seconds: 1)
+        mic.feed(loud: false, seconds: 3)
+        await poll { channel.ends == 1 }
+        var id: String?
+        for case .start(let found, _) in channel.messages { id = found }
+        voice.handle(.text(VoiceServerMessage.transcript(id: try XCTUnwrap(id), text: "hi").json))
+        XCTAssertTrue(voice.voiceModeOn)
+        XCTAssertEqual(call.startRequests, 1)
+        XCTAssertEqual(call.endRequests, 0)
+    }
+
+    // S2
+    func testTheWaveformButtonAndAStopEachSendOneEndRequest() async {
+        var call = FakeVoiceCall()
+        var made = rig(call: call)
+        await made.voice.voiceModeTapped()
+        await made.voice.voiceModeTapped()
+        XCTAssertFalse(made.voice.voiceModeOn)
+        XCTAssertEqual(call.endRequests, 1)
+
+        call = FakeVoiceCall()
+        made = rig(call: call)
+        await made.voice.voiceModeTapped()
+        made.voice.stop()
+        XCTAssertEqual(call.endRequests, 1)
+        made.voice.stop()
+        XCTAssertEqual(call.endRequests, 1, "a second stop does not end a call that is gone")
+    }
+
+    // S2
+    func testAFailureThatEndsVoiceModeEndsTheCall() async {
+        let call = FakeVoiceCall()
+        let (voice, mic, _, _) = rig(call: call)
+        await voice.voiceModeTapped()
+        mic.onFailure?("The microphone stopped.")
+        await poll { !voice.voiceModeOn }
+        XCTAssertFalse(voice.voiceModeOn)
+        XCTAssertEqual(call.endRequests, 1)
+    }
+
+    // S3
+    func testTheSystemEndingTheCallEndsVoiceModeWithNothingPartialSent() async {
+        let call = FakeVoiceCall()
+        let (voice, mic, channel, _) = rig(call: call)
+        await voice.voiceModeTapped()
+        mic.feed(loud: true, seconds: 1)
+        try? await Task.sleep(for: .milliseconds(100))
+        call.systemEnds()
+        await poll { !voice.voiceModeOn && channel.ttsDisabled > 0 && channel.cancels > 0 }
+        XCTAssertFalse(voice.voiceModeOn)
+        XCTAssertEqual(voice.state, .idle)
+        XCTAssertEqual(channel.cancels, 1, "the open stream is cancelled")
+        XCTAssertEqual(channel.ends, 0, "nothing partial is sent")
+        XCTAssertGreaterThan(channel.ttsDisabled, 0, "the Mac stops making the reply")
+        XCTAssertTrue(mic.stopped)
+        XCTAssertEqual(call.endRequests, 0, "the system ended it already")
+    }
+
+    // S4
+    func testMutingStopsTheFramesAndTheDetectorAndTheActivityAndBarSayMuted() async {
+        let call = FakeVoiceCall()
+        let (voice, mic, channel, phases) = rig(call: call)
+        await voice.voiceModeTapped()
+        mic.feed(loud: true, seconds: 0.5)
+        await poll { channel.frames > 0 }
+        call.systemMutes(true)
+        await poll { voice.muted }
+        XCTAssertTrue(voice.muted)
+        XCTAssertEqual(phases.values.last, .muted)
+        try? await Task.sleep(for: .milliseconds(100))
+        let before = channel.frames
+        mic.feed(loud: true, seconds: 0.5)
+        // Silence longer than the pause would end the message if the detector heard it.
+        mic.feed(loud: false, seconds: 5)
+        try? await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(channel.frames, before, "no audio is sent while muted")
+        XCTAssertEqual(channel.ends, 0, "the detector does not run while muted")
+        call.systemMutes(false)
+        await poll { !voice.muted }
+        XCTAssertFalse(voice.muted)
+        XCTAssertNotEqual(phases.values.last, .muted)
+        mic.feed(loud: true, seconds: 0.5)
+        await poll { channel.frames > before }
+        XCTAssertGreaterThan(channel.frames, before, "listening resumes")
+    }
+
+    // S7
+    func testARefusedCallLeavesVoiceModeListeningWithoutOne() async {
+        let call = FakeVoiceCall()
+        call.refusal = "the app is in the background"
+        let (voice, mic, _, _) = rig(call: call)
+        await voice.voiceModeTapped()
+        XCTAssertEqual(call.startRequests, 1)
+        XCTAssertTrue(voice.voiceModeOn)
+        XCTAssertTrue(mic.started)
+        XCTAssertEqual(voice.state, .recording)
+        await voice.voiceModeTapped()
+        XCTAssertFalse(voice.voiceModeOn)
+    }
+
+    // S7
+    func testACallThatNeverActivatesFallsBackAfterTheTimeout() async {
+        let call = FakeVoiceCall()
+        call.manualActivation = true
+        let saved = VoiceModel.callTimeout
+        VoiceModel.callTimeout = .milliseconds(100)
+        defer { VoiceModel.callTimeout = saved }
+        let (voice, mic, _, _) = rig(call: call)
+        await voice.voiceModeTapped()
+        XCTAssertTrue(voice.voiceModeOn)
+        XCTAssertTrue(mic.started)
+        XCTAssertEqual(call.endRequests, 1, "the call that never activated is dropped")
+        call.activate()
+    }
+
+    // S8
+    func testMainlandChinaGetsNoCall() {
+        XCTAssertFalse(VoiceCall.isAvailable(region: .chinaMainland))
+        XCTAssertNil(VoiceCall.controller(region: .chinaMainland))
+        XCTAssertTrue(VoiceCall.isAvailable(region: .unitedStates))
+        XCTAssertTrue(VoiceCall.isAvailable(region: nil))
+    }
+
+    // S9
+    func testTheSessionIsNeverDeactivatedOrActivatedAgainWhileTheCallHoldsIt() async throws {
+        let driver = RecordingDriver()
+        let hold = CallHold()
+        let session = SystemMicSession(driver: driver, epoch: ActivationEpoch(), callHold: hold)
+        hold.set(true)
+        try await session.activate(voiceProcessing: true)
+        session.release()
+        await session.deactivate()
+        try await session.activate(voiceProcessing: true)
+        session.release()
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(driver.calls, ["configureForCall", "configureForCall"])
+        hold.set(false)
+        try await session.activate(voiceProcessing: true)
+        await session.deactivate()
+        XCTAssertEqual(Array(driver.calls.suffix(2)), ["activate", "deactivate"], "without a call the session is handled as before")
+    }
+
+    // S10
+    func testTheCallIsNotInRecents() {
+        let configuration = VoiceCall.providerConfiguration()
+        XCTAssertFalse(configuration.includesCallsInRecents)
+        XCTAssertFalse(configuration.supportsVideo)
+        XCTAssertEqual(configuration.maximumCallsPerCallGroup, 1)
+    }
+
+    // S11
+    func testAModelWithoutACallControllerRequestsNoCall() async {
+        let (voice, mic, _, _) = rig(call: nil)
+        await voice.voiceModeTapped()
+        XCTAssertTrue(voice.voiceModeOn)
+        XCTAssertTrue(mic.started)
+    }
+}

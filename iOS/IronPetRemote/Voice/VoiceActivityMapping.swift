@@ -16,6 +16,8 @@ struct VoiceActivitySnapshot: Equatable {
     var speaking = false
     /// The message is sent and no reply has started.
     var waitingForReply = false
+    /// The call is muted from the system or AirPods.
+    var muted = false
     /// Loudness of the input, 0...1.
     var level: Float = 0
     var replyText: String?
@@ -35,6 +37,7 @@ enum VoiceActivityMapping {
             guard let reason = s.reason, !reason.isEmpty else { return Content(phase: .stopped) }
             return Content(phase: .failed, detail: reason)
         }
+        if s.muted { return Content(phase: .muted) }
         if s.connecting { return Content(phase: .connecting) }
         // The user speaks over a reply: the mic has the floor.
         if s.recording, s.hearing { return Content(phase: .hearing, level: step(s.level)) }

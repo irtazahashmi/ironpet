@@ -64,7 +64,7 @@ struct VoiceRecordingBar: View {
                 .frame(height: 34).frame(maxWidth: .infinity)
                 .accessibilityIdentifier("voice-waveform")
             if voice.voiceModeOn {
-                Text("Listening").font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("voice-listening")
+                Text(voice.muted ? "Muted" : "Listening").font(.footnote).foregroundStyle(.secondary).accessibilityIdentifier("voice-listening")
                 VoiceModeButton(voice: voice)
             } else {
                 TimelineView(.periodic(from: .now, by: 0.5)) { context in
