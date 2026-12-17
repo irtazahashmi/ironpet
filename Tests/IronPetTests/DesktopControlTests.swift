@@ -224,7 +224,22 @@ final class FakeAX: DesktopAX {
     func typeText(_ text: String, to app: CaptureApp) -> Bool {
         guard postWorks else { return false }
         typed.append(text)
-        if typeLands, let e = focusedEl { e.node.value = (e.node.value ?? "") + text }
+        if let typeHook, let e = focusedEl { typeHook(text, e) } else if typeLands, let e = focusedEl { e.node.value = (e.node.value ?? "") + text }
+        return true
+    }
+
+    /// Replaces the default append of `typeText`, so a date field can take digits the way a segmented control does.
+    var typeHook: ((String, FakeEl) -> Void)?
+    /// False when the app refuses a date written to AXValue.
+    var dateAccepts = true
+    var dateSets: [Date] = []
+    func dateValue(of element: DesktopElement) -> Date? {
+        el(element)?.node.value.flatMap { DesktopDateText.parse($0, current: nil) }
+    }
+    func setDate(_ date: Date, on element: DesktopElement) -> Bool {
+        guard dateAccepts, let e = el(element), e.settable.contains("AXValue") else { return false }
+        dateSets.append(date)
+        e.node.value = DesktopDateText.text(date)
         return true
     }
 

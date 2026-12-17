@@ -46,7 +46,7 @@ final class DesktopSTTTests: XCTestCase {
         XCTAssertTrue(DesktopSTT.problem(.device, parakeet: .missing)?.contains("slower recorder") ?? false, "S32: says what it does instead")
         XCTAssertEqual(DesktopSTT.problem(.device, parakeet: .preparing), "Preparing\u{2026}", "S33")
         XCTAssertTrue(DesktopSTT.problem(.server(baseURL: "", model: ""), parakeet: .ready)?.contains("address") ?? false)
-        XCTAssertTrue(DesktopSTT.problem(.server(baseURL: "not a url", model: ""), parakeet: .ready)?.contains("not a web address") ?? false)
+        XCTAssertTrue(DesktopSTT.problem(.server(baseURL: "not a url", model: ""), parakeet: .ready)?.contains("needs http:// or https://") ?? false)
         XCTAssertTrue(DesktopSTT.problem(.server(baseURL: "https://x.example", model: ""), parakeet: .ready, hasKeyIfRequired: false)?.contains("API key") ?? false)
         XCTAssertNil(DesktopSTT.problem(.server(baseURL: "https://x.example", model: ""), parakeet: .missing), "the server needs no Parakeet")
     }
@@ -109,8 +109,8 @@ final class DesktopSTTTests: XCTestCase {
     }
 
     func testTheKeyComesFromTheVoiceKeyInOnePlace() {
-        XCTAssertNil(DesktopSpeechKey.load(voiceKey: .unsupported))
-        XCTAssertFalse(DesktopSpeechKey.isSet(voiceKey: .unsupported))
+        XCTAssertNil(DesktopSpeechKey.load(picked: nil, voiceKey: .unsupported))
+        XCTAssertFalse(DesktopSpeechKey.isSet(picked: nil, voiceKey: .unsupported))
     }
 }
 

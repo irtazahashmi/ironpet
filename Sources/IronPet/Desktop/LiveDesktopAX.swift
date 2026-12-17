@@ -632,7 +632,7 @@ final class LiveDesktopOpener: DesktopOpener {
 
     private static let appleEventLog = Log(subsystem: "com.ironpet", category: "desktop-apple-event")
 
-    /// The class codes of a browser's tab. Chrome's is 'CrTb' (its scripting dictionary), others use the standard 'ctab'. They are
+    /// The class codes of a browser's tab. One browser family uses 'CrTb' (its scripting dictionary), others use the standard 'ctab'. They are
     /// tried in turn and the first one that works stops the loop, so a second tab never opens.
     private static let tabClassCodes = ["CrTb", "ctab"]
 

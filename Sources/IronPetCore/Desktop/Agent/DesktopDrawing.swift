@@ -197,7 +197,12 @@ package enum DesktopDraw {
 
     /// The label as one short plain line, or nil when it is empty, too long after trimming, or looks like a system message.
     package static func cleanLabel(_ text: String) -> String? {
-        let plain = String(text.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) && $0 != "\u{202E}" })
+        // A control character such as a line break separates words, so it becomes a space before the words are split.
+        let spaced = String(String.UnicodeScalarView(text.unicodeScalars.compactMap { scalar -> Unicode.Scalar? in
+            if scalar == "\u{202E}" { return nil }
+            return CharacterSet.controlCharacters.contains(scalar) ? " " : scalar
+        }))
+        let plain = spaced
             .split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
         guard !plain.isEmpty, plain.count <= maxLabelLength else { return nil }
         let lower = plain.lowercased()
