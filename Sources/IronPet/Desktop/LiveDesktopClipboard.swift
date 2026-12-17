@@ -24,7 +24,7 @@ final class LiveDesktopClipboard: DesktopClipboard, @unchecked Sendable {
         return written
     }
 
-    /// The file as a file URL (`public.file-url`), which Mail, Messages and Slack attach when pasted.
+    /// The file as a file URL (`public.file-url`), which chat and mail apps attach when pasted.
     func put(file: URL) -> Bool {
         lock.lock()
         defer { lock.unlock() }

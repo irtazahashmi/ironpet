@@ -5,7 +5,7 @@ import IronPetCore
 import ScreenCaptureKit
 
 /// Records the video of the `capture` tool: a ScreenCaptureKit stream written through `AVAssetWriter` as H.264, 30 frames a second, no sound
-/// and no cursor. A window is its own stream, so another window on top never shows. A display leaves out ironpet's own windows
+/// and no pointer. A window is its own stream, so another window on top never shows. A display leaves out ironpet's own windows
 /// (`DesktopOverlayWindows.excluded`) and the windows the service refused.
 final class LiveDesktopRecorder: NSObject, DesktopRecorder, SCStreamOutput, SCStreamDelegate, @unchecked Sendable {
     private let lock = NSLock()

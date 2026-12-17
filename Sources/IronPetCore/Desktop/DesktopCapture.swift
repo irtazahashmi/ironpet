@@ -215,7 +215,7 @@ package struct DesktopRecordingJob {
     }
 }
 
-/// Records a few seconds of a window or a display as H.264 video with no sound and no cursor. The Mac one uses ScreenCaptureKit.
+/// Records a few seconds of a window or a display as H.264 video with no sound and no pointer. The Mac one uses ScreenCaptureKit.
 package protocol DesktopRecorder: AnyObject {
     /// Starts writing `job.output`. False when it cannot start.
     func start(_ job: DesktopRecordingJob) -> Bool
@@ -318,7 +318,7 @@ package let desktopRecordingCheckInterval = 0.5
 package protocol DesktopClipboard: AnyObject {
     /// Puts the picture on the clipboard. False when it did not land.
     func put(png: Data) -> Bool
-    /// Puts a file on the clipboard as a file URL, which Mail, Messages and Slack attach on paste. False when it did not land.
+    /// Puts a file on the clipboard as a file URL, which chat and mail apps attach on paste. False when it did not land.
     func put(file: URL) -> Bool
     /// The request ended. Puts back what the clipboard held before the first write, unless something else wrote to it since.
     func restoreIfUnchanged()
