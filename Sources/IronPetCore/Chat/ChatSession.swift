@@ -1334,8 +1334,7 @@ package final class ChatSession {
                 guard let self, self.turnID == id else { return }
                 var turn = turn
                 if let laterPreamble { turn.preamble = laterPreamble() }
-                if let query = autoRecallQuery, let recalled = await Self.autoRecallBuilder(query, turn.preamble) {
-                    guard self.turnID == id else { return }
+                if let query = autoRecallQuery, let recalled = Self.autoRecallBuilderSync(query, turn.preamble) {
                     turn.prompt = MemoryPreamble.injectAutoRecall(recalled, into: turn.prompt)
                 }
                 guard self.turnID == id else { return }
