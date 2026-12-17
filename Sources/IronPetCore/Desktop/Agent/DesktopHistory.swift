@@ -201,7 +201,7 @@ package struct DesktopHistory {
         case "open_url": return "open_url " + DesktopStepTitle.host(of: call.args["url"] as? String ?? "")
         case "key": return "key " + (call.args["combo"] as? String ?? "")
         case "scroll": return "scroll " + (call.args["direction"] as? String ?? "")
-        case "steps", "done", "wait", "screenshot": return call.name
+        case "steps", "done", "wait", "screenshot", "capture": return call.name
         default:
             if let id = call.elementID { return "\(call.name) [\(id)]" }
             return call.name

@@ -37,6 +37,10 @@ enum PreviewRenderer {
         let atlas = Atlas.loadDefault(sprite: sprite)
         let name = config.pet.name
 
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "desktop-capture" {
+            renderDesktopCapture(to: dir)
+            return
+        }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1,
            arguments[onlyIndex + 1] == "reply-draft" {
             renderReplyDraft(to: dir)
@@ -643,6 +647,7 @@ enum PreviewRenderer {
             AppDelegate.desktopApprovalNotice(DesktopApproval(title: "press Return in Notes", detail: "The agent asked the Mac Studio to send the note.", runsOn: "Mac Studio"), decide: { _ in }),
             dismiss: {}, open: nil)
         render(PetScene(atlas: atlas, row: .waiting, frame: 0, bubbles: [remoteApproval]), to: dir, "approval-runs-on")
+        renderDesktopCapture(to: dir)
         let water = AutomationMigration.reminders[0]
         let reminder = BubbleDraft(id: "reminder", symbol: water.symbol, tint: .cyan, title: water.title,
                               subtitle: "Your agent is still working, good moment for it.", body: water.body,
@@ -868,6 +873,39 @@ enum PreviewRenderer {
         let file = dir.appendingPathComponent("\(name).png")
         try? rep.representation(using: .png, properties: [:])?.write(to: file)
         print("wrote \(file.path)")
+    }
+
+    /// The desktop agent's pill after a `capture`, and after a refused one. The picture is a made-up bar chart.
+    private static func renderDesktopCapture(to dir: URL) {
+        let chart = NSImage(size: NSSize(width: 640, height: 360), flipped: false) { rect in
+            NSColor(white: 0.97, alpha: 1).setFill()
+            rect.fill()
+            let heights: [CGFloat] = [0.35, 0.5, 0.42, 0.7, 0.62, 0.88]
+            for (index, value) in heights.enumerated() {
+                NSColor.systemBlue.setFill()
+                let left: CGFloat = 40 + CGFloat(index) * 100
+                let height: CGFloat = 290 * value
+                NSRect(x: left, y: 30, width: 70, height: height).fill()
+            }
+            return true
+        }
+        guard let tiff = chart.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return }
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            let model = DesktopAgentPillModel()
+            model.mode = .working
+            model.presence = .onTheWay
+            model.title = "Pasting the chart"
+            model.detail = "Attach the chart to the email to Leah"
+            model.captured = DesktopCapturePreview(thumbnail: png, line: "Captured the chart")
+            render(DesktopAgentPillView(model: model).padding(16), to: dir, "desktop-capture" + suffix, scheme: scheme)
+            let refused = DesktopAgentPillModel()
+            refused.mode = .working
+            refused.presence = .onTheWay
+            refused.title = "Capturing the window"
+            refused.detail = "Attach the window to the email to Leah"
+            refused.captured = DesktopCapturePreview(thumbnail: nil, line: DesktopCaptureText.refusal("a private browser window is in that area, so nothing was captured."))
+            render(DesktopAgentPillView(model: refused).padding(16), to: dir, "desktop-capture-refused" + suffix, scheme: scheme)
+        }
     }
 
     /// A chat with every kind of background work, built from made-up events the way the adapter reports them.

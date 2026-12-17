@@ -36,10 +36,10 @@ extension DesktopAppLauncher {
 /// mapping from the agent's tools to the service's calls.
 @MainActor
 package final class ServiceDesktopScreen: DesktopScreen {
-    private let service: DesktopService
+    let service: DesktopService
     private let launcher: DesktopAppLauncher
     private var registry = DesktopIdRegistry()
-    private var items: [Int: DesktopTreeText.Item] = [:]
+    var items: [Int: DesktopTreeText.Item] = [:]
     private var window: DesktopRect?
     /// Shows the shapes of the `draw` tool on the overlay, or clears it (nil). It also gets the window they were drawn on and its app, so
     /// the drawing can clear when that window moves or goes away.
@@ -47,16 +47,16 @@ package final class ServiceDesktopScreen: DesktopScreen {
     /// Areas a drawing must stay out of, such as the confirmation pill.
     package var drawAvoid: () -> [DesktopRect] = { [] }
     /// The last screenshot's size in pixels, to turn click_at's pixels into points.
-    private var shot: DesktopShotMap?
+    var shot: DesktopShotMap?
     /// The app of the last window screenshot, so click_at and drag land in the window the picture shows, not the front one. Nil for a
     /// picture of a display, which cannot be clicked.
-    private var shotApp: String?
+    var shotApp: String?
     private var shotTag: String?
     /// The title of the window the last picture shows, so click_at and drag name that window and not the app's focused one.
-    private var shotWindow: String?
+    var shotWindow: String?
     /// The window each element id was read from, so an id from one window is never used as if it were in another.
     private var itemTag: [Int: String] = [:]
-    private var listing: [Int: DesktopWindowListing] = [:]
+    var listing: [Int: DesktopWindowListing] = [:]
     /// Points of wheel scroll for one "page".
     private static let linesPerPage = 12
 
@@ -123,6 +123,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
     package func finish() async {
         await service.closeMenu()
         await service.endHover()
+        service.restoreClipboard()
     }
 
     package func userTookMouse() { service.userTookMouse() }
@@ -241,6 +242,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
             return await windowsTool(call)
         }
         if let problem = windowMismatch(call) { return fail(problem) }
+        if call.name == "capture" { return await captureTool(call) }
         guard let front = service.frontApp() else {
             if ["press", "set_value", "edit_text", "read_text", "focus", "type_text", "key", "scroll", "click", "click_at", "drag", "screenshot", "hover", "show_menu", "draw"].contains(call.name) {
                 return fail(DesktopTargetApp.nothingToControl)
@@ -454,7 +456,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
     // MARK: Other windows, displays and the menu bar
 
     /// The window a call names with `window`, as "w2" or 2.
-    private func listed(_ raw: Any?) -> DesktopWindowListing? {
+    func listed(_ raw: Any?) -> DesktopWindowListing? {
         let text = (raw as? String) ?? raw.map { "\($0)" } ?? ""
         let digits = text.lowercased().drop { $0 == "w" }
         return Int(digits).flatMap { listing[$0] }
