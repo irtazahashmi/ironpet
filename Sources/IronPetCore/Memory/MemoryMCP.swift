@@ -20,12 +20,16 @@ package enum MemoryMCP {
              "description": "Save one lasting fact as a note: a preference, a habit, a project convention, where something lives, or who someone is. "
                 + "File it on the page of what it is about, not on the repo you run in: pass the project, organization, topic or tool in entity. "
                 + "One line, at most \(MemoryNote.maxLength) characters, no secrets. ironpet adds the date and where it came from. "
-                + "A note that is already saved is not added twice.\n\n" + guide,
+                + "A note that is already saved is not added twice. "
+                + "To correct a wrong or outdated memory, pass the old claim's claim_ id in replaces, write what is true now in text, and put what memory claimed and your evidence in reason.\n\n" + guide,
              "inputSchema": ["type": "object",
                              "properties": ["text": ["type": "string", "minLength": 1, "maxLength": MemoryNote.maxLength, "description": "The note, such as \"Prefers pnpm over npm\""],
                                             "scope": scope, "person": text("The person's name, for scope people"),
                                             "entity": text("The name of the project, organization, topic or tool the note is about, such as \"Acme\" or \"Xcode\". An existing page with that name, alias or identifier is reused; a new name makes a page"),
-                                            "project": text("The project folder, a hint for scope project when entity is not given. Defaults to the chat's folder")],
+                                            "project": text("The project folder, a hint for scope project when entity is not given. Defaults to the chat's folder"),
+                                            "replaces": ["type": "array", "items": ["type": "string", "minLength": 1],
+                                                         "description": "Optional claim_ ids (or exact texts) of older claims on the same page that this note replaces (at most \(MemoryNote.maxForget)). Replaced claims move to the page's history"],
+                                            "reason": text("Optional short reason for a correction—what memory claimed and the evidence—at most \(MemoryNote.maxReason) characters, kept in the page's history")],
                              "required": ["text", "scope"]]],
             ["name": "memory_forget",
              "description": "Remove the notes that contain every word of query, when the user asks you to forget something. Removed notes are kept in "
@@ -47,9 +51,9 @@ package enum MemoryMCP {
                                                       "description": "The pages to merge into it, by name, alias or page_ ref. Each must be of the same type as the kept page"]],
                              "required": ["keep", "merge"]]],
             ["name": "memory_page",
-             "description": "Read one entity's page: the dated facts on it, each with where it came from, and its links to other entities. The name "
+             "description": "Read one entity's page: the dated facts on it, each with its claim_ id and where it came from, and its links to other entities. The name "
                 + "can be a person, a project, an organization, a topic, a tool or the user's own page (me). Use it when the user asks what is known about someone or something, "
-                + "or before you answer a question about a person or project.\n\n" + guide,
+                + "or before you answer a question about a person or project. When your answer uses facts from a page, say visibly that it came from memory so the user can spot and correct anything wrong.\n\n" + guide,
              "inputSchema": ["type": "object",
                              "properties": ["name": ["type": "string", "minLength": 1, "description": "The name, an alias or a repo, such as \"Ana\" or \"ironpet\""]],
                              "required": ["name"]]],
@@ -64,7 +68,7 @@ package enum MemoryMCP {
              "description": "Search past chats with Ghost (the user's and Ghost's messages), meeting summaries and transcripts, saved notes and, "
                 + "when screen capture is on, the user's screen captures. Every word of query must appear. Use it when the user "
                 + "refers to something from before (\"what did we decide about…\", \"last week you said…\"). Returns hits with an id, time, title and "
-                + "snippet, best match first; read one with memory_get.\n\n" + guide,
+                + "snippet, best match first; read one with memory_get. When your answer uses results from memory, say visibly where it came from so the user can spot and correct anything wrong.\n\n" + guide,
              "inputSchema": ["type": "object",
                              "properties": ["query": ["type": "string", "minLength": 1, "description": "Words to find"],
                                             "kinds": ["type": "array", "items": ["type": "string", "enum": ["chat", "meeting", "note", "screen"]],
@@ -74,7 +78,7 @@ package enum MemoryMCP {
                              "required": ["query"]]],
             ["name": "memory_get",
              "description": "Read one hit from memory_search by its id: the messages around a chat hit, a meeting's summary or part of its "
-                + "transcript, a note, or a screen capture.\n\n" + guide,
+                + "transcript, a note, or a screen capture. When your answer uses what you read here, say visibly that it came from memory so the user can spot and correct anything wrong.\n\n" + guide,
              "inputSchema": ["type": "object",
                              "properties": ["id": ["type": "string", "minLength": 1, "description": "An id from memory_search"],
                                             "around": ["type": "integer", "minimum": 0, "maximum": 20, "description": "Messages before and after a chat hit. Default 4"]],
@@ -151,13 +155,30 @@ package enum MemoryMCP {
         switch name {
         case "memory_remember":
             guard let note = text("text") else { return .failure(Failure(message: "text is required")) }
+            let replaces: [String]
+            if let raw = args["replaces"], !(raw is NSNull) {
+                guard let list = raw as? [String] else {
+                    return .failure(Failure(message: "replaces must be an array of claim ids or texts"))
+                }
+                replaces = list.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+                guard replaces.count <= MemoryNote.maxForget else {
+                    return .failure(Failure(message: "a note may replace at most \(MemoryNote.maxForget) others"))
+                }
+            } else {
+                replaces = []
+            }
+            let reason = text("reason")
             switch scope() {
             case .failure(let failure): return .failure(failure)
             case .success(nil): return .failure(Failure(message: "scope is required: me, project, people, org, topic or tool"))
             case .success(.me) where outside:
                 return .failure(Failure(message: "an automation's session may not save notes about the user (scope me); use project, people, org, topic or tool"))
             case .success(let scope?):
-                switch services.store.remember(note, scope: scope, person: text("person"), project: project, entity: text("entity"), source: source) {
+                if outside, !replaces.isEmpty, MemoryNote.cleanReason(reason) == nil {
+                    return .failure(Failure(message: "replacing a claim from an automation's session needs a reason"))
+                }
+                switch services.store.replace(replaces, with: note, scope: scope, person: text("person"), project: project, entity: text("entity"),
+                                              source: source, reason: reason, changeSource: nil) {
                 case .success(let saved):
                     return .success(["saved": saved.text, "page": services.store.location(scope, project: project, entity: text("entity")) ?? ""])
                 case .failure(let failure): return .failure(Failure(message: failure.message))

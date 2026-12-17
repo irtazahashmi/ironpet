@@ -84,4 +84,13 @@ final class MemoryPreambleTests: XCTestCase {
         XCTAssertTrue(text.contains("create an automation with the ironpet-automations skill"))
         XCTAssertFalse(text.contains("ironpet-tasks"), "the tasks skill is gone")
     }
+
+    func testMemoryInstructionsIncludeCorrectionConventionAndCreditMemory() {
+        let text = MemoryPreamble.build(store: store, workspace: workspace, firstMessage: "hi")
+        XCTAssertTrue(text.contains("replaces"))
+        XCTAssertTrue(text.contains("claim_"))
+        XCTAssertTrue(text.contains("reason"))
+        XCTAssertTrue(text.contains("say so visibly"))
+        XCTAssertFalse(text.contains("Don't mention memory unless it helps."))
+    }
 }
