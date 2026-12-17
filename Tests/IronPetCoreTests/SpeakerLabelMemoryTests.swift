@@ -81,7 +81,7 @@ final class SpeakerLabelMemoryTests: XCTestCase {
 
         XCTAssertEqual(named.count, 1)
         XCTAssertEqual(named[0].0, "Elena Vance")
-        XCTAssertEqual(named[0].1.standardizedFileURL, folder.standardizedFileURL)
+        XCTAssertEqual(named[0].1.standardizedFileURL.path, folder.standardizedFileURL.path)
 
         let elenaID = EntityMatcher.personID("Elena Vance")
         let page = try XCTUnwrap(store.entities().first { $0.id == elenaID })
