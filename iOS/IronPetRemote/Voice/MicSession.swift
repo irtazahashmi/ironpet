@@ -154,13 +154,19 @@ final class SystemMicSession: MicAudioSession {
         }
     }
 
-    /// Activates the session for the muted engine of "Keep voice ready", on the session queue like every other activation.
-    static func activateForWarmEngine() async throws {
+    /// Activates the session for the muted engine of "Keep voice ready", on the session queue like every other activation. Throws while a
+    /// call holds the session, so the engine does not start: its category would reset the call's mode, and a muted engine under a call
+    /// that ended keeps the microphone in use. `VoiceKeepAlive` stops when this throws.
+    static func activateForWarmEngine(callHold: CallHold = SystemMicSession.callHold) async throws {
+        guard !callHold.isHeld else {
+            MicLog.session.info("the muted engine did not start: a call holds the audio session")
+            throw MicError.unavailable("a call holds the audio session")
+        }
         epoch.bump()
         try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
             queue.async {
-                // A call owns the session: the muted engine has nothing to activate, and its category would reset the call's mode.
-                if callHold.isHeld { return done.resume() }
+                // The call may have started while this waited for the queue.
+                if callHold.isHeld { return done.resume(throwing: MicError.unavailable("a call holds the audio session")) }
                 let session = AVAudioSession.sharedInstance()
                 do {
                     try session.setCategory(.playAndRecord, mode: .default, options: EngineMicSource.sessionOptions)

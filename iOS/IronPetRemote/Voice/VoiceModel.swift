@@ -211,6 +211,8 @@ final class VoiceModel {
     @ObservationIgnored private var hungUpEarly = false
     /// How long the system has to activate the call's audio session before voice mode runs without a call.
     static var callTimeout: Duration = .seconds(5)
+    /// How long a later turn of a call waits before it tries a microphone that did not start once more.
+    static var micRetryDelay: Duration = .milliseconds(300)
     @ObservationIgnored private let defaults: UserDefaults
     @ObservationIgnored private var channel: (any VoiceChannel)?
     @ObservationIgnored private var listener: Task<Void, Never>?
@@ -367,6 +369,7 @@ final class VoiceModel {
         call.onMuteChanged = { [weak self] muted in Task { @MainActor in self?.muted = muted } }
         muted = false
         hungUpEarly = false
+        if call.isActive { Self.logger.error("a call is already active while this model starts one: another voice model shares it") }
         let timeout = Self.callTimeout
         // Not a task group: a call that never activates would hold the group open past the timeout.
         let race = CallStartRace()
@@ -446,6 +449,7 @@ final class VoiceModel {
     }
 
     private func endVoiceMode(reason: String? = nil) {
+        if voiceModeOn { Self.logger.info("voice mode ended: \(reason ?? "stopped by the user or the system", privacy: .public)") }
         endReason = reason
         waitingForReply = false
         voiceModeOn = false
@@ -599,11 +603,24 @@ final class VoiceModel {
             startFailure = .macUnreachable
             return
         }
+        // The muted engine of "Keep voice ready" stops before the call is requested: it holds the session the call needs.
+        if voiceMode, !voiceModeOn { await stopKeepReady() }
         // One call for the whole voice mode: the turns after the first find it open. The mic opens only after the system activated it.
         if voiceMode, !voiceModeOn, call != nil, !callOn { await startCall() }
-        let source = makeMic()
+        // A later turn of a call tries a microphone that did not start once more, before voice mode ends.
+        let started = await startMic(retrying: voiceMode && voiceModeOn && callOn && !holdForBargeIn)
+        guard let started else { return }
+        let source: any MicSource
         let audio: AsyncStream<Data>
-        do { audio = try await source.start() } catch {
+        switch started {
+        case .success(let ready): (source, audio) = ready
+        case .failure(let error):
+            if holdForBargeIn, voiceModeOn {
+                // The reply plays on, and the turn after it listens as any other.
+                Self.logger.error("the microphone under the reply did not start, the reply plays on: \(error.localizedDescription, privacy: .public)")
+                if !speaking { resumeVoiceMode() }
+                return
+            }
             Self.logger.error("the microphone did not start: \(error.localizedDescription, privacy: .public)")
             switch error {
             case MicError.denied: startFailure = .microphoneDenied
@@ -700,6 +717,30 @@ final class VoiceModel {
         }
     }
 
+    /// Stops the muted engine of "Keep voice ready" and waits until it has stopped.
+    private func stopKeepReady() async {
+        guard let keepReady else { return }
+        let previous = keepReadyTail
+        let stop = Task { await previous?.value; await keepReady.voiceActivityStarted() }
+        keepReadyTail = stop
+        await stop.value
+    }
+
+    /// Builds a microphone and starts it. With `retrying` a failed start is tried once more on a new microphone after `micRetryDelay`,
+    /// unless the permission is denied. Nil when voice mode was turned off during the wait, so nothing more happens.
+    private func startMic(retrying: Bool) async -> Result<(any MicSource, AsyncStream<Data>), Error>? {
+        let first = makeMic()
+        do { return .success((first, try await first.start())) } catch {
+            if case MicError.denied = error { return .failure(error) }
+            guard retrying else { return .failure(error) }
+            Self.logger.error("the microphone did not start, trying once more: \(error.localizedDescription, privacy: .public)")
+            try? await Task.sleep(for: Self.micRetryDelay)
+            guard voiceModeOn, callOn else { return nil }
+            let second = makeMic()
+            do { return .success((second, try await second.start())) } catch { return .failure(error) }
+        }
+    }
+
     private func hold(_ pcm: Data) {
         lead.append(pcm)
         if lead.count > Self.leadBytes { lead = Data(lead.suffix(Self.leadBytes)) }
@@ -768,8 +809,28 @@ final class VoiceModel {
     /// The microphone stopped on its own while recording. The Mac is told to drop the stream and the user sees why.
     private func micDied(_ source: any MicSource, _ reason: String) async {
         guard mic === source, state == .recording else { return }
+        if holding || turn?.playback == true { return await dropBargeInRecording(reason) }
         let id = streamID
         fail(reason, endsVoiceMode: true)
+        if let id { await send(.cancel(id: id)) }
+    }
+
+    /// The microphone that listens under a reply stopped. Nothing was said yet, so the recording is dropped and the reply plays on.
+    /// Voice mode and the call stay, and the turn after the reply starts a new recording.
+    private func dropBargeInRecording(_ reason: String) async {
+        Self.logger.error("the recording under the reply was dropped, the reply plays on: \(reason, privacy: .public)")
+        let id = streamID
+        mic?.stop()
+        mic = nil
+        pump?.cancel()
+        pump = nil
+        streamID = nil
+        holding = false
+        lead = Data()
+        turn = nil
+        state = .idle
+        // The reply may have ended while the microphone died, and nothing else would start the next turn.
+        if !speaking { resumeVoiceMode() }
         if let id { await send(.cancel(id: id)) }
     }
 
