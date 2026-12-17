@@ -152,6 +152,35 @@ package struct DashboardData: Codable, Equatable {
     package var data: String
 }
 
+/// What a picture of a dashboard is drawn from, as plain values so the core needs no UI framework.
+package struct DashboardPictureRequest: Sendable {
+    package var id: String
+    package var title: String
+    package var root: DashboardNode
+    /// The width of the whole picture in points.
+    package var width: Double
+    /// Nil fits the content.
+    package var height: Double?
+    /// light, dark or system.
+    package var appearance: String
+
+    package init(id: String, title: String, root: DashboardNode, width: Double, height: Double? = nil, appearance: String = "system") {
+        self.id = id; self.title = title; self.root = root; self.width = width; self.height = height; self.appearance = appearance
+    }
+}
+
+/// A PNG and its size in pixels, drawn at `scale` (1 or 2).
+package struct DashboardPicture: Sendable {
+    package var data: Data
+    package var width: Int
+    package var height: Int
+    package var scale: Int
+
+    package init(data: Data, width: Int, height: Int, scale: Int) {
+        self.data = data; self.width = width; self.height = height; self.scale = scale
+    }
+}
+
 /// The dashboards: small apps the user asks the pet for. A dashboard is a manifest and a script (`DashboardRuntime`) with its own
 /// storage. The Mac runs the script and every client gets the finished view, so the phone draws the same dashboards.
 ///
@@ -240,6 +269,8 @@ package final class DashboardsAPI {
     private var clickGates: [InstanceKey: ConfirmGate] = [:]
     /// The last tree each open class dashboard drew, to show beside a question while its script waits and cannot draw.
     private var lastRoots: [InstanceKey: DashboardNode] = [:]
+    /// How often each screenshot instance asked to draw again.
+    private var changeCounts: [InstanceKey: Int] = [:]
     /// The time limit for each step of an instance, and the shortest timer. Tests shorten them.
     package var stepDeadline = DashboardRuntime.stepDeadline
     package var minTimerMilliseconds = DashboardRuntime.minTimerMilliseconds
@@ -764,6 +795,83 @@ package final class DashboardsAPI {
         return RemoteDashboardClick()
     }
 
+    // MARK: Screenshots
+
+    nonisolated package static let screenshotPrefix = "screenshot-"
+    /// Draws a tree to a PNG. The Mac attaches it; every other host leaves it nil and the tool answers that screenshots are not available.
+    package var pictureRenderer: (@MainActor (DashboardPictureRequest) async throws -> DashboardPicture)?
+    /// A screenshot of a class dashboard is taken once it has not asked to draw again for `screenshotQuiet`, or after `screenshotLimit`.
+    package var screenshotQuiet: Duration = .milliseconds(500)
+    package var screenshotLimit: Duration = .seconds(3)
+
+    /// What the dashboard draws, for a picture. It runs in its own session, so a window that has the dashboard open keeps its state, and
+    /// the session closes before this returns. `dataOverlay` is merged over the saved data for this render only; nothing is saved and the
+    /// synced view of the dashboard does not change. A script that fails throws its error text.
+    package func snapshotView(_ id: String, dataOverlay: [String: Any]? = nil) async throws -> RemoteDashboardView {
+        guard let dashboard = store.dashboard(id) else { throw APIError.notFound("no dashboard \(id)") }
+        let session = Self.screenshotPrefix + UUID().uuidString
+        if case .viewer = placement(id) {
+            // The host's own view, or its last saved one with a notice. The overlay is not applied to another Mac's script.
+            return try await view(id, session: session)
+        }
+        var merged = store.data(id)
+        for (key, value) in dataOverlay ?? [:] {
+            if value is NSNull { merged[key] = nil } else { merged[key] = value }
+        }
+        let info = summary(dashboard)
+        if await usesClass(dashboard) {
+            let key = InstanceKey(id: id, session: session)
+            defer { discard(key) }
+            let instance = try await instance(for: dashboard, key: key, data: merged)
+            if let failure = instance.failure { throw APIError.invalid(failure) }
+            var seen = changeCounts[key] ?? 0
+            var rendered = try await instance.render(data: merged)
+            let clock = ContinuousClock()
+            let started = clock.now
+            var lastChange = started
+            while clock.now - started < screenshotLimit, instance.pendingConfirm == nil {
+                try await Task.sleep(for: .milliseconds(25))
+                if let failure = instance.failure { throw APIError.invalid(failure) }
+                let count = changeCounts[key] ?? 0
+                if count != seen {
+                    seen = count
+                    lastChange = clock.now
+                    rendered = try await instance.render(data: merged)
+                } else if clock.now - lastChange >= screenshotQuiet {
+                    break
+                }
+            }
+            return RemoteDashboardView(dashboard: info, root: rendered.root, updated: Date())
+        }
+        do {
+            let rendered = try await DashboardRuntime.render(script: dashboard.script, data: merged, allowed: store.allowed(id), host: runtimeHost())
+            return RemoteDashboardView(dashboard: info, root: rendered.root, updated: Date())
+        } catch {
+            throw APIError.invalid(error.localizedDescription)
+        }
+    }
+
+    /// The picture `dashboards_screenshot` returns: a PNG, and the text that goes with it, which names the file it was saved to.
+    package func screenshot(_ id: String, width: Double? = nil, height: Double? = nil, appearance: String? = nil,
+                            dataOverlay: [String: Any]? = nil) async throws -> (data: Data, caption: String) {
+        guard let renderer = pictureRenderer else { throw APIError.invalid("dashboard screenshots are not available on this host") }
+        guard [nil, "light", "dark", "system"].contains(appearance) else { throw APIError.invalid("appearance is light, dark or system") }
+        let shown = try await snapshotView(id, dataOverlay: dataOverlay)
+        guard let root = shown.root else { throw APIError.invalid(shown.error ?? "the dashboard drew nothing") }
+        let request = DashboardPictureRequest(id: id, title: shown.dashboard.title, root: root, width: min(max(width ?? 720, 320), 1600),
+                                              height: height.map { min(max($0, 100), 4000) }, appearance: appearance ?? "system")
+        let picture = try await renderer(request)
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-dashboard-screenshots", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let file = folder.appendingPathComponent("\(id)-\(UUID().uuidString.prefix(8)).png")
+        try picture.data.write(to: file)
+        var caption = "\(shown.dashboard.title) (\(id)), \(request.appearance) appearance, \(picture.width) x \(picture.height) px at \(picture.scale)x. Saved to \(file.path)"
+        if picture.scale == 1 { caption += ". It is drawn at 1x because 2x would be longer than 4096 px." }
+        if let notice = shown.notice { caption += " Note: \(notice)." }
+        if dataOverlay != nil, case .viewer = placement(id) { caption += " The data argument is ignored for a dashboard another Mac runs." }
+        return (picture.data, caption)
+    }
+
     // MARK: Class dashboards
 
     private func usesClass(_ dashboard: Dashboard) async -> Bool {
@@ -799,7 +907,7 @@ package final class DashboardsAPI {
         }
     }
 
-    private func instance(for dashboard: Dashboard, key: InstanceKey) async throws -> DashboardInstance {
+    private func instance(for dashboard: Dashboard, key: InstanceKey, data override: [String: Any]? = nil) async throws -> DashboardInstance {
         let allowed = store.allowed(key.id)
         if let existing = instances[key] {
             if existing.script == dashboard.script, existing.allowed == allowed, !existing.isClosed { return existing }
@@ -811,7 +919,7 @@ package final class DashboardsAPI {
         instance.onChange { [weak self] in
             Task { @MainActor in self?.instanceChanged(key) }
         }
-        let data = store.data(key.id)
+        let data = override ?? store.data(key.id)
         let task = Task { @MainActor in
             try await instance.start(data: data)
             return instance
@@ -836,6 +944,11 @@ package final class DashboardsAPI {
     /// `cx.notify()` ran, or the instance failed: every client that has this dashboard open asks for the view again.
     private func instanceChanged(_ key: InstanceKey) {
         guard instances[key] != nil else { return }
+        // A screenshot's instance is nobody's window: it only counts the change, so the picture waits for the dashboard to settle.
+        if key.session.hasPrefix(Self.screenshotPrefix) {
+            changeCounts[key, default: 0] += 1
+            return
+        }
         changes.send()
         store.events?.publish(.dashboardsChanged, id: key.id)
     }
@@ -855,6 +968,7 @@ package final class DashboardsAPI {
         if opening[key] != nil { closedWhileOpening.insert(key) }
         instances.removeValue(forKey: key)?.close()
         lastRoots[key] = nil
+        changeCounts[key] = nil
         // A click waiting on a question resolves it false and finishes.
         clickGates[key]?.close()
     }

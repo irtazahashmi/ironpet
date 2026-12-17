@@ -130,7 +130,7 @@ package enum ApprovalRules {
     package static let ownTaskTools: Set<String> = Set(["inbox_list", "inbox_get", "inbox_note", "inbox_add", "inbox_done", "inbox_remove", "inbox_resolve",
                                          "screen_search", "screen_window", RecordMCP.name,
                                          // The dashboard tools that only read. Creating, editing, deleting and posting still ask.
-                                         "dashboards_list", "dashboards_get", "dashboards_data"]).union(plainNamedTools)
+                                         "dashboards_list", "dashboards_get", "dashboards_data", "dashboards_screenshot"]).union(plainNamedTools)
 
     /// Tools whose names are plain enough (`memory_forget`, `status_overview`) to belong to another server.
     package static let plainNamedTools: Set<String> = AssistantMCP.ownTools.union(MemoryMCP.names.subtracting(["memory_merge"])).union(WordListMCP.names).union([RecordMCP.name])
