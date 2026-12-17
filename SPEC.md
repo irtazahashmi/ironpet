@@ -529,7 +529,7 @@ A meeting's record, transcript and summary reach every paired device, each meeti
 
 #### Notes (#919)
 
-What the user types about a meeting is `notes.md` in the Mac's folder, a `notes.md` next to the chunks while the iPhone records (`MeetingRecordingQueue.setNotes`), and the `notes` column of `standalone_meetings` afterwards (migration 648). The `meeting` field `notes` syncs like the title: any device logs it, whichever recorded the meeting, and the later edit wins.
+What the user types about a meeting is `notes.md` in the Mac's folder, a `notes.md` next to the chunks while the iPhone records (`MeetingRecordingQueue.setNotes`), and the `notes` column of `standalone_meetings` afterwards (migration 649). The `meeting` field `notes` syncs like the title: any device logs it, whichever recorded the meeting, and the later edit wins.
 
 - **A missing file or column logs nothing.** Cleared notes are an empty file and an empty string. So a device that has not received the notes yet never logs them as cleared.
 - **Typing.** The Mac writes the file on every change and logs it after a second without typing (`MeetingLibrary.saveNotes`). A quit in between leaves the file, which the catch-up logs. `SyncedMeetings.writeNotes` leaves the file alone when the log's value is this Mac's own, so a change to another field cannot put older text back.
