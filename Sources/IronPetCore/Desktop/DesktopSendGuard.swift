@@ -73,7 +73,7 @@ package enum DesktopSendGuard {
         switch move {
         case .returnKey:
             switch found {
-            case .field(.unknown): asks = !isEventWithoutInvitees(root)
+            case .field(.unknown): asks = !(CaptureAppKinds.isCalendar(app.bundleId) && isEventWithoutInvitees(root))
             case .field(.compose), .control: asks = true
             case .field(.form): asks = false
             // Nothing placed, or a focus the rule cannot read as a field: it may still send, so it asks. Only a plain control that
@@ -112,7 +112,7 @@ package enum DesktopSendGuard {
         return Review(question: question(text: text, recipient: who, reaction: reaction), reason: reason)
     }
 
-    /// A window that holds date or time fields and no invitees is an entry in a calendar, a form: Return in its unnamed title field
+    /// In the system calendar, a window that holds date or time fields and no invitees is an entry, a form: Return in its unnamed title field
     /// saves it and sends nothing. Any invitee, attendee or guest that is listed (other than the empty "add" field) makes it ask again,
     /// and so does a compose or mail field. The Send button and Cmd+Return are not touched by this.
     static func isEventWithoutInvitees(_ root: AXNode?) -> Bool {

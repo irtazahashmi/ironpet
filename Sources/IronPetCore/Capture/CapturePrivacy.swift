@@ -229,6 +229,8 @@ package enum CaptureAppKinds {
     package static func isEditor(_ bundleId: String) -> Bool { has(bundleId, in: editors) }
     package static func isAIChat(_ bundleId: String) -> Bool { has(bundleId, in: aiChats) }
     package static func isMail(_ bundleId: String) -> Bool { has(bundleId, in: mails) }
+    /// The system calendar. Return in the title of one of its entries saves it and sends nothing.
+    package static func isCalendar(_ bundleId: String) -> Bool { bundleId.lowercased() == "com.apple.ical" }
 
     /// Whether a page address is an assistant's chat.
     package static func isAIChatPage(_ url: String) -> Bool {
