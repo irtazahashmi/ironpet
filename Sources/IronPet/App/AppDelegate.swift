@@ -1163,6 +1163,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         dependencies.opener = LiveDesktopOpener()
         dependencies.capturer = LiveDesktopCapturer()
         dependencies.clipboard = LiveDesktopClipboard()
+        dependencies.recorder = LiveDesktopRecorder()
         // Pictures an earlier run left in the temporary folder go now.
         dependencies.captureFiles.sweepLeftovers()
         // An automated run must not read or operate the real screen.
@@ -1170,6 +1171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             dependencies.ax = IdleDesktopAX()
             dependencies.opener = IdleDesktopOpener()
             dependencies.capturer = IdleDesktopCapturer()
+            dependencies.recorder = IdleDesktopRecorder()
             dependencies.clipboard = IdleDesktopClipboard()
         }
         dependencies.enabled = { ConfigStore.shared.config.desktopControl.enabled }

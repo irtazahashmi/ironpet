@@ -82,6 +82,8 @@ package protocol DesktopScreen: AnyObject {
     /// What a handed-over request carries from the front window. Nil when the privacy rules or a change of the front window leave nothing
     /// that may go, and for a screen that has no windows.
     func handoverContext(with: DesktopHandoverWith) async -> DesktopHandoverContext?
+    /// The request was stopped: a recording under way ends and its file is deleted.
+    func cancelRecording()
 }
 
 package struct DesktopFrontProbe: Equatable {
@@ -97,6 +99,7 @@ extension DesktopScreen {
     /// The request ended. A screen that opened something (a menu) closes it.
     package func finish() async {}
     package func userTookMouse() {}
+    package func cancelRecording() {}
     package func frontWindowProbe() async -> DesktopFrontProbe? { nil }
     package func appNameContinues(_ name: String) -> Bool { false }
     package func handoverContext(with: DesktopHandoverWith) async -> DesktopHandoverContext? { nil }

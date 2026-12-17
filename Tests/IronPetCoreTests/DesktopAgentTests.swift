@@ -35,6 +35,8 @@ final class FakeScreen: DesktopScreen {
     var handover: DesktopHandoverContext?
     var handoverAsked: [DesktopHandoverWith] = []
     func handoverContext(with: DesktopHandoverWith) async -> DesktopHandoverContext? { handoverAsked.append(with); return handover }
+    var recordingCancels = 0
+    func cancelRecording() { recordingCancels += 1 }
     /// What each text read returns, in order. The last one repeats.
     var textReads: [DesktopLines?] = []
     var textReadCount = 0

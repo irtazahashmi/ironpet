@@ -96,4 +96,36 @@ final class DesktopCaptureAgentTests: XCTestCase {
         XCTAssertTrue(DesktopAgentPrompt.system.contains("the file path"))
         XCTAssertEqual(DesktopCaptureText.refusal("a private window."), "Not captured: a private window.")
     }
+
+    // MARK: Recording
+
+    func testARecordingShowsItsLengthAndKeepsTheUsersTypingFromPausingIt() async {
+        var statuses: [String] = []
+        agent.onStatus = { statuses.append($0) }
+        let line = DesktopCapturePreview(thumbnail: Data([1]), line: "Recorded 3 s of animation")
+        screen.result = { call in
+            call.name == "capture" ? DesktopToolResult(text: "Recorded", image: Data([9]), how: "recorded", captured: line) : DesktopToolResult(text: "ok", how: "fake")
+        }
+        screen.during = { [unowned self] call in
+            if call.name == "capture" { agent.receive(.key(code: 0)); agent.receive(.key(code: 0)) }
+        }
+        provider = FakeProvider([[call("capture", ["seconds": 3, "label": "animation"])], [call("done", ["summary": "Recorded."])]])
+        let result = await run("record the animation")
+        XCTAssertEqual(result.kind, .done)
+        XCTAssertTrue(statuses.contains("Recording 3 s\u{2026}"), "\(statuses)")
+        XCTAssertEqual(previews.compactMap { $0 }.map(\.line), ["Recorded 3 s of animation"])
+        XCTAssertNotEqual(agent.state, .paused)
+    }
+
+    func testAStopCancelsTheRecording() async {
+        screen.during = { [unowned self] call in if call.name == "capture" { agent.stop(reason: "Stop button") } }
+        provider = FakeProvider([[call("capture", ["seconds": 5])], [call("done", ["summary": "x"])]])
+        let result = await run("record this")
+        XCTAssertEqual(result.kind, .stopped)
+        XCTAssertEqual(screen.recordingCancels, 1)
+    }
+
+    func testTheToolDescriptionGivesTheLengthRules() {
+        XCTAssertTrue(DesktopAgentTools.capture.description.contains("seconds records a video of that many seconds, default 3, at most 30"))
+    }
 }

@@ -2,6 +2,8 @@ import Foundation
 
 extension ServiceDesktopScreen {
     /// `capture`: maps the model's id, window or region to a target of the service and turns what comes back into a result.
+    package func cancelRecording() { service.cancelRecording() }
+
     func captureTool(_ call: DesktopToolCall) async -> DesktopToolResult {
         let args = call.args
         func fail(_ message: String) -> DesktopToolResult { DesktopToolResult(text: "error: \(message)", isError: true) }
@@ -30,11 +32,20 @@ extension ServiceDesktopScreen {
             target = .front(app: front.bundleId.isEmpty ? front.name : front.bundleId)
         }
         let label = (args["label"] as? String) ?? ""
-        switch await service.capture(DesktopCaptureRequest(target: target, destination: destination, label: label)) {
+        let length = DesktopCaptureRequest.seconds(from: args)
+        switch await service.capture(DesktopCaptureRequest(target: target, destination: destination, label: label, seconds: length?.seconds)) {
         case .failure(let failure):
             let preview = failure.refused ? DesktopCapturePreview(thumbnail: nil, line: DesktopCaptureText.refusal(failure.message)) : nil
             return DesktopToolResult(text: "error: \(failure.message)", isError: true, how: "not captured", captured: preview)
         case .success(let captured):
+            if let seconds = captured.seconds {
+                var text = "Recorded \(seconds) s of \(captured.label) from \(captured.source) as a video, \(captured.image.pixelWidth)x\(captured.image.pixelHeight) pixels, with no sound. "
+                if length?.tooLong == true { text += "Recordings are at most \(DesktopCaptureRequest.maxSeconds) s, so it records \(seconds) s, not the length asked for. " }
+                text += captured.onClipboard ? "The file is on the clipboard: paste it with cmd+v. " : "It is not on the clipboard. "
+                text += "It is also saved at \(captured.path), for an attach control that asks for a file. The attached picture is the first frame. Nothing was sent."
+                return DesktopToolResult(text: text, image: captured.image.preview, how: "recorded",
+                                         captured: DesktopCapturePreview(thumbnail: captured.image.preview, line: DesktopCaptureText.recordedLine(seconds: seconds, label: captured.label)))
+            }
             var text = "Captured the \(captured.label) from \(captured.source), \(captured.image.pixelWidth)x\(captured.image.pixelHeight) pixels. "
             text += captured.onClipboard ? "It is on the clipboard: paste it with cmd+v. " : "It is not on the clipboard. "
             text += "It is also saved at \(captured.path), for an attach control that asks for a file. The attached picture is a small copy to check it. Nothing was sent."

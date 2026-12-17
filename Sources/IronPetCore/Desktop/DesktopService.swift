@@ -66,6 +66,10 @@ package final class DesktopService: @unchecked Sendable {
         package var capturer: DesktopCapturer = IdleDesktopCapturer()
         package var clipboard: DesktopClipboard = IdleDesktopClipboard()
         package var captureFiles = DesktopCaptureFiles()
+        /// Records the video of a `capture` with `seconds`. Idle until the app sets it.
+        package var recorder: DesktopRecorder = IdleDesktopRecorder()
+        /// Waits between the privacy checks of a recording. A test replaces it to move `now` instead of waiting.
+        package var recordingSleep: (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }
     }
 
     /// An element of the last read of a window.
@@ -107,6 +111,9 @@ package final class DesktopService: @unchecked Sendable {
     /// the main thread.
     fileprivate let hoverLock = NSLock()
     fileprivate var hoverHold: HoverHold?
+    /// Set from any thread by `cancelRecording`, read by the loop of a recording.
+    let recordingLock = NSLock()
+    var recordingCancelled = false
 
     package init(_ dependencies: Dependencies) { deps = dependencies }
 
