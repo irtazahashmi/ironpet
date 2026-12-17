@@ -102,6 +102,8 @@ final class MeetingController: ObservableObject {
     private var processingHere = true
     /// The panel appears and disappears with the phase.
     var onSummaryReady: ((URL) -> Void)?
+    /// Called after the user named a speaker in this meeting, with the trimmed name and the meeting's folder.
+    var onSpeakerNamed: ((_ name: String, _ folder: URL) -> Void)?
     var onOpenInChat: (([URL]) -> Void)?
     /// Opens a meeting file. Tests replace it.
     var openFile: (URL) -> Void = { MeetingFileOpener.open($0) }
@@ -697,6 +699,7 @@ final class MeetingController: ObservableObject {
     func nameSpeaker(_ id: Int, as name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let speaker = speakerTable.speaker(id) else { return }
+        let oldLabel = speaker.displayName
         speakerTable.setName(id, name)
         if recogniseSpeakers(), !speaker.mixed {
             // A person split into two voices still counts the meeting once.
@@ -707,9 +710,17 @@ final class MeetingController: ObservableObject {
         }
         refreshSpeakerNames()
         writeTranscript()
+        if let folder, oldLabel != name {
+            let summaryURL = folder.appendingPathComponent("summary.md")
+            if let text = try? String(contentsOf: summaryURL, encoding: .utf8) {
+                let rewritten = SpeakerRename.renameNames(in: text, from: oldLabel, to: name)
+                if rewritten != text { try? rewritten.write(to: summaryURL, atomically: true, encoding: .utf8) }
+            }
+        }
         namesChangedSinceSummary = true
         objectWillChange.send()
         didChange()
+        if let folder { onSpeakerNamed?(name, folder) }
     }
 
     /// The naming flow offers "Regenerate summary" once a name was given after the summary was written (or without one).

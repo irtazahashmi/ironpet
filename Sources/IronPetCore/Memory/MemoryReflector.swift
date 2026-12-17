@@ -205,6 +205,19 @@ package final class MemoryReflector {
         pendingMeetings.append((folder, agent))
     }
 
+    /// The user labeled or named a speaker in a meeting: ensures their `person` page exists in memory with the meeting as
+    /// a source (reusing an existing page or skipping the user's own `me` page), refreshes the meeting in the search index,
+    /// and re-queues `summary.md` for reflection when `memory.learnFromMeetings` is on.
+    package func speakerNamed(_ name: String, in folder: URL, agent: String) {
+        let result = store.noteMention(EntityMemoryStore.SeenEntity(name: name, type: .person),
+                                       source: "meeting:" + folder.lastPathComponent)
+        index.indexMeeting(folder)
+        if case .success = result { onChange?() }
+        let summaryURL = folder.appendingPathComponent("summary.md")
+        guard FileManager.default.fileExists(atPath: summaryURL.path) else { return }
+        meetingSummaryWritten(folder, agent: agent)
+    }
+
     /// An automation's final answer, from the agent that ran it. Its quiet reply, and an answer the same as its last one, are skipped.
     package func automationFinished(id: String, name: String, answer: String, agent: String, quiet: [String] = []) {
         let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)
