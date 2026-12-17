@@ -126,9 +126,10 @@ final class DesktopActivityTests: XCTestCase {
     }
 
     // S6
-    func testTheToolIsListedAsReadOnlyWithWhenToUseIt() throws {
-        let tool = try XCTUnwrap(DesktopMCP.tools.first { $0["name"] as? String == "desktop_activity" })
-        let description = try XCTUnwrap(tool["description"] as? String)
+    func testTheToolIsListedAsReadOnlyWithWhenToUseIt() {
+        // Not `throws`: a throwing MainActor test cannot be discovered by XCTest on Linux.
+        guard let tool = DesktopMCP.tools.first(where: { $0["name"] as? String == "desktop_activity" }),
+              let description = tool["description"] as? String else { return XCTFail("desktop_activity is not listed") }
         XCTAssertTrue(description.hasPrefix("Read-only."))
         XCTAssertTrue(description.contains("before you give the helper a step, or when the user asks what it did"))
         XCTAssertTrue(DesktopMCP.names.contains("desktop_activity"))
