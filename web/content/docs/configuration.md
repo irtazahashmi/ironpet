@@ -43,7 +43,7 @@ List only the keys you want to change. Anything missing uses the default.
   "screenCapture": { "enabled": false, "ocr": false, "retentionDays": 30, "excludedApps": [] },
   "review": { "enabled": true, "weekday": 6, "hour": 16, "minute": 0, "projectRules": [] },
   "desktopControl": { "enabled": false, "actWhileTalking": true, "speakReplies": true, "speech": { "provider": "onDevice" }, "agentEndPauseSeconds": 0.9, "agentProvider": "anthropic", "agentModel": "" },
-  "memory": { "reflect": true, "learnFromMeetings": true, "reflectAgent": null, "reflectModel": null, "digestMinutes": 60, "learnFromScreen": false, "maxClaimsPerEntity": 30, "reflectMaxNotes": 8, "reflectMaxInputChars": 24000, "reflectTimeoutSeconds": 180, "recallBytesMe": 4000, "recallBytesProject": 6000, "recallBytesPeople": 2000, "noteMaxLength": 240 },
+  "memory": { "reflect": true, "learnFromMeetings": true, "reflectAgent": null, "reflectModel": null, "digestMinutes": 60, "learnFromScreen": false, "maxClaimsPerEntity": 30, "reflectMaxNotes": 8, "reflectMaxInputChars": 24000, "reflectTimeoutSeconds": 180, "recallBytesMe": 4000, "recallBytesProject": 6000, "recallBytesPeople": 2000, "autoRecall": true, "autoRecallTokens": 400, "noteMaxLength": 240 },
   "replyDraft": { "agent": null, "model": null, "myNames": [] },
   "remote": { "enabled": false, "port": 47380, "address": "", "machineName": "" },
   "updates": { "checkAutomatically": true, "installAutomatically": true },
@@ -189,6 +189,8 @@ Pair, revoke and remove devices in Settings → Devices, including another Mac (
 - `reflectMaxInputChars` (2,000 to 200,000, default 24,000) is how much of a chat it reads.
 - `reflectTimeoutSeconds` (30 to 1,800, default 180) is how long it waits for the agent.
 - `recallBytesMe`, `recallBytesProject` and `recallBytesPeople` (500 to 50,000 bytes, defaults 4,000, 6,000 and 2,000) are how much of each goes into a chat's context.
+- `autoRecall` (default `true`) automatically recalls the most relevant memory claims before each user chat turn and passes them to the agent as context for that turn.
+- `autoRecallTokens` (0 to 2,000 tokens, default 400) caps how much recalled memory is injected per turn. `0` disables per-turn injection.
 - `noteMaxLength` (40 to 2,000 characters, default 240) is the longest note.
 
 See [Memory](/docs/memory/).
