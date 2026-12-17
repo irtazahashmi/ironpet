@@ -106,14 +106,21 @@ final class UsageTests: XCTestCase {
         XCTAssertEqual(today.todayCost, today.rangeCost, accuracy: 1e-9)
     }
 
+    /// A row as the app wrote it before the price day column existed, so the old database can be built without the newer migrations.
+    private static func legacyInsert(_ database: Database, at: Date, feature: UsageFeature, model: String, input: Int = 0, output: Int, cacheRead: Int, cacheWrite: Int, cost: Double?) {
+        try? database.write { db in
+            try db.execute("INSERT INTO usage_events(at, feature, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost, currency) VALUES(?, ?, ?, ?, ?, ?, ?, ?, 'USD')",
+                           [at.timeIntervalSince1970, feature.rawValue, model, input, output, cacheRead, cacheWrite, cost])
+        }
+    }
+
     func testMigrationCorrectsOutlierChatCostsOnceAndLeavesTheRestAlone() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-usage-\(UUID().uuidString)/ironpet.db")
         defer { try? FileManager.default.removeItem(at: url.deletingLastPathComponent()) }
         // A database from before the correction: only the first usage migration has run.
         let old = try Database(path: url, migrations: UsageStore.migrations.filter { $0.version == 100 })
-        let store = UsageStore(database: old)
         func chat(_ model: String, cost: Double?, hour: Int, feature: UsageFeature = .chat) {
-            store.record(UsageEvent(at: daysAgo(0, hour: hour), feature: feature, model: model, outputTokens: 1400, cacheReadTokens: 916_000, cost: cost, currency: "USD"))
+            Self.legacyInsert(old, at: daysAgo(0, hour: hour), feature: feature, model: model, output: 1400, cacheRead: 916_000, cacheWrite: 0, cost: cost)
         }
         chat("claude-opus-5-5", cost: 168.5, hour: 1)
         chat("claude-opus-5-5", cost: 0.4, hour: 2)
@@ -121,8 +128,7 @@ final class UsageTests: XCTestCase {
         chat("claude-opus-5-5", cost: 168.5, hour: 4, feature: .automations)
         chat("unpriced-model", cost: 168.5, hour: 5)
         // A long uncached first turn: 12M cache write tokens can explain $30 whatever the cache read and output tokens cost.
-        store.record(UsageEvent(at: daysAgo(0, hour: 6), feature: .chat, model: "claude-opus-5-5", outputTokens: 100, cacheWriteTokens: 12_000_000, cost: 30, currency: "USD"))
-        store.flush()
+        Self.legacyInsert(old, at: daysAgo(0, hour: 6), feature: .chat, model: "claude-opus-5-5", output: 100, cacheRead: 0, cacheWrite: 12_000_000, cost: 30)
         func costs(_ database: Database) throws -> [Double?] {
             try database.read { try $0.rows("SELECT cost FROM usage_events ORDER BY at").map { $0[0] as? Double } }
         }
@@ -149,10 +155,7 @@ final class UsageTests: XCTestCase {
         let before = AppMigrations.all.filter { $0.version <= 422 }
         let old = try Database(path: url, migrations: before)
         XCTAssertEqual(old.schemaVersion, 422)
-        let store = UsageStore(database: old)
-        store.record(UsageEvent(at: daysAgo(0, hour: 1), feature: .chat, model: "claude-opus-5-5", inputTokens: 8, outputTokens: 3829,
-                                cacheReadTokens: 970_626, cacheWriteTokens: 6025, cost: 207.65, currency: "USD"))
-        store.flush()
+        Self.legacyInsert(old, at: daysAgo(0, hour: 1), feature: .chat, model: "claude-opus-5-5", input: 8, output: 3829, cacheRead: 970_626, cacheWrite: 6025, cost: 207.65)
 
         let migrated = try Database(path: url, migrations: AppMigrations.all)
         let cost = try migrated.read { try $0.rows("SELECT cost FROM usage_events").first?.first as? Double }

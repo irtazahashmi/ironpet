@@ -1,0 +1,61 @@
+import Foundation
+
+/// Plain step titles for the capsule, derived from the tool call alone: no extra model call and nothing the model has to write.
+/// Typed text, addresses past the host, and password fields never appear.
+package enum DesktopStepTitle {
+    package static let fallback = "Working on it"
+
+    /// `label` is what the element shows. `secure` is a password field, which gets a generic title.
+    package static func title(for call: DesktopToolCall, label: String = "", secure: Bool = false) -> String {
+        let shown = secure ? "" : clean(label)
+        switch call.name {
+        case "open_app":
+            let name = clean(call.args["name"] as? String ?? "")
+            return name.isEmpty ? "Opening an app" : "Opening \(name)"
+        case "open_url":
+            let host = host(of: call.args["url"] as? String ?? "")
+            return host.isEmpty ? "Opening a page" : "Opening \(host)"
+        case "press", "click":
+            return shown.isEmpty ? "Pressing a button" : "Pressing \u{201C}\(shown)\u{201D}"
+        case "focus":
+            return shown.isEmpty ? "Selecting a field" : "Selecting \u{201C}\(shown)\u{201D}"
+        case "set_value", "type_text":
+            if secure { return "Filling in a field" }
+            return shown.isEmpty ? "Typing" : "Typing into \u{201C}\(shown)\u{201D}"
+        case "key":
+            let combo = clean(call.args["combo"] as? String ?? "")
+            return combo.isEmpty ? "Pressing a key" : "Pressing \(combo)"
+        case "scroll":
+            let direction = (call.args["direction"] as? String) ?? "down"
+            return "Scrolling \(["up", "down", "left", "right"].contains(direction) ? direction : "down")"
+        case "click_at": return "Clicking on the screen"
+        case "hover": return shown.isEmpty ? "Pointing at something" : "Pointing at \u{201C}\(shown)\u{201D}"
+        case "show_menu": return shown.isEmpty ? "Opening a menu" : "Opening the menu of \u{201C}\(shown)\u{201D}"
+        case "drag": return "Dragging"
+        case "screenshot": return "Looking at the screen"
+        case "list_windows", "read_window": return "Looking at the windows"
+        case "focus_window": return "Switching window"
+        case "menu_bar": return "Opening a menu"
+        case "draw": return "Showing you where"
+        case "wait", "wait_for_reply": return "Waiting"
+        case "done": return "Finishing up"
+        default: return fallback
+        }
+    }
+
+    /// Only the host of an address: the path, query and login parts are never shown.
+    static func host(of address: String) -> String {
+        var text = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let range = text.range(of: "://") { text = String(text[range.upperBound...]) }
+        if let at = text.lastIndex(of: "@") { text = String(text[text.index(after: at)...]) }
+        let end = text.firstIndex(where: { "/?#:".contains($0) }) ?? text.endIndex
+        var host = String(text[..<end])
+        if host.hasPrefix("www.") { host.removeFirst(4) }
+        return clean(host)
+    }
+
+    private static func clean(_ text: String) -> String {
+        let flat = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+        return flat.count > 40 ? String(flat.prefix(39)) + "\u{2026}" : flat
+    }
+}

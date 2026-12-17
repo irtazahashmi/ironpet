@@ -10,9 +10,12 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
     package let model: String
     private let key: @Sendable () -> String?
     private let transport: DesktopModelTransport
+    private let reporter: DesktopUsageReporter?
 
-    /// `key` is read for every turn.
-    package init(model: String = AnthropicDesktopProvider.defaultModel, key: @escaping @Sendable () -> String?, transport: DesktopModelTransport) {
+    /// `key` is read for every turn. `reporter` records each request's tokens, also when it is dropped or fails.
+    package init(model: String = AnthropicDesktopProvider.defaultModel, key: @escaping @Sendable () -> String?, transport: DesktopModelTransport,
+                reporter: DesktopUsageReporter? = nil) {
+        self.reporter = reporter
         self.model = model
         self.key = key
         self.transport = transport
@@ -93,15 +96,22 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
         var calls: [DesktopToolCall] = []
         var firstCall: TimeInterval?
         var held: [DesktopToolCall] = []
-        for try await line in answer.lines {
-            try Task.checkCancellation()
-            for event in try reader.feed(line) {
-                guard case .toolCall(let call) = event else { continue }
-                if firstCall == nil { firstCall = Date().timeIntervalSince(start) }
-                calls.append(call)
-                if !held.isEmpty || DesktopAgentTools.afterStream.contains(call.name) { held.append(call) } else { _ = await run(call) }
+        do {
+            for try await line in answer.lines {
+                try Task.checkCancellation()
+                for event in try reader.feed(line) {
+                    guard case .toolCall(let call) = event else { continue }
+                    if firstCall == nil { firstCall = Date().timeIntervalSince(start) }
+                    calls.append(call)
+                    if !held.isEmpty || DesktopAgentTools.afterStream.contains(call.name) { held.append(call) } else { _ = await run(call) }
+                }
             }
+        } catch {
+            // A stopped, dropped or failed stream is paid for up to what the provider had reported.
+            reporter?.report(provider: "anthropic", model: model, duration: Date().timeIntervalSince(start), usage: reader.usage)
+            throw error
         }
+        reporter?.report(provider: "anthropic", model: model, duration: Date().timeIntervalSince(start), usage: reader.usage)
         for call in held { _ = await run(call) }
         return DesktopTurn(text: reader.text, calls: calls, stopReason: reader.stopReason, headers: headers, firstCall: firstCall,
                            total: Date().timeIntervalSince(start))
@@ -119,8 +129,18 @@ package struct AnthropicStream {
     private var partial: [Int: String] = [:]
     package private(set) var text = ""
     package private(set) var stopReason = ""
+    /// The tokens the stream has reported so far. `message_start` has the input and cache counts, `message_delta` the running output.
+    package private(set) var usage = DesktopUsage()
 
     package init() {}
+
+    private mutating func read(_ raw: Any?) {
+        guard let raw = raw as? [String: Any] else { return }
+        if let value = raw["input_tokens"] as? Int { usage.input = value }
+        if let value = raw["output_tokens"] as? Int { usage.output = value }
+        if let value = raw["cache_read_input_tokens"] as? Int { usage.cacheRead = value }
+        if let value = raw["cache_creation_input_tokens"] as? Int { usage.cacheWrite = value }
+    }
 
     package static func json(_ text: String) -> [String: Any]? {
         (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
@@ -134,6 +154,8 @@ package struct AnthropicStream {
         guard line.hasPrefix("data:"), let event = Self.json(String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)) else { return [] }
         let index = event["index"] as? Int ?? 0
         switch event["type"] as? String {
+        case "message_start":
+            read((event["message"] as? [String: Any])?["usage"])
         case "content_block_start":
             blocks[index] = event["content_block"] as? [String: Any] ?? [:]
         case "content_block_delta":
@@ -151,6 +173,7 @@ package struct AnthropicStream {
             call.malformed = input == nil
             return [.toolCall(call)]
         case "message_delta":
+            read(event["usage"])
             if let delta = event["delta"] as? [String: Any], let reason = delta["stop_reason"] as? String { stopReason = reason }
         case "error":
             throw DesktopProviderError("Anthropic: \((event["error"] as? [String: Any])?["message"] as? String ?? "stream error")")

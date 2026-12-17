@@ -105,6 +105,15 @@ final class ScreenDesktopUsageTodayAPITests: XCTestCase {
         XCTAssertTrue(failure.message.contains("busy"), failure.message)
     }
 
+    func testDesktopDoReturnsAnErrorWhileTheDesktopAgentWaitsForThisChat() async throws {
+        let tasks = Box<[String]>([])
+        let desktop = try desktopWithLoop(DesktopAgentResult(kind: .done, path: "model", summary: "x", actions: []), tasks: tasks)
+        desktop.isAskingMain = { true }
+        guard case .failure(let failure) = await desktop.callTool("desktop_do", ["task": "scroll down"]) else { return XCTFail("started a desktop task from the answering chat turn") }
+        XCTAssertTrue(failure.message.contains("waiting for an answer"), failure.message)
+        XCTAssertTrue(tasks.value.isEmpty, "no task started")
+    }
+
     func testDesktopDoReportsAStopOrARefusalAsAnError() async throws {
         for (kind, words) in [(DesktopAgentResult.Kind.stopped, "stopped"), (.declined, "refused"), (.failed, "failed")] {
             let desktop = try desktopWithLoop(DesktopAgentResult(kind: kind, path: "model", summary: "x", actions: ["focus", "type"]))

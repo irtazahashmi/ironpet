@@ -219,7 +219,16 @@ final class AXCaptureSource: CaptureSource {
         if let string = value as? String { return string }
         if CFGetTypeID(value) == CFURLGetTypeID() { return (value as! CFURL as URL).absoluteString }
         if let number = value as? NSNumber { return number.stringValue }
+        if CFGetTypeID(value) == CFDateGetTypeID() { return dateText(value as! Date) }
         return nil
+    }
+
+    /// A date value as the agent reads and writes it: local time, "2026-12-17 14:00".
+    static func dateText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.dateFormat = "yyyy-MM-dd HH:mm"
+        return formatter.string(from: date)
     }
 
     /// The attribute that lists only the on-screen children of a native list-like element. Asking for all rows makes a view-based

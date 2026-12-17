@@ -75,7 +75,7 @@ struct OnDeviceVoiceSection: View {
     }
 
     @ViewBuilder
-    private func modelRow(_ kind: OnDeviceVoiceModels.Kind) -> some View {
+    func modelRow(_ kind: OnDeviceVoiceModels.Kind) -> some View {
         LabeledContent {
             switch models.state(kind) {
             case .notDownloaded:

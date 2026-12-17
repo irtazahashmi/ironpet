@@ -31,6 +31,29 @@ final class FakeEl {
     func preorder() -> [FakeEl] { [self] + children.flatMap { $0.preorder() } }
 }
 
+/// The real pointer of the fake Mac: it records every event of a drag, and `onPost` can change the screen while it runs.
+final class FakePointer: DesktopPointerDriver {
+    var events: [DesktopMouseEvent] = []
+    var warps: [DesktopPoint] = []
+    var home = DesktopPoint(x: 1, y: 2)
+    var failOnEvent: Int?
+    var onPost: ((DesktopMouseEvent) -> Void)?
+    /// Where the pointer is now. A drag starts at `home` and a hover moves it, so a test can also move it as the user would.
+    var current: DesktopPoint?
+    func location() -> DesktopPoint? { current ?? home }
+    func post(_ event: DesktopMouseEvent) -> Bool {
+        if let failOnEvent, events.count == failOnEvent { self.failOnEvent = nil; return false }
+        events.append(event)
+        if event.phase == .move { current = event.point }
+        onPost?(event)
+        return true
+    }
+    func warp(to point: DesktopPoint) { warps.append(point); current = point }
+    func pause(_ seconds: TimeInterval) {}
+    var displayInfo: DesktopDisplay? = DesktopDisplay(id: 2, frame: DesktopRect(x: -1440, y: 0, width: 1440, height: 900), scale: 2)
+    func display(at point: DesktopPoint) -> DesktopDisplay? { displayInfo }
+}
+
 final class FakeAX: DesktopAX {
     var trusted = true
     var recording = true
@@ -47,16 +70,54 @@ final class FakeAX: DesktopAX {
 
     var isTrusted: Bool { trusted }
     var screenRecordingGranted: Bool { recording }
+    /// Other apps with their windows (the window's element is the root of its tree), for the tests that look at more than one window.
+    var otherApps: [(app: CaptureApp, windows: [DesktopWindowInfo])] = []
+    var noWindows = false
+    var windowRefs: [DesktopWindowRef] = []
+    var displayList: [DesktopDisplay] = []
+    var menuBarList: [DesktopMenuBarItem] = []
+    var menuTree: FakeEl?
+    var openedItems: [String] = []
+    var displayShots: [(id: UInt32, blanking: [DesktopRect])] = []
+
     func runningApp(matching query: String) -> CaptureApp? {
-        [app.bundleId.lowercased(), app.name.lowercased()].contains(query.lowercased()) ? app : nil
+        ([app] + otherApps.map(\.app)).first { [$0.bundleId.lowercased(), $0.name.lowercased()].contains(query.lowercased()) }
     }
 
-    func frontmostApp() -> CaptureApp? { frontmost ? app : nil }
+    func runningApps() -> [CaptureApp] { [app] + otherApps.map(\.app) }
+    func allWindows() -> [DesktopWindowRef] { windowRefs }
+    func displays() -> [DesktopDisplay] { displayList }
+    func menuBarItems(including front: CaptureApp?) -> [DesktopMenuBarItem] {
+        menuBarList.filter { $0.kind == .status || front?.pid == $0.app.pid }
+    }
+    func openMenuBarItem(_ item: DesktopMenuBarItem) -> DesktopElement? {
+        openedItems.append(item.title)
+        return menuTree
+    }
+    func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data? {
+        displayShots.append((id, blanking))
+        return picture
+    }
+
+    /// Set when an ironpet window is in front: the app is then the one `targets` remembers, as `LiveDesktopAX` does.
+    var ironpetInFront = false
+    /// An ironpet window is in front and nothing is remembered (right after a launch).
+    var ownFront = false
+    var ownAppInFront: Bool { ironpetInFront || ownFront }
+    let targets = DesktopTargetApp()
+    func frontmostApp() -> CaptureApp? {
+        frontReads += 1
+        guard frontmost else { return nil }
+        targets.activated(app, isOwn: false)
+        return ironpetInFront ? targets.target(front: nil) { _ in true } : app
+    }
 
     /// When set, another window holds the keyboard focus and the one titled `windowTitle` does not.
     var keyWindowTitle: String?
 
     func windows(of app: CaptureApp) -> [DesktopWindowInfo] {
+        if let other = otherApps.first(where: { $0.app.pid == app.pid }) { return other.windows }
+        if noWindows { return [] }
         var list = [DesktopWindowInfo(title: windowTitle, windowID: 77, focused: keyWindowTitle == nil, element: window)]
         if let keyWindowTitle { list.append(DesktopWindowInfo(title: keyWindowTitle, windowID: 78, focused: true, element: FakeEl(AXNode(role: "Window")))) }
         return list
@@ -64,7 +125,8 @@ final class FakeAX: DesktopAX {
 
     func read(app: CaptureApp, window info: DesktopWindowInfo, budget: CaptureReadBudget) -> DesktopRead? {
         reads += 1
-        return DesktopRead(app: app, window: info, root: window.tree(), elements: window.preorder())
+        let root = (info.element as? FakeEl) ?? window
+        return DesktopRead(app: app, window: info, root: root.tree(), elements: root.preorder())
     }
 
     private func el(_ element: DesktopElement) -> FakeEl? { (element as? FakeEl).flatMap { $0.gone ? nil : $0 } }
@@ -75,9 +137,12 @@ final class FakeAX: DesktopAX {
         return node
     }
 
-    func actions(of element: DesktopElement) -> [String] { el(element)?.actions ?? [] }
+    /// Actions the app lists but then refuses to run.
+    var refuses: Set<String> = []
+    var actionReads = 0
+    func actions(of element: DesktopElement) -> [String] { actionReads += 1; return el(element)?.actions ?? [] }
     func perform(_ action: String, on element: DesktopElement) -> Bool {
-        guard let e = el(element), e.actions.contains(action) else { return false }
+        guard let e = el(element), e.actions.contains(action), !refuses.contains(action) else { return false }
         performed.append((action, e.node.title ?? e.node.role))
         e.onPerform?(action)
         return true
@@ -97,14 +162,18 @@ final class FakeAX: DesktopAX {
     func focus(_ element: DesktopElement) -> Bool {
         guard let e = el(element) else { return false }
         focused.append(e.node.title ?? e.node.role)
+        onFocus?(e)
         return true
     }
+    /// Runs when an element is focused or a window raised, so a test can move the front window the way the system would.
+    var onFocus: ((FakeEl) -> Void)?
 
     func screenshot(of window: DesktopWindowInfo, app: CaptureApp) -> Data? { picture }
 
     var frontmost = true
     var activated: [String] = []
     var posted: [(DesktopKeyStroke, Int32)] = []
+    var onPost: (() -> Void)?
     var postWorks = true
     var focusedEl: FakeEl?
     /// Focus answers handed out one per call before `focusedEl` takes over, to move the focus between two reads.
@@ -120,12 +189,30 @@ final class FakeAX: DesktopAX {
         return true
     }
 
-    func isFrontmost(_ app: CaptureApp) -> Bool { frontmost }
-    func activate(_ app: CaptureApp) { activated.append(app.name); frontmost = true }
+    /// When set, only this process is in front, and `activate` moves the front to the process it is given (unless `activationWorks` is false).
+    var frontPid: Int32?
+    var activationWorks = true
+    var activatedPids: [Int32] = []
+    func isFrontmost(_ app: CaptureApp) -> Bool { frontPid.map { $0 == app.pid } ?? frontmost }
+    func activate(_ app: CaptureApp) {
+        activated.append(app.name)
+        activatedPids.append(app.pid)
+        guard activationWorks else { return }
+        frontmost = true
+        if frontPid != nil { frontPid = app.pid }
+    }
+    var systemKeyPoster: DesktopSystemKeyPoster?
+    var frontReads = 0
+    var infos: [DesktopProcessInfo]?
+    func processInfos() -> [DesktopProcessInfo] {
+        infos ?? runningApps().map { DesktopProcessInfo(pid: $0.pid, frontmost: frontPid == $0.pid) }
+    }
     func focusedElement(of app: CaptureApp) -> DesktopElement? { focusQueue.isEmpty ? focusedEl : focusQueue.removeFirst() }
     func post(_ stroke: DesktopKeyStroke, to app: CaptureApp) -> Bool {
         guard postWorks else { return false }
         posted.append((stroke, app.pid))
+        // Esc closes the menu a test opened.
+        if stroke.label == "escape" { if let onPost { onPost() } else { menuTree?.gone = true } }
         return true
     }
 
@@ -137,7 +224,22 @@ final class FakeAX: DesktopAX {
     func typeText(_ text: String, to app: CaptureApp) -> Bool {
         guard postWorks else { return false }
         typed.append(text)
-        if typeLands, let e = focusedEl { e.node.value = (e.node.value ?? "") + text }
+        if let typeHook, let e = focusedEl { typeHook(text, e) } else if typeLands, let e = focusedEl { e.node.value = (e.node.value ?? "") + text }
+        return true
+    }
+
+    /// Replaces the default append of `typeText`, so a date field can take digits the way a segmented control does.
+    var typeHook: ((String, FakeEl) -> Void)?
+    /// False when the app refuses a date written to AXValue.
+    var dateAccepts = true
+    var dateSets: [Date] = []
+    func dateValue(of element: DesktopElement) -> Date? {
+        el(element)?.node.value.flatMap { DesktopDateText.parse($0, current: nil) }
+    }
+    func setDate(_ date: Date, on element: DesktopElement) -> Bool {
+        guard dateAccepts, let e = el(element), e.settable.contains("AXValue") else { return false }
+        dateSets.append(date)
+        e.node.value = DesktopDateText.text(date)
         return true
     }
 
@@ -146,6 +248,10 @@ final class FakeAX: DesktopAX {
     var mouseEvents: [(DesktopMouseEvent, Int32)] = []
     var scrolls: [(direction: DesktopScrollDirection, lines: Int, point: DesktopPoint, pid: Int32)] = []
     var cursorMoves = false
+    let pointer = FakePointer()
+    /// False for a Mac whose pointer cannot be driven.
+    var hasPointer = true
+    var pointerDriver: DesktopPointerDriver? { hasPointer ? pointer : nil }
     func frame(of element: DesktopElement) -> DesktopRect? { el(element)?.frame }
     func element(at point: DesktopPoint, in app: CaptureApp) -> DesktopElement? { hitTest(point) }
     func post(_ events: [DesktopMouseEvent], to app: CaptureApp) -> DesktopMouseOutcome {
@@ -179,9 +285,25 @@ final class FakeOpener: DesktopOpener {
     }
 
     var navigated: [(URL, String)] = []
-    func navigate(_ url: URL, inBrowser bundleId: String) -> Bool {
+    /// The processes of each bundle id, and the browser process in front. By default one process of each browser, in front when `front` names it.
+    var processList: [String: [Int32]] = [:]
+    var frontPid: Int32?
+    var navigatedPids: [Int32] = []
+    func frontmostBrowserProcess() -> (bundleId: String, pid: Int32)? {
+        guard let front else { return nil }
+        return (front, frontPid ?? processList[front]?.first ?? 1)
+    }
+    func processes(ofBundle bundleId: String) -> [Int32] { processList[bundleId] ?? [1] }
+    var tabPids: [Int32] = []
+    func openTab(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool {
+        guard works else { return false }
+        tabPids.append(pid)
+        return true
+    }
+    func navigate(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool {
         guard works else { return false }
         navigated.append((url, bundleId))
+        navigatedPids.append(pid)
         return true
     }
 }

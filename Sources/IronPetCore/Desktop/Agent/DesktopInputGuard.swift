@@ -21,6 +21,9 @@ package struct DesktopInputGuard {
     /// Smaller pointer moves are a jostled mouse, not the user taking over.
     package static let mouseTravel = 40.0
 
+    /// The value ironpet puts in the user-data field of every system mouse event it posts itself (a drag), so the guard can tell them from the user's.
+    package static let ownEventMarker: Int64 = 0x4952_4F4E
+
     private var lastEscape = Date.distantPast
     private var travel = 0.0
     private var confirmedAt = Date.distantPast

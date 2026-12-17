@@ -9,9 +9,12 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
     package let model: String
     private let key: @Sendable () -> String?
     private let transport: DesktopModelTransport
+    private let reporter: DesktopUsageReporter?
 
-    /// `key` is read for every turn.
-    package init(model: String = OpenAIDesktopProvider.defaultModel, key: @escaping @Sendable () -> String?, transport: DesktopModelTransport) {
+    /// `key` is read for every turn. `reporter` records each request's tokens, also when it is dropped or fails.
+    package init(model: String = OpenAIDesktopProvider.defaultModel, key: @escaping @Sendable () -> String?, transport: DesktopModelTransport,
+                reporter: DesktopUsageReporter? = nil) {
+        self.reporter = reporter
         self.model = model
         self.key = key
         self.transport = transport
@@ -24,7 +27,7 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
     /// The request body for a turn. Public to the module so a test can read it.
     package func body(history: [DesktopMessage], system: String, tools: [DesktopToolDef]) throws -> Data {
         var body: [String: Any] = [
-            "model": model, "stream": true,
+            "model": model, "stream": true, "stream_options": ["include_usage": true],
             "messages": Self.wire(history, system: system),
             "tools": tools.map { ["type": "function", "function": ["name": $0.name, "description": $0.description, "parameters": $0.schema]] as [String: Any] },
         ]
@@ -94,10 +97,16 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
                 if !held.isEmpty || DesktopAgentTools.afterStream.contains(call.name) { held.append(call) } else { _ = await run(call) }
             }
         }
-        for try await line in answer.lines {
-            try Task.checkCancellation()
-            await execute(try reader.feed(line))
+        do {
+            for try await line in answer.lines {
+                try Task.checkCancellation()
+                await execute(try reader.feed(line))
+            }
+        } catch {
+            reporter?.report(provider: "openai", model: model, duration: Date().timeIntervalSince(start), usage: reader.usage)
+            throw error
         }
+        reporter?.report(provider: "openai", model: model, duration: Date().timeIntervalSince(start), usage: reader.usage)
         await execute(reader.finish())
         for call in held { _ = await run(call) }
         return DesktopTurn(text: reader.text, calls: calls, stopReason: reader.stopReason, headers: headers, firstCall: firstCall,
@@ -118,6 +127,8 @@ package struct OpenAIStream {
     private var partials: [Int: Partial] = [:]
     package private(set) var text = ""
     package private(set) var stopReason = ""
+    /// The tokens of the final chunk, which `stream_options.include_usage` asks for. Cached prompt tokens are split out of the input.
+    package private(set) var usage = DesktopUsage()
 
     package init() {}
 
@@ -133,6 +144,10 @@ package struct OpenAIStream {
         guard let event = AnthropicStream.json(payload) else { return [] }
         if let error = event["error"] as? [String: Any] {
             throw DesktopProviderError("OpenAI: \(error["message"] as? String ?? "stream error")")
+        }
+        if let raw = event["usage"] as? [String: Any], let prompt = raw["prompt_tokens"] as? Int {
+            let cached = (raw["prompt_tokens_details"] as? [String: Any])?["cached_tokens"] as? Int ?? 0
+            usage = DesktopUsage(input: max(prompt - cached, 0), output: raw["completion_tokens"] as? Int, cacheRead: cached)
         }
         guard let choice = (event["choices"] as? [[String: Any]])?.first else { return [] }
         var finished: [DesktopToolCall] = []

@@ -26,6 +26,8 @@ final class SpokenMessageController {
     /// Whether the chat is writing a reply that is read aloud, so a job that starts now gets its updates said.
     var spokenTurnRunning: () -> Bool = { false }
     var onStateChange: () -> Void = {}
+    /// Voice mode is about to start listening.
+    var willStart: () -> Void = {}
     /// A conversation began or ended, however it started. The wake-phrase listener hands its microphone over and takes it back.
     var conversationStarted: () -> Void = {}
     var conversationEnded: () -> Void = {}
@@ -76,6 +78,8 @@ final class SpokenMessageController {
 
     /// The shortcut: starts listening, sends what has been said, or, while the pet is speaking, stops it and listens.
     func press() {
+        // Voice mode and desktop mode never both hold the microphone: starting this one ends the other.
+        if !recorder.isActive { willStart() }
         if recorder.state == .listening, interruptSpeech() {
             // The pet was reading while the microphone listened: the shortcut cuts the reading and listening goes on.
             VoiceTiming.log("talk key: interrupted speech, still listening")
