@@ -26,6 +26,8 @@ extension SyncLog {
         var tables = SyncTables(db: db, node: node, outcome: outcome, now: now)
         try tables.write()
         try SyncFiles.mark(db, outcome.records)
+        // A dashboard field keeps only its newest change; the replaced ones are history no peer needs.
+        try SyncLog.pruneReplacedDashboards(db, in: outcome.records)
         for mark in try marks(db) where !marked.contains(mark) {
             try db.execute("DELETE FROM sync_dirty WHERE record_type = ? AND record_id = ?", [mark.type, mark.id])
         }

@@ -11,6 +11,8 @@ public struct WhisperModelStore: Sendable {
     let variant: String
     /// The folder under `Application Support/IronPet` that holds the model and its tokenizer.
     let folderName: String
+    /// A test points the store at a temp folder. Nil is `Application Support/IronPet/<folderName>`.
+    var rootOverride: URL?
 
     static let repository = "argmaxinc/whisperkit-coreml"
 
@@ -30,7 +32,8 @@ public struct WhisperModelStore: Sendable {
 
     /// `Application Support/IronPet/<folder>`. Core ML recompiles a model it cannot find compiled, so the files stay out of Caches.
     public var root: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        if let rootOverride { return rootOverride }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("IronPet", isDirectory: true).appendingPathComponent(folderName, isDirectory: true)
     }
 
@@ -54,11 +57,37 @@ public struct WhisperModelStore: Sendable {
     }
 
     public func download(progress: @escaping @Sendable (Double) -> Void) async throws {
+        try await download(progress: progress) { store, progress in
+            _ = try await WhisperKit.download(variant: store.variant, downloadBase: store.root, from: Self.repository) { progress($0.fractionCompleted * 0.97) }
+            _ = try await ModelUtilities.loadTokenizer(for: .largev3, tokenizerFolder: store.root)
+        }
+    }
+
+    /// `fetch` does the network work. A test passes one that writes `.incomplete` files and then throws or waits to be cancelled.
+    func download(progress: @escaping @Sendable (Double) -> Void,
+                  fetch: (WhisperModelStore, @escaping @Sendable (Double) -> Void) async throws -> Void) async throws {
         progress(0)
-        _ = try await WhisperKit.download(variant: variant, downloadBase: root, from: Self.repository) { progress($0.fractionCompleted * 0.97) }
-        _ = try await ModelUtilities.loadTokenizer(for: .largev3, tokenizerFolder: root)
+        // A model that was whole before this run stays; anything else this run wrote is partial, whatever the size check says.
+        let wasWhole = isDownloaded()
+        do {
+            try await fetch(self, progress)
+            // A cancel that the downloader swallowed still counts as a cancel.
+            try Task.checkCancellation()
+        } catch {
+            // A failed or cancelled download leaves `.incomplete` files and half a model. Neither is worth keeping.
+            WhisperDownloadCleanup.clean(root: root, isWhole: wasWhole)
+            throw error
+        }
+        WhisperDownloadCleanup.removeIncompleteFiles(in: root)
         progress(1)
     }
+
+    /// Removes the leftovers of a download that did not finish, including one an earlier version left: the `.incomplete` files, and
+    /// the whole folder when the model is not whole.
+    public func cleanUp() { WhisperDownloadCleanup.clean(root: root, isWhole: isDownloaded()) }
+
+    /// `cleanUp` for every Whisper model. The app calls it at launch.
+    public static func cleanUpAll() { [turbo, largeV3].forEach { $0.cleanUp() } }
 
     public func remove() throws {
         if FileManager.default.fileExists(atPath: root.path) { try FileManager.default.removeItem(at: root) }
