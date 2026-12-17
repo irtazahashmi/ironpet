@@ -782,18 +782,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         chat.syncJobs(service.jobs)
     }
 
+    /// Why the microphone must be closed now, for spoken messages and desktop mode: a meeting recording or a call.
+    private func micQuietReason(locked: Bool) -> String? {
+        let calls = callMonitor.flatMap { $0.isRunning ? $0.detector.activeApps : nil } ?? speechMic.calls()
+        return DesktopQuiet.reason(meetingRecording: [.recording, .finishing].contains(meeting.phase), call: !calls.isEmpty, locked: locked)
+    }
+
     /// Spoken messages for the primary chat. It stays quiet during calls and meeting recordings, and job updates are not
     /// spoken to an empty room.
     private func makeSpokenMessages() -> SpokenMessageController {
         let controller = SpokenMessageController()
         controller.voiceKey = voiceKey
         controller.petFrame = { [weak self] in self?.pet.panel.frame ?? .zero }
-        controller.quietReason = { [weak self] in
-            guard let self else { return nil }
-            if [.recording, .finishing].contains(meeting.phase) { return "a meeting recording" }
-            let calls = callMonitor.flatMap { $0.isRunning ? $0.detector.activeApps : nil } ?? speechMic.calls()
-            return calls.isEmpty ? nil : "a call"
-        }
+        controller.quietReason = { [weak self] in self?.micQuietReason(locked: false) }
         controller.isAway = { [weak self] in
             (self?.awayPresence.idleOrZero() ?? 0) >= ConfigStore.shared.config.reminders.idleResetMinutes * 60
         }
@@ -1254,10 +1255,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.agent.triggers = DesktopTriggerRules(file: Paths.root.appendingPathComponent("desktop-triggers.json"))
         controller.petFrame = { [weak self] in self?.pet.panel.frame ?? .zero }
         controller.openSettings = { [weak self] in self?.showSettings(tab: "desktop") }
-        controller.quietReason = { [weak self] in
-            if WakeWordController.screenLocked() { return "a locked screen" }
-            return self?.spokenMessages.quietReason()
-        }
+        // A locked Mac does not close the microphone: requests go to the main agent without screen context.
+        controller.quietReason = { [weak self] in self?.micQuietReason(locked: WakeWordController.screenLocked()) }
         controller.voiceModeActive = { [weak self] in self?.spokenMessages.recorder.isActive == true }
         // Whichever of voice mode and desktop mode starts second ends the other, so they never both hold the microphone.
         let arbiter = MicArbiter { [weak self, weak controller] owner in
@@ -1444,9 +1443,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if new.hotkeys != old.hotkeys || new.voice.enabled != old.voice.enabled || new.meetings.enabled != old.meetings.enabled
             || new.desktopControl.enabled != old.desktopControl.enabled { registerHotKeys() }
         // Voice off ends a recording, not a task the chat started with `desktop_do`, which needs no voice.
-        // Either setting off ends desktop mode, which holds the microphone, so nothing listens with its shortcut gone.
-        if !new.desktopControl.enabled || !new.voice.enabled { desktopAgent?.turnModeOff("settings") }
-        if !new.desktopControl.enabled { desktopAgent?.stop("settings") } else if !new.voice.enabled { desktopAgent?.cancelRecording() }
+        // Voice off ends desktop mode, which transcribes with the voice settings. Desktop control off keeps the mode on: its requests
+        // go to the main agent.
+        if DesktopModeRule.endsOnSettings(voiceEnabled: new.voice.enabled) { desktopAgent?.turnModeOff("settings") }
+        if !new.desktopControl.enabled { desktopAgent?.desktopControlTurnedOff() } else if !new.voice.enabled { desktopAgent?.cancelRecording() }
         if new.telegram.enabled != old.telegram.enabled { telegram.setEnabled(new.telegram.enabled) }
         if !new.voice.enabled { chatModel.voice.cancel(); dictation.cancel(); spokenMessages.recorder.cancel() }
         if !new.meetings.enabled { meeting.dismiss() }

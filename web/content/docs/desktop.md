@@ -195,7 +195,11 @@ The same app, window, password and screen capture rules as the tools above apply
 
 The shortcut turns desktop mode on. The microphone stays open across requests, with no press per sentence and no idle timeout, until you press the shortcut again, press Esc twice, or click Off in the capsule. One Esc stops the current task and keeps the mode on. Esc is taken from other apps only while a task runs and for a moment after you stop it; while the mode only listens, it is not taken.
 
-A call, a meeting recording or a locked screen close the microphone. The mode resumes by itself when they end. Starting voice mode turns desktop mode off, and the other way round, so the two never hold the microphone together. Without live transcription (Settings, Act while I talk), the shortcut still records one request per press.
+A call or a meeting recording closes the microphone, also on a locked Mac. The mode resumes by itself when it ends. A locked Mac does not close it: the mode keeps listening, and your requests go to the main agent without screen context. Starting voice mode turns desktop mode off, and the other way round, so the two never hold the microphone together. Without live transcription (Settings, Act while I talk, or a Mac without the Parakeet download) the mode records one request at a time and records again after each. With no speech engine chosen for the desktop agent, a Mac without Parakeet follows the speech server set under Voice.
+
+#### When the desktop agent cannot act
+
+When desktop control is off, Accessibility is missing, the desktop agent has no model or key, or the Mac is locked, the mode goes on listening and every request goes straight to the main agent. It gets your exact words and no window, selection or picture. No window is read and no desktop model is called. The answer is read aloud as for any spoken message. The next request takes the way that fits the conditions then, so turning desktop control on or unlocking the Mac needs no restart. `desktop_do` stays refused on a locked Mac. Turning desktop control off no longer ends the mode, but turning voice notes off does, and the mode cannot start while they are off. The log says why a request went to the main agent ("desktop control is off", "the Mac is locked"), never what you said.
 
 ### Triggers
 

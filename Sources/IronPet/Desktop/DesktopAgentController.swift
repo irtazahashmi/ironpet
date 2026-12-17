@@ -173,9 +173,16 @@ final class DesktopAgentController {
         }
         recorder.onStarted = { [weak self] in self?.listening() }
         recorder.onEnded = { [weak self] in self?.recordingEnded() }
-        recorder.onStartFailed = { [weak self] in self?.dismissPill() }
+        recorder.onStartFailed = { [weak self] in
+            // A recorder that cannot start would be tried again and again by the mode, so the mode ends.
+            self?.modeFailed()
+            self?.dismissPill()
+        }
         recorder.onMessage = { [weak self] text in self?.heard(text) }
-        recorder.onFailure = { [weak self] message in self?.fail(message) }
+        recorder.onFailure = { [weak self] message in
+            self?.modeFailed()
+            self?.fail(message)
+        }
         recorder.$state.removeDuplicates().sink { [weak self] state in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.recorderState(state) } } // the handler runs on the main thread
         }.store(in: &cancellables)
@@ -233,6 +240,7 @@ final class DesktopAgentController {
             if self?.chatVoice.isSpeaking() == true { self?.chatVoice.cutMessage() }
         }
         agent.locked = { WakeWordController.screenLocked() }
+        agent.route = { [weak self] in self?.currentRoute() ?? .desktopAgent }
         agent.modeOn = { [weak self] in self?.mode.isOn == true }
         agent.onCountdown = { [weak self] value in
             guard let self, self.model.countdown != value else { return }
@@ -247,6 +255,15 @@ final class DesktopAgentController {
             // A request that stopped part way goes on from there. Running it again would repeat the steps that are done.
             self.startFollowUpRequest(self.model.canResume && self.agent.canContinue ? "continue" : self.requestText)
         }
+    }
+
+    /// Which way the next request goes. Asked for each request, so a change of setting or a lock takes effect without restarting the mode.
+    private func currentRoute() -> DesktopRoute {
+        let control = config().desktopControl
+        var modelReady = false
+        if control.enabled, case .ready = providers.resolve(control) { modelReady = true }
+        return DesktopRoute.choose(desktopControl: control.enabled, accessibility: agent.screen.unavailable == nil,
+                                   modelReady: modelReady, locked: agent.locked())
     }
 
     /// The model the Settings choice names, or nil with the reason in `agent.missingKey`, so no request is sent.
@@ -294,7 +311,7 @@ final class DesktopAgentController {
 
     /// The shortcut turns desktop mode on when the microphone can listen live. Without live transcription it is one request per press, as before.
     private func turnModeOn() {
-        guard config().desktopControl.enabled, listenMode() == .live else {
+        guard DesktopModeRule.canStart(voiceEnabled: config().voice.enabled) else {
             return startListening()
         }
         // Voice mode holds the microphone: starting desktop mode ends it.
@@ -303,7 +320,24 @@ final class DesktopAgentController {
         model.modeOn = true
         onModeChange(true)
         startModeWatch()
+        warmLive()
         startListening()
+    }
+
+    /// Turns the mode on without the shortcut, which stays unregistered while desktop control is off. Tests use it, and so will the wake
+    /// word and the chat button. Does nothing while voice notes are off or the mode is on.
+    func startMode() {
+        guard !mode.isOn, DesktopModeRule.canStart(voiceEnabled: config().voice.enabled) else { return }
+        turnModeOn()
+    }
+
+    /// Desktop control went off. The mode stays on and its requests go to the main agent. A request the desktop agent runs stops.
+    func desktopControlTurnedOff() {
+        guard mode.isOn else { return stop("settings") }
+        agent.stop(reason: "settings")
+        resolve(false)
+        clearDrawing("settings")
+        marker.hide()
     }
 
     /// Only the shortcut, Esc twice or the Off control (or voice mode) turns it off. It closes the microphone and stops what runs.
@@ -364,6 +398,7 @@ final class DesktopAgentController {
     }
 
     private func suspendMode(_ reason: String) {
+        if recorder.isActive { recorder.cancel() }
         closeFollowUp(force: true)
         if live != nil { endLive() }
         voice.stop()
@@ -371,7 +406,7 @@ final class DesktopAgentController {
     }
 
     private func resumeMode() {
-        guard mode.listens, live == nil, followUp == nil, !agent.isRunning else { return }
+        guard mode.listens, live == nil, followUp == nil, !agent.isRunning, !recorder.isActive else { return }
         startListening()
     }
 
@@ -414,7 +449,10 @@ final class DesktopAgentController {
         }
     }
 
-    private var engine: DesktopSTT.Engine { DesktopSTT.engine(for: config().desktopControl) }
+    private var engine: DesktopSTT.Engine {
+        let local = parakeetState == .ready || parakeetState == .preparing
+        return DesktopSTT.engine(for: config().desktopControl, voice: config().voice, localModelReady: local)
+    }
     /// What is wrong with the chosen speech engine, said when the shortcut is pressed so it never fails silently.
     private var pendingNotice: String?
 
@@ -431,7 +469,9 @@ final class DesktopAgentController {
     /// With a speech server the mic still stays open and listens live: speech detection runs here and each finished sentence is sent once.
     private func listenMode() -> DesktopListenMode {
         if case .server = engine { return .live }
-        return DesktopListenMode.choose(actWhileTalking: config().desktopControl.actWhileTalking, parakeetLoaded: liveReady)
+        // With desktop control off nothing acts while the user talks, so live transcription alone decides.
+        let control = config().desktopControl
+        return DesktopListenMode.choose(actWhileTalking: control.actWhileTalking || !control.enabled, parakeetLoaded: liveReady)
     }
 
     /// The transcriber for live listening: Parakeet on this Mac, or the speech server with no other engine behind it.
@@ -477,8 +517,7 @@ final class DesktopAgentController {
         case .live: startLive()
         case .recorder:
             pendingNotice = DesktopSTT.pillNotice(engine, parakeet: parakeetState)
-            // Live transcription went away while the mode was on: the mode cannot listen, so it ends and this is one request.
-            if mode.isOn { modeFailed() }
+            // A Mac without Parakeet records one request at a time. While the mode is on it records again after each one.
             warmLive()
             recorder.start()
         }
@@ -491,7 +530,7 @@ final class DesktopAgentController {
     func warmLive() {
         warmMic()
         // With Desktop control on, the speech model loads in the background at launch, for the recorder path too. This never opens the mic.
-        guard !liveReady, !liveWarming, config().desktopControl.enabled,
+        guard !liveReady, !liveWarming, config().desktopControl.enabled || mode.isOn,
               let engine = OnDeviceSpeech.shared.engine as? FluidSpeechEngine else { return }
         liveWarming = true
         OnDeviceVoiceModels.shared.desktopPreparing = true
@@ -514,7 +553,7 @@ final class DesktopAgentController {
     /// The first microphone start after a launch took about 5.5 s, so it is prepared early. This reads the input device and prepares an
     /// engine on a background queue. It never starts the engine and never installs a tap, so the microphone indicator stays off.
     private func warmMic() {
-        guard !micWarmed, config().desktopControl.enabled, config().desktopControl.actWhileTalking else { return }
+        guard !micWarmed, config().desktopControl.enabled || mode.isOn, config().desktopControl.actWhileTalking || !config().desktopControl.enabled else { return }
         micWarmed = true
         Task {
             if let seconds = await LiveDesktopMic.warmUp() {
@@ -800,7 +839,8 @@ final class DesktopAgentController {
         guard mode.listens else { return }
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 700_000_000)
-            guard let self, DesktopChatTurn.listensAgain(modeListens: self.mode.listens, sessionOpen: self.live != nil, followUpOpen: self.followUp != nil, running: self.agent.isRunning) else { return }
+            guard let self, !self.recorder.isActive,
+                  DesktopChatTurn.listensAgain(modeListens: self.mode.listens, sessionOpen: self.live != nil, followUpOpen: self.followUp != nil, running: self.agent.isRunning) else { return }
             self.startListening()
         }
     }
@@ -874,6 +914,8 @@ final class DesktopAgentController {
         escape = nil
         if !agent.isRunning, showsRecording { dismissPill() }
         onStateChange()
+        // The recorder path records one request at a time: the mode listens again after it, also when nothing was said.
+        rearm()
     }
 
     /// The pill still shows "Listening…" or "Got it…", so nothing came of the recording and the pill goes.
@@ -1021,7 +1063,7 @@ final class DesktopAgentController {
         model.offersSettings = result.summary == agent.missingKey
         model.compact = false
         refresh()
-        speak(DesktopSpeechPolicy.line(for: result, speakReplies: config().desktopControl.speakReplies))
+        speak(DesktopSpeechPolicy.line(for: result, speakReplies: config().desktopControl.speakReplies, quietReason: quietReason()))
         // The pill, with its microphone sign, stays for as long as the microphone is open.
         let shown: TimeInterval = mode.isOn ? 8 : (followUp != nil ? DesktopMicWindow.grace + 0.5 : 3.5)
         dismissPill(after: model.offersSettings ? 12 : (result.kind == .failed ? 8 : shown))
@@ -1175,7 +1217,7 @@ final class DesktopAgentController {
         askedAt = Date()
         // A clip of the chat's answer that plays now waits until the question is answered. Pieces behind it wait through `holdsChatVoice`.
         sharing.questionAsked()
-        speak(DesktopSpeechPolicy.question(question, speakReplies: config().desktopControl.speakReplies))
+        speak(DesktopSpeechPolicy.question(question, speakReplies: config().desktopControl.speakReplies, quietReason: quietReason()))
         return await withCheckedContinuation { continuation in
             pending = continuation
             model.mode = .asking

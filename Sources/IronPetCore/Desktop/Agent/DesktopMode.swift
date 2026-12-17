@@ -1,10 +1,11 @@
 import Foundation
 
-/// Desktop mode: on after the shortcut, it listens across requests until the shortcut, Esc twice or the Off control turns it off. A call,
-/// a meeting recording or a locked screen close the microphone, and the mode resumes by itself when they end. There is no idle timeout.
+/// Desktop mode: on after the shortcut, it listens across requests until the shortcut, Esc twice or the Off control turns it off. A call
+/// or a meeting recording closes the microphone, and the mode resumes by itself when it ends. A locked screen closes nothing (see
+/// `DesktopQuiet`). There is no idle timeout.
 package struct DesktopMode: Equatable {
     package private(set) var isOn = false
-    /// Why the microphone is closed while the mode is on ("a call", "a locked screen"), or nil.
+    /// Why the microphone is closed while the mode is on ("a call", "a meeting recording"), or nil.
     package private(set) var suspendedFor: String?
     private var lastEsc: Date?
 
@@ -63,8 +64,8 @@ package struct DesktopMode: Equatable {
 
 /// What the agent says aloud. Simple fast-path actions stay silent.
 package enum DesktopSpeechPolicy {
-    package static func line(for result: DesktopAgentResult, speakReplies: Bool) -> String? {
-        guard speakReplies, !result.handedOver, !result.startedByChat, !result.path.lowercased().contains("fast path") else { return nil }
+    package static func line(for result: DesktopAgentResult, speakReplies: Bool, quietReason: String? = nil) -> String? {
+        guard speakReplies, quietReason == nil, !result.handedOver, !result.startedByChat, !result.path.lowercased().contains("fast path") else { return nil }
         switch result.kind {
         case .done, .failed: return result.summary.isEmpty ? nil : result.summary
         case .declined: return "Okay, cancelled."
@@ -72,7 +73,9 @@ package enum DesktopSpeechPolicy {
         }
     }
 
-    package static func question(_ text: String, speakReplies: Bool) -> String? { speakReplies && !text.isEmpty ? text : nil }
+    package static func question(_ text: String, speakReplies: Bool, quietReason: String? = nil) -> String? {
+        speakReplies && quietReason == nil && !text.isEmpty ? text : nil
+    }
 }
 
 /// Everything the app says aloud must never become a request, an early command, an interruption or an answer. The guard remembers each

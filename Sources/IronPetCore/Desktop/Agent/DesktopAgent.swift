@@ -92,6 +92,9 @@ package final class DesktopAgent {
     package var retryActive = false
     /// Whether the screen is locked. A locked Mac gets a plain answer before anything is read.
     package var locked: () -> Bool = { false }
+    /// Which way a request goes: to this agent, or straight to the main agent when the desktop agent cannot act. Asked for each request.
+    package var route: () -> DesktopRoute = { .desktopAgent }
+    private var routeSeen: (route: DesktopRoute, at: Date)?
     package static let lockedMessage = "The Mac is locked, so I cannot see or use the screen."
     /// The latest answers from the main agent, so text taken from them is typed only after a yes. In memory only.
     private var mainAnswers: [String] = []
@@ -505,7 +508,19 @@ package final class DesktopAgent {
     }
 
     /// The calls for a spoken clause when it is a fast-path phrase, with "again" repeating the last request.
-    package func parseFast(_ text: String) -> [DesktopToolCall]? { fastPath.parse(text, last: lastCalls) }
+    /// Nil when the request goes to the main agent, so nothing runs early on a screen the agent may not use.
+    package func parseFast(_ text: String) -> [DesktopToolCall]? {
+        guard recentRoute() == .desktopAgent else { return nil }
+        return fastPath.parse(text, last: lastCalls)
+    }
+
+    /// The route, asked again after a second. A live session asks for it at every decode, and working it out reads the keys.
+    private func recentRoute() -> DesktopRoute {
+        if let seen = routeSeen, now().timeIntervalSince(seen.at) < 1 { return seen.route }
+        let fresh = route()
+        routeSeen = (fresh, now())
+        return fresh
+    }
 
     /// Whether the calls may run before the user is sure to be done. An open_app whose name another app's name continues waits.
     package func canRunEarly(_ calls: [DesktopToolCall]) -> Bool {
@@ -631,6 +646,8 @@ package final class DesktopAgent {
         if stopped { return DesktopAgentResult(kind: .stopped, path: "stopped", summary: "Stopped.") }
         let normalized = DesktopFastPath.normalize(transcript)
         if Self.phantoms.contains(normalized) { return DesktopAgentResult(kind: .ignored, path: "ignored", summary: "Heard no request.") }
+        // A request of the chat's own `desktop_do` waits for this agent, so it cannot go back to the chat: it keeps the plain refusals below.
+        if !startedByChat, case .mainAgent(let why) = route() { return await runOnMainAgent(why) }
         if locked() { return DesktopAgentResult(kind: .failed, path: "locked", summary: Self.lockedMessage) }
         if let problem = screen.unavailable { return DesktopAgentResult(kind: .failed, path: "error", summary: problem) }
         // A phrase of a rule runs the rule with no model call. Without a matching rule it goes on as any request.
@@ -1012,6 +1029,33 @@ package final class DesktopAgent {
         memoryActions.append("asked \(name): \(String(question.prefix(120)))" + (short.isEmpty ? "" : " (answer: \(short))"))
         timing.add("action ask_main_agent", since: started, note: isError ? "no answer" : "answered")
         return DesktopToolResult(text: text, isError: isError, how: "asked the main agent")
+    }
+
+    /// The desktop agent cannot act, so the user's words go to the main agent as said, with no window read and no model call. The answer
+    /// is the main agent's. A request the live session started early waits for its gate first, so words said after a short pause go
+    /// as one message.
+    private func runOnMainAgent(_ why: DesktopRoute.Why) async -> DesktopAgentResult {
+        let words = userWords
+        writeLog("Desktop agent: the request goes to the main agent, \(why.logPhrase)")
+        if let gate, await gate.wait() == false { return DesktopAgentResult(kind: .ignored, path: "dropped", summary: "You kept talking.") }
+        if stopped { return DesktopAgentResult(kind: .stopped, path: "stopped", summary: "Stopped.") }
+        guard let handOver else { return DesktopAgentResult(kind: .failed, path: "main agent", summary: "The main agent is not available.") }
+        let name = (handoverAgentName ?? mainAgentName)()
+        setRunning(.acting)
+        onStatus("Passing to \(name)\u{2026}")
+        onPresence(.onTheWay)
+        let started = now()
+        let outcome = await handOver(DesktopHandoverRequest(words: words))
+        timing.add("hand over to the main agent", since: started, note: "\(outcome == .passed ? "passed" : "failed"), \(why.rawValue), no context")
+        switch outcome {
+        case .failed(let reason):
+            return DesktopAgentResult(kind: .failed, path: "main agent", summary: reason)
+        case .passed:
+            wordsSent = true
+            handedOver = true
+            finished = "Passed to \(name)"
+            return DesktopAgentResult(kind: .done, path: "main agent, \(why.rawValue)", summary: "Passed to \(name)")
+        }
     }
 
     /// `hand_over`: passes the user's own words to the main chat agent, with the front window as context when the privacy rules allow one,

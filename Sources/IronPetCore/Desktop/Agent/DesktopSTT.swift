@@ -45,6 +45,15 @@ package enum DesktopSTT {
         return .server(baseURL: choice.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines), model: choice.model.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
+    /// The engine when the desktop agent has no choice of its own: this Mac's model, except that a Mac without it follows the Voice
+    /// settings when those name a speech server, so the mode works without the download.
+    package static func engine(for control: Config.DesktopControl, voice: Config.Voice, localModelReady: Bool) -> Engine {
+        if control.speech != nil { return engine(for: control) }
+        let address = voice.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !localModelReady, voice.provider == .server, !address.isEmpty else { return .device }
+        return .server(baseURL: address, model: voice.model.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
     /// Whether "Act while I talk" can work, and the one line that says why not. It needs a decode every 150 ms, which only Parakeet on
     /// this Mac can do. With a speech server each sentence is sent once when it ends.
     package static func actWhileTalking(_ engine: Engine) -> (available: Bool, reason: String?) {
