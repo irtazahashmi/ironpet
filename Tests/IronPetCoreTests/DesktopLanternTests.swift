@@ -8,12 +8,12 @@ final class DesktopLanternTests: XCTestCase {
 
     // MARK: S107 and S109, the pet
 
-    func testThePetNeverMovesDuringATask() {
+    func testThePetNeverMovesDuringATask() async {
         XCTAssertFalse(DesktopPetReaction.movesPet)
         for presence in DesktopPresence.allCases { _ = DesktopPetReaction.mood(for: presence) }
     }
 
-    func testEachStateHasOneClearExistingAnimation() {
+    func testEachStateHasOneClearExistingAnimation() async {
         XCTAssertNil(DesktopPetReaction.mood(for: .idle), "idle leaves the pet to its own mood")
         XCTAssertEqual(DesktopPetReaction.mood(for: .listening), .listening)
         XCTAssertEqual(DesktopPetReaction.mood(for: .typing), .working)
@@ -24,7 +24,7 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertEqual(DesktopPetReaction.row(for: .finished, has: { _ in true }), PetMood.done.row)
     }
 
-    func testAPetWithoutTheRowFallsBackToItsFallbackRowThenIdle() {
+    func testAPetWithoutTheRowFallsBackToItsFallbackRowThenIdle() async {
         let wanted = PetMood.failed.row
         XCTAssertEqual(DesktopPetReaction.row(for: .failed, has: { $0 != wanted }), PetMood.failed.fallbackRow)
         XCTAssertEqual(DesktopPetReaction.row(for: .failed, has: { $0 == .idle }), .idle)
@@ -32,7 +32,7 @@ final class DesktopLanternTests: XCTestCase {
 
     // MARK: S108, the flame
 
-    func testTheFlameFollowsTheStateAndTheMic() {
+    func testTheFlameFollowsTheStateAndTheMic() async {
         XCTAssertEqual(DesktopLantern.flame(presence: .idle, micOpen: false, level: 0).mode, .hidden)
         XCTAssertEqual(DesktopLantern.flame(presence: .listening, micOpen: true, level: 0.7), DesktopFlame(.follow, height: 0.7))
         XCTAssertEqual(DesktopLantern.flame(presence: .gotIt, micOpen: true, level: 0.9).mode, .still, "stands still at Got it")
@@ -43,7 +43,7 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertEqual(DesktopLantern.flame(presence: .failed, micOpen: true, level: 0.5).mode, .out)
     }
 
-    func testTheLevelMapping() {
+    func testTheLevelMapping() async {
         XCTAssertEqual(DesktopLantern.level(rms: 0), 0)
         XCTAssertEqual(DesktopLantern.level(rms: 0.005), 0, "a quiet room reads zero")
         let quiet = DesktopLantern.level(rms: 0.02), speech = DesktopLantern.level(rms: 0.1), loud = DesktopLantern.level(rms: 0.5)
@@ -52,7 +52,7 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertGreaterThan(speech, 0.5)
     }
 
-    func testTheFlameRisesFastAndFallsSlowly() {
+    func testTheFlameRisesFastAndFallsSlowly() async {
         var smoother = DesktopLevelSmoother()
         smoother.add(1, seconds: 0.1)
         let risen = smoother.value
@@ -63,7 +63,7 @@ final class DesktopLanternTests: XCTestCase {
 
     // MARK: S112, step titles
 
-    func testStepTitlesAreDerivedFromTheCall() {
+    func testStepTitlesAreDerivedFromTheCall() async {
         XCTAssertEqual(DesktopStepTitle.title(for: call("open_app", ["name": "Calendar"])), "Opening Calendar")
         XCTAssertEqual(DesktopStepTitle.title(for: call("open_url", ["url": "https://www.apple.com/mac/?x=1"])), "Opening apple.com")
         XCTAssertEqual(DesktopStepTitle.title(for: call("press", ["id": 4]), label: "Save"), "Pressing \u{201C}Save\u{201D}")
@@ -71,20 +71,20 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertEqual(DesktopStepTitle.title(for: call("key", ["combo": "cmd+t"])), "Pressing cmd+t")
     }
 
-    func testTheTitleNeverHasTypedTextOrAPasswordFieldName() {
+    func testTheTitleNeverHasTypedTextOrAPasswordFieldName() async {
         let typing = call("type_text", ["text": "hunter2 and more"])
         XCTAssertFalse(DesktopStepTitle.title(for: typing, label: "Title").contains("hunter2"))
         XCTAssertEqual(DesktopStepTitle.title(for: call("set_value", ["id": 3, "text": "hunter2"]), label: "Password", secure: true), "Filling in a field")
         XCTAssertEqual(DesktopStepTitle.title(for: call("open_url", ["url": "https://user:secret@example.com/path?token=1"])), "Opening example.com")
     }
 
-    func testAnUnknownCallGetsTheSimpleFallback() {
+    func testAnUnknownCallGetsTheSimpleFallback() async {
         XCTAssertEqual(DesktopStepTitle.title(for: call("something_new")), DesktopStepTitle.fallback)
     }
 
     // MARK: S113, Reduce Motion
 
-    func testReduceMotionMeansFadesOnly() {
+    func testReduceMotionMeansFadesOnly() async {
         let calm = DesktopMotionPlan.make(reduceMotion: true)
         XCTAssertEqual(calm, DesktopMotionPlan(flies: false, flickers: false, fades: true))
         XCTAssertEqual(calm.flight(distance: 800), 0)
@@ -96,7 +96,7 @@ final class DesktopLanternTests: XCTestCase {
 
     // MARK: S114 to S117, the highlight
 
-    func testAnElementGetsAnOutlineThatFitsItsFrameAndALabel() {
+    func testAnElementGetsAnOutlineThatFitsItsFrameAndALabel() async {
         let frame = DesktopRect(x: 100, y: 200, width: 120, height: 30)
         let target = DesktopTarget(point: frame.center, label: "Save", frame: frame)
         let plan = DesktopHighlightPlan.plan(call: call("press", ["id": 1]), target: target, frame: frame)
@@ -105,7 +105,7 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertEqual(plan?.effect, .click, "a click gets a ripple and sparks")
     }
 
-    func testTypingLandsAtTheCornerOfTheField() {
+    func testTypingLandsAtTheCornerOfTheField() async {
         let frame = DesktopRect(x: 100, y: 200, width: 300, height: 30)
         let target = DesktopTarget(point: frame.center, label: "Title", frame: frame)
         let plan = DesktopHighlightPlan.plan(call: call("set_value", ["id": 2, "text": "x"]), target: target, frame: frame)
@@ -113,7 +113,7 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertEqual(plan?.landing, DesktopPoint(x: 114, y: 215), "the caret position is not known, so the flame rests at the field's corner")
     }
 
-    func testADragShowsDashedOutlinesAtTheStartAndTheDropPlace() {
+    func testADragShowsDashedOutlinesAtTheStartAndTheDropPlace() async {
         let start = DesktopRect(x: 10, y: 10, width: 50, height: 50), drop = DesktopRect(x: 300, y: 10, width: 80, height: 50)
         let target = DesktopTarget(point: start.center, label: "Event", frame: start, dropFrame: drop)
         let plan = DesktopHighlightPlan.plan(call: call("drag", ["from_id": 1, "to_id": 2]), target: target, frame: start, dropFrame: drop)
@@ -123,7 +123,7 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertEqual(DesktopFlight.sequence(for: plan!), [.fly(to: start.center), .drag(from: start.center, to: drop.center), .returnHome])
     }
 
-    func testATargetWithNoFrameGetsARingAtThePoint() {
+    func testATargetWithNoFrameGetsARingAtThePoint() async {
         let target = DesktopTarget(point: DesktopPoint(x: 400, y: 300))
         let plan = DesktopHighlightPlan.plan(call: call("click_at", ["x": 1, "y": 2]), target: target, frame: nil)
         XCTAssertEqual(plan?.shape, .ring(DesktopPoint(x: 400, y: 300)))
@@ -131,7 +131,7 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertNil(DesktopHighlightPlan.plan(call: call("key", ["combo": "cmd+t"]), target: DesktopTarget(point: DesktopPoint(x: 1, y: 1)), frame: nil))
     }
 
-    func testThePasswordFieldLabelIsGeneric() {
+    func testThePasswordFieldLabelIsGeneric() async {
         let frame = DesktopRect(x: 0, y: 0, width: 200, height: 30)
         let target = DesktopTarget(point: frame.center, label: "Bank password", secure: true, frame: frame)
         let plan = DesktopHighlightPlan.plan(call: call("set_value", ["id": 3, "text": "hunter2"]), target: target, frame: frame)
@@ -139,7 +139,7 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertFalse(plan?.label.contains("password") ?? true)
     }
 
-    func testTheOutlineFollowsTheElementAndGoesWhenItDoes() {
+    func testTheOutlineFollowsTheElementAndGoesWhenItDoes() async {
         let shown = DesktopRect(x: 100, y: 100, width: 80, height: 30)
         XCTAssertEqual(DesktopHighlightPlan.follow(shown: shown, now: shown), .stay)
         let moved = DesktopRect(x: 100, y: 60, width: 80, height: 30)
@@ -148,14 +148,14 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertEqual(DesktopHighlightPlan.follow(shown: shown, now: DesktopRect(x: 0, y: 0, width: 0, height: 0)), .gone)
     }
 
-    func testTheFlightIsFlyThenTheEffectThenHome() {
+    func testTheFlightIsFlyThenTheEffectThenHome() async {
         let click = DesktopHighlight(shape: .ring(DesktopPoint(x: 5, y: 5)), label: "", effect: .click, landing: DesktopPoint(x: 5, y: 5))
         XCTAssertEqual(DesktopFlight.sequence(for: click), [.fly(to: DesktopPoint(x: 5, y: 5)), .ripple(at: DesktopPoint(x: 5, y: 5)), .returnHome])
     }
 
     // MARK: S111, the capsule
 
-    func testTheCapsuleStatesMatchTheSheet() {
+    func testTheCapsuleStatesMatchTheSheet() async {
         let listening = DesktopCapsule.make(presence: .listening, title: "Listening", detail: "Put the harbour walk on Saturday", micOpen: true)
         XCTAssertEqual(listening.icon, .flame)
         XCTAssertTrue(listening.showsStop)
@@ -185,7 +185,7 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertEqual(failed.buttons.map(\.title), ["Try again", "Close"])
     }
 
-    func testACorrectionStrikesTheOldWordAndMarksTheNewOne() {
+    func testACorrectionStrikesTheOldWordAndMarksTheNewOne() async {
         let fix = DesktopCorrection.make(request: "Put the harbour walk on Saturday at ten", correction: "No, make it Sunday")
         XCTAssertEqual(fix, DesktopCapsule.Correction(struck: "Saturday", inserted: "Sunday", request: "Put the harbour walk on Saturday at ten"))
         XCTAssertEqual(fix?.parts?.before, "Put the harbour walk on ")
@@ -194,7 +194,7 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertNil(DesktopCorrection.make(request: "Put it on Saturday", correction: "and tell Nora"), "not a correction")
     }
 
-    func testTheCapsuleSitsBesideThePetNeverOverTheTargetAndOnScreen() {
+    func testTheCapsuleSitsBesideThePetNeverOverTheTargetAndOnScreen() async {
         let screen = DesktopRect(x: 0, y: 0, width: 1440, height: 900)
         let pet = DesktopRect(x: 1300, y: 40, width: 120, height: 120)
         let size = (width: 340.0, height: 110.0)
@@ -208,7 +208,7 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertEqual(DesktopCapsulePlacement.overlap(moved, target), 0, "never covers the target")
     }
 
-    func testTheCapsuleStaysOnTheSecondDisplayWithThePet() {
+    func testTheCapsuleStaysOnTheSecondDisplayWithThePet() async {
         let main = DesktopRect(x: 0, y: 0, width: 1440, height: 900), second = DesktopRect(x: 1440, y: 0, width: 1920, height: 1080)
         let pet = DesktopRect(x: 3200, y: 900, width: 120, height: 120)
         let frame = DesktopCapsulePlacement.frame(size: (340, 110), pet: pet, target: nil, screens: [main, second])
@@ -219,7 +219,7 @@ final class DesktopLanternTests: XCTestCase {
 
     // MARK: Limits
 
-    func testOverlayWindowsAreExcludedFromTheScreenshotFilter() {
+    func testOverlayWindowsAreExcludedFromTheScreenshotFilter() async {
         let windows: [(id: UInt32, pid: Int32)] = [(1, 100), (2, 4242), (3, 4242), (4, 200)]
         XCTAssertEqual(DesktopOverlayWindows.excluded(windows: windows, ownPid: 4242), [2, 3])
     }
@@ -270,7 +270,7 @@ final class DesktopLanternTests: XCTestCase {
         _ = await task?.value
     }
 
-    func testThePresenceIsDerivedFromTheControllersMode() {
+    func testThePresenceIsDerivedFromTheControllersMode() async {
         XCTAssertEqual(DesktopPresence.derive(mode: .working, starting: true, gotIt: false, step: nil, micOpen: false), .activated)
         XCTAssertEqual(DesktopPresence.derive(mode: .working, starting: false, gotIt: true, step: nil, micOpen: true), .gotIt)
         XCTAssertEqual(DesktopPresence.derive(mode: .working, starting: false, gotIt: false, step: .typing, micOpen: true), .typing)

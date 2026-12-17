@@ -389,14 +389,14 @@ final class DesktopActionGateTests: XCTestCase {
 
 final class DesktopListenModeTests: XCTestCase {
     /// S4: the recorder path runs unless the setting is on and Parakeet is loaded.
-    func testLiveNeedsTheSettingAndALoadedParakeet() {
+    func testLiveNeedsTheSettingAndALoadedParakeet() async {
         XCTAssertEqual(DesktopListenMode.choose(actWhileTalking: true, parakeetLoaded: true), .live)
         XCTAssertEqual(DesktopListenMode.choose(actWhileTalking: false, parakeetLoaded: true), .recorder)
         XCTAssertEqual(DesktopListenMode.choose(actWhileTalking: true, parakeetLoaded: false), .recorder)
         XCTAssertEqual(DesktopListenMode.choose(actWhileTalking: false, parakeetLoaded: false), .recorder)
     }
 
-    func testTheSettingIsOnByDefaultAndOldFilesKeepIt() throws {
+    func testTheSettingIsOnByDefaultAndOldFilesKeepIt() async throws {
         XCTAssertTrue(Config.DesktopControl().actWhileTalking)
         let old = try JSONDecoder().decode(Config.DesktopControl.self, from: Data(#"{"enabled": true, "agentEndPauseSeconds": 1.2}"#.utf8))
         XCTAssertTrue(old.actWhileTalking)
@@ -404,7 +404,7 @@ final class DesktopListenModeTests: XCTestCase {
         XCTAssertFalse(off.actWhileTalking)
     }
 
-    func testClausesSplitAtCommasAndThen() {
+    func testClausesSplitAtCommasAndThen() async {
         XCTAssertEqual(DesktopClauses.split("open Safari, scroll down and then go back"), ["open Safari", "scroll down", "go back"])
         XCTAssertTrue(DesktopClauses.trailsOff("open Safari and"))
         XCTAssertFalse(DesktopClauses.trailsOff("open Safari"))

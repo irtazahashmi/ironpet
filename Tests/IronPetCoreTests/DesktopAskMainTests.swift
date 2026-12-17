@@ -81,7 +81,7 @@ final class DesktopAskMainTests: XCTestCase {
         XCTAssertTrue(progress.contains(.needsApproval), "the user is told the chat waits for them")
     }
 
-    func testAQuestionFromTheDesktopAgentIsNotSteeredIntoARunningTurn() {
+    func testAQuestionFromTheDesktopAgentIsNotSteeredIntoARunningTurn() async {
         let question = ChatSession.QueuedMessage(text: "q", attachments: [], origin: ChatOrigin(client: ChatOrigin.desktopClient, ref: "agent"))
         XCTAssertFalse(question.steerable, "it waits for its own turn, so the running turn is not changed and the answer is to this question")
         XCTAssertTrue(ChatSession.QueuedMessage(text: "q", attachments: [], origin: ChatOrigin(client: ChatOrigin.iosClient, ref: "x")).steerable)
@@ -94,7 +94,7 @@ final class DesktopAskMainTests: XCTestCase {
         XCTAssertTrue(DesktopMainAsker.resultText(result, name: "Ghost").isError)
     }
 
-    func testTextTakenFromAnAnswerIsRecognised() {
+    func testTextTakenFromAnAnswerIsRecognised() async {
         let answer = "Nora's address is 12 Harbour Street, Gothenburg, and the door code is 4471."
         XCTAssertTrue(DesktopMainAsker.repeats(answer, in: "12 Harbour Street, Gothenburg, and the door code is 4471"))
         XCTAssertTrue(DesktopMainAsker.repeats(answer, in: "Hello, the door code is 4471."))
@@ -168,7 +168,7 @@ final class DesktopAskMainTests: XCTestCase {
         XCTAssertTrue(seen.contains("Thursday at 10."), "and a short answer")
     }
 
-    func testTextFromAnEarlierAnswerStillNeedsAYes() {
+    func testTextFromAnEarlierAnswerStillNeedsAYes() async {
         let answers = ["the first answer is the door code 4471", "something else entirely, unrelated to it"]
         XCTAssertTrue(DesktopMainAsker.repeats(answers, in: "the door code 4471, thanks"), "an answer from before the latest one counts too")
         XCTAssertFalse(DesktopMainAsker.repeats(answers, in: "a note I wrote myself"))

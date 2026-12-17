@@ -7,21 +7,21 @@ final class MicArbiterTests: XCTestCase {
     private var ended: [MicArbiter.Owner] = []
     private lazy var arbiter = MicArbiter { [unowned self] in ended.append($0) }
 
-    func testStartingDesktopModeEndsVoiceModesMic() {
+    func testStartingDesktopModeEndsVoiceModesMic() async {
         arbiter.acquire(.voice)
         arbiter.acquire(.desktop)
         XCTAssertEqual(ended, [.voice])
         XCTAssertEqual(arbiter.owner, .desktop)
     }
 
-    func testStartingVoiceModeEndsDesktopModesMic() {
+    func testStartingVoiceModeEndsDesktopModesMic() async {
         arbiter.acquire(.desktop)
         arbiter.acquire(.voice)
         XCTAssertEqual(ended, [.desktop])
         XCTAssertEqual(arbiter.owner, .voice)
     }
 
-    func testVoiceModeAloneIsUnchanged() {
+    func testVoiceModeAloneIsUnchanged() async {
         arbiter.acquire(.voice)
         arbiter.acquire(.voice)
         arbiter.release(.voice)
@@ -29,14 +29,14 @@ final class MicArbiterTests: XCTestCase {
         XCTAssertNil(arbiter.owner)
     }
 
-    func testAnOwnerThatAlreadyLetGoIsNotEndedAgain() {
+    func testAnOwnerThatAlreadyLetGoIsNotEndedAgain() async {
         arbiter.acquire(.desktop)
         arbiter.release(.desktop)
         arbiter.acquire(.voice)
         XCTAssertEqual(ended, [])
     }
 
-    func testALateReleaseFromTheEndedOwnerDoesNotTakeTheMicBack() {
+    func testALateReleaseFromTheEndedOwnerDoesNotTakeTheMicBack() async {
         arbiter.acquire(.voice)
         arbiter.acquire(.desktop)
         arbiter.release(.voice)

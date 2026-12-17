@@ -75,7 +75,7 @@ final class DesktopHoverAgentTests: XCTestCase {
         XCTAssertFalse(text.contains("do not report it as done"), "a hover is not an action to report")
     }
 
-    func testTheUsersMouseLetsGoOfAHover() {
+    func testTheUsersMouseLetsGoOfAHover() async {
         agent.receive(.mouseMoved(distance: 2))
         XCTAssertEqual(screen.mouseTaken, 0, "a jostle is not the user taking the mouse")
         agent.receive(.mouseMoved(distance: 30))
@@ -86,13 +86,13 @@ final class DesktopHoverAgentTests: XCTestCase {
         XCTAssertEqual(screen.mouseTaken, 3, "a key is not the mouse")
     }
 
-    func testTheAgentsOwnPointerEventsNeverReleaseTheHover() {
+    func testTheAgentsOwnPointerEventsNeverReleaseTheHover() async {
         agent.receive(.mouseMoved(distance: 300), userData: DesktopInputGuard.ownEventMarker)
         agent.receive(.mouseDown, userData: DesktopInputGuard.ownEventMarker)
         XCTAssertEqual(screen.mouseTaken, 0)
     }
 
-    func testTheToolsAreListedWithTheirIds() {
+    func testTheToolsAreListedWithTheirIds() async {
         let names = DesktopAgentTools.all.map(\.name)
         XCTAssertTrue(names.contains("hover") && names.contains("show_menu"))
         let hover = DesktopAgentTools.all.first { $0.name == "hover" }

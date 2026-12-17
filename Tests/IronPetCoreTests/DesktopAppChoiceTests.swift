@@ -46,31 +46,31 @@ final class DesktopAppChoiceTests: XCTestCase {
 
     // MARK: S134, S135, S136
 
-    func testOpenDiscordResolvesToTheRunningCopyNotToAnAmbiguousFour() {
+    func testOpenDiscordResolvesToTheRunningCopyNotToAnAmbiguousFour() async {
         guard case .match(let app) = DesktopAppChoice.resolve("discord", among: discord()) else { return XCTFail("must not be ambiguous") }
         XCTAssertEqual(app.path, running, "the running copy wins over the installed one")
         XCTAssertEqual(app.processes.map(\.pid), [500])
     }
 
-    func testTheRunningCopyWinsWhicheverIsListedFirst() {
+    func testTheRunningCopyWinsWhicheverIsListedFirst() async {
         let reversed = Array(discord().reversed())
         guard case .match(let app) = DesktopAppChoice.resolve("Discord", among: reversed) else { return XCTFail("must not be ambiguous") }
         XCTAssertEqual(app.path, running)
     }
 
-    func testAnInstalledCopyIsKeptWhenNothingRuns() {
+    func testAnInstalledCopyIsKeptWhenNothingRuns() async {
         guard case .match(let app) = DesktopAppChoice.resolve("discord", among: discord(runningCopy: false)) else { return XCTFail("must not be ambiguous") }
         XCTAssertEqual(app.path, installed, "the first installed copy")
         XCTAssertFalse(app.running)
     }
 
-    func testAppsInsideAnotherAppsBundleAreHelpersAndAreSkipped() {
+    func testAppsInsideAnotherAppsBundleAreHelpersAndAreSkipped() async {
         let names = DesktopAppChoice.reduce(discord(), query: "discord").map(\.name)
         XCTAssertEqual(names, ["Discord"])
         XCTAssertFalse(opener.nameContinues("discord"), "a helper's longer name does not hold back \"open discord\"")
     }
 
-    func testAMenuBarAppInsideAnotherBundleCountsWhenNamedExactly() {
+    func testAMenuBarAppInsideAnotherBundleCountsWhenNamedExactly() async {
         guard case .match(let app) = DesktopAppChoice.resolve("Discord Helper", among: discord()) else { return XCTFail("the helper was named exactly") }
         XCTAssertEqual(app.bundleId, "com.hnc.Discord.helper")
         // A regular app inside a bundle never counts, even by its exact name.
@@ -78,14 +78,14 @@ final class DesktopAppChoiceTests: XCTestCase {
         XCTAssertEqual(DesktopAppChoice.reduce([regular], query: "Inner"), [])
     }
 
-    func testAnExactNameBeatsAPartialOne() {
+    func testAnExactNameBeatsAPartialOne() async {
         let list = [DesktopAppCandidate(name: "Mail", bundleId: "a.mail", path: "/Applications/Mail.app"),
                     DesktopAppCandidate(name: "Mailspring", bundleId: "b.spring", path: "/Applications/Mailspring.app")]
         guard case .match(let app) = DesktopAppChoice.resolve("mail", among: list) else { return XCTFail("exact must win") }
         XCTAssertEqual(app.name, "Mail")
     }
 
-    func testTwoDifferentAppsWithTheSameNameAsk() {
+    func testTwoDifferentAppsWithTheSameNameAsk() async {
         let list = [DesktopAppCandidate(name: "Notes", bundleId: "a.notes", path: "/Applications/Notes.app"),
                     DesktopAppCandidate(name: "Notes", bundleId: "b.notes", path: "/Applications/Other/Notes.app"),
                     DesktopAppCandidate(name: "Notes Pro", bundleId: "c.notes", path: "/Applications/Notes Pro.app")]
@@ -131,11 +131,11 @@ final class DesktopAppChoiceTests: XCTestCase {
         XCTAssertEqual(system.calls, ["activate 500", "reopen 500"])
     }
 
-    func testAMenuBarAppWithNoWindowIsNotReopened() {
+    func testAMenuBarAppWithNoWindowIsNotReopened() async {
         XCTAssertEqual(DesktopAppChoice.steps(for: DesktopRunningState(regular: false, windows: 0)), [.activate])
     }
 
-    func testAppsThatCannotBeCountedGetOnlyTheActivation() {
+    func testAppsThatCannotBeCountedGetOnlyTheActivation() async {
         XCTAssertEqual(DesktopAppChoice.steps(for: DesktopRunningState(windows: nil)), [.activate])
     }
 
@@ -166,7 +166,7 @@ final class DesktopAppChoiceTests: XCTestCase {
         XCTAssertEqual(system.calls, ["activate 20"])
     }
 
-    func testAnAutomationsHiddenOrHeadlessProcessNeverWins() {
+    func testAnAutomationsHiddenOrHeadlessProcessNeverWins() async {
         let mine = DesktopProcessInfo(pid: 10)
         XCTAssertEqual(DesktopAppChoice.process(among: [mine, DesktopProcessInfo(pid: 20, regular: false, frontmost: true)]), 10, "headless, even in front")
         XCTAssertEqual(DesktopAppChoice.process(among: [DesktopProcessInfo(pid: 20, hidden: true, lastActivated: Date()), mine]), 10, "hidden, even when used last")
@@ -203,7 +203,7 @@ final class DesktopAppChoiceTests: XCTestCase {
         XCTAssertTrue(closest.isEmpty || closest == ["Discord"])
     }
 
-    func testExistsOnlyForAWholeNameAndIgnoresHelpers() {
+    func testExistsOnlyForAWholeNameAndIgnoresHelpers() async {
         system.list = discord()
         XCTAssertTrue(opener.exists("discord"))
         XCTAssertFalse(opener.exists("disc"))

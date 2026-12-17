@@ -15,7 +15,7 @@ final class DesktopEchoReplayTests: XCTestCase {
 
     private let reply = "Done. I added the harbour walk on Sunday at ten and told Nora."
 
-    func testABadlyTranscribedEchoWhileTheVoiceSpeaksIsNeitherARequestNorABargeIn() {
+    func testABadlyTranscribedEchoWhileTheVoiceSpeaksIsNeitherARequestNorABargeIn() async {
         agent.echo.began(reply)
         // The room and the speakers mangled the words: little matches word for word.
         let heard = agent.hear("Dun I add it harbor wok on sundae at tin and toll nora")
@@ -23,7 +23,7 @@ final class DesktopEchoReplayTests: XCTestCase {
         XCTAssertEqual(barged, 0, "and must never stop the voice")
     }
 
-    func testALateTranscriptPastTheTailIsStillTheEcho() {
+    func testALateTranscriptPastTheTailIsStillTheEcho() async {
         let spoken = Date()
         agent.echo.began(reply)
         agent.echo.ended(at: spoken)
@@ -32,20 +32,20 @@ final class DesktopEchoReplayTests: XCTestCase {
         XCTAssertEqual(heard, .ignored, "its words, transcribed after the tail, are still its words")
     }
 
-    func testASplitEchoIsDroppedInBothHalves() {
+    func testASplitEchoIsDroppedInBothHalves() async {
         agent.echo.began(reply)
         XCTAssertEqual(agent.hear("Done. I added the harbour walk"), .ignored)
         XCTAssertEqual(agent.hear("on Sunday at ten and told Nora"), .ignored)
         XCTAssertEqual(barged, 0)
     }
 
-    func testHisRealSpeechOverTheVoiceStillStopsItAndBecomesARequest() {
+    func testHisRealSpeechOverTheVoiceStillStopsItAndBecomesARequest() async {
         agent.echo.began(reply)
         XCTAssertEqual(agent.hear("open Calendar instead"), .request("open Calendar instead"))
         XCTAssertEqual(barged, 1)
     }
 
-    func testTheChatsReadAloudIsCoveredByTheSharedGuard() {
+    func testTheChatsReadAloudIsCoveredByTheSharedGuard() async {
         let guardian = DesktopEchoGuard()
         let id = guardian.began("The build passed on all three machines")
         agent.echo = guardian
@@ -54,7 +54,7 @@ final class DesktopEchoReplayTests: XCTestCase {
         XCTAssertTrue(guardian.isActive(at: Date()), "its tail still counts")
     }
 
-    func testADropIsLoggedWithoutItsWords() {
+    func testADropIsLoggedWithoutItsWords() async {
         var lines: [String] = []
         agent.echo.log = { lines.append($0) }
         agent.echo.began(reply)

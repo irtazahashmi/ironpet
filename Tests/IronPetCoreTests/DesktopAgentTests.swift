@@ -365,7 +365,7 @@ final class DesktopAgentTests: XCTestCase {
         XCTAssertFalse(row.contains("error:"), "the lead is dropped")
     }
 
-    func testAFailureWithNoTextStillSaysSo() {
+    func testAFailureWithNoTextStillSaysSo() async {
         XCTAssertEqual(DesktopAgent.reason(of: DesktopToolResult(text: "", isError: true)), "no reason given")
         let long = DesktopAgent.reason(of: DesktopToolResult(text: "error: " + String(repeating: "x", count: 400), isError: true))
         XCTAssertEqual(long.count, 160)

@@ -6,7 +6,7 @@ import XCTest
 final class DesktopModeTests: XCTestCase {
     private let t0 = Date(timeIntervalSince1970: 1_000)
 
-    func testTheModeHasNoIdleTimeout() {
+    func testTheModeHasNoIdleTimeout() async {
         var mode = DesktopMode()
         mode.turnOn()
         XCTAssertTrue(mode.listens)
@@ -19,14 +19,14 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertFalse(window.isOpen(at: t0))
     }
 
-    func testAMicWindowWithoutTheModeStillClosesAfterTheGrace() {
+    func testAMicWindowWithoutTheModeStillClosesAfterTheGrace() async {
         var window = DesktopMicWindow()
         window.runStarted()
         window.runEnded(at: t0)
         XCTAssertFalse(window.isOpen(at: t0.addingTimeInterval(DesktopMicWindow.grace + 1)))
     }
 
-    func testACallClosesTheMicAndTheModeResumesByItself() {
+    func testACallClosesTheMicAndTheModeResumesByItself() async {
         var mode = DesktopMode()
         XCTAssertEqual(mode.quiet("a call"), .none, "off means nothing to suspend")
         mode.turnOn()
@@ -38,7 +38,7 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertTrue(mode.listens)
     }
 
-    func testOneEscStopsTheTaskAndTwoTurnTheModeOff() {
+    func testOneEscStopsTheTaskAndTwoTurnTheModeOff() async {
         var mode = DesktopMode()
         mode.turnOn()
         XCTAssertEqual(mode.esc(at: t0), .stopTask)
@@ -48,7 +48,7 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertFalse(mode.isOn)
     }
 
-    func testOnlyAReplyThatIsNotAFastPathActionIsSpoken() {
+    func testOnlyAReplyThatIsNotAFastPathActionIsSpoken() async {
         let done = DesktopAgentResult(kind: .done, path: "claude-haiku", summary: "Harbour walk is on Sunday.")
         XCTAssertEqual(DesktopSpeechPolicy.line(for: done, speakReplies: true), "Harbour walk is on Sunday.")
         XCTAssertNil(DesktopSpeechPolicy.line(for: done, speakReplies: false), "the setting off keeps it silent")
@@ -62,7 +62,7 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertTrue(Config().desktopControl.speakReplies, "default on")
     }
 
-    func testTheSettingKeepsItsDefaultInAnOldConfig() throws {
+    func testTheSettingKeepsItsDefaultInAnOldConfig() async throws {
         let old = try JSONDecoder().decode(Config.DesktopControl.self, from: Data(#"{"enabled":true}"#.utf8))
         XCTAssertTrue(old.speakReplies)
         let off = try JSONDecoder().decode(Config.DesktopControl.self, from: Data(#"{"speakReplies":false}"#.utf8))
@@ -71,7 +71,7 @@ final class DesktopModeTests: XCTestCase {
 
     // MARK: The agent's own voice
 
-    func testTheAgentDoesNotHearItselfButHearsTheUser() {
+    func testTheAgentDoesNotHearItselfButHearsTheUser() async {
         let guardrail = DesktopEchoGuard()
         guardrail.began("Harbour walk is on Sunday at ten", at: t0)
         XCTAssertTrue(guardrail.isEcho("harbour walk is on sunday", at: t0), "its own words through the speakers")
@@ -81,7 +81,7 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertFalse(guardrail.isEcho("walk is on Sunday", at: t0.addingTimeInterval(DesktopEchoGuard.tail + DesktopEchoGuard.lag + 1)), "long after, the same words are the user's")
     }
 
-    func testTheEchoWindowCoversTheSpeechAndItsTail() {
+    func testTheEchoWindowCoversTheSpeechAndItsTail() async {
         let guardrail = DesktopEchoGuard()
         XCTAssertFalse(guardrail.isActive(at: t0))
         guardrail.began("Wait, which one", at: t0)
@@ -91,7 +91,7 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertFalse(guardrail.isActive(at: t0.addingTimeInterval(DesktopEchoGuard.tail + 1)))
     }
 
-    func testAnEarlierLineDoesNotWidenWhatEchoesTheNextOne() {
+    func testAnEarlierLineDoesNotWidenWhatEchoesTheNextOne() async {
         let guardrail = DesktopEchoGuard()
         guardrail.began("Harbour walk is on Sunday", at: t0)
         guardrail.ended(at: t0.addingTimeInterval(2))
@@ -101,7 +101,7 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertTrue(guardrail.isEcho("the file is saved", at: later.addingTimeInterval(1)))
     }
 
-    func testTryAgainStopsBeingACommandOnceTheCapsuleIsGone() {
+    func testTryAgainStopsBeingACommandOnceTheCapsuleIsGone() async {
         makeAgent()
         agent.retryActive = true
         XCTAssertEqual(agent.hear("try again"), .retry)
@@ -123,7 +123,7 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertEqual(agent.hear("yes or no"), .ignored)
     }
 
-    func testTalkingOverTheVoiceStopsIt() {
+    func testTalkingOverTheVoiceStopsIt() async {
         makeAgent()
         var stopped = 0
         agent.onBargeIn = { stopped += 1 }
@@ -135,7 +135,7 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertEqual(stopped, 0)
     }
 
-    func testTryAgainWorksOnlyWhileTheFailedCapsuleShows() {
+    func testTryAgainWorksOnlyWhileTheFailedCapsuleShows() async {
         makeAgent()
         XCTAssertEqual(agent.hear("try again"), .request("try again"), "a normal sentence in any other state")
         agent.retryActive = true
@@ -146,7 +146,7 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertEqual(DesktopInterrupt.classify("try again"), .none)
     }
 
-    func testTheFailedCapsuleOffersTheVoiceRetry() {
+    func testTheFailedCapsuleOffersTheVoiceRetry() async {
         let failed = DesktopCapsule.make(presence: .failed, title: "I couldn't find the Send button", micOpen: true, canRetry: true)
         XCTAssertEqual(failed.micRow, "or say try again")
         XCTAssertEqual(failed.buttons.map(\.title), ["Try again", "Close"])
