@@ -1,0 +1,85 @@
+import Foundation
+
+/// What the desktop agent did lately, for the main agent's `desktop_activity` tool: up to 20 requests from the last hour, newest
+/// first, and the one running now. An entry holds the user's words, where the request came from, the action lines (the same lines
+/// `DesktopConversation.describe` writes, so never typed text, query strings or a password field's name), the outcome and the answer.
+///
+/// This lives in memory only and is separate from `DesktopConversation`, so "New desktop conversation" does not clear it. It ends
+/// when ironpet quits.
+@MainActor
+package final class DesktopActivity {
+    package static let maxEntries = 20
+    package static let maxAge: TimeInterval = 3600
+    package static let defaultLimit = 10
+
+    package enum Source: String, Equatable { case voice, chat }
+    package enum Outcome: String, Equatable { case running, done, failed, stopped, declined }
+
+    package struct Entry: Equatable {
+        package let at: Date
+        package let source: Source
+        package let request: String
+        package fileprivate(set) var actions: [String]
+        package fileprivate(set) var outcome: Outcome
+        package fileprivate(set) var summary: String
+    }
+
+    private var finished: [Entry] = []
+    private var current: Entry?
+
+    package init() {}
+
+    /// Whether a request is running now.
+    package var isRunning: Bool { current != nil }
+
+    /// A request begins. One that never finished is dropped.
+    package func start(request: String, source: Source, at now: Date) {
+        current = Entry(at: now, source: source, request: Self.clip(request, 300), actions: [], outcome: .running, summary: "")
+    }
+
+    /// An action ran, as a line from `DesktopConversation.describe`. Ignored when no request runs.
+    package func action(_ line: String) {
+        current?.actions.append(line)
+    }
+
+    /// The request ended. `.ignored` (noise, a dropped guess) leaves no entry.
+    package func finish(kind: DesktopAgentResult.Kind, summary: String, at now: Date) {
+        guard var entry = current else { return }
+        current = nil
+        switch kind {
+        case .done: entry.outcome = .done
+        case .failed: entry.outcome = .failed
+        case .stopped: entry.outcome = .stopped
+        case .declined: entry.outcome = .declined
+        case .ignored: return
+        }
+        entry.summary = Self.clip(summary, 400)
+        entry.actions = Self.shorten(entry.actions)
+        finished.append(entry)
+        finished = Self.recent(finished, at: now)
+    }
+
+    /// The running request first, then finished ones, newest first. At most `limit` (1 to 20, default 10) and never older than an hour.
+    package func entries(limit: Int? = nil, at now: Date) -> [Entry] {
+        let count = min(max(limit ?? Self.defaultLimit, 1), Self.maxEntries)
+        var out: [Entry] = []
+        if let current { out.append(current) }
+        out += Self.recent(finished, at: now).reversed()
+        return Array(out.prefix(count))
+    }
+
+    private static func recent(_ entries: [Entry], at now: Date) -> [Entry] {
+        let fresh = entries.filter { now.timeIntervalSince($0.at) <= maxAge }
+        return Array(fresh.suffix(maxEntries))
+    }
+
+    private static func shorten(_ actions: [String]) -> [String] {
+        guard actions.count > 20 else { return actions }
+        return Array(actions.prefix(5)) + ["… \(actions.count - 15) more …"] + Array(actions.suffix(10))
+    }
+
+    private static func clip(_ text: String, _ limit: Int) -> String {
+        let flat = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        return flat.count > limit ? String(flat.prefix(limit)) + "…" : flat
+    }
+}

@@ -1186,6 +1186,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         api.desktop?.runTask = { [weak self] task in await self?.desktopAgent?.runForChat(task) }
         api.desktop?.isAskingMain = { [weak self] in self?.desktopAgent?.isAskingMain ?? false }
         api.desktop?.isLocked = { WakeWordController.screenLocked() }
+        api.desktop?.activity = desktopAgent?.agent.activity
         api.desktop?.triggerStore = desktopAgent?.agent.triggers
         settingsModel.desktop = api.desktop
         let chat = api.chat
