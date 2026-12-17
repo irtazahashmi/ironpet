@@ -187,6 +187,13 @@ package enum MCPEndpoint {
                 case .failure(let error): return toolResult(error.message, isError: true)
                 }
             }
+            if name == DashboardMCP.screenshotName {
+                guard let dashboards else { return toolResult("ironpet's dashboards are not available right now", isError: true) }
+                switch await DashboardMCP.screenshot(arguments, api: dashboards) {
+                case .success(let picture): return imageResult(picture.data, caption: picture.caption)
+                case .failure(let error): return toolResult(error.message, isError: true)
+                }
+            }
             if DashboardMCP.names.contains(name) {
                 guard let dashboards else { return toolResult("ironpet's dashboards are not available right now", isError: true) }
                 switch await DashboardMCP.callHosted(name, arguments, api: dashboards, agent: callingAgent.map { AgentID($0) } ?? .default) {

@@ -1153,6 +1153,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// Builds the desktop tools on the capture privacy rules. They do nothing until the user turns Desktop control on.
     private func setUpDesktopControl() {
+        // Dashboard pictures do not need screen capture, so this goes before the guard below.
+        let dashboardsAPI = api.dashboards
+        api.dashboards.pictureRenderer = { [weak dashboardsAPI] request in
+            guard let dashboardsAPI else { throw APIError.invalid("dashboards are not available right now") }
+            return try await DashboardPictureRenderer.render(request, dashboards: dashboardsAPI)
+        }
         guard let capture else { return }
         let approvals = DesktopApprovals(present: { [weak self] request, decide in
             self?.announcer.automation(Self.desktopApprovalNotice(request, decide: decide))
