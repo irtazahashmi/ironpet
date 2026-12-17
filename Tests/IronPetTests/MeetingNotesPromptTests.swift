@@ -190,4 +190,71 @@ final class MeetingNotesPromptTests: XCTestCase {
         XCTAssertEqual(field.string, "one\n")
         XCTAssertEqual(api.recordingNotes, "one\n")
     }
+
+    // MARK: The bubble panel (#1043)
+
+    private func shownBubble(_ controller: MeetingController, meeting: Bool = true) async throws -> (BubblePanel, MeetingsAPI, BubbleStore) {
+        let api = MeetingsAPI(recorder: controller, library: MeetingLibrary(root: root))
+        let store = BubbleStore()
+        let bubbles = BubblePanel(store: store, keepOnTop: false, meetings: { api })
+        if meeting {
+            store.show(BubbleDraft(id: "meeting", symbol: "record.circle", tint: .red, title: "Meeting", contentKind: .meeting))
+        } else {
+            store.show(BubbleDraft(id: "plain", symbol: "bell", tint: .red, title: "Plain"))
+        }
+        bubbles.follow(CGRect(x: 400, y: 200, width: 100, height: 100))
+        try await Task.sleep(for: .milliseconds(500))
+        return (bubbles, api, store)
+    }
+
+    /// S1, S5 and the Return check: the meeting bubble can be key, takes no keyboard by itself, and notes typed in it are saved.
+    func testTheMeetingBubbleTakesTheKeyboardOnlyWhenAskedAndSavesTheNotes() async throws {
+        let controller = controller()
+        controller.meetingConfig = { var m = Config.Meetings(); m.autoSummary = false; return m }
+        try await start(controller)
+        let (bubbles, api, _) = try await shownBubble(controller)
+        let panel = bubbles.panel
+        defer { panel.orderOut(nil); controller.stop() }
+        XCTAssertFalse(panel.isKeyWindow, "the bubble is not key by itself")
+        XCTAssertFalse(panel.firstResponder is NSTextView, "the field does not take the keyboard by itself")
+        let field = try XCTUnwrap(textViews(in: try XCTUnwrap(panel.contentView)).first)
+        XCTAssertTrue(panel.canBecomeKey)
+        panel.makeKey()
+        XCTAssertTrue(panel.makeFirstResponder(field))
+        try await Task.sleep(for: .milliseconds(300))
+        field.insertText("one", replacementRange: field.selectedRange())
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+                                                   windowNumber: panel.windowNumber, context: nil, characters: "\r",
+                                                   charactersIgnoringModifiers: "\r", isARepeat: false, keyCode: 36))
+        if !panel.performKeyEquivalent(with: event) { panel.sendEvent(event) }
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(controller.phase, .recording, "Return did not press Stop")
+        XCTAssertEqual(field.string, "one\n")
+        XCTAssertEqual(api.recordingNotes, "one\n")
+
+        // S4: Esc does nothing.
+        panel.cancelOperation(nil)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(controller.phase, .recording)
+
+        // S2: another window takes the keyboard, the bubble stays on screen.
+        let other = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 100, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+        other.makeKeyAndOrderFront(nil)
+        defer { other.orderOut(nil) }
+        XCTAssertFalse(panel.isKeyWindow)
+        XCTAssertTrue(panel.isVisible)
+    }
+
+    /// S3: only the meeting bubble lets the panel become key.
+    func testOnlyTheMeetingBubbleLetsThePanelBecomeKey() async throws {
+        let controller = controller()
+        let (plain, _, _) = try await shownBubble(controller, meeting: false)
+        XCTAssertFalse(plain.panel.canBecomeKey)
+        plain.panel.orderOut(nil)
+        let (meeting, _, store) = try await shownBubble(controller)
+        XCTAssertTrue(meeting.panel.canBecomeKey)
+        meeting.panel.orderOut(nil)
+        try? store.dismiss("meeting")
+        XCTAssertFalse(meeting.panel.canBecomeKey)
+    }
 }

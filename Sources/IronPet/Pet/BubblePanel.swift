@@ -4,6 +4,7 @@ import IronPetCore
 import SwiftUI
 
 /// Transparent, non-activating panel beside the pet that holds the bubble stack.
+/// It takes the keyboard only for the meeting notes, on a click, so the frontmost app stays active.
 @MainActor
 final class BubblePanel {
     let panel: NSPanel
@@ -20,7 +21,10 @@ final class BubblePanel {
 
     init(store: BubbleStore, keepOnTop: Bool = true, meetings: @escaping () -> MeetingsAPI? = { nil }) {
         self.store = store
-        panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        let window = BubbleWindow(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.canBecomeKeyWhen = { [weak store] in store?.bubbles.contains { $0.contentKind == .meeting } ?? false }
+        window.becomesKeyOnlyIfNeeded = true
+        panel = window
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -71,6 +75,14 @@ final class BubblePanel {
         panel.setFrame(CGRect(origin: origin, size: size), display: true)
         panel.orderFrontRegardless()
     }
+}
+
+/// A borderless panel is never key by default. This one can be key while the meeting bubble is shown,
+/// so its notes field takes typing. Esc does nothing, because `NSPanel` would close the bubble.
+final class BubbleWindow: NSPanel {
+    var canBecomeKeyWhen: () -> Bool = { false }
+    override var canBecomeKey: Bool { canBecomeKeyWhen() }
+    override func cancelOperation(_ sender: Any?) {}
 }
 
 /// Buttons in a panel that never becomes key must respond to the first click.
