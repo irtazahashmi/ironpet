@@ -1186,6 +1186,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         api.desktop?.runTask = { [weak self] task in await self?.desktopAgent?.runForChat(task) }
         api.desktop?.isAskingMain = { [weak self] in self?.desktopAgent?.isAskingMain ?? false }
         api.desktop?.isLocked = { WakeWordController.screenLocked() }
+        api.desktop?.triggerStore = desktopAgent?.agent.triggers
+        settingsModel.desktop = api.desktop
         let chat = api.chat
         let origin = ChatOrigin(client: ChatOrigin.desktopClient, ref: "agent")
         desktopAgent?.connectMainAgent(
@@ -1208,6 +1210,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let controller = DesktopAgentController(screen: screen, keys: { BuiltinAgent.keys }, config: { ConfigStore.shared.config })
         controller.agent.clearCaptures = { [files = dependencies.captureFiles] in files.deleteAll() }
         controller.voiceKey = voiceKey
+        controller.agent.triggers = DesktopTriggerRules(file: Paths.root.appendingPathComponent("desktop-triggers.json"))
         controller.petFrame = { [weak self] in self?.pet.panel.frame ?? .zero }
         controller.openSettings = { [weak self] in self?.showSettings(tab: "desktop") }
         controller.quietReason = { [weak self] in

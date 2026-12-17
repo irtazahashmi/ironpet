@@ -40,6 +40,8 @@ package final class ServiceDesktopScreen: DesktopScreen {
     private let launcher: DesktopAppLauncher
     private var registry = DesktopIdRegistry()
     var items: [Int: DesktopTreeText.Item] = [:]
+    /// The ids of the latest read of the front window. `items` keeps older ones, so a search of the window must not use it whole.
+    var lastRead: Set<Int> = []
     private var window: DesktopRect?
     /// Shows the shapes of the `draw` tool on the overlay, or clears it (nil). It also gets the window they were drawn on and its app, so
     /// the drawing can clear when that window moves or goes away.
@@ -103,6 +105,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
             // Ids from earlier reads stay, so a call that names one still reaches its element while the window is the same.
             for (id, item) in rendered.items { items[id] = item; itemTag[id] = Self.tag(front.app, front.windowTitle) }
             window = front.windowFrame
+            lastRead = Set(rendered.items.keys)
             if let note = front.note { return DesktopTree(text: rendered.text + "\n" + note, count: 0) }
             return DesktopTree(text: rendered.text, count: rendered.lineCount)
         }
@@ -118,7 +121,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
 
     package func frontWindowProbe() async -> DesktopFrontProbe? {
         guard let found = await service.frontWindowProbe() else { return nil }
-        return DesktopFrontProbe(app: found.app.bundleId.isEmpty ? found.app.name : found.app.bundleId, frame: found.frame)
+        return DesktopFrontProbe(app: found.app.bundleId.isEmpty ? found.app.name : found.app.bundleId, frame: found.frame, name: found.app.name)
     }
 
     package func readLines(app: String?) async -> DesktopLines? {
@@ -221,7 +224,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         var value: Bool { lock.lock(); defer { lock.unlock() }; return stored }
     }
 
-    private func run(_ call: DesktopToolCall) async -> DesktopToolResult {
+    func run(_ call: DesktopToolCall) async -> DesktopToolResult {
         let args = call.args
         func fail(_ message: String) -> DesktopToolResult { DesktopToolResult(text: "error: \(message)", isError: true) }
         func ref(_ key: String = "id") -> String? { DesktopToolCall.int(args[key]).flatMap { items[$0]?.ref } }

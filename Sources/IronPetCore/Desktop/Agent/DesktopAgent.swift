@@ -60,6 +60,15 @@ package final class DesktopAgent {
     package var mainAgentName: () -> String = { "the main agent" }
     /// The chat started this request (`desktop_do`) and waits for it, so it must not wait on that chat turn in return.
     package var startedByChat = false
+    /// The words of this request came from the user's own voice (the shortcut, desktop mode). Set by the controller for each request,
+    /// and false for the chat's `desktop_do`. A voice rule is made only from such a request.
+    package var requestFromUser = false
+    /// The rules made by voice, or nil when there are none to keep. See `DesktopAgent+Triggers.swift`.
+    package var triggers: DesktopTriggerRules?
+    /// Whether desktop mode is on. Rules run only then.
+    package var modeOn: () -> Bool = { false }
+    /// How far the 2 s wait before a sending rule has run, 0 to 1, or nil when none runs.
+    package var onCountdown: (Double?) -> Void = { _ in }
     /// What the agent's voice is saying, so it does not hear itself.
     package var echo = DesktopEchoGuard()
     /// The user spoke over the agent's voice, so the voice stops.
@@ -105,7 +114,7 @@ package final class DesktopAgent {
 
     private var input = DesktopInputGuard()
     private var task: Task<DesktopAgentResult, Never>?
-    private var stopped = false
+    var stopped = false
     private var declined = false
     private var stateBeforePause: State = .acting
     private var lastCalls: [DesktopToolCall] = []
@@ -151,7 +160,15 @@ package final class DesktopAgent {
     private var timing = DesktopTiming()
     private var turnResults: [DesktopMessage.Result] = []
     private var finished: String?
-    private var actionLog: [String] = []
+    var actionLog: [String] = []
+    /// What the voice rules keep between their files: the gate that spaces them, the countdown, the sentence the code wrote, the sound
+    /// event that started the request, and the words the user said in this request.
+    var triggerGate = DesktopTriggerGate()
+    var countingDown = false
+    var triggerSentence: String?
+    var pendingEvent: DesktopTriggerEvent?
+    var heardWords: [String] = []
+    var userTranscript = ""
     /// What ran since the last request was kept, as short lines for the conversation. Early actions of a live request are in it too.
     private var memoryActions: [String] = []
     private var conversation = DesktopConversation()
@@ -160,7 +177,7 @@ package final class DesktopAgent {
     /// A wait_for_reply ran this turn. The model wrote the rest of the turn without knowing the reply, so the rest does not run.
     private var replyUnread = false
     /// The agent watches for a reply. Nothing is pressed, so the user's input does not pause it.
-    private var waiting = false
+    var waiting = false
     /// Sentences the user said while the request ran, until the model has read them.
     private var spoken: [DesktopSpoken] = []
     /// What each mid-task sentence led to, written to the log when the request ends.
@@ -196,7 +213,7 @@ package final class DesktopAgent {
     package func discardUnrecordedActions() { if state == .idle { memoryActions = [] } }
 
     /// Whisper writes these for silence and noise. They are never requests.
-    private static let phantoms: Set<String> = ["", "thank you", "thanks for watching", "thank you for watching", "you", "bye", "okay"]
+    package static let phantoms: Set<String> = ["", "thank you", "thanks for watching", "thank you for watching", "you", "bye", "okay"]
 
     package init(screen: DesktopScreen, fastPath: DesktopFastPath = DesktopFastPath()) {
         self.screen = screen
@@ -245,6 +262,9 @@ package final class DesktopAgent {
         actionLog = []
         spoken = []
         midTask = []
+        heardWords = []
+        triggerSentence = nil
+        userTranscript = transcript.components(separatedBy: DesktopLiveSession.alreadyDoneMarker).first ?? transcript
         self.timing = timing
         screen.reset()
         onCapture(nil)
@@ -253,6 +273,11 @@ package final class DesktopAgent {
         var result = await execute(transcript)
         await screen.finish()
         result.actions = actionLog
+        // A rule made or removed by voice is told in the sentence the code wrote, never in the model's own words.
+        if let sentence = triggerSentence, result.kind == .done { result.summary = sentence }
+        countingDown = false
+        pendingEvent = nil
+        onCountdown(nil)
         // A request the live session started early ends only once the user is done. One whose user talked on is dropped, whatever it did.
         if let gate {
             if await gate.wait() == false { result = DesktopAgentResult(kind: .ignored, path: "dropped", summary: "You kept talking.") }
@@ -284,6 +309,12 @@ package final class DesktopAgent {
         // The user talks over the agent's voice: it stops at once.
         if echo.isSpeaking { onBargeIn() }
         let kind = DesktopInterrupt.classify(text, retryActive: retryActive)
+        // A rule's 2 s wait: "no", or the words of any rule, cancel it. "stop" and "cancel" already do.
+        if countingDown, cancelsCountdown(text) {
+            noteMidTask(arrived, "cancelled the rule")
+            stop(reason: "you cancelled the rule")
+            return .stopped(rest: "")
+        }
         switch state {
         case .idle:
             if kind == .retry { return .retry }
@@ -318,10 +349,12 @@ package final class DesktopAgent {
                 // "Wait, open the browser": the rest is for the model, and the pause the first word may have caused ends.
                 if state == .paused { resume() }
                 spoken.append(DesktopSpoken(text: rest, arrived: arrived))
+                heardWords.append(rest)
                 midTask.append(MidTask(arrived: arrived))
                 return .queued
             case .none, .retry:
                 spoken.append(DesktopSpoken(text: text, arrived: arrived))
+                heardWords.append(text)
                 midTask.append(MidTask(arrived: arrived))
                 return .queued
             }
@@ -510,7 +543,7 @@ package final class DesktopAgent {
     }
 
     /// Sets the running state without undoing a pause that landed meanwhile. A paused request keeps the new state for its resume.
-    private func setRunning(_ new: State) {
+    func setRunning(_ new: State) {
         if state == .paused { stateBeforePause = new } else { state = new }
     }
 
@@ -527,6 +560,11 @@ package final class DesktopAgent {
         if Self.phantoms.contains(normalized) { return DesktopAgentResult(kind: .ignored, path: "ignored", summary: "Heard no request.") }
         if locked() { return DesktopAgentResult(kind: .failed, path: "locked", summary: Self.lockedMessage) }
         if let problem = screen.unavailable { return DesktopAgentResult(kind: .failed, path: "error", summary: problem) }
+        // A phrase of a rule runs the rule with no model call. Without a matching rule it goes on as any request.
+        if let (event, forced) = triggerEvent(for: transcript) {
+            if let result = await runTriggerEvent(event, forced: forced) { return result }
+            if forced { return DesktopAgentResult(kind: .ignored, path: "trigger", summary: "No rule matched.") }
+        }
         let again = DesktopFastPath.isAgain(transcript)
         if let calls = fastPath.parse(transcript, last: lastCalls) {
             setRunning(.acting)
@@ -807,6 +845,7 @@ package final class DesktopAgent {
         if replyUnread { return DesktopToolResult(text: "skipped: read the reply first, then decide", isError: true, how: "skipped") }
         if call.name == "wait_for_reply" { return await waitForReply(call) }
         if call.name == "ask_main_agent" { return await askMain(call) }
+        if call.name == "trigger_rule" { return await triggerRule(call) }
         if call.name == "steps" {
             let text = steps.apply(call.args)
             onSteps(steps.title)
@@ -968,7 +1007,7 @@ package final class DesktopAgent {
     }
 
     /// Asks the question in the pill and waits. A no, or no answer, cancels the request.
-    private func ask(_ question: String, marksDeclined: Bool = true) async -> Bool {
+    func ask(_ question: String, marksDeclined: Bool = true) async -> Bool {
         let before = state
         state = .confirming
         confirmingSince = now()
