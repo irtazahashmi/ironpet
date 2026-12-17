@@ -51,6 +51,8 @@ Turn off each source with its switch in Settings → Memory. A meeting summarise
 
 Every new chat starts with up to about 4 KB of your own claims, 6 KB of the current project's and 2 KB about people (the people the first message names, then the most recently noted). Pinned claims on your page come first and are always included, so newer notes never push them out. The rest are added newest first, and only whole claims.
 
+Before each user turn in a chat, ironpet also automatically recalls the most relevant memory claims for your message (up to `memory.autoRecallTokens`, 400 tokens by default) and passes them to the agent as context for that turn without changing your message in the chat history. Empty or trivial messages are skipped, and you can turn this off with `memory.autoRecall: false` or `memory.autoRecallTokens: 0`.
+
 Say "forget that I use pnpm" and your pet removes the claim and tells you what went. The removed claim stays in the page's history until you undo it. When your pet answers from memory, it says so visibly so you can spot anything wrong; when it corrects an outdated or wrong claim, it calls `memory_remember` with `replaces` and `reason`, moving the old claim into the page's history.
 
 ### Memory tools

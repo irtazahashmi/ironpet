@@ -569,4 +569,33 @@ extension ConfigTests {
         XCTAssertEqual(scales, scales.sorted())
         XCTAssertEqual(Set(scales).count, Config.Window.TextSize.allCases.count)
     }
+
+    func testMemoryAutoRecallDefaultsDecodeAndClamping() throws {
+        let defaults = Config().memory
+        XCTAssertTrue(defaults.autoRecall)
+        XCTAssertEqual(defaults.autoRecallTokens, 400)
+
+        try write(#"{"memory":{"autoRecall":false,"autoRecallTokens":650}}"#)
+        let (loaded, error) = Config.load(from: file)
+        XCTAssertNil(error)
+        XCTAssertFalse(loaded.memory.autoRecall)
+        XCTAssertEqual(loaded.memory.autoRecallTokens, 650)
+
+        // Missing autoRecall keys keep their defaults when other memory keys are set.
+        try write(#"{"memory":{"recallBytesMe":5000}}"#)
+        let (partial, partialError) = Config.load(from: file)
+        XCTAssertNil(partialError)
+        XCTAssertTrue(partial.memory.autoRecall)
+        XCTAssertEqual(partial.memory.autoRecallTokens, 400)
+
+        // Clamping: negative clamps to 0, oversized clamps to upperBound (2000), 0 stays 0.
+        try write(#"{"memory":{"autoRecallTokens":-50}}"#)
+        XCTAssertEqual(Config.load(from: file).config.memory.autoRecallTokens, 0)
+
+        try write(#"{"memory":{"autoRecallTokens":0}}"#)
+        XCTAssertEqual(Config.load(from: file).config.memory.autoRecallTokens, 0)
+
+        try write(#"{"memory":{"autoRecallTokens":99999}}"#)
+        XCTAssertEqual(Config.load(from: file).config.memory.autoRecallTokens, Config.Memory.autoRecallTokensRange.upperBound)
+    }
 }

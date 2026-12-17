@@ -137,7 +137,7 @@ package struct ACPTurn {
         self.fork = fork
     }
 
-    package let prompt: String
+    package var prompt: String
     /// Context for the first turn of a new session (memory notes). Not sent when a session is resumed.
     package var preamble: String?
     package let workspace: URL

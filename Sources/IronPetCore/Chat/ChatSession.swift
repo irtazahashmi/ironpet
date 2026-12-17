@@ -1268,9 +1268,14 @@ package final class ChatSession {
         // A dictated or voice-mode message ends with the spoken marker, so the agent knows a misheard word may be the transcript's.
         var text = silent ? MetaTag.triggerLead : ReplySpeech.prompt(WordListAgent.marked(sent, spoken: spokenTurn), on: turnSpeaks || turnReadAloudBySender)
         if !pendingMeta.isEmpty { text += "\n\n" + MetaTag.block(pendingMeta) }
+        let recallQuery = (!silent && automation == nil) ? prompt : nil
+        if client == nil, let recallQuery, let recalled = Self.autoRecallBuilderSync(recallQuery, preamble) {
+            text = MemoryPreamble.injectAutoRecall(recalled, into: text)
+        }
         run(ACPTurn(prompt: text, preamble: preamble, workspace: workspace, resume: agentSessionID, model: modelForTurn,
                     images: shots.filter(FolderFileIntake.isImageFile), files: shots.filter { !FolderFileIntake.isImageFile($0) }),
-            laterPreamble: client == nil ? nil : buildPreamble)
+            laterPreamble: client == nil ? nil : buildPreamble,
+            autoRecallQuery: client == nil ? nil : recallQuery)
         return true
     }
 
@@ -1300,9 +1305,20 @@ package final class ChatSession {
         MemoryPreamble.build(store: EntityMemoryStore.shared, workspace: workspace, firstMessage: firstMessage)
     }
 
+    /// Builds the per-turn recalled memory block for a user turn (async, used for remote clients).
+    package static var autoRecallBuilder: (String, String?) async -> String? = { query, preamble in
+        await MemoryPreamble.buildAutoRecall(query: query, store: EntityMemoryStore.shared, excludingPreamble: preamble)
+    }
+
+    /// Synchronous per-turn recalled memory builder for local Mac turns and steered messages.
+    package static var autoRecallBuilderSync: (String, String?) -> String? = { query, preamble in
+        MemoryPreamble.buildAutoRecallSync(query: query, store: EntityMemoryStore.shared, excludingPreamble: preamble)
+    }
+
     /// Starts the turn. With `laterPreamble`, the turn is marked running at once but the notes are built and the agent started after one
     /// yield, so a caller that is waiting on this actor (the phone's ack) is not held up by the disk reads.
-    private func run(_ turn: ACPTurn, laterPreamble: (() -> String?)? = nil) {
+    /// When `autoRecallQuery` is set, relevant memory claims are recalled asynchronously and prepended to `turn.prompt` before launch.
+    private func run(_ turn: ACPTurn, laterPreamble: (() -> String?)? = nil, autoRecallQuery: String? = nil) {
         lastTurn = turn
         runtimeOffer = nil
         signInOptions = []
@@ -1312,12 +1328,17 @@ package final class ChatSession {
         lastRunDuration = nil
         let id = UUID()
         turnID = id
-        if let laterPreamble {
+        if laterPreamble != nil || autoRecallQuery != nil {
             Task { [weak self] in
-                await Task.yield()
+                if laterPreamble != nil { await Task.yield() }
                 guard let self, self.turnID == id else { return }
                 var turn = turn
-                turn.preamble = laterPreamble()
+                if let laterPreamble { turn.preamble = laterPreamble() }
+                if let query = autoRecallQuery, let recalled = await Self.autoRecallBuilder(query, turn.preamble) {
+                    guard self.turnID == id else { return }
+                    turn.prompt = MemoryPreamble.injectAutoRecall(recalled, into: turn.prompt)
+                }
+                guard self.turnID == id else { return }
                 self.launch(turn, id: id)
             }
             return
@@ -1426,7 +1447,11 @@ package final class ChatSession {
     private func steerTurn(_ message: QueuedMessage) -> ACPTurn {
         let prompt = Self.displayText(message)
         let sent = MetaTag.escape(Self.outgoingPrompt(text: prompt, reply: message.reply, selection: message.selection))
-        return ACPTurn(prompt: ReplySpeech.prompt(sent, on: message.origin == nil && message.automation == nil && replySpoken(afterSpokenMessage: message.spoken)),
+        var text = ReplySpeech.prompt(sent, on: message.origin == nil && message.automation == nil && replySpoken(afterSpokenMessage: message.spoken))
+        if message.automation == nil, let recalled = Self.autoRecallBuilderSync(prompt, nil) {
+            text = MemoryPreamble.injectAutoRecall(recalled, into: text)
+        }
+        return ACPTurn(prompt: text,
                        preamble: nil, workspace: workspace ?? Self.scratchWorkspace,
                        resume: agentSessionID, model: turnModel(spoken: message.isSpokenTurn),
                        images: message.attachments.filter(FolderFileIntake.isImageFile), files: message.attachments.filter { !FolderFileIntake.isImageFile($0) })
