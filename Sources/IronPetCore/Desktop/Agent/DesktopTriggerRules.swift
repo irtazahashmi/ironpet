@@ -120,11 +120,7 @@ package final class DesktopTriggerRules {
         let temporary = file.deletingLastPathComponent().appendingPathComponent(".\(file.lastPathComponent).tmp")
         try? fm.removeItem(at: temporary)
         guard fm.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]) else { return }
-        // `replaceItemAt` needs the target to exist on Linux, so a first write moves the file instead.
-        if fm.fileExists(atPath: file.path) {
-            _ = try? fm.replaceItemAt(file, withItemAt: temporary)
-        } else {
-            try? fm.moveItem(at: temporary, to: file)
-        }
+        // rename(2) replaces the old file in one step on macOS and Linux. `replaceItemAt` does not do that on Linux.
+        if rename(temporary.path, file.path) != 0 { try? fm.removeItem(at: temporary) }
     }
 }
