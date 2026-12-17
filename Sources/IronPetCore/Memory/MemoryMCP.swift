@@ -62,7 +62,8 @@ package enum MemoryMCP {
                              "required": ["name"]]],
             ["name": "memory_search",
              "description": "Search past chats with Ghost (the user's and Ghost's messages), meeting summaries and transcripts, saved notes and, "
-                + "when screen capture is on, the user's screen captures. Every word of query must appear. Use it when the user "
+                + "when screen capture is on, the user's screen captures. Every word of query must appear unless tokenBudget is set, which runs "
+                + "fused FTS and entity-overlap recall via RRF up to that token budget. Use it when the user "
                 + "refers to something from before (\"what did we decide about…\", \"last week you said…\"). Returns hits with an id, time, title and "
                 + "snippet, best match first; read one with memory_get.\n\n" + guide,
              "inputSchema": ["type": "object",
@@ -70,7 +71,8 @@ package enum MemoryMCP {
                                             "kinds": ["type": "array", "items": ["type": "string", "enum": ["chat", "meeting", "note", "screen"]],
                                                       "description": "Only these kinds. Default chat, meeting, note and screen"],
                                             "since": text("Only hits at or after this time"), "until": text("Only hits before this time"),
-                                            "limit": ["type": "integer", "minimum": 1, "maximum": 30, "description": "Default 10"]],
+                                            "limit": ["type": "integer", "minimum": 1, "maximum": 30, "description": "Default 10"],
+                                            "tokenBudget": ["type": "integer", "minimum": 1, "maximum": 16000, "description": "Optional token budget for fused recall (FTS5 + entity overlap via RRF). When set, packs results up to this budget instead of limit"]],
                              "required": ["query"]]],
             ["name": "memory_get",
              "description": "Read one hit from memory_search by its id: the messages around a chat hit, a meeting's summary or part of its "
@@ -206,6 +208,11 @@ package enum MemoryMCP {
             let wanted = Set((args["kinds"] as? [String] ?? []).map { $0.lowercased() })
             let unknown = wanted.subtracting(["chat", "meeting", "note", "screen"])
             guard unknown.isEmpty else { return .failure(Failure(message: "unknown kinds: \(unknown.sorted().joined(separator: ", "))")) }
+            if let rawBudget = args["tokenBudget"] as? Int {
+                guard rawBudget > 0 else { return .failure(Failure(message: "tokenBudget must be positive")) }
+                return .success(fusedSearch(query, kinds: wanted, since: since, until: until, tokenBudget: min(16_000, rawBudget),
+                                            services: services, calendar: calendar))
+            }
             let limit = min(30, max(1, (args["limit"] as? Int) ?? 10))
             return .success(search(query, kinds: wanted, since: since, until: until, limit: limit, services: services, calendar: calendar))
         case "memory_get":
@@ -246,6 +253,61 @@ package enum MemoryMCP {
             }
         }
         return ["count": hits.count, "hits": hits]
+    }
+
+    private static func fusedSearch(_ query: String, kinds wanted: Set<String>, since: Date?, until: Date?, tokenBudget: Int,
+                                    services: Services, calendar: Calendar) -> [String: Any] {
+        var recallKinds: Set<MemoryRecall.ItemKind> = []
+        if wanted.isEmpty || wanted.contains("chat") { recallKinds.insert(.chat) }
+        if wanted.isEmpty || wanted.contains("meeting") { recallKinds.insert(.meeting) }
+        if wanted.isEmpty || wanted.contains("note") {
+            recallKinds.insert(.note)
+            if wanted.isEmpty { recallKinds.insert(.link) }
+        }
+        var hits: [[String: Any]] = []
+        var usedTokens = 0
+        if !recallKinds.isEmpty, let index = services.index {
+            let db = (services.store as? EntityMemoryStore)?.database ?? index.database
+            let result = MemoryRecall.recallSync(
+                query: query,
+                tokenBudget: tokenBudget,
+                database: db,
+                index: index,
+                kinds: recallKinds,
+                since: since,
+                until: until
+            )
+            usedTokens = result.usedTokens
+            hits = result.items.map { scored in
+                [
+                    "id": scored.candidate.id,
+                    "kind": scored.candidate.kind.rawValue,
+                    "time": format(scored.candidate.at, calendar),
+                    "title": scored.candidate.title,
+                    "snippet": scored.candidate.text,
+                    "score": scored.score,
+                    "channels": scored.channels.map(\.rawValue),
+                    "estimatedTokens": scored.estimatedTokens,
+                ] as [String: Any]
+            }
+        }
+        if (wanted.isEmpty || wanted.contains("screen")), let screen = services.screen, screen.captureCount > 0, usedTokens < tokenBudget {
+            for hit in screen.search(query, since: since, until: until, limit: 10) {
+                let title = "\(hit.appName) · \(hit.window)"
+                let cost = MemoryRecall.estimateTokens("\(title): \(hit.snippet)")
+                if usedTokens + cost > tokenBudget { break }
+                usedTokens += cost
+                hits.append([
+                    "id": "screen:\(hit.id)",
+                    "kind": "screen",
+                    "time": format(hit.at, calendar),
+                    "title": title,
+                    "snippet": hit.snippet,
+                    "estimatedTokens": cost,
+                ])
+            }
+        }
+        return ["count": hits.count, "hits": hits, "usedTokens": usedTokens, "tokenBudget": tokenBudget]
     }
 
     private static func get(_ id: String, around: Int, services: Services, calendar: Calendar) -> Result<Any, Failure> {
