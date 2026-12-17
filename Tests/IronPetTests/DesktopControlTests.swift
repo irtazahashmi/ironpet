@@ -13,6 +13,10 @@ final class FakeEl {
     var frame: DesktopRect?
     /// Boolean attributes such as AXSelected and AXDisclosing.
     var bools: [String: Bool] = [:]
+    /// The selection or caret, in UTF-16 units. Nil until a test or a call sets one: a write to AXSelectedText then appends, as before.
+    var selection: NSRange?
+    /// False for an app that does not take a selection range.
+    var takesRange = true
     /// Runs when an action succeeds, so a checkbox can flip its value.
     var onPerform: ((String) -> Void)?
     init(_ node: AXNode, actions: [String] = [], settable: Set<String> = [], _ children: [FakeEl] = []) {
@@ -154,9 +158,31 @@ final class FakeAX: DesktopAX {
         sets.append((attribute, text))
         if !ignoresSets {
             if attribute == "AXValue" { e.node.value = text }
-            if attribute == "AXSelectedText" { e.node.value = (e.node.value ?? "") + text }
+            if attribute == "AXSelectedText" { replaceSelection(of: e, with: text) }
         }
         return true
+    }
+
+    /// A write to the selection replaces it. With no selection set it appends, as the older tests expect.
+    private func replaceSelection(of e: FakeEl, with text: String) {
+        let old = (e.node.value ?? "") as NSString
+        guard let range = e.selection, NSMaxRange(range) <= old.length else { e.node.value = old as String + text; return }
+        e.node.value = old.replacingCharacters(in: range, with: text)
+        e.selection = NSRange(location: range.location + (text as NSString).length, length: 0)
+    }
+
+    /// How many times the text of an element was read through `textContent`.
+    var textReadCount = 0
+    func textContent(of element: DesktopElement) -> String? { textReadCount += 1; return el(element)?.node.value }
+    func selectedRange(of element: DesktopElement) -> NSRange? { el(element)?.selection }
+    func setSelectedRange(_ range: NSRange, on element: DesktopElement) -> Bool {
+        guard let e = el(element), e.takesRange, NSMaxRange(range) <= ((e.node.value ?? "") as NSString).length else { return false }
+        e.selection = range
+        return true
+    }
+    func selectedText(of element: DesktopElement) -> String? {
+        guard let e = el(element), let range = e.selection, let value = e.node.value as NSString?, NSMaxRange(range) <= value.length else { return nil }
+        return value.substring(with: range)
     }
 
     func focus(_ element: DesktopElement) -> Bool {
@@ -224,7 +250,9 @@ final class FakeAX: DesktopAX {
     func typeText(_ text: String, to app: CaptureApp) -> Bool {
         guard postWorks else { return false }
         typed.append(text)
-        if let typeHook, let e = focusedEl { typeHook(text, e) } else if typeLands, let e = focusedEl { e.node.value = (e.node.value ?? "") + text }
+        if let typeHook, let e = focusedEl { typeHook(text, e) } else if typeLands, let e = focusedEl {
+            if e.selection != nil { replaceSelection(of: e, with: text) } else { e.node.value = (e.node.value ?? "") + text }
+        }
         return true
     }
 

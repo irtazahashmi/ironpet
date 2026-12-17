@@ -42,8 +42,8 @@ package enum DesktopHighlightPlan {
         let effect: DesktopHighlight.Effect
         switch call.name {
         case "press", "click", "click_at", "focus", "show_menu": effect = .click
-        case "hover": effect = .none
-        case "set_value", "type_text": effect = .typing
+        case "hover", "read_text": effect = .none
+        case "set_value", "type_text", "edit_text": effect = .typing
         case "drag": effect = .drag
         case "scroll": effect = .none
         default: return nil

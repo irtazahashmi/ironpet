@@ -108,9 +108,24 @@ package protocol DesktopAX: AnyObject {
     func post(_ events: [DesktopMouseEvent], to app: CaptureApp) -> DesktopMouseOutcome
     /// Posts scroll wheel events over a screen point to the app's process.
     func scroll(_ direction: DesktopScrollDirection, lines: Int, at point: DesktopPoint, to app: CaptureApp) -> DesktopMouseOutcome
+    /// The whole text of the element, however long. Nil when it has none or cannot be read. A secure field is never read.
+    func textContent(of element: DesktopElement) -> String?
+    /// The selection or caret in UTF-16 units of `textContent`. Nil when the element does not say.
+    func selectedRange(of element: DesktopElement) -> NSRange?
+    /// Selects the range, in UTF-16 units. False when the app refused.
+    func setSelectedRange(_ range: NSRange, on element: DesktopElement) -> Bool
+    /// Whether the element is text that takes edits. Keys on a plain page are shortcuts, so a web area counts only when this is true.
+    func isEditableText(_ element: DesktopElement) -> Bool
+    /// The selected text of the element (AXSelectedText). Nil when it has none or cannot be read.
+    func selectedText(of element: DesktopElement) -> String?
 }
 
 extension DesktopAX {
+    package func textContent(of element: DesktopElement) -> String? { attributes(of: element)?.value }
+    package func selectedRange(of element: DesktopElement) -> NSRange? { nil }
+    package func setSelectedRange(_ range: NSRange, on element: DesktopElement) -> Bool { false }
+    package func isEditableText(_ element: DesktopElement) -> Bool { isSettable("AXValue", on: element) || isSettable("AXSelectedText", on: element) }
+    package func selectedText(of element: DesktopElement) -> String? { nil }
     package func dateValue(of element: DesktopElement) -> Date? { nil }
     package func setDate(_ date: Date, on element: DesktopElement) -> Bool { false }
     package func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool { a === b }

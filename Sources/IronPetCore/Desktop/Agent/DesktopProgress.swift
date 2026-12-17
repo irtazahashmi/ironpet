@@ -21,7 +21,7 @@ package struct DesktopProgress {
     package static let sameLimit = 3
 
     /// Turns whose calls are only these neither count nor reset the turns without change.
-    static let quiet: Set<String> = ["list_windows", "read_window", "menu_bar", "screenshot", "steps", "ask_main_agent", "wait_for_reply", "done", "wait", "draw"]
+    static let quiet: Set<String> = ["list_windows", "read_window", "menu_bar", "screenshot", "steps", "ask_main_agent", "wait_for_reply", "done", "wait", "draw", "read_text"]
 
     package private(set) var unchanged = 0
     private var same = 0
