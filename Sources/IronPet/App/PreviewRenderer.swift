@@ -867,9 +867,12 @@ enum PreviewRenderer {
         let chart = NSImage(size: NSSize(width: 640, height: 360), flipped: false) { rect in
             NSColor(white: 0.97, alpha: 1).setFill()
             rect.fill()
-            for (index, value) in [0.35, 0.5, 0.42, 0.7, 0.62, 0.88].enumerated() {
+            let heights: [CGFloat] = [0.35, 0.5, 0.42, 0.7, 0.62, 0.88]
+            for (index, value) in heights.enumerated() {
                 NSColor.systemBlue.setFill()
-                NSRect(x: 40 + CGFloat(index) * 100, y: 30, width: 70, height: 290 * value).fill()
+                let left: CGFloat = 40 + CGFloat(index) * 100
+                let height: CGFloat = 290 * value
+                NSRect(x: left, y: 30, width: 70, height: height).fill()
             }
             return true
         }
