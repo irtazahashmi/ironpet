@@ -52,7 +52,7 @@ final class PhoneCore {
         // The same voice code the tabs of a computer run, with a socket that runs the speech models on this phone.
         voice = VoiceModel(player: ReplyPlayer(engine: AudioPlayerEngine()), openChannel: { [weak agent] in
             agent?.makeVoiceChannel() ?? LocalVoiceChannel(transcriber: ParakeetTranscriber(), synthesizer: nil, respond: { _ in "" })
-        }, makeMic: { EngineMicSource(voiceProcessing: true) })
+        }, makeMic: { EngineMicSource(voiceProcessing: true) }, call: VoiceCall.controller())
         // Voice mode on the phone's own agent shows the same "IronPet is listening" Live Activity as the Mac's.
         VoiceLaunch.shared.attachActivity(to: voice)
         voice.warmUp = { [weak agent] in await agent?.warmUpVoice() }

@@ -18,6 +18,7 @@ final class LiveActivityContentTests: XCTestCase {
         XCTAssertEqual(voice { $0.recording = true }, Voice(phase: .listening))
         XCTAssertEqual(voice { $0.recording = true; $0.hearing = true; $0.level = 0.5 }.phase, .hearing)
         XCTAssertEqual(voice { $0.recording = true; $0.connecting = true }, Voice(phase: .connecting))
+        XCTAssertEqual(voice { $0.recording = true; $0.muted = true }, Voice(phase: .muted))
         XCTAssertEqual(voice { $0.transcribing = true }, Voice(phase: .sending))
         XCTAssertEqual(voice { $0.waitingForReply = true }, Voice(phase: .waiting))
         XCTAssertEqual(voice { $0.speaking = true; $0.replyText = "Hi" }, Voice(phase: .replying, detail: "Hi"))
@@ -30,7 +31,7 @@ final class LiveActivityContentTests: XCTestCase {
     // S1
     func testOnlyAnEndedPhaseHidesTheStopButton() {
         let ended: Set<VoicePhase> = [.stopped, .failed]
-        for phase in [VoicePhase.listening, .hearing, .connecting, .sending, .waiting, .replying, .stopped, .failed] {
+        for phase in [VoicePhase.listening, .hearing, .muted, .connecting, .sending, .waiting, .replying, .stopped, .failed] {
             XCTAssertEqual(Voice(phase: phase).listening, !ended.contains(phase), "\(phase)")
         }
     }

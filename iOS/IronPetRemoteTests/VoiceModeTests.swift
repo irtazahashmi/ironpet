@@ -61,12 +61,15 @@ private final class FakeMic: MicSource, @unchecked Sendable {
 
 /// Voice mode: one tap listens, the phone ends the message after a pause, and nothing partial is ever sent.
 @MainActor
-final class VoiceModeTests: XCTestCase {
+class VoiceModeTests: XCTestCase {
+    /// The call voice mode runs in. A subclass returns a fake one, so every test of this class runs again with a call active.
+    func makeCall() -> (any VoiceCallControlling)? { nil }
+
     private func rig() -> (voice: VoiceModel, mic: FakeMic, channel: Channel, events: () -> [VoiceModel.SendEvent]) {
         let channel = Channel()
         let mic = FakeMic()
         let voice = VoiceModel(player: ReplyPlayer(engine: SilentEngine()), defaults: UserDefaults(suiteName: "voice-mode-\(UUID().uuidString)")!,
-                               openChannel: { channel }, makeMic: { mic }, idleTimer: Idle())
+                               openChannel: { channel }, makeMic: { mic }, idleTimer: Idle(), call: makeCall())
         var events: [VoiceModel.SendEvent] = []
         voice.onSend = { events.append($0) }
         return (voice, mic, channel, { events })
@@ -439,4 +442,11 @@ final class VoiceModeTests: XCTestCase {
         XCTAssertEqual(voice.state, .recording)
         XCTAssertNil(voice.startFailure)
     }
+}
+
+/// The same cases with the voice mode running as a call (S12 of the CallKit task): the reply stops at once when the user talks over
+/// it, and a cough shorter than the hold does not stop it.
+@MainActor
+final class VoiceModeInCallTests: VoiceModeTests {
+    override func makeCall() -> (any VoiceCallControlling)? { FakeVoiceCall() }
 }
