@@ -15,9 +15,9 @@ package struct DesktopAgentResult: Equatable {
     package var headline: String?
     /// "continue" goes on from here.
     package var resumable: Bool
-    /// The request went to the main agent with `hand_over`. Its answer comes in the chat, so nothing is said aloud for it.
+    /// The request went to the main agent with `hand_over`. Its answer comes in the chat, so the main agent's answer is what is said aloud.
     package var handedOver: Bool
-    /// The chat's `desktop_do` started this request. The main agent reports its end, so the desktop agent does not read it aloud.
+    /// The chat's `desktop_do` started this request. The main agent reports its end, so the main agent's report is the only one.
     package var startedByChat: Bool
 
     package init(kind: Kind, path: String, summary: String, actions: [String] = [], headline: String? = nil, resumable: Bool = false, handedOver: Bool = false, startedByChat: Bool = false) {

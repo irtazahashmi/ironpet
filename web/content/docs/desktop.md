@@ -83,7 +83,6 @@ The ChatGPT plan runs `codex app-server` in the background with its shell, web s
 |---|---|---|
 | Shortcut | `hotkeys.desktopAgent` | Default <kbd>⌃⌥D</kbd>. Empty turns it off. Settings → Desktop agent. |
 | Act while I talk | `desktopControl.actWhileTalking` | Default on. See [Acting while you talk](#acting-while-you-talk). |
-| Speak replies | `desktopControl.speakReplies` | Default on. See [Speaking replies](#speaking-replies). |
 | End of message pause | `desktopControl.agentEndPauseSeconds` | Default 0.9 seconds, 0.3 to 5. How long you stay quiet before the request starts. It applies only when Act while I talk is off or the speech model is still loading. Chat's own pause is separate. |
 | Model provider | `desktopControl.agentProvider` | `anthropic` (default), `openai` or `chatgpt`. |
 | Model name | `desktopControl.agentModel` | Empty (default) uses the provider's default model. |
@@ -110,7 +109,7 @@ Say "continue" (or "go on", "keep going", "carry on") and the agent goes on from
 
 When the request grows, the agent drops the old screens, pictures and long results from it, keeps what you said while it worked, and folds the oldest turns into a short note. A request stays under about 60,000 tokens however long the task is.
 
-Before anything that looks like sending, deleting, paying or typing a password, the outline appears and the capsule asks. Say "yes" or press **Yes** to continue. Anything else, including silence, cancels the request. The model can also ask for a confirmation itself. A message to a person is always asked about, in code, with its text and recipient (see [Safety](#safety)). A button that pays or orders asks "Pay €42.10 at shop.example?". The total is read from the window when the question is asked, and the shop is the host of the page, not its title. When the total cannot be read, or two different totals look equally likely, the question says so. A yes covers that one press. The next pay button asks again. The words that ask include pay, buy, order and complete order in English, German, French, Spanish, Italian, Dutch and Serbian. A password field is never typed into: the desktop rules still refuse it after a yes.
+Before anything that looks like sending, deleting, paying or typing a password, the outline appears and the capsule asks. The capsule shows the question and "Say yes, or click Yes." and nothing is spoken. Say "yes" or press **Yes** to continue. Anything else, including silence, cancels the request. The model can also ask for a confirmation itself. A message to a person is always asked about, in code, with its text and recipient (see [Safety](#safety)). A button that pays or orders asks "Pay €42.10 at shop.example?". The total is read from the window when the question is asked, and the shop is the host of the page, not its title. When the total cannot be read, or two different totals look equally likely, the question says so. A yes covers that one press. The next pay button asks again. The words that ask include pay, buy, order and complete order in English, German, French, Spanish, Italian, Dutch and Serbian. A password field is never typed into: the desktop rules still refuse it after a yes.
 
 To stop, press the shortcut again or press <kbd>⎋</kbd> twice. Touching the keyboard, clicking, scrolling or moving the pointer a long way pauses the request, and the shortcut resumes it. Nothing pauses while a question waits, and the pointer is ignored for 2 seconds after you answer one, so moving to **Yes** does not pause the request. Typing still does.
 
@@ -158,7 +157,7 @@ Excluded apps, password managers and private browser windows are missing from th
 
 ### Handing a request to the main assistant
 
-The desktop agent does screen actions. A question, or work on mail, calendar, files, code or research, goes to your main assistant. Say "check my email" and the model calls `hand_over`. The chat shows your words exactly as you said them, as a spoken message, and the desktop agent listens again at once. The pill says "Passed to <name>", and nothing is said aloud for it. The answer arrives in the chat however long the assistant takes, and is read aloud whenever speech is on, also when "Speak replies" of the desktop agent is off. During a call or a meeting recording it stays in the chat only.
+The desktop agent does screen actions. A question, or work on mail, calendar, files, code or research, goes to your main assistant. Say "check my email" and the model calls `hand_over`. The chat shows your words exactly as you said them, as a spoken message, and the desktop agent listens again at once. The pill says "Passed to <name>", and nothing is said aloud for it. The answer arrives in the chat however long the assistant takes, and is read aloud whenever speech is on. During a call or a meeting recording it stays in the chat only.
 
 The request carries the app and the window title. "This text" adds the selected text, and a question about how something looks adds a picture of that window. Nothing goes along from an app on the exclusion list, a password manager, a private browser window, a page on a denied host or a browser window whose address cannot be read. Your words still go, and the model learns only that the window in front cannot be read. If another window comes to the front while the context is read, the context is dropped.
 
@@ -212,11 +211,9 @@ In desktop mode you can teach the agent a standing rule by voice: "from now on, 
 
 To remove one, say "forget ship it". Settings → Desktop agent → Triggers lists every rule with a switch and a Remove button.
 
-### Speaking replies
+### Silent helper
 
-With "Speak replies" on (the default), the agent says its summaries, answers, errors and yes/no questions with the voice, speed and output device of voice mode. Simple actions such as scroll, new tab and back stay silent. The capsule still shows the text. While the agent speaks, the microphone uses voice processing, and a sentence that repeats the words being spoken is ignored, so the agent does not hear itself. Talking over it stops the voice once your words are recognised. After a failure, saying "try again" does what the Try again button does.
-
-When the Mac is locked, a request gets the answer "The Mac is locked, so I cannot see or use the screen." before anything is read.
+The desktop agent never speaks. Its summaries, answers, errors and yes/no questions show in the capsule, and after a failure saying "try again" does what the Try again button does. The microphone uses voice processing only when the chat can read replies aloud, so those replies are not heard as requests. When the Mac is locked, a request gets the answer "The Mac is locked, so I cannot see or use the screen." in the capsule. Older config files with `desktopControl.speakReplies` still load, and the key is ignored.
 
 ### Acting while you talk
 
@@ -246,7 +243,7 @@ The log has one row per mid-task sentence with the time the model took to see it
 
 ### From the chat
 
-A chat agent can start the same loop with `desktop_do(task)`, for a multi-step task in the front window ("click Merge in the open PR"). The loop shows the same pill and marker, asks before sending, deleting or paying, pauses on your keyboard or mouse, and stops on <kbd>⎋</kbd> twice, or on the shortcut when Voice is on. The tool returns when the loop ends. A task you stop or refuse comes back as an error, so the agent cannot report it as done. A call waits up to 30 seconds while you are speaking or another desktop request runs, then returns a busy error. While Voice or desktop mode only listens, it starts at once and the microphone stays open, so "stop" still works. The desktop agent does not read the result of such a task aloud, because the main agent reports it. It still asks aloud before a send, a payment or a deletion. This is how a request you speak, such as "find the invoice and open it in Preview", gets its screen step: the main agent does its part and hands the screen step over. It does not need Voice, only Desktop control and the model you picked for the desktop agent.
+A chat agent can start the same loop with `desktop_do(task)`, for a multi-step task in the front window ("click Merge in the open PR"). The loop shows the same pill and marker, asks before sending, deleting or paying, pauses on your keyboard or mouse, and stops on <kbd>⎋</kbd> twice, or on the shortcut when Voice is on. The tool returns when the loop ends. A task you stop or refuse comes back as an error, so the agent cannot report it as done. A call waits up to 30 seconds while you are speaking or another desktop request runs, then returns a busy error. While Voice or desktop mode only listens, it starts at once and the microphone stays open, so "stop" still works. The desktop agent never speaks. The main agent reports the result, and the capsule shows any question before a send, a payment or a deletion. This is how a request you speak, such as "find the invoice and open it in Preview", gets its screen step: the main agent does its part and hands the screen step over. It does not need Voice, only Desktop control and the model you picked for the desktop agent.
 
 The main agent sees what the desktop agent does with `desktop_activity`. Use it before giving the desktop agent a step, or when you ask what it did. It keeps the last 20 requests from the last hour in memory, whoever started them. **New desktop conversation** does not clear it, and quitting ironpet does.
 
@@ -327,4 +324,4 @@ For "where do I change this?", "show me" and "what is this" questions the agent 
 
 The drawing is one pink line with a pale edge, so it reads on light and dark windows. It animates in unless Reduce Motion is on. It sits on the same transparent overlay as the Lantern, above all apps, on the display where the window is. The overlay ignores the mouse and never takes focus, so you click through it, and nothing is drawn into the app or document. The agent's own screenshots leave it out.
 
-It appears when the answer starts, stays while the answer is spoken and for about 5 seconds after (or after the request ends when replies are not spoken). It clears when your next request starts, on Esc, when desktop mode turns off, and when its window moves, resizes, closes or is no longer in front. Drawing never pauses listening. Nothing is drawn over a password field or over the confirmation pill. Drawing changes nothing on your Mac, so it asks for no approval.
+It appears when the answer starts, stays until the request ends and for about 5 seconds after. It clears when your next request starts, on Esc, when desktop mode turns off, and when its window moves, resizes, closes or is no longer in front. Drawing never pauses listening. Nothing is drawn over a password field or over the confirmation pill. Drawing changes nothing on your Mac, so it asks for no approval.

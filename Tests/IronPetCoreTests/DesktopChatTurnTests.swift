@@ -59,21 +59,6 @@ final class DesktopChatTurnTests: XCTestCase {
         XCTAssertNil(decision)
     }
 
-    // MARK: S3
-
-    func testTheSummaryOfATaskFromTheChatIsNotReadAloud() {
-        var result = DesktopAgentResult(kind: .done, path: "model", summary: "Opened the invoice.")
-        XCTAssertEqual(DesktopSpeechPolicy.line(for: result, speakReplies: true), "Opened the invoice.")
-        result.startedByChat = true
-        XCTAssertNil(DesktopSpeechPolicy.line(for: result, speakReplies: true))
-        result.kind = .failed
-        XCTAssertNil(DesktopSpeechPolicy.line(for: result, speakReplies: true))
-    }
-
-    func testAQuestionBeforeASendIsStillAskedAloud() {
-        XCTAssertEqual(DesktopSpeechPolicy.question("Send it to Ana?", speakReplies: true), "Send it to Ana?")
-    }
-
     // MARK: S5
 
     func testAStoppedTaskComesBackToTheMainAgentAsAnError() {
@@ -95,7 +80,7 @@ final class DesktopChatTurnTests: XCTestCase {
 
     private func ending(_ kind: DesktopAgentResult.Kind, listened: Bool = true, replaced: Bool = true) -> DesktopChatTurn.Ending {
         DesktopChatTurn.ending(of: DesktopAgentResult(kind: kind, path: "model", summary: "text", actions: ["open_app"]),
-                               modeListened: listened, replacedSession: replaced, speakReplies: true)
+                               modeListened: listened, replacedSession: replaced)
     }
 
     func testStopAndEscGiveTheMainAgentAStoppedErrorAndTheModeListensAgain() {
@@ -116,15 +101,9 @@ final class DesktopChatTurnTests: XCTestCase {
         let listening = ending(.done)
         guard case .success = listening.told else { return XCTFail("done is a success") }
         XCTAssertTrue(listening.microphoneOpen)
-        XCTAssertNil(listening.spoken, "the chat's voice reads the main agent's reply")
         XCTAssertTrue(listening.result.startedByChat)
         let off = ending(.done, listened: false, replaced: false)
         XCTAssertFalse(off.microphoneOpen)
         XCTAssertFalse(off.reopensSession)
-        XCTAssertNil(off.spoken)
-    }
-
-    func testNothingIsSpokenForAnyEnding() {
-        for kind: DesktopAgentResult.Kind in [.done, .failed, .stopped, .declined, .ignored] { XCTAssertNil(ending(kind).spoken) }
     }
 }

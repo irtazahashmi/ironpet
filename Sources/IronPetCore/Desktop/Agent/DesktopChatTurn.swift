@@ -52,24 +52,22 @@ package enum DesktopChatTurn {
 
     /// What a chat-started task leaves behind, however it ended (done, stopped by Esc or "stop", declined, failed).
     package struct Ending {
-        /// The result, marked as the chat's so the controller hands it on and the speech policy stays silent.
+        /// The result, marked as the chat's so the controller hands it on.
         package var result: DesktopAgentResult
         /// The microphone is as before the task: open when desktop mode listened, closed when it did not.
         package var microphoneOpen: Bool
         /// A session that waited for words was put aside, so the follow-up listener or `rearm` opens the microphone again.
         package var reopensSession: Bool
-        /// What the desktop agent says aloud. Nil for every ending: the main agent reports it and the chat's voice reads that reply.
-        package var spoken: String?
         /// What the main agent is told. A normal end is a success, a stop, refusal or failure is an error.
         package var told: Result<DesktopOutput, DesktopService.Failure>
     }
 
     @MainActor
-    package static func ending(of result: DesktopAgentResult, modeListened: Bool, replacedSession: Bool, speakReplies: Bool) -> Ending {
+    package static func ending(of result: DesktopAgentResult, modeListened: Bool, replacedSession: Bool) -> Ending {
         var marked = result
         marked.startedByChat = true
         return Ending(result: marked, microphoneOpen: modeListened, reopensSession: modeListened && replacedSession,
-                      spoken: DesktopSpeechPolicy.line(for: marked, speakReplies: speakReplies), told: DesktopAPI.outcome(marked))
+                      told: DesktopAPI.outcome(marked))
     }
 
     /// Checks the state, and while the answer is `wait` checks again every `poll` seconds, for `patience` seconds at most. Returns nil when

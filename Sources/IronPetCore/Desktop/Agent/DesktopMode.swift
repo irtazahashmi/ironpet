@@ -61,23 +61,9 @@ package struct DesktopMode: Equatable {
     }
 }
 
-/// What the agent says aloud. Simple fast-path actions stay silent.
-package enum DesktopSpeechPolicy {
-    package static func line(for result: DesktopAgentResult, speakReplies: Bool) -> String? {
-        guard speakReplies, !result.handedOver, !result.startedByChat, !result.path.lowercased().contains("fast path") else { return nil }
-        switch result.kind {
-        case .done, .failed: return result.summary.isEmpty ? nil : result.summary
-        case .declined: return "Okay, cancelled."
-        case .stopped, .ignored: return nil
-        }
-    }
-
-    package static func question(_ text: String, speakReplies: Bool) -> String? { speakReplies && !text.isEmpty ? text : nil }
-}
-
 /// Everything the app says aloud must never become a request, an early command, an interruption or an answer. The guard remembers each
 /// spoken line with the time it played, and a sentence whose words mostly belong to a line that was playing when the sentence was heard
-/// is its echo. One shared instance is fed by every voice player (the desktop agent's, the chat's read-aloud, spoken updates), so the
+/// is its echo. One shared instance is fed by every voice player (the chat's read-aloud, spoken updates), so the
 /// microphone paths ask one place.
 @MainActor
 package final class DesktopEchoGuard {

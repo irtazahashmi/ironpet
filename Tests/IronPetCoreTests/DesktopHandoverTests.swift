@@ -72,11 +72,6 @@ final class DesktopHandoverTests: XCTestCase {
         XCTAssertEqual(provider.histories.count, 2)
     }
 
-    func testNothingIsSaidAloudForAHandOver() async {
-        let result = DesktopAgentResult(kind: .done, path: "Fake", summary: "Passed to Ghost", handedOver: true)
-        XCTAssertNil(DesktopSpeechPolicy.line(for: result, speakReplies: true))
-    }
-
     func testTheEarlyActionsOfALiveRequestAreNotPartOfTheWords() async {
         _ = make([[call("hand_over")]])
         let text = "open the browser and check my email" + DesktopLiveSession.alreadyDoneMarker + "opened Safari)"
