@@ -8,7 +8,7 @@ import XCTest
 /// The Mac's off-screen renderer behind `dashboards_screenshot`.
 @MainActor
 final class DashboardPictureRendererTests: XCTestCase {
-    private var root: URL!
+    private var root: URL?
 
     override func setUp() async throws {
         try CISkip.unlessLocal()
@@ -17,7 +17,7 @@ final class DashboardPictureRendererTests: XCTestCase {
     }
 
     override func tearDown() async throws {
-        try? FileManager.default.removeItem(at: root)
+        if let root { try? FileManager.default.removeItem(at: root) }
     }
 
     static let fixture = """
@@ -32,7 +32,7 @@ final class DashboardPictureRendererTests: XCTestCase {
         """
 
     private func makeRequest(appearance: String = "dark", width: Double = 480) async throws -> (DashboardsAPI, DashboardPictureRequest) {
-        let api = DashboardsAPI(store: DashboardStore(paths: DashboardPaths(root: root), watch: false))
+        let api = DashboardsAPI(store: DashboardStore(paths: DashboardPaths(root: try XCTUnwrap(root)), watch: false))
         let made = try api.create(CreateDashboardRequest(title: "Board", script: Self.fixture))
         try api.store.setData(made.id, ["open": 4])
         let shown = try await api.snapshotView(made.id)
