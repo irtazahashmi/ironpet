@@ -885,6 +885,19 @@ enum PreviewRenderer {
             model.detail = "Attach the chart to the email to Leah"
             model.captured = DesktopCapturePreview(thumbnail: png, line: "Captured the chart")
             render(DesktopAgentPillView(model: model).padding(16), to: dir, "desktop-capture" + suffix, scheme: scheme)
+            let recording = DesktopAgentPillModel()
+            recording.mode = .working
+            recording.presence = .onTheWay
+            recording.title = "Recording 3 s\u{2026}"
+            recording.detail = "Attach a recording of the chart to the email to Leah"
+            render(DesktopAgentPillView(model: recording).padding(16), to: dir, "desktop-recording" + suffix, scheme: scheme)
+            let recorded = DesktopAgentPillModel()
+            recorded.mode = .working
+            recorded.presence = .onTheWay
+            recorded.title = "Pasting the recording"
+            recorded.detail = "Attach a recording of the chart to the email to Leah"
+            recorded.captured = DesktopCapturePreview(thumbnail: png, line: DesktopCaptureText.recordedLine(seconds: 3, label: "the chart"))
+            render(DesktopAgentPillView(model: recorded).padding(16), to: dir, "desktop-recorded" + suffix, scheme: scheme)
             let refused = DesktopAgentPillModel()
             refused.mode = .working
             refused.presence = .onTheWay

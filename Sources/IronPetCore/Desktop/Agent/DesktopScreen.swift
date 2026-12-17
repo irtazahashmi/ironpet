@@ -79,6 +79,8 @@ package protocol DesktopScreen: AnyObject {
     func userTookMouse()
     /// The app and window frame in front now, for a drawing that must go when its window moves, closes or loses the front. Nil when unknown.
     func frontWindowProbe() async -> DesktopFrontProbe?
+    /// The request was stopped: a recording under way ends and its file is deleted.
+    func cancelRecording()
 }
 
 package struct DesktopFrontProbe: Equatable {
@@ -94,6 +96,7 @@ extension DesktopScreen {
     /// The request ended. A screen that opened something (a menu) closes it.
     package func finish() async {}
     package func userTookMouse() {}
+    package func cancelRecording() {}
     package func frontWindowProbe() async -> DesktopFrontProbe? { nil }
     package func appNameContinues(_ name: String) -> Bool { false }
 }
