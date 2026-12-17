@@ -429,6 +429,90 @@ final class EntityMemoryStoreTests: XCTestCase {
         XCTAssertFalse(store.renamePage(ana.id, to: "AWS key AKIAIOSFODNN7EXAMPLE").isSuccess)
         XCTAssertFalse(store.renamePage("missing", to: "New Name").isSuccess)
     }
+
+    // MARK: Occurred dates and late-arrival guard
+
+    func testOccurredDatesAreStoredRetrievedAndPreservedAcrossEditAndRename() async throws {
+        _ = try store.replace([], with: "Ana visited Lisbon for the offsite.", scope: .people, person: "Ana", source: "chat:a",
+                              occurredStart: "2026-10-01", occurredEnd: "2026-10-05").get()
+        let claim = try XCTUnwrap(store.claims(of: EntityMatcher.personID("Ana")).first)
+        XCTAssertEqual(claim.occurredStart, "2026-10-01")
+        XCTAssertEqual(claim.occurredEnd, "2026-10-05")
+        XCTAssertEqual(claim.date, MemoryNote.day(clock, calendar: .current))
+
+        let edited = try store.editClaim(claim.id, to: "Ana visited Lisbon for the engineering offsite.").get()
+        XCTAssertEqual(edited.occurredStart, "2026-10-01")
+        XCTAssertEqual(edited.occurredEnd, "2026-10-05")
+
+        _ = try store.renamePage(EntityMatcher.personID("Ana"), to: "Ana Silva").get()
+        let renamed = try XCTUnwrap(store.claims(of: EntityMatcher.personID("Ana")).first)
+        XCTAssertEqual(renamed.occurredStart, "2026-10-01")
+        XCTAssertEqual(renamed.occurredEnd, "2026-10-05")
+    }
+
+    func testOccurredDatesDefaultToNilAndDropMalformedOrReversedEnd() async throws {
+        _ = try me("Prefers dark mode.")
+        let plain = try XCTUnwrap(store.claims(of: "me").first)
+        XCTAssertNil(plain.occurredStart)
+        XCTAssertNil(plain.occurredEnd)
+
+        // Backwards compatibility: JSON encoded before occurredStart/occurredEnd existed still decodes.
+        let legacyJSON = #"{"id":1,"ref":"claim_aaaaaa","entity":"me","text":"Old","date":"2026-11-01","sources":["chat:a"],"pinned":false,"work":false}"#
+        let decoded = try JSONDecoder().decode(MemoryClaim.self, from: Data(legacyJSON.utf8))
+        XCTAssertNil(decoded.occurredStart)
+        XCTAssertNil(decoded.occurredEnd)
+
+        _ = try store.replace([], with: "Attended conference.", scope: .me, source: "chat:b",
+                              occurredStart: "2026-10-10", occurredEnd: "2026-10-05").get()
+        let reversed = try XCTUnwrap(store.claims(of: "me").first { $0.text == "Attended conference." })
+        XCTAssertEqual(reversed.occurredStart, "2026-10-10")
+        XCTAssertNil(reversed.occurredEnd, "an occurred_end before occurred_start is dropped")
+    }
+
+    func testLateArrivalGuardKeepsNewerClaimActiveAndRecordsOlderFactInHistory() async throws {
+        let day10 = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 10, hour: 12)))
+        let day15 = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 15, hour: 12)))
+        let day18 = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 18, hour: 12)))
+
+        clock = day15
+        _ = try store.replace([], with: "Ana leads billing.", scope: .people, person: "Ana", source: "chat:new", statedAt: day15).get()
+        let newer = try XCTUnwrap(store.claims(of: EntityMatcher.personID("Ana")).first)
+        XCTAssertEqual(newer.date, "2026-11-15")
+
+        // On day 18, a late-processed meeting from day 10 tries to replace the day-15 claim.
+        clock = day18
+        _ = try store.replace([newer.ref], with: "Ana leads payments.", scope: .people, person: "Ana", source: "meeting:2026-11-10-1000",
+                              reason: "Meeting says payments", occurredStart: "2026-11-10", statedAt: day10).get()
+
+        let active = store.claims(of: EntityMatcher.personID("Ana"))
+        XCTAssertEqual(active.map(\.text), ["Ana leads billing."], "the newer claim must remain active")
+        XCTAssertEqual(active.first?.date, "2026-11-15")
+
+        let history = store.history(of: EntityMatcher.personID("Ana"))
+        XCTAssertEqual(history.map(\.text), ["Ana leads payments."], "the older fact is kept as historical state")
+        XCTAssertEqual(history.first?.date, "2026-11-10")
+        XCTAssertEqual(history.first?.occurredStart, "2026-11-10")
+        XCTAssertNotNil(history.first?.invalidAt)
+    }
+
+    func testSameDayReplaceStillReplacesAndOlderDuplicateDoesNotMoveDateBackwards() async throws {
+        let day10 = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 10, hour: 12)))
+        let day15 = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 15, hour: 12)))
+
+        clock = day15
+        _ = try store.replace([], with: "Uses npm.", scope: .me, source: "chat:a", statedAt: day15).get()
+        let first = try XCTUnwrap(store.claims(of: "me").first)
+
+        // Same-day correction replaces normally.
+        _ = try store.replace([first.ref], with: "Uses pnpm.", scope: .me, source: "chat:b", statedAt: day15).get()
+        XCTAssertEqual(store.claims(of: "me").map(\.text), ["Uses pnpm."])
+
+        // Re-seeing the same fact from an older text keeps the newer stated date.
+        _ = try store.replace([], with: "Uses pnpm.", scope: .me, source: "chat:old", statedAt: day10).get()
+        let kept = try XCTUnwrap(store.claims(of: "me").first)
+        XCTAssertEqual(kept.date, "2026-11-15", "stated date must not move backwards")
+        XCTAssertEqual(kept.sources, ["chat:b", "chat:old"])
+    }
 }
 
 private extension Result {

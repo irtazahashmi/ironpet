@@ -312,7 +312,10 @@ package enum MemoryMCP {
     }
 
     package static func claimJSON(_ claim: MemoryClaim) -> [String: Any] {
-        ["id": claim.ref, "text": claim.text, "date": claim.date, "sources": claim.sources, "pinned": claim.pinned]
+        var json: [String: Any] = ["id": claim.ref, "text": claim.text, "date": claim.date, "sources": claim.sources, "pinned": claim.pinned]
+        if let start = claim.occurredStart { json["occurredStart"] = start }
+        if let end = claim.occurredEnd { json["occurredEnd"] = end }
+        return json
     }
 
     package static func mergeJSON(_ merge: EntityMemoryStore.PageMerge) -> [String: Any] {
