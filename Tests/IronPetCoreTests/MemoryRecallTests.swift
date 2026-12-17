@@ -7,7 +7,8 @@ final class MemoryRecallTests: XCTestCase {
     private var store: EntityMemoryStore!
     private var index: MemoryIndex!
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
+        try await super.setUp()
         database = try Database(path: nil, migrations: AppMigrations.all)
         store = EntityMemoryStore(database: database)
         index = store.index
