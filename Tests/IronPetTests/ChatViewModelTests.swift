@@ -201,6 +201,10 @@ final class ChatViewModelTests: XCTestCase {
     }
 
     func testAHandedOverPictureIsSavedAndAttached() async {
+        // The picture goes to a folder of this test, never to the real attachments folder.
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("handover-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        h = ChatHarness(files: FolderFileIntake(directory: folder))
         let upload = ChatUpload(fileName: "window.png", data: Data([1, 2, 3]))
         let outcome = await h.model.sendHandoverNow("what is this", selection: nil, upload: upload)
         XCTAssertEqual(outcome, .sent)

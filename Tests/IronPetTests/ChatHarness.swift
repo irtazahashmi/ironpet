@@ -11,13 +11,13 @@ final class ChatHarness {
     let api: ChatAPI
     let model: ChatViewModel
 
-    init(session: ChatSession? = nil, voice: VoiceController? = nil, draftDirectory: URL? = nil) {
+    init(session: ChatSession? = nil, voice: VoiceController? = nil, draftDirectory: URL? = nil, files: FileIntake? = nil) {
         // A turn builds its memory preamble from the memory folder, which a test must never read or write for real.
         TestMemory.isolate()
         let session = session ?? ChatSession(restore: false, speech: SpeechPlayer())
         self.session = session
         session.events = events
-        api = ChatAPI(session: session)
+        api = files.map { ChatAPI(session: session, files: $0) } ?? ChatAPI(session: session)
         model = ChatViewModel(api: api, voiceAPI: .standalone(settings: .live), events: events, voice: voice, persists: false)
         if let draftDirectory { model.draftDirectory = draftDirectory }
     }
