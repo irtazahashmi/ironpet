@@ -70,6 +70,8 @@ package final class MeetingLibrary {
     package let regenerator = MeetingRegenerator()
     /// Called with the folder after a meeting went to the Trash, so its text leaves the memory index.
     package var onDeleted: ((URL) -> Void)?
+    /// Called after a speaker was named or renamed in a saved meeting, with the speaker's name and the meeting's folder.
+    package var onSpeakerNamed: ((_ name: String, _ folder: URL) -> Void)?
     /// A summary another device made was written into a meeting's folder. The app hands it to the inbox scan, which only the job host runs.
     package var onSyncedSummary: ((URL, String) -> Void)?
     package let root: URL
@@ -170,8 +172,10 @@ package final class MeetingLibrary {
     /// Writes `new` over `old` in the saved meetings that have a line from that speaker. The caller names the folder
     /// being recorded, which the recorder still writes itself.
     package func renameSpeaker(from old: String, to new: String, skipping: Set<URL> = []) -> SpeakerRename.Outcome {
-        let outcome = SpeakerRename.apply(root: root, from: old, to: new, skipping: skipping)
+        var updated: [URL] = []
+        let outcome = SpeakerRename.apply(root: root, from: old, to: new, skipping: skipping) { updated.append($0) }
         reload()
+        for folder in updated { onSpeakerNamed?(new, folder) }
         return outcome
     }
 
@@ -224,6 +228,7 @@ package final class MeetingLibrary {
         left.speakers[label] = nil
         left.save(to: meeting.folder)
         reload()
+        onSpeakerNamed?(name, meeting.folder)
     }
 
     /// Drops what was proposed for a meeting, for "No thanks".

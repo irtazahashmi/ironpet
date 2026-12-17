@@ -38,7 +38,8 @@ package enum SpeakerRename {
 
     /// Rewrites every meeting under `root` that has a line from `old`, except the folders in `skipping`. Each file is
     /// replaced in one atomic write, so a failure leaves a file either as it was or fully renamed.
-    package static func apply(root: URL, from old: String, to new: String, skipping: Set<URL> = []) -> Outcome {
+    package static func apply(root: URL, from old: String, to new: String, skipping: Set<URL> = [],
+                              onUpdated: ((URL) -> Void)? = nil) -> Outcome {
         var outcome = Outcome()
         let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
         let skipped = Set(skipping.map { $0.standardizedFileURL.path })
@@ -46,7 +47,12 @@ package enum SpeakerRename {
             guard !skipped.contains(folder.standardizedFileURL.path),
                   let transcript = try? String(contentsOf: folder.appendingPathComponent("transcript.md"), encoding: .utf8),
                   hasSpeaker(old, in: transcript) else { continue }
-            if renameInFolder(folder, from: old, to: new) { outcome.meetings += 1 } else { outcome.failed += 1 }
+            if renameInFolder(folder, from: old, to: new) {
+                outcome.meetings += 1
+                onUpdated?(folder)
+            } else {
+                outcome.failed += 1
+            }
         }
         return outcome
     }

@@ -95,10 +95,11 @@ package final class HostApp {
         let engine = AutomationEngine(env: .init(spawner: spawner))
         let automations = AutomationService(store: store, engine: engine, database: database)
         let executableFolder = Bundle.main.executableURL?.deletingLastPathComponent()
+        let meetingLibrary = MeetingLibrary(root: Paths.meetings)
         api = IronPetAPI(stores: .init(
             tasks: tasks, automations: automations, signals: SignalStore(), bubbles: bubbleStore,
             notifications: NotificationStore(database: database), sessions: SessionStore(), chat: chat,
-            meeting: UnsupportedMeetingRecorder(), meetingLibrary: MeetingLibrary(root: Paths.meetings), config: config,
+            meeting: UnsupportedMeetingRecorder(), meetingLibrary: meetingLibrary, config: config,
             speech: chat.speech, petAssets: HostPetAssets(root: Paths.root, executableFolder: executableFolder),
             usage: UsageStore.shared, nodeID: NodeIdentity.nodeID(in: database), agents: registry, dashboards: DashboardStore(),
             spawner: spawner), events: events, clients: clients)
@@ -107,6 +108,11 @@ package final class HostApp {
         // The parts of the Mac's app that are data and agent work, so the desktop app's Memory, Timeline and inbox review have a host to ask.
         let memoryStore = EntityMemoryStore(database: database)
         EntityMemoryStore.shared = memoryStore
+        meetingLibrary.onSpeakerNamed = { [memoryStore] name, folder in
+            _ = memoryStore.noteMention(EntityMemoryStore.SeenEntity(name: name, type: .person),
+                                        source: "meeting:" + folder.lastPathComponent)
+            memoryStore.index.indexMeeting(folder)
+        }
         api.attach(memory: { MemoryMCP.Services(store: memoryStore, index: memoryStore.index) })
         api.attach(journal: JournalAPI(store: JournalStore(database: database)))
         let reviewer = InboxReviewer(store: tasks, reviews: ReviewStore(database: database), spawner: spawner)

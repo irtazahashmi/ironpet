@@ -213,4 +213,23 @@ final class SpeakerPipelineTests: XCTestCase {
         XCTAssertTrue(text.contains("Speaker 1: general kenobi"))
         XCTAssertFalse(text.contains("Marko"))
     }
+
+    func testNamingAVoiceRewritesSummaryAndNotifiesOnSpeakerNamed() async throws {
+        let controller = try await meeting(recognise: true, ready: true, diarizer: FakeDiarizer())
+        let folder = try XCTUnwrap(controller.folder)
+        let summaryURL = folder.appendingPathComponent("summary.md")
+        try "## Summary\nSpeaker 1 greeted the room.\n".write(to: summaryURL, atomically: true, encoding: .utf8)
+
+        var named: [(String, URL)] = []
+        controller.onSpeakerNamed = { name, url in named.append((name, url)) }
+
+        controller.nameSpeaker(1, as: "Marko")
+
+        XCTAssertEqual(named.count, 1)
+        XCTAssertEqual(named[0].0, "Marko")
+        XCTAssertEqual(named[0].1.standardizedFileURL, folder.standardizedFileURL)
+        let summary = try String(contentsOf: summaryURL, encoding: .utf8)
+        XCTAssertTrue(summary.contains("Marko greeted the room."))
+        XCTAssertFalse(summary.contains("Speaker 1"))
+    }
 }

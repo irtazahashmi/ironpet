@@ -383,8 +383,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 self?.suggestTasks(fromSummary: text, meeting: url.deletingLastPathComponent())
             }
         }
+        meeting.onSpeakerNamed = { [weak self] name, folder in
+            self?.memorySpeakerNamed(name, in: folder, agent: self?.meeting.lastSummaryRequest?.agent)
+        }
         meeting.onOpenInChat = { [weak self] files in self?.openMeetingInChat(files) }
         meetings.onDeleted = { folder in EntityMemoryStore.shared.index.removeMeeting(folder) }
+        meetings.onSpeakerNamed = { [weak self] name, folder in
+            self?.memorySpeakerNamed(name, in: folder, agent: nil)
+        }
         // The job host files the action items of a summary another device made. A first sync of old meetings files nothing: only a
         // meeting from the last two days is read.
         meetings.onSyncedSummary = { [weak self] folder, text in
@@ -1115,6 +1121,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         EntityMemoryStore.shared.index.indexMeeting(folder)
         let writer = agent ?? config.config.meetings.summaryAgent
         memory?.meetingSummaryWritten(folder, agent: writer)
+    }
+
+    /// A speaker was named or renamed in a meeting. Ensures their `person` page in Memory, refreshes the search index,
+    /// and re-queues the meeting summary for reflection when `memory.learnFromMeetings` is on.
+    private func memorySpeakerNamed(_ name: String, in folder: URL, agent: String?) {
+        let writer = agent ?? config.config.meetings.summaryAgent
+        if let memory {
+            memory.speakerNamed(name, in: folder, agent: writer)
+        } else {
+            _ = EntityMemoryStore.shared.noteMention(EntityMemoryStore.SeenEntity(name: name, type: .person),
+                                                     source: "meeting:" + folder.lastPathComponent)
+            EntityMemoryStore.shared.index.indexMeeting(folder)
+        }
     }
 
     private func memorySawAutomation(_ id: String, answer: String, agent: String) {
