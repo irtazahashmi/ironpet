@@ -41,6 +41,8 @@ struct TranscriptsView: View {
     @State private var suggestions = MeetingSuggestions()
     @State private var titleDraft = ""
     @State private var speakerDrafts: [String: String] = [:]
+    @State private var notesDraft = ""
+    @FocusState private var notesFocused: Bool
     @Environment(\.textScale) private var textScale
 
     enum Page: String, CaseIterable { case summary = "Summary", transcript = "Transcript" }
@@ -86,9 +88,11 @@ struct TranscriptsView: View {
             selectFocus()
             load()
             loadSuggestions()
+            loadNotes()
         }
         .onChange(of: focus.wrappedValue) { selectFocus() }
-        .onChange(of: selection) { load(); loadSuggestions() }
+        .onChange(of: selection) { load(); loadSuggestions(); loadNotes() }
+        .onChange(of: meetings.notesRevision) { loadNotes() }
         .onChange(of: page) { load() }
         // A run changed files on disk: the list previews and the open text may be new.
         .onChange(of: meetings.regenerationsCompleted) {
@@ -189,6 +193,7 @@ struct TranscriptsView: View {
                                          file: { try await meetings.audioFile(meeting.id) })
                             .id(meeting.id)
                         if meeting.isRoom, !suggestions.isEmpty || meeting.title != nil { suggestionsCard(meeting) }
+                        notesCard(meeting)
                         TranscriptTextCard(title: page.rawValue, text: text)
                     }
                     .padding(.horizontal, ListScreenMetrics.gutter + 4)
@@ -238,6 +243,28 @@ struct TranscriptsView: View {
             }
             .padding(14)
         }
+    }
+
+    private func notesCard(_ meeting: MeetingRecord) -> some View {
+        CardSection(title: "Notes") {
+            MeetingNotesEditor(text: Binding(get: { notesDraft }, set: { saveNotes(meeting.id, $0) }), focused: $notesFocused, size: 13)
+                .frame(height: 110)
+                .padding(10)
+        }
+    }
+
+    private func saveNotes(_ id: String, _ text: String) {
+        notesDraft = text
+        do {
+            try meetings.saveNotes(id, text)
+            error = nil
+        } catch {
+            self.error = (error as? APIError)?.message ?? error.localizedDescription
+        }
+    }
+
+    private func loadNotes() {
+        notesDraft = selected.map { meetings.notes($0.id) } ?? ""
     }
 
     private func loadSuggestions() {

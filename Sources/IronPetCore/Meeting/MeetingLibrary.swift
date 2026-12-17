@@ -60,6 +60,10 @@ package final class MeetingLibrary {
         willSet { changes.send() }
         didSet { if meetings != oldValue { events?.publish(.meetingsChanged) } }
     }
+    /// Counts changes to any meeting's notes, here or from another device, so an open editor reads them again.
+    package private(set) var notesRevision = 0 { willSet { changes.send() } }
+    /// The logging of typed notes waits this long after the last keystroke. The file is written at once.
+    private var pendingNoteLogs: [URL: Task<Void, Never>] = [:]
     /// Where `meetings.changed` is published for API clients.
     package weak var events: APIEventBus?
     /// Rebuilds a meeting's transcript and summary. Lives here so the list and the work on it share one place.
@@ -132,7 +136,22 @@ package final class MeetingLibrary {
     package func syncedChanges(_ result: SyncedMeetings.Result) {
         for folder in result.removed { onDeleted?(folder) }
         for summary in result.summaries { onSyncedSummary?(summary.folder, summary.text) }
+        notesRevision += 1
         reload()
+    }
+
+    /// Saves typed notes to the meeting's `notes.md`, and logs them for sync once typing pauses. A quit before that leaves the file,
+    /// which the next launch logs.
+    package func saveNotes(_ text: String, in folder: URL) throws {
+        guard try MeetingNotes.save(text, in: folder) else { return }
+        notesRevision += 1
+        pendingNoteLogs[folder]?.cancel()
+        pendingNoteLogs[folder] = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
+            SyncFiles.shared?.scheduleMeeting(folder)
+            self?.pendingNoteLogs[folder] = nil
+        }
     }
 
     /// The device that recorded each meeting: the node the change log names, or this Mac for a meeting the log does not name yet.

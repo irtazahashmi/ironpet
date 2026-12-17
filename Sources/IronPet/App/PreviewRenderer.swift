@@ -52,6 +52,11 @@ enum PreviewRenderer {
             }
             return
         }
+        // The notes of a meeting: in the recording bubble, empty and typed, and on the meeting's page.
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "meeting-notes" {
+            renderMeetingNotes(to: dir)
+            return
+        }
         // The Keep recordings row of the meeting settings, at its default (30 days) with no change log behind it.
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "keep-recordings" {
             let meetings = MeetingsAPI(recorder: MeetingController(), library: MeetingLibrary(root: sampleMeetings()))
@@ -1848,6 +1853,25 @@ enum PreviewRenderer {
             try? summary.write(to: url.appendingPathComponent("summary.md"), atomically: true, encoding: .utf8)
         }
         return root
+    }
+
+    /// The recording bubble with and without notes, and a meeting's page with notes.
+    private static func renderMeetingNotes(to dir: URL) {
+        let root = sampleMeetings()
+        let folder = root.appendingPathComponent("2026-11-16-0930")
+        let controller = MeetingController()
+        controller.loadPreviewRecording(folder: folder, appName: "Zoom")
+        let library = MeetingLibrary(root: root)
+        library.reload()
+        let api = MeetingsAPI(recorder: controller, library: library)
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(MeetingNotes.fileName))
+            render(MeetingView(controller: api).panel(), to: dir, "meeting-bubble-notes-empty" + suffix, scheme: scheme)
+            try? MeetingNotes.save("- ship Friday, not Monday\n- ask Ana about the pricing page\n- Settings stays its own window", in: folder)
+            render(MeetingView(controller: api).panel(), to: dir, "meeting-bubble-notes" + suffix, scheme: scheme)
+            render(TranscriptsView(meetings: api, focus: .constant("2026-11-16-0930")).frame(width: 640, height: 620).panel(), to: dir,
+                   "meeting-page-notes" + suffix, scheme: scheme)
+        }
     }
 
     /// An in-memory list with one task in each state, created at made-up times.
