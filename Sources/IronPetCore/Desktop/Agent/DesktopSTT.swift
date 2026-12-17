@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 /// Where the desktop agent's speech-to-text runs. Its own choice: changing it never changes voice mode or dictation, and changing
 /// those never changes it. Not stored (nil) means as before: Parakeet on this Mac for live listening, and the Voice settings for the
