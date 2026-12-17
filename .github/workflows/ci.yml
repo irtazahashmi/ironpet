@@ -8,7 +8,7 @@ on:
 permissions:
   contents: read
 
-# A newer push cancels the older run on the same ref. That covers a PR's older run and the older main run when a newer commit lands on main.
+# A newer push cancels the older run on the same ref: a PR's older run, or the older main run when a newer commit lands on main.
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
