@@ -132,7 +132,6 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
     static var gap: CGFloat { 10 }
     private static var edge: CGFloat { 8 }
     private static var sideMargin: CGFloat { 16 }
-    private static var fadeLength: CGFloat { 12 }
 
     private let table = ChatTableView(frame: .zero, style: .plain)
     var tableView: UITableView { table }
@@ -140,7 +139,12 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
     var onWillShow: (String) -> Void = { _ in }
     var movingRows: Set<String> = []
     var obscuredFromY: CGFloat? {
-        didSet { if obscuredFromY != oldValue { applyInsets(); layoutRowsFade(); view.setNeedsLayout() } }
+        didSet {
+            guard obscuredFromY != oldValue else { return }
+            applyInsets()
+            applyEdgeEffect()
+            view.setNeedsLayout()
+        }
     }
     var onFollowChange: (TranscriptFollowState) -> Void = { _ in }
     var followsEnd = true
@@ -148,23 +152,6 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
         didSet { if safeInsets != oldValue { applyInsets() } }
     }
 
-    /// Fades the rows out where a bar floats over the list, so their text never reads through the composer or the tab bar. It is a mask
-    /// on the rows, not a blur, so the chat background stays visible behind the bar. Nil while no bar floats.
-    private let rowsFade: CAGradientLayer = {
-        let layer = CAGradientLayer()
-        layer.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor, UIColor.clear.cgColor]
-        return layer
-    }()
-    /// Takes the touches over the area the rows fade out in, so a row scrolled under the bar cannot be tapped while it is invisible. The
-    /// bar's controls sit above this view. It is hidden from accessibility, so a test or VoiceOver user never sees it.
-    private let fadeShield: UIView = {
-        let view = UIView()
-        view.backgroundColor = .clear
-        view.isAccessibilityElement = false
-        view.accessibilityElementsHidden = true
-        view.isHidden = true
-        return view
-    }()
     /// The extra space above a chat shorter than the screen, which puts it at the bottom.
     private var shortContentInset: CGFloat = 0
 
@@ -238,7 +225,14 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
             table.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             table.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
-        view.addSubview(fadeShield)
+        applyEdgeEffect()
+    }
+
+    /// Softens the bottom edge only while a bar floats over the list, so lists without one keep the system default.
+    private func applyEdgeEffect() {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) { table.bottomEdgeEffect.style = obscuredFromY == nil ? .automatic : .soft }
+        #endif
     }
 
     // MARK: Updating
@@ -557,7 +551,6 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
         }
         alignShortContentToBottom()
         applyInsets()
-        layoutRowsFade()
         let viewport = table.bounds.height
         let content = table.contentSize.height
         if handle.follow.pinned, followsEnd, !order.isEmpty, !table.isDragging, !table.isDecelerating {
@@ -586,24 +579,6 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
             bottom = max(bottom, view.convert(view.bounds, to: nil).maxY - obscuredFromY)
         }
         return bottom
-    }
-
-    /// Fades the rows to nothing from the top of the floating bar to the bottom of the screen, over a few points above the bar.
-    private func layoutRowsFade() {
-        guard let obscuredFromY, view.window != nil else { table.layer.mask = nil; fadeShield.isHidden = true; return }
-        let top = min(max(view.convert(CGPoint(x: 0, y: obscuredFromY), from: nil).y, 0), view.bounds.height)
-        guard top < view.bounds.height else { table.layer.mask = nil; fadeShield.isHidden = true; return }
-        fadeShield.isHidden = false
-        fadeShield.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: view.bounds.height - top)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        // A mask lives in the scrolling layer's own coordinates, so it follows the scroll offset to stay still on screen.
-        rowsFade.frame = table.bounds
-        let height = max(view.bounds.height, 1)
-        let start = max(top - Self.fadeLength, 0)
-        rowsFade.locations = [0, NSNumber(value: start / height), NSNumber(value: top / height), 1]
-        table.layer.mask = rowsFade
-        CATransaction.commit()
     }
 
     private func applyInsets() {
@@ -635,7 +610,6 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
     func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) { if !willDecelerate { scheduleFit(after: [0.3]) } }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if table.layer.mask != nil { layoutRowsFade() }
         // Only the reader's own scrolling takes the list off the end. The list moves itself too, to the end, to a match and to the
         // reader's place after an older page, and none of that is the reader leaving.
         let userDriven = scrollView.isDragging || scrollView.isDecelerating

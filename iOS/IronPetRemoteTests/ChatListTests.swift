@@ -196,7 +196,7 @@ final class ChatListTests: XCTestCase {
         }
     }
 
-    // S9: a bar floating over the list sets where the end of the rows is, and fades the rows out under it (#912).
+    // S9: a bar floating over the list sets where the end of the rows is, and the rows stay drawn under it, so they read through the glass (#1070).
     func testABarFloatingOverTheListKeepsTheEndRowsAboveIt() async throws {
         let harness = await harness(rows(1...40))
         harness.model.obscuredFromY = 640
@@ -206,6 +206,7 @@ final class ChatListTests: XCTestCase {
         let last = try XCTUnwrap(harness.model.frames["r40"])
         XCTAssertLessThanOrEqual(last.maxY, 640 + 0.5, "the newest row ends above the bar")
         XCTAssertGreaterThan(last.maxY, 640 - 20, "and close to it")
+        XCTAssertNil(harness.controller.tableView.layer.mask, "no mask hides the rows under the bar")
         harness.model.obscuredFromY = nil
         await settle(0.5)
         harness.handle.scrollToEnd()

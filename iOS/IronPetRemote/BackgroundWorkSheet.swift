@@ -16,7 +16,8 @@ struct BackgroundCapsuleRow: View {
                 }
                 .foregroundStyle(tint)
                 .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(tint.opacity(0.14), in: Capsule())
+                .background(Capsule().fill(tint.opacity(0.14)))
+                .chromeGlass(in: Capsule())
                 .overlay(Capsule().strokeBorder(tint.opacity(0.45)))
             }
             .buttonStyle(.plain)
