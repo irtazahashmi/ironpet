@@ -38,7 +38,7 @@ package enum DesktopTreeText {
 
     static let actionable: Set<String> = ["Button", "Link", "TextField", "TextArea", "CheckBox", "RadioButton", "PopUpButton", "MenuButton",
                                           "ComboBox", "Slider", "MenuItem", "DisclosureTriangle", "Incrementor", "Row", "Cell", "Tab",
-                                          "SearchField", "SegmentedControl", "ColorWell", "DateField"]
+                                          "SearchField", "SegmentedControl", "ColorWell", "DateField", "DateTimeArea"]
     static let context: Set<String> = ["StaticText", "Heading", "Image", "ScrollArea", "WebArea", "TabGroup", "Table", "Outline", "List", "Toolbar"]
     private static let leaves: Set<String> = ["StaticText", "TextField", "TextArea", "Button", "PopUpButton", "Image"]
 
@@ -65,6 +65,8 @@ package enum DesktopTreeText {
                 if acts || context.contains(role) {
                     var text = label
                     if role == "StaticText" || role == "Heading" { text = clip(node.value ?? label, 120) }
+                    // A date or time field has no name of its own. The label says what it is, and its value is the date or time.
+                    if role == "DateTimeArea", text.isEmpty { text = "date or time" }
                     // A static text that takes a press or can be selected is a control in disguise (a day cell), so it is always listed.
                     let hot = role == "StaticText" && isHot(node)
                     // A grid of bare day numbers says nothing a label does not, and would use up the budget before the content.

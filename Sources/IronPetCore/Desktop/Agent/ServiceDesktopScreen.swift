@@ -272,7 +272,10 @@ package final class ServiceDesktopScreen: DesktopScreen {
             return await tool(.hoverPoint(app: pixelApp, window: shotWindow, x: x, y: y), done: "pointer is over the pixel")
         case "click":
             guard let ref = ref() else { return unknown() }
-            return await tool("desktop_click", ["ref": ref], done: "clicked [\(call.elementID ?? 0)]")
+            var request: [String: Any] = ["ref": ref]
+            let twice = DesktopToolCall.int(args["count"]) == 2
+            if twice { request["count"] = 2 }
+            return await tool("desktop_click", request, done: "\(twice ? "double clicked" : "clicked") [\(call.elementID ?? 0)]")
         case "focus":
             guard let ref = ref() else { return unknown() }
             return await tool("desktop_focus", ["ref": ref], done: "focused [\(call.elementID ?? 0)]")
@@ -303,7 +306,9 @@ package final class ServiceDesktopScreen: DesktopScreen {
             guard let pixelApp = shotApp else { return fail("the last picture shows a whole display, so its pixels cannot be clicked. Take a picture of a window.") }
             var request: [String: Any] = ["app": pixelApp, "x": x, "y": y]
             if let title = shotWindow { request["window"] = title }
-            return await tool("desktop_click", request, done: "clicked")
+            let twice = DesktopToolCall.int(args["count"]) == 2
+            if twice { request["count"] = 2 }
+            return await tool("desktop_click", request, done: twice ? "double clicked" : "clicked")
         case "drag":
             guard let from = dragEnd(args, "from"), let to = dragEnd(args, "to") else {
                 return fail("give from_id or from_x and from_y, and to_id or to_x and to_y. Pixels need a screenshot first.")

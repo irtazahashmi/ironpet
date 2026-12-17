@@ -152,6 +152,19 @@ final class LiveDesktopAX: DesktopAX {
         return AXUIElementSetAttributeValue(el, attribute as CFString, text as CFString) == .success
     }
 
+    func dateValue(of element: DesktopElement) -> Date? {
+        guard let el = ax(element) else { return nil }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, "AXValue" as CFString, &value) == .success, let value,
+              CFGetTypeID(value) == CFDateGetTypeID() else { return nil }
+        return value as? Date
+    }
+
+    func setDate(_ date: Date, on element: DesktopElement) -> Bool {
+        guard let el = ax(element) else { return false }
+        return AXUIElementSetAttributeValue(el, "AXValue" as CFString, date as CFDate) == .success
+    }
+
     func focus(_ element: DesktopElement) -> Bool {
         guard let el = ax(element) else { return false }
         var role: CFTypeRef?

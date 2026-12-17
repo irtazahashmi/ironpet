@@ -597,6 +597,12 @@ package final class DesktopService: @unchecked Sendable {
         case .focus:
             guard ax.focus(entry.element) else { return fail("the element could not be focused.") }
             done = "focus"
+        case .setValue(let text) where entry.role == "DateTimeArea":
+            switch setDate(text, in: entry) {
+            case .success(let note): done = note
+            case .failure(let message): return fail(message.text)
+            }
+            verified = true
         case .setValue(let text):
             guard ax.isSettable("AXValue", on: entry.element) else {
                 return fail("this element's value cannot be set. Try desktop_type for a text field, or desktop_press for a control.")
@@ -668,6 +674,43 @@ package final class DesktopService: @unchecked Sendable {
     }
 
     /// Replaces the focused element's text by selecting all and typing key events. True when the value then reads as `text`.
+    /// Sets a date or time field. First AXValue as a date, read back. If the value did not move to what was asked, one digit key per
+    /// event with a Tab between the groups. Both paths are written into the note, so a log shows which one worked.
+    private func setDate(_ text: String, in entry: Entry) -> Result<String, Problem> {
+        let ax = deps.ax
+        let before = ax.attributes(of: entry.element)?.value
+        let current = ax.dateValue(of: entry.element)
+        let target = DesktopDateText.parse(text, current: current)
+        let settable = ax.isSettable("AXValue", on: entry.element)
+        let wanted = target.map { DesktopDateText.text($0) }
+        var trail = "AXValue settable \(settable ? "yes" : "no"), before \"\(before ?? "none")\""
+        func landed(_ now: String?) -> Bool { wanted.map { $0 == now } ?? (now != nil && now != before) }
+        if settable, let target {
+            let accepted = ax.setDate(target, on: entry.element)
+            Thread.sleep(forTimeInterval: 0.1)
+            let after = ax.attributes(of: entry.element)?.value
+            trail += ", AXValue date \(accepted ? "accepted" : "refused"), after \"\(after ?? "none")\""
+            if accepted, landed(after) { return .success("set the date through AXValue (\(trail))") }
+        }
+        // Digits, one per key event, so a segment takes each one before the next. Tab moves to the next segment.
+        let groups = DesktopDateText.digitGroups(text)
+        guard !groups.isEmpty, case .success(let tab) = DesktopKeys.parse("tab") else {
+            return .failure(Problem("the date or time was not changed (\(trail)). Give it as \"2026-12-17 14:00\" or \"14:00\"."))
+        }
+        _ = ax.focus(entry.element)
+        for (index, group) in groups.enumerated() {
+            if index > 0 { _ = ax.post(tab, to: entry.app); Thread.sleep(forTimeInterval: 0.05) }
+            for digit in group { _ = ax.typeText(digit, to: entry.app); Thread.sleep(forTimeInterval: 0.04) }
+        }
+        Thread.sleep(forTimeInterval: 0.15)
+        let after = ax.attributes(of: entry.element)?.value
+        trail += ", digit keys sent (\(groups.count) group\(groups.count == 1 ? "" : "s")), after \"\(after ?? "none")\""
+        guard landed(after) else {
+            return .failure(Problem("the date or time did not change to what was asked (\(trail)). It was not set."))
+        }
+        return .success("set the date with digit keys (\(trail))")
+    }
+
     private func replaceByKeys(_ text: String, in entry: Entry) -> Bool {
         let ax = deps.ax
         guard case .success(let selectAll) = DesktopKeys.parse("cmd+a"), ax.post(selectAll, to: entry.app), ax.typeText(text, to: entry.app) else { return false }
@@ -1718,10 +1761,20 @@ extension DesktopService {
             if text.contains(where: \.isNewline), self.sendReview(.returnKey, app: app, window: shot.window, title: title, element: current.element, payload: text) != nil {
                 return refuse("the text has a line break, which can send a message to a person. Type it without the line break, then use the key tool for return, and the user is asked.")
             }
+            // A date or time field takes keys one segment at a time and can ignore a whole string. Its value is read back.
+            let dateField = current.role == "DateTimeArea" || current.role == "DateField"
+            let before = dateField ? current.element.flatMap { self.deps.ax.attributes(of: $0)?.value } : nil
             guard self.deps.ax.typeText(text, to: app) else {
                 self.deps.record(DesktopActionRecord(at: self.deps.now(), app: app.name, window: title, role: current.role, name: current.name,
                                                      action: "type", outcome: .failed, note: "the key events could not be posted"))
                 return .failure(Failure(message: "the text could not be typed into \(app.name)."))
+            }
+            if dateField, let before, !text.isEmpty {
+                Thread.sleep(forTimeInterval: 0.1)
+                let after = current.element.flatMap { self.deps.ax.attributes(of: $0)?.value }
+                if after == before {
+                    return refuse("the typed text did not change the date or time field (it still reads \"\(before)\"). It was not set. Use set_value on the field with the full value, such as \"14:00\".")
+                }
             }
             self.deps.record(DesktopActionRecord(at: self.deps.now(), app: app.name, window: title, role: current.role, name: current.name,
                                                  action: "type", outcome: .done, note: "key events to \(app.name)"))

@@ -73,7 +73,8 @@ package enum DesktopSendGuard {
         switch move {
         case .returnKey:
             switch found {
-            case .field(.compose), .field(.unknown), .control: asks = true
+            case .field(.unknown): asks = !isEventWithoutInvitees(root)
+            case .field(.compose), .control: asks = true
             case .field(.form): asks = false
             // Nothing placed, or a focus the rule cannot read as a field: it may still send, so it asks. Only a plain control that
             // names nothing about sending is left alone.
@@ -109,6 +110,24 @@ package enum DesktopSendGuard {
         }
         let who = recipient(root: root, target: target, kind: kind, windowTitle: windowTitle, appName: app.name)
         return Review(question: question(text: text, recipient: who, reaction: reaction), reason: reason)
+    }
+
+    /// A window that holds date or time fields and no invitees is an entry in a calendar, a form: Return in its unnamed title field
+    /// saves it and sends nothing. Any invitee, attendee or guest that is listed (other than the empty "add" field) makes it ask again,
+    /// and so does a compose or mail field. The Send button and Cmd+Return are not touched by this.
+    static func isEventWithoutInvitees(_ root: AXNode?) -> Bool {
+        guard let root else { return false }
+        let all = nodes(root)
+        guard all.contains(where: { $0.role == "DateTimeArea" }) else { return false }
+        if all.contains(where: { isInput($0, kind: .unknown) && classify($0, kind: .unknown) == .field(.compose) }) || hasMailFields(all) { return false }
+        let invitees = words(#"\b(invitees?|attendees?|guests?|participants?)\b"#)
+        let listed = all.contains { node in
+            let label = [labelText(node), node.value ?? ""].joined(separator: " ")
+            guard matches(invitees, label) else { return false }
+            let emptyAdd = isInput(node, kind: .unknown) && (node.value ?? "").trimmingCharacters(in: .whitespaces).isEmpty
+            return !emptyAdd && !matches(words(#"^\W*(add|no|none)\b"#), label)
+        }
+        return !listed
     }
 
     /// Whether an element with this role and name could be a send control or a reaction, so the caller reads the window only then.

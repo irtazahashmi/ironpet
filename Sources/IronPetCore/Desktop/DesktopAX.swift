@@ -51,6 +51,10 @@ package protocol DesktopAX: AnyObject {
     func perform(_ action: String, on element: DesktopElement) -> Bool
     func isSettable(_ attribute: String, on element: DesktopElement) -> Bool
     func set(_ attribute: String, to text: String, on element: DesktopElement) -> Bool
+    /// The element's AXValue when it is a date, else nil.
+    func dateValue(of element: DesktopElement) -> Date?
+    /// Sets the element's AXValue to a date. False when the app refused.
+    func setDate(_ date: Date, on element: DesktopElement) -> Bool
     /// Focuses the element, or raises it when it is a window.
     func focus(_ element: DesktopElement) -> Bool
     /// A PNG of the window, taken without writing a file. Nil when it cannot be captured.
@@ -107,6 +111,8 @@ package protocol DesktopAX: AnyObject {
 }
 
 extension DesktopAX {
+    package func dateValue(of element: DesktopElement) -> Date? { nil }
+    package func setDate(_ date: Date, on element: DesktopElement) -> Bool { false }
     package func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool { a === b }
     package var systemKeyPoster: DesktopSystemKeyPoster? { nil }
     package var lastScreenshotProblem: String? { nil }
