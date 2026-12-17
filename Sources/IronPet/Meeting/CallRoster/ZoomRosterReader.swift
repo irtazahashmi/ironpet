@@ -35,7 +35,7 @@ struct ZoomRosterReader: CallRosterReading {
         let role = AXCaptureSource.string(el, "AXRole").map { $0.hasPrefix("AX") ? String($0.dropFirst(2)) : $0 } ?? "?"
         var node = CallNode(role: role, identifier: AXCaptureSource.string(el, "AXIdentifier"))
         if role == "TabGroup" || role == "Button" { node.description = AXCaptureSource.string(el, "AXDescription") }
-        if role == "TabGroup" {
+        if role == "TabGroup" || role == "Window" {
             if let origin = point(el, "AXPosition") { node.x = origin.x; node.y = origin.y }
             if let size = size(el, "AXSize") { node.width = size.width; node.height = size.height }
         }

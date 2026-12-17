@@ -61,14 +61,17 @@ package struct CallTile: Equatable {
 /// What one read of a call window shows: the participant tiles and who the local user is.
 /// The roster keeps names, microphone state and tile sizes, and nothing else from the window.
 package struct CallRoster: Equatable {
-    package init(tiles: [CallTile], localName: String?) {
+    package init(tiles: [CallTile], localName: String?, windowFrame: CallFrame? = nil) {
         self.tiles = tiles
         self.localName = localName
+        self.windowFrame = windowFrame
     }
 
     package var tiles: [CallTile]
     /// The name the app shows for the user of this Mac. Nil when the window does not say.
     package var localName: String?
+    /// The meeting window's rectangle in screen points, which the tiles' rectangles are measured in.
+    package var windowFrame: CallFrame?
 
     /// A tile at least this many times larger than every other tile is the app's speaker view, not a gallery.
     static let largeTileFactor = 4.0
@@ -78,13 +81,23 @@ package struct CallRoster: Equatable {
     /// Speaker view: the large tile is the participant the app promoted, so its name counts when it is not the local user and
     /// its microphone is on. Gallery view has no speaker marker, so a name counts only when exactly one remote participant has a
     /// microphone on.
-    package var activeSpeaker: String? {
+    package var activeSpeaker: String? { activeSpeaker(framed: nil) }
+
+    /// Speaker view when the largest tile is at least `largeTileFactor` times the next one.
+    package var isSpeakerView: Bool {
+        let ranked = tiles.sorted { $0.area > $1.area }
+        return ranked.count >= 2 && ranked[0].area >= Self.largeTileFactor * max(ranked[1].area, 1)
+    }
+
+    /// As `activeSpeaker`, with the name of the gallery tile that has Zoom's green speaker frame, if the frame was found.
+    /// A framed tile wins over the single-unmuted rule. Without one, or with one that names the local user or no known tile, the
+    /// single-unmuted rule applies.
+    package func activeSpeaker(framed: String?) -> String? {
         guard let local = localName, !tiles.isEmpty else { return nil }
         var others = tiles
         var large: CallTile?
-        let ranked = tiles.sorted { $0.area > $1.area }
-        if ranked.count >= 2, ranked[0].area >= Self.largeTileFactor * max(ranked[1].area, 1) {
-            let promoted = ranked[0]
+        if isSpeakerView {
+            let promoted = tiles.max { $0.area < $1.area }!
             // The large tile repeats one of the small tiles. Without that small tile the read is not understood.
             others = tiles.filter { $0.frame != promoted.frame }
             guard others.contains(where: { $0.name == promoted.name }) else { return nil }
@@ -95,6 +108,7 @@ package struct CallRoster: Equatable {
         if let large {
             return large.name != local && large.micOn ? large.name : nil
         }
+        if let framed, framed != local, others.contains(where: { $0.name == framed }) { return framed }
         let speaking = others.filter { $0.name != local && $0.micOn }
         return speaking.count == 1 ? speaking[0].name : nil
     }
