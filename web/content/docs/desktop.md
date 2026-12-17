@@ -163,6 +163,20 @@ The request carries the app and the window title. "This text" adds the selected 
 
 The request goes to the chat of the active agent. When that agent already works, the request joins the running turn if the agent accepts messages mid-turn, and waits in the queue otherwise. A chat that runs on another Mac gets the words only, and its answer is not read here. Without a folder the assistant cannot start: the pill says to pick a folder in the chat, and your words stay in the chat input. If you talk over the answer, the message being read stops, and what the assistant writes after its next tool call is read again. Esc and the stop button end the reading for the whole turn. The answer waits while you speak or while the desktop agent asks a question or speaks, and no sentence is lost.
 
+### Answering the main assistant by voice
+
+When the main assistant reads a reply aloud that ends with a question, such as "Shall I reply to Nora?", the question stays open for 2 minutes after the reading ends. Say "yes", "no", "okay" or a short answer of up to 6 words, such as "the second one", and your exact words go to the assistant as a spoken message. The desktop agent calls no model for it and presses nothing.
+
+- A clear screen command, such as "scroll down" or "open Calendar", still runs on screen, and the question stays open.
+- A longer sentence goes to the desktop model, which is told the question as information from another agent and hands over when it is unsure.
+- While a request runs, only a clear yes or no goes to the assistant. Anything else stays with the running request.
+- The desktop agent's own question before a send or a payment is always answered first.
+- No answer goes to the assistant when no question is open, when it is older than 2 minutes, or when you sent another message to the chat.
+- A tool approval is never approved by voice. The pill tells you to click Allow in the chat.
+- A form with one choice field takes the option you say and is submitted. A form with more fields is answered in the chat, and the pill says so.
+
+"Thank you" and "you" are still ignored, because the speech model writes them for silence.
+
 ### Asking the main assistant
 
 When a screen action needs a fact about you, such as a date in your calendar, a note or a project, the model can call `ask_main_agent(question)`. The pill says "Asking <name>…", with <name> the name of your main assistant. ironpet sends only the question the model wrote to your main chat, with no screenshot, window text or field content. The question shows in the chat marked "Desktop agent". When the chat is busy, the question waits in its queue after the running turn, the running turn is not interrupted, and the pill says the assistant is busy. When the assistant needs an approval for the question, the pill says so, and the approval card is in the chat.

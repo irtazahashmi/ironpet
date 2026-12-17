@@ -40,6 +40,19 @@ package final class AgentChats: AgentProcessLauncher {
     package var configure: (ChatAPI, ChatSession) -> Void = { _, _ in }
     /// Called with an agent's id after its chat is dropped, so the host can unhook what it wired to that chat.
     package var onStopped: ((String) -> Void)?
+    /// Hears, for any agent's chat, that a reply was read aloud or the user sent a message. The agent id comes first.
+    package var onMoved: ((String, ChatSession.Move) -> Void)? {
+        didSet {
+            if !defaultHooked {
+                defaultHooked = true
+                hookMoves(AgentOwner.defaultID, defaultChat)
+            }
+        }
+    }
+    private var defaultHooked = false
+    private func hookMoves(_ id: String, _ api: ChatAPI) {
+        api.onMoved { [weak self] move in self?.onMoved?(id, move) }
+    }
     /// The bus a new chat publishes its events on.
     package weak var events: APIEventBus?
 
@@ -130,6 +143,7 @@ package final class AgentChats: AgentProcessLauncher {
             session.events = events
             changes.send()
             others[id] = (session, api)
+            hookMoves(id, api)
             configure(api, session)
         }
         if let registry { session.attach(registry: registry) }

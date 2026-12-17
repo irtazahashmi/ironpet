@@ -343,6 +343,32 @@ final class DesktopLiveSessionTests: XCTestCase {
         XCTAssertEqual(finished.first?.kind, .ignored)
         XCTAssertTrue(requests.isEmpty)
     }
+
+    // MARK: A spoken answer to the main agent
+
+    func testALoneYesEndsTheRequestAsAnAnswerWhenOneIsExpected() async {
+        makeSession { _ in "Yes." }
+        var answers: [String] = []
+        session.isAnswer = { DesktopFastPath.normalize($0) == "yes" }
+        session.onAnswer = { answers.append($0) }
+        await feed(0.6, speech: true)
+        await feed(1.2, speech: false)
+        XCTAssertEqual(answers, ["Yes."])
+        XCTAssertTrue(requests.isEmpty, "no model request starts for an answer")
+        XCTAssertTrue(early.isEmpty)
+        XCTAssertEqual(finished.map(\.path), ["answer"])
+    }
+
+    func testALoneYesIsNoRequestWhenNoAnswerIsExpected() async {
+        makeSession { _ in "Yes." }
+        var answers: [String] = []
+        session.onAnswer = { answers.append($0) }
+        await feed(0.6, speech: true)
+        await feed(1.2, speech: false)
+        XCTAssertTrue(answers.isEmpty)
+        XCTAssertTrue(requests.isEmpty)
+        XCTAssertEqual(finished.map(\.path), ["ignored"])
+    }
 }
 
 /// The gate holds a real agent's actions, and a drop stops them for good.

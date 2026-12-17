@@ -122,6 +122,9 @@ package final class DesktopEchoGuard {
 
     package var isSpeaking: Bool { lines.contains { $0.ended == nil } }
 
+    /// When the last line stopped playing, or nil when none did in the last minute.
+    package var lastEnded: Date? { lines.compactMap(\.ended).max() }
+
     /// The voice speaks, or spoke less than `tail` ago.
     package func isActive(at now: Date) -> Bool { !overlapping(from: now, to: now).isEmpty }
 

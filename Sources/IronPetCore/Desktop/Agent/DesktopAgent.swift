@@ -80,6 +80,11 @@ package final class DesktopAgent {
     package var echo = DesktopEchoGuard()
     /// The user spoke over the agent's voice, so the voice stops.
     package var onBargeIn: () -> Void = {}
+    /// The question the main agent asked in a reply that was read aloud, while a short spoken answer still goes to it. The app sets it
+    /// and clears it when the user writes to the chat. In memory only.
+    package var mainQuestion: DesktopMainQuestion?
+    /// What the main agent's chat waits for now: an approval, a form, or nothing. Read when a sentence arrives.
+    package var mainWaiting: () -> DesktopMainWaiting = { .nothing }
     /// The Failed capsule shows: "try again" does what its button does.
     package var retryActive = false
     /// Whether the screen is locked. A locked Mac gets a plain answer before anything is read.
@@ -328,7 +333,9 @@ package final class DesktopAgent {
         let arrived = now()
         // The app's own voice through the speakers is never a request, an interruption or an answer.
         if echo.isEcho(text, from: (heardAt ?? arrived).addingTimeInterval(-DesktopEchoGuard.lag), to: arrived, path: path) { return .ignored }
-        guard !Self.phantoms.contains(DesktopFastPath.normalize(text)), acceptsSentence(text) else { return .ignored }
+        // An answer to the main agent's question is the one thing "okay" may be. "thank you" and "you" stay blocked: Whisper writes them for silence.
+        let main = state == .confirming ? nil : mainAnswer(for: text, running: state != .idle)
+        guard !Self.phantoms.contains(DesktopFastPath.normalize(text)) || main != nil, acceptsSentence(text) else { return .ignored }
         // The user talks over the agent's voice: it stops at once.
         if echo.isSpeaking { onBargeIn() }
         let kind = DesktopInterrupt.classify(text, retryActive: retryActive)
@@ -337,6 +344,12 @@ package final class DesktopAgent {
             noteMidTask(arrived, "cancelled the rule")
             stop(reason: "you cancelled the rule")
             return .stopped(rest: "")
+        }
+        if let main {
+            noteMidTask(arrived, "went to the main agent")
+            // A notice sends nothing, so the question stays open.
+            if case .tell = main {} else { mainQuestion = nil }
+            return .toMain(main)
         }
         switch state {
         case .idle:
@@ -382,6 +395,39 @@ package final class DesktopAgent {
                 return .queued
             }
         }
+    }
+
+    /// What a spoken sentence does in the main agent's chat, or nil when it is not an answer. A short sentence that is no screen command
+    /// answers the open question, an approval, or a form with one choice field. While a request runs only a clear yes or no does.
+    package func mainAnswer(for text: String, running: Bool = false) -> DesktopMainAnswer? {
+        guard DesktopInterrupt.classify(text) == .none else { return nil }
+        let normal = DesktopFastPath.normalize(text)
+        if Self.phantoms.contains(normal), normal != "okay" { return nil }
+        let waiting = mainWaiting()
+        let verdict = DesktopAnswer.verdict(text)
+        if running, verdict == .unclear { return nil }
+        guard let question = openMainQuestion() else {
+            // No question was read aloud, but the chat waits for an approval or a form: only a clear reply to it counts.
+            switch waiting {
+            case .nothing: return nil
+            case .approval, .form: return verdict == .unclear ? nil : waiting.answer(text)
+            case .choice:
+                let answer = waiting.answer(text)
+                if case .choice = answer { return answer }
+                return nil
+            }
+        }
+        if running { return waiting.answer(text) }
+        let route = question.route(text, isCommand: fastPath.parse(text, last: lastCalls) != nil)
+        return route == .answer ? waiting.answer(text) : nil
+    }
+
+    /// The open question, or nil. A question ends 2 minutes after the reading did.
+    private func openMainQuestion() -> DesktopMainQuestion? {
+        guard let question = mainQuestion else { return nil }
+        if question.isOpen(at: now(), speaking: echo.isSpeaking, readEnded: echo.lastEnded) { return question }
+        mainQuestion = nil
+        return nil
     }
 
     /// The sentences nobody read before the request ended, as one new request, or nil.
@@ -622,6 +668,11 @@ package final class DesktopAgent {
         guard let provider = makeProvider() else { return DesktopAgentResult(kind: .failed, path: "error", summary: missingKey) }
         let path = provider.name
         var sent = request + resumeNote
+        // A question the main agent asked a moment ago may be what this sentence answers, so the model knows it.
+        if !startedByChat, let question = openMainQuestion() {
+            sent += question.modelNote
+            timing.add("main question", ms: 0, note: "the open question went along")
+        }
         if let earlier = conversation.earlier(at: now()) {
             sent += "\n\n" + earlier
             timing.add("conversation", ms: 0, note: "\(conversation.count(at: now())) earlier request(s) sent along")
