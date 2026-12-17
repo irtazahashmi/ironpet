@@ -1928,6 +1928,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 return self?.brief?.brief(BriefRequest(kind: kind, weekdays: kind == .brief ? weekdays : nil))
             }
             control.windowState = { [weak self] in self?.pet.windowState ?? [:] }
+            control.closeWindow = { [weak self] which in
+                if which == "settings" { self?.settingsWindow.close() } else { self?.pet.closeWindow() }
+            }
             control.openBrief = { [weak self] target in self?.pet.openBrief(target) }
             control.spokenMessages = spokenMessages
             control.jobs = { [weak self] in self?.jobs }

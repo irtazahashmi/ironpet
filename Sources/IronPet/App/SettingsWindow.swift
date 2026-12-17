@@ -101,12 +101,18 @@ final class SettingsModel: ObservableObject {
 final class SettingsWindow {
     private var window: NSWindow?
     private let model: SettingsModel
+    /// Where the window was when it closed. The window and its SwiftUI pages are released on close (they hold tens of
+    /// megabytes of view graph and layer memory) and built again on open, at this frame.
+    private var closedFrame: NSRect?
+    private var closingWindow: NSWindow?
 
     init(model: SettingsModel) {
         self.model = model
     }
 
     var windowNumber: Int { window?.windowNumber ?? 0 }
+
+    func close() { window?.close() }
 
     /// Draws the window's own contents to a PNG, for tests; needs no screen-recording permission.
     func snapshot(to url: URL) -> Bool {
@@ -128,6 +134,7 @@ final class SettingsWindow {
 
     func show() {
         model.refresh()
+        if window != nil, window === closingWindow { window = nil } // reopened before the release below ran
         if window == nil {
             // A fixed SwiftUI height plus the hosting controller's auto sizing both set the window height,
             // which logs "AttributeGraph: cycle detected" on tab switches. Only the width stays in SwiftUI.
@@ -137,7 +144,7 @@ final class SettingsWindow {
             Self.configure(window)
             window.isReleasedWhenClosed = false
             window.setContentSize(NSSize(width: SettingsView.width, height: 600))
-            window.center()
+            if let closedFrame { window.setFrame(closedFrame, display: false) } else { window.center() }
             self.window = window
             let center = NotificationCenter.default
             observers = [
@@ -145,7 +152,7 @@ final class SettingsWindow {
                     MainActor.assumeIsolated { self?.syncGalleryActivity() }
                 },
                 center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.model.pets.setWindowShown(false) }
+                    MainActor.assumeIsolated { self?.windowClosed() }
                 },
             ]
         }
@@ -155,6 +162,23 @@ final class SettingsWindow {
     }
 
     private var observers: [NSObjectProtocol] = []
+
+    /// Drops the window, so its pages and their layers are freed. `show()` builds them again.
+    private func windowClosed() {
+        model.pets.setWindowShown(false)
+        guard let closing = window else { return }
+        closedFrame = closing.frame
+        closingWindow = closing
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        // After AppKit finishes closing it; releasing a window inside its own willClose crashes.
+        DispatchQueue.main.async { [weak self] in
+            closing.contentViewController = nil
+            if self?.window === closing { self?.window = nil }
+            if self?.closingWindow === closing { self?.closingWindow = nil }
+        }
+    }
+
     /// Pauses the pet previews while the window is minimized or covered.
     private func syncGalleryActivity() {
         guard let window else { return }
