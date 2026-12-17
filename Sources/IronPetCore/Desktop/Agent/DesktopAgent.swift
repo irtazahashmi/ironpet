@@ -187,6 +187,8 @@ package final class DesktopAgent {
     /// What ran since the last request was kept, as short lines for the conversation. Early actions of a live request are in it too.
     private var memoryActions: [String] = []
     private var conversation = DesktopConversation()
+    /// What the main agent reads with `desktop_activity`. `newConversation` leaves it alone.
+    package let activity = DesktopActivity()
     /// Holds the model's actions of a request the live session started before the user was sure to be done.
     private var gate: DesktopActionGate?
     /// A wait_for_reply ran this turn. The model wrote the rest of the turn without knowing the reply, so the rest does not run.
@@ -288,6 +290,9 @@ package final class DesktopAgent {
         midTask = []
         userWords = (transcript.components(separatedBy: DesktopLiveSession.alreadyDoneMarker).first ?? transcript)
             .trimmingCharacters(in: .whitespacesAndNewlines)
+        activity.start(request: userWords, source: startedByChat ? .chat : .voice, at: now())
+        // A live request may have run commands early, before this call.
+        memoryActions.forEach(activity.action)
         saidSoFar = []
         sentSaid = 0
         wordsSent = false
@@ -556,10 +561,19 @@ package final class DesktopAgent {
     private func remember(_ transcript: String, result: DesktopAgentResult) {
         defer { memoryActions = [] }
         // A missing key or an unavailable screen (path "error") is not a request the model saw.
-        guard result.kind != .ignored, result.path != "error" else { return }
+        guard result.kind != .ignored, result.path != "error" else {
+            activity.finish(kind: .ignored, summary: "", at: now())
+            return
+        }
         // A live request carries a note of the actions it already ran. Those are in `memoryActions`, so the words are what comes before.
         let words = transcript.components(separatedBy: DesktopLiveSession.alreadyDoneMarker).first ?? transcript
         conversation.add(request: words, actions: memoryActions, answer: result.summary, at: now())
+        // A live fast-path request never went through `run`, so its entry starts here with the actions it ran.
+        if !activity.isRunning {
+            activity.start(request: words, source: startedByChat ? .chat : .voice, at: now())
+            memoryActions.forEach(activity.action)
+        }
+        activity.finish(kind: result.kind, summary: result.summary, at: now())
     }
 
     // MARK: Pause and stop
@@ -1117,6 +1131,7 @@ package final class DesktopAgent {
             actionLog.append(call.name)
             let line = DesktopConversation.describe(call, label: target?.label ?? "", secure: target?.secure ?? false)
             memoryActions.append(line)
+            activity.action(line)
             runLines.append(line)
         }
         if !result.isError, call.elementID == nil, call.args["from_id"] == nil, !["screenshot", "capture", "done", "wait"].contains(call.name),

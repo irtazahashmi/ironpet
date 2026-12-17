@@ -17,11 +17,12 @@ Agents use it for what only an app's window can do. When a command, an API or a 
 
 ## The tools
 
-Agents get fifteen `desktop_*` MCP tools. The bundled `ironpet-desktop` skill tells them how to use them.
+Agents get sixteen `desktop_*` MCP tools. The bundled `ironpet-desktop` skill tells them how to use them.
 
 | Tool | What it does |
 | --- | --- |
 | `desktop_do(task)` | Hands a whole task to the [desktop agent](#desktop-agent) and waits for it to end. Returns a summary and the actions it took. Returns an error when the user stops it or refuses a question, and when the agent is busy with another request. It works on the front window, and it needs the model you picked for the desktop agent (see below) |
+| `desktop_activity(limit?)` | Read-only. Returns what the desktop agent did lately, newest first: up to 20 requests from the last hour (`limit` 1 to 20, default 10). Each has its time, whether you spoke it or `desktop_do` sent it, your words, the action lines, how it ended (running, done, failed, stopped, declined) and the answer. A request that is running comes first, with the actions so far. It holds the same lines as [Earlier requests](#earlier-requests), so no typed text, query strings or password field names |
 | `desktop_snapshot(app, window?, root?, role?, text?, depth?, full_text?)` | Reads a window live and returns an outline, one element per line, with a ref on every line. `root` (a ref) reads a subtree, and `role` lists the elements with that role. The outline cuts each element's text at 100 characters. `full_text` returns up to 2,000 characters per element with the line breaks kept, and a `root` that is a single element returns its whole text without it. Use `full_text` with `role` or `root` so the result stays small |
 | `desktop_find(app, window?, role?, name?, value?)` | Lists the elements that match, each with a ref |
 | `desktop_press(ref)` | Performs the element's press action, or its default action (confirm, pick, open) |
@@ -243,6 +244,8 @@ The log has one row per mid-task sentence with the time the model took to see it
 ### From the chat
 
 A chat agent can start the same loop with `desktop_do(task)`, for a multi-step task in the front window ("click Merge in the open PR"). The loop shows the same pill and marker, asks before sending, deleting or paying, pauses on your keyboard or mouse, and stops on <kbd>⎋</kbd> twice, or on the shortcut when Voice is on. The tool returns when the loop ends. A task you stop or refuse comes back as an error, so the agent cannot report it as done. A call waits up to 30 seconds while you are speaking or another desktop request runs, then returns a busy error. While Voice or desktop mode only listens, it starts at once and the microphone stays open, so "stop" still works. The desktop agent never speaks. The main agent reports the result, and the capsule shows any question before a send, a payment or a deletion. This is how a request you speak, such as "find the invoice and open it in Preview", gets its screen step: the main agent does its part and hands the screen step over. It does not need Voice, only Desktop control and the model you picked for the desktop agent.
+
+The main agent sees what the desktop agent does with `desktop_activity`. Use it before giving the desktop agent a step, or when you ask what it did. It keeps the last 20 requests from the last hour in memory, whoever started them. **New desktop conversation** does not clear it, and quitting ironpet does.
 
 ### Earlier requests
 
