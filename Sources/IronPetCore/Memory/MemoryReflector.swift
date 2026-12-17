@@ -314,6 +314,9 @@ package final class MemoryReflector {
         let project: ProjectKey?
         /// Meeting summaries, automation answers and screen text hold what other people wrote or saw. They may not write `me.md`.
         let outside: Bool
+        /// When the incoming text happened (chat's latest unread message / thread update, meeting date, capture timestamp, or now).
+        /// Used both to mark strictly newer existing claims in the prompt and to prevent older text from overwriting newer claims in code.
+        let incomingDate: Date
         /// The cursors to move once the run succeeds, or when there is nothing to read.
         let cursors: [(key: String, item: String)]
     }
@@ -325,20 +328,28 @@ package final class MemoryReflector {
             guard let thread = threads(id), !thread.isAutomationRun, thread.job == nil, runsJobs() || isLocal(thread) else { return nil }
             let messages = unread(in: thread)
             guard !messages.isEmpty, let last = thread.items.last else { return nil }
+            let unreadIDs = Set(messages.map(\.id))
+            let incomingDate = thread.items
+                .filter { unreadIDs.contains($0.id.uuidString) }
+                .compactMap(\.date)
+                .max() ?? thread.updatedAt
             return Input(text: transcript(messages), kind: "a chat between the user and \(petName())", source: "chat:" + id.prefix(8), changeSource: "chat:" + id.prefix(8) + "/" + last.id.uuidString,
                          agent: thread.agent, project: MemoryMCP.project(URL(fileURLWithPath: thread.workspace)), outside: false,
-                         cursors: [(key: id, item: last.id.uuidString)])
+                         incomingDate: incomingDate, cursors: [(key: id, item: last.id.uuidString)])
         case .meeting(let folder, let agent):
             guard let summary = try? String(contentsOf: folder.appendingPathComponent("summary.md"), encoding: .utf8),
                   !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             let key = "meeting:" + folder.path
             let digest = Self.stamp(summary)
             guard index.cursor(key)?.item != digest else { return nil }
+            let incomingDate = MeetingLibrary.date(folderName: folder.lastPathComponent) ?? now()
             return Input(text: String(summary.prefix(Self.maxInput)), kind: "the summary of a meeting the user recorded",
-                         source: "meeting:" + folder.lastPathComponent, agent: agent, project: nil, outside: true, cursors: [(key: key, item: digest)])
+                         source: "meeting:" + folder.lastPathComponent, agent: agent, project: nil, outside: true,
+                         incomingDate: incomingDate, cursors: [(key: key, item: digest)])
         case .automation(let id, let name, let answer, let agent):
             return Input(text: String(answer.prefix(Self.maxInput)), kind: "the answer \(petName()) gave in the automation \"\(name)\"",
-                         source: "automation:" + id, agent: agent, project: nil, outside: true, cursors: [])
+                         source: "automation:" + id, agent: agent, project: nil, outside: true,
+                         incomingDate: now(), cursors: [])
         case .screen(let agent):
             // A job queued before the switch was turned off must not read the screen after it.
             guard config().learnFromScreen else { return nil }
@@ -349,7 +360,8 @@ package final class MemoryReflector {
                            sources.remote.first.map { (key: ReflectionReading.remoteScreenKey, item: String($0.id)) }].compactMap { $0 }
             // The newest captures that fit, oldest first. The cursors move past all of them, so older ones are not read later.
             return Input(text: ReflectionReading.screenText(fresh, maxInput: Self.maxInput), kind: "the text on the user's screen, as captured while they worked",
-                         source: "screen", changeSource: "screen:\(newest.id)", agent: agent, project: nil, outside: true, cursors: cursors)
+                         source: "screen", changeSource: "screen:\(newest.id)", agent: agent, project: nil, outside: true,
+                         incomingDate: newest.at, cursors: cursors)
         case .merge, .resort:
             return nil
         }
@@ -371,7 +383,8 @@ package final class MemoryReflector {
         let cursorsBefore = input.cursors.map { index.cursor($0.key)?.item }
         // Every pass sees the facts of the pages its text touches, so it can replace one that changed. Outside text never sees or
         // writes me.md, and a replace from it must quote the text (`refusal`).
-        let notes = currentNotes(input.project, about: input.text, outside: input.outside)
+        let incomingDay = MemoryNote.day(input.incomingDate, calendar: store.calendar)
+        let notes = currentNotes(input.project, about: input.text, outside: input.outside, incomingDay: incomingDay)
         let prompt = Self.prompt(input: input.text, kind: input.kind, notes: notes, outside: input.outside,
                                  hasProject: input.project != nil, projectName: input.project?.name, petName: petName(), today: now())
         let answer = await runner(prompt, reader)
@@ -449,7 +462,8 @@ package final class MemoryReflector {
                 let own = proposal.scope == .me
                 switch store.replace(proposal.replaces, with: proposal.text, scope: proposal.scope, person: proposal.person,
                                      project: input.project, entity: proposal.entity, source: input.source, reason: proposal.reason, changeSource: input.changeSource,
-                                     pin: own && proposal.pinned, work: own ? proposal.work : nil) {
+                                     pin: own && proposal.pinned, work: own ? proposal.work : nil,
+                                     occurredStart: proposal.occurredStart, occurredEnd: proposal.occurredEnd, statedAt: input.incomingDate) {
                 case .success(let note):
                     outcome.saved.append(note.text)
                 case .failure(let failure):
@@ -621,14 +635,14 @@ package final class MemoryReflector {
 
     /// The facts the agent compares against: those of each page the text touches, each with its id so a replace can name it. The pages
     /// are the user's own (chats only), the chat's project and every page whose name, alias or identifier the text names, as whole words.
-    private func currentNotes(_ project: ProjectKey?, about text: String, outside: Bool) -> [(String, String)] {
+    private func currentNotes(_ project: ProjectKey?, about text: String, outside: Bool, incomingDay: String? = nil) -> [(String, String)] {
         let all = store.entities()
         let touched = Self.touchedPages(all, in: text, project: project, outside: outside)
         let projectPage = project.map(EntityMemoryStore.projectID)
         var notes: [(String, String)] = []
         for page in touched {
             let label = page.type == .me ? "me.md" : page.id == projectPage ? "project \(page.name)" : "page \(page.type.rawValue) \(page.name)"
-            let facts = Self.factList(store.claims(of: page.id), about: text)
+            let facts = Self.factList(store.claims(of: page.id), about: text, incomingDay: incomingDay)
             if facts.isEmpty, page.id != projectPage { continue }
             notes.append((label, facts))
         }
@@ -652,13 +666,19 @@ package final class MemoryReflector {
     }
 
     /// One line per fact, `- claim_<hex>: text`, at most `maxFactsPerPage`. Facts that share words with the text come first, then the
-    /// order the page has (newest first).
-    package static func factList(_ claims: [MemoryClaim], about text: String) -> String {
+    /// order the page has (newest first). When `incomingDay` (`yyyy-MM-dd`) is given, claims whose stated `date` is strictly newer are
+    /// marked so the model knows not to overwrite them.
+    package static func factList(_ claims: [MemoryClaim], about text: String, incomingDay: String? = nil) -> String {
         let wanted = Set(words(text).filter { $0.count >= 4 })
         var scored: [(line: String, score: Int)] = []
         for claim in claims {
             let shared: Int = Set(words(claim.text)).intersection(wanted).count
-            let note: String = claim.pinned ? " (pinned, cannot be replaced)" : ""
+            var markers: [String] = []
+            if claim.pinned { markers.append("(pinned, cannot be replaced)") }
+            if let incomingDay, MemoryNote.isDay(incomingDay), MemoryNote.isDay(claim.date), claim.date > incomingDay {
+                markers.append("[stated \(claim.date) — newer than this text; do not overwrite]")
+            }
+            let note = markers.isEmpty ? "" : " " + markers.joined(separator: " ")
             scored.append((line: "- \(claim.ref): \(claim.text)\(note)", score: shared))
         }
         // A stable sort keeps the page's own order among facts with the same score.
@@ -732,7 +752,8 @@ package final class MemoryReflector {
 
     package struct Proposal: Equatable {
         package init(scope: MemoryScope, text: String, person: String? = nil, entity: String? = nil, replaces: [String],
-                     reason: String? = nil, evidence: String? = nil, pinned: Bool = false, work: Bool? = nil) {
+                     reason: String? = nil, evidence: String? = nil, pinned: Bool = false, work: Bool? = nil,
+                     occurredStart: String? = nil, occurredEnd: String? = nil) {
             self.scope = scope
             self.text = text
             self.person = person
@@ -742,6 +763,8 @@ package final class MemoryReflector {
             self.evidence = evidence
             self.pinned = pinned
             self.work = work
+            self.occurredStart = occurredStart
+            self.occurredEnd = occurredEnd
         }
 
         package var scope: MemoryScope
@@ -759,6 +782,10 @@ package final class MemoryReflector {
         package var pinned: Bool
         /// Whether a `me` note is about current work. Nil when the answer does not say.
         package var work: Bool?
+        /// Optional `yyyy-MM-dd` start date for when the event or state happened (distinct from the claim's stated `date`).
+        package var occurredStart: String?
+        /// Optional `yyyy-MM-dd` end date for when the event or state ended.
+        package var occurredEnd: String?
     }
 
     package static func prompt(input: String, kind: String, notes: [(String, String)], outside: Bool, hasProject: Bool, projectName: String? = nil,
@@ -793,10 +820,15 @@ package final class MemoryReflector {
         return notes.compactMap { raw in
             guard let entry = raw as? [String: Any], let scope = (entry["scope"] as? String).flatMap({ MemoryScope(rawValue: $0.lowercased()) }),
                   let text = entry["text"] as? String else { return nil }
+            let occurred = MemoryNote.cleanOccurred(
+                start: (entry["occurred_start"] as? String) ?? (entry["occurredStart"] as? String),
+                end: (entry["occurred_end"] as? String) ?? (entry["occurredEnd"] as? String)
+            )
             return Proposal(scope: scope, text: text, person: entry["person"] as? String, entity: entry["entity"] as? String,
                             replaces: (entry["replaces"] as? [Any] ?? []).compactMap { $0 as? String },
                             reason: entry["reason"] as? String, evidence: entry["evidence"] as? String,
-                            pinned: entry["pinned"] as? Bool ?? false, work: entry["work"] as? Bool)
+                            pinned: entry["pinned"] as? Bool ?? false, work: entry["work"] as? Bool,
+                            occurredStart: occurred.start, occurredEnd: occurred.end)
         }
     }
 

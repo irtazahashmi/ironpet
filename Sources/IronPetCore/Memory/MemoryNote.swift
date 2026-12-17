@@ -67,6 +67,22 @@ package struct MemoryNote: Equatable, Hashable {
         text.count == 10 && text.enumerated().allSatisfy { index, c in index == 4 || index == 7 ? c == "-" : c.isASCII && c.isNumber }
     }
 
+    /// A valid `yyyy-MM-dd` day string, trimmed, or nil when missing or malformed.
+    package static func cleanDay(_ raw: String?) -> String? {
+        guard let raw else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard isDay(trimmed) else { return nil }
+        return trimmed
+    }
+
+    /// Cleans optional `occurred_start` / `occurred_end` bounds (`yyyy-MM-dd`), dropping an end date that falls before the start date.
+    package static func cleanOccurred(start: String?, end: String?) -> (start: String?, end: String?) {
+        let s = cleanDay(start)
+        let e = cleanDay(end)
+        if let s, let e, e < s { return (s, nil) }
+        return (s, e)
+    }
+
     package static func day(_ date: Date, calendar: Calendar = .current) -> String {
         let parts = calendar.dateComponents([.year, .month, .day], from: date)
         return String(format: "%04d-%02d-%02d", parts.year ?? 0, parts.month ?? 0, parts.day ?? 0)

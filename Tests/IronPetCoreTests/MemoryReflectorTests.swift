@@ -717,6 +717,80 @@ final class MemoryReflectorTests: XCTestCase {
         XCTAssertTrue(Config.load(from: file).config.memory.learnFromMeetings)
     }
 
+    // MARK: Occurred dates and late-arrival guard
+
+    func testParseReadsOccurredStartAndEndAndIgnoresMalformedDates() throws {
+        let json = """
+        {"notes":[
+            {"scope":"me","text":"User visited Tokyo.","replaces":[],"occurred_start":"2026-10-01","occurred_end":"2026-10-08"},
+            {"scope":"me","text":"User started a new role.","replaces":[],"occurredStart":"2026-09-15"},
+            {"scope":"me","text":"User prefers tea.","replaces":[],"occurred_start":"last week","occurred_end":"nope"}
+        ],"links":[]}
+        """
+        let parsed = try XCTUnwrap(MemoryReflector.parse(json))
+        XCTAssertEqual(parsed.count, 3)
+        XCTAssertEqual(parsed[0].occurredStart, "2026-10-01")
+        XCTAssertEqual(parsed[0].occurredEnd, "2026-10-08")
+        XCTAssertEqual(parsed[1].occurredStart, "2026-09-15")
+        XCTAssertNil(parsed[1].occurredEnd)
+        XCTAssertNil(parsed[2].occurredStart)
+        XCTAssertNil(parsed[2].occurredEnd)
+    }
+
+    func testFactListAnnotatesClaimsNewerThanIncomingDay() {
+        let newer = MemoryClaim(id: 1, ref: "claim_111111", entity: "person:ana", text: "Ana leads billing.", date: "2026-11-15",
+                                sources: ["chat:a"], invalidAt: nil, pinned: false, work: false)
+        let same = MemoryClaim(id: 2, ref: "claim_222222", entity: "person:ana", text: "Ana works in Madrid.", date: "2026-11-10",
+                               sources: ["chat:b"], invalidAt: nil, pinned: false, work: false)
+        let older = MemoryClaim(id: 3, ref: "claim_333333", entity: "person:ana", text: "Ana joined in 2024.", date: "2026-11-05",
+                                sources: ["chat:c"], invalidAt: nil, pinned: false, work: false)
+
+        let list = MemoryReflector.factList([newer, same, older], about: "Ana", incomingDay: "2026-11-10")
+        XCTAssertTrue(list.contains("- claim_111111: Ana leads billing. [stated 2026-11-15 — newer than this text; do not overwrite]"))
+        XCTAssertTrue(list.contains("- claim_222222: Ana works in Madrid."))
+        XCTAssertFalse(list.contains("claim_222222: Ana works in Madrid. [stated"))
+        XCTAssertFalse(list.contains("claim_333333: Ana joined in 2024. [stated"))
+    }
+
+    func testLateArrivingMeetingMarksNewerClaimInPromptAndCannotOverwriteItInCode() async throws {
+        let day15 = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 15, hour: 12)))
+        let day18 = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 18, hour: 12)))
+        clock = day15
+        _ = try store.replace([], with: "Ana leads billing.", scope: .people, person: "Ana", source: "chat:new", statedAt: day15).get()
+        let newer = try XCTUnwrap(store.claims(of: EntityMatcher.personID("Ana")).first)
+
+        // Three days later, a meeting from 2026-11-10 is processed.
+        clock = day18
+        let folder = try meeting("2026-11-10-1000", "Ana leads payments for Q4.")
+        // Even if the model ignores the prompt marker and tries to replace the newer claim:
+        answers = [notes("""
+        {"notes":[{"scope":"people","person":"Ana","text":"Ana leads payments for Q4.","replaces":["\(newer.ref)"],\
+        "reason":"Meeting says Ana leads payments","evidence":"Ana leads payments for Q4","occurred_start":"2026-11-10"}],"links":[]}
+        """)]
+        reflector.meetingSummaryWritten(folder, agent: "claude")
+        await digest()
+
+        XCTAssertEqual(prompts.count, 1)
+        XCTAssertTrue(prompts[0].contains("[stated 2026-11-15 — newer than this text; do not overwrite]"),
+                      "the prompt must warn the model that the existing claim is newer than the meeting")
+        XCTAssertEqual(claims(EntityMatcher.personID("Ana")), ["Ana leads billing."],
+                       "the late-arrival guard in code must keep the newer claim active")
+        let history = store.history(of: EntityMatcher.personID("Ana"))
+        XCTAssertEqual(history.map(\.text), ["Ana leads payments for Q4."])
+        XCTAssertEqual(history.first?.date, "2026-11-10")
+        XCTAssertEqual(history.first?.occurredStart, "2026-11-10")
+    }
+
+    func testDigestSavesOccurredDatesFromReflectorProposal() async throws {
+        chat("t1", [.init(kind: .user("I was in Lisbon from Oct 1 to Oct 5, 2026."))])
+        answers = [notes(#"{"notes":[{"scope":"me","text":"User visited Lisbon.","replaces":[],"occurred_start":"2026-10-01","occurred_end":"2026-10-05"}],"links":[]}"#)]
+        await digest()
+        let saved = try XCTUnwrap(store.claims(of: "me").first)
+        XCTAssertEqual(saved.text, "User visited Lisbon.")
+        XCTAssertEqual(saved.occurredStart, "2026-10-01")
+        XCTAssertEqual(saved.occurredEnd, "2026-10-05")
+    }
+
     private func me(_ text: String) throws -> MemoryNote {
         try store.replace([], with: text, scope: .me, person: nil, project: nil, source: "chat:x").get()
     }
