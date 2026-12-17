@@ -37,6 +37,10 @@ enum PreviewRenderer {
         let atlas = Atlas.loadDefault(sprite: sprite)
         let name = config.pet.name
 
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "desktop-capture" {
+            renderDesktopCapture(to: dir)
+            return
+        }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1,
            arguments[onlyIndex + 1] == "reply-draft" {
             renderReplyDraft(to: dir)
@@ -52,6 +56,11 @@ enum PreviewRenderer {
             }
             return
         }
+        // The notes of a meeting: in the recording bubble, empty and typed, and on the meeting's page.
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "meeting-notes" {
+            renderMeetingNotes(to: dir)
+            return
+        }
         // The Keep recordings row of the meeting settings, at its default (30 days) with no change log behind it.
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "keep-recordings" {
             let meetings = MeetingsAPI(recorder: MeetingController(), library: MeetingLibrary(root: sampleMeetings()))
@@ -59,6 +68,10 @@ enum PreviewRenderer {
                 render(Form { KeepRecordingsSection(meetings: meetings) }.formStyle(.grouped).frame(width: 560, height: 170).panel(), to: dir,
                        "settings-keep-recordings" + suffix, scheme: scheme)
             }
+            return
+        }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "desktop-triggers" {
+            renderDesktopTriggers(to: dir)
             return
         }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "dashboard-back" {
@@ -140,6 +153,19 @@ enum PreviewRenderer {
                 appName: "Slack", windowTitle: "ana (DM)")
             model.input = "summarize this"
             render(ChatView(session: model).frame(width: 520, height: 640).panel(), to: dir, "chat-selection-context" + suffix, scheme: scheme)
+        }
+        // A request the desktop agent handed over: the chip names the window without text, and the pill says where the request went.
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            let session = ChatSession(restore: false)
+            session.loadPreview(.done)
+            session.items.append(ChatSession.Item(kind: .user("check my email"), origin: ChatSession.voiceOrigin,
+                                                  selection: FrontSelection.handover(text: nil, appName: "Mail", windowTitle: "Inbox", note: nil)))
+            render(ChatView(session: Self.chatModel(session)).frame(width: 520, height: 640).panel(), to: dir, "chat-handover-chip" + suffix, scheme: scheme)
+            let pill = DesktopAgentPillModel()
+            pill.mode = .finished
+            pill.presence = .finished
+            pill.title = "Passed to Ghost"
+            render(DesktopAgentPillView(model: pill).padding(16), to: dir, "desktop-pill-passed" + suffix, scheme: scheme)
         }
         // A ~60 KB crash log pasted into the chat: over the paste limits, so the input shows an attachment chip.
         let pasted = ChatSession(restore: false)
@@ -625,6 +651,7 @@ enum PreviewRenderer {
             AppDelegate.desktopApprovalNotice(DesktopApproval(title: "press Return in Notes", detail: "The agent asked the Mac Studio to send the note.", runsOn: "Mac Studio"), decide: { _ in }),
             dismiss: {}, open: nil)
         render(PetScene(atlas: atlas, row: .waiting, frame: 0, bubbles: [remoteApproval]), to: dir, "approval-runs-on")
+        renderDesktopCapture(to: dir)
         let water = AutomationMigration.reminders[0]
         let reminder = BubbleDraft(id: "reminder", symbol: water.symbol, tint: .cyan, title: water.title,
                               subtitle: "Your agent is still working, good moment for it.", body: water.body,
@@ -850,6 +877,52 @@ enum PreviewRenderer {
         let file = dir.appendingPathComponent("\(name).png")
         try? rep.representation(using: .png, properties: [:])?.write(to: file)
         print("wrote \(file.path)")
+    }
+
+    /// The desktop agent's pill after a `capture`, and after a refused one. The picture is a made-up bar chart.
+    private static func renderDesktopCapture(to dir: URL) {
+        let chart = NSImage(size: NSSize(width: 640, height: 360), flipped: false) { rect in
+            NSColor(white: 0.97, alpha: 1).setFill()
+            rect.fill()
+            let heights: [CGFloat] = [0.35, 0.5, 0.42, 0.7, 0.62, 0.88]
+            for (index, value) in heights.enumerated() {
+                NSColor.systemBlue.setFill()
+                let left: CGFloat = 40 + CGFloat(index) * 100
+                let height: CGFloat = 290 * value
+                NSRect(x: left, y: 30, width: 70, height: height).fill()
+            }
+            return true
+        }
+        guard let tiff = chart.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return }
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            let model = DesktopAgentPillModel()
+            model.mode = .working
+            model.presence = .onTheWay
+            model.title = "Pasting the chart"
+            model.detail = "Attach the chart to the email to Leah"
+            model.captured = DesktopCapturePreview(thumbnail: png, line: "Captured the chart")
+            render(DesktopAgentPillView(model: model).padding(16), to: dir, "desktop-capture" + suffix, scheme: scheme)
+            let recording = DesktopAgentPillModel()
+            recording.mode = .working
+            recording.presence = .onTheWay
+            recording.title = "Recording 3 s\u{2026}"
+            recording.detail = "Attach a recording of the chart to the email to Leah"
+            render(DesktopAgentPillView(model: recording).padding(16), to: dir, "desktop-recording" + suffix, scheme: scheme)
+            let recorded = DesktopAgentPillModel()
+            recorded.mode = .working
+            recorded.presence = .onTheWay
+            recorded.title = "Pasting the recording"
+            recorded.detail = "Attach a recording of the chart to the email to Leah"
+            recorded.captured = DesktopCapturePreview(thumbnail: png, line: DesktopCaptureText.recordedLine(seconds: 3, label: "the chart"))
+            render(DesktopAgentPillView(model: recorded).padding(16), to: dir, "desktop-recorded" + suffix, scheme: scheme)
+            let refused = DesktopAgentPillModel()
+            refused.mode = .working
+            refused.presence = .onTheWay
+            refused.title = "Capturing the window"
+            refused.detail = "Attach the window to the email to Leah"
+            refused.captured = DesktopCapturePreview(thumbnail: nil, line: DesktopCaptureText.refusal("a private browser window is in that area, so nothing was captured."))
+            render(DesktopAgentPillView(model: refused).padding(16), to: dir, "desktop-capture-refused" + suffix, scheme: scheme)
+        }
     }
 
     /// A chat with every kind of background work, built from made-up events the way the adapter reports them.
@@ -1848,6 +1921,55 @@ enum PreviewRenderer {
             try? summary.write(to: url.appendingPathComponent("summary.md"), atomically: true, encoding: .utf8)
         }
         return root
+    }
+
+    /// Settings → Desktop agent → Triggers with three rules and with none, and the pill while a rule that sends counts down, light and dark.
+    private static func renderDesktopTriggers(to dir: URL) {
+        func api(_ rules: [DesktopTriggerRule]) -> DesktopAPI {
+            let desktop = DesktopAPI(service: DesktopService(DesktopService.Dependencies(privacy: CapturePrivacy())),
+                                     settings: SettingsAPI(store: ConfigStore(memory: Config())))
+            let store = DesktopTriggerRules(file: nil)
+            for rule in rules { _ = store.save(rule) }
+            desktop.triggerStore = store
+            return desktop
+        }
+        let rules = [
+            DesktopTriggerRule(trigger: .phrase("ship it"), action: .press("Send"), app: "com.apple.mail", appName: "Mail", lasts: .session, sends: true),
+            DesktopTriggerRule(trigger: .phrase("save it"), action: .key("cmd+s"), app: "com.apple.Notes", appName: "Notes", lasts: .always, sends: false, enabled: false),
+            DesktopTriggerRule(trigger: .phrase("next song"), action: .press("Next"), app: nil, appName: "any app", lasts: .always, sends: false),
+        ]
+        let model = DesktopAgentPillModel()
+        model.mode = .working
+        model.presence = .onTheWay
+        model.title = "Sending\u{2026}"
+        model.detail = "ship it"
+        model.countdown = 0.45
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(Form { DesktopTriggerSettings(desktop: api(rules)) }.formStyle(.grouped).frame(width: 560, height: 250).panel(), to: dir,
+                   "settings-desktop-triggers" + suffix, scheme: scheme)
+            render(Form { DesktopTriggerSettings(desktop: api([])) }.formStyle(.grouped).frame(width: 560, height: 170).panel(), to: dir,
+                   "settings-desktop-triggers-empty" + suffix, scheme: scheme)
+            render(DesktopAgentPillView(model: model).padding(16), to: dir, "desktop-pill-sending" + suffix, scheme: scheme)
+        }
+    }
+
+    /// The recording bubble with and without notes, and a meeting's page with notes.
+    private static func renderMeetingNotes(to dir: URL) {
+        let root = sampleMeetings()
+        let folder = root.appendingPathComponent("2026-11-16-0930")
+        let controller = MeetingController()
+        controller.loadPreviewRecording(folder: folder, appName: "Zoom")
+        let library = MeetingLibrary(root: root)
+        library.reload()
+        let api = MeetingsAPI(recorder: controller, library: library)
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(MeetingNotes.fileName))
+            render(MeetingView(controller: api).panel(), to: dir, "meeting-bubble-notes-empty" + suffix, scheme: scheme)
+            try? MeetingNotes.save("- ship Friday, not Monday\n- ask Ana about the pricing page\n- Settings stays its own window", in: folder)
+            render(MeetingView(controller: api).panel(), to: dir, "meeting-bubble-notes" + suffix, scheme: scheme)
+            render(TranscriptsView(meetings: api, focus: .constant("2026-11-16-0930")).frame(width: 640, height: 620).panel(), to: dir,
+                   "meeting-page-notes" + suffix, scheme: scheme)
+        }
     }
 
     /// An in-memory list with one task in each state, created at made-up times.

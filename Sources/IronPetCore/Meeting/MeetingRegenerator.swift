@@ -156,8 +156,11 @@ package final class MeetingRegenerator {
     package var meetingConfig: () -> Config.Meetings = { ConfigStore.shared.config.meetings }
     /// Runs the summary agent on a transcript and returns its answer. Tests replace it.
     package lazy var summarize: @MainActor (_ transcript: String, _ config: Config.Meetings, _ folder: URL, _ suggest: Bool) async throws -> String = { [weak self] transcript, config, folder, suggest in
-        try await MeetingSummaryRun.run(transcript: transcript, config: config, folder: folder, spawner: self?.spawner ?? UnsupportedProcessSpawner(), suggest: suggest)
+        try await MeetingSummaryRun.run(transcript: transcript, config: config, folder: folder, spawner: self?.spawner ?? UnsupportedProcessSpawner(), suggest: suggest,
+                                        agent: self?.findAgent(config.summaryAgent))
     }
+    /// Looks up the summary agent. Tests give a scripted one.
+    package var findAgent: (String) -> ACPAgent? = { AgentCatalog.agent(id: $0) }
     /// Called after the files were replaced.
     package var onReplaced: ((MeetingReplacement) -> Void)?
     /// The voices of meetings rebuilt in this session, by meeting id and transcript label (`Speaker 2`). They stay in memory
@@ -342,15 +345,17 @@ package final class MeetingRegenerator {
     }
 }
 
-/// Runs the summary agent once, the way the live recorder does: read-only, every permission refused.
+/// Runs the summary agent once, the way the live recorder does: read-only, every permission refused. The meeting's `notes.md` is read
+/// from `folder` and never written.
 @MainActor
 package enum MeetingSummaryRun {
-    package static func run(transcript: String, config: Config.Meetings, folder: URL, spawner: ProcessSpawner, suggest: Bool = false) async throws -> String {
-        guard let agent = AgentCatalog.agent(id: config.summaryAgent) else {
+    package static func run(transcript: String, config: Config.Meetings, folder: URL, spawner: ProcessSpawner, suggest: Bool = false,
+                            agent: ACPAgent?) async throws -> String {
+        guard let agent else {
             throw RegenerationError(message: "The summary agent \"\(config.summaryAgent)\" is not available. Pick another in Settings → Meetings.")
         }
         let runner = MeetingSummary.makeRunner(agent, spawner: spawner)
-        let turn = ACPTurn(prompt: MeetingSummary.prompt(transcript: transcript, suggest: suggest), preamble: nil, workspace: folder,
+        let turn = ACPTurn(prompt: MeetingSummary.prompt(transcript: transcript, notes: MeetingNotes.read(folder), suggest: suggest), preamble: nil, workspace: folder,
                            resume: nil, model: config.summaryModel, images: [], files: [])
         var tasks: [Task<Void, Never>] = []
         defer {

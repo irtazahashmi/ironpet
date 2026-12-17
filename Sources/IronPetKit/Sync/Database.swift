@@ -133,6 +133,9 @@ package final class Database {
         // Check the version before switching to WAL, because that switch rewrites the header of a file that is not in WAL mode.
         try Self.refuseNewer(writer, migrations)
         if path != nil {
+            // A new file gets incremental auto-vacuum, so free pages can go back to the file system. It only takes effect before the
+            // first table exists; an older file gets it once, from `compactHistory`.
+            if try writer.rows("SELECT 1 FROM sqlite_master LIMIT 1").isEmpty { try writer.script("PRAGMA auto_vacuum = INCREMENTAL;") }
             try writer.script("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA secure_delete = ON;")
         }
         try Self.migrate(writer, migrations)
@@ -190,6 +193,15 @@ package final class Database {
     package func checkpoint() {
         guard path != nil else { return }
         writeQueue.sync { try? writer.script("PRAGMA wal_checkpoint(TRUNCATE);") }
+    }
+
+    /// Rebuilds the file with `VACUUM` and sets its auto-vacuum mode (2 is incremental, 0 is none), so free pages are returned.
+    /// `VACUUM` cannot run in a transaction.
+    package func vacuumIncremental(autoVacuum: Int64 = Database.incrementalAutoVacuum) throws {
+        try writeQueue.sync {
+            try writer.script("PRAGMA auto_vacuum = \(autoVacuum);")
+            try writer.script("VACUUM;")
+        }
     }
 
     /// Runs `body` on the write queue inside one transaction. A throw rolls the transaction back and rethrows.

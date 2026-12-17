@@ -7,6 +7,13 @@ public protocol MeetingRecordingTransport: Sendable {
     func sendRecordingChunk(id: String, index: Int, data: Data) async throws
     /// Tells the Mac the recording has `count` chunks and is over. Throws a 409 while the Mac is missing some.
     func completeRecording(id: String, count: Int, startedAt: Date) async throws
+    /// True when `completeRecording` accepts a recording with notes and no audio (`count` 0). The Mac's endpoint needs 1 or more chunks
+    /// and carries no notes, so a recording sent there with no audio is dropped as before.
+    var acceptsNotesWithoutAudio: Bool { get }
+}
+
+extension MeetingRecordingTransport {
+    public var acceptsNotesWithoutAudio: Bool { false }
 }
 
 /// What the phone knows about one recording. The audio itself is in the chunk files next to `recording.json`.
@@ -80,6 +87,21 @@ public final class MeetingRecordingQueue: @unchecked Sendable {
         }
     }
 
+    /// Keeps the notes typed during recording `id` next to its chunks, so they survive the app being killed.
+    public func setNotes(_ id: String, _ text: String) {
+        lock.withLock {
+            guard read(id) != nil else { return }
+            do { try MeetingNotes.save(text, in: directory(id)) } catch {
+                NSLog("ironpet: cannot save the notes of a recording: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// The notes of recording `id`, empty when it has none.
+    public func notes(_ id: String) -> String {
+        lock.withLock { MeetingNotes.read(directory(id)) }
+    }
+
     /// Marks the recording as over. Its chunks are sent and then completed.
     public func stop(_ id: String) {
         lock.withLock {
@@ -132,7 +154,8 @@ public final class MeetingRecordingQueue: @unchecked Sendable {
         }
         // The recording may have grown or stopped while the chunks were going out.
         guard let latest = lock.withLock({ read(recording.id) }), latest.stopped, unconfirmed(latest.id).isEmpty else { return false }
-        guard latest.chunkCount > 0 else { discard(latest.id); return false }
+        // A recording with notes and no audio still becomes a meeting, so what was typed is not lost.
+        guard latest.chunkCount > 0 || (transport.acceptsNotesWithoutAudio && MeetingNotes.meaningful(notes(latest.id)) != nil) else { discard(latest.id); return false }
         do { try await transport.completeRecording(id: latest.id, count: latest.chunkCount, startedAt: latest.startedAt) } catch { throw MeetingUploader.classify(error) }
         discard(latest.id)
         return true

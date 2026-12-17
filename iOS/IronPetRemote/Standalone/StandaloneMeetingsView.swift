@@ -49,6 +49,11 @@ final class StandaloneMeetingsModel {
         reload()
     }
 
+    func saveNotes(_ id: String, _ notes: String) {
+        agent.meetings.setNotes(id: id, notes)
+        reload()
+    }
+
     func delete(_ meeting: LocalMeeting) {
         if let ref = meeting.ref { agent.meetingAudio.remove(ref: ref) }
         agent.meetings.delete(id: meeting.id)
@@ -85,6 +90,12 @@ struct StandaloneMeetingsView: View {
         List {
             Section {
                 recordButton
+                if model.recorder.currentID != nil {
+                    @Bindable var recorder = model.recorder
+                    TextField("Notes. The summary is built around them.", text: $recorder.notes, axis: .vertical)
+                        .lineLimit(3...8)
+                        .accessibilityIdentifier("meeting-recording-notes")
+                }
                 if let message = model.recorder.message { Text(message).font(.footnote).foregroundStyle(.orange) }
                 if model.needsModel {
                     Text("Download the speech model in Settings, Voice to turn recordings into transcripts. They wait here until then.")
@@ -151,6 +162,10 @@ struct StandaloneMeetingDetail: View {
     var devices: PhoneSessionDevices?
     @State private var naming: LocalMeeting.Speaker?
     @State private var name = ""
+    @State private var notes = ""
+    /// The text typed and not saved yet. It is saved once typing pauses, and when the page or the app goes away.
+    @State private var unsaved: String?
+    @Environment(\.scenePhase) private var scenePhase
 
     private static func clock(_ seconds: TimeInterval) -> String {
         let total = Int(max(0, seconds))
@@ -172,6 +187,11 @@ struct StandaloneMeetingDetail: View {
                 }
                 MeetingAudioSection(state: model.audioState(meeting, device: meetingDevice(meeting, devices)?.name),
                                     deviceSymbol: meetingDevice(meeting, devices)?.symbol)
+                Section("Notes") {
+                    TextField("What mattered to you", text: Binding(get: { notes }, set: { notes = $0; unsaved = $0 }), axis: .vertical)
+                        .lineLimit(2...12)
+                        .accessibilityIdentifier("meeting-notes")
+                }
                 Section("Summary") {
                     Text(meeting.summary ?? meeting.summaryError ?? "No summary.").accessibilityIdentifier("meeting-summary")
                 }
@@ -202,6 +222,16 @@ struct StandaloneMeetingDetail: View {
         }
         .navigationTitle("Meeting")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { notes = meeting?.notes ?? "" }
+        // Notes another device typed arrive by sync. Text being typed here is newer.
+        .onChange(of: meeting?.notes) { _, new in if unsaved == nil { notes = new ?? "" } }
+        .task(id: unsaved) {
+            guard unsaved != nil else { return }
+            try? await Task.sleep(for: .seconds(1))
+            if !Task.isCancelled { flushNotes() }
+        }
+        .onDisappear { flushNotes() }
+        .onChange(of: scenePhase) { _, phase in if phase != .active { flushNotes() } }
         .alert("Who is this?", isPresented: Binding(get: { naming != nil }, set: { if !$0 { naming = nil } })) {
             TextField("Name", text: $name)
             Button("Save") {
@@ -210,5 +240,11 @@ struct StandaloneMeetingDetail: View {
             }
             Button("Cancel", role: .cancel) { naming = nil }
         } message: { Text("The phone remembers this voice and labels it in later meetings.") }
+    }
+
+    private func flushNotes() {
+        guard let text = unsaved else { return }
+        unsaved = nil
+        model.saveNotes(meetingID, text)
     }
 }

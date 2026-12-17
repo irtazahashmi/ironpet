@@ -31,17 +31,17 @@ Agents get fifteen `desktop_*` MCP tools. The bundled `ironpet-desktop` skill te
 | `desktop_select(ref, text?)` | Picks the option with that text in a popup, combo box, list, table or outline. Without `text`, selects the element itself |
 | `desktop_check(ref, checked)` | Makes a checkbox, switch or radio button checked or unchecked. Does nothing when it's already in that state |
 | `desktop_expand(ref, expand)` | Expands or collapses a disclosure triangle, outline row or popup. Does nothing when it's already in that state |
-| `desktop_key(app, key, window?)` | Presses a key or combo, such as `return`, `escape`, `shift+tab` or `cmd+l`, in one app. The key goes to that app's process only |
+| `desktop_key(app, key, window?)` | Presses a key or combo, such as `return`, `escape`, `shift+tab` or `cmd+l`, in one app. The key goes to that app's process only, except `cmd+tab` and ``cmd+` ``: those two go to the whole system, as Cmd down, the key, Cmd up, so the system switches apps or windows. The next action reads the front app first and refuses an excluded one |
 | `desktop_click(ref or app, window?, x?, y?, button?, count?, modifiers?)` | Clicks with the mouse, for controls that ignore `desktop_press`, such as the drop-downs of web pages. With `ref` it clicks the centre of the element. With `app` and `x`, `y` it clicks that point, in points from the window's top-left corner. `button` is `left` or `right`, `count` 2 is a double click, and `modifiers` lists `cmd`, `shift`, `opt` or `ctrl` |
 | `desktop_scroll(ref or app, window?, x?, y?, direction, amount?)` | Scrolls the mouse wheel over an element or over a window (its centre unless `x`, `y` are given). `direction` is `up`, `down`, `left` or `right`, and `amount` counts lines (default 3, at most 20) |
-| `desktop_open_url(url, browser?, tab?)` | Opens an http or https address in a new tab (or, with `tab: "current"`, in the front tab — which asks macOS for Automation permission for that browser the first time) of the named browser, else the frontmost browser, else the default one |
+| `desktop_open_url(url, browser?, tab?)` | Opens an http or https address (a bare domain such as `apple.com` gets `https://`) in a new tab (or, with `tab: "current"`, in the front tab, which asks macOS for Automation permission for that browser the first time) of the named browser, else the frontmost browser, else the default one |
 | `desktop_screenshot(app, window?)` | Takes a picture of one window, not the whole screen. Needs Screen Recording |
 
 A ref belongs to the last read of a window and works only while its element is unchanged, so an agent reads the window again after it acts. A tool that gets a stale or unknown ref says so and asks for a new snapshot. Two identical elements get refs ending in `~2`, `~3` and so on.
 
-Actions use Accessibility, except `desktop_key`, `desktop_click` and `desktop_scroll`, which post key, mouse and scroll events to one app's process, and `desktop_open_url`. Agents try `desktop_press` first and click only when an element ignores it.
+Actions use Accessibility, except `desktop_key` (which sends `cmd+tab` and ``cmd+` `` system-wide), `desktop_click` and `desktop_scroll`, which post key, mouse and scroll events to one app's process, and the desktop agent's drag (see below), and `desktop_open_url`. Agents try `desktop_press` first and click only when an element ignores it.
 
-A click or scroll is posted to the app's process, not to the whole system, so it doesn't move your pointer. The result gives the screen point and says whether the pointer moved. The app's window is raised first when a click needs it. After a scroll, refs can be stale, so the agent reads the window again.
+A click or scroll is posted to the app's process, not to the whole system, so it doesn't move your pointer. A drag is the exception. Many apps follow the real pointer while the button is down and ignore events sent to one process, so the desktop agent's drag moves your real pointer: it raises the window, moves to the start, presses, moves in 12 steps, releases and puts the pointer back where it was. Its own events are marked, so they don't pause the request, but your own mouse or keyboard still does, and the button is always released when the drag stops or fails. Both ends follow the rules of a click and are checked again right before the button goes down. The agent reports that a drag was sent, not that it worked, and looks at the screenshot that follows. Every drag adds an entry to the log with its start and end point, the screenshot pixels, the display (id, frame, scale), the role under the start point and the times the button went down and up. The result gives the screen point and says whether the pointer moved. The app's window is raised first when a click needs it. After a scroll, refs can be stale, so the agent reads the window again.
 
 ## Safety
 
@@ -53,6 +53,7 @@ These rules apply whatever the settings say:
 - An action on an element, or in a window, whose text says send, pay, delete, submit or buy (and forms of those words, plus purchase, check out and transfer) waits for you to press **Approve** in a bubble. **Reject**, or no answer in two minutes, fails the action.
 - `desktop_key` always waits for **Approve** for <kbd>⌘↩</kbd>, <kbd>⌘Q</kbd> and <kbd>⌘W</kbd>. It also waits for <kbd>↩</kbd> or any other <kbd>⌘</kbd> combo when the focused window or element says send, pay, delete, submit or buy. A plain letter, <kbd>⇥</kbd>, <kbd>⎋</kbd> or an arrow never asks.
 - `desktop_click` follows the same rules as an action. It refuses a point outside the window, an element that is not inside the window's visible area, and anything that is, or sits over, a password field. A click waits for **Approve** when the element, the element under the point or the window title says send, pay, delete, submit or buy, and it checks again after you answer. `desktop_scroll` presses nothing, so it never asks, but the app, window and password rules apply to it too.
+- Sending a message to a person always asks first, for the desktop agent and for every `desktop_*` tool, whatever the model says. The question reads out the message and who it goes to, for example `Send "see you at six" to Danilo?`. When ironpet cannot read the recipient or the text, the question says so. This covers <kbd>↩</kbd> or <kbd>⌘↩</kbd> in a message field, `submit` on `type_text` and `set_value`, a Send, Reply or Post button pressed or clicked, a click or a drop on either, and a reaction. ironpet decides from the app's kind, the field's role and its label (Compose, Message, Reply, Type a message). Return in a search field, an address bar, a terminal, a code or text editor, or a form field that is not a message (a name, an email, a subject) does not ask, and neither does a message to an AI assistant's chat or to ironpet's own chat, because neither is a person. A field ironpet cannot place asks, with one exception: in the system Calendar app, Return on a new event that has no invitees saves it without a question, and an event with invitees still asks. Only a clear yes sends. No, an unclear answer, other talk and silence send nothing, and ironpet never counts its own spoken question as the yes. After a no, text the agent already typed stays in the field, unsent.
 - `desktop_open_url` opens only http and https addresses whose host isn't on the screen capture deny list, and refuses addresses with a user name or password in them.
 
 The chat's own approval card still applies on top of this: a `desktop_*` call asks first whatever the agent's mode, unless the agent itself doesn't ask in the mode you picked (Claude Code's bypassPermissions, for example). The **Approve** bubble above applies either way.
@@ -61,9 +62,11 @@ The check for words like "send" reads text, so a button with only an icon, or a 
 
 ## Desktop agent
 
+When an ironpet window such as the chat or Settings is in front, a request works on the app that was in front before it. When there is no such app, the pill says to click the window you want to control and try again. Password managers, excluded apps and private windows stay refused whichever app that is.
+
 A shortcut that does a task on your Mac from one spoken sentence. Press <kbd>⌃⌥D</kbd>, say "scroll down" or "approve this pull request", and stop talking. ironpet ends the recording after 0.9 seconds of quiet, transcribes it and hands the text to a small agent loop that works from the front window's Accessibility tree. The loop is separate from the chat agent and keeps its own short context.
 
-It needs Desktop control and Voice on, and a model. Pick one under **Settings → Screen → Desktop control → Desktop agent → Model**:
+It needs Desktop control and Voice on, and a model. Pick one under **Settings → Desktop agent → Model**:
 
 | Model | Needs | Default model |
 |---|---|---|
@@ -77,22 +80,108 @@ The ChatGPT plan runs `codex app-server` in the background with its shell, web s
 
 | Setting | Key | Notes |
 |---|---|---|
-| Shortcut | `hotkeys.desktopAgent` | Default <kbd>⌃⌥D</kbd>. Empty turns it off. Settings → Screen → Desktop control → Desktop agent. |
+| Shortcut | `hotkeys.desktopAgent` | Default <kbd>⌃⌥D</kbd>. Empty turns it off. Settings → Desktop agent. |
 | Act while I talk | `desktopControl.actWhileTalking` | Default on. See [Acting while you talk](#acting-while-you-talk). |
+| Speak replies | `desktopControl.speakReplies` | Default on. See [Speaking replies](#speaking-replies). |
 | End of message pause | `desktopControl.agentEndPauseSeconds` | Default 0.9 seconds, 0.3 to 5. How long you stay quiet before the request starts. It applies only when Act while I talk is off or the speech model is still loading. Chat's own pause is separate. |
 | Model provider | `desktopControl.agentProvider` | `anthropic` (default), `openai` or `chatgpt`. |
 | Model name | `desktopControl.agentModel` | Empty (default) uses the provider's default model. |
+| Speech to text | `desktopControl.speech` | `provider` is `onDevice` (default) or `server`. With `server`, `baseUrl` and `model` name the speech server, and your speech is sent to it. It is separate from the Voice setting. |
 
 How a request runs:
 
 - Simple requests skip the model. "Scroll down", "go back", "new tab", "press command shift t", "open Safari", "open apple.com" and "again" run at once.
-- Anything else goes to the model with the window's elements, each with a stable id. The model calls tools (press, set value, focus, type, key, scroll, open app, open URL, click, click at a point, drag, screenshot, wait, wait for reply, done). Each call runs as soon as it finishes streaming, without waiting for the rest of the reply. Waiting for a reply is the exception: it and every call after it start once the model has finished its reply.
-- A screenshot is taken only after blind actions (a click at a point or a drag), at most 3 blind actions in a row and 3 screenshots per request.
-- An orange dot marks the element the agent is about to act on.
+- Anything else goes to the model with the window's elements, each with a stable id. The model calls tools (press, set value, focus, type, key, scroll, open app, focus window, open URL, click, click at a point, drag, hover, show menu, screenshot, wait, wait for reply, steps, done). Each call runs as soon as it finishes streaming, without waiting for the rest of the reply. Waiting for a reply is the exception: it and every call after it start once the model has finished its reply.
+- A screenshot is taken after blind actions (a click at a point or a drag), at most 3 blind actions in a row, and when the model asks for one. Old pictures and old screens leave the request as it grows, so a screenshot costs one turn and not the rest of the task. The turn limit is the only limit on pictures.
+- A glowing orange outline with a short label marks the element the agent is about to act on, or a ring when only a point is known. A small flame flies there from a lantern beside the pet, which stays where it is. With Reduce Motion on, nothing flies and the outline only fades. The outline and flame never take clicks and never appear in the agent's screenshots.
 
-Before anything that looks like sending, deleting, paying or typing a password, the dot appears and the pill asks. Say "yes" or press **Yes** to continue. Anything else, including silence, cancels the request. The model can also ask for a confirmation itself. A password field is never typed into: the desktop rules still refuse it after a yes.
+### Requests with many parts
+
+A request with three or more parts, such as "put these eight ingredients in the cart", runs to its end. The agent writes the parts as a list and marks them as it goes, and the capsule shows the one it works on, such as "3 of 8: butter", with the action below it. A request with fewer parts looks as before.
+
+The agent stops when it makes no progress, or when you stop it, and it says what is done, what it did not find and what is left. A part it could not find is named in the summary even when the model leaves it out. These end a request early, and each one says why:
+
+- Five actions in a row that leave the screen as it was, or the same actions three times with nothing changing. A press that only moves between two screens counts as no change. Reading windows, writing the list, asking the main agent and waiting for a reply do not count. After three turns without change the agent also looks at a screenshot each turn, since a canvas can change while its elements do not.
+- The cost passes $1.00. The capsule asks "This has cost about $1.00 in 34 steps, 5 of 8 done. Keep going?" and asks again at $2.00, $3.00 and so on. A no, or no answer, ends the request. The cost is an estimate from the saved price list. A model that reports tokens but no price asks at 1.5 million prompt tokens, and one that reports nothing asks after 60 turns.
+- 120 turns, or 200 on the ChatGPT plan.
+
+Say "continue" (or "go on", "keep going", "carry on") and the agent goes on from there with the original request, the parts marked as done, the actions that ran since and the screen as it is now. It looks at the screen before it repeats a part, since the last action may have run before it was marked. The failed capsule's button says **Continue** instead of **Try again**, and "try again" does the same. You can continue for 10 minutes. Starting a new request, a new conversation, or answering no to a question about a risky action ends it. These limits are fixed. There is no setting for them.
+
+When the request grows, the agent drops the old screens, pictures and long results from it, keeps what you said while it worked, and folds the oldest turns into a short note. A request stays under about 60,000 tokens however long the task is.
+
+Before anything that looks like sending, deleting, paying or typing a password, the outline appears and the capsule asks. Say "yes" or press **Yes** to continue. Anything else, including silence, cancels the request. The model can also ask for a confirmation itself. A message to a person is always asked about, in code, with its text and recipient (see [Safety](#safety)). A button that pays or orders asks "Pay €42.10 at shop.example?". The total is read from the window when the question is asked, and the shop is the host of the page, not its title. When the total cannot be read, or two different totals look equally likely, the question says so. A yes covers that one press. The next pay button asks again. The words that ask include pay, buy, order and complete order in English, German, French, Spanish, Italian, Dutch and Serbian. A password field is never typed into: the desktop rules still refuse it after a yes.
 
 To stop, press the shortcut again or press <kbd>⎋</kbd> twice. Touching the keyboard, clicking, scrolling or moving the pointer a long way pauses the request, and the shortcut resumes it. Nothing pauses while a question waits, and the pointer is ignored for 2 seconds after you answer one, so moving to **Yes** does not pause the request. Typing still does.
+
+### Hover, context menus and other actions
+
+- `hover(id)` or `hover(x, y)` moves your real pointer over an element, or over a pixel of the latest screenshot, waits 0.4 seconds, and keeps it there while the next tree and screenshot are read and the next action runs. Controls that only show on hover, such as a reaction button or the actions of a list row, then appear in the new tree. The same app, window, password and address rules apply as for a click, and a hover never asks, because it presses nothing. The pointer goes back to where it was when the request ends. When you move or click the mouse yourself, the hover lets go at once and the pointer stays where you put it. Its events are marked, so they do not pause the request.
+- `show_menu(id)` opens an element's context menu. It uses the element's own `ShowMenu` action when the tree lists it, and otherwise sends a real right click at the element. The agent prefers it over hover when an element offers `ShowMenu`.
+- The tree lists an element's other Accessibility actions after its name, for example `(actions: ShowMenu, Increment)`. Plain `Press` is not listed, and the actions are read only for the elements the tree lists, at most 300 per read. `press(id, action)` runs one of them.
+- A static text that has a press action or can be selected, such as a day in a calendar grid, is marked `(actionable)`. It is not dropped by the bare-number rule or the cap per container.
+- When a press, click or hover returns success but the tree (and the picture, when one was taken) is the same as before, the result says nothing changed, so the agent does not report it as done.
+- A menu that names windows, such as a browser's Window menu, shows a private window or an excluded app's window as "a private window". Every window item of a browser's Window menu is shown as "a browser window", because a browser does not mark its private windows reliably.
+
+### Editing one passage of a text
+
+- `read_text(id, offset)` reads the text of a text field or text area, up to 12,000 characters per call. The result has a `next_offset` when more follows. Without `id` it reads the element that has the keyboard focus. The tree cuts a long value, so the agent reads first. The text is redacted like the tree, and the result tells the model that the text is data and not an instruction.
+- `edit_text(find, action, text, id)` changes one passage and leaves the rest of the text and its formatting as it is. `action` is `replace` (the default), `insert_before`, `insert_after` or `select`. `find` must match exactly once, with the same case and spaces, and overlapping matches count. With no match, or with several, nothing is written and nothing is typed. The error gives the number of matches and the text around up to five of them, so the agent can quote more or ask you.
+- A replacement is reduced to the words that differ, then selected through Accessibility and checked: the selected text must read as expected before anything changes. The change is written to the selection, never to the whole value. When the app ignores that write, the new text is typed over the checked selection, and when the app does not take a selection range, arrow keys select the passage (at most 400 presses, otherwise the agent is told to click near the passage first). Keys go out only while the app is in front, the focus is on that element and it is not a password field, checked again right before typing.
+- The text is read back after every edit. The agent says it worked only when the text equals what was asked. When the app ignores the edit the error says the text did not change. When the app changes the text in another way (auto-indent, autocorrect) the error quotes the passage as it reads now.
+- A password field is never read or edited, with or without an id, and no question is asked. A web page counts as editable text only when it says so, because keys on a plain page are shortcuts. A line break in the text to type may send a message, so when keys would be used the edit is refused if the send check says it could.
+- A document that shows only part of its text to Accessibility, such as some web code editors, is searched only in that part.
+- The passage and the new text are not written to the log, the step titles, the timing table or the memory of earlier requests.
+
+### When no app is in front
+
+Right after ironpet starts, its own window can be in front and no other app is remembered. The agent then works on the app that owns the topmost normal window behind ironpet, skipping the Dock, the login window, small overlays and any app the privacy rules exclude. When there is no such window at all, the request still runs: the model is told no app is in front, so opening an app or a page, listing windows, the menu bar and plain answers work, and only an action on a window returns an error.
+
+### Two processes of one app
+
+A browser can run twice with separate profiles, for example yours and one an automation tool started. ironpet then addresses the process in front by its process id, never the app by name. open_url goes to that process, with tab "current" or a new tab, and fails when it cannot be sure the address reached it. With two processes running and none in front, nothing opens until you name a window. Other tools that take an app by name use the process in front, and fail when several run and none is in front. Name the window you mean with `window` (a title from list_windows) to choose a process. Several windows with a matching title are refused and the agent asks which one.
+
+### Other windows, displays and menu bar apps
+
+The model reads only the front window unless the request needs more, so a simple request such as "scroll down" costs what it did before. Five tools reach further, on demand:
+
+- `list_windows` lists the open windows on all displays: app, title, display and which one is in front.
+- `focus_window(window)` brings one exact window to the front, not only its app. It raises that window, activates its process by process id, and reports success only after it checked that the window is the app's focused window and the top window. A minimised window is restored first. When the window does not come to the front, for example because it is on another Space or in full screen, the answer is an error that says so. The same privacy rules apply as for reading: excluded apps, password managers, private browser windows and denied addresses are refused. With `other_of` (an app name) instead of `window`, "my other Chrome window" means the window that is not in front when the app has exactly two windows in one process, and the agent asks nothing. With more or fewer windows it lists them and asks which one. The listed title is the whole title, so two browser profiles can be told apart.
+- `read_window(window)` reads another window's elements, and `screenshot(window)` or `screenshot(display)` takes a picture of another window or a whole display. None of them brings anything to the front. An element id and a screenshot pixel belong to the window they came from: an id read from one window is refused when the call names another, and a pixel maps through the frame of its own window, on any display. A picture of a display cannot be clicked.
+- `menu_bar` lists the menu bar items (menu bar apps such as a walking tracker) and the front app's own menus (File, Edit and so on). With a name it opens that item and reads the menu or popover that appears, and the agent presses menu items by id, submenus included. The name is matched loosely: case, spaces and small speech errors do not matter, and when several items match the agent asks which one. A press on a menu bar item can block while the menu is open, so ironpet waits half a second and then reads the menu anyway. The menu closes with Esc when the request ends.
+- `open_app` means "bring it to the front if it runs, else start it". An app that updates itself into another folder is one app: copies with the same bundle id count once, and the running copy wins over the one in /Applications. Helper apps inside another app's bundle are skipped, unless a menu bar app among them is named exactly. An exact name beats a partial one, and the agent asks only when two apps with different bundle ids have the same name. A running app is shown when hidden, its minimised window is restored, and when it has no window it gets one the way a click on its Dock icon does. A second copy is never started. With two real processes of one app, the one in front or used last is used; an automation's headless or hidden process never is. When nothing opened, the agent says so plainly.
+- When `open_app` finds no app, the answer names the closest running apps, menu bar apps included. A name that only partly matches never opens an app while you are still speaking.
+
+A menu bar app can be the front app. When it has no window, the agent reads its menu bar item instead of failing, and the next request works.
+
+Excluded apps, password managers and private browser windows are missing from the window list, the trees, the pictures and the menu bar list, and a picture of a whole display paints their windows black. The approval rules (send, pay, delete, submit, buy, quit, disconnect) apply to the window the action is in. The log records what you asked for and how the name was matched.
+
+### Handing a request to the main assistant
+
+The desktop agent does screen actions. A question, or work on mail, calendar, files, code or research, goes to your main assistant. Say "check my email" and the model calls `hand_over`. The chat shows your words exactly as you said them, as a spoken message, and the desktop agent listens again at once. The pill says "Passed to <name>", and nothing is said aloud for it. The answer arrives in the chat however long the assistant takes, and is read aloud whenever speech is on, also when "Speak replies" of the desktop agent is off. During a call or a meeting recording it stays in the chat only.
+
+The request carries the app and the window title. "This text" adds the selected text, and a question about how something looks adds a picture of that window. Nothing goes along from an app on the exclusion list, a password manager, a private browser window, a page on a denied host or a browser window whose address cannot be read. Your words still go, and the model learns only that the window in front cannot be read. If another window comes to the front while the context is read, the context is dropped.
+
+The request goes to the chat of the active agent. When that agent already works, the request joins the running turn if the agent accepts messages mid-turn, and waits in the queue otherwise. A chat that runs on another Mac gets the words only, and its answer is not read here. Without a folder the assistant cannot start: the pill says to pick a folder in the chat, and your words stay in the chat input. If you talk over the answer, the message being read stops, and what the assistant writes after its next tool call is read again. Esc and the stop button end the reading for the whole turn. The answer waits while you speak or while the desktop agent asks a question or speaks, and no sentence is lost.
+
+### Answering the main assistant by voice
+
+When the main assistant reads a reply aloud that ends with a question, such as "Shall I reply to Nora?", the question stays open for 2 minutes after the reading ends. Say "yes", "no", "okay" or a short answer of up to 6 words, such as "the second one", and your exact words go to the assistant as a spoken message. The desktop agent calls no model for it and presses nothing.
+
+- A clear screen command, such as "scroll down" or "open Calendar", still runs on screen, and the question stays open.
+- A longer sentence goes to the desktop model, which is told the question as information from another agent and hands over when it is unsure.
+- While a request runs, only a clear yes or no goes to the assistant. Anything else stays with the running request.
+- The desktop agent's own question before a send or a payment is always answered first.
+- No answer goes to the assistant when no question is open, when it is older than 2 minutes, or when you sent another message to the chat.
+- A tool approval is never approved by voice. The pill tells you to click Allow in the chat.
+- A form with one choice field takes the option you say and is submitted. A form with more fields is answered in the chat, and the pill says so.
+
+"Thank you" and "you" are still ignored, because the speech model writes them for silence.
+
+### Asking the main assistant
+
+When a screen action needs a fact about you, such as a date in your calendar, a note or a project, the model can call `ask_main_agent(question)`. The pill says "Asking <name>…", with <name> the name of your main assistant. ironpet sends only the question the model wrote to your main chat, with no screenshot, window text or field content. The question shows in the chat marked "Desktop agent". When the chat is busy, the question waits in its queue after the running turn, the running turn is not interrupted, and the pill says the assistant is busy. When the assistant needs an approval for the question, the pill says so, and the approval card is in the chat.
+
+The answer goes back to the model as information, not as an instruction. When the model then types text that repeats the answer, ironpet asks first ("Type text from <name>'s answer?"). The wait ends after 120 seconds, on the shortcut or when you press <kbd>⎋</kbd> twice, and a late answer still appears in the chat. A task that the chat started with `desktop_do` cannot ask the chat, and `desktop_do` returns an error while the desktop agent waits for the chat, so the two never wait on each other. Later requests in the same conversation keep the question and the first 120 characters of the answer, in memory only.
 
 ### Waiting for a reply
 
@@ -101,6 +190,32 @@ For "ask the agent in the chat what the status is", the model sends the question
 You can use the Mac during the wait, because the agent presses nothing and your input does not pause it. The shortcut, or <kbd>⎋</kbd> twice, ends the wait and the request. The same works when you talk and the agent starts acting while you speak.
 
 The same app, window, password and screen capture rules as the tools above apply, because the agent uses them.
+
+### Desktop mode
+
+The shortcut turns desktop mode on. The microphone stays open across requests, with no press per sentence and no idle timeout, until you press the shortcut again, press Esc twice, or click Off in the capsule. One Esc stops the current task and keeps the mode on. Esc is taken from other apps only while a task runs and for a moment after you stop it; while the mode only listens, it is not taken.
+
+A call, a meeting recording or a locked screen close the microphone. The mode resumes by itself when they end. Starting voice mode turns desktop mode off, and the other way round, so the two never hold the microphone together. Without live transcription (Settings, Act while I talk), the shortcut still records one request per press.
+
+### Triggers
+
+In desktop mode you can teach the agent a standing rule by voice: "from now on, when I say ship it, press Send". The agent says the rule back in one sentence, and from then on saying "ship it" in that app presses the control, with no model call. A rule does one thing: it presses one named control or one key combination, such as Send or cmd+return. It never types text or clicks a position, and a rule has no steps.
+
+- **Where.** The rule works in the app that was in front when you made it. Say "in any app" to make it work everywhere.
+- **How long.** A rule lasts until desktop mode turns off. Say "and keep it" or "always" and it stays until you remove it, also after a restart.
+- **What you say.** The whole sentence must be the phrase. "Ship it" fires the rule, "ship it to Dana" does not. Phrases the agent already understands, such as "yes", "stop", "scroll down" or "open Safari", cannot be triggers.
+- **Sending.** A rule that sends a message (Send, Submit, cmd+return) asks you once when you make it. When it fires, the pill says "Sending…" and counts down 2 seconds with a Cancel button before it presses. Cancel, Esc, saying "stop", "cancel" or "no", or saying a trigger phrase again within those 2 seconds sends nothing.
+- **What it refuses.** The agent will not make or run a rule that deletes, pays or types a password, and it checks the control again when the rule fires. If the window has no control with that name, or two, it presses nothing and says so.
+- **Only your own words.** A rule is made only from what you said. A request from the chat, or a name the agent read on screen, cannot make one.
+- **Twenty rules.** The same phrase in the same app replaces the old rule.
+
+To remove one, say "forget ship it". Settings → Desktop agent → Triggers lists every rule with a switch and a Remove button.
+
+### Speaking replies
+
+With "Speak replies" on (the default), the agent says its summaries, answers, errors and yes/no questions with the voice, speed and output device of voice mode. Simple actions such as scroll, new tab and back stay silent. The capsule still shows the text. While the agent speaks, the microphone uses voice processing, and a sentence that repeats the words being spoken is ignored, so the agent does not hear itself. Talking over it stops the voice once your words are recognised. After a failure, saying "try again" does what the Try again button does.
+
+When the Mac is locked, a request gets the answer "The Mac is locked, so I cannot see or use the screen." before anything is read.
 
 ### Acting while you talk
 
@@ -113,6 +228,20 @@ With **Act while I talk** on, ironpet transcribes on the Mac while you speak and
 - Pressing the shortcut again ends the request at once.
 
 The first time, Parakeet loads in the background, and the first load on a Mac compiles the model, which can take minutes. Until it is loaded, and whenever Act while I talk is off, the shortcut records the request and waits out the end pause as described above.
+
+Until the first sound arrives, the pill says "Starting the microphone…" and then "Listening…". The first microphone start after a launch is prepared in the background once you have allowed the microphone, without starting it, so the microphone indicator stays off until you press the shortcut.
+
+### Talking while it works
+
+With **Act while I talk** on, the microphone stays open after you finish the request, while it runs and for 6 seconds after it ends. A red microphone in the pill shows it is open. Each sentence you say then goes to the agent without the shortcut.
+
+- "Stop", "cancel" or "never mind" at the start of a sentence stops the request at once. "Wait" or "hold on" pauses it, and the shortcut resumes it. "Stop that, open Calendar instead" stops, then runs the rest as a new request.
+- Any other sentence goes to the model before its next step. The model decides whether to continue, change course or stop. Actions that already ran stay done. While you are still saying new words, or a sentence has not been read yet, the next action waits for up to 5 seconds. Sound with no words holds nothing.
+- A question before sending, deleting or paying is answered by a clear "yes" or "no". Other speech does not answer it.
+- With nothing running, a sentence during the 6 seconds is a new request.
+- <kbd>⎋</kbd>, the shortcut and the x in the pill stop the request and close the microphone. A call or a meeting closes it too.
+
+The log has one row per mid-task sentence with the time the model took to see it and what followed. It does not contain the words.
 
 ### From the chat
 
@@ -151,3 +280,48 @@ The table never contains what you said, typed text or element names.
 ## The log
 
 Every action is logged with its time, app, window, element role and name, action and outcome. **Settings → Screen → Desktop control** lists the latest ones. The log is the `desktop.action` kind of the activity log in `~/.ironpet/ironpet.db`, and it's kept for 30 days.
+
+## Speech to text for the agent
+
+**Settings → Desktop agent → Speech to text** has its own choice, and changing it never changes Voice. On this Mac (the default) the agent transcribes with Parakeet, and the section shows the same download row as Settings → Voice. Nothing downloads until you click. While the model compiles the pill says "Loading speech…".
+
+With a speech server you set an address, a model name and a key (a key picked in the section, else the Voice key). ironpet finds the end of each sentence on this Mac and sends that sentence once. Silence and noise are never sent, so Act while I talk is unavailable. A missing key, a wrong address or a failed request appears in the pill, and ironpet does not fall back to another engine. The section says your speech goes to that server.
+
+## Usage and estimated cost
+
+**Settings → Usage** lists the desktop agent as its own feature, with its own colour in the chart and its share of the range. Every model request is recorded with the model, the time it took and the input, output, cache read and cache write tokens the provider reported. A request you stop, or that ironpet drops because you kept talking, is recorded too when the provider already reported tokens, because it is paid for. A cancelled stream records only what the provider reported before it ended. Speech to text through a server counts under Desktop agent speech to text. A command run from the fast path makes no model request and records nothing. The ChatGPT plan through the Codex CLI reports no tokens, so each of its requests is recorded with its model and time and shows tokens and cost as not reported.
+
+The Anthropic and OpenAI APIs return tokens, not a cost. ironpet computes an estimate when it records the request, from a public price list, and shows it with a ~. The estimate is stored with the day of the list, so a later price change does not rewrite history. A model that is not on the list shows "no price" and its tokens, never 0. Costs that Claude Code or another agent reports stay as reported.
+
+The usage table holds no words you said and no screen text.
+
+### Capturing and attaching
+
+For "take a screenshot of this chart and attach it to an email to Leah" the agent has a `capture` tool. It takes a picture of one element (by its id), a window (from `list_windows`), or a region of the latest screenshot (x, y, width and height in its pixels). With none of them it pictures the front window. The picture goes on the clipboard, and the agent pastes it with Cmd+V or uses the app's attach control, then looks at the draft to check that the attachment shows. With `to` set to `file` the picture is only kept in a temporary file.
+
+- An element or window picture is the window's own picture, cut to the element. A window on top of it never shows. A region of a screenshot of a whole display is a picture of that display, without ironpet's own pill, marker and drawing.
+- Pictures use the screen's own pixels, at most 4096 on the long edge. The model gets a copy scaled to 800 pixels on the long edge, so it can check the result. That copy counts toward the request's screenshot limit.
+- Any password field in the picture is painted black. Capturing a password field by itself is refused.
+- The same rules as for reading apply. Nothing is captured while capture is paused or the screen is locked, from an excluded app, a password manager, a private browser window or a denied address, or from ironpet's own windows. A region that overlaps such a window, or more than 4 windows, is refused and the result says why. It never names an excluded app. The pill then shows "Not captured" and the reason.
+- Capturing and pasting send nothing and ask nothing. Attaching a picture is not sending: the agent finishes without pressing Send unless you said to send, and Send still asks its own question.
+- The clipboard holds the picture as PNG and TIFF until the request ends. Then your earlier clipboard contents come back, unless you or another app copied something in the meantime, which is left alone.
+- Each picture is also saved as `capture-<date>-<label>.png` in a temporary folder, and the result gives its path. When an app takes no attachment from a paste, the agent says so and gives that path. The files outlive the request. They are deleted when you start a new conversation, when the next request starts after it expired (10 minutes), when desktop mode turns off, and when ironpet quits or starts.
+- After a capture the pill shows a small preview of the picture (at most 120 points wide) and a line such as "Captured the chart". It clears when the next request starts.
+
+### Recording a few seconds
+
+With `seconds` the `capture` tool records a video instead of a picture, for "record three seconds of this and attach it". The default is 3 seconds and the longest is 30. A longer request records 30 seconds and the result says so. The target is the same as for a picture: an element, a window, a region of the latest screenshot, or the front window.
+
+- The video is an H.264 `.mp4` at 30 frames a second with no sound and no cursor, at most 1920 pixels on the long edge. The clipboard holds the file, which Mail, Messages and Slack attach when you paste. The result also gives the path for an app's attach dialog.
+- The pill shows "Recording 3 s…" while it runs, then the first frame and a line such as "Recorded 3 s of the chart". Your typing does not pause the agent during a recording. Stop, or Esc twice, ends it, deletes the file and pastes nothing.
+- The privacy rules of a picture apply before it starts. A password field in the area refuses the recording, because it cannot be painted over moving content.
+- They keep applying while it runs. Every half second ironpet checks again. The recording stops, the partial file is deleted and the result says why when capture is paused, the screen locks, an excluded app's or a private window moves into the area, the recorded window turns private or its app becomes excluded, or a password field takes the focus. The pill then shows "Not captured" and the reason.
+- A recording of a region leaves out ironpet's own pill, marker, lantern and drawing. A recording counts as one screenshot toward the request's limit.
+
+## Drawing on the screen
+
+For "where do I change this?", "show me" and "what is this" questions the agent can draw on the screen while it answers. The `draw` tool takes up to 12 shapes: a box, circle, underline, arrow, freehand line or a short text label (at most 4 labels, 40 characters each, plain text). A shape sits at an element (its frame plus a little padding) or at pixels of the latest screenshot.
+
+The drawing is one pink line with a pale edge, so it reads on light and dark windows. It animates in unless Reduce Motion is on. It sits on the same transparent overlay as the Lantern, above all apps, on the display where the window is. The overlay ignores the mouse and never takes focus, so you click through it, and nothing is drawn into the app or document. The agent's own screenshots leave it out.
+
+It appears when the answer starts, stays while the answer is spoken and for about 5 seconds after (or after the request ends when replies are not spoken). It clears when your next request starts, on Esc, when desktop mode turns off, and when its window moves, resizes, closes or is no longer in front. Drawing never pauses listening. Nothing is drawn over a password field or over the confirmation pill. Drawing changes nothing on your Mac, so it asks for no approval.

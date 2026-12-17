@@ -6,6 +6,7 @@ import IronPetKit
 /// cannot be recorded.
 package enum UsageFeature: String, CaseIterable, Codable {
     case chat, automations, jobs, voiceMode, meetingSummary, voiceTranscription, meetingTranscription, memory, taskScan, replyDraft, journal, inboxReview
+    case desktopAgent, desktopTranscription
 
     package var title: String {
         switch self {
@@ -21,15 +22,18 @@ package enum UsageFeature: String, CaseIterable, Codable {
         case .replyDraft: return "Reply drafts"
         case .journal: return "Journal"
         case .inboxReview: return "Inbox review"
+        case .desktopAgent: return "Desktop agent"
+        case .desktopTranscription: return "Desktop agent speech to text"
         }
     }
 
     /// Agent features count turns and report tokens and cost. Transcription features count requests and report audio seconds.
-    package var isTranscription: Bool { self == .voiceTranscription || self == .meetingTranscription }
+    package var isTranscription: Bool { self == .voiceTranscription || self == .meetingTranscription || self == .desktopTranscription }
 }
 
 /// One agent turn or one transcription request. A nil number means the agent or provider did not report it, which is
-/// different from zero. ironpet never estimates a missing number.
+/// different from zero. ironpet never invents a missing number. A cost is either what the agent reported, or an estimate from a public
+/// price list, which carries `priceDate`.
 package struct UsageEvent: Equatable {
     package var at: Date
     package var feature: UsageFeature
@@ -45,10 +49,13 @@ package struct UsageEvent: Equatable {
     package var audioSeconds: Double?
     package var cost: Double?
     package var currency: String?
+    /// The day of the price list an estimated cost came from. Nil for a cost the agent reported.
+    package var priceDate: String?
 
     package init(at: Date = Date(), feature: UsageFeature, model: String, duration: TimeInterval? = nil, inputTokens: Int? = nil,
          outputTokens: Int? = nil, cacheReadTokens: Int? = nil, cacheWriteTokens: Int? = nil, totalTokens: Int? = nil,
-         audioSeconds: Double? = nil, cost: Double? = nil, currency: String? = nil) {
+         audioSeconds: Double? = nil, cost: Double? = nil, currency: String? = nil, priceDate: String? = nil) {
+        self.priceDate = priceDate
         self.at = at
         self.feature = feature
         self.model = model
@@ -79,8 +86,10 @@ package struct UsageRow: Equatable, Identifiable, Codable {
         cacheWriteTokens: Int? = nil,
         totalTokens: Int? = nil,
         audioSeconds: Double? = nil,
-        cost: Double? = nil
+        cost: Double? = nil,
+        priceDate: String? = nil
     ) {
+        self.priceDate = priceDate
         self.feature = feature
         self.model = model
         self.currency = currency
@@ -107,6 +116,8 @@ package struct UsageRow: Equatable, Identifiable, Codable {
     package var totalTokens: Int?
     package var audioSeconds: Double?
     package var cost: Double?
+    /// Set when some of the cost is an estimate from a price list. The latest price day in the row.
+    package var priceDate: String?
 
     package var id: String { "\(feature.rawValue)|\(model)" }
 }
@@ -170,6 +181,7 @@ package final class UsageStore: @unchecked Sendable {
         // Numbered 430, not 101: the database has one version for every feature (see `AppMigrations`), and installs were already at
         // 422 when this was added, so a number at or below that never runs on them. Keep it above every other migration.
         .init(430, "usage: correct chat cost recorded from a resumed session's lifetime total", sql: UsagePricing.correctionSQL),
+        .init(648, "usage: the price day of an estimated cost", sql: "ALTER TABLE usage_events ADD COLUMN price_date TEXT;"),
     ]
 
     private let database: Database
@@ -201,11 +213,11 @@ package final class UsageStore: @unchecked Sendable {
                 try database.write { db in
                     try db.execute("""
                         INSERT INTO usage_events(at, feature, model, duration, input_tokens, output_tokens, cache_read_tokens,
-                                                 cache_write_tokens, total_tokens, audio_seconds, cost, currency)
-                        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                                 cache_write_tokens, total_tokens, audio_seconds, cost, currency, price_date)
+                        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """, [event.at.timeIntervalSince1970, event.feature.rawValue, event.model, event.duration, event.inputTokens,
                               event.outputTokens, event.cacheReadTokens, event.cacheWriteTokens, event.totalTokens, event.audioSeconds,
-                              event.cost, event.currency])
+                              event.cost, event.currency, event.priceDate])
                 }
             } catch {
                 NSLog("ironpet: could not record usage: \(error.localizedDescription)")
@@ -235,7 +247,7 @@ package final class UsageStore: @unchecked Sendable {
             try database.read { db in
                 for row in try db.rows("""
                     SELECT feature, model, MAX(currency), COUNT(*), SUM(duration), SUM(input_tokens), SUM(output_tokens), SUM(cache_read_tokens),
-                           SUM(cache_write_tokens), SUM(total_tokens), SUM(audio_seconds), SUM(cost)
+                           SUM(cache_write_tokens), SUM(total_tokens), SUM(audio_seconds), SUM(cost), MAX(price_date)
                     FROM usage_events WHERE at >= ? AND at < ? GROUP BY feature, model ORDER BY feature, model
                     """, [from, to]) {
                     guard let feature = (row[0] as? String).flatMap(UsageFeature.init(rawValue:)) else { continue }
@@ -243,7 +255,7 @@ package final class UsageStore: @unchecked Sendable {
                                          requests: Int(row[3] as? Int64 ?? 0), duration: row[4] as? Double,
                                          inputTokens: Self.int(row[5]), outputTokens: Self.int(row[6]), cacheReadTokens: Self.int(row[7]),
                                          cacheWriteTokens: Self.int(row[8]), totalTokens: Self.int(row[9]), audioSeconds: row[10] as? Double,
-                                         cost: row[11] as? Double))
+                                         cost: row[11] as? Double, priceDate: row[12] as? String))
                 }
                 // Days are cut in Swift, not SQL, so they follow the same calendar as the range.
                 if let sum = try db.rows("SELECT SUM(cost) FROM usage_events WHERE at >= ? AND at < ?",

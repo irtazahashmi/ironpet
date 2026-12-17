@@ -11,6 +11,8 @@ package enum APIKeyUse: String, CaseIterable, Identifiable, Sendable {
     case builtinAnthropic, builtinOpenAI, builtinOpenRouter
     /// The desktop agent's own key. With none selected it uses the built-in agent's key for the same provider.
     case desktopAgent
+    /// The desktop agent's speech-to-text server. With none selected it uses the Voice key.
+    case desktopSpeech
     case composio
     /// The Telegram bot token. Only Telegram uses it: no other feature's drop-down lists it.
     case telegram
@@ -36,6 +38,7 @@ package enum APIKeyUse: String, CaseIterable, Identifiable, Sendable {
         case .builtinOpenAI: return "Built-in agent (OpenAI)"
         case .builtinOpenRouter: return "Built-in agent (OpenRouter)"
         case .desktopAgent: return "Desktop agent"
+        case .desktopSpeech: return "Desktop agent speech to text"
         case .composio: return "Composio"
         case .telegram: return "Telegram"
         }
@@ -49,6 +52,7 @@ package enum APIKeyUse: String, CaseIterable, Identifiable, Sendable {
         case .builtinOpenAI: return "OpenAI (built-in agent)"
         case .builtinOpenRouter: return "OpenRouter (built-in agent)"
         case .desktopAgent: return "Desktop agent"
+        case .desktopSpeech: return "Desktop agent speech to text"
         case .composio: return "Composio"
         case .telegram: return "Telegram bot"
         }
@@ -61,7 +65,7 @@ package enum APIKeyUse: String, CaseIterable, Identifiable, Sendable {
         case .builtinAnthropic: return (BuiltinAgentKeys.service, BuiltinAgentProvider.anthropic.rawValue)
         case .builtinOpenAI: return (BuiltinAgentKeys.service, BuiltinAgentProvider.openai.rawValue)
         case .builtinOpenRouter: return (BuiltinAgentKeys.service, BuiltinAgentProvider.openrouter.rawValue)
-        case .desktopAgent: return nil
+        case .desktopAgent, .desktopSpeech: return nil
         case .composio: return (ComposioCredentialStore.service, ComposioCredentialStore.account)
         case .telegram: return (TelegramToken.service, TelegramToken.account)
         }

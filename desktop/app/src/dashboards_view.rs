@@ -397,8 +397,9 @@ impl DashboardsView {
 
     /// Queues what the person did. The queue sends one at a time in order, and the view is read again when it is empty.
     fn enqueue(&mut self, event: Outgoing, cx: &mut Context<Self>) {
-        if let Some(open) = self.model.current_mut() {
-            open.queue.push(event);
+        // A read-only view sends nothing and queues nothing.
+        if !self.model.send(event) {
+            return;
         }
         self.pump(cx);
     }
@@ -443,12 +444,10 @@ impl DashboardsView {
     }
 
     fn decide(&mut self, allow: bool, cx: &mut Context<Self>) {
-        let Some(open) = self.model.current() else { return };
-        let Some(Ok(view)) = &open.view else { return };
-        if self.deciding || !view.dashboard.can_decide() {
+        let Some((id, tokens)) = self.model.decision() else { return };
+        if self.deciding {
             return;
         }
-        let (id, tokens) = (open.id.clone(), view.dashboard.pending_tokens.clone());
         self.deciding = true;
         self.on_host(
             cx,
@@ -496,6 +495,10 @@ impl DashboardsView {
                     return;
                 }
                 field.last = text.clone();
+                // A read-only view keeps the text on screen and sends none of it.
+                if this.model.read_only().is_some() {
+                    return;
+                }
                 let send = field.echo.typed(&text);
                 if let (true, Some(action)) = (send, field.action.clone()) {
                     this.enqueue(Outgoing::change(&action, &text), cx);
@@ -524,8 +527,8 @@ impl DashboardsView {
 
     /// A control changed: the person's setting shows at once, and the host gets the value.
     fn set_control(&mut self, path: &str, handler: Option<&str>, value: String, cx: &mut Context<Self>) {
-        if let Some(open) = self.model.current_mut() {
-            open.controls.set(path, &value);
+        if !self.model.set_control(path, &value) {
+            return;
         }
         if let Some(handler) = handler {
             self.enqueue(Outgoing::change(handler, &value), cx);
@@ -1031,7 +1034,8 @@ impl DashboardsView {
                     ),
             );
         }
-        if card.can_decide {
+        // Approve and Deny wait until the host is reachable again.
+        if card.can_decide && self.model.read_only().is_none() {
             let busy = self.deciding;
             col = col.child(
                 div()
@@ -1088,6 +1092,20 @@ impl DashboardsView {
                     }))),
             );
         }
+        // The host is away: the saved view shows above a notice, and nothing on it sends anything.
+        let read_only = self.model.read_only().map(str::to_string);
+        if let Some(text) = &read_only {
+            page = page.child(
+                div()
+                    .id("dashboard-read-only")
+                    .p_2p5()
+                    .rounded(px(8.0))
+                    .bg(rgba((p.warn << 8) | 0x1f))
+                    .text_size(px(12.0))
+                    .whitespace_normal()
+                    .child(SharedString::from(text.clone())),
+            );
+        }
         match &open.view {
             None => page = page.child(div().flex().justify_center().pt_8().child(ui::muted("Loading"))),
             Some(Err(e)) => page = page.child(div().text_sm().text_color(rgb(p.warn)).child(SharedString::from(e.clone()))),
@@ -1106,7 +1124,18 @@ impl DashboardsView {
                             .child(ui::muted("Ask the pet to fix it, or edit the code.")),
                     );
                 } else if let Some(root) = &view.root {
-                    page = page.child(self.node(root, "0", window, cx));
+                    let body = self.node(root, "0", window, cx);
+                    // Dimmed, with a shield over it that takes clicks and hover but lets the wheel scroll the page. The model sends nothing either way.
+                    page = page.child(if read_only.is_some() {
+                        div()
+                            .relative()
+                            .opacity(0.55)
+                            .child(body)
+                            .child(div().id("dashboard-read-only-shield").absolute().top_0().left_0().size_full().block_mouse_except_scroll())
+                            .into_any_element()
+                    } else {
+                        body
+                    });
                 } else if !view.dashboard.pending() {
                     page = page.child(ui::muted(dashboards::empty_view_text(view)));
                 }

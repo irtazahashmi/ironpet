@@ -10,9 +10,12 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
     package let model: String
     private let key: @Sendable () -> String?
     private let transport: DesktopModelTransport
+    private let reporter: DesktopUsageReporter?
 
-    /// `key` is read for every turn.
-    package init(model: String = AnthropicDesktopProvider.defaultModel, key: @escaping @Sendable () -> String?, transport: DesktopModelTransport) {
+    /// `key` is read for every turn. `reporter` records each request's tokens, also when it is dropped or fails.
+    package init(model: String = AnthropicDesktopProvider.defaultModel, key: @escaping @Sendable () -> String?, transport: DesktopModelTransport,
+                reporter: DesktopUsageReporter? = nil) {
+        self.reporter = reporter
         self.model = model
         self.key = key
         self.transport = transport
@@ -24,16 +27,36 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
 
     /// The request body for a turn. Public to the module so a test can read it.
     package func body(history: [DesktopMessage], system: String, tools: [DesktopToolDef]) throws -> Data {
+        var messages = Self.wire(history)
+        // From the third turn on the history is cached up to its last block. Not earlier: a cache write costs 25% more than a plain
+        // input token, and a request of one or two turns would never read it.
+        if history.count >= Self.cacheFrom { Self.markCache(&messages) }
         var body: [String: Any] = [
             "model": model, "max_tokens": 4096, "stream": true,
             "tools": tools.map { ["name": $0.name, "description": $0.description, "input_schema": $0.schema, "eager_input_streaming": true] as [String: Any] },
-            "messages": Self.wire(history),
+            "messages": messages,
             "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]],
             "output_config": ["effort": "low"],
         ]
         // Haiku accepts thinking off at low effort, and that is its fastest setting.
         if model.hasPrefix("claude-haiku-5") { body["thinking"] = ["type": "disabled"] }
         return try JSONSerialization.data(withJSONObject: body)
+    }
+
+    /// The history length (messages) from which the last block is cached: the request, and two turns of two messages each.
+    package static let cacheFrom = 5
+
+    /// Puts `cache_control` on the last content block of the last message.
+    static func markCache(_ messages: inout [[String: Any]]) {
+        guard var last = messages.popLast() else { return }
+        defer { messages.append(last) }
+        let mark: [String: Any] = ["type": "ephemeral"]
+        if let text = last["content"] as? String {
+            last["content"] = [["type": "text", "text": text, "cache_control": mark] as [String: Any]]
+        } else if var blocks = last["content"] as? [[String: Any]], !blocks.isEmpty {
+            blocks[blocks.count - 1]["cache_control"] = mark
+            last["content"] = blocks
+        }
     }
 
     /// The history as Messages API messages.
@@ -93,18 +116,26 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
         var calls: [DesktopToolCall] = []
         var firstCall: TimeInterval?
         var held: [DesktopToolCall] = []
-        for try await line in answer.lines {
-            try Task.checkCancellation()
-            for event in try reader.feed(line) {
-                guard case .toolCall(let call) = event else { continue }
-                if firstCall == nil { firstCall = Date().timeIntervalSince(start) }
-                calls.append(call)
-                if !held.isEmpty || DesktopAgentTools.afterStream.contains(call.name) { held.append(call) } else { _ = await run(call) }
+        do {
+            for try await line in answer.lines {
+                try Task.checkCancellation()
+                for event in try reader.feed(line) {
+                    guard case .toolCall(let call) = event else { continue }
+                    if firstCall == nil { firstCall = Date().timeIntervalSince(start) }
+                    calls.append(call)
+                    if !held.isEmpty || DesktopAgentTools.afterStream.contains(call.name) { held.append(call) } else { _ = await run(call) }
+                }
             }
+        } catch {
+            // A stopped, dropped or failed stream is paid for up to what the provider had reported.
+            reporter?.report(provider: "anthropic", model: model, duration: Date().timeIntervalSince(start), usage: reader.usage)
+            throw error
         }
+        reporter?.report(provider: "anthropic", model: model, duration: Date().timeIntervalSince(start), usage: reader.usage)
         for call in held { _ = await run(call) }
         return DesktopTurn(text: reader.text, calls: calls, stopReason: reader.stopReason, headers: headers, firstCall: firstCall,
-                           total: Date().timeIntervalSince(start))
+                           total: Date().timeIntervalSince(start), usage: reader.usage.isEmpty ? nil : reader.usage,
+                           cost: reporter?.cost(provider: "anthropic", model: model, usage: reader.usage))
     }
 }
 
@@ -119,8 +150,18 @@ package struct AnthropicStream {
     private var partial: [Int: String] = [:]
     package private(set) var text = ""
     package private(set) var stopReason = ""
+    /// The tokens the stream has reported so far. `message_start` has the input and cache counts, `message_delta` the running output.
+    package private(set) var usage = DesktopUsage()
 
     package init() {}
+
+    private mutating func read(_ raw: Any?) {
+        guard let raw = raw as? [String: Any] else { return }
+        if let value = raw["input_tokens"] as? Int { usage.input = value }
+        if let value = raw["output_tokens"] as? Int { usage.output = value }
+        if let value = raw["cache_read_input_tokens"] as? Int { usage.cacheRead = value }
+        if let value = raw["cache_creation_input_tokens"] as? Int { usage.cacheWrite = value }
+    }
 
     package static func json(_ text: String) -> [String: Any]? {
         (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any]
@@ -134,6 +175,8 @@ package struct AnthropicStream {
         guard line.hasPrefix("data:"), let event = Self.json(String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)) else { return [] }
         let index = event["index"] as? Int ?? 0
         switch event["type"] as? String {
+        case "message_start":
+            read((event["message"] as? [String: Any])?["usage"])
         case "content_block_start":
             blocks[index] = event["content_block"] as? [String: Any] ?? [:]
         case "content_block_delta":
@@ -151,6 +194,7 @@ package struct AnthropicStream {
             call.malformed = input == nil
             return [.toolCall(call)]
         case "message_delta":
+            read(event["usage"])
             if let delta = event["delta"] as? [String: Any], let reason = delta["stop_reason"] as? String { stopReason = reason }
         case "error":
             throw DesktopProviderError("Anthropic: \((event["error"] as? [String: Any])?["message"] as? String ?? "stream error")")

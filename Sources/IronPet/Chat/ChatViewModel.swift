@@ -550,6 +550,25 @@ final class ChatViewModel: ObservableObject {
         }
     }
 
+    /// A request the desktop agent handed over: its words as a spoken message, with the window it looked at as the selection chip and
+    /// a picture of it when one was asked for. The chat of another Mac takes only the words, because it takes no files and no
+    /// selection. With no folder chosen the words go into the draft, as for any spoken message. Returns how the chat took it.
+    /// The message a handed-over request becomes: the words as said, a spoken message, and the context only for a chat on this Mac.
+    nonisolated static func handoverRequest(_ text: String, selection: FrontSelection?, upload: ChatUpload?, otherMac: Bool) -> SendChatRequest {
+        SendChatRequest(text: text, origin: nil, uploads: otherMac ? [] : (upload.map { [$0] } ?? []), selection: otherMac ? nil : selection, spoken: true)
+    }
+
+    func sendHandoverNow(_ text: String, selection: FrontSelection?, upload: ChatUpload?) async -> ChatSendOutcome {
+        let otherMac = sessionDevice != nil
+        let request = Self.handoverRequest(text, selection: selection, upload: upload, otherMac: otherMac)
+        let result = try? await api.send(request)
+        if result?.outcome == .needsFolder || result == nil || (result?.outcome == .ignored && otherMac) {
+            restore(ChatRestoredDraft(text: text, files: [], reply: nil, selection: nil))
+            await refreshOptions()
+        }
+        return result?.outcome ?? .ignored
+    }
+
     func attach(_ screenshot: URL) { attachments.append(screenshot) }
 
     /// Appends files to the current attachments, skipping ones already there.

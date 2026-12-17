@@ -77,6 +77,8 @@ final class MeetingController: ObservableObject {
     var voiceStore: VoiceStore = .unwired
     /// Starts the summary agent. `AppDelegate` sets the Mac one.
     var spawner: ProcessSpawner = UnsupportedProcessSpawner()
+    /// Looks up the summary agent. Tests give a scripted one.
+    var findSummaryAgent: (String) -> ACPAgent? = { AgentCatalog.agent(id: $0) }
     /// The voice server's key, read once per meeting. `AppDelegate` sets the one the regenerator shares.
     var keyCache = KeyCache(voiceKey: .unsupported)
     /// Where meeting folders go. Tests point it at a temporary directory.
@@ -165,6 +167,14 @@ final class MeetingController: ObservableObject {
     /// The newest transcript lines, for the panel.
     var recentLines: [MeetingLine] {
         Array(lines.sorted { $0.start < $1.start }.suffix(4))
+    }
+
+    /// For the preview renderer: the bubble of a running recording, with nothing captured.
+    func loadPreviewRecording(folder: URL, appName: String) {
+        self.folder = folder
+        self.appName = appName
+        startedAt = Date().addingTimeInterval(-754)
+        setPhase(.recording)
     }
 
     // MARK: Start
@@ -724,12 +734,12 @@ final class MeetingController: ObservableObject {
         namesChangedSinceSummary = false
         summary = .running
         setPhase(.summarizing)
-        guard let agent = AgentCatalog.agent(id: config.summaryAgent) else {
+        guard let agent = findSummaryAgent(config.summaryAgent) else {
             return summaryFinished("", error: "The summary agent \"\(config.summaryAgent)\" is not available. Pick another in Settings → Meetings.")
         }
         let runner = Self.makeSummaryRunner(agent, spawner: spawner)
         summaryRunner = runner
-        let turn = ACPTurn(prompt: Self.summaryPrompt(transcript: text, suggest: isRoom), preamble: nil, workspace: folder, resume: nil,
+        let turn = ACPTurn(prompt: Self.summaryPrompt(transcript: text, notes: MeetingNotes.read(folder), suggest: isRoom), preamble: nil, workspace: folder, resume: nil,
                            model: config.summaryModel, images: [], files: [])
         var answer = ""
         summaryTask = Task { [weak self] in
@@ -787,7 +797,9 @@ final class MeetingController: ObservableObject {
         setPhase(.done)
     }
 
-    static func summaryPrompt(transcript: String, suggest: Bool = false) -> String { MeetingSummary.prompt(transcript: transcript, suggest: suggest) }
+    static func summaryPrompt(transcript: String, notes: String? = nil, suggest: Bool = false) -> String {
+        MeetingSummary.prompt(transcript: transcript, notes: notes, suggest: suggest)
+    }
 
     // MARK: After the meeting
 

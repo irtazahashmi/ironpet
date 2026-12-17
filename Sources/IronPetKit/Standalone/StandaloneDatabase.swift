@@ -86,6 +86,9 @@ public final class StandaloneDatabase: @unchecked Sendable {
         .init(647, "phone: the host of each synced dashboard") { db in
             try db.script("ALTER TABLE standalone_dashboards ADD COLUMN host TEXT;")
         },
+        .init(649, "phone: the notes typed about a meeting") { db in
+            try db.script("ALTER TABLE standalone_meetings ADD COLUMN notes TEXT;")
+        },
     ]
 
     /// Memory in the Mac's model (`memory_entities` and `memory_claims`), with the ids pages had before as second names, and the
@@ -133,6 +136,8 @@ public final class StandaloneDatabase: @unchecked Sendable {
             excludeFromBackup(directory.appendingPathComponent(name))
         }
         importLegacyFiles(from: directory, step: importStep)
+        // A database from before pruning is pruned and shrunk once, off the calling thread.
+        database.compactHistoryInBackground { try SyncLog.pruneReplacedDashboards($0, limit: 5000) }
     }
 
     /// The node id of the job host as this phone knows it: the Mac that recorded itself as host, otherwise the lowest of the Macs it

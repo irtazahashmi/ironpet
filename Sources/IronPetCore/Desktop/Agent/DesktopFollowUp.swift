@@ -1,0 +1,276 @@
+import Foundation
+
+/// What a spoken sentence means to a request that is already running: "stop", "wait", or anything else for the model.
+package enum DesktopInterrupt {
+    package enum Kind: Equatable {
+        /// Stop now. `rest` is what comes after ("open the mail app instead"), or empty.
+        case stop(rest: String)
+        /// Pause now. `rest` is what comes after, or empty.
+        case wait(rest: String)
+        case none
+        /// "try again", while the Failed capsule shows: the same as its button.
+        case retry
+    }
+
+    private static let stopWords: Set<String> = ["stop", "cancel", "abort", "halt", "nevermind", "never mind", "forget it"]
+    private static let waitWords: Set<String> = ["wait", "pause", "hold on", "hang on", "hold up", "one second", "one sec"]
+    /// Words after "stop" that only point at what to stop: "stop that", "stop it".
+    private static let pointers: Set<String> = ["that", "it", "this", "everything", "please", "now"]
+    private static let connectors: Set<String> = ["and", "then", "okay", "ok", "so", "please"]
+
+    /// Only a sentence that starts with the word counts, as the whole sentence or at its start.
+    package static func classify(_ text: String, retryActive: Bool = false) -> Kind {
+        let tokens = text.split(whereSeparator: { $0 == " " || $0 == "\n" }).map(String.init)
+        guard !tokens.isEmpty else { return .none }
+        if retryActive, isRetry(tokens) { return .retry }
+        for length in [2, 1] where tokens.count >= length {
+            let head = DesktopFastPath.normalize(tokens[0..<length].joined(separator: " "))
+            let isStop = stopWords.contains(head)
+            guard isStop || waitWords.contains(head) else { continue }
+            let rest = trimmed(Array(tokens[length...]))
+            return isStop ? .stop(rest: rest) : .wait(rest: rest)
+        }
+        return .none
+    }
+
+    private static let retryPhrases: Set<String> = ["try again", "retry", "try that again", "do it again", "please try again", "have another go", "give it another go"]
+
+    /// The whole sentence, or its start ("try again please"), is a retry.
+    private static func isRetry(_ tokens: [String]) -> Bool {
+        let words = tokens.map { DesktopFastPath.normalize($0) }.filter { !$0.isEmpty }
+        for length in [4, 3, 2, 1] where words.count >= length {
+            if retryPhrases.contains(words[0..<length].joined(separator: " ")) {
+                let rest = words[length...].filter { !["please", "now", "thanks", "thank", "you"].contains($0) }
+                return rest.isEmpty
+            }
+        }
+        return false
+    }
+
+    private static func trimmed(_ tokens: [String]) -> String {
+        var rest = tokens
+        while let first = rest.first {
+            let word = DesktopFastPath.normalize(first)
+            guard word.isEmpty || pointers.contains(word) || connectors.contains(word) else { break }
+            rest.removeFirst()
+        }
+        return rest.joined(separator: " ").trimmingCharacters(in: CharacterSet(charactersIn: " ,.;:!?"))
+    }
+}
+
+/// What the agent did with a sentence the user said.
+package enum DesktopHeard: Equatable {
+    /// The request was stopped. A non-empty `rest` is the new request that follows.
+    case stopped(rest: String)
+    case paused
+    /// The model reads it before its next step.
+    case queued
+    /// A yes or a no to the question that waits.
+    case answered(Bool)
+    /// Not for the agent: noise, a phantom transcript, a sentence the filter refused, or something unclear while a question waits.
+    case ignored
+    /// Nothing runs, so this is a new request.
+    case request(String)
+    /// "try again" while the Failed capsule shows.
+    case retry
+    /// An answer to the main agent. The app sends it, or says what to click.
+    case toMain(DesktopMainAnswer)
+}
+
+/// A sentence the user said while a request ran, kept until the model reads it.
+package struct DesktopSpoken: Equatable {
+    package var text: String
+    package var arrived: Date
+}
+
+/// One line for the log: how long the model took to see a mid-task message and what followed. The words are not written.
+package enum DesktopMidTaskLog {
+    package static func note(seenAfter ms: Double?, outcome: String) -> String {
+        guard let ms else { return outcome }
+        return String(format: "model saw it after %.0f ms, %@", ms, outcome)
+    }
+}
+
+/// Whether the microphone stays open after the first sentence: during the run, for a few seconds after it, then it closes.
+/// Esc, the shortcut and the x close it at once. The pill's sign follows `isOpen`.
+package struct DesktopMicWindow {
+    package static let grace: TimeInterval = 6
+
+    /// Desktop mode: the mic stays open between requests with no grace, until `close()`.
+    package var persistent = false
+    private var closed = true
+    private var running = false
+    private var endedAt: Date?
+
+    package init() {}
+
+    package mutating func runStarted() {
+        closed = false
+        running = true
+        endedAt = nil
+    }
+
+    package mutating func runEnded(at now: Date) {
+        guard !closed else { return }
+        running = false
+        endedAt = now
+    }
+
+    /// Esc, the shortcut, the x, a meeting or quiet time.
+    package mutating func close() {
+        closed = true
+        running = false
+        endedAt = nil
+    }
+
+    /// `speaking`: words are being said right now, so the mic does not close in the middle of a sentence.
+    package func isOpen(at now: Date, speaking: Bool = false) -> Bool {
+        if closed { return false }
+        if running || speaking || persistent { return true }
+        guard let endedAt else { return false }
+        return now.timeIntervalSince(endedAt) < Self.grace
+    }
+}
+
+/// Cuts the open microphone into sentences while a request runs. It uses the same rule as the live session: sound alone is not words,
+/// a sentence ends when its words stay unchanged for `sentenceSilence` (`trailingSilence` after a trailing "and"), and words that keep
+/// coming extend it. `step()` is one turn of the loop that `start()` runs.
+@MainActor
+package final class DesktopFollowUpListener {
+    package static let sentenceSilence = 0.8
+    package static let trailingSilence = 1.5
+    private static let decodeInterval = 2_400
+
+    private let transcriber: DesktopLiveTranscribing
+    /// The optional "Only respond to my voice" check goes here. It always accepts today. A sentence it refuses is dropped.
+    package var accepts: (String) -> Bool = { _ in true }
+    /// A finished sentence, with the time its words were first heard.
+    package var onSentence: (String, Date) -> Void = { _, _ in }
+    /// "stop" or "wait" caught at the start of a sentence that is still being said.
+    package var onEarly: (DesktopInterrupt.Kind) -> Void = { _ in }
+    /// New words are being said (true) or the sentence ended (false). Sound with no words never sets it.
+    package var onSpeaking: (Bool) -> Void = { _ in }
+    package var now: () -> Date = { Date() }
+    /// What the app said aloud. Words of a line that was playing while they were heard are dropped with their audio.
+    package var echo: DesktopEchoGuard?
+
+    package private(set) var speaking = false
+    private var level = DesktopSpeechLevel()
+    private var samples: [Float] = []
+    private var text = ""
+    private var textSamples = 0
+    private var lastChange = 0.0
+    private var firstWords: Date?
+    private var earlyKind: DesktopInterrupt.Kind = .none
+    private var earlyMatches = 0
+    private var earlySent = false
+    private var ended = false
+    private var loop: Task<Void, Never>?
+
+    package init(transcriber: DesktopLiveTranscribing) { self.transcriber = transcriber }
+
+    package func feed(_ chunk: [Float]) {
+        guard !ended else { return }
+        samples += chunk
+        level.add(chunk)
+    }
+
+    package func start() {
+        guard loop == nil else { return }
+        loop = Task { [weak self] in
+            while let self, !self.ended, !Task.isCancelled {
+                await self.step()
+                try? await Task.sleep(nanoseconds: 15_000_000)
+            }
+        }
+    }
+
+    package func cancel() {
+        ended = true
+        loop?.cancel()
+        loop = nil
+        setSpeaking(false)
+    }
+
+    private var audioSeconds: Double { Double(samples.count) / 16_000 }
+
+    private func setSpeaking(_ value: Bool) {
+        guard speaking != value else { return }
+        speaking = value
+        onSpeaking(value)
+    }
+
+    private func reset() {
+        level = DesktopSpeechLevel()
+        samples = []
+        text = ""
+        textSamples = 0
+        lastChange = 0
+        firstWords = nil
+        earlyKind = .none
+        earlyMatches = 0
+        earlySent = false
+        setSpeaking(false)
+    }
+
+    package func step() async {
+        guard !ended else { return }
+        guard level.heard else {
+            // Keep a short lead-in, so the start of a word is not cut off.
+            if samples.count > 6_400 { samples.removeFirst(samples.count - 6_400) }
+            return
+        }
+        let silent = level.silentFor
+        let decodeDue = samples.count - textSamples >= Self.decodeInterval && (silent < 0.3 || textSamples < samples.count - Int(silent * 16_000) + 4_800)
+        if decodeDue {
+            let count = samples.count
+            guard let heard = try? await transcriber.transcribe(samples), !ended else { return }
+            // The app's own voice: forget this audio, so it is neither a sentence, an early "stop" nor a barge-in.
+            if let echo, !DesktopFastPath.normalize(heard).isEmpty,
+               echo.isEcho(heard, from: now().addingTimeInterval(-audioSeconds - 0.5), to: now(), path: "follow-up") {
+                reset()
+                return
+            }
+            textSamples = count
+            if DesktopFastPath.normalize(heard) != DesktopFastPath.normalize(text) {
+                lastChange = Double(count) / 16_000
+                text = heard
+                if firstWords == nil, !DesktopFastPath.normalize(heard).isEmpty { firstWords = now() }
+            }
+            setSpeaking(!DesktopFastPath.normalize(text).isEmpty)
+            catchEarly()
+        }
+        let quiet = max(silent, DesktopFastPath.normalize(text).isEmpty ? 0 : audioSeconds - lastChange)
+        let needed = DesktopClauses.trailsOff(text) ? Self.trailingSilence : Self.sentenceSilence
+        let decodedToTheEnd = textSamples >= samples.count - Int(min(silent, audioSeconds) * 16_000) + 4_800 || textSamples >= samples.count
+        if DesktopFastPath.normalize(text).isEmpty {
+            // Only sound, no words: nothing to say, and nothing is held for it.
+            if silent >= 1.0 || audioSeconds > 12 { reset() }
+            return
+        }
+        guard quiet >= needed, decodedToTheEnd || silent < 0.3 else { return }
+        let sentence = text
+        let arrived = firstWords ?? now()
+        reset()
+        // The words may have been decoded after the voice stopped, so the last check goes by when they were first heard.
+        if let echo, echo.isEcho(sentence, from: arrived.addingTimeInterval(-DesktopEchoGuard.lag), to: now(), path: "follow-up end") { return }
+        if accepts(sentence) { onSentence(sentence, arrived) }
+    }
+
+    /// "stop" or "wait" at the start of the sentence, seen in two decodes in a row, acts before the sentence is over.
+    private func catchEarly() {
+        let kind = DesktopInterrupt.classify(text)
+        guard kind != .none else { earlyKind = .none; earlyMatches = 0; return }
+        let same: Bool
+        switch (kind, earlyKind) {
+        case (.stop, .stop), (.wait, .wait): same = true
+        default: same = false
+        }
+        earlyMatches = same ? earlyMatches + 1 : 1
+        earlyKind = kind
+        if earlyMatches >= 2, !earlySent {
+            earlySent = true
+            onEarly(kind)
+        }
+    }
+}

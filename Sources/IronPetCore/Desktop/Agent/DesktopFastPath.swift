@@ -2,8 +2,11 @@ import Foundation
 
 /// Phrases that run without a model call. `parse` returns nil when the phrase needs the model.
 package struct DesktopFastPath {
-    /// Whether an app with this name is installed or running, for "open Safari".
+    /// Whether an app with this name is installed or running, for "open the browser".
     package var appExists: (String) -> Bool
+
+    /// Another app's name starts with this one and is longer. A finished-looking "open mail" may be on the way to "open mail client".
+    package var appNameContinues: (String) -> Bool = { _ in false }
 
     package init(appExists: @escaping (String) -> Bool = { _ in false }) { self.appExists = appExists }
 

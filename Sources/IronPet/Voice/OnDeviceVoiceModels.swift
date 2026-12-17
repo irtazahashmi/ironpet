@@ -59,6 +59,7 @@ final class OnDeviceVoiceModels: ObservableObject {
     /// Moves Kokoro out of `~/.cache` before the first check of the files, so an existing download counts as downloaded.
     static let shared: OnDeviceVoiceModels = {
         migrateLegacySpeechFiles()
+        WhisperModelStore.cleanUpAll()
         return OnDeviceVoiceModels()
     }()
 
@@ -99,6 +100,8 @@ final class OnDeviceVoiceModels: ObservableObject {
     @Published private(set) var states: [Kind: State]
     /// True while Whisper loads. The first load on a Mac includes Core ML's compile, which takes a minute or more.
     @Published private(set) var whisperPreparing = false
+    /// The desktop agent's live Parakeet is loading (compiling on a first run), so the Desktop agent section and the pill say "Preparing…".
+    @Published var desktopPreparing = false
     static let whisperPreparingMessage = "Preparing Whisper for this device…"
     /// Downloads one model and reports progress from 0 to 1. Tests replace it.
     var download: (Kind, @escaping @Sendable (Double) -> Void) async throws -> Void

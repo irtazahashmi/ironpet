@@ -1,11 +1,34 @@
 import Foundation
 
-/// Finds and opens apps by name, for "open Safari". The Mac one asks NSWorkspace.
+/// Finds and opens apps by name, for "open the browser". The Mac one asks NSWorkspace.
 @MainActor
 package protocol DesktopAppLauncher: AnyObject {
     func exists(_ name: String) -> Bool
+    /// Another app's normalized name starts with this one and is longer.
+    func nameContinues(_ name: String) -> Bool
     /// Opens or switches to the app and returns its name, or nil when there is none by that name.
     func open(_ name: String) async -> String?
+    /// Like `open`, but says why nothing opened: several apps match the name, or none does and these are the closest.
+    func openResult(_ name: String) async -> DesktopAppOpen
+    /// Brings a running process to the front: shows it, restores a minimised window, and gives it a window when it has none.
+    func bringToFront(pid: Int32, name: String) async -> DesktopAppOpen
+}
+
+package enum DesktopAppOpen: Equatable {
+    case opened(String)
+    case ambiguous([String])
+    case notFound(closest: [String])
+    /// The app exists but did not open or did not come to the front. The text says why, in plain words.
+    case couldNotOpen(String)
+}
+
+extension DesktopAppLauncher {
+    package func nameContinues(_ name: String) -> Bool { false }
+    package func openResult(_ name: String) async -> DesktopAppOpen {
+        if let opened = await open(name) { return .opened(opened) }
+        return .notFound(closest: [])
+    }
+    package func bringToFront(pid: Int32, name: String) async -> DesktopAppOpen { .couldNotOpen("\(name) cannot be brought to the front from here.") }
 }
 
 /// The Mac desktop for the agent: it reads the front window and runs every call through `DesktopService`, so the privacy rules, the
@@ -13,13 +36,29 @@ package protocol DesktopAppLauncher: AnyObject {
 /// mapping from the agent's tools to the service's calls.
 @MainActor
 package final class ServiceDesktopScreen: DesktopScreen {
-    private let service: DesktopService
+    let service: DesktopService
     private let launcher: DesktopAppLauncher
     private var registry = DesktopIdRegistry()
-    private var items: [Int: DesktopTreeText.Item] = [:]
+    var items: [Int: DesktopTreeText.Item] = [:]
+    /// The ids of the latest read of the front window. `items` keeps older ones, so a search of the window must not use it whole.
+    var lastRead: Set<Int> = []
     private var window: DesktopRect?
+    /// Shows the shapes of the `draw` tool on the overlay, or clears it (nil). It also gets the window they were drawn on and its app, so
+    /// the drawing can clear when that window moves or goes away.
+    package var drawSink: (([DesktopDrawShape]?, DesktopRect?, String) -> Void)?
+    /// Areas a drawing must stay out of, such as the confirmation pill.
+    package var drawAvoid: () -> [DesktopRect] = { [] }
     /// The last screenshot's size in pixels, to turn click_at's pixels into points.
-    private var shot: (width: Double, height: Double, window: DesktopRect)?
+    var shot: DesktopShotMap?
+    /// The app of the last window screenshot, so click_at and drag land in the window the picture shows, not the front one. Nil for a
+    /// picture of a display, which cannot be clicked.
+    var shotApp: String?
+    private var shotTag: String?
+    /// The title of the window the last picture shows, so click_at and drag name that window and not the app's focused one.
+    var shotWindow: String?
+    /// The window each element id was read from, so an id from one window is never used as if it were in another.
+    private var itemTag: [Int: String] = [:]
+    var listing: [Int: DesktopWindowListing] = [:]
     /// Points of wheel scroll for one "page".
     private static let linesPerPage = 12
 
@@ -31,25 +70,70 @@ package final class ServiceDesktopScreen: DesktopScreen {
     package var unavailable: String? { service.accessibilityProblem }
 
     package func appExists(_ name: String) -> Bool { launcher.exists(name) }
+    package func appNameContinues(_ name: String) -> Bool { launcher.nameContinues(name) }
 
     package func reset() {
         registry = DesktopIdRegistry()
         items = [:]
         window = nil
         shot = nil
+        shotApp = nil
+        shotTag = nil
+        shotWindow = nil
+        itemTag = [:]
+        listing = [:]
+        Task { [service] in
+            await service.closeMenu()
+            await service.endHover()
+        }
     }
 
+    /// An element's window: its app and window title as read.
+    private static func tag(_ app: CaptureApp, _ title: String) -> String { "\(app.pid)|\(title)" }
+
     package func readTree() async -> DesktopTree {
-        switch await service.readFront() {
+        switch await service.readFront(withActions: true) {
         case .failure(let failure):
+            if failure.message == DesktopTargetApp.nothingToControl {
+                return DesktopTree(text: "No app is in front, so there is no window to read. open_app, open_url, list_windows, menu_bar and answers work. "
+                                   + "Actions on a window (press, click, type, key, scroll, screenshot) return an error until an app is open.",
+                                   failure: failure.message, noApp: true)
+            }
+            if failure.refusedByPrivacy {
+                // The privacy rules refused the window. The model learns only that, never the app, the title or the rule, and the request
+                // still runs: hand_over, open_app and open_url need no window. Every action on the window stays refused by the service.
+                return DesktopTree(text: Self.privateWindowText, failure: Self.privateWindowText, noApp: true)
+            }
             return DesktopTree(text: failure.message, failure: failure.message)
         case .success(let front):
             let rendered = DesktopTreeText.render(front.tree, app: front.app.name, window: front.windowTitle, registry: registry)
             // Ids from earlier reads stay, so a call that names one still reaches its element while the window is the same.
-            for (id, item) in rendered.items { items[id] = item }
+            for (id, item) in rendered.items { items[id] = item; itemTag[id] = Self.tag(front.app, front.windowTitle) }
             window = front.windowFrame
+            lastRead = Set(rendered.items.keys)
+            if let note = front.note { return DesktopTree(text: rendered.text + "\n" + note, count: 0) }
             return DesktopTree(text: rendered.text, count: rendered.lineCount)
         }
+    }
+
+    /// What the model reads for a window the privacy rules refuse. It names neither the app nor the window.
+    package static let privateWindowText = "The window in front is private, so it cannot be read or used. hand_over, open_app and open_url work."
+
+    package func handoverContext(with: DesktopHandoverWith) async -> DesktopHandoverContext? {
+        await service.handoverContext(selection: with != .window, picture: with == .picture)
+    }
+
+    package func finish() async {
+        await service.closeMenu()
+        await service.endHover()
+        service.restoreClipboard()
+    }
+
+    package func userTookMouse() { service.userTookMouse() }
+
+    package func frontWindowProbe() async -> DesktopFrontProbe? {
+        guard let found = await service.frontWindowProbe() else { return nil }
+        return DesktopFrontProbe(app: found.app.bundleId.isEmpty ? found.app.name : found.app.bundleId, frame: found.frame, name: found.app.name)
     }
 
     package func readLines(app: String?) async -> DesktopLines? {
@@ -58,20 +142,60 @@ package final class ServiceDesktopScreen: DesktopScreen {
     }
 
     package func target(of call: DesktopToolCall) async -> DesktopTarget {
+        var target = await elementTarget(of: call)
+        target.asksAboutSending = servicePutsQuestion(call)
+        // A button that pays: the window is read now, so the question has the total that is on the page at this moment.
+        if ["press", "click"].contains(call.name), !target.secure, DesktopPayment.isPayControl(target.label) {
+            target.payment = await service.paymentOfFront() ?? DesktopPayment(total: nil, shop: "this page")
+            // The service asks about it itself, with a fresh read, so the pill's own question would only ask twice.
+            target.asksAboutPaying = true
+        }
+        return target
+    }
+
+    /// Whether the service asks about the message itself for this call, so the pill's own question would only ask twice. It does only
+    /// for a press, click or drag on an element whose role and name could be a send control or a reaction.
+    private func servicePutsQuestion(_ call: DesktopToolCall) -> Bool {
+        func control(_ id: Int?) -> Bool {
+            guard let id, let item = items[id] else { return false }
+            return DesktopSendGuard.mayBeControl(role: item.role, name: item.label)
+        }
         switch call.name {
-        case "press", "click", "set_value", "focus":
+        case "press", "click": return control(call.elementID)
+        case "drag": return control(DesktopToolCall.int(call.args["from_id"])) || control(DesktopToolCall.int(call.args["to_id"]))
+        default: return false
+        }
+    }
+
+    private func elementTarget(of call: DesktopToolCall) async -> DesktopTarget {
+        switch call.name {
+        case "hover" where call.elementID == nil:
+            return DesktopTarget(point: screenPoint(x: DesktopToolCall.number(call.args["x"]), y: DesktopToolCall.number(call.args["y"])))
+        case "press", "click", "set_value", "edit_text", "read_text", "focus", "hover", "show_menu":
             guard let id = call.elementID, let item = items[id] else { return DesktopTarget() }
-            return DesktopTarget(point: await service.center(ofRef: item.ref), label: item.label, secure: item.secure)
+            let frame = await service.frame(ofRef: item.ref)
+            return DesktopTarget(point: frame?.center, label: item.label, secure: item.secure, frame: frame)
         case "scroll":
             guard let id = call.elementID, let item = items[id] else { return DesktopTarget(point: window?.center) }
-            return DesktopTarget(point: await service.center(ofRef: item.ref), label: item.label)
+            let frame = await service.frame(ofRef: item.ref)
+            return DesktopTarget(point: frame?.center, label: item.label, secure: item.secure, frame: frame)
         case "click_at":
             return DesktopTarget(point: screenPoint(x: DesktopToolCall.number(call.args["x"]), y: DesktopToolCall.number(call.args["y"])))
         case "drag":
+            var target: DesktopTarget
             if let id = DesktopToolCall.int(call.args["from_id"]), let item = items[id] {
-                return DesktopTarget(point: await service.center(ofRef: item.ref), label: item.label)
+                let frame = await service.frame(ofRef: item.ref)
+                target = DesktopTarget(point: frame?.center, label: item.label, secure: item.secure, frame: frame)
+            } else {
+                target = DesktopTarget(point: screenPoint(x: DesktopToolCall.number(call.args["from_x"]), y: DesktopToolCall.number(call.args["from_y"])))
             }
-            return DesktopTarget(point: screenPoint(x: DesktopToolCall.number(call.args["from_x"]), y: DesktopToolCall.number(call.args["from_y"])))
+            if let id = DesktopToolCall.int(call.args["to_id"]), let item = items[id] {
+                target.dropFrame = await service.frame(ofRef: item.ref)
+                target.dropPoint = target.dropFrame?.center
+            } else {
+                target.dropPoint = screenPoint(x: DesktopToolCall.number(call.args["to_x"]), y: DesktopToolCall.number(call.args["to_y"]))
+            }
+            return target
         default:
             return DesktopTarget()
         }
@@ -79,20 +203,23 @@ package final class ServiceDesktopScreen: DesktopScreen {
 
     /// A pixel of the last screenshot as a screen point.
     private func screenPoint(x: Double?, y: Double?) -> DesktopPoint? {
-        guard let x, let y, let shot, shot.width > 0, shot.height > 0 else { return nil }
-        return shot.window.screenPoint(x: x / shot.width * shot.window.width, y: y / shot.height * shot.window.height)
+        guard let x, let y, let shot else { return nil }
+        return shot.screenPoint(x: x, y: y)
     }
 
     /// The same pixel as points from the window's top-left corner, which the service's mouse calls take.
     private func windowPoint(x: Double?, y: Double?) -> (Double, Double)? {
-        guard let x, let y, let shot, shot.width > 0, shot.height > 0 else { return nil }
-        return (x / shot.width * shot.window.width, y / shot.height * shot.window.height)
+        guard let x, let y, let shot else { return nil }
+        let point = shot.windowPoint(x: x, y: y)
+        return (point.x, point.y)
     }
 
     package func perform(_ call: DesktopToolCall, approved: Bool, ask: @escaping (String) async -> Bool) async -> DesktopToolResult {
         let declined = Flag()
         let approver: @Sendable (DesktopApproval) async -> Bool = { approval in
-            if approved { return true }
+            // An earlier yes covers the question it was asked about. A message to a person is asked again with its own words, because
+            // "Press Send?" did not say what would be sent or to whom.
+            if approved, !approval.sendsMessage, !approval.paysMoney { return true }
             let yes = await ask(approval.title)
             if !yes { declined.set() }
             return yes
@@ -109,14 +236,19 @@ package final class ServiceDesktopScreen: DesktopScreen {
         var value: Bool { lock.lock(); defer { lock.unlock() }; return stored }
     }
 
-    private func run(_ call: DesktopToolCall) async -> DesktopToolResult {
+    func run(_ call: DesktopToolCall) async -> DesktopToolResult {
         let args = call.args
         func fail(_ message: String) -> DesktopToolResult { DesktopToolResult(text: "error: \(message)", isError: true) }
         func ref(_ key: String = "id") -> String? { DesktopToolCall.int(args[key]).flatMap { items[$0]?.ref } }
         func unknown(_ key: String = "id") -> DesktopToolResult { fail("no element with id \(args[key] ?? "nil"). Use an id from the latest tree.") }
+        if ["list_windows", "read_window", "menu_bar", "focus_window"].contains(call.name) || (call.name == "screenshot" && (args["window"] != nil || args["display"] != nil)) {
+            return await windowsTool(call)
+        }
+        if let problem = windowMismatch(call) { return fail(problem) }
+        if call.name == "capture" { return await captureTool(call) }
         guard let front = service.frontApp() else {
-            if ["press", "set_value", "focus", "type_text", "key", "scroll", "click", "click_at", "drag", "screenshot"].contains(call.name) {
-                return fail("no app is in front")
+            if ["press", "set_value", "edit_text", "read_text", "focus", "type_text", "key", "scroll", "click", "click_at", "drag", "screenshot", "hover", "show_menu", "draw"].contains(call.name) {
+                return fail(DesktopTargetApp.nothingToControl)
             }
             return await runWithoutFront(call)
         }
@@ -124,10 +256,49 @@ package final class ServiceDesktopScreen: DesktopScreen {
         switch call.name {
         case "press":
             guard let ref = ref() else { return unknown() }
+            if let action = (args["action"] as? String)?.trimmingCharacters(in: .whitespaces), !action.isEmpty {
+                return await tool(.action(action, ref: ref), done: "ran \(action) on [\(call.elementID ?? 0)]")
+            }
             return await tool("desktop_press", ["ref": ref], done: "pressed [\(call.elementID ?? 0)]")
+        case "draw":
+            var frames: [Int: DesktopRect] = [:]
+            var secure = Set<Int>()
+            for id in DesktopDraw.ids(in: args) {
+                guard let item = items[id] else { continue }
+                if item.secure { secure.insert(id) }
+                if let frame = await service.frame(ofRef: item.ref) { frames[id] = frame }
+            }
+            let map = shot
+            let place = DesktopDraw.Place(frames: frames, secure: secure, pixel: { x, y in map?.screenPoint(x: x, y: y) }, avoid: drawAvoid())
+            switch DesktopDraw.resolve(args, in: place) {
+            case .clear:
+                drawSink?(nil, window, app)
+                return DesktopToolResult(text: "cleared the drawing", how: "draw")
+            case .failure(let message):
+                return fail(message)
+            case .draw(let shapes, let notes):
+                drawSink?(shapes, window, app)
+                return DesktopToolResult(text: "drew \(shapes.count) shape\(shapes.count == 1 ? "" : "s")." + (notes.isEmpty ? "" : " " + notes.joined(separator: " ")), how: "draw")
+            }
+        case "show_menu":
+            guard let ref = ref() else { return unknown() }
+            return await tool(.showMenu(ref: ref), done: "opened the menu of [\(call.elementID ?? 0)]. If it is not in the next tree, take a screenshot")
+        case "hover":
+            if let ref = ref() {
+                return await tool(.hover(ref: ref), done: "pointer is over [\(call.elementID ?? 0)]")
+            }
+            if args["id"] != nil { return unknown() }
+            guard let (x, y) = windowPoint(x: DesktopToolCall.number(args["x"]), y: DesktopToolCall.number(args["y"])) else {
+                return fail("give id, or x and y of a screenshot (take one first).")
+            }
+            guard let pixelApp = shotApp else { return fail("the last picture shows a whole display, so its pixels cannot be hovered. Take a picture of a window.") }
+            return await tool(.hoverPoint(app: pixelApp, window: shotWindow, x: x, y: y), done: "pointer is over the pixel")
         case "click":
             guard let ref = ref() else { return unknown() }
-            return await tool("desktop_click", ["ref": ref], done: "clicked [\(call.elementID ?? 0)]")
+            var request: [String: Any] = ["ref": ref]
+            let twice = DesktopToolCall.int(args["count"]) == 2
+            if twice { request["count"] = 2 }
+            return await tool("desktop_click", request, done: "\(twice ? "double clicked" : "clicked") [\(call.elementID ?? 0)]")
         case "focus":
             guard let ref = ref() else { return unknown() }
             return await tool("desktop_focus", ["ref": ref], done: "focused [\(call.elementID ?? 0)]")
@@ -136,12 +307,29 @@ package final class ServiceDesktopScreen: DesktopScreen {
             let outcome = await tool("desktop_set_value", ["ref": ref, "text": args["text"] as? String ?? ""], done: "set [\(call.elementID ?? 0)]")
             guard !outcome.isError, args["submit"] as? Bool == true else { return outcome }
             return await tool("desktop_key", ["app": app, "key": "return"], done: outcome.text, how: outcome.how + " + return")
+        case "read_text":
+            if args["id"] != nil, ref() == nil { return unknown() }
+            return textResult(await service.readText(ref: ref(), offset: DesktopToolCall.int(args["offset"]) ?? 0), id: call.elementID)
+        case "edit_text":
+            if args["id"] != nil, ref() == nil { return unknown() }
+            let name = (args["action"] as? String)?.trimmingCharacters(in: .whitespaces).lowercased() ?? "replace"
+            guard let mode = DesktopTextEditor.Mode(rawValue: name.isEmpty ? "replace" : name) else {
+                return fail("action is replace, insert_before, insert_after or select.")
+            }
+            guard let find = args["find"] as? String, !find.isEmpty else { return fail("find is required: the passage to change, quoted exactly as read_text shows it.") }
+            guard mode == .select || args["text"] is String else {
+                return fail("text is required. Give an empty text with replace to delete the passage.")
+            }
+            return textResult(await service.editText(ref: ref(), mode: mode, find: find, text: args["text"] as? String ?? ""), id: call.elementID)
         case "type_text":
             let outcome = await tool(.typeFocused(app: app, text: args["text"] as? String ?? ""), done: "typed")
             guard !outcome.isError, args["submit"] as? Bool == true else { return outcome }
             return await tool("desktop_key", ["app": app, "key": "return"], done: outcome.text, how: outcome.how + " + return")
         case "key":
-            return await tool("desktop_key", ["app": app, "key": args["combo"] as? String ?? ""], done: "pressed \(args["combo"] as? String ?? "")")
+            let combo = args["combo"] as? String ?? ""
+            var done = "pressed \(combo)"
+            if case .success(let stroke) = DesktopKeys.parse(combo), DesktopSystemKeys.isSystemWide(stroke) { done += ". " + DesktopSystemKeys.afterNote }
+            return await tool("desktop_key", ["app": app, "key": combo], done: done)
         case "scroll":
             let pages = DesktopToolCall.number(args["amount"]) ?? 1
             let lines = max(1, min(DesktopMouse.maxScrollLines, Int((pages * Double(Self.linesPerPage)).rounded())))
@@ -152,12 +340,24 @@ package final class ServiceDesktopScreen: DesktopScreen {
             guard let (x, y) = windowPoint(x: DesktopToolCall.number(args["x"]), y: DesktopToolCall.number(args["y"])) else {
                 return fail("take a screenshot first")
             }
-            return await tool("desktop_click", ["app": app, "x": x, "y": y], done: "clicked")
+            guard let pixelApp = shotApp else { return fail("the last picture shows a whole display, so its pixels cannot be clicked. Take a picture of a window.") }
+            var request: [String: Any] = ["app": pixelApp, "x": x, "y": y]
+            if let title = shotWindow { request["window"] = title }
+            let twice = DesktopToolCall.int(args["count"]) == 2
+            if twice { request["count"] = 2 }
+            return await tool("desktop_click", request, done: twice ? "double clicked" : "clicked")
         case "drag":
             guard let from = dragEnd(args, "from"), let to = dragEnd(args, "to") else {
                 return fail("give from_id or from_x and from_y, and to_id or to_x and to_y. Pixels need a screenshot first.")
             }
-            return await tool(.drag(app: app, from: from, to: to), done: "dragged")
+            let pixels = [("from_x", "from_y"), ("to_x", "to_y")].map { x, y in
+                DesktopToolCall.number(args[x]).flatMap { px in DesktopToolCall.number(args[y]).map { DesktopPoint(x: px, y: $0) } }
+            }
+            let pixelPair = pixels[0].flatMap { a in pixels[1].map { (from: a, to: $0) } }
+            guard let pixelApp = shotApp ?? (pixelPair == nil ? app : nil) else {
+                return fail("the last picture shows a whole display, so its pixels cannot be dragged. Take a picture of a window.")
+            }
+            return await tool(.drag(app: pixelApp, window: pixelPair == nil ? nil : shotWindow, from: from, to: to, pixels: pixelPair), done: "drag sent. It is not confirmed that the app took it. Check the screenshot that follows.")
         case "screenshot":
             return await takeScreenshot(app: app)
         default:
@@ -170,11 +370,20 @@ package final class ServiceDesktopScreen: DesktopScreen {
         switch call.name {
         case "open_app":
             let name = args["name"] as? String ?? ""
-            guard let opened = await launcher.open(name) else { return DesktopToolResult(text: "error: no app named \"\(name)\"", isError: true) }
-            return DesktopToolResult(text: "opened \(opened)", how: "opened app")
+            // Several processes of one app: the one in front is the one meant, and with none in front nothing opens.
+            switch await service.processCheck(name) {
+            case .ambiguous(let message): return DesktopToolResult(text: "error: \(message)", isError: true)
+            case .inFront(let opened): return DesktopToolResult(text: "\(opened) is already in front", how: "already in front")
+            case .chosen(let pid, let chosen):
+                // Two real processes and none in front: the one used last, never an automation's helper.
+                return await openResult(await launcher.bringToFront(pid: pid, name: chosen), requested: name)
+            case .single: break
+            }
+            return await openResult(await launcher.openResult(name), requested: name)
         case "open_url":
             var request: [String: Any] = ["url": args["url"] as? String ?? ""]
             if let browser = args["app"] as? String, !browser.isEmpty { request["browser"] = browser }
+            if let window = args["window"] as? String, !window.isEmpty { request["window"] = window }
             return await tool("desktop_open_url", request, done: "opened \(args["url"] as? String ?? "")")
         case "wait":
             let seconds = min(3, max(0, DesktopToolCall.number(args["seconds"]) ?? 1))
@@ -182,6 +391,28 @@ package final class ServiceDesktopScreen: DesktopScreen {
             return DesktopToolResult(text: "waited", how: "waited")
         default:
             return DesktopToolResult(text: "error: unknown tool \(call.name)", isError: true)
+        }
+    }
+
+    /// What the model and the log are told about an app that was asked to open.
+    private func openResult(_ outcome: DesktopAppOpen, requested name: String) async -> DesktopToolResult {
+        switch outcome {
+        case .opened(let opened):
+            service.recordAppOpen(requested: name, outcome: .done, note: "asked for \"\(name)\", opened \(opened)")
+            return DesktopToolResult(text: "opened \(opened)", how: "opened app")
+        case .ambiguous(let all):
+            let options = all.filter { service.allowsAppName($0) }
+            service.recordAppOpen(requested: name, outcome: .refused, note: "several apps match: " + options.joined(separator: ", "))
+            return DesktopToolResult(text: "error: several apps match \"\(name)\": \(options.joined(separator: ", ")). Ask the user which one.", isError: true)
+        case .notFound(let closest):
+            var near = closest.filter { service.allowsAppName($0) }
+            for suggestion in await service.suggestApps(for: name) where !near.contains(suggestion) { near.append(suggestion) }
+            service.recordAppOpen(requested: name, outcome: .failed, note: "no app matches" + (near.isEmpty ? "" : "; closest: " + near.joined(separator: ", ")))
+            return DesktopToolResult(text: "error: no app named \"\(name)\"." + (near.isEmpty ? "" : " The closest are: \(near.joined(separator: ", ")).")
+                                     + " Use menu_bar to look for a menu bar app.", isError: true)
+        case .couldNotOpen(let reason):
+            service.recordAppOpen(requested: name, outcome: .failed, note: reason)
+            return DesktopToolResult(text: "error: \(name) did not open. \(reason) Tell the user plainly that it did not open.", isError: true)
         }
     }
 
@@ -197,12 +428,139 @@ package final class ServiceDesktopScreen: DesktopScreen {
         case .failure(let failure): return DesktopToolResult(text: "error: \(failure.message)", isError: true)
         case .success(.value): return DesktopToolResult(text: "error: no picture", isError: true)
         case .success(.image(let png, _)):
-            guard let size = Self.pngSize(png), let frame = window else {
-                return DesktopToolResult(text: "Screenshot of the front window.", image: png, how: "screenshot")
+            // The frame is read when the picture is taken, not when the tree was read: the window may have moved since.
+            return await finishShot(png, frame: await service.screenshotFrame() ?? window, app: app, tag: nil, what: "the front window")
+        }
+    }
+
+    /// Remembers how a picture maps to the screen, so click_at and drag pixels land in the window it shows. `app` is nil for a display.
+    private func finishShot(_ png: Data, frame: DesktopRect?, app: String?, tag: String?, windowTitle: String? = nil, what: String) async -> DesktopToolResult {
+        shotApp = nil
+        shotWindow = nil
+        shotTag = tag
+        shot = nil
+        guard let size = Self.pngSize(png), let frame else {
+            return DesktopToolResult(text: "Screenshot of \(what).", image: png, how: "screenshot")
+        }
+        guard let map = DesktopShotMap(pixelWidth: size.width, pixelHeight: size.height, window: frame) else {
+            return DesktopToolResult(text: "Screenshot of \(what). Its size does not match the window, so click_at and drag cannot use its pixels. Use element ids.",
+                                     image: png, how: "screenshot")
+        }
+        let note = "\(Int(size.width))x\(Int(size.height))"
+        guard let app else {
+            return DesktopToolResult(text: "Picture of \(what), \(note) pixels. It is for looking: click_at and drag need a picture of one window.", image: png, how: note)
+        }
+        shot = map
+        shotApp = app
+        shotWindow = windowTitle.flatMap { $0.isEmpty ? nil : $0 }
+        return DesktopToolResult(text: "Screenshot of \(what), \(note) pixels. click_at and drag use these pixel coordinates.", image: png, how: note)
+    }
+
+    // MARK: Other windows, displays and the menu bar
+
+    /// The window a call names with `window`, as "w2" or 2.
+    func listed(_ raw: Any?) -> DesktopWindowListing? {
+        let text = (raw as? String) ?? raw.map { "\($0)" } ?? ""
+        let digits = text.lowercased().drop { $0 == "w" }
+        return Int(digits).flatMap { listing[$0] }
+    }
+
+    /// Refuses an element id that was read from another window than the one the call names.
+    private func windowMismatch(_ call: DesktopToolCall) -> String? {
+        let args = call.args
+        var ids = [call.elementID].compactMap { $0 }
+        for key in ["from_id", "to_id"] { if let id = DesktopToolCall.int(args[key]) { ids.append(id) } }
+        if args["window"] != nil {
+            guard let window = listed(args["window"]) else { return "no window \(args["window"] ?? ""). Call list_windows first." }
+            let wanted = Self.tag(CaptureApp(bundleId: window.bundleId, name: window.app, pid: window.pid), window.title)
+            for id in ids where itemTag[id] != wanted { return "element \(id) belongs to another window than w\(window.handle). Read that window first, then use its ids." }
+        }
+        // A drag from an element to a pixel (or the other way) must stay inside the window of the last picture.
+        if call.name == "drag", ids.count == 1, args["from_x"] != nil || args["to_x"] != nil, let id = ids.first, let tag = shotTag, itemTag[id] != tag {
+            return "element \(id) and the pixels of the last picture belong to different windows."
+        }
+        return nil
+    }
+
+    private func windowsTool(_ call: DesktopToolCall) async -> DesktopToolResult {
+        let args = call.args
+        func fail(_ message: String) -> DesktopToolResult { DesktopToolResult(text: "error: \(message)", isError: true) }
+        switch call.name {
+        case "list_windows":
+            switch await service.windowList() {
+            case .failure(let failure): return fail(failure.message)
+            case .success(let windows):
+                listing = Dictionary(uniqueKeysWithValues: windows.map { ($0.handle, $0) })
+                return DesktopToolResult(text: windows.isEmpty ? "No windows." : windows.map(\.line).joined(separator: "\n"), how: "listed \(windows.count) windows")
             }
-            shot = (size.width, size.height, frame)
-            let note = "\(Int(size.width))x\(Int(size.height))"
-            return DesktopToolResult(text: "Screenshot of the front window, \(note) pixels. click_at and drag use these pixel coordinates.", image: png, how: note)
+        case "focus_window":
+            var target: DesktopWindowListing?
+            if args["window"] == nil, let other = args["other_of"] as? String {
+                // "My other window": a fresh list, and with exactly two windows of the app, the one not in front.
+                switch await service.windowList() {
+                case .failure(let failure): return fail(failure.message)
+                case .success(let windows):
+                    listing = Dictionary(uniqueKeysWithValues: windows.map { ($0.handle, $0) })
+                    switch DesktopWindowList.other(of: other, in: windows) {
+                    case .ask(let reason): return fail(reason)
+                    case .window(let window): target = window
+                    }
+                }
+            } else {
+                guard let window = listed(args["window"]) else {
+                    return fail(args["window"] == nil ? "give window (a handle from list_windows) or other_of (an app name)." : "no window \(args["window"] ?? ""). Call list_windows first.")
+                }
+                target = window
+            }
+            guard let window = target else { return fail("say which window to bring to the front.") }
+            switch await service.focusWindow(window) {
+            case .failure(let failure): return fail(failure.message)
+            case .success(let result):
+                let shown = result.title.isEmpty ? result.app : "\(result.app) - \"\(result.title)\""
+                return DesktopToolResult(text: "brought w\(window.handle) (\(shown)) to the front" + (result.restored ? ", restored from the Dock" : "")
+                                         + ". It is the front window now: its tree comes next.", how: "focused window")
+            }
+        case "read_window":
+            guard let window = listed(args["window"]) else { return fail("no window \(args["window"] ?? ""). Call list_windows first.") }
+            switch await service.readWindow(window) {
+            case .failure(let failure): return fail(failure.message)
+            case .success(let read):
+                let rendered = DesktopTreeText.render(read.tree, app: read.app.name, window: read.windowTitle, registry: registry, heading: "Window w\(window.handle) of")
+                let tag = Self.tag(read.app, read.windowTitle)
+                for (id, item) in rendered.items { items[id] = item; itemTag[id] = tag }
+                return DesktopToolResult(text: rendered.text, how: "read window")
+            }
+        case "menu_bar":
+            let name = (args["name"] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
+            if name.isEmpty {
+                switch await service.menuBarList() {
+                case .failure(let failure): return fail(failure.message)
+                case .success(let list): return DesktopToolResult(text: list.isEmpty ? "No menu bar items." : list.map(\.line).joined(separator: "\n"), how: "listed menu bar")
+                }
+            }
+            switch await service.openMenuBarItem(named: name) {
+            case .failure(let failure): return fail(failure.message)
+            case .success(let read):
+                let rendered = DesktopTreeText.render(read.tree, app: read.app.name, window: read.windowTitle, registry: registry, heading: "Open menu of")
+                let tag = Self.tag(read.app, read.windowTitle)
+                for (id, item) in rendered.items { items[id] = item; itemTag[id] = tag }
+                return DesktopToolResult(text: rendered.text, how: "opened menu")
+            }
+        default: // screenshot of another window or a display, without bringing it to the front
+            if let raw = args["display"] {
+                guard let number = DesktopToolCall.int(raw) else { return fail("display is a number, 1 for the first display.") }
+                switch await service.screenshotDisplay(number) {
+                case .failure(let failure): return fail(failure.message)
+                case .success(let png): return await finishShot(png, frame: await service.screenshotFrame(), app: nil, tag: nil, what: "display \(number)")
+                }
+            }
+            guard let window = listed(args["window"]) else { return fail("no window \(args["window"] ?? ""). Call list_windows first.") }
+            switch await service.screenshotWindow(window) {
+            case .failure(let failure): return fail(failure.message)
+            case .success(let png):
+                let app = window.bundleId.isEmpty ? window.app : window.bundleId
+                return await finishShot(png, frame: await service.screenshotFrame(), app: app, tag: Self.tag(CaptureApp(bundleId: window.bundleId, name: window.app, pid: window.pid), window.title), windowTitle: window.title, what: "window w\(window.handle)")
+            }
         }
     }
 
@@ -219,7 +577,29 @@ package final class ServiceDesktopScreen: DesktopScreen {
     private enum Call {
         case tool(String, [String: Any])
         case typeFocused(app: String, text: String)
-        case drag(app: String, from: DesktopDragEnd, to: DesktopDragEnd)
+        case drag(app: String, window: String?, from: DesktopDragEnd, to: DesktopDragEnd, pixels: (from: DesktopPoint, to: DesktopPoint)?)
+        case action(String, ref: String)
+        case showMenu(ref: String)
+        case hover(ref: String)
+        case hoverPoint(app: String, window: String?, x: Double, y: Double)
+    }
+
+    /// The result of `read_text` or `edit_text`. Its text may hold the document, so it goes to the model only.
+    private func textResult(_ result: Result<DesktopOutput, DesktopService.Failure>, id: Int?) -> DesktopToolResult {
+        switch result {
+        case .failure(let failure):
+            return DesktopToolResult(text: "error: \(failure.message)", isError: true, declined: failure.message.hasPrefix("the user declined"))
+        case .success(let output):
+            guard case .value(let value) = output, let info = value as? [String: Any] else { return DesktopToolResult(text: "error: no result", isError: true) }
+            let place = id.map { "[\($0)]" } ?? "the focused text"
+            if let text = info["text"] as? String {
+                let offset = info["offset"] as? Int ?? 0, total = info["total"] as? Int ?? text.utf16.count
+                var out = "Text of \(place), characters \(offset) to \(offset + text.utf16.count) of \(total). \(info["note"] as? String ?? "")\n---\n\(text)\n---"
+                if let next = info["next_offset"] as? Int { out += "\nMore follows: call read_text again with offset \(next)." }
+                return DesktopToolResult(text: out, how: "read text")
+            }
+            return DesktopToolResult(text: "edited \(place). \(info["note"] as? String ?? "")", how: info["action"] as? String ?? "edit text")
+        }
     }
 
     private func tool(_ name: String, _ args: [String: Any], done: String, how: String? = nil) async -> DesktopToolResult {
@@ -231,11 +611,15 @@ package final class ServiceDesktopScreen: DesktopScreen {
         switch call {
         case .tool(let name, let args): result = await service.call(name, args)
         case .typeFocused(let app, let text): result = await service.typeFocused(app: app, text: text)
-        case .drag(let app, let from, let to): result = await service.drag(app: app, from: from, to: to)
+        case .drag(let app, let window, let from, let to, let pixels): result = await service.drag(app: app, window: window, from: from, to: to, pixels: pixels)
+        case .action(let name, let ref): result = await service.perform(action: name, ref: ref)
+        case .showMenu(let ref): result = await service.showMenu(ref: ref)
+        case .hover(let ref): result = await service.hover(ref: ref)
+        case .hoverPoint(let app, let window, let x, let y): result = await service.hover(app: app, window: window, x: x, y: y)
         }
         switch result {
         case .failure(let failure):
-            return DesktopToolResult(text: "error: \(failure.message)", isError: true, declined: failure.message.contains("declined"))
+            return DesktopToolResult(text: "error: \(failure.message)", isError: true, declined: failure.message.hasPrefix("the user declined"))
         case .success(let output):
             var method = how ?? ""
             if how == nil, case .value(let value) = output, let info = value as? [String: Any], let action = info["action"] as? String { method = action }

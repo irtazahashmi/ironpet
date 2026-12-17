@@ -41,6 +41,8 @@ package protocol DesktopAX: AnyObject {
     func runningApp(matching query: String) -> CaptureApp?
     /// The app in front, other than ironpet. Nil when there is none or the adapter cannot tell.
     func frontmostApp() -> CaptureApp?
+    /// An ironpet window is in front, so `frontmostApp` is only what was remembered.
+    var ownAppInFront: Bool { get }
     func windows(of app: CaptureApp) -> [DesktopWindowInfo]
     func read(app: CaptureApp, window: DesktopWindowInfo, budget: CaptureReadBudget) -> DesktopRead?
     /// The element's own fields, without children. Nil when the element is gone.
@@ -49,6 +51,10 @@ package protocol DesktopAX: AnyObject {
     func perform(_ action: String, on element: DesktopElement) -> Bool
     func isSettable(_ attribute: String, on element: DesktopElement) -> Bool
     func set(_ attribute: String, to text: String, on element: DesktopElement) -> Bool
+    /// The element's AXValue when it is a date, else nil.
+    func dateValue(of element: DesktopElement) -> Date?
+    /// Sets the element's AXValue to a date. False when the app refused.
+    func setDate(_ date: Date, on element: DesktopElement) -> Bool
     /// Focuses the element, or raises it when it is a window.
     func focus(_ element: DesktopElement) -> Bool
     /// A PNG of the window, taken without writing a file. Nil when it cannot be captured.
@@ -59,10 +65,39 @@ package protocol DesktopAX: AnyObject {
     func boolean(_ attribute: String, of element: DesktopElement) -> Bool?
     func setBoolean(_ attribute: String, to value: Bool, on element: DesktopElement) -> Bool
     func isFrontmost(_ app: CaptureApp) -> Bool
-    /// Brings the app to the front.
+    /// The real pointer, for drags. Nil when the adapter cannot drive it.
+    var pointerDriver: DesktopPointerDriver? { get }
+    /// Every window on every display, front window of the front app flagged. Nothing is filtered: the service applies the privacy rules.
+    func allWindows() -> [DesktopWindowRef]
+    func displays() -> [DesktopDisplay]
+    /// Every window on screen on any layer (panels, popovers), for painting over refused windows in a picture of a display. Defaults to
+    /// `allWindows()`.
+    func screenWindows() -> [DesktopWindowRef]
+    /// The running regular and accessory apps (`DesktopAppFilter`).
+    func runningApps() -> [CaptureApp]
+    /// The status items of the menu bar, and the menus (File, Edit and so on) of `front`. Read on demand only.
+    func menuBarItems(including front: CaptureApp?) -> [DesktopMenuBarItem]
+    /// The status items of one app only, so reading a front app that has no window does not ask every other app.
+    func statusItems(of app: CaptureApp) -> [DesktopMenuBarItem]
+    /// Presses the item and returns its menu. The press may block while the menu is open, so a timeout counts as open. Nil when the
+    /// item opened no menu (it may have opened a window instead).
+    func openMenuBarItem(_ item: DesktopMenuBarItem) -> DesktopElement?
+    /// A PNG of one display, with these screen rectangles painted over. Nil when it cannot be captured.
+    func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data?
+    /// Brings the app to the front, showing it first when it is hidden.
     func activate(_ app: CaptureApp)
+    /// Key events for the whole system, for the two shortcuts the system handles itself (`DesktopSystemKeys`). Nil when the adapter cannot.
+    var systemKeyPoster: DesktopSystemKeyPoster? { get }
+    /// The running processes with what choosing among several of one app needs.
+    func processInfos() -> [DesktopProcessInfo]
+    /// Why the last picture of a window or display failed, in a few words, or nil when it is not known.
+    var lastScreenshotProblem: String? { get }
     /// The element that has the keyboard focus inside the app.
     func focusedElement(of app: CaptureApp) -> DesktopElement?
+    /// The window the element is in (AXWindow), or nil when it is not known.
+    func window(containing element: DesktopElement) -> DesktopElement?
+    /// Whether two handles name the same element. A live adapter hands out a new handle on every read, so identity is not enough there.
+    func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool
     /// Posts the key down and key up to the app's process only, never to the system-wide event stream. False when it could not post.
     func post(_ stroke: DesktopKeyStroke, to app: CaptureApp) -> Bool
     /// Types the text into the app's focused element as key events, to the app's process only. False when it could not post.
@@ -75,10 +110,47 @@ package protocol DesktopAX: AnyObject {
     func post(_ events: [DesktopMouseEvent], to app: CaptureApp) -> DesktopMouseOutcome
     /// Posts scroll wheel events over a screen point to the app's process.
     func scroll(_ direction: DesktopScrollDirection, lines: Int, at point: DesktopPoint, to app: CaptureApp) -> DesktopMouseOutcome
+    /// The whole text of the element, however long. Nil when it has none or cannot be read. A secure field is never read.
+    func textContent(of element: DesktopElement) -> String?
+    /// The selection or caret in UTF-16 units of `textContent`. Nil when the element does not say.
+    func selectedRange(of element: DesktopElement) -> NSRange?
+    /// Selects the range, in UTF-16 units. False when the app refused.
+    func setSelectedRange(_ range: NSRange, on element: DesktopElement) -> Bool
+    /// Whether the element is text that takes edits. Keys on a plain page are shortcuts, so a web area counts only when this is true.
+    func isEditableText(_ element: DesktopElement) -> Bool
+    /// The selected text of the element (AXSelectedText). Nil when it has none or cannot be read.
+    func selectedText(of element: DesktopElement) -> String?
 }
 
 extension DesktopAX {
+    package func textContent(of element: DesktopElement) -> String? { attributes(of: element)?.value }
+    package func selectedRange(of element: DesktopElement) -> NSRange? { nil }
+    package func setSelectedRange(_ range: NSRange, on element: DesktopElement) -> Bool { false }
+    package func isEditableText(_ element: DesktopElement) -> Bool { isSettable("AXValue", on: element) || isSettable("AXSelectedText", on: element) }
+    package func selectedText(of element: DesktopElement) -> String? { nil }
+    package func window(containing element: DesktopElement) -> DesktopElement? { nil }
+    package func dateValue(of element: DesktopElement) -> Date? { nil }
+    package func setDate(_ date: Date, on element: DesktopElement) -> Bool { false }
+    package func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool { a === b }
+    package var systemKeyPoster: DesktopSystemKeyPoster? { nil }
+    package var lastScreenshotProblem: String? { nil }
+    package func processInfos() -> [DesktopProcessInfo] {
+        let front = frontmostApp()
+        return runningApps().map { DesktopProcessInfo(pid: $0.pid, frontmost: front?.pid == $0.pid) }
+    }
     package func frontmostApp() -> CaptureApp? { nil }
+    package var ownAppInFront: Bool { false }
+    package var pointerDriver: DesktopPointerDriver? { nil }
+    package func allWindows() -> [DesktopWindowRef] { [] }
+    package func displays() -> [DesktopDisplay] { [] }
+    package func screenWindows() -> [DesktopWindowRef] { allWindows() }
+    package func runningApps() -> [CaptureApp] { [] }
+    package func menuBarItems(including front: CaptureApp?) -> [DesktopMenuBarItem] { [] }
+    package func statusItems(of app: CaptureApp) -> [DesktopMenuBarItem] {
+        menuBarItems(including: nil).filter { $0.app.pid == app.pid && $0.kind == .status }
+    }
+    package func openMenuBarItem(_ item: DesktopMenuBarItem) -> DesktopElement? { nil }
+    package func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data? { nil }
 }
 
 /// Nothing is reachable. Test mode uses it, so an automated run never touches the real screen.
@@ -119,8 +191,17 @@ package protocol DesktopOpener: AnyObject {
     func browser(matching query: String) -> (bundleId: String, name: String)?
     /// Opens the address in a new tab of the browser, or of the default browser when `bundleId` is nil.
     func open(_ url: URL, inBrowser bundleId: String?) -> Bool
-    /// Loads the address in the front tab of the browser's front window, without opening a tab. False when the browser cannot do it.
-    func navigate(_ url: URL, inBrowser bundleId: String) -> Bool
+    /// The frontmost app's bundle id and process id when it is a browser. Two processes can share a bundle id, such as two instances of
+    /// a browser with their own profiles, so the process id is what says which one is in front.
+    func frontmostBrowserProcess() -> (bundleId: String, pid: Int32)?
+    /// The process ids of the running instances of one bundle id.
+    func processes(ofBundle bundleId: String) -> [Int32]
+    /// Opens the address in a new tab of the front window of the process `pid`, for when two processes share the bundle id and
+    /// `open(_:inBrowser:)` could pick the wrong one. False when it did not reach exactly that process.
+    func openTab(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool
+    /// Loads the address in the front tab of the front window of the process `pid`, without opening a tab. False when the address did
+    /// not reach exactly that process (it cannot be addressed by pid, the browser refused, or it has no window).
+    func navigate(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool
 }
 
 package final class IdleDesktopOpener: DesktopOpener {
@@ -129,5 +210,8 @@ package final class IdleDesktopOpener: DesktopOpener {
     package func frontmostBrowser() -> String? { nil }
     package func browser(matching query: String) -> (bundleId: String, name: String)? { nil }
     package func open(_ url: URL, inBrowser bundleId: String?) -> Bool { false }
-    package func navigate(_ url: URL, inBrowser bundleId: String) -> Bool { false }
+    package func frontmostBrowserProcess() -> (bundleId: String, pid: Int32)? { nil }
+    package func processes(ofBundle bundleId: String) -> [Int32] { [] }
+    package func navigate(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool { false }
+    package func openTab(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool { false }
 }

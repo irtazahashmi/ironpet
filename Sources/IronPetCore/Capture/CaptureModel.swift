@@ -52,6 +52,11 @@ package struct AXNode: Equatable, Sendable {
     package var expanded: Bool?
     /// Whether the element opens a popup or menu (`AXHasPopup`). Such an element is a trigger, not a disclosure control.
     package var hasPopup = false
+    /// The element's own Accessibility actions with the `AX` prefix removed ("Press", "ShowMenu"). Empty unless the desktop service read them,
+    /// which it does only for elements the agent's tree may list.
+    package var actions: [String] = []
+    /// A static text the user can select, such as a calendar day. Set with `actions`, false otherwise.
+    package var selectable = false
     package var children: [AXNode] = []
     /// The subtree hash `CaptureTree` gave this node. Empty for a node that came straight from the source.
     package var ref = ""

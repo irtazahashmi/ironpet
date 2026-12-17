@@ -525,12 +525,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // The app's one database. Features add their migrations to this list, in version order.
         let database = Database.open(path: Paths.root.appendingPathComponent("ironpet.db"), migrations: AppMigrations.all).database
         UsageStore.shared = UsageStore(database: database)
+        DesktopUsageReporter.live = DesktopUsageReporter(
+            store: { UsageStore.shared },
+            prices: DesktopPriceList(file: Paths.root.appendingPathComponent("desktop-prices.json"), fetcher: URLSessionPriceFetcher()))
         // The word list is in the database and syncs. The old word-list.json is read into it once.
         let words = WordListStore(database: database, legacyURL: WordListStore.defaultURL)
         VoiceVocabulary.shared = VoiceVocabulary(wordList: words)
         // Chats and meetings are files: the change log logs them as they are saved, and catches up here on any it missed.
         let syncFiles = SyncFiles(database: database)
         SyncFiles.shared = syncFiles
+        // A database from before pruning is pruned and shrunk once, off the main thread.
+        database.compactHistoryInBackground { try SyncLog.pruneReplacedDashboards($0, limit: 5000) }
         // Named voices sync to the paired devices. The log holds each voiceprint sealed under the voice store's key.
         // The key loads on a background queue and without a dialog. When the Keychain would ask, the voices stay locked until a
         // meeting or Settings needs them, and the catch-up runs then.
@@ -1156,10 +1161,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         var dependencies = DesktopService.Dependencies(privacy: capture.privacy)
         dependencies.ax = LiveDesktopAX()
         dependencies.opener = LiveDesktopOpener()
+        dependencies.capturer = LiveDesktopCapturer()
+        dependencies.clipboard = LiveDesktopClipboard()
+        dependencies.recorder = LiveDesktopRecorder()
+        // Pictures an earlier run left in the temporary folder go now.
+        dependencies.captureFiles.sweepLeftovers()
         // An automated run must not read or operate the real screen.
         if TestControl.isEnabled {
             dependencies.ax = IdleDesktopAX()
             dependencies.opener = IdleDesktopOpener()
+            dependencies.capturer = IdleDesktopCapturer()
+            dependencies.recorder = IdleDesktopRecorder()
+            dependencies.clipboard = IdleDesktopClipboard()
         }
         dependencies.enabled = { ConfigStore.shared.config.desktopControl.enabled }
         dependencies.approve = { request in await approvals.ask(request) }
@@ -1171,6 +1184,57 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setUpDesktopAgent(dependencies)
         api.attach(desktop: service)
         api.desktop?.runTask = { [weak self] task in await self?.desktopAgent?.runForChat(task) }
+        api.desktop?.isAskingMain = { [weak self] in self?.desktopAgent?.isAskingMain ?? false }
+        api.desktop?.isLocked = { WakeWordController.screenLocked() }
+        api.desktop?.triggerStore = desktopAgent?.agent.triggers
+        settingsModel.desktop = api.desktop
+        let chat = api.chat
+        let origin = ChatOrigin(client: ChatOrigin.desktopClient, ref: "agent")
+        desktopAgent?.connectMainAgent(
+            DesktopMainAsker(send: { question in try await chat.send(SendChatRequest(text: question, origin: origin)).outcome },
+                             listen: { handler in chat.onTurn { who, event in if who == origin { handler(event) } } }),
+            name: { chat.agentName ?? "the main agent" })
+        // A request the desktop agent hands over goes to the chat of the active agent, as a spoken message does in voice mode.
+        let router = voiceRouter()
+        desktopAgent?.connectHandover { request in await router.handOver(request) }
+        desktopAgent?.connectHandoverName { router.targetName }
+        // A spoken answer to a question the main agent asked goes to its chat. The active agent's chat is the one that is read aloud.
+        desktopAgent?.connectFollowUps(
+            waiting: { [weak self] in
+                guard let self, let active = try? self.api.chats.api(for: self.api.chats.activeAgentID) else { return .nothing }
+                let waiting = active.waiting()
+                return DesktopMainWaiting.from(approvals: waiting.approvals, forms: waiting.forms)
+            },
+            send: { [weak self] answer in
+                guard let self else { return }
+                switch answer {
+                case .words(let text): router.routeSpoken(text)
+                case .choice(let form, let field, let value):
+                    guard let active = try? self.api.chats.api(for: self.api.chats.activeAgentID) else { return }
+                    Task {
+                        try? await active.answerForm(AnswerFormRequest(id: form, field: field, value: .one(value)))
+                        try? await active.submitForm(form)
+                    }
+                case .tell: break
+                }
+            })
+        api.chats.onMoved = { [weak self] agent, move in
+            guard let self, agent == self.api.chats.activeAgentID else { return }
+            switch move {
+            case .replyRead(let text): self.desktopAgent?.mainReplyRead(text)
+            case .userSent: self.desktopAgent?.mainChatMoved()
+            }
+        }
+        let speech = self.chat.speech
+        let reading = { [weak self] in self?.api.chats.session(for: self?.api.chats.activeAgentID) }
+        desktopAgent?.chatVoice = ChatVoiceLink(
+            isSpeaking: { speech.isSpeaking },
+            isPlaying: { (speech as? SpeechPlayer)?.isPlayingAudio ?? false },
+            pause: { (speech as? SpeechPlayer)?.pause() },
+            resume: { (speech as? SpeechPlayer)?.resume() },
+            cutMessage: { reading()?.cutReply() },
+            canSpeak: { speech.isEnabled() })
+        (speech as? SpeechPlayer)?.holds = { [weak self] in self?.desktopAgent?.holdsChatVoice ?? false }
         registerLocalClient()
         settingsModel.desktopLog = { [weak self] in
             self?.activity?.events(in: DateInterval(start: Date().addingTimeInterval(-ActivityLog.retention), end: Date().addingTimeInterval(60)), kinds: [.desktopAction]).reversed() ?? []
@@ -1185,11 +1249,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         dependencies.approve = { _ in false }
         let screen = ServiceDesktopScreen(service: DesktopService(dependencies), launcher: LiveDesktopAppLauncher())
         let controller = DesktopAgentController(screen: screen, keys: { BuiltinAgent.keys }, config: { ConfigStore.shared.config })
+        controller.agent.clearCaptures = { [files = dependencies.captureFiles] in files.deleteAll() }
         controller.voiceKey = voiceKey
+        controller.agent.triggers = DesktopTriggerRules(file: Paths.root.appendingPathComponent("desktop-triggers.json"))
         controller.petFrame = { [weak self] in self?.pet.panel.frame ?? .zero }
-        controller.openSettings = { [weak self] in self?.showSettings(tab: "general") }
-        controller.quietReason = { [weak self] in self?.spokenMessages.quietReason() }
+        controller.openSettings = { [weak self] in self?.showSettings(tab: "desktop") }
+        controller.quietReason = { [weak self] in
+            if WakeWordController.screenLocked() { return "a locked screen" }
+            return self?.spokenMessages.quietReason()
+        }
+        controller.voiceModeActive = { [weak self] in self?.spokenMessages.recorder.isActive == true }
+        // Whichever of voice mode and desktop mode starts second ends the other, so they never both hold the microphone.
+        let arbiter = MicArbiter { [weak self, weak controller] owner in
+            switch owner {
+            case .voice: self?.spokenMessages.recorder.cancel()
+            case .desktop: controller?.turnModeOff("voice mode started")
+            }
+        }
+        controller.onModeChange = { [weak self] on in
+            // Desktop mode holds the microphone: the wake phrase listener hands it over, and gives it back when the mode ends.
+            if on {
+                arbiter.acquire(.desktop)
+                self?.spokenMessages.conversationStarted()
+            } else {
+                arbiter.release(.desktop)
+                self?.spokenMessages.conversationEnded()
+            }
+        }
         controller.onStateChange = { [weak self] in self?.pet.refreshMood() }
+        spokenMessages.willStart = { arbiter.acquire(.voice) }
+        controller.onPresence = { [weak self] presence in self?.pet.setDesktopPresence(presence) }
         if DesktopAgentController.debugEntryEnabled { controller.installDebugEntry() }
         desktopAgent = controller
         controller.warmLive()
@@ -1355,6 +1444,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if new.hotkeys != old.hotkeys || new.voice.enabled != old.voice.enabled || new.meetings.enabled != old.meetings.enabled
             || new.desktopControl.enabled != old.desktopControl.enabled { registerHotKeys() }
         // Voice off ends a recording, not a task the chat started with `desktop_do`, which needs no voice.
+        // Either setting off ends desktop mode, which holds the microphone, so nothing listens with its shortcut gone.
+        if !new.desktopControl.enabled || !new.voice.enabled { desktopAgent?.turnModeOff("settings") }
         if !new.desktopControl.enabled { desktopAgent?.stop("settings") } else if !new.voice.enabled { desktopAgent?.cancelRecording() }
         if new.telegram.enabled != old.telegram.enabled { telegram.setEnabled(new.telegram.enabled) }
         if !new.voice.enabled { chatModel.voice.cancel(); dictation.cancel(); spokenMessages.recorder.cancel() }

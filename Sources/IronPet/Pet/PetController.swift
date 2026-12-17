@@ -270,7 +270,22 @@ final class PetController: NSObject {
         events?.publish(.petMood, id: next.mood)
     }
 
+    /// What the desktop agent is doing. The pet plays one of its own animations for it and stays where it is.
+    private var desktopPresence: DesktopPresence = .idle
+
+    func setDesktopPresence(_ presence: DesktopPresence) {
+        guard presence != desktopPresence else { return }
+        desktopPresence = presence
+        refreshMood()
+    }
+
     func refreshMood() {
+        if let desktop = DesktopPetReaction.mood(for: desktopPresence) {
+            lastActivity = Date()
+            shown(desktop, badge: 0)
+            onRefresh?(view.mood)
+            return
+        }
         if let voice = voiceMood() {
             lastActivity = Date()
             view.show(voice, badge: 0)

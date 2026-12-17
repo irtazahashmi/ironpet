@@ -44,6 +44,19 @@ package final class DesktopTiming: @unchecked Sendable {
         return out
     }
 
+    /// The table cut at line breaks into parts of at most `limit` characters, each with its own heading, and `footer` on the last one.
+    package func tableParts(path: String, result: String, footer: String, limit: Int = 800) -> [String] {
+        let lines = table(path: path, result: result).split(separator: "\n", omittingEmptySubsequences: false).map(String.init) + [footer]
+        var parts: [String] = [], current = ""
+        for line in lines {
+            if !current.isEmpty, current.count + line.count + 1 > limit { parts.append(current); current = "" }
+            current += (current.isEmpty ? "" : "\n") + line
+        }
+        if !current.isEmpty { parts.append(current) }
+        guard parts.count > 1 else { return parts }
+        return parts.enumerated().map { "Desktop agent request [\(path)] part \($0.offset + 1) of \(parts.count)\n" + $0.element }
+    }
+
     private static func pad(_ text: String, _ width: Int) -> String {
         text.count >= width ? String(text.prefix(width - 1)) + " " : text + String(repeating: " ", count: width - text.count)
     }

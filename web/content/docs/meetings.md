@@ -19,6 +19,8 @@ Choose **Start meeting transcript…** from your pet's menu, or press the meetin
 
 While recording, a bubble next to your pet shows a recording dot, the elapsed time, a live level for Me (your microphone) and Them (the app), the last few transcript lines, and **Stop** and **Cancel**. Cancel asks first, then deletes the meeting folder. If you close the bubble (the × on hover), your pet shows a red **Recording** button until the meeting ends. Click it to show the bubble again.
 
+The bubble also has a field for your notes; see [Notes](#notes).
+
 ### Recording a meeting in the room
 
 To record people talking in the same room, choose **Record meeting in the room** from your pet's menu. It opens the same panel with **Room (microphone only)** preselected, and it stays the preselected choice next time. Room records only your microphone, like a voice recorder, so macOS is never asked for Screen & System Audio Recording and nothing is captured from the Mac. The consent notice still applies: tell everyone in the room.
@@ -36,6 +38,7 @@ Each meeting gets a folder in `~/.ironpet/meetings/<YYYY-MM-DD-HHmm>/` with:
 - 16 kHz mono WAV chunks, `mic-001.wav` and `them-001.wav`, or `room-001.wav` for a room meeting
 - `transcript.md`
 - `summary.md`
+- `notes.md`, if you typed [notes](#notes)
 
 A chunk closes at the first silence after about 2 minutes, and is cut at 5 minutes. Each chunk is sent to the transcription server as soon as it closes, and `transcript.md` is rewritten after every chunk:
 
@@ -54,6 +57,14 @@ The recordings are yours, so ironpet never deletes them. Remove a folder when yo
 ### Server trouble
 
 A chunk that fails to transcribe stays on disk and is retried with a growing delay while recording continues. The panel shows how many are waiting. A chunk that still fails when you stop gets a line like `[14:02:00–14:04:05] (not transcribed: <reason>)`. **Retry** in the panel tries it again.
+
+## Notes
+
+Type what mattered to you while a meeting records: in the recording bubble on the Mac, or on the Meetings screen while the iPhone records. The text is saved as you type, so it is still there if ironpet or the app quits before you stop. On the Mac it is `notes.md` in the meeting's folder. Return adds a line. It does not press **Stop**, and the field takes the keyboard only when you click it.
+
+The summary is built around your notes. It covers each of them, keeps their order and wording where it can, and takes the details from the transcript. A long transcript is shortened for the summary agent, your notes never are. A meeting without notes is summarised as it always was.
+
+You can edit the notes afterwards, on the meeting's page on the Mac or the iPhone. That does not change the summary by itself: press [**Regenerate**](#regenerate) on the Mac. Notes are plain text, and they sync between your paired devices like the title. If two devices edit them, the later edit wins.
 
 ## Summary
 
@@ -98,9 +109,9 @@ On iOS 18 and later, **Start IronPet recording** starts the same recording witho
 **Regenerate**, the circular arrow next to **Ask**, rebuilds a past meeting from its saved audio, for example after you named a voice or changed the transcription model. It has two choices:
 
 - **Transcript and summary**, the default click, transcribes every `mic-NNN.wav` and `them-NNN.wav` chunk (or `room-NNN.wav` chunk for a room or imported meeting) again with the server and model from Settings → Voice, names the voices from the voice store when speaker recognition is on, and runs the summary agent and model from Settings → Meetings.
-- **Summary only** skips the audio and summarises the current `transcript.md` again, which is what you want after naming a speaker.
+- **Summary only** skips the audio and summarises the current `transcript.md` again, which is what you want after naming a speaker or editing the notes.
 
-Nothing in the folder changes until the whole run has succeeded. The files it replaces stay as `transcript.prev.md` and `summary.prev.md`. Only one generation is kept, so a second regeneration overwrites them. A failure leaves the old files and shows the error under the toolbar.
+Both choices read `notes.md` as it is now and leave it unchanged. Nothing in the folder changes until the whole run has succeeded. The files it replaces stay as `transcript.prev.md` and `summary.prev.md`. Only one generation is kept, so a second regeneration overwrites them. A failure leaves the old files and shows the error under the toolbar.
 
 While it runs, the row and the page header show "Transcribing chunk 2 of 5", then "Summarising". One meeting is rebuilt at a time. The button is disabled, with the reason in its tooltip, while that meeting is recording or summarising, and when its audio is gone.
 
@@ -110,9 +121,9 @@ While it runs, the row and the page header show "Transcribing chunk 2 of 5", the
 
 ## Meetings on several devices
 
-A meeting you record on one of your paired devices shows on the others with its title, transcript and summary. Each meeting in the Transcripts list and on the iPhone's Meetings screen has an icon and the name of the device that recorded it, such as MacBook Pro or iPhone.
+A meeting you record on one of your paired devices shows on the others with its title, notes, transcript and summary. Each meeting in the Transcripts list and on the iPhone's Meetings screen has an icon and the name of the device that recorded it, such as MacBook Pro or iPhone.
 
-Four things sync between your paired devices: the meeting's title, transcript and summary, its compressed audio ([Audio on every device](#audio-on-every-device)), the **Keep recordings** choice ([Keep recordings](#keep-recordings)) and your named speaker voices ([Voiceprints](#voiceprints)). Audio and voices go to the devices you paired and nowhere else. A device syncs only with the devices it is paired with, so with a phone paired to Mac A and Mac A paired to Mac B, B gets the phone's meetings through A.
+Four things sync between your paired devices: the meeting's title, notes, transcript and summary, its compressed audio ([Audio on every device](#audio-on-every-device)), the **Keep recordings** choice ([Keep recordings](#keep-recordings)) and your named speaker voices ([Voiceprints](#voiceprints)). Audio and voices go to the devices you paired and nowhere else. A device syncs only with the devices it is paired with, so with a phone paired to Mac A and Mac A paired to Mac B, B gets the phone's meetings through A.
 
 Each meeting is transcribed and summarised once, on the device you chose ([Where a meeting is processed](#where-a-meeting-is-processed)), and the other devices show that text. They do not make it again. **Regenerate** with the audio works on a device that holds the meeting's audio and is the one that processes it. Rename a meeting on any device and the new title reaches the others. Delete it on one device and it is deleted on all of them, even if another device renamed it first. On a Mac the deleted meeting's folder goes to the Trash.
 

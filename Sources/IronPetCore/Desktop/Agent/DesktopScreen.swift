@@ -6,12 +6,18 @@ package struct DesktopTree: Equatable {
     package var count: Int
     /// Why the window could not be read (no access, a private window, no window). Nil when `text` is the tree.
     package var failure: String?
+    /// No app is in front or remembered. The request still runs: `text` tells the model, and only actions on a window fail.
+    package var noApp = false
 
-    package init(text: String, count: Int = 0, failure: String? = nil) {
+    package init(text: String, count: Int = 0, failure: String? = nil, noApp: Bool = false) {
         self.text = text
         self.count = count
         self.failure = failure
+        self.noApp = noApp
     }
+
+    /// What the model reads as the screen.
+    package var shown: String { noApp ? text : (failure ?? text) }
 }
 
 /// What a call is about to touch: where the marker goes, and what the confirmation looks at.
@@ -21,11 +27,27 @@ package struct DesktopTarget: Equatable {
     package var label: String
     /// A password field.
     package var secure: Bool
+    /// The element's frame, when it has one. A click by pixel or a canvas has only a point.
+    package var frame: DesktopRect?
+    /// The end of a drag: its frame, else its point.
+    package var dropFrame: DesktopRect?
+    package var dropPoint: DesktopPoint?
+    /// The screen asks about a message to a person itself, with the text and the recipient, so the pill's own question about a button
+    /// that says "send" would only ask twice.
+    package var asksAboutSending = false
+    /// The total and the shop, read from the window when the target is a button that pays. Nil for any other target.
+    package var payment: DesktopPayment?
+    /// The screen asks the payment question itself, from a fresh read, so the pill's own question would only ask twice.
+    package var asksAboutPaying = false
 
-    package init(point: DesktopPoint? = nil, label: String = "", secure: Bool = false) {
+    package init(point: DesktopPoint? = nil, label: String = "", secure: Bool = false, frame: DesktopRect? = nil,
+                 dropFrame: DesktopRect? = nil, dropPoint: DesktopPoint? = nil) {
         self.point = point
         self.label = label
         self.secure = secure
+        self.frame = frame
+        self.dropFrame = dropFrame
+        self.dropPoint = dropPoint
     }
 }
 
@@ -37,6 +59,8 @@ package protocol DesktopScreen: AnyObject {
     var unavailable: String? { get }
     /// Whether an app with this name is installed or running.
     func appExists(_ name: String) -> Bool
+    /// Whether another app's name starts with `name` and is longer ("mail" on the way to "mail client"), so the name may be unfinished.
+    func appNameContinues(_ name: String) -> Bool
     /// A new request starts: forget the ids and the last screenshot.
     func reset()
     /// Reads the front window. Element ids stay the same for the whole request.
@@ -49,4 +73,52 @@ package protocol DesktopScreen: AnyObject {
     /// Runs `call`. `approved` says the user already said yes, so the screen must not ask again. `ask` is how the screen asks for
     /// anything its own rules flag, such as a key combo that quits an app.
     func perform(_ call: DesktopToolCall, approved: Bool, ask: @escaping (String) async -> Bool) async -> DesktopToolResult
+    /// The request ended: close what it opened, and put the pointer back when a hover held it.
+    func finish() async
+    /// The user moved or pressed the mouse: a hover lets go of the pointer.
+    func userTookMouse()
+    /// The app and window frame in front now, for a drawing that must go when its window moves, closes or loses the front. Nil when unknown.
+    func frontWindowProbe() async -> DesktopFrontProbe?
+    /// What a handed-over request carries from the front window. Nil when the privacy rules or a change of the front window leave nothing
+    /// that may go, and for a screen that has no windows.
+    func handoverContext(with: DesktopHandoverWith) async -> DesktopHandoverContext?
+    /// The control in the front window that is named `named`: none, one, or how many. Reads the window again.
+    func findControl(named: String) async -> DesktopFoundControl
+    /// Runs the call of a voice rule. `consent` answers every approval the screen's own rules raise, and the screen asks nobody else.
+    func performForRule(_ call: DesktopToolCall, consent: @escaping @Sendable (DesktopApproval) -> Bool) async -> DesktopToolResult
+    /// The request was stopped: a recording under way ends and its file is deleted.
+    func cancelRecording()
+}
+
+package enum DesktopFoundControl: Equatable {
+    case none
+    /// `id` is the element id of the latest read, so a call can name it.
+    case one(id: Int, label: String, role: String, secure: Bool)
+    case several(Int)
+}
+
+package struct DesktopFrontProbe: Equatable {
+    package var app: String
+    package var frame: DesktopRect?
+    /// The app's name as the user knows it. Empty when only `app` is known.
+    package var name = ""
+    package init(app: String, frame: DesktopRect?, name: String = "") {
+        self.app = app
+        self.frame = frame
+        self.name = name
+    }
+}
+
+extension DesktopScreen {
+    /// The request ended. A screen that opened something (a menu) closes it.
+    package func finish() async {}
+    package func userTookMouse() {}
+    package func cancelRecording() {}
+    package func frontWindowProbe() async -> DesktopFrontProbe? { nil }
+    package func appNameContinues(_ name: String) -> Bool { false }
+    package func handoverContext(with: DesktopHandoverWith) async -> DesktopHandoverContext? { nil }
+    package func findControl(named: String) async -> DesktopFoundControl { .none }
+    package func performForRule(_ call: DesktopToolCall, consent: @escaping @Sendable (DesktopApproval) -> Bool) async -> DesktopToolResult {
+        await perform(call, approved: true) { question in consent(DesktopApproval(title: question, detail: "")) }
+    }
 }

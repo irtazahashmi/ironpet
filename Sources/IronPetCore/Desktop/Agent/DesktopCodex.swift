@@ -290,21 +290,31 @@ package actor DesktopCodexServer {
 package struct CodexDesktopProvider: DesktopModelProvider {
     package let model: String
     private let server: DesktopCodexServer
+    private let reporter: DesktopUsageReporter?
 
-    package init(model: String, server: DesktopCodexServer) {
+    package init(model: String, server: DesktopCodexServer, reporter: DesktopUsageReporter? = nil) {
         self.model = model
         self.server = server
+        self.reporter = reporter
     }
 
     package var name: String { model.isEmpty ? "ChatGPT plan" : "ChatGPT plan \(model)" }
 
     /// One request may take many more steps than a model that batches calls, because each call is its own turn.
-    package var turnLimit: Int? { 36 }
+    package var turnLimit: Int? { 200 }
 
     package func warm() async { try? await server.start() }
 
+    /// The Codex CLI reports no tokens to this loop, so each request is recorded with its model and time only.
     package func turn(history: [DesktopMessage], system: String, tools: [DesktopToolDef],
                       run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
+        let start = Date()
+        defer { reporter?.report(provider: "chatgpt", model: model.isEmpty ? "ChatGPT plan" : model, duration: Date().timeIntervalSince(start), usage: DesktopUsage(), always: true) }
+        return try await perform(history: history, system: system, tools: tools, run: run)
+    }
+
+    private func perform(history: [DesktopMessage], system: String, tools: [DesktopToolDef],
+                         run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
         let start = Date()
         let names = Set(tools.map(\.name))
         return try await withTaskCancellationHandler {

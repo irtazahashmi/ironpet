@@ -32,8 +32,15 @@ package struct DesktopTurn: @unchecked Sendable {
     package var firstCall: TimeInterval?
     /// Seconds from sending the request to the end of the stream.
     package var total: TimeInterval
+    /// The tokens the provider reported for this request. Nil when it reports none (the ChatGPT plan through Codex).
+    package var usage: DesktopUsage?
+    /// What this request cost in USD, from the saved price list. Nil when the usage or the price is not known.
+    package var cost: Double?
 
-    package init(text: String, calls: [DesktopToolCall], stopReason: String, headers: TimeInterval, firstCall: TimeInterval?, total: TimeInterval) {
+    package init(text: String, calls: [DesktopToolCall], stopReason: String, headers: TimeInterval, firstCall: TimeInterval?, total: TimeInterval,
+                 usage: DesktopUsage? = nil, cost: Double? = nil) {
+        self.usage = usage
+        self.cost = cost
         self.text = text
         self.calls = calls
         self.stopReason = stopReason

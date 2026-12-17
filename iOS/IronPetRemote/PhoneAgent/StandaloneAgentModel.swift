@@ -441,7 +441,8 @@ final class StandaloneAgentModel {
             transcriber: speech.transcriber, diarizer: speech.speakerLabelsReady ? FluidDiarizer() : nil,
             makeSummarizer: { MeetingSummarizer(transport: transport, keys: keys, routing: settings.routing) },
             voices: voices,
-            removeFillerWords: { settings.voice.removeFillerWords }, vocabulary: vocabulary, audio: meetingAudio, audioEncoder: AACMeetingAudio(),
+            removeFillerWords: { settings.voice.removeFillerWords }, vocabulary: vocabulary,
+            notes: { [recordings] in recordings.notes($0) }, audio: meetingAudio, audioEncoder: AACMeetingAudio(),
             // Read when each chunk arrives and when the recording ends: the setting at the end decides.
             place: { [weak self] in await MainActor.run { self?.processingSetting(hostName: nil).effective ?? .thisPhone } })
     }

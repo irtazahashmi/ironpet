@@ -30,15 +30,23 @@ final class SpeechPlayer: ObservableObject {
     private var reader: SpeechChunkReader?
     private var saying: Task<Void, Error>?
     /// Pieces of a turn's reply waiting to play, each already being synthesized.
-    private var queued: [(id: UUID, audio: Task<Data, Error>)] = []
+    private var queued: [(id: UUID, text: String, audio: Task<Data, Error>)] = []
     private var draining: Task<Void, Never>?
     private(set) var stopCount = 0
+    /// The lines this player wrote into the echo guard and has not ended.
+    private var echoLines: [UUID] = []
     /// Silence before the first clip after the output went quiet, so a Bluetooth headset or a sleeping output device is awake by the
     /// time speech starts. The value is a guess until measured on a Mac with a Bluetooth headset.
     static let leadIn: Duration = .milliseconds(250)
     /// How long the output must be quiet before the next clip needs the lead-in again.
     static let quietAfter: Duration = .seconds(2)
     var sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    /// True while a queued piece must wait for its turn to play: the user speaks, the desktop agent talks, or its question waits. The
+    /// piece stays queued, and nothing is dropped. Checked before each clip. The desktop agent sets it.
+    var holds: () -> Bool = { false }
+    /// How often a held piece checks `holds` again.
+    var holdPoll: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    static let holdInterval: Duration = .milliseconds(50)
     private var lastClipEnded: ContinuousClock.Instant?
 
     init(player: ClipPlaying? = nil) {
@@ -61,6 +69,7 @@ final class SpeechPlayer: ObservableObject {
         guard !chunks.isEmpty else { return }
         speakingID = id
         phase = .preparing
+        echoLines.append(DesktopEchoGuard.shared.began(markdown))
         reading = Task { [weak self] in
             do {
                 try await self?.read(chunks)
@@ -78,7 +87,9 @@ final class SpeechPlayer: ObservableObject {
     /// and the pieces play one at a time in the order they were added. Does not replace what is being read.
     func enqueue(_ text: String, id: UUID) {
         let synthesize = synthesize
-        queued.append((id, Task { try await synthesize(text) }))
+        // The echo guard hears of the line when its clip starts, not now: a line that waits would count as speaking, and the user's next
+        // sentence as talking over it.
+        queued.append((id, text, Task { try await synthesize(text) }))
         if speakingID == nil {
             speakingID = id
             phase = .preparing
@@ -106,6 +117,11 @@ final class SpeechPlayer: ObservableObject {
             do {
                 let audio = try await piece.audio.value
                 try Task.checkCancellation()
+                while holds() {
+                    try await holdPoll(Self.holdInterval)
+                    try Task.checkCancellation()
+                }
+                echoLines.append(DesktopEchoGuard.shared.began(piece.text))
                 phase = .playing
                 try await playClip(audio)
             } catch is CancellationError {
@@ -132,6 +148,7 @@ final class SpeechPlayer: ObservableObject {
         let chunks = SpeechText.chunks(of: markdown)
         guard !chunks.isEmpty else { return }
         phase = .preparing
+        echoLines.append(DesktopEchoGuard.shared.began(markdown))
         let task = Task<Void, Error> { [weak self] in try await self?.read(chunks) }
         saying = task
         defer {
@@ -148,6 +165,7 @@ final class SpeechPlayer: ObservableObject {
     func preview(_ text: String, using synthesizer: Synthesizer) async throws {
         stop()
         phase = .preparing
+        echoLines.append(DesktopEchoGuard.shared.began(text))
         let task = Task { [weak self] in
             let audio = try await synthesizer.speak(text)
             try Task.checkCancellation()
@@ -157,7 +175,7 @@ final class SpeechPlayer: ObservableObject {
         previewing = task
         defer {
             // A reply that started meanwhile owns the phase now.
-            if speakingID == nil { phase = .idle }
+            if speakingID == nil { phase = .idle; endEchoLines() }
         }
         try await task.value
     }
@@ -167,6 +185,14 @@ final class SpeechPlayer: ObservableObject {
         speakingID = id
         phase = .playing
     }
+
+    /// Whether a reply is being played now, so the user's voice can pause it.
+    var isPlayingAudio: Bool { phase == .playing }
+
+    /// Pauses the clip that plays, with a 40 ms fade. The reply stays queued where it is.
+    func pause() { player.pause() }
+
+    func resume() { player.resume() }
 
     func stop() {
         stopCount += 1
@@ -203,6 +229,12 @@ final class SpeechPlayer: ObservableObject {
         reader = nil
         speakingID = nil
         phase = .idle
+        endEchoLines()
+    }
+
+    private func endEchoLines() {
+        DesktopEchoGuard.shared.ended(echoLines)
+        echoLines = []
     }
 }
 
@@ -210,6 +242,7 @@ final class SpeechPlayer: ObservableObject {
 @MainActor
 final class ClipPlayer: NSObject, ClipPlaying, AVAudioPlayerDelegate {
     private var current: AVAudioPlayer?
+    private var held = false
     private var continuation: CheckedContinuation<Void, Error>?
 
     func play(_ audio: Data) async throws {
@@ -224,11 +257,32 @@ final class ClipPlayer: NSObject, ClipPlaying, AVAudioPlayerDelegate {
         current = player
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             self.continuation = continuation
+            if held { player.volume = 0; return }
             if !player.play() { end(player, throwing: SpeechError.noAudio) }
         }
     }
 
+    /// The user speaks: fade out over 40 ms, then hold. A clip that starts while held does not play until `resume()`.
+    func pause() {
+        held = true
+        guard let current else { return }
+        current.setVolume(0, fadeDuration: 0.04)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.045) { [weak self, weak current] in
+            guard let self, self.held, let current, current === self.current else { return }
+            current.pause()
+        }
+    }
+
+    func resume() {
+        guard held else { return }
+        held = false
+        guard let current else { return }
+        current.volume = 1
+        current.play()
+    }
+
     func stop() {
+        held = false
         guard let current else { return }
         current.stop()
         end(current, throwing: CancellationError())

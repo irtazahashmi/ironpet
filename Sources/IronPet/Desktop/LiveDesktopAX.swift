@@ -8,26 +8,85 @@ final class LiveDesktopAX: DesktopAX {
     private final class Box { let element: AXUIElement; init(_ element: AXUIElement) { self.element = element } }
 
     private let source = AXCaptureSource()
+    private let targets = DesktopTargetApp()
+    private var activationObserver: NSObjectProtocol?
+
+    init() {
+        remember(NSWorkspace.shared.frontmostApplication)
+        activationObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            self?.remember(note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)
+        }
+    }
+
+    deinit { activationObserver.map { NSWorkspace.shared.notificationCenter.removeObserver($0) } }
+
+    private func captureApp(_ app: NSRunningApplication) -> CaptureApp? {
+        app.bundleIdentifier.map { CaptureApp(bundleId: $0, name: app.localizedName ?? $0, pid: app.processIdentifier) }
+    }
+
+    private func remember(_ app: NSRunningApplication?) {
+        let own = app?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+        targets.activated(app.flatMap(captureApp), isOwn: own)
+        if let app, !own { DesktopAppActivity.shared.noteActivated(app.processIdentifier) }
+    }
 
     var isTrusted: Bool { AXIsProcessTrusted() }
     var screenRecordingGranted: Bool { CGPreflightScreenCaptureAccess() }
 
+    private static func policy(_ app: NSRunningApplication) -> DesktopAppPolicy {
+        switch app.activationPolicy {
+        case .regular: return .regular
+        case .accessory: return .accessory
+        default: return .prohibited
+        }
+    }
+
+    /// The running regular and accessory apps. A menu bar app (accessory) can be in front, so it counts, but the login window never does.
+    func runningApps() -> [CaptureApp] {
+        NSWorkspace.shared.runningApplications.compactMap { app in
+            guard let bundleId = app.bundleIdentifier, DesktopAppFilter.accepts(bundleId: bundleId, policy: Self.policy(app)) else { return nil }
+            return CaptureApp(bundleId: bundleId, name: app.localizedName ?? bundleId, pid: app.processIdentifier)
+        }
+    }
+
     func runningApp(matching query: String) -> CaptureApp? {
         let wanted = query.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !wanted.isEmpty else { return nil }
-        let apps = NSWorkspace.shared.runningApplications.filter { $0.activationPolicy == .regular && $0.bundleIdentifier != nil }
-        func make(_ app: NSRunningApplication) -> CaptureApp {
-            CaptureApp(bundleId: app.bundleIdentifier ?? "", name: app.localizedName ?? app.bundleIdentifier ?? "", pid: app.processIdentifier)
+        let apps = runningApps()
+        if let exact = apps.first(where: { $0.bundleId.lowercased() == wanted || $0.name.lowercased() == wanted }) { return exact }
+        switch DesktopNameMatch.resolve(wanted, candidates: apps.map { [$0.name, $0.bundleId] }) {
+        case .match(let index): return apps[index]
+        case .ambiguous(let indexes): return apps[indexes[0]]
+        case .none: return nil
         }
-        if let exact = apps.first(where: { $0.bundleIdentifier?.lowercased() == wanted || $0.localizedName?.lowercased() == wanted }) { return make(exact) }
-        return apps.first { $0.localizedName?.lowercased().contains(wanted) == true }.map(make)
     }
+
+    var ownAppInFront: Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == ProcessInfo.processInfo.processIdentifier }
 
     func frontmostApp() -> CaptureApp? {
         let own = ProcessInfo.processInfo.processIdentifier
-        guard let app = NSWorkspace.shared.frontmostApplication, app.processIdentifier != own, let bundleId = app.bundleIdentifier else { return nil }
-        return CaptureApp(bundleId: bundleId, name: app.localizedName ?? bundleId, pid: app.processIdentifier)
+        let frontApp = NSWorkspace.shared.frontmostApplication
+        // An app in front that cannot be controlled (no bundle id) is not a reason to work on an older one.
+        if let frontApp, frontApp.processIdentifier != own, captureApp(frontApp) == nil { return nil }
+        let front = frontApp.flatMap { $0.processIdentifier == own ? nil : captureApp($0) }
+        return targets.target(front: front) { app in
+            NSRunningApplication(processIdentifier: app.pid).map { !$0.isTerminated && $0.bundleIdentifier == app.bundleId } ?? false
+        }
     }
+
+    /// Policy, hidden state, whether it is in front and when it was last in front, for choosing among several processes of one app.
+    func processInfos() -> [DesktopProcessInfo] {
+        let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        return NSWorkspace.shared.runningApplications.compactMap { app in
+            guard let bundleId = app.bundleIdentifier, DesktopAppFilter.accepts(bundleId: bundleId, policy: Self.policy(app)) else { return nil }
+            return DesktopAppActivity.info(for: app, front: front)
+        }
+    }
+
+    var systemKeyPoster: DesktopSystemKeyPoster? { LiveSystemKeyPoster.shared }
+
+    var lastScreenshotProblem: String? { ScreenOCR.lastProblem }
 
     func windows(of app: CaptureApp) -> [DesktopWindowInfo] {
         guard isTrusted else { return [] }
@@ -93,6 +152,19 @@ final class LiveDesktopAX: DesktopAX {
         return AXUIElementSetAttributeValue(el, attribute as CFString, text as CFString) == .success
     }
 
+    func dateValue(of element: DesktopElement) -> Date? {
+        guard let el = ax(element) else { return nil }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, "AXValue" as CFString, &value) == .success, let value,
+              CFGetTypeID(value) == CFDateGetTypeID() else { return nil }
+        return value as? Date
+    }
+
+    func setDate(_ date: Date, on element: DesktopElement) -> Bool {
+        guard let el = ax(element) else { return false }
+        return AXUIElementSetAttributeValue(el, "AXValue" as CFString, date as CFDate) == .success
+    }
+
     func focus(_ element: DesktopElement) -> Bool {
         guard let el = ax(element) else { return false }
         var role: CFTypeRef?
@@ -146,13 +218,47 @@ final class LiveDesktopAX: DesktopAX {
     func isFrontmost(_ app: CaptureApp) -> Bool { NSWorkspace.shared.frontmostApplication?.processIdentifier == app.pid }
 
     func activate(_ app: CaptureApp) {
-        NSRunningApplication(processIdentifier: app.pid)?.activate()
+        let running = NSRunningApplication(processIdentifier: app.pid)
+        if running?.isHidden == true { running?.unhide() }
+        // `activate()` from a background app is honoured only some of the time. Opening the running copy's own bundle with activation
+        // is what a launch does and always worked, so it goes first. If the app is not in front after about 300 ms, Accessibility sets
+        // AXFrontmost and raises its window.
+        if let running, let url = running.bundleURL {
+            let configuration = NSWorkspace.OpenConfiguration()
+            configuration.activates = true
+            configuration.createsNewApplicationInstance = false
+            NSWorkspace.shared.openApplication(at: url, configuration: configuration) { _, _ in }
+        } else {
+            running?.activate()
+        }
+        var waited = 0.0
+        while waited < 0.3, NSWorkspace.shared.frontmostApplication?.processIdentifier != app.pid {
+            Thread.sleep(forTimeInterval: 0.05)
+            waited += 0.05
+        }
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier != app.pid {
+            running?.activate()
+            AXUIElementSetAttributeValue(source.appElement(for: app), "AXFrontmost" as CFString, kCFBooleanTrue)
+            if let window = windows(of: app).first(where: { $0.windowID != nil }) { _ = focus(window.element) }
+            Thread.sleep(forTimeInterval: 0.3)
+        }
         // Activation is asynchronous. A short wait lets the app take the keyboard focus before the keys arrive.
         Thread.sleep(forTimeInterval: 0.2)
     }
 
     func focusedElement(of app: CaptureApp) -> DesktopElement? {
         AXCaptureSource.element(source.appElement(for: app), "AXFocusedUIElement").map { Box($0) }
+    }
+
+    func window(containing element: DesktopElement) -> DesktopElement? {
+        guard let el = ax(element) else { return nil }
+        return AXCaptureSource.element(el, "AXWindow").map { Box($0) }
+    }
+
+    func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool {
+        if a === b { return true }
+        guard let a, let b, let left = ax(a), let right = ax(b) else { return false }
+        return CFEqual(left, right)
     }
 
     func post(_ stroke: DesktopKeyStroke, to app: CaptureApp) -> Bool {
@@ -237,6 +343,146 @@ final class LiveDesktopAX: DesktopAX {
         return .posted(cursorMoved: false)
     }
 
+    var pointerDriver: DesktopPointerDriver? { LiveSystemPointer.shared }
+
+    func displays() -> [DesktopDisplay] {
+        var ids = [CGDirectDisplayID](repeating: 0, count: 16)
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(16, &ids, &count) == .success else { return [] }
+        let all = ids.prefix(Int(count)).map { id -> DesktopDisplay in
+            let bounds = CGDisplayBounds(id)
+            let scale = CGDisplayCopyDisplayMode(id).map { bounds.width > 0 ? Double($0.pixelWidth) / bounds.width : 1 } ?? 1
+            return DesktopDisplay(id: id, frame: DesktopRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height), scale: scale)
+        }
+        // The main display first, then the others left to right, so "display 2" does not change between calls.
+        return all.sorted { a, b in
+            let aMain = CGDisplayIsMain(a.id) != 0, bMain = CGDisplayIsMain(b.id) != 0
+            return aMain != bMain ? aMain : a.frame.x < b.frame.x
+        }
+    }
+
+    func allWindows() -> [DesktopWindowRef] {
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        let known = Dictionary(uniqueKeysWithValues: runningApps().map { ($0.pid, $0) })
+        var frontSeen = false
+        var list: [DesktopWindowRef] = []
+        for entry in info {
+            guard (entry[kCGWindowLayer as String] as? Int) == 0, let pid = entry[kCGWindowOwnerPID as String] as? pid_t,
+                  let number = entry[kCGWindowNumber as String] as? UInt32, let app = known[pid],
+                  let bounds = entry[kCGWindowBounds as String] as? [String: Double],
+                  let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"], let height = bounds["Height"], width >= 50, height >= 50 else { continue }
+            var display: CGDirectDisplayID = 0
+            var count: UInt32 = 0
+            CGGetDisplaysWithPoint(CGPoint(x: x + width / 2, y: y + height / 2), 1, &display, &count)
+            // The list runs from the front to the back, so the first window of the front app is the front window.
+            let isFront = pid == frontPID && !frontSeen
+            if isFront { frontSeen = true }
+            list.append(DesktopWindowRef(app: app, title: entry[kCGWindowName as String] as? String ?? "", windowID: number,
+                                         frame: DesktopRect(x: x, y: y, width: width, height: height), displayID: display, isFront: isFront))
+        }
+        return list
+    }
+
+    private func menuTitle(_ element: AXUIElement) -> String {
+        [AXCaptureSource.string(element, "AXTitle"), AXCaptureSource.string(element, "AXDescription"), AXCaptureSource.string(element, "AXHelp")]
+            .compactMap { $0 }.first { !$0.isEmpty } ?? ""
+    }
+
+    /// Every window of every app that has a bundle id, on any layer, so a password manager's popover or panel is found too. Used only to
+    /// paint over what the privacy rules refuse in a picture of a display.
+    func screenWindows() -> [DesktopWindowRef] {
+        guard let info = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else { return [] }
+        var apps: [pid_t: CaptureApp?] = [:]
+        var list: [DesktopWindowRef] = []
+        for entry in info {
+            guard let pid = entry[kCGWindowOwnerPID as String] as? pid_t, let number = entry[kCGWindowNumber as String] as? UInt32,
+                  let bounds = entry[kCGWindowBounds as String] as? [String: Double],
+                  let x = bounds["X"], let y = bounds["Y"], let width = bounds["Width"], let height = bounds["Height"], width > 0, height > 0 else { continue }
+            if apps[pid] == nil { apps[pid] = .some(NSRunningApplication(processIdentifier: pid).flatMap(captureApp)) }
+            guard let app = apps[pid] ?? nil else { continue }
+            var display: CGDirectDisplayID = 0
+            var count: UInt32 = 0
+            CGGetDisplaysWithPoint(CGPoint(x: x + width / 2, y: y + height / 2), 1, &display, &count)
+            list.append(DesktopWindowRef(app: app, title: entry[kCGWindowName as String] as? String ?? "", windowID: number,
+                                         frame: DesktopRect(x: x, y: y, width: width, height: height), displayID: display, isFront: false))
+        }
+        return list
+    }
+
+    /// The application element for a read of the menu bar. `AXCaptureSource.appElement` also switches on the page tree of every
+    /// Chromium and Electron app it touches, which a look at the menu bar must not do to all of them.
+    private func menuBarRoot(_ app: CaptureApp) -> AXUIElement {
+        let root = AXUIElementCreateApplication(app.pid)
+        AXUIElementSetMessagingTimeout(root, 0.3)
+        return root
+    }
+
+    private func statusItems(in root: AXUIElement, of app: CaptureApp) -> [DesktopMenuBarItem] {
+        guard let extras = AXCaptureSource.element(root, "AXExtrasMenuBar") else { return [] }
+        return AXCaptureSource.elements(extras, "AXChildren").map { DesktopMenuBarItem(app: app, title: menuTitle($0), kind: .status, element: Box($0)) }
+    }
+
+    func statusItems(of app: CaptureApp) -> [DesktopMenuBarItem] {
+        guard isTrusted else { return [] }
+        return statusItems(in: menuBarRoot(app), of: app)
+    }
+
+    /// Seconds the menu bar scan may spend on apps other than the front one.
+    private static let menuScanBudget: TimeInterval = 2.5
+
+    /// Status items (AXExtrasMenuBar) of every regular and accessory app, and the menus (AXMenuBar) of the front app. Called on demand
+    /// only, because it asks every app. A slow app answers within the messaging timeout or is skipped.
+    func menuBarItems(including front: CaptureApp?) -> [DesktopMenuBarItem] {
+        guard isTrusted else { return [] }
+        var items: [DesktopMenuBarItem] = []
+        // The front app's menus come first, and the scan of the other apps stops after a time budget: each app that does not answer costs
+        // its whole messaging timeout, and 26 apps once took 5.9 s before the item was even looked for.
+        let started = Date()
+        let apps = runningApps().sorted { ($0.pid == front?.pid ? 0 : 1) < ($1.pid == front?.pid ? 0 : 1) }
+        for app in apps {
+            if app.pid != front?.pid, Date().timeIntervalSince(started) > Self.menuScanBudget { break }
+            let root = menuBarRoot(app)
+            items += statusItems(in: root, of: app)
+            if let front, front.pid == app.pid, let bar = AXCaptureSource.element(root, "AXMenuBar") {
+                for child in AXCaptureSource.elements(bar, "AXChildren") {
+                    items.append(DesktopMenuBarItem(app: app, title: menuTitle(child), kind: .appMenu, element: Box(child)))
+                }
+            }
+        }
+        return items
+    }
+
+    /// AXPress on a menu bar item can block while its menu is open, so it runs with a short messaging timeout and a timeout counts as
+    /// open. The menu is the item's AXMenu child.
+    func openMenuBarItem(_ item: DesktopMenuBarItem) -> DesktopElement? {
+        guard let element = ax(item.element) else { return nil }
+        AXUIElementSetMessagingTimeout(element, 0.5)
+        _ = AXUIElementPerformAction(element, "AXPress" as CFString)
+        for _ in 0..<5 {
+            Thread.sleep(forTimeInterval: 0.1)
+            if let menu = AXCaptureSource.elements(element, "AXChildren").first(where: { AXCaptureSource.string($0, "AXRole") == "AXMenu" }) { return Box(menu) }
+        }
+        return nil
+    }
+
+    func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data? {
+        guard let image = ScreenOCR.screenshot(ofDisplay: id) else { return nil }
+        let bounds = CGDisplayBounds(id)
+        let scale = bounds.width > 0 ? Double(image.width) / bounds.width : 1
+        guard let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: 0,
+                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+        context.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
+        for rect in blanking {
+            // Screen points from the top-left corner of the screen; the bitmap counts up from its bottom-left corner.
+            let x = (rect.x - bounds.minX) * scale, top = (rect.y - bounds.minY) * scale
+            context.fill(CGRect(x: x, y: Double(image.height) - top - rect.height * scale, width: rect.width * scale, height: rect.height * scale))
+        }
+        guard let blanked = context.makeImage() else { return nil }
+        return NSBitmapImageRep(cgImage: Self.scaled(blanked, longEdge: 1_600)).representation(using: .png, properties: [:])
+    }
+
     func scroll(_ direction: DesktopScrollDirection, lines: Int, at point: DesktopPoint, to app: CaptureApp) -> DesktopMouseOutcome {
         let source = CGEventSource(stateID: .privateState)
         // Wheel 1 is vertical and positive scrolls up. Wheel 2 is horizontal and positive scrolls left.
@@ -253,7 +499,77 @@ final class LiveDesktopAX: DesktopAX {
         return .posted(cursorMoved: false)
     }
 
-    private func ax(_ element: DesktopElement) -> AXUIElement? { (element as? Box)?.element }
+    func ax(_ element: DesktopElement) -> AXUIElement? { (element as? Box)?.element }
+}
+
+/// The real pointer. Events go to the HID tap, so the window server and the apps see a user's mouse: drag tracking in many apps follows the real
+/// pointer and the button state, and ignores events posted to one process. Every event carries `DesktopInputGuard.ownEventMarker`.
+final class LiveSystemPointer: DesktopPointerDriver {
+    static let shared = LiveSystemPointer()
+
+    private let source = CGEventSource(stateID: .privateState)
+
+    func location() -> DesktopPoint? { CGEvent(source: nil).map { DesktopPoint(x: $0.location.x, y: $0.location.y) } }
+
+    func post(_ event: DesktopMouseEvent) -> Bool {
+        let type: CGEventType
+        switch (event.phase, event.button) {
+        case (.move, _): type = .mouseMoved
+        case (.drag, .left): type = .leftMouseDragged
+        case (.drag, .right): type = .rightMouseDragged
+        case (.down, .left): type = .leftMouseDown
+        case (.up, .left): type = .leftMouseUp
+        case (.down, .right): type = .rightMouseDown
+        case (.up, .right): type = .rightMouseUp
+        }
+        let button: CGMouseButton = event.button == .right ? .right : .left
+        guard let cg = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: CGPoint(x: event.point.x, y: event.point.y), mouseButton: button) else {
+            return false
+        }
+        cg.flags = CGEventFlags(rawValue: event.flags.rawValue)
+        if event.phase != .move { cg.setIntegerValueField(.mouseEventClickState, value: Int64(event.clickState)) }
+        cg.setIntegerValueField(.eventSourceUserData, value: DesktopInputGuard.ownEventMarker)
+        cg.post(tap: .cghidEventTap)
+        return true
+    }
+
+    func warp(to point: DesktopPoint) {
+        CGWarpMouseCursorPosition(CGPoint(x: point.x, y: point.y))
+        CGAssociateMouseAndMouseCursorPosition(1)
+    }
+
+    func pause(_ seconds: TimeInterval) { if seconds > 0 { Thread.sleep(forTimeInterval: seconds) } }
+
+    func display(at point: DesktopPoint) -> DesktopDisplay? {
+        var id: CGDirectDisplayID = 0
+        var count: UInt32 = 0
+        guard CGGetDisplaysWithPoint(CGPoint(x: point.x, y: point.y), 1, &id, &count) == .success, count > 0 else { return nil }
+        let bounds = CGDisplayBounds(id)
+        let scale = CGDisplayCopyDisplayMode(id).map { bounds.width > 0 ? Double($0.pixelWidth) / bounds.width : 1 } ?? 1
+        return DesktopDisplay(id: id, frame: DesktopRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height), scale: scale)
+    }
+}
+
+/// Key events for the whole system, for Cmd+Tab and Cmd+backtick, which the system handles itself and never hands to one app. Every event
+/// carries `DesktopInputGuard.ownEventMarker`, so the input guard does not take the sequence for the user.
+final class LiveSystemKeyPoster: DesktopSystemKeyPoster {
+    static let shared = LiveSystemKeyPoster()
+
+    private let source = CGEventSource(stateID: .privateState)
+
+    func post(_ events: [DesktopSystemKeyEvent]) -> Bool {
+        for event in events {
+            guard let cg = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(event.keyCode), keyDown: event.down) else { return false }
+            if event.kind == .modifier { cg.type = .flagsChanged }
+            cg.flags = CGEventFlags(rawValue: event.flags.rawValue)
+            cg.setIntegerValueField(.eventSourceUserData, value: event.marker)
+            cg.post(tap: .cghidEventTap)
+            Thread.sleep(forTimeInterval: 0.03)
+        }
+        // The switcher commits when Cmd goes up and the app takes the front a moment later.
+        Thread.sleep(forTimeInterval: 0.3)
+        return true
+    }
 }
 
 final class LiveDesktopOpener: DesktopOpener {
@@ -280,14 +596,101 @@ final class LiveDesktopOpener: DesktopOpener {
             ?? running.first(where: { $0.1.lowercased().contains(wanted) }) ?? installed.first(where: { $0.1.lowercased().contains(wanted) })
     }
 
-    func navigate(_ url: URL, inBrowser bundleId: String) -> Bool {
-        // Browsers script their front tab, with "active tab" or "current tab" as the word. The first use asks the user for Automation access.
-        let address = url.absoluteString.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        for tab in ["active tab", "current tab"] {
-            var error: NSDictionary?
-            guard let script = NSAppleScript(source: "tell application id \"\(bundleId)\" to set URL of \(tab) of front window to \"\(address)\"") else { continue }
-            script.executeAndReturnError(&error)
-            if error == nil { return true }
+    func frontmostBrowserProcess() -> (bundleId: String, pid: Int32)? {
+        guard let app = NSWorkspace.shared.frontmostApplication, let id = app.bundleIdentifier, CaptureFloor.isBrowser(id) else { return nil }
+        return (id, app.processIdentifier)
+    }
+
+    func processes(ofBundle bundleId: String) -> [Int32] {
+        // A background-only process (a headless automation browser) is not a second browser the user could mean.
+        NSRunningApplication.runningApplications(withBundleIdentifier: bundleId)
+            .filter { !$0.isTerminated && $0.activationPolicy != .prohibited }.map(\.processIdentifier)
+    }
+
+    private static func code(_ text: String) -> OSType { text.utf8.reduce(0) { ($0 << 8) | OSType($1) } }
+
+    private static func specifier(want: String, form: String, data: NSAppleEventDescriptor, container: NSAppleEventDescriptor) -> NSAppleEventDescriptor? {
+        let record = NSAppleEventDescriptor.record()
+        record.setDescriptor(NSAppleEventDescriptor(typeCode: code(want)), forKeyword: AEKeyword(keyAEDesiredClass))
+        record.setDescriptor(NSAppleEventDescriptor(enumCode: code(form)), forKeyword: AEKeyword(keyAEKeyForm))
+        record.setDescriptor(data, forKeyword: AEKeyword(keyAEKeyData))
+        record.setDescriptor(container, forKeyword: AEKeyword(keyAEContainer))
+        return record.coerce(toDescriptorType: DescType(typeObjectSpecifier))
+    }
+
+    private static func frontWindow() -> NSAppleEventDescriptor? {
+        specifier(want: "cwin", form: "indx", data: NSAppleEventDescriptor(int32: 1), container: .null())
+    }
+
+    /// Sends the event to the process id and reports whether the app answered without an error number.
+    private static func send(_ event: NSAppleEventDescriptor, what: String = "Apple event") -> Bool {
+        do {
+            let reply = try event.sendEvent(options: [.waitForReply], timeout: 5)
+            let number = reply.paramDescriptor(forKeyword: AEKeyword(keyErrorNumber))?.int32Value ?? 0
+            if number != 0 { appleEventLog.notice("\(what) failed, error number \(number)") }
+            return number == 0
+        } catch {
+            appleEventLog.notice("\(what) could not be sent: \((error as NSError).code)")
+            return false
+        }
+    }
+
+    private static let appleEventLog = Log(subsystem: "com.ironpet", category: "desktop-apple-event")
+
+    /// The class codes of a browser's tab. One browser family uses 'CrTb' (its scripting dictionary), others use the standard 'ctab'. They are
+    /// tried in turn and the first one that works stops the loop, so a second tab never opens.
+    private static let tabClassCodes = ["CrTb", "ctab"]
+
+    /// "every": an absolute ordinal, not an enum.
+    private static func every() -> NSAppleEventDescriptor {
+        var all = CFSwapInt32HostToBig(code("all "))
+        return NSAppleEventDescriptor(descriptorType: DescType(typeAbsoluteOrdinal), bytes: &all, length: MemoryLayout<UInt32>.size) ?? NSAppleEventDescriptor(enumCode: code("all "))
+    }
+
+    private static func event(_ id: OSType, pid: Int32) -> NSAppleEventDescriptor {
+        NSAppleEventDescriptor.appleEvent(withEventClass: AEEventClass(kAECoreSuite), eventID: AEEventID(id),
+                                          targetDescriptor: NSAppleEventDescriptor(processIdentifier: pid),
+                                          returnID: AEReturnID(kAutoGenerateReturnID), transactionID: AETransactionID(kAnyTransactionID))
+    }
+
+    private static func isProcess(_ pid: Int32, _ bundleId: String) -> Bool {
+        guard let running = NSRunningApplication(processIdentifier: pid), !running.isTerminated else { return false }
+        return running.bundleIdentifier == bundleId
+    }
+
+    /// Sends "set URL of <tab> of window 1 to <address>" straight to the process id, as an Apple event, so the other process of the same
+    /// bundle never gets it. A script by application name or bundle id cannot tell two processes apart. The first use asks for Automation access.
+    func navigate(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool {
+        guard Self.isProcess(pid, bundleId) else { return false }
+        // Some browsers call the front tab "active tab", others "current tab".
+        for tabProperty in ["acTa", "cTab"] {
+            guard let window = Self.frontWindow(),
+                  let tab = Self.specifier(want: "prop", form: "prop", data: NSAppleEventDescriptor(typeCode: Self.code(tabProperty)), container: window),
+                  let address = Self.specifier(want: "prop", form: "prop", data: NSAppleEventDescriptor(typeCode: Self.code("URL ")), container: tab) else { continue }
+            let event = Self.event(kAESetData, pid: pid)
+            event.setParam(address, forKeyword: AEKeyword(keyDirectObject))
+            event.setParam(NSAppleEventDescriptor(string: url.absoluteString), forKeyword: AEKeyword(keyAEData))
+            if Self.send(event, what: "Set the address (tab property \(tabProperty)) in process \(pid)") { return true }
+        }
+        return false
+    }
+
+    /// Sends "make new tab at end of tabs of window 1 with properties {URL: <address>}" to the process id.
+    func openTab(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool {
+        guard Self.isProcess(pid, bundleId) else { return false }
+        for tabClass in Self.tabClassCodes {
+            guard let window = Self.frontWindow(),
+                  let tabs = Self.specifier(want: tabClass, form: "indx", data: Self.every(), container: window) else { continue }
+            let event = Self.event(kAECreateElement, pid: pid)
+            event.setParam(NSAppleEventDescriptor(typeCode: Self.code(tabClass)), forKeyword: AEKeyword(keyAEObjectClass))
+            let place = NSAppleEventDescriptor.record()
+            place.setDescriptor(NSAppleEventDescriptor(enumCode: Self.code("end ")), forKeyword: AEKeyword(keyAEPosition))
+            place.setDescriptor(tabs, forKeyword: AEKeyword(keyAEObject))
+            event.setParam(place.coerce(toDescriptorType: DescType(typeInsertionLoc)) ?? place, forKeyword: AEKeyword(keyAEInsertHere))
+            let properties = NSAppleEventDescriptor.record()
+            properties.setDescriptor(NSAppleEventDescriptor(string: url.absoluteString), forKeyword: AEKeyword(Self.code("URL ")))
+            event.setParam(properties, forKeyword: AEKeyword(keyAEPropData))
+            if Self.send(event, what: "Open a tab (class \(tabClass)) in process \(pid)") { return true }
         }
         return false
     }

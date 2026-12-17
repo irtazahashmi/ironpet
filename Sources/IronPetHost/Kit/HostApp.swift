@@ -78,6 +78,7 @@ package final class HostApp {
         let events = APIEventBus()
         let clients = ClientRegistry()
         database = Database.open(path: Paths.root.appendingPathComponent("ironpet.db"), migrations: AppMigrations.all).database
+        database.compactHistoryInBackground { try SyncLog.pruneReplacedDashboards($0, limit: 5000) }
         UsageStore.shared = UsageStore(database: database)
         let config = ConfigStore.shared
         config.events = events

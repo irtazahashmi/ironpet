@@ -31,7 +31,7 @@ final class CaptureMigrationTests: XCTestCase {
         XCTAssertGreaterThan(CaptureStore.migrations.map(\.version).min() ?? 0, 431)
         do {
             // The database as the app left it: the old capture schema at its old versions, and the task schema as of the last release.
-            let before = TaskStore.migrations.filter { $0.version <= 431 } + [.init(300, "capture (old)", sql: Self.oldCaptureSchema)]
+            let before = UsageStore.migrations.filter { $0.version == 100 } + TaskStore.migrations.filter { $0.version <= 431 } + [.init(300, "capture (old)", sql: Self.oldCaptureSchema)]
             let old = try Database(path: file, migrations: before)
             XCTAssertEqual(old.schemaVersion, 431)
             try old.write { db in

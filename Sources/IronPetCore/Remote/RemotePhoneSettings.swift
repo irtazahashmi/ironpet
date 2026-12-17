@@ -166,6 +166,7 @@ package struct RemotePhoneSettings {
             if let value = row.outputTokens { item["output_tokens"] = value }
             if let value = row.cacheReadTokens { item["cache_read_tokens"] = value }
             if let value = row.cacheWriteTokens { item["cache_write_tokens"] = value }
+            if let day = row.priceDate { item["estimated_price_day"] = day }
             return item
         }
         object["rows"] = zip(object["rows"] as? [[String: Any]] ?? [], detail).map { $0.merging($1) { _, new in new } }
