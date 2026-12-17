@@ -64,7 +64,7 @@ package struct DesktopMode: Equatable {
 /// What the agent says aloud. Simple fast-path actions stay silent.
 package enum DesktopSpeechPolicy {
     package static func line(for result: DesktopAgentResult, speakReplies: Bool) -> String? {
-        guard speakReplies, !result.handedOver, !result.path.lowercased().contains("fast path") else { return nil }
+        guard speakReplies, !result.handedOver, !result.startedByChat, !result.path.lowercased().contains("fast path") else { return nil }
         switch result.kind {
         case .done, .failed: return result.summary.isEmpty ? nil : result.summary
         case .declined: return "Okay, cancelled."

@@ -800,7 +800,7 @@ final class DesktopAgentController {
         guard mode.listens else { return }
         Task { [weak self] in
             try? await Task.sleep(nanoseconds: 700_000_000)
-            guard let self, self.mode.listens, self.live == nil, self.followUp == nil, !self.agent.isRunning else { return }
+            guard let self, DesktopChatTurn.listensAgain(modeListens: self.mode.listens, sessionOpen: self.live != nil, followUpOpen: self.followUp != nil, running: self.agent.isRunning) else { return }
             self.startListening()
         }
     }
@@ -902,9 +902,23 @@ final class DesktopAgentController {
     }
 
     /// The chat's `desktop_do` tool: runs a task like a spoken one and returns how it ended, or nil when a request or a recording is
-    /// already going. The pill, the marker, the questions, pausing and stopping are the shortcut's.
+    /// still going after 30 seconds. A live session that only waits for words is put aside: the follow-up listener keeps the microphone,
+    /// so "stop" is heard. The pill, the marker, the questions, pausing and stopping are the shortcut's.
     func runForChat(_ task: String) async -> DesktopAgentResult? {
-        guard !recorder.isActive, live == nil else { return nil }
+        let state = { [weak self] () -> DesktopChatTurn.State in
+            guard let self else { return DesktopChatTurn.State(recording: true, listening: .talking, running: true) }
+            let listening: DesktopChatTurn.Listening = self.live.map { $0.waitsForWords ? .waiting : .talking } ?? .none
+            return DesktopChatTurn.State(recording: self.recorder.isActive, listening: listening, running: self.agent.isRunning)
+        }
+        guard let turn = await DesktopChatTurn.wait(state: state, now: { Date() }, sleep: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }) else { return nil }
+        // Nothing awaits from here to `startedByChat`: the state just read stays true.
+        let modeListened = mode.listens
+        if turn == .runReplacingSession {
+            live?.cancel()
+            live = nil
+            agent.discardUnrecordedActions()
+            speechEnded()
+        }
         // Set only once this call owns the request. A refused second call must not clear the flag of the request that is running.
         guard let running = begin(task, timing: DesktopTiming()) else { return nil }
         agent.startedByChat = true
@@ -915,8 +929,10 @@ final class DesktopAgentController {
         } onCancel: {
             Task { @MainActor [weak self] in self?.agent.stop(reason: "the chat request ended") }
         }
-        finished(result)
-        return result
+        let ending = DesktopChatTurn.ending(of: result, modeListened: modeListened, replacedSession: turn == .runReplacingSession,
+                                            speakReplies: config().desktopControl.speakReplies)
+        finished(ending.result)
+        return ending.result
     }
 
     private func begin(_ transcript: String, timing: DesktopTiming, gate: DesktopActionGate? = nil) -> Task<DesktopAgentResult, Never>? {
