@@ -48,10 +48,11 @@ package struct DesktopFlame: Equatable {
 
 package enum DesktopLantern {
     /// The flame for a state. `micOpen` and `level` (0 to 1, already smoothed) say whether the user can be heard and how loud.
-    package static func flame(presence: DesktopPresence, micOpen: Bool, level: Double) -> DesktopFlame {
+    /// With `modeOn`, the idle state is a low flame instead of none, so the companion stays beside the pet while desktop mode is on.
+    package static func flame(presence: DesktopPresence, micOpen: Bool, level: Double, modeOn: Bool = false) -> DesktopFlame {
         let speaking = micOpen && level > 0.08
         switch presence {
-        case .idle: return DesktopFlame(.hidden, height: 0)
+        case .idle: return modeOn ? DesktopFlame(.low, height: 0.22) : DesktopFlame(.hidden, height: 0)
         case .failed: return DesktopFlame(.out, height: 0)
         case .paused: return DesktopFlame(.blue, height: 0.35)
         case .finished: return DesktopFlame(.jump, height: 0.8)
@@ -72,6 +73,17 @@ package enum DesktopLantern {
         let db = 20 * log10(Double(rms))
         let low = 20 * log10(Double(floor)), high = -12.0
         return max(0, min(1, (db - low) / (high - low)))
+    }
+}
+
+/// How long the capsule stays after a request ends.
+package enum DesktopNoteDuration {
+    /// Seconds the note stays. `followUpGrace` is the time an open follow-up microphone keeps it, or nil when there is none.
+    package static func seconds(kind: DesktopAgentResult.Kind, offersSettings: Bool, modeOn: Bool, followUpGrace: Double? = nil) -> Double {
+        if offersSettings { return 12 }
+        if kind == .failed { return 8 }
+        if modeOn { return 4 }
+        return followUpGrace ?? 3.5
     }
 }
 

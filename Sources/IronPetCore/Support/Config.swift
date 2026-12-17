@@ -404,11 +404,21 @@ package struct Config: Codable, Equatable {
         }
     }
 
+    /// The shape of the desktop helper's companion beside the pet. The Mac UI draws it.
+    package enum DesktopCompanion: String, Codable, CaseIterable, Equatable, Identifiable {
+        case flame, star, heart
+
+        package var id: String { rawValue }
+        package var displayName: String { rawValue.capitalized }
+    }
+
     /// Desktop control: agents you run in ironpet read and operate other apps through Accessibility (the `desktop_*` MCP tools). Off by
     /// default. Actions on elements that say send, pay, delete, submit or buy always wait for your approval.
     package struct DesktopControl: Codable, Equatable {
         package init(enabled: Bool = false, agentEndPauseSeconds: Double = DesktopControl.defaultAgentEndPauseSeconds,
-                     agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "", actWhileTalking: Bool = true) {
+                     agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "", actWhileTalking: Bool = true,
+                     companion: DesktopCompanion = .flame) {
+            self.companion = companion
             self.actWhileTalking = actWhileTalking
             self.enabled = enabled
             self.agentEndPauseSeconds = agentEndPauseSeconds
@@ -425,7 +435,11 @@ package struct Config: Codable, Equatable {
             agentModel = try c.decodeIfPresent(String.self, forKey: .agentModel) ?? agentModel
             actWhileTalking = try c.decodeIfPresent(Bool.self, forKey: .actWhileTalking) ?? actWhileTalking
             speech = try? c.decodeIfPresent(DesktopSpeechChoice.self, forKey: .speech)
+            companion = (try? c.decodeIfPresent(DesktopCompanion.self, forKey: .companion)) ?? companion
         }
+
+        /// The shape of the helper beside the pet. A missing or unknown value is `flame`.
+        package var companion = DesktopCompanion.flame
 
         // The desktop agent never speaks. Config files from before that hold `speakReplies`; the key is ignored.
         /// Where the desktop agent's speech-to-text runs. Nil keeps the earlier behaviour (Parakeet on this Mac for live listening).

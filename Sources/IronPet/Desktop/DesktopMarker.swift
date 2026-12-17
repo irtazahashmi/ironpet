@@ -14,6 +14,18 @@ final class DesktopMarker {
     private(set) var lanternShown = false
     var reduceMotionNow: Bool { reduceMotion }
 
+    /// The shape of the flying companion and where it rests beside the pet (AppKit screen coordinates). It starts there and flies back.
+    private var companion = Config.DesktopCompanion.flame
+    private var home: CGPoint?
+
+    func setCompanion(_ shape: Config.DesktopCompanion, home point: CGPoint?) {
+        home = point
+        if shape != companion {
+            companion = shape
+            canvas.setCompanion(shape)
+        }
+    }
+
     func ensurePanelForDrawing() -> NSPanel { ensurePanel() }
     func localRect(_ rect: DesktopRect) -> CGRect { local(rect) }
     func localPoint(_ point: DesktopPoint) -> CGPoint { local(point) }
@@ -58,6 +70,7 @@ final class DesktopMarker {
         guard let point else { return }
         let panel = ensurePanel()
         lanternShown = true
+        canvas.home = home.map { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) }
         canvas.flyFlame(to: local(point), duration: reduceMotion ? 0 : 0.2, fade: reduceMotion)
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
@@ -80,10 +93,20 @@ final class DesktopMarker {
     private func clear() { canvas.clearHighlight() }
 
     func hide() {
-        canvas.reset()
+        // The companion flies back to the pet; with Reduce Motion it fades where it is.
+        if reduceMotion { canvas.reset() } else { canvas.flyHome(duration: 0.25) }
         lanternShown = false
         // A drawing outlives the request: it stays until its own rules clear it.
-        if !canvas.hasDrawing { panel?.orderOut(nil) }
+        guard !canvas.hasDrawing else { return }
+        guard canvas.isFlyingHome else {
+            panel?.orderOut(nil)
+            return
+        }
+        // The panel stays up until the flight home ends.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self, !self.lanternShown, !self.canvas.hasDrawing else { return }
+            self.panel?.orderOut(nil)
+        }
     }
 }
 
@@ -102,6 +125,9 @@ final class DesktopOverlayCanvas: NSView {
     private let flame = CALayer()
     private var trail: [CALayer] = []
     private var flamePoint: CGPoint?
+    /// Where the companion rests beside the pet, in this canvas's coordinates. It flies from here to the first target and back.
+    var home: CGPoint?
+    private(set) var isFlyingHome = false
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -276,8 +302,9 @@ final class DesktopOverlayCanvas: NSView {
     func flyFlame(to point: CGPoint, duration: Double, fade: Bool) {
         // The flame rests on the corner of the target, not on top of it.
         let rest = CGPoint(x: point.x + 14, y: point.y + 14)
-        let start = flamePoint ?? rest
+        let start = flamePoint ?? home ?? rest
         flamePoint = rest
+        isFlyingHome = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         flame.position = rest
@@ -341,7 +368,35 @@ final class DesktopOverlayCanvas: NSView {
         CATransaction.commit()
     }
 
+    /// Re-draws the flying companion in another shape.
+    func setCompanion(_ shape: Config.DesktopCompanion) {
+        // The star and heart are square, so they get a square layer instead of the flame's tall one.
+        let size = shape == .flame ? CGSize(width: 24, height: 28) : CGSize(width: 24, height: 24)
+        flame.bounds = CGRect(origin: .zero, size: size)
+        flame.contents = MainActor.assumeIsolated { NSImage.flame(size: size, companion: shape) }
+    }
+
+    /// Flies the companion back to where it rests, then hides it.
+    func flyHome(duration: Double) {
+        guard let home, let from = flamePoint, flame.opacity > 0 else { return reset() }
+        isFlyingHome = true
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self] in if self?.isFlyingHome == true { self?.reset() } }
+        flame.removeAllAnimations()
+        CATransaction.setDisableActions(true)
+        flame.position = home
+        flamePoint = nil
+        let back = CABasicAnimation(keyPath: "position")
+        back.fromValue = from
+        back.toValue = home
+        back.duration = duration
+        back.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        flame.add(back, forKey: "home")
+        CATransaction.commit()
+    }
+
     func reset() {
+        isFlyingHome = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for item in [outline, dropOutline, labelBack, flame] { item.opacity = 0; item.removeAllAnimations() }
