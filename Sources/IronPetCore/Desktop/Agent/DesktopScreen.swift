@@ -55,7 +55,7 @@ package protocol DesktopScreen: AnyObject {
     var unavailable: String? { get }
     /// Whether an app with this name is installed or running.
     func appExists(_ name: String) -> Bool
-    /// Whether another app's name starts with `name` and is longer ("mail" on the way to "Mailspring"), so the name may be unfinished.
+    /// Whether another app's name starts with `name` and is longer ("mail" on the way to "mail client"), so the name may be unfinished.
     func appNameContinues(_ name: String) -> Bool
     /// A new request starts: forget the ids and the last screenshot.
     func reset()

@@ -262,7 +262,7 @@ package final class DesktopAgent {
                 pause()
                 return .paused
             case .wait(let rest):
-                // "Wait, open Calendar": the rest is for the model, and the pause the first word may have caused ends.
+                // "Wait, open the browser": the rest is for the model, and the pause the first word may have caused ends.
                 if state == .paused { resume() }
                 spoken.append(DesktopSpoken(text: rest, arrived: arrived))
                 midTask.append(MidTask(arrived: arrived))

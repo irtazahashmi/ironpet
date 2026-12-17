@@ -234,9 +234,9 @@ package final class DesktopPriceList: @unchecked Sendable { // `table` is touche
 
 /// Turns what a desktop agent request used into one usage event. It stores token counts, the model name and an estimated cost, and
 /// nothing the user said or the screen showed.
-package final class DesktopUsageReporter: @unchecked Sendable {
+package final class DesktopUsageReporter: @unchecked Sendable { // every stored property is a `let`.
     /// The app's reporter. Nil in tests and previews, which then record nothing.
-    package nonisolated(unsafe) static var live: DesktopUsageReporter?
+    package nonisolated(unsafe) static var live: DesktopUsageReporter? // set once at launch, before any request can read it.
 
     private let store: @Sendable () -> UsageStore?
     private let prices: DesktopPriceList?

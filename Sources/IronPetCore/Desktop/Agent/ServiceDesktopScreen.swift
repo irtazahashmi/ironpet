@@ -1,6 +1,6 @@
 import Foundation
 
-/// Finds and opens apps by name, for "open Safari". The Mac one asks NSWorkspace.
+/// Finds and opens apps by name, for "open the browser". The Mac one asks NSWorkspace.
 @MainActor
 package protocol DesktopAppLauncher: AnyObject {
     func exists(_ name: String) -> Bool

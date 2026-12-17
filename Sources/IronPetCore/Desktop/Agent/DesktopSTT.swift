@@ -115,7 +115,7 @@ package enum DesktopSTT {
 /// Speech-to-text through a server, shaped like the live transcriber the listener already uses. It never decodes while the user talks:
 /// it waits for the end of the sentence (silence measured here, on this Mac), then sends the sentence once. Silence and noise are never
 /// sent. A failed request returns nothing and reports through `onError`; there is no other engine to fall back to.
-package final class DesktopServerTranscriber: DesktopLiveTranscribing, @unchecked Sendable {
+package final class DesktopServerTranscriber: DesktopLiveTranscribing, @unchecked Sendable { // the mutable counters are touched only under `lock`.
     package typealias Send = @Sendable ([Float]) async throws -> String
 
     private let send: Send

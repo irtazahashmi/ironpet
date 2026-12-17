@@ -34,7 +34,7 @@ package final class DesktopActionGate: @unchecked Sendable {
     }
 }
 
-/// Splits a spoken request into commands: "open Safari and go to apple.com".
+/// Splits a spoken request into commands: "open the browser and go to apple.com".
 package enum DesktopClauses {
     private static let separator = try! NSRegularExpression(
         pattern: #"(?:[,;.!?]\s+|\s+)(?:and then|and|then)\s+|[,;.!?]\s+"#, options: .caseInsensitive)
@@ -52,7 +52,7 @@ package enum DesktopClauses {
         return parts.filter { let normal = DesktopFastPath.normalize($0); return !normal.isEmpty && !filler.contains(normal) }
     }
 
-    /// The speaker stopped in the middle of a sentence: "open Safari and", "go to".
+    /// The speaker stopped in the middle of a sentence: "open the browser and", "go to".
     package static func trailsOff(_ text: String) -> Bool {
         let trimmed = text.trimmingCharacters(in: .whitespaces)
         if trimmed.hasSuffix(",") { return true }
@@ -112,7 +112,7 @@ package final class DesktopLiveSession {
     package static let guessSilence = 0.25
     /// Silence that ends a request for the model.
     package static let finalSilence = 0.8
-    /// The same, when the sentence trails off ("open Safari and").
+    /// The same, when the sentence trails off ("open the browser and").
     package static let trailingSilence = 1.5
     /// Silence after which the last decode counts as the finished words.
     package static let settleSilence = 0.15

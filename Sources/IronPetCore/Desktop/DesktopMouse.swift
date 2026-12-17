@@ -280,7 +280,7 @@ package struct DesktopShotMap: Equatable {
     }
 }
 
-/// What a click or drag landed on, when that is a container and not the control or item the model meant. Calendar's week view gave
+/// What a click or drag landed on, when that is a container and not the control or item the model meant. A calendar app's week view gave
 /// "list Tuesday" under seven clicks, and the model repeated the same pixel each time.
 package enum DesktopLanding {
     static let containers: Set<String> = ["list", "group", "scrollarea", "splitgroup", "window", "table", "outline", "webarea", "toolbar", "tabgroup", "unknown", "layoutarea"]

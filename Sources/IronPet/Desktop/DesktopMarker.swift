@@ -130,7 +130,7 @@ final class DesktopOverlayCanvas: NSView {
         label.contentsScale = NSScreen.main?.backingScaleFactor ?? 2
         labelBack.addSublayer(label)
         layer?.addSublayer(labelBack)
-        flame.contents = MainActor.assumeIsolated { NSImage.flame(size: CGSize(width: 24, height: 28)) }
+        flame.contents = MainActor.assumeIsolated { NSImage.flame(size: CGSize(width: 24, height: 28)) } // the class is @MainActor, so init runs on main
         flame.bounds = CGRect(x: 0, y: 0, width: 24, height: 28)
         flame.shadowColor = orange.cgColor
         flame.shadowOpacity = 0.9

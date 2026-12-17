@@ -1769,16 +1769,20 @@ extension DesktopService {
                                                      action: "type", outcome: .failed, note: "the key events could not be posted"))
                 return .failure(Failure(message: "the text could not be typed into \(app.name)."))
             }
-            if dateField, let before, !text.isEmpty {
+            var unverified = false
+            if dateField, !text.isEmpty {
                 Thread.sleep(forTimeInterval: 0.1)
                 let after = current.element.flatMap { self.deps.ax.attributes(of: $0)?.value }
-                if after == before {
+                if let before, after == before {
                     return refuse("the typed text did not change the date or time field (it still reads \"\(before)\"). It was not set. Use set_value on the field with the full value, such as \"14:00\".")
                 }
+                unverified = before == nil || after == nil
             }
             self.deps.record(DesktopActionRecord(at: self.deps.now(), app: app.name, window: title, role: current.role, name: current.name,
                                                  action: "type", outcome: .done, note: "key events to \(app.name)"))
-            return .success(.value(["ok": true, "action": "type key events", "app": app.name]))
+            var result: [String: Any] = ["ok": true, "action": "type key events", "app": app.name]
+            if unverified { result["note"] = "The date or time field's value could not be read back, so ironpet cannot tell whether it changed. Check the next snapshot before saying it worked." }
+            return .success(.value(result))
         }
     }
 
@@ -1840,7 +1844,7 @@ extension DesktopService {
 }
 
 /// Set from another thread to stop a drag that is under way.
-package final class DesktopCancelFlag: @unchecked Sendable {
+package final class DesktopCancelFlag: @unchecked Sendable { // `value` is touched only under `lock`.
     private let lock = NSLock()
     private var value = false
     package init() {}

@@ -155,9 +155,9 @@ final class DesktopAgentController {
         agent.writeLog = { Self.log.notice($0) }
         if let service = agent.screen as? ServiceDesktopScreen {
             service.drawSink = { [weak self] shapes, window, app in
-                MainActor.assumeIsolated { self?.drawing(shapes, window: window, app: app) }
+                MainActor.assumeIsolated { self?.drawing(shapes, window: window, app: app) } // ServiceDesktopScreen is main-actor, so this runs on the main thread
             }
-            service.drawAvoid = { [weak self] in MainActor.assumeIsolated { self?.pillArea() ?? [] } }
+            service.drawAvoid = { [weak self] in MainActor.assumeIsolated { self?.pillArea() ?? [] } } // called from the main-actor screen
         }
         agent.onStatus = { [weak self] status in self?.working(status) }
         agent.onPresence = { [weak self] presence in

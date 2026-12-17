@@ -3,7 +3,7 @@ import Foundation
 /// What a spoken sentence means to a request that is already running: "stop", "wait", or anything else for the model.
 package enum DesktopInterrupt {
     package enum Kind: Equatable {
-        /// Stop now. `rest` is what comes after ("open Calendar instead"), or empty.
+        /// Stop now. `rest` is what comes after ("open the mail app instead"), or empty.
         case stop(rest: String)
         /// Pause now. `rest` is what comes after, or empty.
         case wait(rest: String)
