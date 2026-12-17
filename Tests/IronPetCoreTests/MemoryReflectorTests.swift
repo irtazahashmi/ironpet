@@ -385,6 +385,37 @@ final class MemoryReflectorTests: XCTestCase {
         XCTAssertTrue(prompts[0].contains("\"links\""))
     }
 
+    func testTheReflectionPromptIncludesSpeakerAttributionSelectivityCoreferenceAndAbsoluteDates() async {
+        chat("t1", [.init(kind: .user("My roommate Emily is moving next Tuesday"))])
+        await digest()
+        let prompt = prompts[0]
+        let expectedDay = MemoryNote.day(clock)
+        XCTAssertTrue(prompt.contains("Today is \(expectedDay)."), "passes the reference date from now()")
+        XCTAssertFalse(prompt.contains("{today}"), "today placeholder must be rendered")
+        XCTAssertTrue(prompt.contains("Attribute the speaker"))
+        XCTAssertTrue(prompt.contains("User says the staging server runs Ubuntu 22.04."))
+        XCTAssertTrue(prompt.contains("Assistant said"))
+        XCTAssertTrue(prompt.contains("Never store an assistant's guess or unconfirmed suggestion as a confirmed user fact."))
+        XCTAssertTrue(prompt.contains("Would this be useful to recall in 6 months?"))
+        XCTAssertTrue(prompt.contains("greetings, filler, process chatter, repeats"))
+        XCTAssertTrue(prompt.contains("Emily (user's roommate)"))
+        XCTAssertTrue(prompt.contains("absolute dates using \(expectedDay)"))
+    }
+
+    func testPromptHelperFormatsExplicitReferenceDate() {
+        var components = DateComponents()
+        components.year = 2026
+        components.month = 12
+        components.day = 17
+        components.hour = 12
+        let date = Calendar.current.date(from: components)!
+        let prompt = MemoryReflector.prompt(input: "We ship next Friday", kind: "a chat", notes: [], outside: false, hasProject: false,
+                                            petName: "Ghost", today: date)
+        XCTAssertTrue(prompt.contains("Today is 2026-12-17."))
+        XCTAssertTrue(prompt.contains("absolute dates using 2026-12-17"))
+        XCTAssertFalse(prompt.contains("{today}"))
+    }
+
     // MARK: Seeing and editing existing facts
 
     private let lighthouse = "project:lighthouse"
