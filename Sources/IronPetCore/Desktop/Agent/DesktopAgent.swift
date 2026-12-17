@@ -92,6 +92,11 @@ package final class DesktopAgent {
     package var turnStep = 60
     /// Called when the steps change, with the line for the pill's title ("3 of 8: butter"), or nil when there is none.
     package var onSteps: (String?) -> Void = { _ in }
+    /// Called with what a `capture` took (a small picture and a line), with a "Not captured: <reason>" line when a privacy rule refused it,
+    /// and with nil when the next request starts.
+    package var onCapture: (DesktopCapturePreview?) -> Void = { _ in }
+    /// Deletes the temporary files of captures. Called when the conversation is cleared or has expired.
+    package var clearCaptures: () -> Void = {}
 
     package private(set) var state: State = .idle {
         didSet { if state != oldValue { onState(state) } }
@@ -181,6 +186,7 @@ package final class DesktopAgent {
     package func newConversation() {
         conversation.clear()
         resumeRecord = nil
+        clearCaptures()
     }
 
     /// Whether "continue" would go on with a request that ended early.
@@ -241,6 +247,9 @@ package final class DesktopAgent {
         midTask = []
         self.timing = timing
         screen.reset()
+        onCapture(nil)
+        // An expired conversation is gone too, and so are the files its requests captured.
+        if conversation.count(at: now()) == 0 { clearCaptures() }
         var result = await execute(transcript)
         await screen.finish()
         result.actions = actionLog
@@ -744,7 +753,7 @@ package final class DesktopAgent {
     /// model is told, so it does not report the action as done. A turn with another action is left alone: that action may be what changed it.
     private func noteUnchanged(tree: String, shot: Data?) {
         let watched: Set<String> = ["press", "click", "click_at", "hover", "show_menu"]
-        let quiet: Set<String> = ["done", "wait", "screenshot", "list_windows", "read_window"]
+        let quiet: Set<String> = ["done", "wait", "screenshot", "capture", "list_windows", "read_window"]
         let ran = turnResults.filter { !$0.outcome.isError }
         let actions = ran.filter { watched.contains($0.call.name) }
         guard !actions.isEmpty, ran.allSatisfy({ watched.contains($0.call.name) || quiet.contains($0.call.name) }) else { return }
@@ -815,7 +824,7 @@ package final class DesktopAgent {
                 : "No more screenshots can be taken in this request, so stop here and say what is done and what is left."
             return DesktopToolResult(text: "skipped: \(blindLimit) drag or click_at actions already ran without a screenshot. " + next, isError: true, how: "skipped")
         }
-        if call.name == "screenshot", screenshots >= screenshotLimit {
+        if call.name == "screenshot" || call.name == "capture", screenshots >= screenshotLimit {
             timing.add("action screenshot", ms: 0, note: "skipped (limit \(screenshotLimit))")
             return DesktopToolResult(text: "skipped: \(screenshotLimit) screenshots were already taken for this request. Work from the tree.", isError: true, how: "skipped")
         }
@@ -925,7 +934,8 @@ package final class DesktopAgent {
         timing.add(label, since: started, note: result.isError ? (DesktopTextTools.names.contains(call.name) ? "failed" : "failed: " + Self.reason(of: result)) : result.how)
         if !result.isError, call.name == "edit_text", (call.args["action"] as? String) != "select" { verifiedEdits += 1 }
         if result.declined { declined = true }
-        if call.name == "screenshot" {
+        if call.name == "capture", let preview = result.captured { onCapture(preview) }
+        if call.name == "screenshot" || call.name == "capture" {
             if !result.isError { screenshots += 1; blindSinceShot = 0; shotOwed = false }
         } else if DesktopAgentTools.blind.contains(call.name), !result.isError {
             blindSinceShot += 1
@@ -942,7 +952,7 @@ package final class DesktopAgent {
             memoryActions.append(line)
             runLines.append(line)
         }
-        if !result.isError, call.elementID == nil, call.args["from_id"] == nil, !["screenshot", "done", "wait"].contains(call.name),
+        if !result.isError, call.elementID == nil, call.args["from_id"] == nil, !["screenshot", "capture", "done", "wait"].contains(call.name),
            !DesktopTextTools.names.contains(call.name) {
             replayable.append(call)
         }

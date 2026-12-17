@@ -72,7 +72,7 @@ final class AnthropicDesktopProviderTests: XCTestCase {
         XCTAssertEqual((json["thinking"] as? [String: Any])?["type"] as? String, "disabled")
         XCTAssertEqual((json["output_config"] as? [String: Any])?["effort"] as? String, "low")
         let tools = try XCTUnwrap(json["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 26, "the prototype's 14 tools, wait_for_reply, list_windows, read_window, focus_window, menu_bar, ask_main_agent, hover, show_menu, draw, steps, read_text and edit_text")
+        XCTAssertEqual(tools.count, 27, "the prototype's 14 tools, wait_for_reply, list_windows, read_window, focus_window, menu_bar, ask_main_agent, hover, show_menu, draw, steps, read_text, edit_text and capture")
         XCTAssertTrue(tools.allSatisfy { $0["eager_input_streaming"] as? Bool == true })
         let system = try XCTUnwrap((json["system"] as? [[String: Any]])?.first)
         XCTAssertEqual(system["text"] as? String, "be quick")
