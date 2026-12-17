@@ -257,7 +257,9 @@ final class DesktopTriggerTests: XCTestCase {
         let first = DesktopTriggerRules(file: file)
         first.save(rule(lasts: .always))
         first.setEnabled(id: first.rules[0].id, false)
-        XCTAssertFalse(DesktopTriggerRules(file: file).rules[0].enabled)
+        let again = DesktopTriggerRules(file: file)
+        XCTAssertEqual(again.rules.count, 1)
+        XCTAssertEqual(again.rules.first?.enabled, false)
     }
 
     func testS6ADamagedFileLoadsAsNoRulesAndIsKeptAside() throws {
