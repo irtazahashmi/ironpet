@@ -377,7 +377,10 @@ final class ConfigTests: XCTestCase {
         try write(#"{"speech":{"speakReplies":"never"}}"#)
         let config = Config.load(from: file).config
         try config.save(to: file)
-        XCTAssertFalse(try String(contentsOf: file, encoding: .utf8).contains("speakReplies"))
+        // `desktopControl.speakReplies` is a different, current key; only the removed `speech.speakReplies` must not come back.
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
+        let speech = try XCTUnwrap(saved["speech"] as? [String: Any])
+        XCTAssertNil(speech["speakReplies"])
     }
 
     func testOldSpeechAndVoiceModeSwitchesAreStillReadable() throws {

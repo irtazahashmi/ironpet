@@ -525,6 +525,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // The app's one database. Features add their migrations to this list, in version order.
         let database = Database.open(path: Paths.root.appendingPathComponent("ironpet.db"), migrations: AppMigrations.all).database
         UsageStore.shared = UsageStore(database: database)
+        DesktopUsageReporter.live = DesktopUsageReporter(
+            store: { UsageStore.shared },
+            prices: DesktopPriceList(file: Paths.root.appendingPathComponent("desktop-prices.json"), fetcher: URLSessionPriceFetcher()))
         // The word list is in the database and syncs. The old word-list.json is read into it once.
         let words = WordListStore(database: database, legacyURL: WordListStore.defaultURL)
         VoiceVocabulary.shared = VoiceVocabulary(wordList: words)
@@ -1173,6 +1176,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setUpDesktopAgent(dependencies)
         api.attach(desktop: service)
         api.desktop?.runTask = { [weak self] task in await self?.desktopAgent?.runForChat(task) }
+        api.desktop?.isAskingMain = { [weak self] in self?.desktopAgent?.isAskingMain ?? false }
+        api.desktop?.isLocked = { WakeWordController.screenLocked() }
+        let chat = api.chat
+        let origin = ChatOrigin(client: ChatOrigin.desktopClient, ref: "agent")
+        desktopAgent?.connectMainAgent(
+            DesktopMainAsker(send: { question in try await chat.send(SendChatRequest(text: question, origin: origin)).outcome },
+                             listen: { handler in chat.onTurn { who, event in if who == origin { handler(event) } } }),
+            name: { chat.agentName ?? "the main agent" })
         registerLocalClient()
         settingsModel.desktopLog = { [weak self] in
             self?.activity?.events(in: DateInterval(start: Date().addingTimeInterval(-ActivityLog.retention), end: Date().addingTimeInterval(60)), kinds: [.desktopAction]).reversed() ?? []
@@ -1189,9 +1200,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let controller = DesktopAgentController(screen: screen, keys: { BuiltinAgent.keys }, config: { ConfigStore.shared.config })
         controller.voiceKey = voiceKey
         controller.petFrame = { [weak self] in self?.pet.panel.frame ?? .zero }
-        controller.openSettings = { [weak self] in self?.showSettings(tab: "general") }
-        controller.quietReason = { [weak self] in self?.spokenMessages.quietReason() }
+        controller.openSettings = { [weak self] in self?.showSettings(tab: "desktop") }
+        controller.quietReason = { [weak self] in
+            if WakeWordController.screenLocked() { return "a locked screen" }
+            return self?.spokenMessages.quietReason()
+        }
+        controller.voiceModeActive = { [weak self] in self?.spokenMessages.recorder.isActive == true }
+        // Whichever of voice mode and desktop mode starts second ends the other, so they never both hold the microphone.
+        let arbiter = MicArbiter { [weak self, weak controller] owner in
+            switch owner {
+            case .voice: self?.spokenMessages.recorder.cancel()
+            case .desktop: controller?.turnModeOff("voice mode started")
+            }
+        }
+        controller.onModeChange = { [weak self] on in
+            // Desktop mode holds the microphone: the wake phrase listener hands it over, and gives it back when the mode ends.
+            if on {
+                arbiter.acquire(.desktop)
+                self?.spokenMessages.conversationStarted()
+            } else {
+                arbiter.release(.desktop)
+                self?.spokenMessages.conversationEnded()
+            }
+        }
         controller.onStateChange = { [weak self] in self?.pet.refreshMood() }
+        spokenMessages.willStart = { arbiter.acquire(.voice) }
+        controller.onPresence = { [weak self] presence in self?.pet.setDesktopPresence(presence) }
         if DesktopAgentController.debugEntryEnabled { controller.installDebugEntry() }
         desktopAgent = controller
         controller.warmLive()
@@ -1357,6 +1391,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if new.hotkeys != old.hotkeys || new.voice.enabled != old.voice.enabled || new.meetings.enabled != old.meetings.enabled
             || new.desktopControl.enabled != old.desktopControl.enabled { registerHotKeys() }
         // Voice off ends a recording, not a task the chat started with `desktop_do`, which needs no voice.
+        // Either setting off ends desktop mode, which holds the microphone, so nothing listens with its shortcut gone.
+        if !new.desktopControl.enabled || !new.voice.enabled { desktopAgent?.turnModeOff("settings") }
         if !new.desktopControl.enabled { desktopAgent?.stop("settings") } else if !new.voice.enabled { desktopAgent?.cancelRecording() }
         if new.telegram.enabled != old.telegram.enabled { telegram.setEnabled(new.telegram.enabled) }
         if !new.voice.enabled { chatModel.voice.cancel(); dictation.cancel(); spokenMessages.recorder.cancel() }

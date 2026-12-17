@@ -59,7 +59,7 @@ package enum DesktopMCP {
             ["name": "desktop_key",
              "description": "Press a key or key combo in an app, as the keyboard would: return, tab, escape, space, delete, the arrows, home, end, pageup, pagedown, f1 to f12, a letter, digit or punctuation key, "
                 + "with modifiers cmd, shift, opt and ctrl joined by \"+\", such as \"cmd+l\" or \"shift+tab\". The key goes to the app's focused element, so focus the right one first with desktop_focus. "
-                + "The app's window is raised if it is not in front. For text use desktop_type: this tool sends one key at a time. Cmd+Return, Cmd+Q and Cmd+W always wait for the user's approval.\n\n" + guide,
+                + "The app's window is raised if it is not in front. Cmd+Tab and Cmd+backtick are the exception: they go to the whole system and switch apps or windows, so read the screen after them. For text use desktop_type: this tool sends one key at a time. Cmd+Return, Cmd+Q and Cmd+W always wait for the user's approval.\n\n" + guide,
              "inputSchema": ["type": "object",
                              "properties": ["app": text("The app, by name or bundle id"), "key": text("Such as return, escape, cmd+l, shift+tab, cmd+shift+t"),
                                             "window": text("A part of the window title. Default: the focused window")],
@@ -92,7 +92,8 @@ package enum DesktopMCP {
                 + "otherwise in the default browser. Other schemes (file, javascript, mailto and so on) are refused, and so are addresses on hosts ironpet never reads.\n\n" + guide,
              "inputSchema": ["type": "object",
                              "properties": ["url": text("A full address, such as https://example.com/path"), "browser": text("The browser, by name or bundle id. Default: the frontmost browser"),
-                                            "tab": ["type": "string", "enum": ["new", "current"], "description": "new opens a tab (default). current reuses the front tab"]],
+                                            "tab": ["type": "string", "enum": ["new", "current"], "description": "new opens a tab (default). current reuses the front tab"],
+                                            "window": text("A browser window by its title, when several are open (two browser profiles). Several matches are refused with the list")],
                              "required": ["url"]]],
             ["name": "desktop_select",
              "description": "Select an item. With text: pick the option with that text inside the element, such as an item of a popup button or combo box (it is opened for you), a row of a list, table or outline, a tab or a radio button. "

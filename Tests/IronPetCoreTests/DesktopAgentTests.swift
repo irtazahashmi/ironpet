@@ -9,6 +9,7 @@ final class FakeScreen: DesktopScreen {
     var tree = "Frontmost app: Chrome\n[1] button \"Submit review\"\n[2] button \"Cancel\"\n[3] passwordfield"
     var labels: [Int: String] = [1: "Submit review", 2: "Cancel"]
     var secure: Set<Int> = [3]
+    var frames: [Int: DesktopRect] = [:]
     var performed: [DesktopToolCall] = []
     var reads = 0
     var resets = 0
@@ -23,6 +24,8 @@ final class FakeScreen: DesktopScreen {
 
     func appExists(_ name: String) -> Bool { apps.contains(name.lowercased()) }
     func reset() { resets += 1 }
+    var mouseTaken = 0
+    func userTookMouse() { mouseTaken += 1 }
     func readTree() async -> DesktopTree { reads += 1; return DesktopTree(text: tree, count: 3) }
     /// What each text read returns, in order. The last one repeats.
     var textReads: [DesktopLines?] = []
@@ -36,7 +39,7 @@ final class FakeScreen: DesktopScreen {
     }
     func target(of call: DesktopToolCall) async -> DesktopTarget {
         let id = call.elementID ?? 0
-        return DesktopTarget(point: DesktopPoint(x: 10, y: 20), label: labels[id] ?? "", secure: secure.contains(id))
+        return DesktopTarget(point: frames[id]?.center ?? DesktopPoint(x: 10, y: 20), label: labels[id] ?? "", secure: secure.contains(id), frame: frames[id])
     }
 
     func perform(_ call: DesktopToolCall, approved: Bool, ask: @escaping (String) async -> Bool) async -> DesktopToolResult {
@@ -186,11 +189,12 @@ final class DesktopAgentTests: XCTestCase {
         XCTAssertTrue(results[0].outcome.isError)
     }
 
-    func testTheLoopStopsAfterTwelveTurns() async {
-        provider = FakeProvider(Array(repeating: [call("press", ["id": 2])], count: 20))
+    func testTheLoopStopsAfterFortyTurns() async {
+        // Each turn scrolls by another amount, so the repeat guard never stops it before the turn limit.
+        provider = FakeProvider((0..<60).map { [call("scroll", ["direction": "down", "amount": Double($0 + 1)])] })
         let result = await run("loop forever")
         XCTAssertEqual(result.kind, .failed)
-        XCTAssertEqual(provider?.histories.count, 12)
+        XCTAssertEqual(provider?.histories.count, 40)
     }
 
     // MARK: Confirmation (S2)
@@ -313,6 +317,60 @@ final class DesktopAgentTests: XCTestCase {
         XCTAssertTrue(screen.performed.isEmpty)
     }
 
+    func testTheAgentsOwnDragEventsDoNotPauseButTheUsersStillDo() async {
+        provider = FakeProvider([[call("press", ["id": 2]), call("press", ["id": 2])], [done()]])
+        var states: [DesktopAgent.State] = []
+        screen.during = { [unowned self] _ in
+            guard screen.performed.count == 1 else { return }
+            let own = DesktopInputGuard.ownEventMarker
+            agent.receive(.mouseMoved(distance: 500), userData: own)
+            agent.receive(.mouseDown, userData: own)
+            agent.receive(.key(code: 0), userData: own)
+            states.append(agent.state)
+            agent.receive(.mouseDown) // the user's real click
+        }
+        let task = agent.start(transcript: "go")
+        await waitUntil("paused by the user's own click") { self.agent.state == .paused }
+        XCTAssertNotEqual(states.first, .paused, "ironpet's own events were ignored")
+        agent.resume()
+        _ = await task?.value
+    }
+
+    func testTheAgentsOwnSystemWideKeySequenceDoesNotPauseButTheUsersKeyStill() async throws {
+        provider = FakeProvider([[call("press", ["id": 2]), call("press", ["id": 2])], [done()]])
+        var states: [DesktopAgent.State] = []
+        let stroke = try XCTUnwrap(try? DesktopKeys.parse("cmd+tab").get())
+        screen.during = { [unowned self] _ in
+            guard screen.performed.count == 1 else { return }
+            for event in DesktopSystemKeys.sequence(for: stroke) { agent.receive(.key(code: event.keyCode), userData: event.marker) }
+            states.append(agent.state)
+            agent.receive(.key(code: 0)) // the user's own key
+        }
+        let task = agent.start(transcript: "go")
+        await waitUntil("paused by the user's own key") { self.agent.state == .paused }
+        XCTAssertNotEqual(states.first, .paused, "the agent's own Cmd+Tab did not pause it")
+        agent.resume()
+        _ = await task?.value
+    }
+
+    // MARK: S128
+
+    func testAFailedActionsLogLineHasItsReason() async {
+        screen.result = { _ in DesktopToolResult(text: "error: no scroll area to scroll", isError: true) }
+        let result = await run("scroll down")
+        XCTAssertNotEqual(result.kind, .done)
+        let table = logged.first ?? ""
+        let row = table.split(separator: "\n").first { $0.hasPrefix("action scroll") }.map(String.init) ?? table
+        XCTAssertTrue(row.contains("failed: no scroll area to scroll"), row)
+        XCTAssertFalse(row.contains("error:"), "the lead is dropped")
+    }
+
+    func testAFailureWithNoTextStillSaysSo() async {
+        XCTAssertEqual(DesktopAgent.reason(of: DesktopToolResult(text: "", isError: true)), "no reason given")
+        let long = DesktopAgent.reason(of: DesktopToolResult(text: "error: " + String(repeating: "x", count: 400), isError: true))
+        XCTAssertEqual(long.count, 160)
+    }
+
     func testAnySmallMouseMoveDoesNotPauseButALargeOneDoes() async {
         provider = FakeProvider([[call("press", ["id": 2]), call("press", ["id": 2])], [done()]])
         screen.during = { [unowned self] _ in
@@ -391,11 +449,11 @@ final class DesktopAgentTests: XCTestCase {
         XCTAssertEqual(image, Data([1]))
     }
 
-    func testAtMostThreeScreenshotsPerRequest() async {
+    func testAtMostThirtyScreenshotsPerRequest() async {
         let shot = call("screenshot")
-        provider = FakeProvider([[shot, shot, shot, shot], [done()]])
+        provider = FakeProvider([Array(repeating: shot, count: 31), [done()]])
         screen.result = { call in call.name == "screenshot" ? DesktopToolResult(text: "shot", image: Data([1])) : DesktopToolResult(text: "ok") }
         _ = await run("look")
-        XCTAssertEqual(screen.performed.filter { $0.name == "screenshot" }.count, 3)
+        XCTAssertEqual(screen.performed.filter { $0.name == "screenshot" }.count, 30)
     }
 }

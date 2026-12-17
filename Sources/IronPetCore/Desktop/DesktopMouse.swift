@@ -137,19 +137,20 @@ package enum DesktopMouse {
         return list
     }
 
-    /// The events of one drag: the pointer moves to `start`, the button goes down, the pointer moves to `end` in `steps` steps with the
-    /// button held, and the button goes up. Apps want the steps, or they take it for a click.
-    package static func dragEvents(from start: DesktopPoint, to end: DesktopPoint, steps: Int = 12) -> [DesktopMouseEvent] {
+    /// The steps of one drag, with the reference timing: the pointer moves to `start`, 30 ms, the button goes down, 80 ms, 12 drag steps
+    /// 15 ms apart, a 60 ms hold, the button goes up. Apps want the hold and the steps, or they take it for a click.
+    package static func dragPlan(from start: DesktopPoint, to end: DesktopPoint, steps: Int = 12) -> [DesktopDragStep] {
         func event(_ phase: DesktopMouseEvent.Phase, _ point: DesktopPoint) -> DesktopMouseEvent {
             DesktopMouseEvent(phase: phase, button: .left, clickState: phase == .move ? 0 : 1, flags: [], point: point)
         }
-        var list = [event(.move, start), event(.down, start)]
+        var list = [DesktopDragStep(event: event(.move, start), pause: 0.03), DesktopDragStep(event: event(.down, start), pause: 0.08)]
         let count = max(1, steps)
         for step in 1...count {
             let t = Double(step) / Double(count)
-            list.append(event(.drag, DesktopPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)))
+            let point = DesktopPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
+            list.append(DesktopDragStep(event: event(.drag, point), pause: step == count ? 0.015 + 0.06 : 0.015))
         }
-        list.append(event(.up, end))
+        list.append(DesktopDragStep(event: event(.up, end), pause: 0))
         return list
     }
 
@@ -157,5 +158,173 @@ package enum DesktopMouse {
     package static func label(button: DesktopMouseButton, count: Int, modifiers: [String]) -> String {
         let kind = (count == 2 ? "double " : "") + (button == .right ? "right " : "") + "click"
         return modifiers.isEmpty ? kind : modifiers.joined(separator: "+") + "+" + kind
+    }
+}
+
+/// One event of a drag and how long to wait after posting it.
+package struct DesktopDragStep: Equatable {
+    package var event: DesktopMouseEvent
+    package var pause: TimeInterval
+    package init(event: DesktopMouseEvent, pause: TimeInterval) {
+        self.event = event
+        self.pause = pause
+    }
+}
+
+/// The real pointer. A drag goes through it, as system mouse events, because drag tracking in many apps follows the real pointer and
+/// the window server's button state and ignores events posted to one process.
+package protocol DesktopPointerDriver: AnyObject {
+    /// Where the real pointer is now.
+    func location() -> DesktopPoint?
+    /// Posts one event to the system, tagged as ironpet's own so the input guard ignores it. False when it could not be posted.
+    func post(_ event: DesktopMouseEvent) -> Bool
+    /// Puts the pointer somewhere without sending any event.
+    func warp(to point: DesktopPoint)
+    func pause(_ seconds: TimeInterval)
+    /// The display the point is on, for the log. Nil when none holds it.
+    func display(at point: DesktopPoint) -> DesktopDisplay?
+}
+
+/// A display as the drag log names it: an id, its frame in screen points and its scale (2 on Retina).
+package struct DesktopDisplay: Equatable {
+    package var id: UInt32
+    package var frame: DesktopRect
+    package var scale: Double
+    package init(id: UInt32, frame: DesktopRect, scale: Double) {
+        self.id = id
+        self.frame = frame
+        self.scale = scale
+    }
+}
+
+/// What a played drag did, for the log: how it ended and when the button went down and up.
+package struct DesktopDragReport: Equatable {
+    package var outcome: DesktopDragOutcome
+    package var downAt: Date?
+    package var upAt: Date?
+}
+
+package enum DesktopDragOutcome: Equatable {
+    case done
+    /// `beforeDown` said no, so the button never went down.
+    case refused
+    case failed
+    /// `shouldContinue` said no, so the drag stopped and the button was let go.
+    case cancelled
+}
+
+package enum DesktopDragRunner {
+    /// Plays `plan` through `driver`. `beforeDown` runs once, right before the button goes down, with the pointer already at the start.
+    /// `shouldContinue` is asked before every step. Whatever ends the drag early, the button is let go, and the pointer goes back to
+    /// where it was.
+    package static func run(_ plan: [DesktopDragStep], driver: DesktopPointerDriver, now: () -> Date = Date.init, beforeDown: () -> Bool,
+                            shouldContinue: () -> Bool) -> DesktopDragReport {
+        let home = driver.location()
+        var down = false
+        var downAt: Date?, upAt: Date?
+        var last = plan.first?.event.point ?? DesktopPoint(x: 0, y: 0)
+        func finish(_ outcome: DesktopDragOutcome) -> DesktopDragReport {
+            if down {
+                let up = DesktopMouseEvent(phase: .up, button: .left, clickState: 1, flags: [], point: last)
+                if !driver.post(up) {
+                    driver.pause(0.05)
+                    _ = driver.post(up)
+                }
+                upAt = now()
+            }
+            driver.pause(0.05)
+            if let home { driver.warp(to: home) }
+            return DesktopDragReport(outcome: outcome, downAt: downAt, upAt: upAt)
+        }
+        for step in plan {
+            if !shouldContinue() { return finish(.cancelled) }
+            if step.event.phase == .down, !beforeDown() { return finish(.refused) }
+            guard driver.post(step.event) else { return finish(.failed) }
+            last = step.event.point
+            if step.event.phase == .down { down = true; downAt = now() }
+            if step.event.phase == .up { down = false; upAt = now() }
+            driver.pause(step.pause)
+        }
+        return finish(.done)
+    }
+}
+
+/// Turns a pixel of a window screenshot into a point on the screen. The screenshot shows the whole window, scaled by one factor, so a
+/// pixel's share of the picture is its share of the window's frame. That holds on a Retina display (the picture has twice the points)
+/// and on a display whose origin is not zero or is negative, because the frame carries the origin.
+package struct DesktopShotMap: Equatable {
+    package var pixelWidth: Double
+    package var pixelHeight: Double
+    /// The window's frame, in screen points, when the picture was taken.
+    package var window: DesktopRect
+
+    /// Nil when the picture does not have the window's proportions (more than 3 % off), so it is not a picture of that frame and a pixel
+    /// could not be placed.
+    package init?(pixelWidth: Double, pixelHeight: Double, window: DesktopRect) {
+        guard pixelWidth > 0, pixelHeight > 0, window.width > 0, window.height > 0 else { return nil }
+        let picture = pixelWidth / pixelHeight, frame = window.width / window.height
+        guard abs(picture - frame) / frame <= 0.03 else { return nil }
+        self.pixelWidth = pixelWidth
+        self.pixelHeight = pixelHeight
+        self.window = window
+    }
+
+    /// Points from the window's top-left corner.
+    package func windowPoint(x: Double, y: Double) -> (x: Double, y: Double) {
+        (x / pixelWidth * window.width, y / pixelHeight * window.height)
+    }
+
+    package func screenPoint(x: Double, y: Double) -> DesktopPoint {
+        let relative = windowPoint(x: x, y: y)
+        return window.screenPoint(x: relative.x, y: relative.y)
+    }
+}
+
+/// What a click or drag landed on, when that is a container and not the control or item the model meant. A calendar app's week view gave
+/// "list Tuesday" under seven clicks, and the model repeated the same pixel each time.
+package enum DesktopLanding {
+    static let containers: Set<String> = ["list", "group", "scrollarea", "splitgroup", "window", "table", "outline", "webarea", "toolbar", "tabgroup", "unknown", "layoutarea"]
+
+    /// Nil when the element is a control or an item, or nothing is known about it.
+    package static func note(role: String, name: String, found: Bool) -> String? {
+        guard found else { return nil }
+        var kind = role.lowercased()
+        if kind.hasPrefix("ax") { kind.removeFirst(2) }
+        guard containers.contains(kind) else { return nil }
+        let shown = name.isEmpty ? kind : "\(kind) \"\(name)\""
+        return "It landed on a \(shown), a container, and not on a control or an item, so it probably missed what you meant. Do not repeat the same pixel. Take a new screenshot, or read the window and use the element id."
+    }
+}
+
+/// The picture of a window must be the window and nothing else, or a pixel of it cannot be placed on the screen.
+package enum DesktopShotFill {
+    /// The pixels to ask the capture for: the window's content in points times `SCContentFilter.pointPixelScale`. A fixed 2 on a display
+    /// with scale 1 drew the window in the top-left quarter of the picture.
+    package static func pixelSize(contentWidth: Double, contentHeight: Double, pointPixelScale: Double) -> (width: Int, height: Int) {
+        let scale = pointPixelScale > 0 ? pointPixelScale : 1
+        return (max(1, Int((contentWidth * scale).rounded())), max(1, Int((contentHeight * scale).rounded())))
+    }
+
+    /// Whether the captured picture has the size that was asked for (the window's content in points times the scale). A picture of another
+    /// size has margins or was resampled, and an opaque blank margin passes the transparency check, so the size is checked too. One percent
+    /// or 2 pixels of rounding is allowed.
+    package static func sizeMatches(expected: (width: Int, height: Int), actual: (width: Int, height: Int)) -> Bool {
+        guard expected.width > 0, expected.height > 0, actual.width > 0, actual.height > 0 else { return false }
+        func close(_ a: Int, _ b: Int) -> Bool { abs(a - b) <= max(2, Int(Double(max(a, b)) * 0.01)) }
+        return close(expected.width, actual.width) && close(expected.height, actual.height)
+    }
+
+    /// Whether the content covers the picture. `opaque` tells for a cell of a 16 by 16 grid over the picture whether it holds window
+    /// pixels. A picture the window fills only in its top-left corner has about a quarter of the cells, so it is refused.
+    package static func fills(opaque: (_ column: Int, _ row: Int) -> Bool) -> Bool {
+        var count = 0
+        for row in 0..<16 { for column in 0..<16 where opaque(column, row) { count += 1 } }
+        return Double(count) / 256 >= 0.9
+    }
+
+    /// The same check for a picture of `width` by `height` pixels whose window pixels are reported by `isOpaque(x, y)`.
+    package static func fills(width: Int, height: Int, isOpaque: (Int, Int) -> Bool) -> Bool {
+        guard width > 0, height > 0 else { return false }
+        return fills { column, row in isOpaque(min(width - 1, (column * 2 + 1) * width / 32), min(height - 1, (row * 2 + 1) * height / 32)) }
     }
 }

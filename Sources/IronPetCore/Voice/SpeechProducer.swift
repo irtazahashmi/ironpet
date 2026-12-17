@@ -8,6 +8,14 @@ package protocol ClipPlaying: AnyObject {
     /// Returns when the clip ended; throws `CancellationError` when `stop()` cut it short.
     func play(_ audio: Data) async throws
     func stop()
+    /// Goes quiet within about 50 ms and holds the clip where it is. A clip that starts while held waits for `resume()`.
+    func pause()
+    func resume()
+}
+
+extension ClipPlaying {
+    package func pause() {}
+    package func resume() {}
 }
 
 /// Turns text into audio chunks and plays nothing. The first chunk is one sentence so audio starts early, and the next chunk is

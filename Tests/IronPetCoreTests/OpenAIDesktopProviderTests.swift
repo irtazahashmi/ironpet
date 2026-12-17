@@ -28,7 +28,7 @@ final class OpenAIDesktopProviderTests: XCTestCase {
         XCTAssertEqual(json["stream"] as? Bool, true)
         XCTAssertEqual(json["reasoning_effort"] as? String, "low")
         let tools = try XCTUnwrap(json["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 15)
+        XCTAssertEqual(tools.count, 23)
         XCTAssertEqual(tools.first?["type"] as? String, "function")
         XCTAssertNotNil((tools.first?["function"] as? [String: Any])?["parameters"])
         let messages = try XCTUnwrap(json["messages"] as? [[String: Any]])

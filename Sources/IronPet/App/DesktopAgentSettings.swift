@@ -1,0 +1,136 @@
+import AppKit
+import IronPetCore
+import SwiftUI
+
+/// Settings → Desktop agent: the shortcut, the model, speech to text and how the agent listens and answers. The switch for the
+/// `desktop_*` tools and the list of recent actions stay under Screen → Desktop control.
+struct DesktopAgentSettings: View {
+    @ObservedObject var model: SettingsModel
+    @ObservedObject private var store = SettingsAPI.live
+    @ObservedObject private var voiceModels = OnDeviceVoiceModels.shared
+    @ObservedObject private var keys = APIKeys.live
+
+    private var control: Config.DesktopControl { store.config.desktopControl }
+    private var engine: DesktopSTT.Engine { DesktopSTT.engine(for: control) }
+
+    private func update(_ change: @escaping (inout Config.DesktopControl) -> Void) { store.update { change(&$0.desktopControl) } }
+
+    private var choice: DesktopSpeechChoice { control.speech ?? DesktopSpeechChoice() }
+
+    private func setChoice(_ change: (inout DesktopSpeechChoice) -> Void) {
+        var next = choice
+        change(&next)
+        update { $0.speech = next }
+    }
+
+    var body: some View {
+        Form {
+            notice
+            agentSection
+            speechSection
+        }
+        .formStyle(.grouped)
+        .onAppear { voiceModels.refresh() }
+    }
+
+    // MARK: Switches the agent needs
+
+    @ViewBuilder private var notice: some View {
+        if !control.enabled || !store.config.voice.enabled {
+            Section {
+                if !control.enabled {
+                    LabeledContent("Desktop control is off, so the agent cannot act.") {
+                        Button("Turn on Desktop control") {
+                            store.update { $0.desktopControl.enabled = true }
+                            _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary)
+                        }
+                    }
+                }
+                if !store.config.voice.enabled {
+                    LabeledContent("Voice notes are off, so the agent cannot hear you.") {
+                        Button("Turn on Voice notes") { store.update { $0.voice.enabled = true } }
+                    }
+                }
+            }
+        }
+    }
+
+    // MARK: The agent
+
+    private var agentSection: some View {
+        Section {
+            ShortcutRow(title: "Desktop agent shortcut", path: \.desktopAgent, model: model)
+            Picker("Model", selection: Binding(get: { control.agentProvider }, set: { provider in
+                update { $0.agentProvider = provider; $0.agentModel = "" }
+            })) {
+                ForEach(DesktopAgentProvider.allCases) { Text($0.displayName).tag($0) }
+            }
+            if control.agentProvider != .chatgpt {
+                APIKeyPicker(use: .desktopAgent, label: "API key")
+            }
+            TextField("Model name", text: Binding(get: { control.agentModel }, set: { name in update { $0.agentModel = name } }),
+                      prompt: Text(control.agentProvider.modelPlaceholder))
+            let act = DesktopSTT.actWhileTalking(engine)
+            Toggle("Act while I talk", isOn: Binding(get: { control.actWhileTalking && act.available },
+                                                     set: { on in update { $0.actWhileTalking = on } }))
+                .disabled(!act.available)
+            if let reason = act.reason { Text(reason).font(.caption).foregroundStyle(.secondary) }
+            Toggle("Speak replies", isOn: Binding(get: { control.speakReplies }, set: { on in update { $0.speakReplies = on } }))
+            Stepper(value: Binding(get: { control.agentEndPauseSeconds }, set: { value in update { $0.agentEndPauseSeconds = value } }),
+                    in: Config.DesktopControl.agentEndPauseRange, step: 0.1) {
+                Text("End the request after \(control.agentEndPauseSeconds, specifier: "%.1f") s of silence")
+            }
+        } header: {
+            Text("Desktop agent")
+        } footer: {
+            Text("Press the shortcut, say what to do on screen, and the agent does it in the front window. With Act while I talk on, ironpet transcribes on this Mac as you speak and runs finished commands that are easy to undo before you stop. The end pause applies only when it is off or the speech model is still loading. The model is an Anthropic or OpenAI key from the API key list (with none selected it uses the built-in agent's key), or the ChatGPT plan through the Codex CLI. Leave the model name blank for the default. It asks in a pill before anything that sends, deletes, pays or types a password: say yes or click Yes, and anything else cancels. Moving the mouse or pressing a key pauses it, the shortcut resumes it, and the shortcut or Esc twice stops it.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: Speech to text
+
+    private var speechSection: some View {
+        Section {
+            Picker("Speech to text runs on", selection: Binding(get: { choice.provider }, set: { value in setChoice { $0.provider = value } })) {
+                Text("This Mac").tag(VoiceProvider.onDevice)
+                Text("A speech server").tag(VoiceProvider.server)
+            }
+            .pickerStyle(.segmented)
+            Text(DesktopSTT.privacyNote(engine)).font(.caption).foregroundStyle(.secondary)
+            switch engine {
+            case .device:
+                // The same row Settings → Voice shows, with its size, progress and Retry. Nothing downloads without a click.
+                OnDeviceVoiceSection().modelRow(.transcription)
+                if let problem = DesktopSTT.problem(engine, parakeet: parakeetState) {
+                    Text(problem).font(.caption).foregroundStyle(parakeetState == .preparing ? Color.secondary : Color.orange)
+                }
+            case .server:
+                TextField("Server address", text: Binding(get: { choice.baseUrl }, set: { text in setChoice { $0.baseUrl = text } }),
+                          prompt: Text("https://api.openai.com/v1"))
+                TextField("Model", text: Binding(get: { choice.model }, set: { text in setChoice { $0.model = text } }),
+                          prompt: Text("whisper-1"))
+                APIKeyPicker(use: .desktopSpeech, label: "API key")
+                Text("With no key picked here, it uses the Voice key.").font(.caption).foregroundStyle(.secondary)
+                if let problem = DesktopSTT.problem(engine, parakeet: parakeetState, hasKeyIfRequired: true) {
+                    Text(problem).font(.caption).foregroundStyle(.orange)
+                }
+            }
+        } header: {
+            Text("Speech to text")
+        } footer: {
+            Text("This choice is for the desktop agent only. Voice notes, dictation and meetings keep their own setting under Voice. With a speech server, ironpet finds the end of each sentence on this Mac and sends that sentence once. Silence and background noise are never sent. A missing key, a wrong address or a failed request shows in the pill, and ironpet does not switch to another engine on its own.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private var parakeetState: DesktopSTT.ParakeetState {
+        if voiceModels.desktopPreparing { return .preparing }
+        switch voiceModels.state(.transcription) {
+        case .ready: return .ready
+        case .downloading: return .downloading
+        case .failed(let message): return .failed(message)
+        case .notDownloaded: return .missing
+        }
+    }
+}

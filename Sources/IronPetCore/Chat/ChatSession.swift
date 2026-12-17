@@ -160,8 +160,9 @@ package final class ChatSession {
         package var isSpokenTurn: Bool { spoken || readAloudBySender || voiceInput }
         /// A turn that only delivers pending system notices. It has no text and never reaches the draft.
         package var notice = false
-        /// Whether a running turn can take it. Automations and notices wait for the turn to end.
-        package var steerable: Bool { automation == nil && !notice && !readAloudBySender }
+        /// Whether a running turn can take it. Automations and notices wait for the turn to end, and so does a question from the desktop agent,
+        /// which needs a turn of its own so the answer is to that question.
+        package var steerable: Bool { automation == nil && !notice && !readAloudBySender && origin?.client != ChatOrigin.desktopClient }
     }
 
     /// What happened to a turn that an automation started, for `onAutomation`.

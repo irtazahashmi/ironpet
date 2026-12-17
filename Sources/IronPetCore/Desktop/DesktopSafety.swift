@@ -4,7 +4,7 @@ import Foundation
 /// their buttons: a button called "Send" in any app asks, and no app is trusted to skip the question.
 package enum DesktopSafety {
     private static let pattern = try! NSRegularExpression(
-        pattern: #"\b(send|sends|sending|pay|pays|paying|payment|delete|deletes|deleting|submit|submits|submitting|buy|buys|buying|purchase|purchases|check ?out|transfer|transfers)\b"#,
+        pattern: #"\b(send|sends|sending|pay|pays|paying|payment|delete|deletes|deleting|submit|submits|submitting|buy|buys|buying|purchase|purchases|check ?out|transfer|transfers|quit|quits|disconnect|disconnects)\b"#,
         options: .caseInsensitive)
 
     /// The verb that makes `text` need approval, or nil.
@@ -43,11 +43,12 @@ extension DesktopSafety {
 
 /// What the user was asked about an action.
 package struct DesktopApproval: Equatable {
-    package init(id: UUID = UUID(), title: String, detail: String, runsOn: String? = nil) {
+    package init(id: UUID = UUID(), title: String, detail: String, runsOn: String? = nil, sendsMessage: Bool = false) {
         self.id = id
         self.title = title
         self.detail = detail
         self.runsOn = runsOn
+        self.sendsMessage = sendsMessage
     }
 
     package var id = UUID()
@@ -55,6 +56,9 @@ package struct DesktopApproval: Equatable {
     package var detail: String
     /// The name of another device that runs the action once it is approved. Nil for an action on this Mac.
     package var runsOn: String?
+    /// The title is the question "Send \"...\" to Danilo?" for a message to a person. An earlier yes to another question does not
+    /// answer it, so a caller that passes approvals through must still ask.
+    package var sendsMessage = false
 }
 
 /// One action an agent took or tried, as the log keeps it.

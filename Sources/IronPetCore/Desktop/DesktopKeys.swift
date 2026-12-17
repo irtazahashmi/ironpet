@@ -32,6 +32,7 @@ package struct DesktopKeyStroke: Equatable {
 package enum DesktopKeys {
     package static let returnCode: UInt16 = 36
     package static let enterCode: UInt16 = 76
+    package static let spaceCode: UInt16 = 49
 
     private static let named: [String: UInt16] = [
         "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51, "escape": 53, "esc": 53,

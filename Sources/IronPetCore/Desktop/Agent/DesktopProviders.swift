@@ -43,7 +43,7 @@ package struct DesktopProviders: Sendable {
 
     package static let missingAnthropicKey = "There is no Anthropic key. Add one in Settings, under the built-in agent."
     package static let missingOpenAIKey = "There is no OpenAI key. Add one in Settings, under the built-in agent."
-    package static let missingCodex = "The Codex CLI is not installed. Install it and run codex login, then pick ChatGPT plan in Settings, Screen, Desktop control."
+    package static let missingCodex = "The Codex CLI is not installed. Install it and run codex login, then pick ChatGPT plan in Settings, Desktop agent."
 
     private let keys: BuiltinAgentKeys
     private let transport: DesktopModelTransport
@@ -62,14 +62,14 @@ package struct DesktopProviders: Sendable {
         case .anthropic:
             guard hasKey(.anthropic) else { return .missing(Self.missingAnthropicKey) }
             let keys = keys
-            return .ready(AnthropicDesktopProvider(model: model, key: { keys.desktopKey(.anthropic) }, transport: transport))
+            return .ready(AnthropicDesktopProvider(model: model, key: { keys.desktopKey(.anthropic) }, transport: transport, reporter: DesktopUsageReporter.live))
         case .openai:
             guard hasKey(.openai) else { return .missing(Self.missingOpenAIKey) }
             let keys = keys
-            return .ready(OpenAIDesktopProvider(model: model, key: { keys.desktopKey(.openai) }, transport: transport))
+            return .ready(OpenAIDesktopProvider(model: model, key: { keys.desktopKey(.openai) }, transport: transport, reporter: DesktopUsageReporter.live))
         case .chatgpt:
             guard let codex, codex.isInstalled else { return .missing(Self.missingCodex) }
-            return .ready(CodexDesktopProvider(model: model, server: codex))
+            return .ready(CodexDesktopProvider(model: model, server: codex, reporter: DesktopUsageReporter.live))
         }
     }
 
