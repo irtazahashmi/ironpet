@@ -32,7 +32,7 @@ final class MeetingNotesTests: XCTestCase {
 
     // MARK: S4 and S5, the prompt
 
-    func testThePromptHoldsTheFullNotesAfterTheTranscriptAndAsksForEveryPoint() throws {
+    func testThePromptHoldsTheFullNotesAfterTheTranscriptAndAsksForEveryPoint() async throws {
         let long = String(repeating: "- a point to keep {transcript}\n", count: 3000) + "- the last point"
         let prompt = MeetingSummary.prompt(transcript: "TRANSCRIPT", notes: long)
         XCTAssertTrue(prompt.contains("TRANSCRIPT\n\n"))
@@ -41,7 +41,7 @@ final class MeetingNotesTests: XCTestCase {
         XCTAssertTrue(prompt.contains("keep the notes' order and wording where you can"))
     }
 
-    func testTheNotesSurviveTheCutOfALongTranscriptAndComeBeforeTheSuggestions() {
+    func testTheNotesSurviveTheCutOfALongTranscriptAndComeBeforeTheSuggestions() async {
         let limit = ConfigStore.shared.config.meetings.transcriptCharacters
         let prompt = MeetingSummary.prompt(transcript: String(repeating: "x", count: limit + 10), notes: notes, suggest: true)
         XCTAssertTrue(prompt.contains("was cut here"))
@@ -49,7 +49,7 @@ final class MeetingNotesTests: XCTestCase {
         XCTAssertTrue(prompt.hasSuffix(Prompts.text("meeting-suggestions")))
     }
 
-    func testBlankOrMissingNotesLeaveThePromptAsItWas() throws {
+    func testBlankOrMissingNotesLeaveThePromptAsItWas() async throws {
         let golden = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/prompts/meeting-summary.txt")
         let expected = try String(contentsOf: golden, encoding: .utf8)
         for blank: String? in [nil, "", " \n\t\n"] {
@@ -60,7 +60,7 @@ final class MeetingNotesTests: XCTestCase {
 
     // MARK: S3, the meeting's page
 
-    func testTheAPIReadsAndSavesTheNotesOfAFinishedMeeting() throws {
+    func testTheAPIReadsAndSavesTheNotesOfAFinishedMeeting() async throws {
         let folder = dir.appendingPathComponent("2026-12-01-1030", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let library = MeetingLibrary(root: dir)
@@ -148,7 +148,7 @@ final class MeetingNotesTests: XCTestCase {
         XCTAssertEqual(store.meetings().first?.notes, notes)
     }
 
-    func testTheLaterEditWinsBetweenThePhoneAndTheMac() throws {
+    func testTheLaterEditWinsBetweenThePhoneAndTheMac() async throws {
         let mac = try mac("a")
         let phone = try phone()
         let store = LocalMeetingStore(database: phone)
@@ -169,7 +169,7 @@ final class MeetingNotesTests: XCTestCase {
 
     /// A Mac's own meeting takes another device's notes, and a change to something else does not put back older notes over ones
     /// still being typed.
-    func testAMacMeetingTakesThePhonesNotesAndKeepsItsOwnUnloggedOnes() throws {
+    func testAMacMeetingTakesThePhonesNotesAndKeepsItsOwnUnloggedOnes() async throws {
         let mac = try mac("a")
         let phone = try phone()
         let folder = mac.root.appendingPathComponent("2026-12-01-1030", isDirectory: true)
@@ -195,7 +195,7 @@ final class MeetingNotesTests: XCTestCase {
 
     /// Text typed on the Mac and not logged yet is not overwritten by a change that arrives from the phone. It is logged first, so it
     /// is the later edit and the phone gets it.
-    func testNotesTypedOnTheMacAndNotLoggedYetSurviveAChangeFromThePhone() throws {
+    func testNotesTypedOnTheMacAndNotLoggedYetSurviveAChangeFromThePhone() async throws {
         let mac = try mac("a")
         let phone = try phone()
         let store = LocalMeetingStore(database: phone)
@@ -255,7 +255,7 @@ final class MeetingNotesTests: XCTestCase {
     }
 
     /// Notes the log wrote into the folder are not logged again as typed here: a second edit from the phone still wins.
-    func testNotesWrittenFromTheLogAreNotMistakenForTypedOnes() throws {
+    func testNotesWrittenFromTheLogAreNotMistakenForTypedOnes() async throws {
         let mac = try mac("a")
         let phone = try phone()
         let store = LocalMeetingStore(database: phone)
@@ -274,7 +274,7 @@ final class MeetingNotesTests: XCTestCase {
 
     /// Typing during a recording logs the notes alone: a meeting the log does not have yet is left for the end of the recording, and one
     /// it has gets the notes, not the half-written transcript.
-    func testNotesTypedWhileRecordingLogNothingElseOfTheMeeting() throws {
+    func testNotesTypedWhileRecordingLogNothingElseOfTheMeeting() async throws {
         let mac = try mac("a")
         let folder = mac.root.appendingPathComponent("2026-12-01-1030", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -296,7 +296,7 @@ final class MeetingNotesTests: XCTestCase {
     }
 
     /// A meeting with no notes logs no notes field, so its catch-up cannot clear another device's.
-    func testAMeetingWithoutNotesLogsNone() throws {
+    func testAMeetingWithoutNotesLogsNone() async throws {
         let mac = try mac("a")
         let folder = mac.root.appendingPathComponent("2026-12-01-1030", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
