@@ -97,6 +97,11 @@ package final class ServiceDesktopScreen: DesktopScreen {
                                    + "Actions on a window (press, click, type, key, scroll, screenshot) return an error until an app is open.",
                                    failure: failure.message, noApp: true)
             }
+            if failure.refusedByPrivacy {
+                // The privacy rules refused the window. The model learns only that, never the app, the title or the rule, and the request
+                // still runs: hand_over, open_app and open_url need no window. Every action on the window stays refused by the service.
+                return DesktopTree(text: Self.privateWindowText, failure: Self.privateWindowText, noApp: true)
+            }
             return DesktopTree(text: failure.message, failure: failure.message)
         case .success(let front):
             let rendered = DesktopTreeText.render(front.tree, app: front.app.name, window: front.windowTitle, registry: registry)
@@ -106,6 +111,13 @@ package final class ServiceDesktopScreen: DesktopScreen {
             if let note = front.note { return DesktopTree(text: rendered.text + "\n" + note, count: 0) }
             return DesktopTree(text: rendered.text, count: rendered.lineCount)
         }
+    }
+
+    /// What the model reads for a window the privacy rules refuse. It names neither the app nor the window.
+    package static let privateWindowText = "The window in front is private, so it cannot be read or used. hand_over, open_app and open_url work."
+
+    package func handoverContext(with: DesktopHandoverWith) async -> DesktopHandoverContext? {
+        await service.handoverContext(selection: with != .window, picture: with == .picture)
     }
 
     package func finish() async {

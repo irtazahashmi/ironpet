@@ -171,7 +171,7 @@ package final class DesktopService: @unchecked Sendable {
     private func checkApp(_ app: CaptureApp) -> Failure? {
         if app.bundleId == deps.ownBundleId { return Failure(message: "ironpet does not operate its own windows.") }
         if let skip = deps.privacy.checkApp(app, now: deps.now()) {
-            return Failure(message: "ironpet does not read or act on \(app.name): \(skip).")
+            return Failure(message: "ironpet does not read or act on \(app.name): \(skip).", refusedByPrivacy: true)
         }
         return nil
     }
@@ -247,7 +247,7 @@ package final class DesktopService: @unchecked Sendable {
     /// is refused does not apply to it.
     private func read(app: CaptureApp, window: DesktopWindowInfo, windows: [DesktopWindowInfo], page: Bool = true) -> Result<Snapshot, Failure> {
         if deps.privacy.isPrivateWindow(app: app, title: window.title) {
-            return .failure(Failure(message: "ironpet does not read or act on a private browser window."))
+            return .failure(Failure(message: "ironpet does not read or act on a private browser window.", refusedByPrivacy: true))
         }
         guard let live = deps.ax.read(app: app, window: window, budget: deps.budget) else {
             return .failure(Failure(message: "could not read \(app.name)'s window. It may have closed, or it answers too slowly."))
@@ -262,9 +262,9 @@ package final class DesktopService: @unchecked Sendable {
         if let skip {
             if skip == .unsafeURL, url == nil {
                 // A browser window behind another has no page in its tree, so its address cannot be checked. That is refused on purpose.
-                return .failure(Failure(message: "ironpet does not read or act on this window: the address of this browser window cannot be read while it is behind another window. Bring it to the front with focus_window, then read it."))
+                return .failure(Failure(message: "ironpet does not read or act on this window: the address of this browser window cannot be read while it is behind another window. Bring it to the front with focus_window, then read it.", refusedByPrivacy: true))
             }
-            return .failure(Failure(message: "ironpet does not read or act on this window: \(skip)."))
+            return .failure(Failure(message: "ironpet does not read or act on this window: \(skip).", refusedByPrivacy: true))
         }
         let title = deps.clean(window.title ?? "")
         // The windows of this app that were read before are replaced, so the table holds one read of each.
@@ -1718,6 +1718,53 @@ extension DesktopService {
                                                  windowFrame: self.deps.ax.frame(of: shot.window.element), tree: shot.tree, elements: shot.elements))
             }
         }
+    }
+
+    /// What a handed-over request carries from the front window. It goes through the same read as the agent's tree, which checks the app,
+    /// the private window, the page address and the host, so a window that read refuses gives nothing: no app name, title, text or
+    /// picture. Selected text comes only from a field that is not secure and is in the window that was read. The picture is of that
+    /// window and nothing else, and the front window is checked again after it: a difference drops everything.
+    package func handoverContext(selection: Bool, picture: Bool) async -> DesktopHandoverContext? {
+        guard deps.enabled(), frontAfterSwitchFailure() == nil else { return nil }
+        return await onQueue {
+            guard self.ready() == nil, let front = self.targetApp() else { return nil }
+            let shot: Snapshot
+            switch self.capture(app: front.bundleId.isEmpty ? front.name : front.bundleId, window: nil) {
+            case .failure: return nil
+            case .success(let value): shot = value
+            }
+            let title = self.deps.clean(shot.window.title ?? "")
+            var context = DesktopHandoverContext(app: shot.app.name, title: title.isEmpty ? nil : title)
+            if selection, let focused = self.deps.ax.focusedElement(of: shot.app),
+               let attributes = self.deps.ax.attributes(of: focused), !attributes.isSecure,
+               let owner = self.deps.ax.window(containing: focused), self.deps.ax.sameElement(owner, shot.window.element),
+               let raw = self.deps.ax.selectedText(of: focused),
+               let cut = FrontSelection.make(text: self.deps.clean(raw), appName: shot.app.name, windowTitle: title) {
+                context.selectedText = cut.text
+                context.trimmed = cut.trimmed
+            }
+            guard self.frontStill(shot, title: title) else { return nil }
+            if picture, self.deps.ax.screenRecordingGranted, shot.window.windowID != nil,
+               let png = self.deps.ax.screenshot(of: shot.window, app: shot.app) {
+                // The front window may have changed while the picture was taken.
+                guard self.frontStill(shot, title: title) else { return nil }
+                context.picture = png
+            }
+            return context
+        }
+    }
+
+    /// The window that was read is still the front one: same app, same window, same title, and the app is still allowed.
+    private func frontStill(_ shot: Snapshot, title: String) -> Bool {
+        guard let now = targetApp(), now.pid == shot.app.pid, checkApp(now) == nil else { return false }
+        let windows = deps.ax.windows(of: now)
+        guard let current = windows.first(where: \.focused) ?? windows.first else { return false }
+        if let id = shot.window.windowID, current.windowID != id { return false }
+        if deps.privacy.isPrivateWindow(app: now, title: current.title) { return false }
+        guard deps.clean(current.title ?? "") == title else { return false }
+        // The page may have navigated to a denied host with the same title: the read applies the address and host rules again.
+        guard case .success = capture(process: now, window: nil) else { return false }
+        return true
     }
 
     /// The frame of the element a ref names, for the outline. Nil when the ref is unknown or the element has no position.

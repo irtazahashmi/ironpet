@@ -11,12 +11,15 @@ package struct DesktopAgentResult: Equatable {
     package var summary: String
     /// The actions that ran and succeeded, in order, by tool name. Never the text that was typed.
     package var actions: [String]
+    /// The request went to the main agent with `hand_over`. Its answer comes in the chat, so nothing is said aloud for it.
+    package var handedOver: Bool
 
-    package init(kind: Kind, path: String, summary: String, actions: [String] = []) {
+    package init(kind: Kind, path: String, summary: String, actions: [String] = [], handedOver: Bool = false) {
         self.kind = kind
         self.path = path
         self.summary = summary
         self.actions = actions
+        self.handedOver = handedOver
     }
 }
 
@@ -52,6 +55,10 @@ package final class DesktopAgent {
     package var mainAsker: DesktopMainAsker?
     /// The main agent's name, for "Asking <name>…".
     package var mainAgentName: () -> String = { "the main agent" }
+    /// The name for a hand over, when it is not the one `ask_main_agent` asks: the agent whose chat takes the request. Nil uses `mainAgentName`.
+    package var handoverAgentName: (() -> String)?
+    /// Passes a request to the main agent's chat and says whether the chat took it. Nil when there is none, and the tool then says so.
+    package var handOver: ((DesktopHandoverRequest) async -> DesktopHandoverResult)?
     /// The chat started this request (`desktop_do`) and waits for it, so it must not wait on that chat turn in return.
     package var startedByChat = false
     /// What the agent's voice is saying, so it does not hear itself.
@@ -127,6 +134,15 @@ package final class DesktopAgent {
     private var waiting = false
     /// Sentences the user said while the request ran, until the model has read them.
     private var spoken: [DesktopSpoken] = []
+    /// The user's own words of this request, without the note about early actions.
+    private var userWords = ""
+    /// Every sentence the model has read, in order, and how many of them a hand over already carried.
+    private var saidSoFar: [String] = []
+    private var sentSaid = 0
+    /// The request's own words already went to the main agent.
+    private var wordsSent = false
+    /// The request is handed over: every later call returns "skipped" until a new sentence ends it.
+    private var handedOver = false
     /// What each mid-task sentence led to, written to the log when the request ends.
     private var midTask: [MidTask] = []
     /// New words are being said right now. The next action waits for them (at most `maxHold`), and sound with no words never sets this.
@@ -196,11 +212,18 @@ package final class DesktopAgent {
         actionLog = []
         spoken = []
         midTask = []
+        userWords = (transcript.components(separatedBy: DesktopLiveSession.alreadyDoneMarker).first ?? transcript)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        saidSoFar = []
+        sentSaid = 0
+        wordsSent = false
+        handedOver = false
         self.timing = timing
         screen.reset()
         var result = await execute(transcript)
         await screen.finish()
         result.actions = actionLog
+        result.handedOver = handedOver && finished != nil && result.kind == .done
         // A request the live session started early ends only once the user is done. One whose user talked on is dropped, whatever it did.
         if let gate {
             if await gate.wait() == false { result = DesktopAgentResult(kind: .ignored, path: "dropped", summary: "You kept talking.") }
@@ -292,6 +315,7 @@ package final class DesktopAgent {
     private func takeSpoken() -> [DesktopSpoken] {
         let taken = spoken
         spoken = []
+        saidSoFar += taken.map(\.text)
         let seen = now()
         for index in midTask.indices where midTask[index].seen == nil && midTask[index].outcome == nil {
             midTask[index].seen = seen
@@ -638,7 +662,9 @@ package final class DesktopAgent {
     /// One call from the model, run as soon as it finished streaming.
     private func handle(_ call: DesktopToolCall) async -> DesktopToolResult {
         let result: DesktopToolResult
-        if finished != nil || declined {
+        // `execute` clears `finished` when the user spoke on. The request is not over then, and a second hand over carries only the new sentences.
+        if handedOver && finished == nil { handedOver = false }
+        if finished != nil || declined || handedOver {
             result = DesktopToolResult(text: "skipped", how: "skipped")
         } else {
             result = await runCall(call)
@@ -649,6 +675,7 @@ package final class DesktopAgent {
 
     /// Runs one call: waits while paused, checks the limits, shows the marker, asks when it must, then acts.
     private func runCall(_ call: DesktopToolCall) async -> DesktopToolResult {
+        if handedOver { return DesktopToolResult(text: "skipped", how: "skipped") }
         await waitIfPaused()
         if stopped { return DesktopToolResult(text: "stopped by the user", isError: true) }
         if let held = await heldForSpeech() { return held }
@@ -657,6 +684,7 @@ package final class DesktopAgent {
         if replyUnread { return DesktopToolResult(text: "skipped: read the reply first, then decide", isError: true, how: "skipped") }
         if call.name == "wait_for_reply" { return await waitForReply(call) }
         if call.name == "ask_main_agent" { return await askMain(call) }
+        if call.name == "hand_over" { return await handOverCall(call) }
         if call.name == "done" {
             let summary = (call.args["summary"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Done."
             finished = summary
@@ -734,6 +762,43 @@ package final class DesktopAgent {
         memoryActions.append("asked \(name): \(String(question.prefix(120)))" + (short.isEmpty ? "" : " (answer: \(short))"))
         timing.add("action ask_main_agent", since: started, note: isError ? "no answer" : "answered")
         return DesktopToolResult(text: text, isError: isError, how: "asked the main agent")
+    }
+
+    /// `hand_over`: passes the user's own words to the main chat agent, with the front window as context when the privacy rules allow one,
+    /// and ends the request. The model writes no text of it. A request the chat started waits for this one, so it cannot hand over to it.
+    private func handOverCall(_ call: DesktopToolCall) async -> DesktopToolResult {
+        guard !startedByChat else {
+            return DesktopToolResult(text: "error: the chat started this task and waits for it, so handing it back would wait on itself. Do it on screen or finish.", isError: true)
+        }
+        guard let handOver else { return DesktopToolResult(text: "error: the main agent is not available", isError: true) }
+        let carried = saidSoFar.count
+        let words = ((wordsSent ? [] : [userWords]) + saidSoFar.dropFirst(sentSaid)).filter { !$0.isEmpty }.joined(separator: "\n")
+        guard !words.isEmpty else { return DesktopToolResult(text: "error: there is nothing new to pass on", isError: true) }
+        let name = (handoverAgentName ?? mainAgentName)()
+        setRunning(.acting)
+        onStatus("Passing to \(name)\u{2026}")
+        onPresence(.onTheWay)
+        showMarker(nil)
+        showTarget(nil)
+        let started = now()
+        let context = await screen.handoverContext(with: DesktopHandoverWith(argument: call.args["with"]))
+        if stopped { return DesktopToolResult(text: "stopped by the user", isError: true) }
+        let note = memoryActions.isEmpty ? nil : memoryActions.joined(separator: "; ")
+        let outcome = await handOver(DesktopHandoverRequest(words: words, context: context, note: note))
+        timing.add("action hand_over", since: started, note: "\(outcome == .passed ? "passed" : "failed"), \(context == nil ? "no context" : "with context")")
+        switch outcome {
+        case .failed(let reason):
+            return DesktopToolResult(text: "error: the request did not reach \(name): \(reason)", isError: true, how: "hand over failed")
+        case .passed:
+            wordsSent = true
+            sentSaid = carried
+            handedOver = true
+            shotOwed = false
+            let summary = "Passed to \(name)"
+            finished = summary
+            memoryActions.append("passed the request to \(name)")
+            return DesktopToolResult(text: "ok. The request is with \(name). Your part is over.", finished: summary, how: "handed over")
+        }
     }
 
     /// Watches the window for a reply with no model call. The state stays acting, and `waiting` keeps the user's input from pausing it.

@@ -4,14 +4,19 @@ import IronPetCore
 /// Several agents at once: the supervisor that runs one chat process per enabled agent, the pets of the agents other than agent 1, and
 /// each other agent's chat. Agent 1 is the chat, pet and window the app always had.
 extension AppDelegate {
+    /// Where a voice note, a spoken message or a request the desktop agent hands over goes: the chat of the active agent.
+    func voiceRouter() -> VoiceTranscriptRouter {
+        VoiceTranscriptRouter(activeAgent: { [weak self] in self?.api.chats.activeAgentID ?? AgentOwner.defaultID },
+                              model: { [weak self] id in id == AgentOwner.defaultID ? self?.chatModel : self?.agentPets?.pets[id]?.chat })
+    }
+
     /// Starts the supervisor and the extra pets. Called once, after the automations exist, since an agent's chat reports its automations.
     func setUpAgents() {
         guard let registry = api.agentRecords?.registry else { return }
         chatModel.agentRecords = { registry.list() }
         chatModel.onPickAgent = { [weak self] id in self?.openAgentChat(id) }
         // Voice and speech follow the active agent: its chat gets the transcript and only it reads its replies aloud.
-        let router = VoiceTranscriptRouter(activeAgent: { [weak self] in self?.api.chats.activeAgentID ?? AgentOwner.defaultID },
-                                           model: { [weak self] id in id == AgentOwner.defaultID ? self?.chatModel : self?.agentPets?.pets[id]?.chat })
+        let router = voiceRouter()
         chatModel.voice.onTranscript = { router.route($0) }
         spokenMessages.send = { router.routeSpoken($0) }
         chat.speaksReplies = { [weak self] in self?.api.chats.speaksReplies(AgentOwner.defaultID) ?? true }

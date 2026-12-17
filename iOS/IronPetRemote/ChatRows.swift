@@ -289,7 +289,9 @@ struct SelectionQuote: View {
             RoundedRectangle(cornerRadius: 1.5).fill(Color.white.opacity(0.8)).frame(width: 3)
             VStack(alignment: .leading, spacing: 1) {
                 Text(selection.sourceLabel).font(.system(size: 11 * scale, weight: .semibold))
-                Text(selection.text.prefix(expanded ? 2_000 : 300)).font(.system(size: 11.5 * scale)).lineLimit(expanded ? nil : 3).truncationMode(.tail)
+                if !selection.text.isEmpty {
+                    Text(selection.text.prefix(expanded ? 2_000 : 300)).font(.system(size: 11.5 * scale)).lineLimit(expanded ? nil : 3).truncationMode(.tail)
+                }
             }
             .foregroundStyle(Color.white)
             Spacer(minLength: 0)

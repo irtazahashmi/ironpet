@@ -13,6 +13,8 @@ final class FakeEl {
     var frame: DesktopRect?
     /// Boolean attributes such as AXSelected and AXDisclosing.
     var bools: [String: Bool] = [:]
+    /// The element's AXSelectedText.
+    var selected: String?
     /// Runs when an action succeeds, so a checkbox can flip its value.
     var onPerform: ((String) -> Void)?
     init(_ node: AXNode, actions: [String] = [], settable: Set<String> = [], _ children: [FakeEl] = []) {
@@ -168,7 +170,15 @@ final class FakeAX: DesktopAX {
     /// Runs when an element is focused or a window raised, so a test can move the front window the way the system would.
     var onFocus: ((FakeEl) -> Void)?
 
-    func screenshot(of window: DesktopWindowInfo, app: CaptureApp) -> Data? { picture }
+    /// Pictures taken, and what happens while one is taken (a test moves the front window there).
+    var shots = 0
+    var onScreenshot: (() -> Void)?
+    func screenshot(of window: DesktopWindowInfo, app: CaptureApp) -> Data? { shots += 1; onScreenshot?(); return picture }
+
+    /// The window `window(containing:)` names, when it is not the app's own window.
+    var containingWindow: DesktopElement?
+    func selectedText(of element: DesktopElement) -> String? { el(element)?.selected }
+    func window(containing element: DesktopElement) -> DesktopElement? { containingWindow ?? window }
 
     var frontmost = true
     var activated: [String] = []

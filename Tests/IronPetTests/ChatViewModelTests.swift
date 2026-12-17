@@ -180,4 +180,39 @@ final class ChatViewModelTests: XCTestCase {
         XCTAssertEqual(h.model.replyingTo?.text, "4")
         XCTAssertEqual(h.model.replyFocusTick, 1)
     }
+    // MARK: A request the desktop agent handed over
+
+    func testAHandedOverRequestIsASpokenMessageWithTheWindowAsItsChip() async throws {
+        let chip = FrontSelection.handover(text: nil, appName: "Mail", windowTitle: "Inbox", note: nil)
+        let outcome = await h.model.sendHandoverNow("check my email", selection: chip, upload: nil)
+        XCTAssertEqual(outcome, .sent)
+        let user = h.session.items.first { if case .user = $0.kind { true } else { false } }
+        XCTAssertEqual(user?.selection?.appName, "Mail")
+        XCTAssertEqual(user?.origin, ChatSession.voiceOrigin, "a spoken message, so the answer is read")
+        XCTAssertEqual(DesktopHandoverResult(outcome, name: "Ghost"), .passed)
+    }
+
+    func testAHandedOverRequestWhileTheAgentWorksIsQueuedAndStillPassed() async {
+        await h.type("first")
+        await settle()
+        let outcome = await h.model.sendHandoverNow("check my email", selection: nil, upload: nil)
+        XCTAssertTrue([.queued, .sent].contains(outcome), "\(outcome)")
+        XCTAssertEqual(DesktopHandoverResult(outcome, name: "Ghost"), .passed)
+    }
+
+    func testAHandedOverPictureIsSavedAndAttached() async {
+        let upload = ChatUpload(fileName: "window.png", data: Data([1, 2, 3]))
+        let outcome = await h.model.sendHandoverNow("what is this", selection: nil, upload: upload)
+        XCTAssertEqual(outcome, .sent)
+        XCTAssertTrue(h.session.items.contains { if case .screenshot = $0.kind { true } else { false } })
+    }
+
+    func testWithNoFolderTheWordsStayInTheInputAndTheRequestDidNotReachTheChat() async {
+        h.session.workspace = nil
+        h.session.prepareForShow()
+        let outcome = await h.model.sendHandoverNow("check my email", selection: nil, upload: nil)
+        XCTAssertEqual(outcome, .needsFolder)
+        XCTAssertEqual(h.model.input, "check my email")
+        if case .failed(let reason) = DesktopHandoverResult(outcome, name: "Ghost") { XCTAssertTrue(reason.contains("folder")) } else { XCTFail() }
+    }
 }

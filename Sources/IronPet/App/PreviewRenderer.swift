@@ -141,6 +141,19 @@ enum PreviewRenderer {
             model.input = "summarize this"
             render(ChatView(session: model).frame(width: 520, height: 640).panel(), to: dir, "chat-selection-context" + suffix, scheme: scheme)
         }
+        // A request the desktop agent handed over: the chip names the window without text, and the pill says where the request went.
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            let session = ChatSession(restore: false)
+            session.loadPreview(.done)
+            session.items.append(ChatSession.Item(kind: .user("check my email"), origin: ChatSession.voiceOrigin,
+                                                  selection: FrontSelection.handover(text: nil, appName: "Mail", windowTitle: "Inbox", note: nil)))
+            render(ChatView(session: Self.chatModel(session)).frame(width: 520, height: 640).panel(), to: dir, "chat-handover-chip" + suffix, scheme: scheme)
+            let pill = DesktopAgentPillModel()
+            pill.mode = .finished
+            pill.presence = .finished
+            pill.title = "Passed to Ghost"
+            render(DesktopAgentPillView(model: pill).padding(16), to: dir, "desktop-pill-passed" + suffix, scheme: scheme)
+        }
         // A ~60 KB crash log pasted into the chat: over the paste limits, so the input shows an attachment chip.
         let pasted = ChatSession(restore: false)
         pasted.loadPreview(.done)

@@ -94,6 +94,10 @@ package protocol DesktopAX: AnyObject {
     var lastScreenshotProblem: String? { get }
     /// The element that has the keyboard focus inside the app.
     func focusedElement(of app: CaptureApp) -> DesktopElement?
+    /// The element's AXSelectedText. Nil when it has none. The caller refuses a secure element before it asks.
+    func selectedText(of element: DesktopElement) -> String?
+    /// The window the element is in (AXWindow), or nil when it is not known.
+    func window(containing element: DesktopElement) -> DesktopElement?
     /// Whether two handles name the same element. A live adapter hands out a new handle on every read, so identity is not enough there.
     func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool
     /// Posts the key down and key up to the app's process only, never to the system-wide event stream. False when it could not post.
@@ -111,6 +115,8 @@ package protocol DesktopAX: AnyObject {
 }
 
 extension DesktopAX {
+    package func selectedText(of element: DesktopElement) -> String? { nil }
+    package func window(containing element: DesktopElement) -> DesktopElement? { nil }
     package func dateValue(of element: DesktopElement) -> Date? { nil }
     package func setDate(_ date: Date, on element: DesktopElement) -> Bool { false }
     package func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool { a === b }

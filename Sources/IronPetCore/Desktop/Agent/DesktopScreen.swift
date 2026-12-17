@@ -75,6 +75,9 @@ package protocol DesktopScreen: AnyObject {
     func userTookMouse()
     /// The app and window frame in front now, for a drawing that must go when its window moves, closes or loses the front. Nil when unknown.
     func frontWindowProbe() async -> DesktopFrontProbe?
+    /// What a handed-over request carries from the front window. Nil when the privacy rules or a change of the front window leave nothing
+    /// that may go, and for a screen that has no windows.
+    func handoverContext(with: DesktopHandoverWith) async -> DesktopHandoverContext?
 }
 
 package struct DesktopFrontProbe: Equatable {
@@ -92,4 +95,5 @@ extension DesktopScreen {
     package func userTookMouse() {}
     package func frontWindowProbe() async -> DesktopFrontProbe? { nil }
     package func appNameContinues(_ name: String) -> Bool { false }
+    package func handoverContext(with: DesktopHandoverWith) async -> DesktopHandoverContext? { nil }
 }

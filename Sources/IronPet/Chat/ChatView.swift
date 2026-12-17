@@ -1360,7 +1360,7 @@ private struct SelectionContextChip: View {
             RoundedRectangle(cornerRadius: 1.5).fill(Color.accentColor).frame(width: 3)
             VStack(alignment: .leading, spacing: 1) {
                 Text(selection.sourceLabel).scaledFont(11, weight: .semibold)
-                Text(selection.text.prefix(300)).scaledFont(11.5).lineLimit(2).truncationMode(.tail)
+                if selection.hasText { Text(selection.text.prefix(300)).scaledFont(11.5).lineLimit(2).truncationMode(.tail) }
                 if selection.trimmed {
                     Text("Trimmed").scaledFont(10).foregroundStyle(.secondary)
                 }
@@ -1419,8 +1419,10 @@ private struct SentSelectionQuote: View {
             RoundedRectangle(cornerRadius: 1.5).fill(Color.white.opacity(0.8)).frame(width: 3)
             VStack(alignment: .leading, spacing: 1) {
                 Text(selection.sourceLabel).scaledFont(11, weight: .semibold)
-                Text(selection.text.prefix(expanded ? FrontSelection.limit : 300)).scaledFont(11.5)
-                    .lineLimit(expanded ? nil : 3).truncationMode(.tail)
+                if selection.hasText {
+                    Text(selection.text.prefix(expanded ? FrontSelection.limit : 300)).scaledFont(11.5)
+                        .lineLimit(expanded ? nil : 3).truncationMode(.tail)
+                }
                 if selection.trimmed {
                     Text("Trimmed").scaledFont(10).opacity(0.8)
                 }
