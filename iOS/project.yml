@@ -237,7 +237,8 @@ targets:
           NSExtensionPointIdentifier: com.apple.widgetkit-extension
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: dev.ironpet.app.watchkitapp.complication
+        # Apple reports the id with a .complication suffix as held by another team, so TestFlight export cannot register it (#1060).
+        PRODUCT_BUNDLE_IDENTIFIER: dev.ironpet.app.watchkitapp.widget
         GENERATE_INFOPLIST_FILE: NO
         TARGETED_DEVICE_FAMILY: "4"
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/Frameworks @executable_path/../../Frameworks"
