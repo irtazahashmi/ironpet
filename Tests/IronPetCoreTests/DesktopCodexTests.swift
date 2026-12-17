@@ -252,7 +252,7 @@ final class DesktopCodexTests: XCTestCase {
     }
 
     func testTheLoopGetsMoreTurnsThanItsOwnLimitBecauseEachCallIsATurn() {
-        XCTAssertEqual(CodexDesktopProvider(model: "", server: DesktopCodexServer(launcher: FakeCodexLauncher(process: FakeCodexProcess()))).turnLimit, 36)
+        XCTAssertEqual(CodexDesktopProvider(model: "", server: DesktopCodexServer(launcher: FakeCodexLauncher(process: FakeCodexProcess()))).turnLimit, 200)
         XCTAssertNil(OpenAIDesktopProvider(key: { nil }, transport: FakeTransport()).turnLimit)
     }
 }

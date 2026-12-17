@@ -43,7 +43,9 @@ package enum DesktopConfirmation {
     }
 
     /// The question the pill asks.
-    package static func question(for call: DesktopToolCall, label: String, secure: Bool) -> String {
+    /// `payment` is what the page shows when the label pays: the question then names the total and the shop.
+    package static func question(for call: DesktopToolCall, label: String, secure: Bool, payment: DesktopPayment? = nil) -> String {
+        if let payment, !secure, DesktopPayment.isPayControl(label) { return payment.question }
         switch call.name {
         case "type_text", "set_value": return secure ? "Type into a password field?" : "Type \"\(clip(call.args["text"] as? String ?? "", 40))\"?"
         case "key": return "Press \(call.args["combo"] as? String ?? "this key")?"

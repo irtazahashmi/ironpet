@@ -7,16 +7,22 @@ package struct DesktopAgentResult: Equatable {
     package var kind: Kind
     /// How it ran: "fast path, no model call", or the model's name.
     package var path: String
-    /// One sentence for the pill and the log.
+    /// What happened, in full: for speech, `desktop_do` and the pill's detail.
     package var summary: String
     /// The actions that ran and succeeded, in order, by tool name. Never the text that was typed.
     package var actions: [String]
+    /// A short line for the pill's one-line title when the request ended early, such as "Stopped at 4 of 8: butter". Nil otherwise.
+    package var headline: String?
+    /// "continue" goes on from here.
+    package var resumable: Bool
 
-    package init(kind: Kind, path: String, summary: String, actions: [String] = []) {
+    package init(kind: Kind, path: String, summary: String, actions: [String] = [], headline: String? = nil, resumable: Bool = false) {
         self.kind = kind
         self.path = path
         self.summary = summary
         self.actions = actions
+        self.headline = headline
+        self.resumable = resumable
     }
 }
 
@@ -75,15 +81,17 @@ package final class DesktopAgent {
     package var now: () -> Date = { Date() }
     /// Sleeps for a number of seconds. A test replaces it to move `now` instead of waiting.
     package var sleeper: (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }
-    package var maxTurns = 40
+    package var maxTurns = 120
     /// Blind actions (drag and click_at) allowed before a screenshot shows what they did.
     package var blindLimit = 3
-    /// Screenshots one request may take, asked for or owed.
-    package var screenshotLimit = 30
-    /// Pictures kept in the history of one request. Dropping one changes the start of the prompt, so the provider's prompt cache is
-    /// rewritten from there. 30 equals `screenshotLimit`, so nothing is dropped within a request (REPORT.md, S155). At about 2,100
-    /// tokens a picture, 30 pictures and the text are about 110 k tokens, inside a 200 k context window.
-    package var pictureHistoryLimit = 30
+    /// The spending that makes the agent ask before the next model turn, and the step after it: $1.00, then $2.00. The history
+    /// keeps old pictures out of the request, so a picture costs one turn's tokens and the turn limit is the only picture limit.
+    package var costStep = 1.0
+    /// The same for a provider that reports tokens but no price (prompt tokens), and for one that reports nothing (turns).
+    package var tokenStep = 1_500_000
+    package var turnStep = 60
+    /// Called when the steps change, with the line for the pill's title ("3 of 8: butter"), or nil when there is none.
+    package var onSteps: (String?) -> Void = { _ in }
 
     package private(set) var state: State = .idle {
         didSet { if state != oldValue { onState(state) } }
@@ -103,12 +111,32 @@ package final class DesktopAgent {
     private var shotOwed = false
     /// How the request that ran last ended, for the log, and what a "continue" picks up after the turn limit.
     private var endReason = ""
+    private var stopReason = ""
     private var turnsUsed = 0
     private var finalLookGiven = false
-    private var repeatCount = 0
-    private var lastSignature = ""
-    private var limitNote: String?
     private var finalLook = false
+    /// Screenshots one request may take, asked for or owed. It equals the turn limit of the request.
+    private var screenshotLimit = 120
+    private var progress = DesktopProgress()
+    /// The parts of the request that ran last, kept for "continue".
+    package private(set) var steps = DesktopSteps()
+    private var stepReminderGiven = false
+    /// What a request that ended early leaves for "continue".
+    private var resumeRecord: DesktopResume?
+    private var currentRequest = ""
+    /// The request as it is remembered for the next ones. A "continue" is remembered as the request it goes on with.
+    private var rememberAs: String?
+    /// Every action that ran, as `DesktopConversation.describe` writes it, and the titles of the last ones for the ending.
+    private var runLines: [String] = []
+    private var recentTitles: [String] = []
+    private var costTotal = 0.0
+    private var costSeen = false
+    private var tokensTotal = 0
+    private var tokensSeen = false
+    private var inputTokens = 0
+    private var outputTokens = 0
+    private var largestRequest = 0
+    private var costChecks = 0
     /// The tree and the picture the model saw last, to tell it when an action changed neither.
     private var lastTreeShown: String?
     private var lastShot: Data?
@@ -146,8 +174,14 @@ package final class DesktopAgent {
     /// Earlier requests that the next request would carry along.
     package var earlierRequests: Int { conversation.count(at: now()) }
 
-    /// Forgets the earlier requests: the next one starts with no history.
-    package func newConversation() { conversation.clear() }
+    /// Forgets the earlier requests, and a stopped request that "continue" would go on with: the next one starts with no history.
+    package func newConversation() {
+        conversation.clear()
+        resumeRecord = nil
+    }
+
+    /// Whether "continue" would go on with a request that ended early.
+    package var canContinue: Bool { resumeRecord?.isFresh(at: now()) == true }
 
     /// Drops the actions of a live request that ended before it became one, when nothing is running.
     package func discardUnrecordedActions() { if state == .idle { memoryActions = [] } }
@@ -185,10 +219,15 @@ package final class DesktopAgent {
         screenshots = 0
         shotOwed = false
         endReason = ""
+        stopReason = ""
         turnsUsed = 0
         finalLookGiven = false
-        repeatCount = 0
-        lastSignature = ""
+        stepReminderGiven = false
+        progress = DesktopProgress()
+        rememberAs = nil
+        runLines = []
+        recentTitles = []
+        costTotal = 0; costSeen = false; tokensTotal = 0; tokensSeen = false; inputTokens = 0; outputTokens = 0; largestRequest = 0; costChecks = 0
         lastTreeShown = nil
         lastShot = nil
         replayable = []
@@ -206,8 +245,9 @@ package final class DesktopAgent {
             if await gate.wait() == false { result = DesktopAgentResult(kind: .ignored, path: "dropped", summary: "You kept talking.") }
             self.gate = nil
         }
-        remember(transcript, result: result)
+        remember(rememberAs ?? transcript, result: result)
         logMidTask(result: result)
+        onSteps(nil)
         writeTiming(timing, result: result)
         showMarker(nil)
         showTarget(nil)
@@ -387,7 +427,9 @@ package final class DesktopAgent {
     /// The timing table in parts that each fit the system log's entry size (about 1 KB), with the turn count, the screenshots used and
     /// why the request ended in the last one, so a long request keeps its end.
     private func writeTiming(_ timing: DesktopTiming, result: DesktopAgentResult) {
-        let footer = "turns \(turnsUsed), screenshots \(screenshots), ended: \(endReason.isEmpty ? result.kind.rawValue : endReason)"
+        var footer = "turns \(turnsUsed), screenshots \(screenshots), ended: \(endReason.isEmpty ? result.kind.rawValue : endReason)"
+        if tokensSeen { footer += ", tokens in \(inputTokens) out \(outputTokens), largest request about \(largestRequest)" }
+        if costSeen { footer += String(format: ", cost about $%.3f", costTotal) }
         for part in timing.tableParts(path: result.path, result: result.kind.rawValue, footer: footer) { writeLog(part) }
     }
 
@@ -443,6 +485,7 @@ package final class DesktopAgent {
     package func stop(reason: String) {
         guard state != .idle else { return }
         stopped = true
+        stopReason = reason
         // A sentence the model never read is dropped with the request, so it does not come back as a new request after the stop.
         for index in midTask.indices where midTask[index].outcome == nil && midTask[index].seen == nil { midTask[index].outcome = "dropped by the stop" }
         spoken = []
@@ -484,13 +527,22 @@ package final class DesktopAgent {
             return DesktopAgentResult(kind: kind, path: again ? "fast path (again)" : "fast path, no model call", summary: summary)
         }
         var request = again && !lastRequest.isEmpty ? lastRequest : transcript
-        // "continue" after the turn limit goes on with the request that stopped, from the screen as it is now.
+        // "continue" goes on with the request that ended early, from the screen as it is now and with its steps.
         var resumeNote = ""
-        if let note = limitNote, !lastRequest.isEmpty, ["continue", "go on", "keep going", "carry on"].contains(DesktopFastPath.normalize(transcript)) {
-            request = lastRequest
-            resumeNote = "\n\n" + note
+        if let record = resumeRecord, record.isFresh(at: now()), DesktopResume.isContinue(transcript) {
+            request = record.request
+            resumeNote = "\n\n" + record.note
+            steps = record.steps
+            runLines = record.actions
+            rememberAs = record.request
+            // The stopped request is in the conversation as "already handled". It is not handled, so it is left out.
+            conversation.removeLast(matching: record.request)
+        } else {
+            steps = DesktopSteps()
         }
-        limitNote = nil
+        resumeRecord = nil
+        currentRequest = request
+        onSteps(steps.title)
         guard let provider = makeProvider() else { return DesktopAgentResult(kind: .failed, path: "error", summary: missingKey) }
         let path = provider.name
         var sent = request + resumeNote
@@ -500,109 +552,188 @@ package final class DesktopAgent {
         }
         setRunning(.acting)
         onStatus("Reading the window")
-        var history: [DesktopMessage] = []
         let tree = await readTree(label: "tree read")
         if let failure = tree.failure, !tree.noApp { return DesktopAgentResult(kind: .failed, path: path, summary: failure) }
         lastTreeShown = tree.shown
-        history.append(.user(DesktopAgentPrompt.firstMessage(request: sent, screen: tree.text, now: now())))
+        var history = DesktopHistory(head: DesktopAgentPrompt.head(request: sent, now: now()), screen: tree.text)
+        progress = DesktopProgress(tree: tree.shown)
         var lastText = ""
         let turnLimit = max(maxTurns, provider.turnLimit ?? 0)
+        screenshotLimit = turnLimit
         for turn in 1...turnLimit {
             turnsUsed = turn
             await waitIfPaused()
-            if stopped { return DesktopAgentResult(kind: .stopped, path: path, summary: "Stopped.") }
+            if stopped { return ending(.stopped, path: path, lastText: lastText) }
+            // Before each turn after the first: past a spending step, the user is asked. A no, or no answer, ends the request.
+            if turn > 1, let question = spendingQuestion(turn: turn) {
+                guard await ask(question, marksDeclined: false) else {
+                    if stopped { return ending(.stopped, path: path, lastText: lastText) }
+                    return ending(.cost("I stopped because you did not want to spend more."), path: path, lastText: lastText)
+                }
+            }
             turnResults = []
             replyUnread = false
             setRunning(.thinking)
             onStatus("Thinking")
+            if history.trim(system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all, steps: steps.isEmpty ? nil : steps.listing) {
+                timing.add("history trimmed", ms: 0, note: "turn \(turn), about \(history.estimate(system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all)) tokens left")
+            }
+            let messages = history.messages
+            largestRequest = max(largestRequest, DesktopHistory.estimate(messages, system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all))
             let started = now()
             let outcome: DesktopTurn
             do {
-                outcome = try await provider.turn(history: history, system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all) { [weak self] call in
+                outcome = try await provider.turn(history: messages, system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all) { [weak self] call in
                     guard let self else { return DesktopToolResult(text: "stopped", isError: true) }
                     return await self.handle(call)
                 }
             } catch is CancellationError {
-                return DesktopAgentResult(kind: .stopped, path: path, summary: "Stopped.")
+                return ending(.stopped, path: path, lastText: lastText)
             } catch {
-                if stopped { return DesktopAgentResult(kind: .stopped, path: path, summary: "Stopped.") }
-                return DesktopAgentResult(kind: .failed, path: path, summary: error.localizedDescription)
+                if stopped { return ending(.stopped, path: path, lastText: lastText) }
+                return ending(.failure(error.localizedDescription), path: path, lastText: lastText)
             }
+            if let usage = outcome.usage {
+                tokensSeen = true
+                tokensTotal += usage.prompt
+                inputTokens += usage.prompt
+                outputTokens += usage.output ?? 0
+            }
+            if let cost = outcome.cost { costSeen = true; costTotal += cost }
             timing.add("model turn \(turn) headers", ms: outcome.headers * 1000)
             if let first = outcome.firstCall { timing.add("model → 1st action (turn \(turn))", ms: first * 1000, note: outcome.calls.first?.name ?? "") }
             timing.add("model turn \(turn) stream end", since: started, note: outcome.stopReason)
             lastText = outcome.text
-            if stopped { return DesktopAgentResult(kind: .stopped, path: path, summary: "Stopped.") }
+            if stopped { return ending(.stopped, path: path, lastText: lastText) }
             if declined { return DesktopAgentResult(kind: .declined, path: path, summary: "Cancelled. You said no.") }
             // A sentence that arrived during this turn is read before the request can end.
             let said = takeSpoken()
+            var note = ""
             if said.isEmpty {
                 if let done = finished {
-                    // After acting on pixels the model has not seen the result yet. It gets one more turn with the picture before it reports.
                     if shotOwed, !finalLookGiven, screenshots < screenshotLimit {
+                        // After acting on pixels the model has not seen the result yet. It gets one more turn with the picture before it reports.
                         finalLookGiven = true
                         finished = nil
                         finalLook = true
                         timing.add("final look", ms: 0, note: "done was called after acting on pixels, one more turn with a picture")
+                    } else if !steps.openItems.isEmpty, !stepReminderGiven {
+                        // done with parts left gets one reminder. A second done ends the request, and the code names what is left.
+                        stepReminderGiven = true
+                        finished = nil
+                        note = "\n(You called done, but these steps are still open:\n" + steps.openItems.map(\.text).joined(separator: "\n")
+                            + "\nDo them, or mark them done or not_found with steps. If you cannot go on, call done again and say why.)"
+                        timing.add("steps reminder", ms: 0, note: "\(steps.openItems.count) open")
                     } else {
                         endReason = "done"
                         lastRequest = request; lastCalls = replayable
-                        return DesktopAgentResult(kind: .done, path: path, summary: done)
+                        return DesktopAgentResult(kind: .done, path: path, summary: Self.withMissing(done, steps: steps))
                     }
                 }
                 if outcome.stopReason == "refusal" { return DesktopAgentResult(kind: .failed, path: path, summary: "The model declined this request.") }
-                if turnResults.isEmpty { return DesktopAgentResult(kind: .done, path: path, summary: lastText.isEmpty ? "Done." : lastText) }
+                if turnResults.isEmpty {
+                    return DesktopAgentResult(kind: .done, path: path, summary: Self.withMissing(lastText.isEmpty ? "Done." : lastText, steps: steps))
+                }
             } else {
                 finished = nil
                 timing.add("mid-task message read", ms: 0, note: "\(said.count) sentence(s) went to the model")
             }
             let next = await readTree(label: "tree read")
             var shot: Data?
-            if shotOwed, screenshots < screenshotLimit {
+            if shotOwed || progress.wantsPicture, screenshots < screenshotLimit {
                 let result = await perform(DesktopToolCall(name: "screenshot"), label: "auto screenshot")
                 shot = result.image
             }
             shotOwed = false
             noteUnchanged(tree: next.shown, shot: shot)
-            let treeBefore = lastTreeShown, shotBefore = lastShot
             lastTreeShown = next.shown
             if let shot { lastShot = shot }
-            var screenText = next.shown + (said.isEmpty ? "" : spokenNote(said))
             if finalLook {
                 finalLook = false
-                screenText += "\n(You called done right after acting on the picture. Look at the new screenshot first. If the work is right, call done again. If not, fix it.)"
+                note += "\n(You called done right after acting on the picture. Look at the new screenshot first. If the work is right, call done again. If not, fix it.)"
             }
-            // The same calls again with nothing changing on screen is a loop, not progress.
-            let signature = outcome.calls.map { call in
-                call.name + call.args.keys.sorted().map { key in "\(key)=\(String(describing: call.args[key] ?? ""))" }.joined(separator: ",")
-            }.joined(separator: "|")
-            let unchanged = next.shown == treeBefore && (shot == nil || shot == shotBefore)
-            repeatCount = (!signature.isEmpty && signature == lastSignature && unchanged) ? repeatCount + 1 : 0
-            lastSignature = signature
-            if repeatCount >= 2 {
-                endReason = "the same actions repeated with nothing changing on screen"
-                limitNote = nil
-                return DesktopAgentResult(kind: .failed, path: path, summary: "I stopped because the same actions ran \(repeatCount + 1) times and nothing changed on screen. " + lastText)
+            // Nothing changing on screen is a loop, not progress. A sentence from the user is new information and starts the counts again.
+            if said.isEmpty {
+                let held = turnResults.contains { $0.outcome.how == "held" }
+                switch progress.record(calls: outcome.calls, tree: next.shown, shot: shot, held: held) {
+                case .fine: break
+                case .warn:
+                    note += "\n(" + DesktopProgress.warning + ")"
+                    timing.add("no change", ms: 0, note: "\(progress.unchanged) turns, a picture is attached each turn")
+                case .stop(let why):
+                    return ending(.stuck(why: why), path: path, lastText: lastText)
+                }
+            } else {
+                progress.reset(tree: next.shown)
             }
-            history.append(.assistant(text: outcome.text.isEmpty && outcome.calls.isEmpty ? "(no reply)" : outcome.text, calls: outcome.calls))
-            // A turn with no calls has no results to carry, and an empty results message is not valid for the providers.
-            history.append(turnResults.isEmpty ? .user(screenText) : .results(turnResults, screen: screenText, image: shot))
-            trimPictures(&history)
+            history.add(text: outcome.text, calls: outcome.calls, results: turnResults, tree: next.shown,
+                        spoken: said.isEmpty ? "" : spokenNote(said), note: note, image: shot)
         }
-        endReason = "turn limit (\(turnLimit))"
-        lastRequest = request
-        limitNote = "You stopped earlier after \(turnLimit) steps. What you had said last: \(lastText.isEmpty ? "(nothing)" : lastText). Look at the screen as it is now, then do only what is left."
-        return DesktopAgentResult(kind: .failed, path: path, summary: "I stopped after \(turnLimit) steps. \(lastText.isEmpty ? "" : "Last I said: \(lastText) ")Say continue to go on from here.")
+        return ending(.turnLimit(turnLimit), path: path, lastText: lastText)
     }
 
-    /// Drops the oldest pictures beyond `pictureHistoryLimit`. The newest picture is never dropped.
-    private func trimPictures(_ history: inout [DesktopMessage]) {
-        var seen = 0
-        for index in history.indices.reversed() {
-            guard case .results(let results, let screen, let image) = history[index], image != nil else { continue }
-            seen += 1
-            if seen > pictureHistoryLimit { history[index] = .results(results, screen: screen + "\n(The picture of this turn was dropped to save space.)", image: nil) }
+    /// The model's summary with the parts it left out named by the code: those it did not find, and those still open.
+    static func withMissing(_ summary: String, steps: DesktopSteps) -> String {
+        guard let missing = steps.missing(from: summary) else { return summary }
+        return summary + " " + missing
+    }
+
+    // MARK: Ending early, and spending
+
+    /// Builds the end of a request that did not finish, in one place, and keeps what "continue" needs. Nothing here calls the model.
+    private func ending(_ reason: DesktopEnding.Reason, path: String, lastText: String) -> DesktopAgentResult {
+        let made = !runLines.isEmpty || !steps.isEmpty
+        let text = DesktopEnding.make(reason, steps: steps, recent: recentTitles, lastText: lastText, resumable: made)
+        let kind: DesktopAgentResult.Kind, why: String
+        switch reason {
+        case .stopped: kind = .stopped; why = "you stopped it"
+        case .stuck(let because): kind = .failed; why = because
+        case .cost: kind = .failed; why = "it had cost enough"
+        case .turnLimit(let count): kind = .failed; why = "it reached \(count) steps"
+        case .failure(let message): kind = .failed; why = message
         }
+        endReason = {
+            switch reason {
+            case .stopped: return stopReason.isEmpty ? "stopped" : stopReason
+            case .stuck(let because): return because
+            case .cost: return "cost limit"
+            case .turnLimit(let count): return "turn limit (\(count))"
+            case .failure: return "provider error"
+            }
+        }()
+        if made {
+            lastRequest = currentRequest
+            resumeRecord = DesktopResume(request: currentRequest, steps: steps, actions: runLines, reason: why, at: now())
+        }
+        return DesktopAgentResult(kind: kind, path: path, summary: text.summary, headline: text.headline, resumable: made)
+    }
+
+    /// The question to ask before the next model turn when the request passed a spending step, or nil. The step is $1.00 with a price,
+    /// then 1.5 million prompt tokens when the provider reports tokens and no price, then 60 turns when it reports nothing.
+    private func spendingQuestion(turn: Int) -> String? {
+        var verb = "cost", spent = ""
+        if costSeen {
+            guard costTotal >= costStep * Double(costChecks + 1) else { return nil }
+            costChecks = Int(costTotal / costStep)
+            spent = String(format: "about $%.2f", costTotal)
+        } else if tokensSeen {
+            guard tokensTotal >= tokenStep * (costChecks + 1) else { return nil }
+            costChecks = tokensTotal / tokenStep
+            verb = "used"
+            spent = "about \(Self.tokenText(tokensTotal)) tokens"
+        } else {
+            guard turn - 1 >= turnStep * (costChecks + 1) else { return nil }
+            costChecks = (turn - 1) / turnStep
+            verb = "taken"
+        }
+        var question = spent.isEmpty ? "This has taken \(turn - 1) steps" : "This has \(verb) \(spent) in \(turn - 1) steps"
+        if let done = steps.progress { question += ", \(done)" }
+        timing.add("spending check", ms: 0, note: "asked at turn \(turn)")
+        return question + ". Keep going?"
+    }
+
+    private static func tokenText(_ count: Int) -> String {
+        count >= 1_000_000 ? String(format: "%.1f million", Double(count) / 1_000_000) : "\(count / 1000) thousand"
     }
 
     /// A press, click or hover that returned success while the tree and the picture stayed the same did not visibly do anything. The
@@ -657,6 +788,11 @@ package final class DesktopAgent {
         if replyUnread { return DesktopToolResult(text: "skipped: read the reply first, then decide", isError: true, how: "skipped") }
         if call.name == "wait_for_reply" { return await waitForReply(call) }
         if call.name == "ask_main_agent" { return await askMain(call) }
+        if call.name == "steps" {
+            let text = steps.apply(call.args)
+            onSteps(steps.title)
+            return DesktopToolResult(text: text, how: "steps")
+        }
         if call.name == "done" {
             let summary = (call.args["summary"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Done."
             finished = summary
@@ -680,8 +816,9 @@ package final class DesktopAgent {
         onPresence(DesktopPresence.acting(call))
         var approved = false
         if DesktopConfirmation.reason(for: call, label: target.label, secure: target.secure) != nil,
-           !(target.asksAboutSending && DesktopConfirmation.onlySendsMessage(call, label: target.label, secure: target.secure)) {
-            guard await ask(DesktopConfirmation.question(for: call, label: target.label, secure: target.secure)) else {
+           !(target.asksAboutSending && DesktopConfirmation.onlySendsMessage(call, label: target.label, secure: target.secure)),
+           !target.asksAboutPaying {
+            guard await ask(DesktopConfirmation.question(for: call, label: target.label, secure: target.secure, payment: target.payment)) else {
                 return DesktopToolResult(text: "the user declined", isError: true, how: "declined", declined: true)
             }
             approved = true
@@ -783,9 +920,16 @@ package final class DesktopAgent {
             blindSinceShot += 1
             shotOwed = true
         }
-        if !result.isError, !["screenshot", "done", "wait"].contains(call.name) {
+        if !["screenshot", "done", "wait", "steps"].contains(call.name) {
+            // The last action tried, also when it failed, so the end of a stuck request can name it.
+            recentTitles.append(DesktopStepTitle.title(for: call, label: target?.label ?? "", secure: target?.secure ?? false))
+            if recentTitles.count > 6 { recentTitles.removeFirst() }
+        }
+        if !result.isError, !["screenshot", "done", "wait", "steps"].contains(call.name) {
             actionLog.append(call.name)
-            memoryActions.append(DesktopConversation.describe(call, label: target?.label ?? "", secure: target?.secure ?? false))
+            let line = DesktopConversation.describe(call, label: target?.label ?? "", secure: target?.secure ?? false)
+            memoryActions.append(line)
+            runLines.append(line)
         }
         if !result.isError, call.elementID == nil, call.args["from_id"] == nil, !["screenshot", "done", "wait"].contains(call.name) {
             replayable.append(call)
@@ -794,7 +938,7 @@ package final class DesktopAgent {
     }
 
     /// Asks the question in the pill and waits. A no, or no answer, cancels the request.
-    private func ask(_ question: String) async -> Bool {
+    private func ask(_ question: String, marksDeclined: Bool = true) async -> Bool {
         let before = state
         state = .confirming
         confirmingSince = now()
@@ -804,7 +948,7 @@ package final class DesktopAgent {
         let yes = stopped ? false : await confirm(question)
         input.confirmed(at: now())
         timing.add("confirm", since: started, note: yes ? "allowed" : "declined")
-        if !yes { declined = !stopped }
+        if !yes, marksDeclined { declined = !stopped }
         if state == .confirming { state = before }
         confirmingSince = nil
         return yes
