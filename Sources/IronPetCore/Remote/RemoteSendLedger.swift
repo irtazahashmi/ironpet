@@ -30,7 +30,8 @@ package final class RemoteSendLedger {
     package init() {}
 
     package func once(device: String, clientID: String, _ work: @escaping @MainActor () async throws -> RemoteSendAck) async throws -> RemoteSendAck {
-        let key = device + "|" + clientID
+        // The phone sends the id in lower case, but another client may not, and a UUID is the same id either way.
+        let key = device + "|" + clientID.lowercased()
         if let known = tasks[key] { return try await known.value }
         let task = Task { try await work() }
         tasks[key] = task

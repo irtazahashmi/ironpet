@@ -200,4 +200,49 @@ final class ChatSteeringTests: XCTestCase {
         XCTAssertEqual(assistantTexts, ["Its workt", "Answer."])
         XCTAssertEqual(session.items.last.map { if case .assistant = $0.kind { true } else { false } }, true)
     }
+
+    // MARK: Client ids
+
+    private let clientA = "3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b"
+
+    func testASteeredMessageIsNotSteeredQueuedOrStartedAgain() async {
+        await type("first")
+        let phone = ChatOrigin(client: "ios", ref: "phone-1")
+        session.submit("from the phone", from: phone, clientID: clientA)
+        await settle()
+        XCTAssertEqual(steered, ["from the phone"])
+        let again = session.submit("from the phone", from: phone, clientID: clientA)
+        await settle()
+        XCTAssertEqual(again, .duplicate(waiting: false))
+        deliver[0](.finished(error: nil))
+        await settle()
+        session.submit("from the phone", from: phone, clientID: clientA)
+        await settle()
+        XCTAssertEqual(steered, ["from the phone"])
+        XCTAssertTrue(session.queue.isEmpty)
+        XCTAssertEqual(turns.count, 1)
+        XCTAssertEqual(userTexts.filter { $0 == "from the phone" }.count, 1)
+    }
+
+    func testAMessageThatWasNotSteeredStillRunsAtTheTurnEnd() async {
+        for refused in [ACPBackend.SteerOutcome.notRunning, .failed("nope")] {
+            setUpAgain()
+            outcome = refused
+            await type("first")
+            session.submit("from the phone", from: ChatOrigin(client: "ios", ref: "phone-1"), clientID: clientA)
+            await settle()
+            deliver[0](.finished(error: nil))
+            await settle()
+            XCTAssertEqual(turns.count, 2, "\(refused)")
+            XCTAssertEqual(userTexts.filter { $0 == "from the phone" }.count, 1, "\(refused)")
+        }
+    }
+
+    private func setUpAgain() {
+        h = ChatHarness(); session = h.session
+        turns = []; deliver = []; steered = []
+        session.workspace = FileManager.default.temporaryDirectory
+        session.turnRunner = { [unowned self] turn, onEvent in turns.append(turn); deliver.append(onEvent) }
+        session.steerRunner = { [unowned self] turn in steered.append(turn.prompt); return outcome }
+    }
 }

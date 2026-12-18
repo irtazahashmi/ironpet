@@ -106,6 +106,8 @@ package final class RemoteVoice {
     private let api: IronPetAPI
     private let device: String
     private let send: (Output) -> Void
+    /// Shared with the event socket and the HTTP routes, so a resend of a spoken message over any of them creates nothing.
+    private let ledger: RemoteSendLedger
     private var stream: Stream?
     private var transcriptions: [UUID: Task<Void, Never>] = [:]
     private var speech: Task<Void, Never>?
@@ -135,9 +137,10 @@ package final class RemoteVoice {
     /// time. It gets names only, never audio or text.
     package var hop: (String) -> Void = { _ in }
 
-    package init(api: IronPetAPI, device: String, send: @escaping (Output) -> Void) {
+    package init(api: IronPetAPI, device: String, ledger: RemoteSendLedger? = nil, send: @escaping (Output) -> Void) {
         self.api = api
         self.device = device
+        self.ledger = ledger ?? RemoteSendLedger()
         self.send = send
         let origin = ChatOrigin.ios(device: device)
         unsubscribe = api.chat.onTurn { [weak self] sender, event in
@@ -254,10 +257,20 @@ package final class RemoteVoice {
                 hop("mac.voice.transcript")
                 guard finished.mode == .send, !text.isEmpty else { return }
                 let origin = ChatOrigin.ios(device: device)
-                // A spoken message gets a brief reply, which is read to the phone as it streams in.
-                let outcome = try await api.chat.send(SendChatRequest(text: text, origin: origin, spoken: voiceMode, voiceInput: true)).outcome
+                // A spoken message gets a brief reply, which is read to the phone as it streams in. The phone uses the stream id as the
+                // client id of the message, so a resend of it, or a second stream with the same id, goes through the ledger.
+                let (api, spoken) = (api, voiceMode)
+                let isUUID = UUID(uuidString: finished.id) != nil
+                let clientID = isUUID ? finished.id : nil
+                let send = { () async throws -> RemoteSendAck in
+                    let outcome = try await api.chat.send(SendChatRequest(text: text, origin: origin, spoken: spoken, voiceInput: true, clientID: clientID)).outcome
+                    let itemID = outcome == .sent
+                        ? (try? await api.chat.messages(limit: 5))?.items.last { if case .user = $0.kind { true } else { false } }?.id.uuidString : nil
+                    return RemoteSendAck(clientID: finished.id, outcome: outcome.rawValue, itemID: itemID, seq: api.events.lastSeq)
+                }
+                let ack = isUUID ? try await ledger.once(device: device, clientID: finished.id, send) : try await send()
                 hop("mac.voice.item")
-                if outcome == .needsFolder {
+                if ack.outcome == ChatSendOutcome.needsFolder.rawValue {
                     fail(finished.id, "Choose a folder for this chat on the Mac.")
                 }
             } catch is CancellationError {

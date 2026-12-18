@@ -371,7 +371,9 @@ package final class ACPBackend {
             do {
                 let result = try await client.request("_session/steering", [
                     "sessionId": sessionID, "prompt": blocks, "_meta": ["steering": ["idleBehavior": "promptRequired"]]])
-                return result["outcome"] as? String == "injected" ? .delivered : .notRunning
+                let raw = result["outcome"] as? String
+                if raw != "injected" { ChatLog.note("steering was not injected: outcome \(raw ?? "none")") }
+                return raw == "injected" ? .delivered : .notRunning
             } catch {
                 return .failed(describe(error))
             }
