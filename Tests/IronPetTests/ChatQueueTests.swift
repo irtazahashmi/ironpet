@@ -219,4 +219,55 @@ final class ChatQueueTests: XCTestCase {
         XCTAssertEqual(userTexts, ["hello"])
         XCTAssertEqual(h.model.input, "")
     }
+
+    // MARK: Client ids
+
+    private let clientA = "3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b"
+    private func phone(_ ref: String = "phone-1") -> ChatOrigin { ChatOrigin(client: "ios", ref: ref, device: ref) }
+
+    func testARepeatOfAQueuedMessageIsDroppedAndTheAgentGetsItOnce() async {
+        let api = APITestSupport.makeAPI(chat: session)
+        await type("first")
+        let request = SendChatRequest(text: "from the phone", origin: phone(), clientID: clientA)
+        let first = try? await api.chat.send(request)
+        let again = try? await api.chat.send(SendChatRequest(text: "from the phone", origin: phone("watch"), clientID: clientA.uppercased()))
+        XCTAssertEqual(first?.outcome, .queued)
+        XCTAssertEqual(again?.outcome, .queued)
+        XCTAssertEqual(session.queue.count, 1)
+        await complete(0)
+        XCTAssertEqual(turns.count, 2)
+        XCTAssertEqual(userTexts.filter { $0 == "from the phone" }.count, 1)
+    }
+
+    func testARepeatOfAMessageThatAlreadyRanStartsNothing() async {
+        let api = APITestSupport.makeAPI(chat: session)
+        var events = 0
+        session.onTurn = { _, _ in events += 1 }
+        _ = try? await api.chat.send(SendChatRequest(text: "run it", origin: phone(), clientID: clientA))
+        await complete(0)
+        let before = (turns.count, session.items.count, events)
+        let again = try? await api.chat.send(SendChatRequest(text: "run it", origin: phone(), clientID: clientA))
+        await settle()
+        XCTAssertEqual(again?.outcome, .sent)
+        XCTAssertEqual(turns.count, before.0)
+        XCTAssertEqual(session.items.count, before.1)
+        XCTAssertEqual(events, before.2)
+    }
+
+    func testMessagesWithoutAClientIdOrWithDifferentOnesAllRun() async {
+        session.submit("same", from: phone())
+        await complete(0)
+        session.submit("same", from: phone())
+        await complete(1)
+        session.submit("same", from: phone(), clientID: clientA)
+        await complete(2)
+        session.submit("same", from: phone(), clientID: UUID().uuidString)
+        await complete(3)
+        _ = session.submitLocal("typed", files: [], reply: nil)
+        await complete(4)
+        _ = session.submitLocal("typed", files: [], reply: nil)
+        await settle()
+        XCTAssertEqual(turns.count, 6)
+        XCTAssertEqual(userTexts.filter { $0 == "same" }.count, 4)
+    }
 }

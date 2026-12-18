@@ -1776,8 +1776,9 @@ package final class RemoteServer {
             let (frames, send) = AsyncStream<RemoteVoice.Output>.makeStream(bufferingPolicy: .unbounded)
             guard let socket = service.openSocket(device: device.id, kind: RemoteService.voiceSocket, close: { send.finish() }) else { return }
             defer { service.socketClosed(socket) }
+            let ledger = self.sends
             let voice = await MainActor.run { () -> RemoteVoice in
-                let voice = RemoteVoice(api: api, device: device.id) { send.yield($0) }
+                let voice = RemoteVoice(api: api, device: device.id, ledger: ledger) { send.yield($0) }
                 voice.hop = { HopLog.mark($0) }
                 return voice
             }

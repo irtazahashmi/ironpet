@@ -115,6 +115,8 @@ package final class ChatSession {
     }
 
     package struct QueuedMessage: Identifiable {
+        /// The id the sending client made for this message, lower case. A repeat of it is dropped (see `submit`).
+        package var clientID: String?
         package init(
             text: String,
             attachments: [URL],
@@ -125,8 +127,10 @@ package final class ChatSession {
             notice: Bool = false,
             spoken: Bool = false,
             readAloudBySender: Bool = false,
-            voiceInput: Bool = false
+            voiceInput: Bool = false,
+            clientID: String? = nil
         ) {
+            self.clientID = clientID?.lowercased()
             self.voiceInput = voiceInput
             self.text = text
             self.attachments = attachments
@@ -1205,7 +1209,7 @@ package final class ChatSession {
     @discardableResult
     private func start(prompt: String, shots: [URL], from client: ChatOrigin? = nil, reply: Reply? = nil,
                        selection: FrontSelection? = nil, automation: String? = nil, silent: Bool = false, spoken: Bool = false,
-                       readAloudBySender: Bool = false, voiceInput: Bool = false) -> Bool {
+                       readAloudBySender: Bool = false, voiceInput: Bool = false, clientID: String? = nil) -> Bool {
         // The last guard: whatever asked for the turn, none runs in a thread of another device.
         guard isLocalThread else { return false }
         var prompt = prompt
@@ -1272,6 +1276,7 @@ package final class ChatSession {
         if client == nil, let recallQuery, let recalled = Self.autoRecallBuilderSync(recallQuery, preamble) {
             text = MemoryPreamble.injectAutoRecall(recalled, into: text)
         }
+        if !silent { markHandedOver(clientID) }
         run(ACPTurn(prompt: text, preamble: preamble, workspace: workspace, resume: agentSessionID, model: modelForTurn,
                     images: shots.filter(FolderFileIntake.isImageFile), files: shots.filter { !FolderFileIntake.isImageFile($0) }),
             laterPreamble: client == nil ? nil : buildPreamble,
@@ -1430,6 +1435,7 @@ package final class ChatSession {
         guard !steering, isRunning, canSteer, !steerFailed, approvals.isEmpty, forms.isEmpty,
               let message = queue.first(where: { $0.steerable && steersOnRunningModel($0) }) else { return }
         steering = true
+        steeringClientID = message.clientID
         let generation = stops
         queue.removeAll { $0.id == message.id }
         let turn = steerTurn(message)
@@ -1459,6 +1465,7 @@ package final class ChatSession {
 
     private func steered(_ message: QueuedMessage, outcome: ACPBackend.SteerOutcome, generation: Int) {
         steering = false
+        steeringClientID = nil
         switch outcome {
         case .delivered:
             let origin = message.origin?.client ?? (message.spoken ? Self.voiceOrigin : nil)
@@ -1478,6 +1485,7 @@ package final class ChatSession {
             var user = Item(kind: .user(prompt), origin: origin, reply: message.reply, selection: message.selection, sender: message.origin?.sender)
             user.answeredBy = answeringModelName(lastTurn?.model)
             items.append(user)
+            markHandedOver(message.clientID)
             if let sender = message.origin, stops != generation {
                 // Stop came while the message was on its way. Nothing is left to report the turn's end to this sender.
                 onTurn?(sender, .failed("Stopped on the Mac."))
@@ -1487,7 +1495,7 @@ package final class ChatSession {
             }
             if isRunning { activity = "Thinking" }
         case .notRunning, .failed:
-            if case .failed(let reason) = outcome { steerFailed = true; ChatLog.note("steering failed: \(reason)") }
+            if case .failed(let reason) = outcome { steerFailed = true; ChatLog.note("steering failed: \(reason)\(message.clientID.map { " (message \($0.prefix(8)))" } ?? "")") }
             queue.insert(message, at: 0)
             if stops != generation {
                 restoreQueue()
@@ -1505,11 +1513,32 @@ package final class ChatSession {
         guard let next = queue.first else { return }
         if start(prompt: next.text, shots: next.attachments, from: next.origin, reply: next.reply, selection: next.selection,
                  automation: next.automation, silent: next.notice, spoken: next.spoken,
-                 readAloudBySender: next.readAloudBySender, voiceInput: next.voiceInput) {
+                 readAloudBySender: next.readAloudBySender, voiceInput: next.voiceInput, clientID: next.clientID) {
             queue.removeFirst()
         } else {
             restoreQueue()
         }
+    }
+
+    package enum Submitted: Equatable {
+        case sent, queued
+        /// The client id was already queued or handed to the agent, so nothing was added. `waiting` is true while the first copy still queues.
+        case duplicate(waiting: Bool)
+    }
+
+    /// The ids, lower case, of the messages this process handed to the agent, oldest first. A client that sends a message again (a retry
+    /// after a lost answer, a second stream of the same voice message) must not run it twice, however long after.
+    private var handedOver: [String] = []
+    private static let handedOverCapacity = 512
+    /// The id of the message whose steer is in flight. It left the queue and is not handed over yet.
+    private var steeringClientID: String?
+
+    /// Records `id` as handed to the agent. Only a turn that starts or a steer that returns `.delivered` calls it, so a message that
+    /// never reached the agent can still be sent again.
+    private func markHandedOver(_ id: String?) {
+        guard let id = id?.lowercased(), !handedOver.contains(id) else { return }
+        handedOver.append(id)
+        if handedOver.count > Self.handedOverCapacity { handedOver.removeFirst() }
     }
 
     /// A message from another client (Telegram, a remote app). It goes into the chat that is open now, the same way typed
@@ -1518,22 +1547,33 @@ package final class ChatSession {
     /// `onTurn` tells the sender how the turn goes.
     /// With `readAloud`, the sender reads the reply aloud: the turn tells the agent to keep it brief and `onReplyPiece` hands each
     /// sentence of the reply to the sender.
+    @discardableResult
     package func submit(_ text: String, from origin: ChatOrigin, files: [URL] = [], reply: Reply? = nil, readAloud: Bool = false,
-                        voiceInput: Bool = false) {
+                        voiceInput: Bool = false, clientID: String? = nil) -> Submitted {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !prompt.isEmpty || !files.isEmpty else { return }
+        guard !prompt.isEmpty || !files.isEmpty else { return .sent }
         guard isLocalThread else {
             onTurn?(origin, .failed("This chat runs on another device."))
-            return
+            return .sent
+        }
+        let id = clientID?.lowercased()
+        if let id {
+            let waiting = queue.contains { $0.clientID == id } || steeringClientID == id
+            if waiting || handedOver.contains(id) {
+                ChatLog.note("dropped a repeat of message \(id.prefix(8))")
+                return .duplicate(waiting: waiting)
+            }
         }
         onMoved?(.userSent)
         guard !isRunning else {
-            queue.append(QueuedMessage(text: prompt, attachments: files, origin: origin, reply: reply, readAloudBySender: readAloud, voiceInput: voiceInput))
+            queue.append(QueuedMessage(text: prompt, attachments: files, origin: origin, reply: reply, readAloudBySender: readAloud, voiceInput: voiceInput,
+                                       clientID: id))
             onTurn?(origin, .queued)
             steerNext()
-            return
+            return .queued
         }
-        start(prompt: prompt, shots: files, from: origin, reply: reply, readAloudBySender: readAloud, voiceInput: voiceInput)
+        start(prompt: prompt, shots: files, from: origin, reply: reply, readAloudBySender: readAloud, voiceInput: voiceInput, clientID: id)
+        return .sent
     }
 
     /// A prompt from an automation. It goes into the chat that is open now, in the current thread and folder, and

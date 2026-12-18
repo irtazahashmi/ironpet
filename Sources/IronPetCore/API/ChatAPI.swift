@@ -112,7 +112,8 @@ package struct ChatUpload: Codable, Equatable {
 /// A message for the open chat.
 package struct SendChatRequest: Codable, Equatable {
     package init(text: String, origin: ChatOrigin? = nil, files: [URL] = [], uploads: [ChatUpload] = [], reply: ChatReply? = nil,
-                 selection: FrontSelection? = nil, agentId: String? = nil, spoken: Bool? = nil, voiceInput: Bool? = nil) {
+                 selection: FrontSelection? = nil, agentId: String? = nil, spoken: Bool? = nil, voiceInput: Bool? = nil, clientID: String? = nil) {
+        self.clientID = clientID
         self.voiceInput = voiceInput
         self.agentId = agentId
         self.spoken = spoken
@@ -142,6 +143,8 @@ package struct SendChatRequest: Codable, Equatable {
     package var spoken: Bool?
     /// The text came from a voice note or dictation. Its reply is not read aloud, but the turn runs on the voice model.
     package var voiceInput: Bool?
+    /// The id the sending client made for this message, a UUID. A repeat of it, queued or already handed to the agent, adds nothing.
+    package var clientID: String?
 }
 
 package enum ChatSendOutcome: String, Codable {
@@ -1027,9 +1030,12 @@ package final class ChatAPI {
             session.submit(text, from: origin, files: files)
             return ChatSendResult(outcome: .ignored)
         }
-        let before = session.queue.count
-        session.submit(text, from: origin, files: files, reply: request.reply, readAloud: request.spoken == true, voiceInput: request.voiceInput == true)
-        return ChatSendResult(outcome: session.queue.count > before ? .queued : .sent)
+        let submitted = session.submit(text, from: origin, files: files, reply: request.reply, readAloud: request.spoken == true,
+                                       voiceInput: request.voiceInput == true, clientID: request.clientID)
+        switch submitted {
+        case .queued, .duplicate(waiting: true): return ChatSendResult(outcome: .queued)
+        case .sent, .duplicate(waiting: false): return ChatSendResult(outcome: .sent)
+        }
     }
 
     /// Stops the running turn and answers what it cancelled. Queued messages that were typed on the Mac come back as a draft.
