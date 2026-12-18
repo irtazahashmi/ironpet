@@ -262,7 +262,7 @@ final class DesktopHandoverTests: XCTestCase {
         let result = await run("check my email")
         XCTAssertTrue(result.handedOver, "the request went on although the window cannot be read")
         XCTAssertEqual(sent.map(\.words), ["check my email"])
-        let first = String(describing: provider.histories.first ?? [])
+        let first = String(describing: provider.histories.first ?? []) + (provider.screens.first?.text ?? "")
         XCTAssertTrue(first.contains(text), first)
     }
 }

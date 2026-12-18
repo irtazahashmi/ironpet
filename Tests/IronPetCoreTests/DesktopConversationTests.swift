@@ -88,7 +88,7 @@ final class DesktopConversationAgentTests: XCTestCase {
     /// The first message of the last model request: the request, the earlier ones and the screen.
     private func lastRequestText() -> String {
         guard case .user(let text)? = provider.histories.last?.first else { return "" }
-        return text
+        return text + "\n" + (provider.screens.last?.text ?? "")
     }
 
     func testTheSecondRequestCarriesTheFirstOnesWordsActionsAndAnswerButNoScreen() async {

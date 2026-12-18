@@ -22,7 +22,7 @@ final class OpenAIDesktopProviderTests: XCTestCase {
     // MARK: The request
 
     func testTheRequestStreamsWithLowEffortAndFunctionTools() throws {
-        let body = try provider(FakeTransport()).body(history: [.user("hello")], system: "be quick", tools: DesktopAgentTools.all)
+        let body = try provider(FakeTransport()).body(history: [.user("hello")], screen: DesktopScreenBlock(text: ""), system: "be quick", tools: DesktopAgentTools.all)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
         XCTAssertEqual(json["model"] as? String, "gpt-5-mini")
         XCTAssertEqual(json["stream"] as? Bool, true)
@@ -32,35 +32,47 @@ final class OpenAIDesktopProviderTests: XCTestCase {
         XCTAssertEqual(tools.first?["type"] as? String, "function")
         XCTAssertNotNil((tools.first?["function"] as? [String: Any])?["parameters"])
         let messages = try XCTUnwrap(json["messages"] as? [[String: Any]])
-        XCTAssertEqual(messages.map { $0["role"] as? String }, ["system", "user"])
+        XCTAssertEqual(messages.map { $0["role"] as? String }, ["system", "user", "user"], "the screen is its own last message")
         XCTAssertEqual(messages[0]["content"] as? String, "be quick")
     }
 
     func testAModelWithoutReasoningGetsNoEffort() throws {
-        let body = try provider(FakeTransport(), model: "gpt-4.1").body(history: [.user("hi")], system: "s", tools: [])
+        let body = try provider(FakeTransport(), model: "gpt-4.1").body(history: [.user("hi")], screen: DesktopScreenBlock(text: ""), system: "s", tools: [])
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
         XCTAssertNil(json["reasoning_effort"])
         XCTAssertEqual(json["model"] as? String, "gpt-4.1")
     }
 
-    func testTheHistoryBecomesToolMessagesAndAScreenshotMessage() throws {
-        let press = DesktopToolCall(id: "c1", name: "press", args: ["id": 4])
+    // S135
+    func testTheHistoryIsToolMessagesAndTheScreenIsTheLastUserMessage() async throws {
+        let press = DesktopToolCall(id: "c1", name: "press", args: ["id": 4, "b": 1])
         let history: [DesktopMessage] = [
             .user("go"), .assistant(text: "", calls: [press]),
-            .results([.init(call: press, outcome: DesktopToolResult(text: "pressed [4]"))], screen: "Frontmost app: A", image: Data([1, 2])),
+            .results([.init(call: press, outcome: DesktopToolResult(text: "pressed [4]"))], note: ""),
         ]
-        let messages = OpenAIDesktopProvider.wire(history, system: "sys")
+        let screen = DesktopScreenBlock(text: "New screen:\nFrontmost app: A", picture: DesktopPicture(data: Data([1, 2]), mediaType: "image/jpeg"))
+        let body = try provider(FakeTransport()).body(history: history, screen: screen, system: "sys", tools: [])
+        let messages = try XCTUnwrap((JSONSerialization.jsonObject(with: body) as? [String: Any])?["messages"] as? [[String: Any]])
         XCTAssertEqual(messages.map { $0["role"] as? String }, ["system", "user", "assistant", "tool", "user"])
         let calls = try XCTUnwrap(messages[2]["tool_calls"] as? [[String: Any]])
         XCTAssertEqual(calls.first?["id"] as? String, "c1")
         let function = try XCTUnwrap(calls.first?["function"] as? [String: Any])
         XCTAssertEqual(function["name"] as? String, "press")
-        XCTAssertEqual(AnthropicStream.json(function["arguments"] as? String ?? "")?["id"] as? Int, 4)
+        XCTAssertEqual(function["arguments"] as? String, #"{"b":1,"id":4}"#, "arguments are serialized with sorted keys")
         XCTAssertTrue(messages[2]["content"] is NSNull, "an assistant turn with only calls has null content")
         XCTAssertEqual(messages[3]["tool_call_id"] as? String, "c1")
-        XCTAssertTrue((messages[3]["content"] as? String ?? "").hasSuffix("New screen:\nFrontmost app: A"))
+        XCTAssertEqual(messages[3]["content"] as? String, "pressed [4]", "the tool message holds text only")
         let parts = try XCTUnwrap(messages[4]["content"] as? [[String: Any]])
         XCTAssertEqual(parts.map { $0["type"] as? String }, ["text", "image_url"])
+        XCTAssertTrue(((parts[1]["image_url"] as? [String: Any])?["url"] as? String ?? "").hasPrefix("data:image/jpeg;base64,"))
+        XCTAssertFalse(String(decoding: body, as: UTF8.self).contains("cache_control"))
+        // Step N+1 starts with the bytes of step N, before the screen.
+        let next = history + [.assistant(text: "", calls: [press]), .results([.init(call: press, outcome: DesktopToolResult(text: "ok"))], note: "")]
+        let bodyNext = try provider(FakeTransport()).body(history: next, screen: DesktopScreenBlock(text: "other"), system: "sys", tools: [])
+        let before = try JSONSerialization.data(withJSONObject: Array(messages.dropLast()), options: [.sortedKeys])
+        let afterMessages = try XCTUnwrap((JSONSerialization.jsonObject(with: bodyNext) as? [String: Any])?["messages"] as? [[String: Any]])
+        let after = try JSONSerialization.data(withJSONObject: Array(afterMessages.prefix(messages.count - 1)), options: [.sortedKeys])
+        XCTAssertEqual(before, after)
     }
 
     // MARK: The stream
@@ -93,7 +105,7 @@ final class OpenAIDesktopProviderTests: XCTestCase {
         ]
         let ran = LockedBox<[String]>([])
         let turn = Task {
-            try await self.provider(transport).turn(history: [.user("go")], system: "s", tools: DesktopAgentTools.all) { call in
+            try await self.provider(transport).turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: DesktopAgentTools.all) { call in
                 ran.append(call.name)
                 return DesktopToolResult(text: "ok")
             }
@@ -114,7 +126,7 @@ final class OpenAIDesktopProviderTests: XCTestCase {
         ]
         let ran = LockedBox<[String]>([])
         let turn = Task {
-            try await self.provider(transport).turn(history: [.user("go")], system: "s", tools: DesktopAgentTools.all) { call in
+            try await self.provider(transport).turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: DesktopAgentTools.all) { call in
                 ran.append(call.name)
                 return DesktopToolResult(text: "ok")
             }
@@ -134,7 +146,7 @@ final class OpenAIDesktopProviderTests: XCTestCase {
     func testTextIsKeptAndBrokenArgumentsAreFlagged() async throws {
         let transport = FakeTransport()
         transport.batches = [[chunk(["content": "Hel"]), chunk(["content": "lo"])] + call(index: 0, id: "a", name: "press", parts: [#"{"id": "#]) + [chunk([:], finish: "tool_calls")]]
-        let result = try await provider(transport).turn(history: [.user("go")], system: "s", tools: []) { _ in DesktopToolResult(text: "ok") }
+        let result = try await provider(transport).turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: []) { _ in DesktopToolResult(text: "ok") }
         XCTAssertEqual(result.text, "Hello")
         XCTAssertEqual(result.calls.first?.malformed, true)
     }
@@ -142,7 +154,7 @@ final class OpenAIDesktopProviderTests: XCTestCase {
     func testARequestWithNoArgumentsGivesEmptyArguments() async throws {
         let transport = FakeTransport()
         transport.batches = [call(index: 0, id: "a", name: "screenshot", parts: []) + [chunk([:], finish: "tool_calls")]]
-        let result = try await provider(transport).turn(history: [.user("go")], system: "s", tools: []) { _ in DesktopToolResult(text: "ok") }
+        let result = try await provider(transport).turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: []) { _ in DesktopToolResult(text: "ok") }
         XCTAssertEqual(result.calls.first?.malformed, false)
         XCTAssertTrue(result.calls.first?.args.isEmpty ?? false)
     }
@@ -150,7 +162,7 @@ final class OpenAIDesktopProviderTests: XCTestCase {
     func testTheRequestCarriesTheBearerKey() async throws {
         let transport = FakeTransport()
         transport.batches = [[chunk([:], finish: "stop")]]
-        _ = try await provider(transport).turn(history: [.user("go")], system: "s", tools: []) { _ in DesktopToolResult(text: "") }
+        _ = try await provider(transport).turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: []) { _ in DesktopToolResult(text: "") }
         let request = try XCTUnwrap(transport.requests.first)
         XCTAssertEqual(request.url.absoluteString, "https://api.openai.com/v1/chat/completions")
         XCTAssertEqual(request.headers["authorization"], "Bearer sk-test")
@@ -161,7 +173,7 @@ final class OpenAIDesktopProviderTests: XCTestCase {
         transport.status = 401
         transport.batches = [[#"{"error":{"message":"Incorrect API key provided"}}"#]]
         do {
-            _ = try await provider(transport).turn(history: [.user("go")], system: "s", tools: []) { _ in DesktopToolResult(text: "") }
+            _ = try await provider(transport).turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: []) { _ in DesktopToolResult(text: "") }
             XCTFail("expected an error")
         } catch {
             XCTAssertEqual(error.localizedDescription, "OpenAI HTTP 401: Incorrect API key provided")
@@ -172,7 +184,7 @@ final class OpenAIDesktopProviderTests: XCTestCase {
     func testAMissingKeySendsNothing() async {
         let transport = FakeTransport()
         do {
-            _ = try await provider(transport, key: nil).turn(history: [.user("go")], system: "s", tools: []) { _ in DesktopToolResult(text: "") }
+            _ = try await provider(transport, key: nil).turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: []) { _ in DesktopToolResult(text: "") }
             XCTFail("expected an error")
         } catch {
             XCTAssertTrue(transport.requests.isEmpty)

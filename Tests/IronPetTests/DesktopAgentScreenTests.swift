@@ -527,7 +527,7 @@ final class DesktopAgentScreenTests: XCTestCase {
         var script: [[DesktopToolCall]]
         private var turns = 0
         init(_ script: [[DesktopToolCall]]) { self.script = script }
-        func turn(history: [DesktopMessage], system: String, tools: [DesktopToolDef],
+        func turn(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef],
                   run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
             var calls = turns < script.count ? script[turns] : []
             turns += 1

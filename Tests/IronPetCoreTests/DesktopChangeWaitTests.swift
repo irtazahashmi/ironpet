@@ -50,7 +50,7 @@ final class DesktopChangeWaitTests: XCTestCase {
         let result = await agent.run(transcript: "play the game", timing: DesktopTiming())
         XCTAssertEqual(result.kind, .done)
         XCTAssertEqual(screen.performed.map(\.name), ["press"], "the first press ran, the second was skipped")
-        guard case .results(let results, _, _) = try XCTUnwrap(provider.histories.last?.last) else { return XCTFail("no results") }
+        guard case .results(let results, _) = try XCTUnwrap(provider.histories.last?.last) else { return XCTFail("no results") }
         XCTAssertEqual(results[1].outcome.text.hasPrefix("The window changed after "), true, results[1].outcome.text)
         XCTAssertTrue(results[1].outcome.text.contains("New or changed:\nStaticText: Black played e5") || results[1].outcome.text.contains("Black played e5"), results[1].outcome.text)
         XCTAssertEqual(results[2].outcome.text, "skipped: read the reply first, then decide")
@@ -69,8 +69,8 @@ final class DesktopChangeWaitTests: XCTestCase {
         let provider = FakeProvider([[call("wait_for_change")], [call("done", ["summary": "x"])]])
         agent.makeProvider = { provider }
         _ = await agent.run(transcript: "wait", timing: DesktopTiming())
-        guard case .results(_, _, let image)? = provider.histories.last?.last else { return XCTFail("no results") }
-        XCTAssertEqual(image, Data([7]), "a screenshot follows a picture-only change")
+        guard case .results? = provider.histories.last?.last else { return XCTFail("no results") }
+        XCTAssertEqual(provider.screens.last?.picture?.data, Data([7]), "a screenshot follows a picture-only change")
         XCTAssertTrue(screen.performed.contains { $0.name == "screenshot" })
     }
 

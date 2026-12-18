@@ -24,23 +24,38 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
 
     package func warm() async { await transport.warm(Self.endpoint) }
 
-    /// The request body for a turn. Public to the module so a test can read it.
-    package func body(history: [DesktopMessage], system: String, tools: [DesktopToolDef]) throws -> Data {
+    /// The request body for a turn. Public to the module so a test can read it. OpenAI caches a prompt prefix of 1,024 tokens or more
+    /// by itself, with no markers, so the stored history stays text only and the screen is the last message. Keys are sorted, so
+    /// the prefix has the same bytes on every step.
+    package func body(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef]) throws -> Data {
+        var messages = Self.wire(history, system: system)
+        messages.append(Self.screenMessage(screen))
         var body: [String: Any] = [
             "model": model, "stream": true, "stream_options": ["include_usage": true],
-            "messages": Self.wire(history, system: system),
+            "messages": messages,
             "tools": tools.map { ["type": "function", "function": ["name": $0.name, "description": $0.description, "parameters": $0.schema]] as [String: Any] },
         ]
         if model.hasPrefix("gpt-5") || model.hasPrefix("o") { body["reasoning_effort"] = "low" }
-        return try JSONSerialization.data(withJSONObject: body)
+        return try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     }
 
-    /// The history as Chat Completions messages. A tool message holds text only, so a screenshot goes in a user message after the
-    /// results.
-    package static func wire(_ history: [DesktopMessage], system: String) -> [[String: Any]] {
-        func picture(_ data: Data) -> [String: Any] {
-            ["type": "image_url", "image_url": ["url": "data:image/png;base64,\(data.base64EncodedString())"]]
+    private static func picture(_ picture: DesktopPicture) -> [String: Any] {
+        ["type": "image_url", "image_url": ["url": "data:\(picture.mediaType);base64,\(picture.data.base64EncodedString())"]]
+    }
+
+    /// The screen as one user message: its text, each extra picture with its caption, the current picture.
+    static func screenMessage(_ screen: DesktopScreenBlock) -> [String: Any] {
+        var content: [[String: Any]] = [["type": "text", "text": screen.text]]
+        for extra in screen.extras {
+            if let caption = extra.caption { content.append(["type": "text", "text": caption]) }
+            content.append(picture(extra))
         }
+        if let current = screen.picture { content.append(picture(current)) }
+        return ["role": "user", "content": content]
+    }
+
+    /// The history as Chat Completions messages, text only.
+    package static func wire(_ history: [DesktopMessage], system: String) -> [[String: Any]] {
         var messages: [[String: Any]] = [["role": "system", "content": system]]
         for message in history {
             switch message {
@@ -50,34 +65,28 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
                 var entry: [String: Any] = ["role": "assistant", "content": text.isEmpty ? NSNull() : text]
                 if !calls.isEmpty {
                     entry["tool_calls"] = calls.map { call -> [String: Any] in
-                        let arguments = (try? JSONSerialization.data(withJSONObject: call.args)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                        let arguments = (try? JSONSerialization.data(withJSONObject: call.args, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
                         return ["id": call.id, "type": "function", "function": ["name": call.name, "arguments": arguments]]
                     }
                 }
                 messages.append(entry)
-            case .results(let results, let screen, let shot):
-                var pictures: [[String: Any]] = []
-                if let shot { pictures.append(picture(shot)) }
+            case .results(let results, let note):
                 for (index, result) in results.enumerated() {
                     var text = result.outcome.text
-                    if index == results.count - 1 { text += "\n\nNew screen:\n" + screen }
+                    if index == results.count - 1, !note.isEmpty { text += "\n\n" + note }
                     messages.append(["role": "tool", "tool_call_id": result.call.id, "content": text])
-                    if let image = result.outcome.image { pictures.append(picture(image)) }
-                }
-                if !pictures.isEmpty {
-                    messages.append(["role": "user", "content": [["type": "text", "text": "The screenshot you asked for:"]] + pictures])
                 }
             }
         }
         return messages
     }
 
-    package func turn(history: [DesktopMessage], system: String, tools: [DesktopToolDef],
+    package func turn(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef],
                       run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
         guard let key = key(), !key.isEmpty else { throw DesktopProviderError("There is no OpenAI key.") }
         let request = DesktopHTTPRequest(url: Self.endpoint,
                                          headers: ["content-type": "application/json", "authorization": "Bearer \(key)"],
-                                         body: try body(history: history, system: system, tools: tools))
+                                         body: try body(history: history, screen: screen, system: system, tools: tools))
         let start = Date()
         let answer = try await transport.stream(request)
         let headers = Date().timeIntervalSince(start)

@@ -773,7 +773,8 @@ package final class DesktopAgent {
         let tree = await readTree(label: "tree read")
         if let failure = tree.failure, !tree.noApp { return DesktopAgentResult(kind: .failed, path: path, summary: failure) }
         lastTreeShown = tree.shown
-        var history = DesktopHistory(head: DesktopAgentPrompt.head(request: sent, now: now()), screen: tree.text)
+        var history = DesktopHistory(head: DesktopAgentPrompt.head(request: sent, now: now()))
+        var screen = DesktopScreenBlock(text: "Screen:\n" + tree.text)
         progress = DesktopProgress(tree: tree.shown)
         var lastText = ""
         let turnLimit = max(maxTurns, provider.turnLimit ?? 0)
@@ -801,7 +802,7 @@ package final class DesktopAgent {
             let started = now()
             let outcome: DesktopTurn
             do {
-                outcome = try await provider.turn(history: messages, system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all) { [weak self] call in
+                outcome = try await provider.turn(history: messages, screen: screen, system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all) { [weak self] call in
                     guard let self else { return DesktopToolResult(text: "stopped", isError: true) }
                     return await self.handle(call)
                 }
@@ -892,8 +893,19 @@ package final class DesktopAgent {
             } else {
                 progress.reset(tree: next.shown)
             }
-            history.add(text: outcome.text, calls: outcome.calls, results: turnResults, tree: next.shown,
-                        spoken: said.isEmpty ? "" : spokenNote(said), note: note, image: shot)
+            // The screen goes to the next request and is never stored. A picture the model asked for is sent once, as an extra of it.
+            screen = DesktopScreenBlock(
+                text: "New screen:\n" + next.shown,
+                picture: shot.map { DesktopPicture(data: $0) },
+                extras: turnResults.compactMap { result in
+                    result.outcome.image.map { DesktopPicture(data: $0, caption: "The picture you asked for with \(result.call.name):") }
+                })
+            let stored = turnResults.map { result -> DesktopMessage.Result in
+                var kept = result
+                kept.outcome.image = nil
+                return kept
+            }
+            history.add(text: outcome.text, calls: outcome.calls, results: stored, note: (said.isEmpty ? "" : spokenNote(said)) + note)
         }
         return ending(.turnLimit(turnLimit), path: path, lastText: lastText)
     }

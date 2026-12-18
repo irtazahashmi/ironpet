@@ -176,7 +176,7 @@ final class DesktopReplyWaitAgentTests: XCTestCase {
         XCTAssertEqual(result.kind, .done)
         XCTAssertEqual(result.summary, "Tests pass.")
         XCTAssertEqual(provider.histories.count, 2, "one model call before the wait, one after")
-        guard case .results(let results, _, _) = try XCTUnwrap(provider.histories.last?.last) else { return XCTFail("no results") }
+        guard case .results(let results, _) = try XCTUnwrap(provider.histories.last?.last) else { return XCTFail("no results") }
         XCTAssertTrue(results.last?.outcome.text.contains("New text in the window:\nAll tests pass.") ?? false)
         XCTAssertEqual(screen.performed.map(\.name), ["type_text"], "the wait is not an action on the screen")
     }
@@ -193,7 +193,7 @@ final class DesktopReplyWaitAgentTests: XCTestCase {
         let provider = FakeProvider([[call("wait_for_reply", ["seconds": 500])], [call("done", ["summary": "No answer."])]])
         agent.makeProvider = { provider }
         _ = await agent.run(transcript: "ask", timing: DesktopTiming())
-        guard case .results(let results, _, _) = try XCTUnwrap(provider.histories.last?.last) else { return XCTFail("no results") }
+        guard case .results(let results, _) = try XCTUnwrap(provider.histories.last?.last) else { return XCTFail("no results") }
         XCTAssertEqual(results.first?.outcome.text, "No reply: no new text appeared in 180 seconds.")
         XCTAssertEqual(clock.elapsed, 180, accuracy: 1)
     }

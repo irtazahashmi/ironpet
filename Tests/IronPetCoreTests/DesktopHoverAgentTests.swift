@@ -20,7 +20,7 @@ final class DesktopHoverAgentTests: XCTestCase {
 
     private func firstResultText() -> String {
         for message in provider?.histories.last ?? [] {
-            if case .results(let results, _, _) = message { return results.map(\.outcome.text).joined(separator: "\n") }
+            if case .results(let results, _) = message { return results.map(\.outcome.text).joined(separator: "\n") }
         }
         return ""
     }
@@ -50,7 +50,7 @@ final class DesktopHoverAgentTests: XCTestCase {
         }
         _ = await agent.run(transcript: "click it", timing: DesktopTiming())
         for message in provider?.histories.last ?? [] {
-            if case .results(let results, _, _) = message { XCTAssertFalse(results.map(\.outcome.text).joined().contains("Nothing on the screen changed")) }
+            if case .results(let results, _) = message { XCTAssertFalse(results.map(\.outcome.text).joined().contains("Nothing on the screen changed")) }
         }
     }
 

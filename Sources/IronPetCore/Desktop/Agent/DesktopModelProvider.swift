@@ -1,14 +1,15 @@
 import Foundation
 
 /// One message of the agent's own small context. The loop owns the history and the provider turns it into its wire format, so a
-/// provider holds no state between turns and part 4 can add OpenAI and Codex behind the same protocol.
+/// provider holds no state between turns. A message holds text only: the screen goes to the provider as a `DesktopScreenBlock`, and
+/// is never stored, so every request starts with the bytes of the one before it.
 package enum DesktopMessage: @unchecked Sendable {
-    /// The request with the first tree.
+    /// The request.
     case user(String)
     /// What the model said and the calls it made, in order.
     case assistant(text: String, calls: [DesktopToolCall])
-    /// The result of every call of the last turn, then the screen as it is now, and a screenshot when one is owed.
-    case results([Result], screen: String, image: Data?)
+    /// The result of every call of the last turn, then what the loop added after them (the sentences the user said, a reminder).
+    case results([Result], note: String)
 
     package struct Result: @unchecked Sendable {
         package var call: DesktopToolCall
@@ -18,6 +19,39 @@ package enum DesktopMessage: @unchecked Sendable {
             self.call = call
             self.outcome = outcome
         }
+    }
+}
+
+/// A picture for the model.
+package struct DesktopPicture: Sendable, Equatable {
+    package var data: Data
+    /// `image/jpeg` or `image/png`.
+    package var mediaType: String
+    package var width: Int
+    package var height: Int
+    /// A line that says what the picture is. Nil for the current screen.
+    package var caption: String?
+
+    package init(data: Data, mediaType: String = "image/png", width: Int = 0, height: Int = 0, caption: String? = nil) {
+        self.data = data
+        self.mediaType = mediaType
+        self.width = width
+        self.height = height
+        self.caption = caption
+    }
+}
+
+/// What the model sees now, after the stored history: the text of the screen, the picture of it, and any picture it asked for. It is
+/// the last thing of every request and is never kept.
+package struct DesktopScreenBlock: Sendable, Equatable {
+    package var text: String
+    package var picture: DesktopPicture?
+    package var extras: [DesktopPicture]
+
+    package init(text: String, picture: DesktopPicture? = nil, extras: [DesktopPicture] = []) {
+        self.text = text
+        self.picture = picture
+        self.extras = extras
     }
 }
 
@@ -62,7 +96,7 @@ package struct DesktopProviderError: LocalizedError, Equatable {
 package protocol DesktopModelProvider: Sendable {
     /// What the pill and the log call this model.
     var name: String { get }
-    func turn(history: [DesktopMessage], system: String, tools: [DesktopToolDef],
+    func turn(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef],
               run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn
     /// Opens the connection early, while the user is still talking.
     func warm() async

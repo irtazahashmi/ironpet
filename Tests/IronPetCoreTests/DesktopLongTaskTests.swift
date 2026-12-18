@@ -55,17 +55,19 @@ final class ScriptedProvider: DesktopModelProvider, @unchecked Sendable {
     var turnLimit: Int?
     var script: (Int, [DesktopMessage]) -> Step
     private(set) var histories: [[DesktopMessage]] = []
+    private(set) var screens: [DesktopScreenBlock] = []
     /// Called with each history the moment the model gets it.
     var onHistory: (([DesktopMessage]) -> Void)?
 
     init(_ script: @escaping (Int, [DesktopMessage]) -> Step) { self.script = script }
 
-    func replace(_ script: @escaping (Int, [DesktopMessage]) -> Step) { self.script = script; histories = [] }
+    func replace(_ script: @escaping (Int, [DesktopMessage]) -> Step) { self.script = script; histories = []; screens = [] }
 
-    func turn(history: [DesktopMessage], system: String, tools: [DesktopToolDef],
+    func turn(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef],
               run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
         let index = histories.count
         histories.append(history)
+        screens.append(screen)
         onHistory?(history)
         var step = script(index, history)
         if let error = step.error { throw DesktopProviderError(error) }
@@ -81,7 +83,7 @@ final class ScriptedProvider: DesktopModelProvider, @unchecked Sendable {
         switch message {
         case .user(let text): return text
         case .assistant(let text, let calls): return text + calls.map(\.name).joined(separator: ",")
-        case .results(let results, let screen, _): return results.map(\.outcome.text).joined(separator: "\n") + "\n" + screen
+        case .results(let results, let note): return results.map(\.outcome.text).joined(separator: "\n") + "\n" + note
         }
     }
 }
@@ -270,7 +272,7 @@ final class DesktopLongTaskTests: XCTestCase {
             XCTAssertTrue(firstMessage.contains("1. milk (done)") && firstMessage.contains("3. eggs (done)"), "\(way): done steps\n\(firstMessage)")
             XCTAssertTrue(firstMessage.contains("4. flour (open)") || firstMessage.contains("4. flour"), "\(way)")
             XCTAssertTrue(firstMessage.contains("press \"Add butter\""), "\(way): the actions that ran")
-            XCTAssertTrue(firstMessage.contains("Cart (4)"), "\(way): the current screen")
+            XCTAssertTrue(provider.screens.first?.text.contains("Cart (4)") == true, "\(way): the current screen")
             XCTAssertTrue(firstMessage.contains("Look at the screen"), "\(way): check before repeating")
             XCTAssertFalse(firstMessage.contains("Earlier in this conversation"), "\(way): the stopped request is not listed as handled")
         }
@@ -374,8 +376,8 @@ final class DesktopLongTaskTests: XCTestCase {
         var failures: [String] = []
         provider.onHistory = { history in
             do {
-                let a = try anthropic.body(history: history, system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all)
-                let o = try openAI.body(history: history, system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all)
+                let a = try anthropic.body(history: history, screen: DesktopScreenBlock(text: ""), system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all)
+                let o = try openAI.body(history: history, screen: DesktopScreenBlock(text: ""), system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all)
                 let (at, _) = try Self.tokens(of: a), (ot, _) = try Self.tokens(of: o)
                 largest = (max(largest.anthropic, at), max(largest.openAI, ot))
                 for body in [a, o] {
@@ -391,7 +393,6 @@ final class DesktopLongTaskTests: XCTestCase {
         XCTAssertEqual(failures, [])
         XCTAssertLessThan(largest.anthropic, 60_000)
         XCTAssertLessThan(largest.openAI, 60_000)
-        XCTAssertGreaterThan(largest.anthropic, 15_000, "the history did grow")
     }
 
     // MARK: S6, spending

@@ -85,10 +85,6 @@ final class DesktopEditTextAgentTests: XCTestCase {
         XCTAssertEqual(DesktopAgentPresenceCheck.presence(tool), .typing)
     }
 
-    func testTheTextOfAReadLeavesTheHistory() {
-        XCTAssertTrue(DesktopHistory.treeTools.contains("read_text"))
-    }
-
     func testBothToolsAreOfferedToTheModel() {
         let names = DesktopAgentTools.all.map(\.name)
         XCTAssertTrue(names.contains("read_text") && names.contains("edit_text"))

@@ -80,13 +80,16 @@ final class FakeProvider: DesktopModelProvider, @unchecked Sendable {
     var name = "Fake model"
     var script: [[DesktopToolCall]]
     private(set) var histories: [[DesktopMessage]] = []
+    /// The screen block each request carried.
+    private(set) var screens: [DesktopScreenBlock] = []
 
     init(_ script: [[DesktopToolCall]]) { self.script = script }
 
-    func turn(history: [DesktopMessage], system: String, tools: [DesktopToolDef],
+    func turn(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef],
               run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
         let index = histories.count
         histories.append(history)
+        screens.append(screen)
         var calls = index < script.count ? script[index] : []
         for number in calls.indices {
             calls[number].id = "turn\(index)-\(number)"
@@ -183,15 +186,47 @@ final class DesktopAgentTests: XCTestCase {
         XCTAssertEqual(screen.performed.map(\.name), ["press"])
         guard let second = provider?.histories.last, second.count == 3 else { return XCTFail("history is \(String(describing: provider?.histories.last))") }
         guard case .user(let first) = second[0] else { return XCTFail("first message is the request") }
-        XCTAssertTrue(first.contains("Request: close the dialog") && first.contains("Submit review"), first)
-        guard case .assistant(_, let calls) = second[1], case .results(let results, let after, _) = second[2] else { return XCTFail("shape") }
+        XCTAssertTrue(first.contains("Request: close the dialog"), first)
+        XCTAssertTrue(provider?.screens.first?.text.contains("Submit review") == true, "the first tree is the first screen block")
+        guard case .assistant(_, let calls) = second[1], case .results(let results, _) = second[2] else { return XCTFail("shape") }
         XCTAssertEqual(calls.map(\.name), ["press"])
         XCTAssertEqual(results.map(\.call.id), ["turn0-0"])
-        XCTAssertTrue(after.contains("Frontmost app"))
+        XCTAssertTrue(provider?.screens.last?.text.contains("Frontmost app") == true)
         let table = logged.first ?? ""
         for expected in ["tree read", "model → 1st action (turn 1)", "action press", "model turn 1 headers", "total (from shortcut)", "Fake model"] {
             XCTAssertTrue(table.contains(expected), "\(expected) in \(table)")
         }
+    }
+
+    // S133: five acting turns. The stored history is text and append-only, and the screen goes with each request separately.
+    func testTheStoredHistoryIsTextAndAppendOnlyAndTheScreenIsPassedSeparately() async {
+        provider = FakeProvider([[call("press", ["id": 2])], [call("scroll", ["direction": "down"])], [call("press", ["id": 2])], [call("scroll", ["direction": "up"])],
+                                 [call("press", ["id": 2])], [done("Finished.")]])
+        var n = 0
+        screen.during = { [unowned self] _ in n += 1; screen.tree = screen.tree + "\nline \(n)" }
+        screen.result = { call in call.name == "screenshot" ? DesktopToolResult(text: "shot", image: Data([1])) : DesktopToolResult(text: "ok") }
+        _ = await run("press it five times")
+        let histories = provider?.histories ?? []
+        XCTAssertGreaterThanOrEqual(histories.count, 6)
+        func text(_ message: DesktopMessage) -> String {
+            switch message {
+            case .user(let text): return text
+            case .assistant(let text, let calls): return text + calls.map { $0.id + $0.name }.joined()
+            case .results(let list, let note): return list.map { $0.call.id + $0.outcome.text }.joined() + note
+            }
+        }
+        for (index, history) in histories.enumerated() {
+            let joined = history.map(text).joined(separator: "\n")
+            XCTAssertFalse(joined.contains("New screen"), "request \(index)")
+            XCTAssertFalse(joined.contains("Screen:"), "request \(index)")
+            for message in history { if case .results(let list, _) = message { XCTAssertTrue(list.allSatisfy { $0.outcome.image == nil }) } }
+            if index > 0 {
+                let before = histories[index - 1].map(text)
+                XCTAssertEqual(Array(history.map(text).prefix(before.count)), before, "request \(index) starts with request \(index - 1)")
+            }
+        }
+        XCTAssertEqual(provider?.screens.count, histories.count)
+        XCTAssertTrue(provider?.screens.allSatisfy { !$0.text.isEmpty } == true)
     }
 
     func testCallsAfterDoneAreSkipped() async {
@@ -207,7 +242,7 @@ final class DesktopAgentTests: XCTestCase {
         provider = FakeProvider([[broken], [done()]])
         _ = await run("press it")
         XCTAssertTrue(screen.performed.isEmpty)
-        guard case .results(let results, _, _)? = provider?.histories.last?.last else { return XCTFail("no results") }
+        guard case .results(let results, _)? = provider?.histories.last?.last else { return XCTFail("no results") }
         XCTAssertTrue(results[0].outcome.isError)
     }
 
@@ -479,9 +514,9 @@ final class DesktopAgentTests: XCTestCase {
         screen.result = { call in call.name == "screenshot" ? DesktopToolResult(text: "shot", image: Data([1]), how: "10x10") : DesktopToolResult(text: "ok", how: "click") }
         _ = await run("click around")
         XCTAssertEqual(screen.performed.map(\.name), ["click_at", "click_at", "click_at", "screenshot"], "the fourth click is refused, then the owed screenshot")
-        guard case .results(let results, _, let image)? = provider?.histories.last?.last else { return XCTFail("no results") }
+        guard case .results(let results, _)? = provider?.histories.last?.last else { return XCTFail("no results") }
         XCTAssertTrue(results[3].outcome.isError)
-        XCTAssertEqual(image, Data([1]))
+        XCTAssertEqual(provider?.screens.last?.picture?.data, Data([1]))
     }
 
     func testAtMostAsManyScreenshotsAsTheTurnLimit() async {

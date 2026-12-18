@@ -215,11 +215,18 @@ package actor DesktopCodexServer {
         return id
     }
 
+    /// A picture as a data URL, JPEG when its first bytes say so, else PNG.
+    static func dataURL(_ data: Data) -> String {
+        let type = data.starts(with: [0xFF, 0xD8]) ? "image/jpeg" : "image/png"
+        return "data:\(type);base64,\(data.base64EncodedString())"
+    }
+
     /// Sends text as a turn of the thread and returns when Codex has accepted it.
-    package func startTurn(_ text: String) async throws {
+    package func startTurn(_ text: String, images: [Data] = []) async throws {
         guard let threadID else { throw DesktopProviderError("There is no Codex thread.") }
-        let turn = try await request("turn/start", ["threadId": threadID, "effort": "low",
-                                                     "input": [["type": "text", "text": text, "text_elements": [Any]()]]])
+        var input: [[String: Any]] = [["type": "text", "text": text, "text_elements": [Any]()]]
+        for image in images { input.append(["type": "image", "url": Self.dataURL(image)]) }
+        let turn = try await request("turn/start", ["threadId": threadID, "effort": "low", "input": input])
         turnID = (turn["turn"] as? [String: Any])?["id"] as? String
     }
 
@@ -244,7 +251,7 @@ package actor DesktopCodexServer {
     /// Answers a held tool call: what the call gave back, with the pictures as input images.
     package func answer(callID: String, text: String, images: [Data], success: Bool) {
         guard let held = unanswered.removeValue(forKey: callID) else { return }
-        var items: [[String: Any]] = images.map { ["type": "inputImage", "imageUrl": "data:image/png;base64,\($0.base64EncodedString())"] }
+        var items: [[String: Any]] = images.map { ["type": "inputImage", "imageUrl": Self.dataURL($0)] }
         items.append(["type": "inputText", "text": text])
         reply(held.id, result: ["success": success, "contentItems": items])
     }
@@ -300,20 +307,23 @@ package struct CodexDesktopProvider: DesktopModelProvider {
 
     package var name: String { model.isEmpty ? "ChatGPT plan" : "ChatGPT plan \(model)" }
 
+    /// The pictures of a screen block in the order the other providers send them: extras, then the current one.
+    static func pictures(of screen: DesktopScreenBlock) -> [DesktopPicture] { screen.extras + (screen.picture.map { [$0] } ?? []) }
+
     /// One request may take many more steps than a model that batches calls, because each call is its own turn.
     package var turnLimit: Int? { 200 }
 
     package func warm() async { try? await server.start() }
 
     /// The Codex CLI reports no tokens to this loop, so each request is recorded with its model and time only.
-    package func turn(history: [DesktopMessage], system: String, tools: [DesktopToolDef],
+    package func turn(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef],
                       run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
         let start = Date()
         defer { reporter?.report(provider: "chatgpt", model: model.isEmpty ? "ChatGPT plan" : model, duration: Date().timeIntervalSince(start), usage: DesktopUsage(), always: true) }
-        return try await perform(history: history, system: system, tools: tools, run: run)
+        return try await perform(history: history, screen: screen, system: system, tools: tools, run: run)
     }
 
-    private func perform(history: [DesktopMessage], system: String, tools: [DesktopToolDef],
+    private func perform(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef],
                          run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
         let start = Date()
         let names = Set(tools.map(\.name))
@@ -326,22 +336,28 @@ package struct CodexDesktopProvider: DesktopModelProvider {
                     model: model,
                     instructions: "You are running inside ironpet through the Codex CLI. Use only the provided tools. Do not write commands as text.\n\n" + system,
                     tools: tools)
-                try await server.startTurn(text)
+                try await server.startTurn(text + "\n\n" + screen.text, images: Self.pictures(of: screen).map(\.data))
                 headers = Date().timeIntervalSince(start)
             } else {
-                guard case .results(let results, let screen, let shot)? = history.last else { throw DesktopProviderError("Codex has no result to continue from.") }
+                guard case .results(let results, let note)? = history.last else { throw DesktopProviderError("Codex has no result to continue from.") }
+                // Codex keeps its own thread: what it was sent stays in it, pictures included. Only the newest input is sent here,
+                // so the stored-history rule of the other providers does not apply.
+                let screenText = screen.text
                 var answered = false
                 for (index, result) in results.enumerated() {
                     guard await server.isHolding(result.call.id) else { continue }
                     var images: [Data] = []
-                    if index == 0, let shot { images.append(shot) }
-                    if let image = result.outcome.image { images.append(image) }
                     var text = result.outcome.text
-                    if index == results.count - 1 { text += "\n\nNew screen:\n" + screen }
+                    if index == results.count - 1 {
+                        if !note.isEmpty { text += "\n\n" + note }
+                        text += "\n\n" + screenText
+                        images += Self.pictures(of: screen).map(\.data)
+                    }
+                    if let image = result.outcome.image { images.append(image) }
                     await server.answer(callID: result.call.id, text: text, images: images, success: !result.outcome.isError)
                     answered = true
                 }
-                if !answered { try await server.startTurn("Continue. The screen now:\n" + screen) }
+                if !answered { try await server.startTurn("Continue. The screen now:\n" + screenText, images: Self.pictures(of: screen).map(\.data)) }
             }
             headers = max(headers, 0)
             var text = ""
