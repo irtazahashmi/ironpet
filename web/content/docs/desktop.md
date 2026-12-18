@@ -112,7 +112,7 @@ The text above the picture says which display it shows (for example "display 1 o
 
 ### Checking its own work
 
-A `done` that comes in the same turn as an action is held once. The helper gets "Not finished yet", looks at the current screen that follows the action, and compares it with what you asked: the right app, window, page, profile or value. It then calls `done` again, or fixes what is off. No extra screenshot is taken, because every request already ends with the current screen. A `done` after only reads, on the fast path, or a second one in the same request ends the request at once.
+Every request that acted checks its result on screen. After the last action the helper gets the screen once more, in the turn the loop already makes, and calls `done` with a `check` that says what the screen shows. That costs no extra model request and no extra screenshot. A `done` in the same message as an action is refused with "Not finished yet", whatever its outcome, and the next turn is the check. A `done` with an empty check, or a text-only turn that ends the request, is reported as not checked.
 
 `done` carries an outcome: `done`, `partial`, `wrong_result`, `not_found` or `failed`. The last four end the request with a failure card that says what is off, and "try again" continues it. See "Messages at the end of a request".
 
@@ -323,12 +323,21 @@ Every request that was asked ends with a card by the flame, and the line is said
 
 | End | Card | Said aloud |
 |---|---|---|
-| Done | The model's summary, held 4 seconds | Its first sentence, or "Done." when it is over 20 words |
-| Partly done, wrong result, not found, failed, gave up | The full summary as a failure card | The summary |
+| Done and checked on screen | The model's summary, held 4 seconds | Its first sentence, or "Done." when it is over 20 words |
+| Done but not checked | "Finished, but I could not check the result on screen." and the summary | The same line |
+| The check shows it is not done | "Not done: " and the reason | The same line |
+| Partly done, wrong result, not found, failed | "Partly done: ", "Wrong result: ", "Not found: " or "Failed: " and the summary | The same line |
+| Stopped because nothing changed on screen | "Stopped because nothing changed on screen: " and why | The same line |
+| An error | "Stopped because of an error: " and the message | The same line |
+| The money limit | "Stopped at the $10.00 limit for one task. Change it in Settings." | The same line |
 | A question | The question | The question |
-| Stopped | "Stopped." | Nothing |
+| You stopped it (voice, Esc, shortcut, the x, desktop mode off) | "Stopped: you said stop.", "Stopped with Esc.", "Stopped with the shortcut.", "Stopped with the x." or "Stopped: desktop mode turned off." | Nothing |
+| Stopped by the main assistant | "Stopped by the main assistant." | The same line |
 | You said no | "Cancelled: you said no." | Nothing |
 | Passed to the main assistant | "Passed to the assistant's name." | Nothing, its answer is read aloud |
+| Desktop mode turned off by a call, a meeting or the locked screen | Why it turned off | The same line |
+
+A fast-path command checks itself too. A scroll or a shortcut must change the screen, "open" must bring the app or folder to the front, and "type" must show the text in the focused field. A command that cannot be seen, such as copy or a media key, ends with "Copied, but I could not check it on screen." and a failed check ends with "Not done: " and what is wrong. A request never ends with a bare "Done." unless it was checked. The Helper log shows the same text as the card.
 
 The model says how it went with the outcome of `done`: done, partial, wrong_result, not_found or failed. The last four end as a failed request that you can continue. The Helper log and `desktop_activity` show them as "partly done", "wrong result" and "not found".
 

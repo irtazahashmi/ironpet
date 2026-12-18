@@ -139,8 +139,8 @@ final class DesktopTaskLimitTests: XCTestCase {
         XCTAssertEqual(noticeTexts.count, 7, "$1.00 to $7.00 (8 steps cost 10.00; the step that reaches the limit gives only the stop)")
         XCTAssertEqual(result.summary, "Stopped at the $10.00 limit for one task. Change it in Settings.")
         let outcome = DesktopRequestOutcome(result: result, targetName: "Ghost")
-        XCTAssertEqual(outcome, .moneyLimit(10))
-        let notice = DesktopRequestNotice.make(for: .moneyLimit(10))
+        XCTAssertEqual(outcome?.reason, .moneyLimit(10))
+        let notice = DesktopEndNotice.make(for: DesktopRequestOutcome.moneyLimit(10))
         XCTAssertEqual(notice.kind, .notice)
         XCTAssertTrue(notice.closable)
         XCTAssertEqual(notice.spoken, "Stopped at the $10.00 limit for one task. Change it in Settings.")
@@ -150,8 +150,8 @@ final class DesktopTaskLimitTests: XCTestCase {
     }
 
     func testTheNoticeFormatsTheConfiguredAmount() async {
-        XCTAssertEqual(DesktopRequestNotice.make(for: .moneyLimit(7.5)).text, "Stopped at the $7.50 limit for one task. Change it in Settings.")
-        XCTAssertEqual(DesktopRequestNotice.make(for: .moneyLimit(25)).text, "Stopped at the $25.00 limit for one task. Change it in Settings.")
+        XCTAssertEqual(DesktopEndNotice.make(for: DesktopRequestOutcome.moneyLimit(7.5)).text, "Stopped at the $7.50 limit for one task. Change it in Settings.")
+        XCTAssertEqual(DesktopEndNotice.make(for: DesktopRequestOutcome.moneyLimit(25)).text, "Stopped at the $25.00 limit for one task. Change it in Settings.")
     }
 
     func testWithTheLimitOffTheTaskRunsPastTenDollars() async {

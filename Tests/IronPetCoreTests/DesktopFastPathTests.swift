@@ -198,6 +198,7 @@ final class DesktopFastPathTests: XCTestCase {
 
     func testTypingEndsWithTheShortLineAndTheActionNeverHoldsTheText() async {
         makeAgent()
+        screen.tree += "\n[9] textfield \"Note\" value \"hello world.\""
         let result = await run("type hello world.")
         XCTAssertEqual(result.kind, .done)
         XCTAssertEqual(result.summary, "Typed it.")
@@ -221,12 +222,12 @@ final class DesktopFastPathTests: XCTestCase {
     func testEveryFastPathEndBuildsTheNoticeOfPartG() async {
         makeAgent()
         let scroll = await run("scroll down")
-        let notice = DesktopRequestOutcome(result: scroll, targetName: "Ghost").map { DesktopRequestNotice.make(for: $0) }
-        XCTAssertEqual(notice?.text, "Scrolled down.")
+        let notice = DesktopRequestOutcome(result: scroll, targetName: "Ghost").map { DesktopEndNotice.make(for: $0) }
+        XCTAssertEqual(notice?.text, "Scrolled down, but I could not check it on screen.", "the fake screen has no picture, so the check did not run")
         XCTAssertEqual(notice?.kind, .notice)
         screen.result = { _ in DesktopToolResult(text: "error: x", isError: true) }
         let failed = await run("new tab")
-        let failure = DesktopRequestOutcome(result: failed, targetName: "Ghost").map { DesktopRequestNotice.make(for: $0) }
+        let failure = DesktopRequestOutcome(result: failed, targetName: "Ghost").map { DesktopEndNotice.make(for: $0) }
         XCTAssertEqual(failure?.kind, .failure)
     }
 }

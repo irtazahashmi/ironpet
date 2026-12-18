@@ -161,9 +161,9 @@ package enum DesktopAgentTools {
                                     "reason": ["type": "string", "description": "why the not_found parts were not found"], "current": ["type": "integer"]],
                        required: []),
     ] + DesktopTextTools.all + DesktopTriggerTools.all + [
-        DesktopToolDef(name: "done", description: "Finish. summary is one short sentence for the user, or up to three when they asked a question. outcome says how it went: done (the goal is reached and you checked it), partial (some of it), wrong_result (it ran but the screen shows something else), not_found (the thing to act on is not there), failed. Never say an edit worked when its last result was an error or the value read back did not change.",
-                       properties: ["summary": ["type": "string"],
-                                    "outcome": ["type": "string", "enum": ["done", "partial", "wrong_result", "not_found", "failed"]]], required: ["summary"]),
+        DesktopToolDef(name: "done", description: "Finish. summary is one short sentence for the user, or up to three when they asked a question. outcome says how it went: done (the goal is reached and you checked it), partial (some of it), wrong_result (it ran but the screen shows something else), not_found (the thing to act on is not there), failed. Never say an edit worked when its last result was an error or the value read back did not change. check is required: what the current screen shows after your last action.",
+                       properties: ["summary": ["type": "string"], "check": ["type": "string"],
+                                    "outcome": ["type": "string", "enum": ["done", "partial", "wrong_result", "not_found", "failed"]]], required: ["summary", "check"]),
     ]
 }
 
@@ -178,7 +178,7 @@ package enum DesktopAgentPrompt {
     - Element actions: press, set_value, focus, scroll. Shortcuts with key (cmd+t new tab, cmd+l address bar, cmd+w close tab, cmd+[ back).
     - To open a web page use open_url (with app when the user names a browser). To open an app use open_app.
     - You may emit several tool calls in one turn when later ones do not depend on what earlier ones show.
-    - Check your work before done. Compare the current screen (picture and elements) with what the user asked: the right app, window, page, profile or value. If it is not right, fix it or try another way. When you cannot, call done with outcome partial, wrong_result or not_found and say what is off.
+    - After your last action you get the screen once more. In that turn, check it: call done with check (what you see now) and outcome done when the task is done, or another outcome and what is wrong in summary, or act again to fix it. Never call done in the same message as an action. Compare the screen with what the user asked: the right app, window, page, profile or value. When you cannot make it right, use outcome partial, wrong_result or not_found and say what is off.
     - Browser profiles: use open_url with profile, or click the profile button at the top right of the browser window and pick the profile. "My other profile" is the one not in front.
     - Menu bar icons: menu_bar lists them. If the icon is not listed or pressing does nothing, find it in the picture and click_at it.
     - Transcripts mishear key names: "comment" is often "command", "tap" is "tab". Settle it by sound when one action fits. Ask only when two actions fit equally.

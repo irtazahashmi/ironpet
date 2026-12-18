@@ -182,7 +182,7 @@ final class DesktopLongTaskTests: XCTestCase {
         let result = await run("press the thing")
         XCTAssertEqual(provider.histories.count, 4, "the first turn also wrote the steps, so its calls differ from the next ones")
         XCTAssertEqual(result.kind, .failed)
-        XCTAssertTrue(result.summary.contains("1 of 3: a"), result.summary)
+        XCTAssertTrue(result.summary.hasPrefix("Stopped because nothing changed on screen"), result.summary)
         XCTAssertTrue(result.summary.contains("The last action was: Pressing"), result.summary)
         XCTAssertEqual(result.headline, "Stuck at 1 of 3: a")
         XCTAssertTrue(result.resumable)

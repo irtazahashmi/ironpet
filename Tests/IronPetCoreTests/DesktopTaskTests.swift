@@ -154,9 +154,9 @@ final class DesktopTaskTests: XCTestCase {
     }
 
     func testTheCostNoticeIsSpokenAsAPlainNoticeThatEndsNothing() async {
-        let notice = DesktopRequestNotice(text: "This task has cost about $1.00 so far. Say stop to end it.", spoken: "This task has cost about $1.00 so far. Say stop to end it.", kind: .notice, closable: true)
-        let context = DesktopRequestNotice.SpeakContext(speechOn: true, quiet: false, voiceModeActive: false, chatReading: false, startedByChat: false)
-        XCTAssertTrue(DesktopRequestNotice.speaks(notice, context: context))
+        let notice = DesktopEndNotice(text: "This task has cost about $1.00 so far. Say stop to end it.", spoken: "This task has cost about $1.00 so far. Say stop to end it.", kind: .notice, closable: true)
+        let context = DesktopEndNotice.SpeakContext(speechOn: true, quiet: false, voiceModeActive: false, chatReading: false, startedByChat: false)
+        XCTAssertTrue(DesktopEndNotice.speaks(notice, context: context))
     }
 
     // MARK: S164

@@ -338,6 +338,8 @@ final class DesktopAgentController {
     /// Only the shortcut, Esc twice or the Off control (or voice mode) turns it off. It closes the microphone and stops what runs.
     /// Every call logs the reason, and a reason the user did not cause shows a notice by the pet.
     func turnModeOff(_ reason: DesktopModeOffReason, detail: String = "", alreadyOff: Bool = false) {
+        // A request that ran when the mode went off is part of what the notice says, even when the user turned the mode off.
+        let taskRunning = agent.isRunning
         flameHome()
         screenFeed?.taskEnded()
         screenFeed?.modeTurnedOff()
@@ -364,7 +366,7 @@ final class DesktopAgentController {
         idleTask?.cancel()
         model.result = nil
         clearCard()
-        _ = endRequest(.modeOff(reason))
+        _ = endRequest(.modeOff(reason, taskRunning: taskRunning))
         leaveAvatar()
         agent.clearCaptures()
     }
@@ -404,7 +406,7 @@ final class DesktopAgentController {
                 endLive()
             } else {
                 endLive()
-                _ = endRequest(.failed("The microphone stopped delivering sound. Check the input device."))
+                _ = endRequest(.error("The microphone stopped delivering sound. Check the input device."))
             }
         }
         return verdict
@@ -446,7 +448,7 @@ final class DesktopAgentController {
         voice.stop()
         stopLiveMic(force: true)
         onModeChange(false)
-        if shows { _ = endRequest(.modeOff(reason)) }
+        if shows { _ = endRequest(.modeOff(reason, taskRunning: agent.isRunning)) }
     }
 
     /// Desktop mode waits for the next request: the avatar shows the Listening look.
@@ -1101,7 +1103,7 @@ final class DesktopAgentController {
         model.title = message
         model.detail = ""
         model.result = .failed
-        let hold = endRequest(.failed(message))
+        let hold = endRequest(.error(message))
         refresh()
         settle(after: DesktopAvatarHold.seconds(.failed), cardHold: hold)
     }
@@ -1112,13 +1114,13 @@ final class DesktopAgentController {
     private func endRequest(_ outcome: DesktopRequestOutcome?, startedByChat: Bool = false) -> TimeInterval {
         screenFeed?.taskEnded()
         guard let outcome else { return 0 }
-        guard let notice = DesktopRequestNotice.notice(for: outcome) else { return 0 }
-        let context = DesktopRequestNotice.SpeakContext(
+        guard let notice = DesktopEndNotice.notice(for: outcome) else { return 0 }
+        let context = DesktopEndNotice.SpeakContext(
             speechOn: config().speech.canSpeak, quiet: quietReason() != nil, voiceModeActive: voiceModeActive(),
             chatReading: chatVoice.isPlaying(), startedByChat: startedByChat)
-        let speaks = DesktopRequestNotice.speaks(notice, context: context)
-        let spokenSeconds = speaks ? DesktopRequestNotice.estimatedSeconds(of: notice.spoken) : 0
-        let hold = DesktopRequestNotice.holdSeconds(kind: notice.kind, text: notice.text, spokenSeconds: spokenSeconds)
+        let speaks = DesktopEndNotice.speaks(notice, context: context)
+        let spokenSeconds = speaks ? DesktopEndNotice.estimatedSeconds(of: notice.spoken) : 0
+        let hold = DesktopEndNotice.holdSeconds(kind: notice.kind, text: notice.text, spokenSeconds: spokenSeconds)
         if model.card?.kind != .approval {
             switch notice.kind {
             case .failure:
@@ -1138,12 +1140,12 @@ final class DesktopAgentController {
     /// and never stops anything.
     private func costNotice(_ text: String) {
         guard model.card?.kind != .approval else { return }
-        let notice = DesktopRequestNotice(text: text, spoken: text, kind: .notice, closable: true)
-        let context = DesktopRequestNotice.SpeakContext(
+        let notice = DesktopEndNotice(text: text, spoken: text, kind: .notice, closable: true)
+        let context = DesktopEndNotice.SpeakContext(
             speechOn: config().speech.canSpeak, quiet: quietReason() != nil, voiceModeActive: voiceModeActive(),
             chatReading: chatVoice.isPlaying(), startedByChat: false)
-        let speaks = DesktopRequestNotice.speaks(notice, context: context)
-        let hold = DesktopRequestNotice.holdSeconds(kind: .notice, text: text, spokenSeconds: speaks ? DesktopRequestNotice.estimatedSeconds(of: text) : 0)
+        let speaks = DesktopEndNotice.speaks(notice, context: context)
+        let hold = DesktopEndNotice.holdSeconds(kind: .notice, text: text, spokenSeconds: speaks ? DesktopEndNotice.estimatedSeconds(of: text) : 0)
         model.card = .notice(text)
         cardUntil = Date().addingTimeInterval(hold)
         refresh()
@@ -1545,10 +1547,10 @@ final class DesktopAgentController {
             model.detail = "Say yes, or click Yes."
             model.card = .approval(question)
             // The question is said aloud too, unless the user cannot hear it now.
-            let context = DesktopRequestNotice.SpeakContext(
+            let context = DesktopEndNotice.SpeakContext(
                 speechOn: config().speech.canSpeak, quiet: quietReason() != nil, voiceModeActive: voiceModeActive(),
                 chatReading: chatVoice.isPlaying(), startedByChat: false)
-            if DesktopRequestNotice.speaks(DesktopRequestNotice(text: question, spoken: question, kind: .approval, closable: true), context: context) {
+            if DesktopEndNotice.speaks(DesktopEndNotice(text: question, spoken: question, kind: .approval, closable: true), context: context) {
                 Task { [weak self] in try? await self?.voice.say(question) }
             }
             refresh()

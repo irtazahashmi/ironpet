@@ -952,14 +952,28 @@ enum PreviewRenderer {
                 render(DesktopCardView(card: card, closeHovered: true).padding(16), to: dir, "desktop-card-\(name)-hovered" + suffix, scheme: scheme)
             }
             // The notice at the end of a request, with the x showing.
+            let opened = "Opened YouTube."
             let notices: [(String, DesktopRequestOutcome)] = [
-                ("done", .success("Opened YouTube.")),
-                ("partial", .partial("Opened YouTube in the default profile, not Work. Only one Chrome profile is signed in.")),
+                ("done", DesktopRequestOutcome(reason: .done(.done), check: .passed, summary: opened)),
+                ("partial", DesktopRequestOutcome(reason: .done(.partial), check: .passed,
+                                                  summary: "Opened YouTube in the default profile, not Work. Only one Chrome profile is signed in.")),
+                ("not-checked", DesktopRequestOutcome(reason: .done(.done), check: .notRun, summary: opened)),
+                ("not-done", DesktopRequestOutcome(reason: .done(.done), check: .failed, summary: "The YouTube page did not open.")),
+                ("wrong-result", DesktopRequestOutcome(reason: .done(.wrongResult), check: .failed, summary: "It opened Maps, not Mail.")),
+                ("not-found", DesktopRequestOutcome(reason: .done(.notFound), check: .failed, summary: "There is no Merge button.")),
+                ("failed", DesktopRequestOutcome(reason: .done(.failed), check: .failed, summary: "The Save button did nothing.")),
+                ("stopped-esc", DesktopRequestOutcome(reason: .stopped(by: .esc))),
+                ("no-progress", DesktopRequestOutcome(reason: .noProgress(why: "the same click ran three times."), summary: "2 of 5 done.")),
+                ("error", DesktopRequestOutcome(reason: .error(message: "The key is missing."))),
+                ("money-limit", DesktopRequestOutcome(reason: .moneyLimit(10))),
+                ("fast-unchecked", DesktopRequestOutcome(reason: .fastCommand, check: .notRun, summary: "Copied.")),
+                ("fast-failed", DesktopRequestOutcome(reason: .fastCommand, check: .failed, summary: "the page did not move.")),
             ]
             for (name, outcome) in notices {
-                let notice = DesktopRequestNotice.make(for: outcome)
+                let notice = DesktopEndNotice.make(for: outcome)
                 let card: DesktopCard = notice.kind == .failure ? .failure(notice.text, offersSettings: false) : .notice(notice.text)
-                render(DesktopCardView(card: card, closeHovered: notice.closable).padding(16), to: dir, "desktop-card-notice-\(name)" + suffix, scheme: scheme)
+                let file = ["done", "partial"].contains(name) ? "desktop-card-notice-\(name)" : "desktop-card-end-\(name)"
+                render(DesktopCardView(card: card, closeHovered: notice.closable).padding(16), to: dir, file + suffix, scheme: scheme)
             }
             // The chip of the running task, which shows by the helper on either side and always has its x.
             let chipTask = DesktopTask(text: "play chess until the game ends", startedAt: Date(timeIntervalSince1970: 0))
@@ -976,7 +990,7 @@ enum PreviewRenderer {
             let longTask = DesktopTask(text: "find the cheapest flight to Lisbon next week and tell me when the price changes", startedAt: Date(timeIntervalSince1970: 0))
             render(DesktopCardView(card: DesktopTaskChip.make(task: longTask, now: Date(timeIntervalSince1970: 75 * 60)).card).padding(16),
                    to: dir, "desktop-task-chip-long" + suffix, scheme: scheme)
-            let off = DesktopRequestNotice.make(for: .modeOff(.call(apps: ["com.google.Chrome"])))
+            let off = DesktopEndNotice.make(for: .modeOff(.call(apps: ["com.google.Chrome"]), taskRunning: true))
             render(DesktopCardView(card: .notice(off.text), closeHovered: off.closable).padding(16),
                    to: dir, "desktop-card-notice-mode-off" + suffix, scheme: scheme)
         }

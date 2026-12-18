@@ -35,10 +35,10 @@ final class DesktopModeOffTests: XCTestCase {
     }
 
     func testAModeOffNoticeIsShownOnlyWhenTheUserDidNotCauseIt() async {
-        XCTAssertNil(DesktopRequestNotice.notice(for: .modeOff(.shortcut)))
-        XCTAssertNil(DesktopRequestNotice.notice(for: .modeOff(.closeButton)))
-        let notice = DesktopRequestNotice.notice(for: .modeOff(.lockedScreen))
-        XCTAssertEqual(notice, DesktopRequestNotice(text: "The screen is locked, so desktop mode turned off.",
+        XCTAssertNil(DesktopEndNotice.notice(for: .modeOff(.shortcut, taskRunning: false)))
+        XCTAssertNil(DesktopEndNotice.notice(for: .modeOff(.closeButton, taskRunning: false)))
+        let notice = DesktopEndNotice.notice(for: .modeOff(.lockedScreen, taskRunning: false))
+        XCTAssertEqual(notice, DesktopEndNotice(text: "The screen is locked, so desktop mode turned off.",
                                                     spoken: "The screen is locked, so desktop mode turned off.", kind: .notice, closable: true))
     }
 

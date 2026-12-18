@@ -27,6 +27,8 @@ package final class DesktopActivity {
         package fileprivate(set) var handedTo: String? = nil
         /// How `done` said the request fell short. Nil for a plain failure and for every other ending.
         package fileprivate(set) var shortfall: DesktopAgentResult.Shortfall? = nil
+        /// What the check of the result found, for a done or a fast-path command. Nil for every other ending.
+        package fileprivate(set) var check: DesktopEndCheck.Result? = nil
         /// One record per model step, oldest first, at most `maxSteps`. The Helper log shows them; `desktop_activity` does not.
         package fileprivate(set) var steps: [DesktopStepRecord] = []
         /// What the model steps cost, added from each step's reported price. `costSeen` is false for a provider that reports none.
@@ -41,6 +43,8 @@ package final class DesktopActivity {
             case (.failed, .partial?): return "partly done"
             case (.failed, .wrongResult?): return "wrong result"
             case (.failed, .notFound?): return "not found"
+            case (.failed, nil) where check == .failed: return "not done"
+            case (.done, _) where check == .notRun: return "not checked"
             default: return outcome.rawValue
             }
         }
@@ -85,9 +89,11 @@ package final class DesktopActivity {
     }
 
     /// The request ended. `.ignored` (noise, a dropped guess) leaves no entry.
-    package func finish(kind: DesktopAgentResult.Kind, summary: String, shortfall: DesktopAgentResult.Shortfall? = nil, at now: Date) {
+    package func finish(kind: DesktopAgentResult.Kind, summary: String, shortfall: DesktopAgentResult.Shortfall? = nil,
+                        check: DesktopEndCheck.Result? = nil, at now: Date) {
         guard var entry = current else { return }
         current = nil
+        entry.check = check
         switch kind {
         case .done: entry.outcome = .done
         case .failed:

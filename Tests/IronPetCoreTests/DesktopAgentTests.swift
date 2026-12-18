@@ -152,7 +152,7 @@ final class DesktopAgentTests: XCTestCase {
         let result = await run("scroll down")
         XCTAssertEqual(result, DesktopAgentResult(kind: .done, path: "fast path, no model call", summary: "Scrolled down.", actions: ["scroll"]))
         XCTAssertEqual(screen.performed.map(\.name), ["scroll"])
-        XCTAssertEqual(screen.reads, 0, "no tree is read for a fast path")
+        XCTAssertEqual(screen.reads, 2, "the check reads the screen before and after, and no model is asked")
         let table = try? XCTUnwrap(logged.first)
         XCTAssertEqual(logged.count, 1)
         for expected in ["fast path, no model call", "action scroll", "fake", "total (from shortcut)"] {

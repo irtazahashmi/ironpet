@@ -80,7 +80,7 @@ package struct DesktopCard: Equatable {
     package var lifetime: Double? {
         switch kind {
         case .failure: return Self.failureSeconds
-        case .notice: return DesktopRequestNotice.noticeSeconds
+        case .notice: return DesktopEndNotice.noticeSeconds
         default: return nil
         }
     }

@@ -100,13 +100,15 @@ package enum DesktopHelperLog {
     private static func ending(_ entry: DesktopActivity.Entry, minutes: Int) -> String {
         switch entry.outcome {
         case .running: return minutes < 1 ? "Running" : "Running for \(minutes) min"
-        case .done: return entry.handedTo.map { "Handed over to \($0)" } ?? "Done"
+        case .done:
+            if let name = entry.handedTo { return "Handed over to \(name)" }
+            return entry.check == .notRun ? "Not checked" : "Done"
         case .failed:
             switch entry.shortfall {
             case .partial?: return "Partly done"
             case .wrongResult?: return "Wrong result"
             case .notFound?: return "Not found"
-            case nil: return "Failed"
+            case nil: return entry.check == .failed ? "Not done" : "Failed"
             }
         case .stopped: return "Stopped"
         case .declined: return "Declined"

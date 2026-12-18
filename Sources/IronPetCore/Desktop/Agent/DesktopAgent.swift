@@ -24,6 +24,17 @@ package struct DesktopAgentResult: Equatable {
     package var shortfall: Shortfall?
     /// The money limit that stopped the task, in dollars. Nil for every other end.
     package var moneyLimit: Double?
+    /// Whether the result was seen on screen before the task ended. A request that never checked says so in its card.
+    package var check: DesktopEndCheck.Result = .notRun
+    /// Why a task that did not finish ended early, for the written reason.
+    package var early: Early?
+    /// Who ended a stopped task.
+    package var stopper: DesktopTask.Stopper?
+
+    package enum Early: Equatable {
+        case noProgress(why: String)
+        case error(message: String)
+    }
 
     package enum Shortfall: String, Equatable { case partial, wrongResult, notFound }
 
@@ -171,7 +182,12 @@ package final class DesktopAgent {
     package private(set) var steps = DesktopSteps()
     private var stepReminderGiven = false
     /// Whether this request already held one done for the model to check its work.
-    private var doneDeferred = false
+    /// The turn of the newest action that ran in this request, nil when none did. The check of a done looks at it.
+    private var lastActionTurn: Int?
+    /// What the model said it saw with `done`.
+    private var finishedCheck = ""
+    /// The request that produced the turn carried a screen taken after the last action.
+    private var screenSeen = true
     /// What a request that ended early leaves for "continue".
     private var resumeRecord: DesktopResume?
     private var currentRequest = ""
@@ -302,7 +318,9 @@ package final class DesktopAgent {
         stopReason = ""
         turnsUsed = 0
         stepReminderGiven = false
-        doneDeferred = false
+        lastActionTurn = nil
+        screenSeen = true
+        finishedCheck = ""
         finishedOutcome = nil
         progress = DesktopProgress()
         rememberAs = nil
@@ -339,6 +357,7 @@ package final class DesktopAgent {
         noPriceNoted = false
         onTask(currentTask)
         var result = await execute(transcript)
+        if result.kind == .stopped, result.stopper == nil { result.stopper = stoppedBy }
         if result.kind == .stopped, case .moneyLimit(let limit) = stoppedBy {
             result.moneyLimit = limit
             result.summary = DesktopTaskBudget.stopText(limit: limit)
@@ -782,7 +801,15 @@ package final class DesktopAgent {
             activity.start(request: words, source: startedByChat ? .chat : .voice, at: now())
             memoryActions.forEach(activity.action)
         }
-        activity.finish(kind: result.kind, summary: result.summary, shortfall: result.shortfall, at: now())
+        // The Helper log row shows the text of the card, so the log and the card say the same thing.
+        let outcome = DesktopRequestOutcome(result: result, targetName: (handoverAgentName ?? mainAgentName)())
+        let written = outcome.map { DesktopEndNotice.make(for: $0).text } ?? result.summary
+        var checked: DesktopEndCheck.Result?
+        switch outcome?.reason {
+        case .done?, .fastCommand?: checked = result.check
+        default: checked = nil
+        }
+        activity.finish(kind: result.kind, summary: written, shortfall: result.shortfall, check: checked, at: now())
     }
 
     // MARK: Pause and stop
@@ -856,8 +883,8 @@ package final class DesktopAgent {
         if stopped { return DesktopAgentResult(kind: .stopped, path: "stopped", summary: "Stopped.") }
         let normalized = DesktopFastPath.normalize(transcript)
         if Self.phantoms.contains(normalized) { return DesktopAgentResult(kind: .ignored, path: "ignored", summary: "Heard no request.") }
-        if locked() { return DesktopAgentResult(kind: .failed, path: "locked", summary: Self.lockedMessage) }
-        if let problem = screen.unavailable { return DesktopAgentResult(kind: .failed, path: "error", summary: problem) }
+        if locked() { return Self.errorResult(path: "locked", Self.lockedMessage) }
+        if let problem = screen.unavailable { return Self.errorResult(path: "error", problem) }
         // A phrase of a rule runs the rule with no model call. Without a matching rule it goes on as any request.
         if let (event, forced) = triggerEvent(for: transcript) {
             if let result = await runTriggerEvent(event, forced: forced) { return result }
@@ -871,13 +898,49 @@ package final class DesktopAgent {
             var kind = DesktopAgentResult.Kind.done
             // The Helper log row starts with this line, so a request that never reached the model reads as one.
             activity.action("Fast path, no model call")
+            // What the screen looked like before, so the check after the settle can say whether the command did anything.
+            let checkKind = calls.last.map(DesktopFastCheck.kind(for:)) ?? .notVisible
+            var seen = DesktopFastCheck.Observation()
+            let looksAtScreen: Bool = { switch checkKind { case .screenChanged, .front, .focusedValue: return true; default: return false } }()
+            var beforeLines: [String] = []
+            if looksAtScreen {
+                let before = await readTree(label: "tree read")
+                let state = await screen.frontState(tree: before, print: nil)
+                seen.beforeApp = state.app
+                seen.beforeWindow = state.window
+                beforeLines = state.lines
+            }
             for call in calls {
                 let result = await runCall(call)
                 if result.isError { summary = Self.fastFailure(result, call); kind = result.declined ? .declined : (stopped ? .stopped : .failed); break }
-                summary = Self.fastSuccess(result, call, fallback: summary)
+                summary = Self.fastSuccess(result, call, fallback: DesktopFastCheck.shortLine(for: call))
+            }
+            var check = DesktopEndCheck.Result.notRun
+            if kind == .done, let last = calls.last {
+                if looksAtScreen {
+                    // One settle, then the screen is read once more. The check costs no model call.
+                    let waited = now()
+                    let settled = await screen.settle(stopped: { [unowned self] in self.stopped })
+                    timing.add("settle", since: waited, note: Self.settleNote(settled.outcome))
+                    let after = await readTree(label: "tree read")
+                    let state = await screen.frontState(tree: after, print: settled.last)
+                    seen.afterApp = state.app
+                    seen.afterWindow = state.window
+                    seen.pictureChanged = settled.outcome == .noSource ? nil : settled.changed
+                    seen.treeChanged = state.lines != beforeLines
+                    seen.tree = after.failure == nil ? after.shown : nil
+                }
+                let folder = last.name == "open_folder" ? Self.openedFolder(from: summary) : nil
+                let verdict = DesktopFastCheck.evaluate(checkKind, call: last, folder: folder, seen)
+                check = verdict.result
+                if verdict.result == .failed { kind = .failed; summary = verdict.problem ?? DesktopFastCheck.failedText(last) }
+            } else if kind != .done {
+                check = .failed
             }
             if kind == .done { lastCalls = calls; rememberScroll(calls) }
-            return DesktopAgentResult(kind: kind, path: again ? "fast path (again)" : "fast path, no model call", summary: summary)
+            var ended = DesktopAgentResult(kind: kind, path: again ? "fast path (again)" : "fast path, no model call", summary: summary)
+            ended.check = check
+            return ended
         }
         var request = again && !lastRequest.isEmpty ? lastRequest : transcript
         // "continue" goes on with the request that ended early, from the screen as it is now and with its steps.
@@ -896,7 +959,7 @@ package final class DesktopAgent {
         resumeRecord = nil
         currentRequest = request
         onSteps(steps.title)
-        guard let provider = makeProvider() else { return DesktopAgentResult(kind: .failed, path: "error", summary: missingKey) }
+        guard let provider = makeProvider() else { return Self.errorResult(path: "error", missingKey) }
         fastMemory = nil
         taskStarted()
         let path = provider.name
@@ -913,7 +976,7 @@ package final class DesktopAgent {
         setRunning(.acting)
         onStatus("Reading the window")
         let tree = await readTree(label: "tree read")
-        if let failure = tree.failure, !tree.noApp { return DesktopAgentResult(kind: .failed, path: path, summary: failure) }
+        if let failure = tree.failure, !tree.noApp { return Self.errorResult(path: path, failure) }
         lastTreeShown = tree.shown
         var history = DesktopHistory(head: DesktopAgentPrompt.head(request: sent, now: now()))
         let firstScreen = now()
@@ -982,15 +1045,20 @@ package final class DesktopAgent {
             var note = ""
             if said.isEmpty {
                 if let done = finished {
-                    if !handedOver, !doneDeferred, Self.shouldDeferDone(outcome: finishedOutcome, results: turnResults) {
-                        // A done in the same turn as an action is held once: the model looks at the screen after that action first.
-                        doneDeferred = true
+                    let verdict = DesktopEndCheck.evaluate(
+                        done: DesktopEndCheck.Done(outcome: finishedOutcome, check: finishedCheck), lastActionTurn: lastActionTurn, doneTurn: turn,
+                        actedBeforeInMessage: Self.actedBeforeDone(results: turnResults), screenSeen: screenSeen)
+                    if !handedOver, verdict == .refuse {
+                        // A done in the same message as an action is the one refused case: the screen after that action does not exist
+                        // yet. The model gets one short error, and the next request carries the screen it should check.
                         finished = nil
                         finishedOutcome = nil
+                        finishedCheck = ""
                         if let index = turnResults.firstIndex(where: { $0.call.name == "done" }) {
-                            turnResults[index].outcome.text = Self.deferredDoneText
+                            turnResults[index].outcome.text = DesktopEndCheck.refusalText
+                            turnResults[index].outcome.isError = true
                         }
-                        timing.add("done deferred", ms: 0, note: "done came in the same turn as an action, the model checks first")
+                        timing.add("done refused", ms: 0, note: "done came in the same message as an action")
                     } else if !handedOver, !steps.openItems.isEmpty, !stepReminderGiven {
                         // A handed-over request is over for the desktop agent, whatever steps it listed.
                         // done with parts left gets one reminder. A second done ends the request, and the code names what is left.
@@ -1003,18 +1071,27 @@ package final class DesktopAgent {
                         endReason = "done"
                         lastRequest = request; lastCalls = replayable
                         let summary = handedOver ? done : Self.withMissing(done, steps: steps)
+                        var checked: DesktopEndCheck.Result = .notRun
+                        if case .end(let found) = verdict { checked = found }
+                        var ended: DesktopAgentResult
                         if !handedOver, let shortfall = Self.shortfall(of: finishedOutcome) {
-                            return DesktopAgentResult(kind: .failed, path: path, summary: summary, resumable: true, shortfall: shortfall)
+                            ended = DesktopAgentResult(kind: .failed, path: path, summary: summary, resumable: true, shortfall: shortfall)
+                        } else if !handedOver, finishedOutcome == "failed" {
+                            ended = DesktopAgentResult(kind: .failed, path: path, summary: summary, resumable: true)
+                        } else {
+                            ended = DesktopAgentResult(kind: .done, path: path, summary: summary)
                         }
-                        if !handedOver, finishedOutcome == "failed" {
-                            return DesktopAgentResult(kind: .failed, path: path, summary: summary, resumable: true)
-                        }
-                        return DesktopAgentResult(kind: .done, path: path, summary: summary)
+                        ended.check = checked
+                        return ended
                     }
                 }
-                if outcome.stopReason == "refusal" { return DesktopAgentResult(kind: .failed, path: path, summary: "The model declined this request.") }
+                if outcome.stopReason == "refusal" { return Self.errorResult(path: path, "The model declined this request.") }
                 if turnResults.isEmpty {
-                    return DesktopAgentResult(kind: .done, path: path, summary: Self.withMissing(lastText.isEmpty ? "Done." : lastText, steps: steps))
+                    // A turn with text and no calls ends the task at once. After actions nobody checked the screen, so the text is
+                    // the summary and the check did not run. With no actions it is an answer.
+                    var ended = DesktopAgentResult(kind: .done, path: path, summary: Self.withMissing(lastText.isEmpty ? "Done." : lastText, steps: steps))
+                    ended.check = lastActionTurn == nil && !lastText.isEmpty ? .passed : .notRun
+                    return ended
                 }
             } else {
                 finished = nil
@@ -1031,6 +1108,7 @@ package final class DesktopAgent {
                 settled = result
             }
             let next = await readTree(label: "tree read")
+            if turnResults.contains(where: Self.isActing) { lastActionTurn = turn }
             let pictureChanged: Bool? = settled.flatMap { $0.outcome == .noSource ? nil : $0.changed }
             noteUnchanged(tree: next.shown, pictureChanged: pictureChanged)
             var before = lastState
@@ -1060,6 +1138,7 @@ package final class DesktopAgent {
             block.extras = turnResults.compactMap { result in
                 result.outcome.image.map { DesktopPicture.sniffed($0, caption: result.outcome.text) }
             }
+            screenSeen = next.failure == nil || block.picture != nil
             timing.add("screen", since: taking, note: block.picture.map { "\($0.data.count / 1024) KB" } ?? "no picture")
             record.picture = now().timeIntervalSince(taking)
             let stored = turnResults.map { result -> DesktopMessage.Result in
@@ -1089,6 +1168,13 @@ package final class DesktopAgent {
     // MARK: Ending early, and spending
 
     /// Builds the end of a request that did not finish, in one place, and keeps what "continue" needs. Nothing here calls the model.
+    /// An end the code wrote for a request that could not run: the card says why, in writing.
+    static func errorResult(path: String, _ message: String) -> DesktopAgentResult {
+        var result = DesktopAgentResult(kind: .failed, path: path, summary: message)
+        result.early = .error(message: message)
+        return result
+    }
+
     private func ending(_ reason: DesktopEnding.Reason, path: String, lastText: String) -> DesktopAgentResult {
         let made = !runLines.isEmpty || !steps.isEmpty
         let text = DesktopEnding.make(reason, steps: steps, recent: recentTitles, lastText: lastText, resumable: made)
@@ -1109,23 +1195,31 @@ package final class DesktopAgent {
             lastRequest = currentRequest
             resumeRecord = DesktopResume(request: currentRequest, steps: steps, actions: runLines, reason: why, at: now())
         }
-        return DesktopAgentResult(kind: kind, path: path, summary: text.summary, headline: text.headline, resumable: made)
+        var result = DesktopAgentResult(kind: kind, path: path, summary: text.summary, headline: text.headline, resumable: made)
+        switch reason {
+        case .stopped: result.stopper = stoppedBy
+        case .stuck(let because): result.early = .noProgress(why: because)
+        case .failure(let message): result.early = .error(message: message)
+        }
+        return result
     }
-
-    package static let deferredDoneText = "Not finished yet: check the current screen at the end of this message against the request. Then call done again with outcome done, partial, wrong_result, not_found or failed, or fix what is off."
 
     /// Calls that only read or answer, so a done next to them needs no check.
     private static let nonActing: Set<String> = ["done", "wait", "screenshot", "capture", "list_windows", "read_window", "read_text",
                                                  "steps", "update_task", "draw", "element_at", "ask_main_agent", "hand_over", "trigger_rule"]
 
-    /// A done with outcome "done" (or none) in a turn where another call acted is held once. Reads, steps and drawings are not actions.
-    static func shouldDeferDone(outcome: String?, results: [DesktopMessage.Result]) -> Bool {
-        guard outcome == nil || outcome == "done" else { return false }
-        return results.contains { result in
-            guard !result.outcome.isError, !nonActing.contains(result.call.name) else { return false }
-            if result.call.name == "menu_bar" { return (result.call.args["name"] as? String)?.isEmpty == false }
-            return true
-        }
+    /// Whether a call changed something. Reads, steps and drawings are not actions, and neither is a call that failed.
+    static func isActing(_ result: DesktopMessage.Result) -> Bool {
+        guard !result.outcome.isError, !nonActing.contains(result.call.name) else { return false }
+        if result.call.name == "menu_bar" { return (result.call.args["name"] as? String)?.isEmpty == false }
+        return true
+    }
+
+    /// An action that ran before the done in the same assistant message. Its result did not exist when the request was sent, so the
+    /// screen the model looked at is from before it. Calls after a done are skipped and do not count.
+    static func actedBeforeDone(results: [DesktopMessage.Result]) -> Bool {
+        guard let index = results.firstIndex(where: { $0.call.name == "done" }) else { return false }
+        return results[..<index].contains(where: isActing)
     }
 
     /// A press, click or hover that returned success while the tree and the picture stayed the same did not visibly do anything. The
@@ -1212,6 +1306,12 @@ package final class DesktopAgent {
         }
     }
 
+    /// The folder name of "Opened Downloads in Finder.", for the check of the Finder window's title.
+    static func openedFolder(from text: String) -> String? {
+        guard text.hasPrefix("Opened "), text.hasSuffix(" in Finder.") else { return nil }
+        return String(text.dropFirst("Opened ".count).dropLast(" in Finder.".count))
+    }
+
     /// The failure line of a fast-path request. Typing into a password field is refused with its own sentence.
     private static func fastFailure(_ result: DesktopToolResult, _ call: DesktopToolCall) -> String {
         if call.name == "type_text", result.text.contains("password field") { return "I don't type into password fields." }
@@ -1267,6 +1367,7 @@ package final class DesktopAgent {
             let summary = (call.args["summary"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Done."
             finished = summary
             finishedOutcome = call.args["outcome"] as? String
+            finishedCheck = (call.args["check"] as? String) ?? ""
             return DesktopToolResult(text: "ok", finished: summary)
         }
         let target = await screen.target(of: call)

@@ -29,10 +29,11 @@ package enum DesktopEnding {
             lead = "Stopped."
             headline = place.isEmpty ? "Stopped" : "Stopped at \(place)"
         case .stuck(let why):
-            lead = place.isEmpty ? "I stopped because \(why)." : "I stopped at step \(place) because \(why)."
+            let because = why.hasSuffix(".") ? why : why + "."
+            lead = "Stopped because nothing changed on screen: \(because)"
             headline = place.isEmpty ? "Stuck" : "Stuck at \(place)"
         case .failure(let message):
-            lead = message.hasSuffix(".") ? message : message + "."
+            lead = "Stopped because of an error: " + (message.hasSuffix(".") ? message : message + ".")
             headline = place.isEmpty ? "Something went wrong" : "Stopped at \(place)"
         }
         var parts = [lead]
