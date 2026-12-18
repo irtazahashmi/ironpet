@@ -139,6 +139,31 @@ final class IronPetWindowTests: XCTestCase {
                        IronPetPanel.minimumSize)
     }
 
+    func testAClosedWindowReleasesItsViewsAndOpeningItBuildsThemAgainAtTheSameFrame() throws {
+        try CISkip.unlessLocal()
+        let panel = panel()
+        panel.show(near: CGRect(x: 400, y: 400, width: 100, height: 100))
+        XCTAssertNotNil(panel.contentViewController)
+        let frame = panel.frame
+        panel.close()
+        panel.releaseContent() // close() does this on the next run loop turn
+        XCTAssertNil(panel.contentViewController, "a closed window keeps no SwiftUI tree")
+        XCTAssertEqual(panel.frame, frame)
+        panel.makeKeyAndOrderFront(nil)
+        XCTAssertNotNil(panel.contentViewController)
+        XCTAssertEqual(panel.frame, frame)
+        panel.close()
+    }
+
+    func testAnOpenWindowKeepsItsViews() throws {
+        try CISkip.unlessLocal()
+        let panel = panel()
+        panel.show(near: .zero)
+        panel.releaseContent()
+        XCTAssertNotNil(panel.contentViewController)
+        panel.close()
+    }
+
     private func panel() -> IronPetPanel {
         IronPetPanel(model: IronPetWindowModel(), session: nil, content: EmptyView())
     }

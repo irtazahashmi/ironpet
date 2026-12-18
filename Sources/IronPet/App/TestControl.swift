@@ -75,6 +75,8 @@ final class TestControl {
     var buildBrief: ((Brief.Kind) -> Brief?)?
     /// The ironpet window: visible, section, whether Today is listed and which page it shows.
     var windowState: (() -> [String: Any])?
+    /// Closes the ironpet window (`which` "ironpet") or the Settings window ("settings"), as the close button does.
+    var closeWindow: ((_ which: String) -> Void)?
     /// Presses a Today row, as a click would.
     var openBrief: ((Brief.Target) -> Void)?
     /// Voice mode, for `/test/voice-mode/*`. It runs on test doubles: no microphone, no speech server.
@@ -378,6 +380,10 @@ final class TestControl {
                 return Self.encode(["ok": false, "error": "kind must be brief or recap"])
             }
             return Self.encode(Self.json(brief))
+        case ("POST", "/test/close-window"):
+            // For memory runs: the workload closes and reopens windows, as a user does.
+            closeWindow?(body["which"] as? String ?? "ironpet")
+            return Self.encode(windowState?() ?? [:])
         case ("GET", "/test/window"):
             return Self.encode(windowState?() ?? [:])
         case ("POST", "/test/today/open"):

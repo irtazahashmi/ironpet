@@ -136,7 +136,7 @@ private struct PetThumb: View {
         .frame(width: 32, height: 35)
         .task(id: sprite ?? "") {
             let sprite = sprite
-            frame = await Task.detached { Atlas.loadDefault(sprite: sprite)?.frame(.idle, 0) }.value
+            frame = await Task.detached { Atlas.loadDefault(sprite: sprite)?.frame(.idle, 0).flatMap { Atlas.detachedCopy(of: $0) } }.value
         }
     }
 }

@@ -22,6 +22,8 @@ final class IronPetPanel: NSPanel {
     private let model: IronPetWindowModel
     private let session: ChatViewModel?
     private var observers: [NSObjectProtocol] = []
+    /// Builds the SwiftUI content again after `releaseContent()`.
+    private var makeHost: () -> NSViewController = { NSViewController() }
 
     init<Content: View>(model: IronPetWindowModel, session: ChatViewModel?, content: Content) {
         self.model = model
@@ -42,9 +44,13 @@ final class IronPetPanel: NSPanel {
         isMovableByWindowBackground = true
         hasShadow = true
         minSize = Self.minimumSize
-        let host = NSHostingController(rootView: content.ignoresSafeArea())
-        host.sizingOptions = []
-        contentViewController = host
+        let rootView = content.ignoresSafeArea()
+        makeHost = {
+            let host = NSHostingController(rootView: rootView)
+            host.sizingOptions = []
+            return host
+        }
+        contentViewController = makeHost()
         setContentSize(Self.savedSize)
         centerWindowButtons()
         let center = NotificationCenter.default
@@ -228,6 +234,35 @@ final class IronPetPanel: NSPanel {
         guard wasVisible else { return }
         onVisibilityChange?(false)
         onClose?()
+        // A closed window keeps its whole view graph and layer backing stores otherwise (tens of megabytes). The models
+        // behind it (chat, draft, section, size) live outside it, so opening it again rebuilds the same state.
+        // Auto-hide keeps it (it sets `autoHidden` right after `close()`), so view state such as scroll position survives.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.autoHidden else { return }
+            self.releaseContent()
+        }
+    }
+
+    /// Drops the SwiftUI content of a window that is not on screen. `restoreContent()` puts it back.
+    func releaseContent() {
+        guard !isVisible, !isMiniaturized, contentViewController != nil else { return }
+        let saved = frame
+        contentViewController = nil
+        setFrame(saved, display: false)
+    }
+
+    /// Builds the content again when the window was closed and released it.
+    func restoreContent() {
+        guard contentViewController == nil else { return }
+        let saved = frame
+        contentViewController = makeHost()
+        setFrame(saved, display: false)
+        centerWindowButtons()
+    }
+
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        restoreContent()
+        super.makeKeyAndOrderFront(sender)
     }
 
     /// Below the pet when there is room, otherwise above it; always clamped to the pet's screen, and no larger than it

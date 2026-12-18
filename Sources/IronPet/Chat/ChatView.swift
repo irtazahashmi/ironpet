@@ -1948,7 +1948,7 @@ struct PetAvatar: View {
         if let cache, cache.sprite == sprite { return cache.image }
         var image: NSImage?
         if let frame = Atlas.loadDefault(sprite: sprite)?.rows.first?.first,
-           let face = frame.cropping(to: CGRect(x: 34, y: 36, width: 124, height: 112)) {
+           let face = Atlas.detachedCopy(of: frame, cropping: CGRect(x: 34, y: 36, width: 124, height: 112)) {
             image = NSImage(cgImage: face, size: NSSize(width: 124, height: 112))
         }
         cache = (sprite, image)
