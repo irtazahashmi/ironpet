@@ -91,6 +91,7 @@ struct DesktopAgentSettings: View {
             Toggle("Element list with the screen", isOn: Binding(get: { control.elementList }, set: { on in update { $0.elementList = on } }))
             Text("Each step sends the model a list of the front window's buttons, fields and texts with the picture. Turn it off to compare how the helper does with the picture alone.")
                 .font(.caption).foregroundStyle(.secondary)
+            DesktopStatusLabelRow(isOn: Binding(get: { control.showStatusLabel }, set: { on in update { $0.showStatusLabel = on } }))
             DesktopTaskLimitRow(limit: control.taskLimit) { next in update { $0.taskLimit = next } }
             Stepper(value: Binding(get: { control.agentEndPauseSeconds }, set: { value in update { $0.agentEndPauseSeconds = value } }),
                     in: Config.DesktopControl.agentEndPauseRange, step: 0.1) {
@@ -151,6 +152,17 @@ struct DesktopAgentSettings: View {
     }
 }
 
+
+/// Settings → Desktop agent: the label under the flame. Off hides it with the action texts that always showed before.
+struct DesktopStatusLabelRow: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle("Show status under the flame", isOn: $isOn)
+        Text("A few words under the flame say what the helper is doing, including the button it is about to click. Turn it off to hide them. Notices and cards show either way.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+}
 
 /// Settings → Desktop agent: the money limit of one task. A toggle and a dollar field. The field takes "25", "25.50" or "$7"; anything
 /// else puts the last amount back. Off keeps the amount.

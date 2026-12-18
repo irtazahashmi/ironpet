@@ -12,6 +12,12 @@ final class DesktopMarker {
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
     /// True while the flame or an outline is showing.
     private(set) var lanternShown = false
+    /// The one label under the flame (`DesktopStatusLabel`). Nil hides it.
+    private var statusText: String?
+    /// Areas the label keeps out of: the cards and the task chip, in global top-left points.
+    private var statusAvoid: [DesktopRect] = []
+    /// Where the flame last went for a pointer action, so the label never covers it.
+    private var targetPoint: DesktopPoint?
 
     /// The shape of the flying companion and where it rests beside the pet (AppKit screen coordinates). It starts there and flies back.
     private var companion = Config.DesktopCompanion.flame
@@ -19,6 +25,7 @@ final class DesktopMarker {
 
     func setCompanion(_ shape: Config.DesktopCompanion, home point: CGPoint?) {
         home = point
+        defer { updateStatus() }
         if shape != companion {
             companion = shape
             canvas.setCompanion(shape)
@@ -67,6 +74,40 @@ final class DesktopMarker {
         lanternShown = true
         canvas.home = home.map { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) }
         canvas.flyFlame(to: local(point), duration: reduceMotion ? 0 : 0.2, fade: reduceMotion)
+        targetPoint = point
+        if !panel.isVisible { panel.orderFrontRegardless() }
+        updateStatus()
+    }
+
+    /// Sets the words under the flame, or hides them. The label is the existing one in the overlay, so it never takes a click.
+    func setStatus(_ text: String?, avoid: [DesktopRect]) {
+        statusText = text.flatMap { $0.isEmpty ? nil : $0 }
+        statusAvoid = avoid
+        updateStatus()
+    }
+
+    /// Places the label under the flame wherever it is: at its rest by the pet, beside the pointer or flying between them.
+    private func updateStatus() {
+        guard let text = statusText else {
+            canvas.setStatus(nil, frame: nil)
+            if !lanternShown, !canvas.isFlyingHome { panel?.orderOut(nil) }
+            return
+        }
+        let panel = ensurePanel()
+        canvas.home = home.map { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) }
+        guard let anchor = canvas.statusAnchor else {
+            canvas.setStatus(nil, frame: nil)
+            return
+        }
+        // The flame in global top-left points, 24 x 28 around its anchor.
+        let center = DesktopPoint(x: Double(anchor.x + origin.x), y: Double(mainHeight - anchor.y - origin.y))
+        let flame = DesktopRect(x: center.x - 12, y: center.y - 14, width: 24, height: 28)
+        let screens = NSScreen.screens.map { DesktopRect(x: $0.frame.minX, y: mainHeight - $0.frame.maxY, width: $0.frame.width, height: $0.frame.height) }
+        let display = screens.first { $0.contains(center) } ?? screens.first ?? DesktopRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = DesktopPoint(x: Double(DesktopOverlayCanvas.statusWidth(of: text)), y: Double(DesktopOverlayCanvas.statusHeight))
+        let target = lanternShown && !canvas.isFlyingHome ? targetPoint : nil
+        let frame = DesktopStatusPlacement.frame(flame: flame, size: size, target: target, display: display, avoid: statusAvoid)
+        canvas.setStatus(text, frame: local(frame))
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
@@ -81,7 +122,7 @@ final class DesktopMarker {
             }
         }
         lanternShown = true
-        canvas.show(shape(highlight.shape), label: highlight.label, drop: highlight.drop.map(shape), effect: highlight.effect, calm: reduceMotion)
+        canvas.show(shape(highlight.shape), drop: highlight.drop.map(shape), effect: highlight.effect, calm: reduceMotion)
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
@@ -91,13 +132,15 @@ final class DesktopMarker {
         // The companion flies back to the pet; with Reduce Motion it fades where it is.
         if reduceMotion { canvas.reset() } else { canvas.flyHome(duration: 0.25) }
         lanternShown = false
+        targetPoint = nil
+        updateStatus()
         guard canvas.isFlyingHome else {
-            panel?.orderOut(nil)
+            if statusText == nil { panel?.orderOut(nil) }
             return
         }
         // The panel stays up until the flight home ends.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            guard let self, !self.lanternShown else { return }
+            guard let self, !self.lanternShown, self.statusText == nil else { return }
             self.panel?.orderOut(nil)
         }
     }
@@ -140,7 +183,10 @@ final class DesktopOverlayCanvas: NSView {
         dropOutline.lineDashPattern = [6, 4]
         dropOutline.fillColor = nil
         outline.lineDashPattern = nil
-        labelBack.backgroundColor = NSColor(white: 0.1, alpha: 0.92).cgColor
+        // Black at 85 % with a 1 pt white border at 20 %, and 12 pt semibold white text.
+        labelBack.backgroundColor = NSColor.black.withAlphaComponent(0.85).cgColor
+        labelBack.borderColor = NSColor.white.withAlphaComponent(0.2).cgColor
+        labelBack.borderWidth = 1
         labelBack.cornerRadius = 7
         labelBack.opacity = 0
         label.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
@@ -191,7 +237,7 @@ final class DesktopOverlayCanvas: NSView {
         }
     }
 
-    func show(_ shape: Shape, label text: String, drop: Shape?, effect: DesktopHighlight.Effect, calm: Bool) {
+    func show(_ shape: Shape, drop: Shape?, effect: DesktopHighlight.Effect, calm: Bool) {
         let (path, frame) = path(for: shape)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -204,21 +250,42 @@ final class DesktopOverlayCanvas: NSView {
             dropOutline.opacity = 0
         }
         if effect == .drag { outline.lineDashPattern = [6, 4]; outline.fillColor = nil } else { outline.lineDashPattern = nil; outline.fillColor = orange.withAlphaComponent(0.10).cgColor }
-        let width = min(260, CGFloat(text.count) * 7 + 18)
         applyScale()
-        label.string = text
-        label.frame = CGRect(x: 9, y: 4, width: width - 18, height: 16)
-        labelBack.bounds = CGRect(x: 0, y: 0, width: width, height: 24)
-        // Right of the target when it fits, else below it, so the label never covers the outline.
-        if frame.maxX + 8 + width + 4 <= bounds.width {
-            labelBack.position = CGPoint(x: frame.maxX + 8 + width / 2, y: min(frame.midY, bounds.height - 16))
-        } else {
-            let x = min(max(frame.minX + width / 2, width / 2 + 4), bounds.width - width / 2 - 4)
-            labelBack.position = CGPoint(x: x, y: frame.minY >= 36 ? frame.minY - 18 : frame.maxY + 18)
-        }
-        labelBack.opacity = text.isEmpty ? 0 : 1
         CATransaction.commit()
         if effect == .click { ripple(at: CGPoint(x: frame.midX, y: frame.midY), calm: calm) }
+    }
+
+    static let statusHeight: CGFloat = 24
+
+    /// The pill's width for a text: the measured width of the text and 9 pt of padding on each side.
+    static func statusWidth(of text: String) -> CGFloat {
+        let width = (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width
+        return ceil(width) + 18
+    }
+
+    /// Where the label hangs from: the flame's rest, or the pet's resting spot while the flame is home. Nil with neither.
+    var statusAnchor: CGPoint? { flamePoint ?? home }
+
+    /// Draws the label in `frame` (canvas coordinates), or hides it. It is one static-text element for VoiceOver and never announces.
+    func setStatus(_ text: String?, frame: CGRect?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard let text, let frame else {
+            labelBack.opacity = 0
+            setAccessibilityElement(false)
+            return
+        }
+        applyScale()
+        label.string = text
+        label.frame = CGRect(x: 9, y: 4, width: frame.width - 18, height: 16)
+        labelBack.bounds = CGRect(x: 0, y: 0, width: frame.width, height: frame.height)
+        labelBack.position = CGPoint(x: frame.midX, y: frame.midY)
+        labelBack.opacity = 1
+        setAccessibilityElement(true)
+        setAccessibilityRole(.staticText)
+        setAccessibilityLabel("Desktop helper status")
+        setAccessibilityValue(text)
     }
 
     private func ripple(at point: CGPoint, calm: Bool) {
@@ -357,7 +424,7 @@ final class DesktopOverlayCanvas: NSView {
         out.fromValue = 1
         out.toValue = 0
         out.duration = 0.15
-        for item in [outline, dropOutline, labelBack] { item.opacity = 0; item.add(out, forKey: "out") }
+        for item in [outline, dropOutline] { item.opacity = 0; item.add(out, forKey: "out") }
         CATransaction.commit()
     }
 
@@ -392,7 +459,7 @@ final class DesktopOverlayCanvas: NSView {
         isFlyingHome = false
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for item in [outline, dropOutline, labelBack, flame] { item.opacity = 0; item.removeAllAnimations() }
+        for item in [outline, dropOutline, flame] { item.opacity = 0; item.removeAllAnimations() }
         flamePoint = nil
         CATransaction.commit()
     }

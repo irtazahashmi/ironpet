@@ -242,6 +242,8 @@ package final class DesktopAgent {
         didSet { if waitRunning != oldValue { onWaiting(waitRunning) } }
     }
     package var onWaiting: (Bool) -> Void = { _ in }
+    /// What the label under the flame says now. Called at each change: before a model request, before each call and when a wait starts.
+    package var onStatusState: (DesktopStatusState) -> Void = { _ in }
     /// Sentences the user said while the request ran, until the model has read them.
     private var spoken: [DesktopSpoken] = []
     /// The user's own words of this request, without the note about early actions.
@@ -999,6 +1001,7 @@ package final class DesktopAgent {
             replyUnread = false
             setRunning(.thinking)
             onStatus("Thinking")
+            onStatusState(lastActionTurn == turn - 1 && turn > 1 ? .checking : .thinking)
             // The count of the request before is of a history that no longer exists once it is folded: the estimate governs until the next report.
             if await compactIfNeeded(&history, provider: provider, reportedPrompt: lastPrompt, screenEstimate: lastScreenEstimate, turn: turn) { lastPrompt = nil }
             if stopped { return ending(.stopped, path: path, lastText: lastText) }
@@ -1389,6 +1392,7 @@ package final class DesktopAgent {
             return DesktopToolResult(text: "ok", finished: summary)
         }
         let target = await screen.target(of: call)
+        onStatusState(.acting(call, label: target.label, secure: target.secure))
         if let point = target.point, !DesktopPointerCompanion.movesPointer(call.name) { showMarker(point) }
         showTarget(DesktopHighlightPlan.plan(call: call, target: target, frame: target.frame, dropFrame: target.dropFrame, dropPoint: target.dropPoint))
         onPresence(DesktopPresence.acting(call))
@@ -1509,6 +1513,7 @@ package final class DesktopAgent {
         guard screen.unavailable == nil else { return DesktopToolResult(text: "error: \(screen.unavailable ?? "")", isError: true) }
         setRunning(.acting)
         onStatus("Waiting…")
+        onStatusState(.waiting(until: wait.until))
         waiting = true
         waitRunning = true
         showMarker(nil)

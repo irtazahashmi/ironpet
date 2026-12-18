@@ -16,7 +16,7 @@ package enum DesktopStepTitle {
             let host = host(of: call.args["url"] as? String ?? "")
             return host.isEmpty ? "Opening a page" : "Opening \(host)"
         case "press", "click":
-            return shown.isEmpty ? "Pressing a button" : "Pressing \u{201C}\(shown)\u{201D}"
+            return shown.isEmpty ? "Clicking a button" : "Clicking \u{201C}\(shown)\u{201D}"
         case "focus":
             return shown.isEmpty ? "Selecting a field" : "Selecting \u{201C}\(shown)\u{201D}"
         case "set_value", "type_text":

@@ -57,25 +57,25 @@ final class DesktopLanternPicturesTests: XCTestCase {
             // Coordinates below are from the top-left; the canvas is from the bottom-left.
             func rect(_ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ height: CGFloat) -> CGRect { CGRect(x: x, y: height - y - h, width: w, height: h) }
             try highlightPicture("20-outline-and-label", dark: dark, folder: folder) { canvas, height in
-                canvas.show(.outline(rect(500, 9, 90, 26, height)), label: "Pressing \u{201C}New event\u{201D}", drop: nil, effect: .none, calm: false)
+                canvas.show(.outline(rect(500, 9, 90, 26, height)), drop: nil, effect: .none, calm: false)
                 canvas.flyFlame(to: CGPoint(x: 590, y: height - 22), duration: 0, fade: false)
             }
             try highlightPicture("21-click-ripple-sparks", dark: dark, folder: folder) { canvas, height in
-                canvas.show(.outline(rect(500, 9, 90, 26, height)), label: "Pressing \u{201C}New event\u{201D}", drop: nil, effect: .click, calm: false)
+                canvas.show(.outline(rect(500, 9, 90, 26, height)), drop: nil, effect: .click, calm: false)
                 canvas.flyFlame(to: CGPoint(x: 545, y: height - 22), duration: 0, fade: false)
             }
             try highlightPicture("22-ember-trail", dark: dark, folder: folder) { canvas, height in
                 canvas.flyFlame(to: CGPoint(x: 120, y: height - 300), duration: 0, fade: false)
-                canvas.show(.outline(rect(40, 330, 300, 28, height)), label: "Typing into \u{201C}Title\u{201D}", drop: nil, effect: .typing, calm: false)
+                canvas.show(.outline(rect(40, 330, 300, 28, height)), drop: nil, effect: .typing, calm: false)
                 canvas.flyFlame(to: CGPoint(x: 54, y: height - 344), duration: 0.2, fade: false)
             }
             try highlightPicture("23-drag-outlines", dark: dark, folder: folder) { canvas, height in
-                canvas.show(.outline(rect(40, 120, 120, 36, height)), label: "Dragging \u{201C}Team catch-up\u{201D}", drop: .outline(rect(300, 220, 140, 40, height)),
+                canvas.show(.outline(rect(40, 120, 120, 36, height)), drop: .outline(rect(300, 220, 140, 40, height)),
                             effect: .drag, calm: false)
                 canvas.flyFlame(to: CGPoint(x: 100, y: height - 138), duration: 0, fade: false)
             }
             try highlightPicture("24-ring-at-a-point", dark: dark, folder: folder) { canvas, height in
-                canvas.show(.ring(CGPoint(x: 400, y: height - 250)), label: "Clicking on the screen", drop: nil, effect: .click, calm: false)
+                canvas.show(.ring(CGPoint(x: 400, y: height - 250)), drop: nil, effect: .click, calm: false)
                 canvas.flyFlame(to: CGPoint(x: 400, y: height - 250), duration: 0, fade: false)
             }
         }

@@ -233,6 +233,7 @@ final class DesktopAgentController {
         agent.onStatus = { [weak self] status in self?.working(status) }
         agent.onCostNotice = { [weak self] text in self?.costNotice(text) }
         agent.onTask = { [weak self] task in self?.taskChanged(task) }
+        agent.onStatusState = { [weak self] state in self?.statusState(state) }
         agent.onPresence = { [weak self] presence in
             self?.stepPresence = presence
             self?.refresh()
@@ -454,6 +455,7 @@ final class DesktopAgentController {
     /// Desktop mode waits for the next request: the avatar shows the Listening look.
     private func showListening() {
         guard mode.isOn || followUp != nil else { return goIdle() }
+        if !cardHolding { statusState(.listening) }
         model.mode = .listening
         model.title = "Listening"
         model.detail = ""
@@ -1114,6 +1116,7 @@ final class DesktopAgentController {
     private func endRequest(_ outcome: DesktopRequestOutcome?, startedByChat: Bool = false) -> TimeInterval {
         screenFeed?.taskEnded()
         guard let outcome else { return 0 }
+        statusState(.ended(outcome.reason, check: outcome.check))
         guard let notice = DesktopEndNotice.notice(for: outcome) else { return 0 }
         let context = DesktopEndNotice.SpeakContext(
             speechOn: config().speech.canSpeak, quiet: quietReason() != nil, voiceModeActive: voiceModeActive(),
@@ -1387,6 +1390,7 @@ final class DesktopAgentController {
     }
 
     private func goIdle() {
+        clearStatus()
         model.mode = .listening
         model.canRetry = false
         model.canResume = false
@@ -1413,6 +1417,37 @@ final class DesktopAgentController {
     /// The card's area in screen points, which a drawing keeps out of.
     /// The side of the pointer the flame sits on, kept so a small move does not flip it.
     private var flameSide: DesktopHelperSide?
+
+    // MARK: The label under the flame
+
+    private var statusThrottle = DesktopStatusThrottle()
+    private var statusDueTask: Task<Void, Never>?
+
+    /// The state of the helper as a few words under the flame. Each text stays at least 0.6 s and the latest wins; an end shows at once.
+    /// It costs no model call and no screenshot, and the setting hides every text, the action texts included.
+    private func statusState(_ state: DesktopStatusState) {
+        guard config().desktopControl.showStatusLabel else { return clearStatus() }
+        guard let text = DesktopStatusLabel.text(for: state) else { return }
+        var immediate = false
+        if case .ended = state { immediate = true }
+        if let shown = statusThrottle.offer(text, at: Date(), immediate: immediate) {
+            statusDueTask?.cancel()
+            marker.setStatus(shown, avoid: cardArea())
+        } else if let due = statusThrottle.nextDue {
+            statusDueTask?.cancel()
+            statusDueTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(max(0, due.timeIntervalSinceNow) * 1_000_000_000) + 20_000_000)
+                guard !Task.isCancelled, let self else { return }
+                if let next = self.statusThrottle.due(at: Date()) { self.marker.setStatus(next, avoid: self.cardArea()) }
+            }
+        }
+    }
+
+    private func clearStatus() {
+        statusDueTask?.cancel()
+        statusThrottle.clear()
+        marker.setStatus(nil, avoid: [])
+    }
 
     /// The service is about to move the real pointer to `point` (global top-left points). The flame flies beside it.
     func pointerMoved(_ point: DesktopPoint) {

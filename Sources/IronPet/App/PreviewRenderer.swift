@@ -62,6 +62,17 @@ enum PreviewRenderer {
             renderMeetingBubble(to: dir)
             return
         }
+        // The label under the flame at rest and by the pointer, and the Show status row, light and dark.
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "status-label" {
+            renderStatusLabel(to: dir)
+            for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+                for (name, on) in [("on", true), ("off", false)] {
+                    render(Form { Section { DesktopStatusLabelRow(isOn: .constant(on)) } }.formStyle(.grouped).frame(width: 560, height: 130).panel(), to: dir,
+                           "settings-status-label-\(name)" + suffix, scheme: scheme)
+                }
+            }
+            return
+        }
         // The Money limit per task row of Settings → Desktop agent, on and off.
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "task-limit" {
             for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
@@ -904,6 +915,39 @@ enum PreviewRenderer {
         <p style="margin:0 0 .6rem">Three checks passed, one is <b>waiting</b>. <a href="https://ironpet.ai">Release notes</a></p>
         <table style="border-collapse:collapse;width:100%"><tr><td>Build</td><td>passed</td></tr><tr><td>Tests</td><td>passed</td></tr><tr><td>Sign</td><td>waiting</td></tr></table>
         """
+
+    /// The one label under the flame on a light and a dark backdrop: at rest by the pet (no flame drawn), beside the pointer with a short
+    /// action text, and with a text cut at 28 characters. Drawn by the overlay's own layers.
+    private static func renderStatusLabel(to dir: URL) {
+        let cases: [(String, String, Bool)] = [
+            ("rest", "Listening", false),
+            ("pointer", "Clicking \u{201C}Send\u{201D}", true),
+            ("cut", DesktopStatusLabel.cut("Clicking \u{201C}Save and continue to the next page\u{201D}"), true),
+        ]
+        for dark in [false, true] {
+            for (name, text, flame) in cases {
+                let size = CGSize(width: 320, height: 120)
+                let canvas = DesktopOverlayCanvas(frame: CGRect(origin: .zero, size: size))
+                canvas.still = true
+                let center = CGPoint(x: 160, y: 80)
+                if flame { canvas.flyFlame(to: CGPoint(x: center.x - 14, y: center.y - 14), duration: 0, fade: false) } else { canvas.home = center }
+                let width = DesktopOverlayCanvas.statusWidth(of: text)
+                let anchor = canvas.statusAnchor ?? center
+                canvas.setStatus(text, frame: CGRect(x: anchor.x - width / 2, y: anchor.y - 14 - 6 - DesktopOverlayCanvas.statusHeight,
+                                                     width: width, height: DesktopOverlayCanvas.statusHeight))
+                guard let context = CGContext(data: nil, width: 640, height: 240, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
+                context.setFillColor(dark ? CGColor(gray: 0.11, alpha: 1) : CGColor(gray: 0.95, alpha: 1))
+                context.fill(CGRect(x: 0, y: 0, width: 640, height: 240))
+                context.scaleBy(x: 2, y: 2)
+                canvas.layer?.render(in: context)
+                guard let image = context.makeImage() else { continue }
+                let file = dir.appendingPathComponent("desktop-status-label-\(name)" + (dark ? "" : "-light") + ".png")
+                try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: file)
+                print("wrote \(file.path)")
+            }
+        }
+    }
 
     private static func render(_ view: some View, to dir: URL, _ name: String, scheme: ColorScheme = .dark) {
         guard let rep = snapshot(view, scheme: scheme) else { return }

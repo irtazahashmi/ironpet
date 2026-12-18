@@ -114,7 +114,7 @@ final class DesktopLanternTests: XCTestCase {
     func testStepTitlesAreDerivedFromTheCall() async {
         XCTAssertEqual(DesktopStepTitle.title(for: call("open_app", ["name": "Calendar"])), "Opening Calendar")
         XCTAssertEqual(DesktopStepTitle.title(for: call("open_url", ["url": "https://www.apple.com/mac/?x=1"])), "Opening apple.com")
-        XCTAssertEqual(DesktopStepTitle.title(for: call("press", ["id": 4]), label: "Save"), "Pressing \u{201C}Save\u{201D}")
+        XCTAssertEqual(DesktopStepTitle.title(for: call("press", ["id": 4]), label: "Save"), "Clicking \u{201C}Save\u{201D}")
         XCTAssertEqual(DesktopStepTitle.title(for: call("scroll", ["direction": "up"])), "Scrolling up")
         XCTAssertEqual(DesktopStepTitle.title(for: call("key", ["combo": "cmd+t"])), "Pressing cmd+t")
     }
@@ -149,7 +149,7 @@ final class DesktopLanternTests: XCTestCase {
         let target = DesktopTarget(point: frame.center, label: "Save", frame: frame)
         let plan = DesktopHighlightPlan.plan(call: call("press", ["id": 1]), target: target, frame: frame)
         XCTAssertEqual(plan?.shape, .outline(frame))
-        XCTAssertEqual(plan?.label, "Pressing \u{201C}Save\u{201D}")
+        XCTAssertEqual(plan?.label, "Clicking \u{201C}Save\u{201D}")
         XCTAssertEqual(plan?.effect, .click, "a click gets a ripple and sparks")
     }
 
@@ -334,7 +334,7 @@ final class DesktopLanternTests: XCTestCase {
         let result = await agent.run(transcript: "go", timing: DesktopTiming())
         XCTAssertEqual(result.kind, .done)
         XCTAssertEqual(screen.performed.map(\.name), ["press"])
-        XCTAssertTrue(titles.contains("Pressing \u{201C}Cancel\u{201D}"), "\(titles)")
+        XCTAssertTrue(titles.contains("Clicking \u{201C}Cancel\u{201D}"), "\(titles)")
         XCTAssertEqual(shown.compactMap { $0 }.first?.shape, .outline(DesktopRect(x: 50, y: 60, width: 100, height: 30)))
         XCTAssertNil(shown.last ?? nil, "the highlight is cleared when the request ends")
     }

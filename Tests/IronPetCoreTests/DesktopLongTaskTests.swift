@@ -183,7 +183,7 @@ final class DesktopLongTaskTests: XCTestCase {
         XCTAssertEqual(provider.histories.count, 4, "the first turn also wrote the steps, so its calls differ from the next ones")
         XCTAssertEqual(result.kind, .failed)
         XCTAssertTrue(result.summary.hasPrefix("Stopped because nothing changed on screen"), result.summary)
-        XCTAssertTrue(result.summary.contains("The last action was: Pressing"), result.summary)
+        XCTAssertTrue(result.summary.contains("The last action was: Clicking"), result.summary)
         XCTAssertEqual(result.headline, "Stuck at 1 of 3: a")
         XCTAssertTrue(result.resumable)
     }

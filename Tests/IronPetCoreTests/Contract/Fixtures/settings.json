@@ -48,6 +48,7 @@
             "companion" : "flame",
             "elementList" : true,
             "enabled" : false,
+            "showStatusLabel" : true,
             "taskLimit" : {
               "dollars" : 10,
               "enabled" : true
@@ -289,6 +290,7 @@
             "companion" : "flame",
             "elementList" : true,
             "enabled" : false,
+            "showStatusLabel" : true,
             "taskLimit" : {
               "dollars" : 10,
               "enabled" : true
@@ -527,6 +529,7 @@
             "companion" : "flame",
             "elementList" : true,
             "enabled" : false,
+            "showStatusLabel" : true,
             "taskLimit" : {
               "dollars" : 10,
               "enabled" : true

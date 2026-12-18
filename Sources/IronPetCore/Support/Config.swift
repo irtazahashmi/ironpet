@@ -417,7 +417,9 @@ package struct Config: Codable, Equatable {
     package struct DesktopControl: Codable, Equatable {
         package init(enabled: Bool = false, agentEndPauseSeconds: Double = DesktopControl.defaultAgentEndPauseSeconds,
                      agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "", actWhileTalking: Bool = true,
-                     companion: DesktopCompanion = .flame, elementList: Bool = true, taskLimit: DesktopTaskLimit = DesktopTaskLimit()) {
+                     companion: DesktopCompanion = .flame, elementList: Bool = true, taskLimit: DesktopTaskLimit = DesktopTaskLimit(),
+                     showStatusLabel: Bool = true) {
+            self.showStatusLabel = showStatusLabel
             self.taskLimit = taskLimit
             self.companion = companion
             self.elementList = elementList
@@ -440,6 +442,7 @@ package struct Config: Codable, Equatable {
             companion = (try? c.decodeIfPresent(DesktopCompanion.self, forKey: .companion)) ?? companion
             elementList = try c.decodeIfPresent(Bool.self, forKey: .elementList) ?? elementList
             taskLimit = (try? c.decodeIfPresent(DesktopTaskLimit.self, forKey: .taskLimit)) ?? taskLimit
+            showStatusLabel = try c.decodeIfPresent(Bool.self, forKey: .showStatusLabel) ?? showStatusLabel
         }
 
         /// The shape of the helper beside the pet. A missing or unknown value is `flame`.
@@ -463,6 +466,8 @@ package struct Config: Codable, Equatable {
         package var elementList = true
         /// A task stops when its estimated cost reaches this amount. On at $10.00 by default; an old config without the key keeps that.
         package var taskLimit = DesktopTaskLimit()
+        /// A few words under the flame say what the helper is doing, the action texts included. Off hides them all; cards and notices show either way.
+        package var showStatusLabel = true
         /// The model the next request uses: `agentModel`, or the provider's default when it is blank.
         package var effectiveAgentModel: String {
             let model = agentModel.trimmingCharacters(in: .whitespacesAndNewlines)
