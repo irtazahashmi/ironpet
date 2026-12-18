@@ -134,6 +134,8 @@ package final class DesktopLiveSession {
     package var cancelRequest: () -> Void = {}
     /// The words heard so far, for the caption.
     package var onCaption: (String) -> Void = { _ in }
+    /// The first words of a sentence that are not the app's own voice. The chat's spoken reply stops here.
+    package var onFirstWords: () -> Void = {}
     /// Whether the words so far answer a question of the main agent, such as a lone "yes". Such a sentence is no request: it ends the
     /// session at the final pause, with no model request, and `onAnswer` gets it.
     package var isAnswer: (String) -> Bool = { _ in false }
@@ -309,6 +311,7 @@ package final class DesktopLiveSession {
                 text = heard
                 if !heardWords, !heard.isEmpty {
                     heardWords = true
+                    onFirstWords()
                     timing.add("first words", since: timing.started, note: String(format: "at %.1f s of audio, decode took %.0f ms", Double(count) / 16_000, now().timeIntervalSince(started) * 1000))
                 }
                 onCaption(heard)

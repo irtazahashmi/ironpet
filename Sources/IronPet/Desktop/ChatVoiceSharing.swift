@@ -57,4 +57,14 @@ final class ChatVoiceSharing {
     /// The user's voice paused the clip, or let it go on. A question that waits keeps it paused.
     func voiceCutPaused() { link.pause() }
     func voiceCutResumed() { if !pausedForQuestion { link.resume() } }
+
+    /// Words of the user arrived. When they are not the app's own voice and the chat reads a message, that message stops for good.
+    /// Never when the chat is not speaking, since any stop of the shared speaker silences the rest of a running turn.
+    /// Returns whether the message was cut.
+    @discardableResult
+    func userWordsHeard(isEcho: Bool) -> Bool {
+        guard !isEcho, link.isSpeaking() else { return false }
+        link.cutMessage()
+        return true
+    }
 }
