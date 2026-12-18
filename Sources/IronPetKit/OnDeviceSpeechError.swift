@@ -7,6 +7,8 @@ package enum OnDeviceSpeechError: LocalizedError, Equatable {
     case failed(String)
     /// The model itself cannot run, even on a short plain sentence. Its files are damaged or incomplete.
     case modelFailed(String)
+    /// The model could not read this text; the model itself works.
+    case textFailed(String)
 
     package var errorDescription: String? {
         switch self {
@@ -15,6 +17,8 @@ package enum OnDeviceSpeechError: LocalizedError, Equatable {
         case .unsupported(let reason):
             return reason
         case .failed(let reason):
+            return "On-device voice failed: \(reason)"
+        case .textFailed(let reason):
             return "On-device voice failed: \(reason)"
         case .modelFailed(let reason):
             return "The on-device speech model cannot run: \(reason). Download it again in Settings, Voice."

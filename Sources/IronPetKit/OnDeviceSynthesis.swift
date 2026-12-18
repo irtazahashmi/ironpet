@@ -52,7 +52,7 @@ package enum OnDeviceSynthesis {
 
     /// Speaks `text` piece by piece. A piece that fails is skipped and the others still play. Nothing is retried. When every piece fails,
     /// `healthCheck` speaks one short plain sentence: if that fails too, the model is at fault and `modelFailed` is thrown, otherwise the
-    /// text was the problem and the error names the length of the first piece that failed.
+    /// text was the problem and `textFailed` names the length of the first piece that failed. Text with nothing to read throws `textFailed` too.
     package static func speak(
         _ text: String,
         limit: Int,
@@ -60,7 +60,7 @@ package enum OnDeviceSynthesis {
         healthCheck: () async throws -> Void
     ) async throws -> Result {
         let pieces = chunks(of: text, limit: limit)
-        guard !pieces.isEmpty else { throw OnDeviceSpeechError.unsupported("There is nothing to read aloud in this text.") }
+        guard !pieces.isEmpty else { throw OnDeviceSpeechError.textFailed("There is nothing to read aloud in this text.") }
         var parts: [Data] = []
         var failures: [Failure] = []
         for piece in pieces {
@@ -82,7 +82,7 @@ package enum OnDeviceSynthesis {
                 throw OnDeviceSpeechError.modelFailed(error.localizedDescription)
             }
             let first = failures[0]
-            throw OnDeviceSpeechError.failed("a piece of \(first.length) characters could not be spoken: \(first.reason)")
+            throw OnDeviceSpeechError.textFailed("a piece of \(first.length) characters could not be spoken: \(first.reason)")
         }
         return Result(audio: join(parts), failures: failures)
     }

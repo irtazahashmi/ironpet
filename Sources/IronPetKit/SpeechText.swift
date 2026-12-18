@@ -76,15 +76,19 @@ package enum SpeechText {
             case .code, .table, .rule:
                 return []
             }
-        }.filter { !$0.isEmpty }
+        }.filter(hasWord)
     }
 
+    /// A sentence with no letter or digit, such as "." or ":" left behind by a removed path, is not read.
+    private static func hasWord(_ text: String) -> Bool { text.contains { $0.isLetter || $0.isNumber } }
+
     /// Inline markdown and HTML removed, the text inside kept: `**bold**`, `__bold__`, `*italic*`, `_italic_`, `~~strike~~`,
-    /// `` `code` ``, `[text](url)` (the text stays), images (dropped) and HTML tags. A marker with no partner, such as one whose
-    /// closing half has not streamed in yet, is removed too. An asterisk or underscore inside a word or standing alone
-    /// ("5 * 3", "snake_case") is prose and stays.
+    /// `[text](url)` (the text stays), images (dropped) and HTML tags. A code span in backticks stays only when it reads as prose,
+    /// one to four plain words of at most 40 characters in all ("`Desktop control`"). A path, a file name, an identifier, a command
+    /// or a hash in backticks is dropped. A marker with no partner, such as one whose closing half has not streamed in yet, is removed
+    /// too. An asterisk or underscore inside a word or standing alone ("5 * 3", "snake_case") is prose and stays.
     package static func stripMarkup(_ text: String) -> String {
-        var result = text
+        var result = stripCodeSpans(text)
         for (pattern, template) in markupPatterns {
             result = pattern.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: template)
         }
@@ -94,7 +98,6 @@ package enum SpeechText {
     private static let markupPatterns: [(NSRegularExpression, String)] = [
         (#"!\[[^\]]*\]\([^)]*\)"#, ""),
         (#"\[([^\]]*)\]\([^)]*\)"#, "$1"),
-        (#"`([^`]*)`"#, "$1"),
         (#"</?[A-Za-z][A-Za-z0-9-]*(?:\s+[\w:-]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))*\s*/?>"#, ""),
         (#"(?<![\w*])\*\*(?=\S)(.+?)(?<=\S)\*\*(?![\w*])"#, "$1"),
         (#"(?<!\w)__(?=\S)(.+?)(?<=\S)__(?!\w)"#, "$1"),
@@ -107,12 +110,62 @@ package enum SpeechText {
         (#"`"#, ""),
     ].map { (try! NSRegularExpression(pattern: $0.0), $0.1) }
 
+    private static let codeSpan = try! NSRegularExpression(pattern: "`([^`]*)`")
+
+    private static func stripCodeSpans(_ text: String) -> String {
+        guard text.contains("`") else { return text }
+        let source = text as NSString
+        var result = ""
+        var last = 0
+        for match in codeSpan.matches(in: text, range: NSRange(location: 0, length: source.length)) {
+            result += source.substring(with: NSRange(location: last, length: match.range.location - last))
+            let inner = source.substring(with: match.range(at: 1))
+            if readsAsProse(inner) { result += inner }
+            last = match.range.location + match.range.length
+        }
+        return result + source.substring(from: last)
+    }
+
+    /// One to four words of letters, with a single inner "-" or apostrophe, separated by single spaces, at most 40 characters.
+    private static func readsAsProse(_ text: String) -> Bool {
+        guard text.count <= 40 else { return false }
+        let words = text.split(separator: " ", omittingEmptySubsequences: false)
+        guard (1...4).contains(words.count) else { return false }
+        return words.allSatisfy { word in
+            guard let first = word.first, let last = word.last, first.isLetter, last.isLetter else { return false }
+            var previousJoiner = false
+            for character in word {
+                let joiner = "-'\u{2019}".contains(character)
+                if joiner ? previousJoiner : !character.isLetter { return false }
+                previousJoiner = joiner
+            }
+            return true
+        }
+    }
+
     private static let bareURL = try! NSRegularExpression(pattern: #"https?://\S+"#)
 
+    /// Links and paths in bare text. Each starts at the start of a token and ends on a word character or "/", so the full stop of
+    /// the sentence stays. No pattern nests a quantifier, as this runs on every streamed character.
+    private static let bareLocations: [NSRegularExpression] = [
+        #"(?<![^\s(])www\.\S*[\w/]"#,
+        #"(?<![^\s(])(?:[A-Za-z0-9-]+\.)+[A-Za-z]{2,}/(?:\S*[\w/])?"#,
+        #"(?<![^\s(])(?:~|\.{1,2})?/\S*[\w/]"#,
+        #"(?<![^\s(])[^\s/]+/[^\s/]+/(?:\S*[\w/])?"#,
+        #"(?<![^\s(])[\w-]+(?:\.[A-Za-z]\w*)+:\d+(?::\d+)?"#,
+    ].map { try! NSRegularExpression(pattern: $0) }
+
+    private static let spaceBeforePunctuation = try! NSRegularExpression(pattern: #" +([.,;:!?])"#)
+    private static let emptyParentheses = try! NSRegularExpression(pattern: #"\(\s*\)"#)
+
     package static func clean(_ text: String) -> String {
-        let range = NSRange(text.startIndex..., in: text)
-        let withoutURLs = bareURL.stringByReplacingMatches(in: text, range: range, withTemplate: "")
-        return withoutURLs.filter { !isEmoji($0) }.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        var result = text
+        for expression in [bareURL] + bareLocations {
+            result = expression.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "")
+        }
+        result = emptyParentheses.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "")
+        result = result.filter { !isEmoji($0) }.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        return spaceBeforePunctuation.stringByReplacingMatches(in: result, range: NSRange(result.startIndex..., in: result), withTemplate: "$1")
     }
 
     /// Emoji are read out by name ("ghost", "party popper"), so they are dropped. Digits, `#` and `*` also carry the
@@ -134,7 +187,7 @@ package enum SpeechText {
         var result: [String] = []
         tokenizer.enumerateTokens(in: text.startIndex..<text.endIndex) { range, _ in
             let sentence = text[range].trimmingCharacters(in: .whitespacesAndNewlines)
-            if !sentence.isEmpty { result.append(sentence) }
+            if hasWord(sentence) { result.append(sentence) }
             return true
         }
         return result
@@ -146,7 +199,7 @@ package enum SpeechText {
         for character in text {
             if character.isWhitespace, let previous, ".!?".contains(previous) {
                 let sentence = current.trimmingCharacters(in: .whitespacesAndNewlines)
-                if !sentence.isEmpty { result.append(sentence) }
+                if hasWord(sentence) { result.append(sentence) }
                 current = ""
             } else {
                 current.append(character)
@@ -154,7 +207,7 @@ package enum SpeechText {
             previous = character
         }
         let rest = current.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !rest.isEmpty { result.append(rest) }
+        if hasWord(rest) { result.append(rest) }
         return result
         #endif
     }

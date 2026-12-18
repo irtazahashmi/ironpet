@@ -49,15 +49,17 @@ package final class SpeechChunkReader {
         prefetch = chunks.first.map { first in Task { try await synthesize(first) } }
     }
 
-    /// The next audio chunk, or nil at the end. Throws what the server answered, or `CancellationError` after `cancel()`.
+    /// The next audio chunk, or nil at the end. Throws what the server answered, or `CancellationError` after `cancel()`. A chunk that
+    /// fails still moves the reader on, so calling `next()` again gives the chunk after it.
     package func next() async throws -> Data? {
         guard let pending = prefetch else { return nil }
-        let audio = try await pending.value
+        let result: Result<Data, Error>
+        do { result = .success(try await pending.value) } catch { result = .failure(error) }
         try Task.checkCancellation()
         index += 1
         let synthesize = synthesize
         prefetch = index < chunks.count ? Task { [text = chunks[index]] in try await synthesize(text) } : nil
-        return audio
+        return try result.get()
     }
 
     package func cancel() {
