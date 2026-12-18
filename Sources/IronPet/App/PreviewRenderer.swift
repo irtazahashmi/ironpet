@@ -885,10 +885,20 @@ enum PreviewRenderer {
                            to: dir, "desktop-avatar-\(companion.rawValue)-\(look.rawValue)" + suffix, scheme: scheme)
                 }
             }
+            // The pointer rests on the helper: the x shows and the avatar holds its resting pose, also while it thinks.
+            for companion in Config.DesktopCompanion.allCases {
+                for look in [DesktopAvatarLook.listening, .thinking] {
+                    let model = avatarModel(look: look, companion: companion)
+                    model.closeHovered = true
+                    render(DesktopAvatarView(model: model, time: 0.3).frame(width: 90, height: 90).clipped().background(Color.gray.opacity(0.25)),
+                           to: dir, "desktop-avatar-\(companion.rawValue)-\(look.rawValue)-hovered" + suffix, scheme: scheme)
+                }
+            }
             let cards: [(String, DesktopCard)] = [("approval", .approval("Send this to Nora?")), ("question", .question("Which Nora do you mean?")),
                                                   ("failure", .failure("There is no Anthropic key. Add one in Settings, under the built-in agent.", offersSettings: true))]
             for (name, card) in cards {
                 render(DesktopCardView(card: card).padding(16), to: dir, "desktop-card-\(name)" + suffix, scheme: scheme)
+                render(DesktopCardView(card: card, closeHovered: true).padding(16), to: dir, "desktop-card-\(name)-hovered" + suffix, scheme: scheme)
             }
         }
     }

@@ -1,8 +1,23 @@
 import AppKit
 import IronPetCore
 
+/// The panel's view: it takes a click only on the big message's x, and nothing else. The panel lets the pointer through until the
+/// pointer is on the message (`DesktopInk`'s pointer area).
+final class DesktopInkView: NSView {
+    /// The x's hit rect in this view's coordinates, while the pointer is on the message.
+    var closeRect: CGRect?
+    var onCloseMessage: () -> Void = {}
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let closeRect, closeRect.contains(convert(event.locationInWindow, from: nil)) else { return }
+        onCloseMessage()
+    }
+}
+
 /// The `draw` tool's ink: one borderless panel per display, one window level under the avatar so the avatar flies over its own marks.
-/// The panels ignore the mouse, never take focus and are left out of screenshots. They are hidden whenever nothing shows. Each panel has
+/// The panels ignore the mouse (except the one with the big message, and only while the pointer is on it), never take focus and are left out of screenshots. They are hidden whenever nothing shows. Each panel has
 /// its own layer-backed view at that display's scale, so marks are sharp on a mixed-scale setup.
 @MainActor
 final class DesktopInk {
@@ -20,6 +35,7 @@ final class DesktopInk {
         panel.hasShadow = false
         panel.level = level
         panel.ignoresMouseEvents = true
+        panel.acceptsMouseMovedEvents = true
         panel.isReleasedWhenClosed = false
         panel.sharingType = .none
         panel.collectionBehavior = collection
@@ -28,7 +44,7 @@ final class DesktopInk {
 
     @MainActor private final class Display {
         let panel: NSPanel
-        let view = NSView()
+        let view = DesktopInkView()
         /// The display's frame in accessibility space (y down from the first display's top-left corner).
         let frame: DesktopRect
         let scale: CGFloat
@@ -52,6 +68,22 @@ final class DesktopInk {
 
     /// True while marks are up and not yet fading out.
     private(set) var isShowing = false
+    /// True while the big message is on screen and can be closed.
+    private(set) var showsMessage = false
+    /// For tests: every ink panel lets the pointer through, and whether any is on screen.
+    var panelsIgnoreMouse: Bool { displays.allSatisfy { $0.panel.ignoresMouseEvents } }
+    var anyPanelVisible: Bool { displays.contains { $0.panel.isVisible } }
+    /// The click on the message's x, with whether other marks are left.
+    var onMessageClosed: (Bool) -> Void = { _ in }
+
+    // The message's display, its pad frame in that panel's view, its show time and layers.
+    private var messageDisplay: Display?
+    private var messageFrame = CGRect.zero
+    private var messageShownAt = Date.distantPast
+    private var messagePad: CALayer?
+    private var closeMark: CALayer?
+    private var messagePointer: DesktopPointerArea?
+    private var messageEnd: DispatchWorkItem?
 
     init() {
         screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
@@ -66,6 +98,7 @@ final class DesktopInk {
         dropNow()
         let mainHeight = NSScreen.screens.first?.frame.height ?? 0
         displays = NSScreen.screens.map { Display(screen: $0, mainHeight: mainHeight) }
+        for display in displays { display.view.onCloseMessage = { [weak self] in self?.clickedClose() } }
     }
 
     /// Shows the shapes (accessibility points) and the message. It replaces whatever shows, without a fade.
@@ -94,16 +127,92 @@ final class DesktopInk {
             display.view.layer?.addSublayer(container)
             display.container = container
             for shape in mine { Self.add(shape, to: container, display: display, animated: animated) }
-            if let text { container.addSublayer(Self.messageLayer(text, in: display.view.bounds, scale: display.scale, animated: animated)) }
+            if let text {
+                let frame = Self.messageFrame(textSize: Self.messageTextSize(text), in: display.view.bounds)
+                let pad = Self.messageLayer(text, frame: frame, scale: display.scale, animated: animated)
+                container.addSublayer(pad)
+                startWatchingMessage(on: display, frame: frame, pad: pad)
+            }
             display.panel.orderFrontRegardless()
         }
         isShowing = displays.contains { $0.container != nil }
+    }
+
+    /// The panel with the message takes the pointer only while the pointer is in the message's close area and the message is on screen.
+    private func startWatchingMessage(on display: Display, frame: CGRect, pad: CALayer) {
+        messageDisplay = display
+        messageFrame = frame
+        messageShownAt = Date()
+        messagePad = pad
+        showsMessage = true
+        let pointer = DesktopPointerArea(
+            area: { [weak self] in
+                guard let self, self.showsMessage, let display = self.messageDisplay,
+                      DesktopDraw.messageCloseable(elapsed: Date().timeIntervalSince(self.messageShownAt)) else { return nil }
+                let area = Self.messageCloseArea(self.messageFrame)
+                return area.offsetBy(dx: display.panel.frame.minX, dy: display.panel.frame.minY)
+            },
+            onChange: { [weak self] inside in self?.pointerChanged(inside) })
+        messagePointer = pointer
+        pointer.start()
+        // The area ends with the message even when the pointer does not move.
+        let work = DispatchWorkItem { [weak self] in MainActor.assumeIsolated { self?.messagePointer?.update() } }
+        messageEnd = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + DesktopDraw.messageHold + DesktopDraw.fadeOut + 0.05, execute: work)
+    }
+
+    private func pointerChanged(_ inside: Bool) {
+        guard let display = messageDisplay else { return }
+        display.panel.ignoresMouseEvents = !inside
+        display.view.closeRect = inside ? Self.messageCloseButton(messageFrame) : nil
+        if inside {
+            guard closeMark == nil, let pad = messagePad else { return }
+            let mark = Self.closeMarkLayer(padSize: pad.bounds.size, scale: display.scale)
+            pad.addSublayer(mark)
+            closeMark = mark
+        } else {
+            closeMark?.removeFromSuperlayer()
+            closeMark = nil
+        }
+    }
+
+    /// Stops watching the pointer and gives the panel back to the pointer. The layers stay as they are.
+    private func endMessage() {
+        messageEnd?.cancel()
+        messageEnd = nil
+        messagePointer?.stop()
+        messagePointer = nil
+        if let display = messageDisplay {
+            display.panel.ignoresMouseEvents = true
+            display.view.closeRect = nil
+        }
+        messageDisplay = nil
+        messagePad = nil
+        closeMark = nil
+        showsMessage = false
+    }
+
+    private func clickedClose() {
+        onMessageClosed(closeMessage())
+    }
+
+    /// The x on the big message: removes it at once, with no fade. Returns whether other marks are left. Without any, the ink ends as if
+    /// cleared.
+    @discardableResult
+    func closeMessage() -> Bool {
+        guard showsMessage else { return isShowing }
+        messagePad?.removeFromSuperlayer()
+        endMessage()
+        let marksLeft = displays.contains { $0.container?.sublayers?.isEmpty == false }
+        if !marksLeft { dropNow() }
+        return marksLeft
     }
 
     /// Fades the marks out over `DesktopDraw.fadeOut`, then hides the panels. A second call while fading does nothing.
     func clear() {
         guard isShowing else { return }
         isShowing = false
+        endMessage()
         for display in displays {
             guard let container = display.container else { continue }
             let fade = CABasicAnimation(keyPath: "opacity")
@@ -123,6 +232,7 @@ final class DesktopInk {
     private func dropNow() {
         teardown?.cancel()
         teardown = nil
+        endMessage()
         isShowing = false
         for display in displays {
             display.container?.removeFromSuperlayer()
@@ -254,15 +364,55 @@ final class DesktopInk {
         return back
     }
 
-    /// The big message: large white text on a dark pad with a pink edge, 70 % down the display. It holds `DesktopDraw.messageHold`
-    /// seconds, then fades over `DesktopDraw.fadeOut`.
-    private static func messageLayer(_ text: String, in bounds: CGRect, scale: CGFloat, animated: Bool) -> CALayer {
-        let font = NSFont.systemFont(ofSize: 54, weight: .heavy)
-        let textSize = (text as NSString).size(withAttributes: [.font: font])
+    private static let messageFont = NSFont.systemFont(ofSize: 54, weight: .heavy)
+
+    static func messageTextSize(_ text: String) -> CGSize { (text as NSString).size(withAttributes: [.font: messageFont]) }
+
+    /// The big message's pad in a display's view: the text plus 68 and 36 points, centred, its centre 30 % up from the bottom. A long
+    /// text is capped 20 points short of each edge.
+    static func messageFrame(textSize: CGSize, in bounds: CGRect) -> CGRect {
         let width = min(ceil(textSize.width) + 68, bounds.width - 40)
         let height = ceil(textSize.height) + 36
+        return CGRect(x: bounds.midX - width / 2, y: bounds.height * 0.3 - height / 2, width: width, height: height)
+    }
+
+    /// Where the pointer shows the x: the pad grown by 8 points on each side.
+    static func messageCloseArea(_ frame: CGRect) -> CGRect { frame.insetBy(dx: -8, dy: -8) }
+
+    /// The x's hit rect: 24 by 24 points, centred 16 points in from the pad's top right corner (the top is the larger y in the view).
+    static func messageCloseButton(_ frame: CGRect) -> CGRect { CGRect(x: frame.maxX - 16 - 12, y: frame.maxY - 16 - 12, width: 24, height: 24) }
+
+    /// The x on the pad: an 18 point circle with a white cross. It is the pad's sublayer, so it fades with the pad.
+    private static func closeMarkLayer(padSize: CGSize, scale: CGFloat) -> CALayer {
+        let size: CGFloat = 18
+        let circle = CALayer()
+        circle.frame = CGRect(x: padSize.width - 16 - size / 2, y: padSize.height - 16 - size / 2, width: size, height: size)
+        circle.backgroundColor = NSColor.white.withAlphaComponent(0.2).cgColor
+        circle.cornerRadius = size / 2
+        let cross = CAShapeLayer()
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: 6, y: 6))
+        path.addLine(to: CGPoint(x: 12, y: 12))
+        path.move(to: CGPoint(x: 12, y: 6))
+        path.addLine(to: CGPoint(x: 6, y: 12))
+        cross.path = path
+        cross.strokeColor = NSColor.white.cgColor
+        cross.lineWidth = 1.5
+        cross.lineCap = .round
+        cross.fillColor = nil
+        cross.contentsScale = scale
+        circle.addSublayer(cross)
+        return circle
+    }
+
+    /// The big message: large white text on a dark pad with a pink edge, 70 % down the display. It holds `DesktopDraw.messageHold`
+    /// seconds, then fades over `DesktopDraw.fadeOut`.
+    private static func messageLayer(_ text: String, frame: CGRect, scale: CGFloat, animated: Bool) -> CALayer {
+        let font = messageFont
+        let textSize = messageTextSize(text)
+        let width = frame.width
         let back = CALayer()
-        back.frame = CGRect(x: bounds.midX - width / 2, y: bounds.height * 0.3 - height / 2, width: width, height: height)
+        back.frame = frame
         back.backgroundColor = NSColor(srgbRed: 15.0 / 255, green: 15.0 / 255, blue: 20.0 / 255, alpha: 0.78).cgColor
         back.cornerRadius = 22
         back.borderWidth = 3

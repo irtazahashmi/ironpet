@@ -22,6 +22,10 @@ package final class DesktopAPI {
     /// The rules the user made by voice. The app sets it, and `DesktopAPI+Triggers.swift` is what Settings calls.
     package var triggerStore: DesktopTriggerRules?
 
+    /// Stops the desktop agent, turns desktop mode off and hides the helper, as the helper's x does. It returns whether anything was running
+    /// or showing. The app sets it.
+    package var closeHelper: (@MainActor (String) -> Bool)?
+
     /// What the desktop agent did lately. The app sets it.
     package var activity: DesktopActivity?
     package var now: () -> Date = { Date() }
@@ -31,8 +35,17 @@ package final class DesktopAPI {
     /// Runs one `desktop_*` tool by name. The MCP endpoint calls it with the agent's arguments.
     package func callTool(_ name: String, _ args: [String: Any]) async -> Result<DesktopOutput, DesktopService.Failure> {
         if name == "desktop_do" { return await doTask(args["task"] as? String) }
+        if name == "desktop_helper_stop" { return stopHelper() }
         if name == "desktop_activity" { return activityText(limit: (args["limit"] as? Int) ?? (args["limit"] as? Double).flatMap { $0.isFinite ? Int(min(max($0, -1000), 1000)) : nil }) }
         return await service.call(name, args)
+    }
+
+    /// `desktop_helper_stop`: the x on the helper, for the main agent. It has no `enabled` guard: stopping is always safe, and a helper can
+    /// still show after Desktop control was turned off.
+    private func stopHelper() -> Result<DesktopOutput, DesktopService.Failure> {
+        guard let closeHelper else { return .failure(.init(message: "The desktop agent is not available right now.")) }
+        if closeHelper("the main agent") { return .success(.value("Stopped the desktop agent and hid the helper.")) }
+        return .success(.value("Nothing to stop: the desktop agent was idle and the helper was hidden."))
     }
 
     /// `desktop_activity`: the desktop agent's recent requests as plain text, one block per request, newest first.

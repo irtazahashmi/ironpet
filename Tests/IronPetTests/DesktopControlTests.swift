@@ -816,11 +816,16 @@ final class DesktopControlTests: XCTestCase {
 
     func testToolsAreListedAndDescribed() async throws {
         XCTAssertEqual(DesktopMCP.names, ["desktop_snapshot", "desktop_find", "desktop_press", "desktop_set_value", "desktop_type", "desktop_focus", "desktop_screenshot",
-                                          "desktop_key", "desktop_open_url", "desktop_select", "desktop_check", "desktop_expand", "desktop_click", "desktop_scroll", "desktop_do", "desktop_activity"])
+                                          "desktop_key", "desktop_open_url", "desktop_select", "desktop_check", "desktop_expand", "desktop_click", "desktop_scroll", "desktop_do", "desktop_activity", "desktop_helper_stop"])
         for tool in DesktopMCP.tools {
             XCTAssertEqual((tool["inputSchema"] as? [String: Any])?["type"] as? String, "object")
             XCTAssertFalse((tool["description"] as? String ?? "").isEmpty)
         }
+        let stop = try XCTUnwrap(DesktopMCP.tools.first { $0["name"] as? String == "desktop_helper_stop" })
+        let description = try XCTUnwrap(stop["description"] as? String)
+        XCTAssertTrue(description.contains("stops") || description.contains("Stop"))
+        XCTAssertTrue(description.contains("turns off") && description.contains("hide its helper"))
+        XCTAssertTrue(description.contains("changes nothing in other apps"))
     }
 
     @MainActor

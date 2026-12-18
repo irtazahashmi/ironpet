@@ -20,6 +20,8 @@ final class DesktopAgentController {
     private lazy var avatar = DesktopAvatarPanel(model: model)
     /// The avatar is hopping back into the pet, so nothing shows it again until it has gone.
     private var avatarLeaving = false
+    /// The user closed the helper (the x) or the main agent did (`desktop_helper_stop`). It stays hidden until the next request.
+    private var dismissal = DesktopHelperDismissal()
     /// The Done look plays before an open microphone shows the Listening look.
     private var playingDone = false
     /// The frame of the element being acted on (Cocoa coordinates), so the card stays off it.
@@ -176,6 +178,7 @@ final class DesktopAgentController {
             recorder.endsAfterMessage = true
             recorder.endPauseSeconds = { [weak self] in self?.config().desktopControl.agentEndPauseSeconds ?? Config.DesktopControl.defaultAgentEndPauseSeconds }
         }
+        model.onClose = { [weak self] in _ = self?.closeHelper("the close button") }
         recorder.onStarted = { [weak self] in self?.listening() }
         recorder.onEnded = { [weak self] in self?.recordingEnded() }
         recorder.onStartFailed = { [weak self] in self?.settle() }
@@ -220,7 +223,8 @@ final class DesktopAgentController {
             self?.openSettings()
             self?.clearCard()
         }
-        model.onDismissCard = { [weak self] in self?.clearCard() }
+        model.onCloseCard = { [weak self] in self?.cardClosed() }
+        ink.onMessageClosed = { [weak self] marksLeft in self?.messageClosed(marksLeft) }
         agent.onBargeIn = { [weak self] in
             self?.voiceCut.confirmed()
             self?.voice.stop()
@@ -294,6 +298,7 @@ final class DesktopAgentController {
             return startListening()
         }
         // Voice mode holds the microphone: starting desktop mode ends it.
+        dismissal.requestStarted()
         mode.turnOn()
         micWindow.persistent = true
         model.modeOn = true
@@ -452,6 +457,7 @@ final class DesktopAgentController {
     }
 
     private func startListening() {
+        dismissal.requestStarted()
         started = Date()
         timing = DesktopTiming(started: started)
         transcribingSince = nil
@@ -819,6 +825,36 @@ final class DesktopAgentController {
         marker.hide()
     }
 
+    /// The helper's x and the main agent's `desktop_helper_stop`. Stops what runs, turns desktop mode off, closes the microphones and hides
+    /// the helper, also when its look is stuck. Returns whether anything was running or showing.
+    @discardableResult
+    func closeHelper(_ reason: String) -> Bool {
+        let wasActive = agent.isRunning || mode.isOn || recorder.isActive || live != nil || followUp != nil || avatar.isVisible
+        if !agent.isRunning, !mode.isOn, live == nil, followUp == nil, avatar.isVisible {
+            // Nothing ran, yet the helper shows: this is the stuck state. The line lets a later fix find its cause.
+            let card = model.card.map { String(describing: $0.kind) } ?? "none"
+            Self.log.notice("The helper was closed while idle: look \(model.look), presence \(model.presence), result \(String(describing: model.result)), micOpen \(model.micOpen), micLive \(model.micLive), card \(card).")
+        }
+        // First, so a refresh that the stop triggers cannot show the avatar again.
+        dismissal.dismiss()
+        if mode.isOn {
+            turnModeOff(reason)
+        } else {
+            stop(reason)
+            closeFollowUp(force: true)
+            if live != nil { endLive() }
+            idleTask?.cancel()
+            escape = nil
+            model.result = nil
+            clearCard()
+            goIdle()
+        }
+        // A look that is stuck on something other than off would keep the avatar. It goes anyway: `leaveAvatar` hides it whatever the look
+        // is, and does nothing when it is already leaving. A second `hide` would cancel the first one's completion.
+        leaveAvatar()
+        return wasActive
+    }
+
     // MARK: Recording
 
     private func recorderState(_ state: SpokenMessageRecorder.State) {
@@ -913,6 +949,7 @@ final class DesktopAgentController {
 
     private func begin(_ transcript: String, timing: DesktopTiming, gate: DesktopActionGate? = nil) -> Task<DesktopAgentResult, Never>? {
         guard let task = agent.start(transcript: transcript, timing: timing, gate: gate) else { return nil }
+        dismissal.requestStarted()
         // Every request this controller starts is the user's voice, except the chat's, which `runForChat` marks right after.
         agent.requestFromUser = true
         clearDrawing("next request")
@@ -1029,7 +1066,7 @@ final class DesktopAgentController {
         model.companion = companion
         marker.setCompanion(companion, home: DesktopAvatarPanel.restingPoint(near: petFrame()))
         if !avatarLeaving {
-            if model.look == .off { leaveAvatar() } else { avatar.show(near: petFrame(), popped: false) }
+            if dismissal.showsAvatar(look: model.look) { avatar.show(near: petFrame(), popped: false) } else { leaveAvatar() }
         }
         if let card = model.card, !avatarLeaving {
             cardPanel.present(card, near: DesktopAvatarPanel.restingFrame(near: petFrame()), avoid: targetFrame)
@@ -1063,6 +1100,14 @@ final class DesktopAgentController {
         onPresence(presence)
     }
 
+    /// The x on a card hid it. Only the model's card goes: a waiting approval is still answered by a spoken yes or no or declined by its
+    /// timeout, a question card's follow-up microphone stays open, a failure keeps its look until its timer, and the request runs on.
+    private func cardClosed() {
+        let kind = model.card.map { String(describing: $0.kind) } ?? "none"
+        Self.log.notice("Card closed: \(kind).")
+        model.card = nil
+    }
+
     /// Fades the card out in 0.2 s.
     private func clearCard() {
         guard model.card != nil || cardPanel.isVisible else { return }
@@ -1078,7 +1123,7 @@ final class DesktopAgentController {
             guard let self else { return }
             self.avatarLeaving = false
             // Desktop mode came back on while the avatar was leaving: it stays.
-            if self.model.look == .off { self.goIdle() } else { self.refresh() }
+            if self.dismissal.showsAvatar(look: self.model.look) { self.refresh() } else { self.goIdle() }
         }
     }
 
@@ -1190,6 +1235,13 @@ final class DesktopAgentController {
         let probe = await agent.screen.frontWindowProbe()
         guard drawLife != nil, let reason = life.check(window: probe?.frame, frontApp: probe?.app, at: now) else { return }
         clearDrawing(reason.rawValue)
+    }
+
+    /// The x on the big message hid it. With marks left the shapes keep their life rules and Esc still clears them. With none, the drawing
+    /// ends as if cleared.
+    private func messageClosed(_ marksLeft: Bool) {
+        Self.log.notice("Drawing message closed, marks left: \(marksLeft).")
+        if !marksLeft { clearDrawing("message closed") }
     }
 
     /// Fades the ink out over 0.8 s and lets go of Esc and the scroll monitor when nothing else needs them.

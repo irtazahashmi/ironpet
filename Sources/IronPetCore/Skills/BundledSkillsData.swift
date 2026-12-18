@@ -206,7 +206,7 @@ description: Read and operate other Mac apps through ironpet's desktop_* tools, 
 
 ironpet can read any app's window and press, type, focus, select, check, expand and send keys through Accessibility, and click and scroll with the mouse when an element ignores Accessibility. Nothing is installed. The tools work only when the user has turned on Desktop control in ironpet Settings under Screen. If a tool says it is off, tell the user and stop.
 
-Tools: `desktop_do`, `desktop_activity`, `desktop_snapshot`, `desktop_find`, `desktop_press`, `desktop_set_value`, `desktop_type`, `desktop_focus`, `desktop_select`, `desktop_check`, `desktop_expand`, `desktop_key`, `desktop_click`, `desktop_scroll`, `desktop_open_url`, `desktop_screenshot`.
+Tools: `desktop_do`, `desktop_activity`, `desktop_helper_stop`, `desktop_snapshot`, `desktop_find`, `desktop_press`, `desktop_set_value`, `desktop_type`, `desktop_focus`, `desktop_select`, `desktop_check`, `desktop_expand`, `desktop_key`, `desktop_click`, `desktop_scroll`, `desktop_open_url`, `desktop_screenshot`.
 
 ## When to use it
 
@@ -215,6 +215,10 @@ Use a command, an API or a file first. Use these tools for what only the app's w
 ## See what the desktop agent did with `desktop_activity`
 
 `desktop_activity` is read-only. It returns the desktop agent's requests from the last hour, newest first (`limit` 1 to 20, default 10): when each ran, whether the user spoke it or `desktop_do` sent it, the user's words, the actions it took, how it ended (running, done, failed, stopped, declined) and its answer. When it passed a request to the main assistant, the action line says why. A request that is running comes first, with the actions so far. Call it before you give the desktop agent a step, so you do not repeat what it did, and when the user asks what it did. It holds no typed text, query strings or password field names.
+
+## Close the helper with `desktop_helper_stop`
+
+`desktop_helper_stop` takes no arguments. It does what the user's click on the x beside the helper does: the request that runs stops, a question that waits is answered no, desktop mode turns off, the microphone closes and the helper (the flame, star or heart beside the pet) hides until the next request or the shortcut. Call it when the user asks you to stop the desktop agent or to close the helper, and when the helper is stuck on screen. It changes nothing in other apps, needs no approval and works with Desktop control off.
 
 ## Hand a multi-step task to `desktop_do`
 

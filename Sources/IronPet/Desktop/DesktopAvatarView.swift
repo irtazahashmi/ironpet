@@ -14,9 +14,10 @@ enum DesktopAvatarPose {
         var glow = 5.0
     }
 
-    /// `t` is the seconds since the look began. `head` is the offset from the resting spot to the point above the pet's head.
-    static func pose(_ look: DesktopAvatarLook, t: Double, head: CGSize, reduceMotion: Bool) -> Pose {
-        guard !reduceMotion else { return Pose() }
+    /// `t` is the seconds since the look began. `head` is the offset from the resting spot to the point above the pet's head. While the
+    /// pointer rests on the avatar (`hovered`) it holds its resting pose, so the x and the avatar line up in every look.
+    static func pose(_ look: DesktopAvatarLook, t: Double, head: CGSize, reduceMotion: Bool, hovered: Bool = false) -> Pose {
+        guard !reduceMotion, !hovered else { return Pose() }
         switch look {
         case .off, .stopped: return Pose()
         case .listening, .hearing: return Pose(glow: 5 + 2 * sin(t * 1.6))
@@ -64,7 +65,7 @@ struct DesktopAvatarPop: GeometryEffect {
 }
 
 /// The helper's avatar in its window: the companion in the chosen shape, the sound ring around it, and the motion of the current look.
-/// With `time` set it draws one still frame, for previews. The window is click-through.
+/// With `time` set it draws one still frame, for previews. The window is click-through, except for the x while the pointer rests on the avatar.
 struct DesktopAvatarView: View {
     @ObservedObject var model: DesktopAvatarModel
     var reduceMotion = false
@@ -95,7 +96,6 @@ struct DesktopAvatarView: View {
         .onChange(of: model.presentation) { _, presentation in present(presentation) }
         .onChange(of: model.look) { _, _ in since = Date() }
         .onAppear { if time == nil { present(model.presentation) } }
-        .accessibilityHidden(true)
     }
 
     private func present(_ presentation: DesktopAvatarModel.Presentation) {
@@ -124,11 +124,11 @@ struct DesktopAvatarView: View {
     private func scene(_ look: DesktopAvatarLook, t: Double, date: Date) -> some View {
         let micOpen = model.micOpen || model.micLive
         let head = CGSize(width: model.petHead.x - DesktopAvatarPose.rest.x, height: model.petHead.y - DesktopAvatarPose.rest.y)
-        let pose = DesktopAvatarPose.pose(look, t: t, head: head, reduceMotion: reduceMotion)
+        let pose = DesktopAvatarPose.pose(look, t: t, head: head, reduceMotion: reduceMotion, hovered: model.closeHovered)
         let ring = DesktopAvatarRing.make(level: model.level, reduceMotion: reduceMotion)
         let popped = plan.flies && model.presentation != .faded
         let from = CGSize(width: model.petCenter.x - DesktopAvatarPose.rest.x, height: model.petCenter.y - DesktopAvatarPose.rest.y)
-        return ZStack {
+        let avatar = ZStack {
             puffView(from: from)
             ZStack {
                 if look.showsRing(micOpen: micOpen) { ringView(ring, look: look, date: date) }
@@ -142,7 +142,31 @@ struct DesktopAvatarView: View {
             .modifier(DesktopAvatarPop(progress: popped ? appear : 1, from: from))
             .opacity(popped ? min(1, appear * 6) : appear)
         }
+        .accessibilityHidden(true)
+        return ZStack {
+            avatar
+            if model.closeHovered, model.presentation != .hidden { closeButton }
+        }
     }
+
+    /// The x at the avatar's top right. It is the only control on the helper.
+    private var closeButton: some View {
+        Button { model.onClose() } label: {
+            Image(systemName: "xmark")
+                .font(.system(size: 8, weight: .bold))
+                .foregroundStyle(.white)
+                .frame(width: Self.closeDiameter, height: Self.closeDiameter)
+                .background(Circle().fill(Color.black.opacity(0.6)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Stop and hide the helper")
+        .position(x: DesktopAvatarPose.rest.x + Self.closeOffset.width, y: DesktopAvatarPose.rest.y + Self.closeOffset.height)
+    }
+
+    static let closeDiameter: CGFloat = 16
+    /// The x's center relative to the avatar's resting spot.
+    static let closeOffset = CGSize(width: 14, height: -14)
 
     /// The ring around the avatar. Its size, brightness and pulse rate follow the smoothed level. The avatar inside keeps its size.
     private func ringView(_ ring: DesktopAvatarRing, look: DesktopAvatarLook, date: Date) -> some View {
@@ -200,13 +224,28 @@ struct DesktopAvatarView: View {
     }
 }
 
+/// The panel is a borderless `.nonactivatingPanel`: the first click on the x must act at once, without activating ironpet.
+private final class DesktopAvatarHostingView: NSHostingView<DesktopAvatarView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// The avatar's window: a click-through panel around the pet's side, left out of screenshots, hidden while the avatar is inside the pet.
+/// It takes the pointer only while the pointer rests inside `closeArea(near:)`, so the x on the avatar can be clicked.
 @MainActor
 final class DesktopAvatarPanel {
     private let panel: NSPanel
     private let model: DesktopAvatarModel
     private let host: NSHostingView<DesktopAvatarView>
     private var hideTask: Task<Void, Never>?
+    /// The pet's frame at the last `place`, for the hover test.
+    private var lastPet = CGRect.zero
+    /// Takes the pointer and shows the x while the pointer is inside the close area.
+    private lazy var pointer = DesktopPointerArea(
+        area: { [weak self] in
+            guard let self, self.panel.isVisible, self.model.presentation != .hidden else { return nil }
+            return Self.closeArea(near: self.lastPet)
+        },
+        onChange: { [weak self] inside in self?.setHovered(inside) })
 
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
 
@@ -221,7 +260,8 @@ final class DesktopAvatarPanel {
         panel.isReleasedWhenClosed = false
         panel.sharingType = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]
-        host = NSHostingView(rootView: DesktopAvatarView(model: model, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
+        panel.acceptsMouseMovedEvents = true
+        host = DesktopAvatarHostingView(rootView: DesktopAvatarView(model: model, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
         panel.contentView = host
     }
 
@@ -234,8 +274,14 @@ final class DesktopAvatarPanel {
         return CGRect(x: point.x - 20, y: point.y - 20, width: 40, height: 40)
     }
 
+    /// Where the pointer shows the x: the avatar's resting frame grown by 8 pt on each side, 56 × 56 pt.
+    static func closeArea(near pet: CGRect) -> CGRect { restingFrame(near: pet).insetBy(dx: -8, dy: -8) }
+
     /// Puts the window at the pet's side. Called on each state change, never on a timer.
     func place(near pet: CGRect) {
+        lastPet = pet
+        // The area moved with the pet: the hover is tested again against the new one.
+        pointer.update()
         let rest = Self.restingPoint(near: pet)
         let size = DesktopAvatarPose.windowSize
         let origin = CGPoint(x: rest.x - DesktopAvatarPose.rest.x, y: rest.y - (size.height - DesktopAvatarPose.rest.y))
@@ -246,6 +292,11 @@ final class DesktopAvatarPanel {
         model.petHead = local(CGPoint(x: pet.midX, y: pet.maxY + 10))
     }
 
+    private func setHovered(_ on: Bool) {
+        if panel.ignoresMouseEvents != !on { panel.ignoresMouseEvents = !on }
+        if model.closeHovered != on { model.closeHovered = on }
+    }
+
     var isVisible: Bool { panel.isVisible }
 
     /// The avatar pops out of the pet (desktop mode on), or fades in (a request outside the mode, or Reduce Motion).
@@ -254,6 +305,7 @@ final class DesktopAvatarPanel {
         place(near: pet)
         let wasHidden = !panel.isVisible || model.presentation == .hidden
         panel.orderFrontRegardless()
+        pointer.start()
         guard wasHidden || popped else { return }
         model.presentation = popped && !reduceMotion ? .popped : .faded
     }
@@ -263,8 +315,12 @@ final class DesktopAvatarPanel {
         hideTask?.cancel()
         guard panel.isVisible else { return }
         model.presentation = .hidden
+        // The x goes with the avatar, and the window lets clicks through while it hops back: the area is nil now.
+        pointer.update()
         let seconds = animated ? DesktopMotionPlan.make(reduceMotion: reduceMotion).disappearSeconds : 0
         guard seconds > 0 else {
+            pointer.stop()
+            setHovered(false)
             panel.orderOut(nil)
             completion?()
             return
@@ -272,6 +328,8 @@ final class DesktopAvatarPanel {
         hideTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
             guard !Task.isCancelled, let self else { return }
+            self.pointer.stop()
+            self.setHovered(false)
             self.panel.orderOut(nil)
             completion?()
         }

@@ -126,9 +126,9 @@ package enum ApprovalRules {
     /// ironpet's own inbox tools only read and write rows in `ironpet.db` and run nothing. The `screen_*` tools only
     /// read the stored, redacted captures. The `memory_*` tools write claims in `ironpet.db`, and `memory_forget` only moves them to a
     /// page's history, so none of them can lose anything, except `memory_merge`, which deletes the merged pages for good and so still asks.
-    /// Of the assistant tools, those that start, steer or stop a job still ask.
+    /// `desktop_helper_stop` only stops ironpet's own desktop agent and hides its helper. Of the assistant tools, those that start, steer or stop a job still ask.
     package static let ownTaskTools: Set<String> = Set(["inbox_list", "inbox_get", "inbox_note", "inbox_add", "inbox_done", "inbox_remove", "inbox_resolve",
-                                         "screen_search", "screen_window", "desktop_activity", RecordMCP.name,
+                                         "screen_search", "screen_window", "desktop_activity", "desktop_helper_stop", RecordMCP.name,
                                          // The dashboard tools that only read. Creating, editing, deleting and posting still ask.
                                          "dashboards_list", "dashboards_get", "dashboards_data", "dashboards_screenshot"]).union(plainNamedTools)
 

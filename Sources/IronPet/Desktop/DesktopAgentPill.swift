@@ -3,12 +3,15 @@ import IronPetCore
 import SwiftUI
 
 /// The card next to the avatar: a question with its buttons, or why a request failed. Light and dark. Only the card takes clicks.
+/// While the pointer is on it (`closeHovered`) an x shows at its top right; it hides the card and nothing else.
 struct DesktopCardView: View {
     var card: DesktopCard
+    /// The pointer rests on the card. The x is always laid out, so the card's size does not change with the hover.
+    var closeHovered = false
     var onYes: () -> Void = {}
     var onNo: () -> Void = {}
     var onSettings: () -> Void = {}
-    var onDismiss: () -> Void = {}
+    var onClose: () -> Void = {}
     @Environment(\.colorScheme) private var scheme
 
     private var blue: Color { Color(red: 0.04, green: 0.52, blue: 1) }
@@ -20,6 +23,7 @@ struct DesktopCardView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(6)
                 .fixedSize(horizontal: false, vertical: true)
+                .padding(.trailing, 18)
             if !card.buttons.isEmpty {
                 HStack(spacing: 8) {
                     ForEach(card.buttons, id: \.title) { button in
@@ -41,10 +45,27 @@ struct DesktopCardView: View {
         .frame(width: DesktopCard.width, alignment: .leading)
         .background(scheme == .dark ? Color(white: 0.13) : Color(white: 0.985), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+        .overlay(alignment: .topTrailing) { closeButton }
         .contentShape(Rectangle())
-        .onTapGesture { if card.kind == .failure { onDismiss() } }
+        .onTapGesture { if card.kind == .failure { onClose() } }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(card.kind == .failure ? "Desktop helper failed: \(card.text)" : "Desktop helper asks: \(card.text)")
+    }
+
+    private var closeButton: some View {
+        Button(action: onClose) {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.secondary)
+                .frame(width: 18, height: 18)
+                .background(Circle().fill(Color.primary.opacity(0.08)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .padding(8)
+        .opacity(closeHovered ? 1 : 0)
+        .allowsHitTesting(closeHovered)
+        .accessibilityLabel("Close")
     }
 
     private func run(_ button: DesktopCard.Button) {
@@ -56,6 +77,11 @@ struct DesktopCardView: View {
     }
 }
 
+/// The panel is a borderless `.nonactivatingPanel`: the first click on a button or the x must act at once.
+private final class DesktopCardHostingView: NSHostingView<DesktopCardView> {
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
 /// The card's window: borderless, above other windows and beside the avatar. It never takes focus, so the app being operated keeps it.
 @MainActor
 final class DesktopCardPanel {
@@ -63,6 +89,19 @@ final class DesktopCardPanel {
     private let host: NSHostingView<DesktopCardView>
     private let model: DesktopAvatarModel
     private var fading = false
+    /// The card on show, so the view can be built again when the hover changes, without the controller.
+    private var current = DesktopCard.question("")
+    private var closeHovered = false
+    /// The card always takes clicks, so its area only shows the x.
+    private lazy var pointer = DesktopPointerArea(
+        area: { [weak self] in
+            guard let self, self.panel.isVisible else { return nil }
+            return self.panel.frame
+        },
+        onChange: { [weak self] inside in
+            self?.closeHovered = inside
+            self?.render()
+        })
 
     init(model: DesktopAvatarModel) {
         self.model = model
@@ -75,8 +114,14 @@ final class DesktopCardPanel {
         panel.hidesOnDeactivate = false
         panel.isReleasedWhenClosed = false
         panel.sharingType = .none
-        host = NSHostingView(rootView: DesktopCardView(card: DesktopCard.question("")))
+        panel.acceptsMouseMovedEvents = true
+        host = DesktopCardHostingView(rootView: DesktopCardView(card: DesktopCard.question("")))
         panel.contentView = host
+    }
+
+    private func render() {
+        host.rootView = DesktopCardView(card: current, closeHovered: closeHovered, onYes: model.onYes, onNo: model.onNo, onSettings: model.onSettings,
+                                        onClose: { [weak self] in self?.close() })
     }
 
     /// Shows `card` beside the avatar, never over `avoid` (the target's frame, Cocoa coordinates), on the avatar's display.
@@ -84,7 +129,8 @@ final class DesktopCardPanel {
         fading = false
         panel.animator().alphaValue = 1
         panel.alphaValue = 1
-        host.rootView = DesktopCardView(card: card, onYes: model.onYes, onNo: model.onNo, onSettings: model.onSettings, onDismiss: model.onDismissCard)
+        current = card
+        render()
         host.layoutSubtreeIfNeeded()
         let size = host.fittingSize
         func rect(_ r: CGRect) -> DesktopRect { DesktopRect(x: r.minX, y: r.minY, width: r.width, height: r.height) }
@@ -92,6 +138,13 @@ final class DesktopCardPanel {
                                                screens: NSScreen.screens.map { rect($0.visibleFrame) })
         panel.setFrame(CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height), display: true)
         panel.orderFrontRegardless()
+        pointer.start()
+    }
+
+    /// The x: hides the card at once, with no fade, and tells the model. The controller only drops the card; nothing else stops.
+    func close() {
+        hide()
+        model.onCloseCard()
     }
 
     /// Fades the card out in `DesktopCard.fadeSeconds`, or at once with Reduce Motion.
@@ -106,6 +159,7 @@ final class DesktopCardPanel {
             MainActor.assumeIsolated {
                 guard let self, self.fading else { return }
                 self.fading = false
+                self.pointer.stop()
                 self.panel.orderOut(nil)
                 self.panel.alphaValue = 1
             }
@@ -116,9 +170,13 @@ final class DesktopCardPanel {
         fading = false
         panel.orderOut(nil)
         panel.alphaValue = 1
+        pointer.stop()
     }
 
     var isVisible: Bool { panel.isVisible && !fading }
+
+    /// For tests: the pointer area runs and the pointer is on the card.
+    var pointerInside: Bool { pointer.inside }
 }
 
 private final class NonKeyPanel: NSPanel {

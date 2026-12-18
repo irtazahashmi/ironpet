@@ -30,6 +30,10 @@ package enum DesktopMCP {
                 + "the user's words, the actions it took, how it ended (running, done, failed, stopped, declined) and its answer. The request running now comes first, with the actions so far. "
                 + "Use it before you give the helper a step, or when the user asks what it did. It holds no typed text, web address queries or password field names, and it changes nothing.",
              "inputSchema": ["type": "object", "properties": ["limit": ["type": "integer", "minimum": 1, "maximum": 20, "description": "How many requests, 1 to 20. Default 10"]]]],
+            ["name": "desktop_helper_stop",
+             "description": "Stop ironpet's desktop agent and hide its helper (the flame, star or heart beside the pet), the same as the user clicking the helper's x: the request that runs stops, a question that waits is answered no, desktop mode turns off and the microphone closes. "
+                + "Use it when the user asks you to stop the desktop agent or to close the helper. It changes nothing in other apps. The next request or the user's shortcut brings the helper back.",
+             "inputSchema": ["type": "object", "properties": [String: Any]()]],
             ["name": "desktop_snapshot",
              "description": "Read an app's window live. Returns an outline, one element per line: its role, its text, the number of children and a ref on every element. "
                 + "With root (a ref): the outline of that subtree, deeper. With role (such as button, textfield, row): the elements with that role, optionally only those whose text contains text. "

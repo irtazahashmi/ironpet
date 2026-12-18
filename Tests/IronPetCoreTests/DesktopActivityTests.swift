@@ -134,5 +134,6 @@ final class DesktopActivityTests: XCTestCase {
         XCTAssertTrue(description.contains("before you give the helper a step, or when the user asks what it did"))
         XCTAssertTrue(DesktopMCP.names.contains("desktop_activity"))
         XCTAssertTrue(ApprovalRules.isOwnTaskTool(server: "ironpet", tool: "desktop_activity"))
+        XCTAssertTrue(ApprovalRules.isOwnTaskTool(server: "ironpet", tool: "desktop_helper_stop"))
     }
 }

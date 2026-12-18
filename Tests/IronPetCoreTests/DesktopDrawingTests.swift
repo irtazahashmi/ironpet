@@ -25,6 +25,14 @@ final class DesktopDrawingTests: XCTestCase {
 
     // MARK: Shape types
 
+    // S25
+    func testTheMessageCanBeClosedWhileItHoldsAndFades() {
+        XCTAssertEqual(DesktopDraw.messageHold, 3)
+        XCTAssertEqual(DesktopDraw.fadeOut, 0.8)
+        for elapsed in [0, 2.9, 3.7] as [TimeInterval] { XCTAssertTrue(DesktopDraw.messageCloseable(elapsed: elapsed), "\(elapsed)") }
+        for elapsed in [3.8, 4, 60, -0.1, -5] as [TimeInterval] { XCTAssertFalse(DesktopDraw.messageCloseable(elapsed: elapsed), "\(elapsed)") }
+    }
+
     func testABoxOnAnElementIsItsFramePaddedOnEverySide() {
         let box = shapes(resolve([["type": "box", "id": 7]])).first
         XCTAssertEqual(box?.kind, .box)

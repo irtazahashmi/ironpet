@@ -42,12 +42,18 @@ final class DesktopAvatarModel: ObservableObject {
     @Published var petCenter = CGPoint(x: 100, y: 100)
     @Published var petHead = CGPoint(x: 100, y: 40)
 
+    /// The pointer rests on the avatar, so its x shows and the avatar holds its resting pose.
+    @Published var closeHovered = false
+
     var look: DesktopAvatarLook {
         DesktopAvatarLook.look(presence: presence, agentThinking: thinking, result: result, modeOn: modeOn, micOpen: micOpen || micLive, level: level)
     }
 
+    /// The x on the avatar: stops what runs and hides the helper.
+    var onClose: () -> Void = {}
     var onYes: () -> Void = {}
     var onNo: () -> Void = {}
     var onSettings: () -> Void = {}
-    var onDismissCard: () -> Void = {}
+    /// The x on a card: the card is hidden already. The controller drops it from the model and changes nothing else.
+    var onCloseCard: () -> Void = {}
 }

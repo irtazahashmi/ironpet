@@ -1213,6 +1213,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setUpDesktopAgent(dependencies)
         api.attach(desktop: service)
         api.desktop?.runTask = { [weak self] task in await self?.desktopAgent?.runForChat(task) }
+        api.desktop?.closeHelper = { [weak self] reason in self?.desktopAgent?.closeHelper(reason) ?? false }
         api.desktop?.isAskingMain = { [weak self] in self?.desktopAgent?.isAskingMain ?? false }
         api.desktop?.isLocked = { WakeWordController.screenLocked() }
         api.desktop?.activity = desktopAgent?.agent.activity
