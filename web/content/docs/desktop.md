@@ -205,6 +205,12 @@ You can use the Mac during the wait, because the agent presses nothing and your 
 
 The same app, window, password and screen capture rules as the tools above apply, because the agent uses them.
 
+### Waiting for a change
+
+When the thing it waits for is not new text, the helper uses `wait_for_change`: the other side's move in a game, a page that finishes loading, a progress bar or a dialog that ends. It watches the window's elements and a small grey picture of the window every half second, ignores parts that keep changing on their own, such as a clock or a blinking cursor, and returns once a change has held still for a second. The result names the lines that appeared or went away and where the picture changed. A change that shows only in the picture comes with a screenshot. One wait lasts up to 3 minutes, and the helper calls it again to wait longer. Without Screen Recording access it watches the elements only and says so.
+
+"Play the whole game" or "go through every item" keeps going inside one request. The helper acts, waits for a change and looks again until the goal is reached, you stop it, or it runs out of steps. The question about spending another dollar can come up on a long game. Esc, the x on the helper and `desktop_helper_stop` stop a wait at once, and a sentence you say ends it early. The Helper log shows "wait_for_change up to 60 s" while it waits and "change seen after 12 s" after.
+
 ### Desktop mode
 
 The shortcut turns desktop mode on. The microphone stays open across requests, with no press per sentence and no idle timeout, until you press the shortcut again, press Esc twice or click the x on the helper. One Esc stops the current task and keeps the mode on. Esc is taken from other apps only while a task runs and for a moment after you stop it; while the mode only listens, it is not taken.

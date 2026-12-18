@@ -205,6 +205,9 @@ final class FakeAX: DesktopAX {
     var shots = 0
     var onScreenshot: (() -> Void)?
     func screenshot(of window: DesktopWindowInfo, app: CaptureApp) -> Data? { shots += 1; onScreenshot?(); return picture }
+    var print: DesktopPixelPrint?
+    var printCalls = 0
+    func pixelPrint(of window: DesktopWindowInfo, app: CaptureApp) -> DesktopPixelPrint? { printCalls += 1; return print }
 
     /// The window `window(containing:)` names, when it is not the app's own window.
     var containingWindow: DesktopElement?

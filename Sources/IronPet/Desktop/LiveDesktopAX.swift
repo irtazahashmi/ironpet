@@ -183,6 +183,23 @@ final class LiveDesktopAX: DesktopAX {
         return NSBitmapImageRep(cgImage: Self.scaled(image, longEdge: 1_600)).representation(using: .png, properties: [:])
     }
 
+    func pixelPrint(of window: DesktopWindowInfo, app: CaptureApp) -> DesktopPixelPrint? {
+        guard let id = window.windowID, let image = ScreenOCR.screenshot(ofWindow: id, ownedBy: app.pid) else { return nil }
+        return Self.pixelGrid(from: image)
+    }
+
+    /// The image drawn into `size` x `size` grey cells, top row first. A bitmap context's memory starts at the top row of the picture.
+    static func pixelGrid(from image: CGImage, size: Int = DesktopChangeWatcher.gridSize) -> DesktopPixelPrint {
+        var cells = [UInt8](repeating: 0, count: size * size)
+        cells.withUnsafeMutableBytes { buffer in
+            guard let context = CGContext(data: buffer.baseAddress, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size,
+                                          space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return }
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: size, height: size))
+        }
+        return DesktopPixelPrint(width: size, height: size, cells: cells)
+    }
+
     /// The image, smaller when its long edge is over `longEdge`, so a window picture stays a size an agent can take in.
     static func scaled(_ image: CGImage, longEdge: Int) -> CGImage {
         let long = max(image.width, image.height)

@@ -953,6 +953,7 @@ package final class DesktopAgent {
         if call.malformed { return DesktopToolResult(text: "error: tool input was not valid JSON", isError: true) }
         if replyUnread { return DesktopToolResult(text: "skipped: read the reply first, then decide", isError: true, how: "skipped") }
         if call.name == "wait_for_reply" { return await waitForReply(call) }
+        if call.name == "wait_for_change" { return await waitForChange(call) }
         if call.name == "ask_main_agent" { return await askMain(call) }
         if call.name == "hand_over" { return await handOverCall(call) }
         if call.name == "trigger_rule" { return await triggerRule(call) }
@@ -1090,6 +1091,43 @@ package final class DesktopAgent {
     }
 
     /// Watches the window for a reply with no model call. The state stays acting, and `waiting` keeps the user's input from pausing it.
+    /// `wait_for_change`: watches the window until something in it changes and holds still, with no model call. The picture-only change
+    /// owes a screenshot to the next turn. Esc, the helper's x and `desktop_helper_stop` reach `stop`, which ends it within an interval.
+    private func waitForChange(_ call: DesktopToolCall) async -> DesktopToolResult {
+        guard screen.unavailable == nil else { return DesktopToolResult(text: "error: \(screen.unavailable ?? "")", isError: true) }
+        setRunning(.acting)
+        onStatus("Waiting for a change…")
+        waiting = true
+        showMarker(nil)
+        showTarget(nil)
+        let limit = DesktopChangeWatcher.limit(from: call.args["seconds"])
+        activity.action("wait_for_change up to \(Int(limit)) s")
+        let started = now()
+        let outcome = await DesktopChangeWatcher.watch(
+            limit: limit,
+            read: { [screen] app in await screen.readChange(app: app) },
+            now: { [weak self] in self?.now() ?? Date() },
+            sleep: { [sleeper] seconds in await sleeper(seconds) },
+            shouldStop: { [weak self] in (self?.stopped ?? true) || Task.isCancelled },
+            userSpoke: { [weak self] in !(self?.spoken.isEmpty ?? true) })
+        waiting = false
+        onStatus("Working")
+        replyUnread = true
+        memoryActions.append("waited for a change")
+        let seconds = Int(outcome.elapsed.rounded())
+        switch outcome.ending {
+        case .changed: activity.action("change seen after \(seconds) s")
+        case .timedOut: activity.action("no change in \(Int(limit)) s")
+        case .userSpoke: activity.action("wait ended, you spoke after \(seconds) s")
+        case .stopped: activity.action("wait stopped")
+        case .noWindow: activity.action("no window to watch")
+        }
+        if outcome.ending == .changed, let change = outcome.change, change.pictureChanged, !change.treeChanged { shotOwed = true }
+        let failed = outcome.ending == .noWindow || outcome.ending == .stopped
+        timing.add("action wait_for_change", since: started, note: "\(outcome.ending)")
+        return DesktopToolResult(text: outcome.text, isError: failed, how: "waited for a change")
+    }
+
     private func waitForReply(_ call: DesktopToolCall) async -> DesktopToolResult {
         guard screen.unavailable == nil else { return DesktopToolResult(text: "error: \(screen.unavailable ?? "")", isError: true) }
         setRunning(.acting)

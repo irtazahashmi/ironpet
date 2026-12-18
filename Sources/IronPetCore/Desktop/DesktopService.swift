@@ -390,6 +390,17 @@ package final class DesktopService: @unchecked Sendable {
         }
     }
 
+    /// A grey print of the window of `app` (the front app for nil), for the change watcher. It applies the rules of `screenshot`: the read
+    /// rules first, then Screen Recording. Nil for a refused window, without Screen Recording access and when no picture can be taken.
+    package func pixelPrint(app: String?) async -> DesktopPixelPrint? {
+        await onQueue {
+            guard let query = app ?? self.targetApp().map({ $0.bundleId.isEmpty ? $0.name : $0.bundleId }) else { return nil }
+            guard case .success(let shot) = self.capture(app: query, window: nil), self.deps.ax.screenRecordingGranted,
+                  shot.window.windowID != nil else { return nil }
+            return self.deps.ax.pixelPrint(of: shot.window, app: shot.app)
+        }
+    }
+
     private func screenshot(app: String?, window: String?) -> Result<DesktopOutput, Failure> {
         guard let app else { return .failure(Failure(message: "app is required")) }
         // A read comes first, so the address and window rules apply to a picture as they do to text.

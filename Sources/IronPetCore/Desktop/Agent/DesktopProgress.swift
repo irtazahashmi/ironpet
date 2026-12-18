@@ -21,7 +21,7 @@ package struct DesktopProgress {
     package static let sameLimit = 3
 
     /// Turns whose calls are only these neither count nor reset the turns without change.
-    static let quiet: Set<String> = ["list_windows", "read_window", "menu_bar", "screenshot", "capture", "steps", "ask_main_agent", "wait_for_reply", "done", "wait", "draw", "read_text"]
+    static let quiet: Set<String> = ["list_windows", "read_window", "menu_bar", "screenshot", "capture", "steps", "ask_main_agent", "wait_for_reply", "wait_for_change", "done", "wait", "draw", "read_text"]
 
     package private(set) var unchanged = 0
     private var same = 0
@@ -61,7 +61,7 @@ package struct DesktopProgress {
             lastTree = tree
             if let shot { lastShot = shot }
         }
-        if held || names.contains("wait_for_reply") { return .fine }
+        if held || names.contains("wait_for_reply") || names.contains("wait_for_change") { return .fine }
         let treeSame = tree == lastTree
         let pictureMoved = treeSame && shot != nil && lastShot != nil && shot != lastShot
         let isNew = !seen.contains(tree) || pictureMoved

@@ -23,7 +23,7 @@ package struct DesktopHistory {
     package static let resultLimit = 300
     /// Tools whose result text is a whole tree.
     static let treeTools: Set<String> = ["read_window", "list_windows", "menu_bar", "read_text"]
-    static let answerTools: Set<String> = ["ask_main_agent", "wait_for_reply"]
+    static let answerTools: Set<String> = ["ask_main_agent", "wait_for_reply", "wait_for_change"]
 
     private struct Turn {
         var text: String

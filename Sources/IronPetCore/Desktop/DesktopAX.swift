@@ -59,6 +59,8 @@ package protocol DesktopAX: AnyObject {
     func focus(_ element: DesktopElement) -> Bool
     /// A PNG of the window, taken without writing a file. Nil when it cannot be captured.
     func screenshot(of window: DesktopWindowInfo, app: CaptureApp) -> Data?
+    /// A 32 x 32 grey print of the window, for watching it change. Nil when it cannot be captured.
+    func pixelPrint(of window: DesktopWindowInfo, app: CaptureApp) -> DesktopPixelPrint?
     /// The element's children as the app lists them (AXChildren, or AXContents for a popup), live. Empty when it has none or is gone.
     func children(of element: DesktopElement) -> [DesktopElement]
     /// A boolean attribute such as AXSelected, AXDisclosing or AXExpanded. Nil when the element lacks it.
@@ -125,6 +127,7 @@ package protocol DesktopAX: AnyObject {
 }
 
 extension DesktopAX {
+    package func pixelPrint(of window: DesktopWindowInfo, app: CaptureApp) -> DesktopPixelPrint? { nil }
     package func textContent(of element: DesktopElement) -> String? { attributes(of: element)?.value }
     package func selectedRange(of element: DesktopElement) -> NSRange? { nil }
     package func setSelectedRange(_ range: NSRange, on element: DesktopElement) -> Bool { false }

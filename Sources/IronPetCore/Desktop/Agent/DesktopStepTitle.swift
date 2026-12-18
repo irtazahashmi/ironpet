@@ -48,6 +48,7 @@ package enum DesktopStepTitle {
         case "menu_bar": return "Opening a menu"
         case "draw": return "Showing you where"
         case "wait", "wait_for_reply": return "Waiting"
+        case "wait_for_change": return "Waiting for a change"
         case "done": return "Finishing up"
         default: return fallback
         }

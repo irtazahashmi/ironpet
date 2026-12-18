@@ -247,6 +247,8 @@ A ref belongs to the last read of its window and works only while its element is
 
 ## Keys and addresses
 
+`desktop_do` also takes "until done" tasks, such as playing a whole game or going through a long list, in one call: its helper waits for the window to change and carries on. `desktop_activity` shows its waits.
+
 Prefer a ref action over a key. Use `desktop_key` when the app offers no element for what you need, such as a shortcut or moving through a list.
 
 - `desktop_key` cannot change the volume, the brightness or media playback, and cannot open Spotlight or Mission Control: f1 to f12 are plain function keys for that app. Ask `desktop_do` ("turn the volume down") for those; its helper presses the system keys and reports the real level.

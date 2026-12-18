@@ -46,10 +46,13 @@ package enum DesktopReplyWatcher {
                     ? "No reply: no new text appeared in \(Int(limit)) seconds."
                     : "Time limit reached, the text was still changing. New text so far:\n" + shown
             }
-            if leftApp { out += "\n\nThe user is in another app now. Finish with done if you can; do not act in that app." }
+            if leftApp { out += DesktopReplyWatcher.leftAppSentence }
             return out
         }
     }
+
+    /// What a wait says when the user went to another app while it ran.
+    package static let leftAppSentence = "\n\nThe user is in another app now. Finish with done if you can; do not act in that app."
 
     /// The longest wait the model asked for, kept between 3 and 180 seconds. 60 when it gave none.
     package static func limit(from value: Any?) -> TimeInterval {

@@ -147,6 +147,12 @@ package final class ServiceDesktopScreen: DesktopScreen {
         return DesktopLines(app: front.app.bundleId.isEmpty ? front.app.name : front.app.bundleId, lines: DesktopReplyWatcher.textLines(in: front.tree))
     }
 
+    package func readChange(app: String?) async -> DesktopChangeSnapshot? {
+        guard case .success(let front) = await service.readFront(app: app) else { return nil }
+        let id = front.app.bundleId.isEmpty ? front.app.name : front.app.bundleId
+        return DesktopChangeSnapshot(app: id, lines: DesktopChangeWatcher.treeLines(in: front.tree), pixels: await service.pixelPrint(app: id))
+    }
+
     package func target(of call: DesktopToolCall) async -> DesktopTarget {
         var target = await elementTarget(of: call)
         target.asksAboutSending = servicePutsQuestion(call)
