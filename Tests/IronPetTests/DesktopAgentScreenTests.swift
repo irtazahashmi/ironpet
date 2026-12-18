@@ -24,6 +24,8 @@ final class DesktopAgentScreenTests: XCTestCase {
     var launcher: FakeLauncher!
     var opener: FakeOpener!
     var records: [DesktopActionRecord] = []
+    /// Each point the flame was told about, and how many pointer events had been posted by then (S128).
+    var moved: [(point: DesktopPoint, events: Int)] = []
     var questions: [String] = []
     var answer = true
     var privacy: CapturePrivacy!
@@ -58,6 +60,8 @@ final class DesktopAgentScreenTests: XCTestCase {
         deps.enabled = { true }
         deps.approve = { _ in XCTFail("the screen's approver replaces this one"); return false }
         deps.record = { [unowned self] in records.append($0) }
+        moved = []
+        deps.pointerMoved = { [unowned self] point in moved.append((point, ax.pointer.events.count)) }
         screen = ServiceDesktopScreen(service: DesktopService(deps), launcher: launcher)
     }
 
@@ -588,5 +592,27 @@ final class DesktopAgentScreenTests: XCTestCase {
         let result = await agent.run(transcript: "scroll down", timing: DesktopTiming())
         XCTAssertEqual(result.kind, .failed)
         XCTAssertEqual(result.summary, "The page did not scroll.")
+    }
+
+    // MARK: S128 the flame follows the pointer
+
+    func testADragTellsTheFlameEveryStepBeforeItIsPostedAndNotTheMoveBack() async throws {
+        let tree = await screen.readTree().text
+        let result = await run("drag", ["from_id": try id("Save", in: tree), "to_id": try id("Delete", in: tree)])
+        XCTAssertFalse(result.isError, result.text)
+        let plan = DesktopMouse.dragPlan(from: DesktopPoint(x: -850, y: 120), to: DesktopPoint(x: -650, y: 120))
+        XCTAssertEqual(moved.map(\.point), plan.map(\.event.point), "one call per step, in order")
+        XCTAssertEqual(moved.map(\.events), Array(0..<plan.count), "each call came before its event was posted, so before the button went down")
+        XCTAssertEqual(ax.pointer.warps, [ax.pointer.home], "the pointer went back")
+        XCTAssertFalse(moved.contains { $0.point == ax.pointer.home }, "the move back is not a flame point")
+    }
+
+    func testAScrollTellsTheFlameTheTargetBeforeTheWheelTurns() async {
+        ax.hitTest = { _ in nil }
+        _ = await screen.readTree()
+        let result = await run("scroll", ["direction": "down", "amount": 1.0])
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertEqual(moved.map(\.point), [DesktopPoint(x: -600, y: 350)])
+        XCTAssertEqual(moved.first?.events, 0, "told before the first pointer event")
     }
 }

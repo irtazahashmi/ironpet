@@ -78,6 +78,9 @@ package final class DesktopService: @unchecked Sendable {
         package var settleWait: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
         /// The screen rectangles of ironpet's own panels (the helper's card). A click or scroll inside one is refused.
         package var ownPanels: () -> [DesktopRect] = { [] }
+        /// Told the point the real pointer is about to move to, before it moves, and each step of a drag. The flame follows it. Never
+        /// told of the move back to where the pointer was.
+        package var pointerMoved: (DesktopPoint) -> Void = { _ in }
         /// The live pictures of the screen for the helper's loop. Nil: no pictures.
         package var screenFeed: DesktopScreenFeed?
     }
@@ -951,6 +954,7 @@ private extension DesktopService {
         // A web option often has no press action, and a click is what a user does.
         if let app = option.app, let frame = ax.frame(of: option.element), let driver = ax.pointerDriver,
            clearForPointer(frame.center, app: app) == nil,
+           { deps.pointerMoved(frame.center); return true }(),
            DesktopPointerInput.click(button: .left, count: 1, flags: [], at: frame.center, home: driver.location(), driver: driver) {
             return .success("click \"\(label)\"")
         }
@@ -1476,7 +1480,7 @@ private extension DesktopService {
         // Activation is asynchronous and a slow app (or another Space) can need longer than the fixed wait in `activate`.
         for _ in 0..<10 where !ax.isFrontmost(app) { driver.pause(0.1) }
         let report = DesktopDragRunner.run(DesktopMouse.dragPlan(from: start.point, to: end.point), driver: driver, now: deps.now,
-                                           beforeDown: endsHold, shouldContinue: { !cancelled.isSet })
+                                           beforeDown: endsHold, shouldContinue: { !cancelled.isSet }, stepMoved: deps.pointerMoved)
         let route = "from (\(Self.shown(start.point.x)), \(Self.shown(start.point.y))) to (\(Self.shown(end.point.x)), \(Self.shown(end.point.y)))"
         let detail = Self.dragLog(start: start, end: end, pixels: pixels, display: driver.display(at: start.point), report: report)
         switch report.outcome {
@@ -1552,6 +1556,7 @@ private extension DesktopService {
             return .failure(Failure(message: refusal))
         }
         let home = driver.location()
+        deps.pointerMoved(now.point)
         let posted: Bool
         switch kind {
         case .click(let button, let count, let flags, _):
@@ -2511,6 +2516,7 @@ extension DesktopService {
         hoverLock.unlock()
         // A short approach, so the page sees the pointer arrive and not only appear.
         let approach = DesktopPoint(x: point.x - 8, y: point.y)
+        deps.pointerMoved(point)
         for step in [approach, point] {
             let event = DesktopMouseEvent(phase: .move, button: .left, clickState: 0, flags: [], point: step)
             guard driver.post(event) else {

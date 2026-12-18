@@ -1225,6 +1225,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let read: () -> [DesktopRect] = { MainActor.assumeIsolated { self?.desktopAgent?.cardArea() ?? [] } }
             return Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
         }
+        // The service posts from its own queue. The flame follows each point in order on the main thread.
+        dependencies.pointerMoved = { [weak self] point in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.desktopAgent?.pointerMoved(point) } }
+        }
         dependencies.approve = { request in await approvals.ask(request) }
         dependencies.record = { [weak self] record in
             DispatchQueue.main.async { self?.activity?.record(.desktopAction(record)) }

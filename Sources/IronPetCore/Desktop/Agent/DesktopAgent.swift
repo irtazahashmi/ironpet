@@ -1133,7 +1133,7 @@ package final class DesktopAgent {
             return DesktopToolResult(text: "skipped: \(screenshotLimit) screenshots were already taken for this request. Work from the tree.", isError: true, how: "skipped")
         }
         let target = await screen.target(of: call)
-        if let point = target.point { showMarker(point) }
+        if let point = target.point, !DesktopPointerCompanion.movesPointer(call.name) { showMarker(point) }
         showTarget(DesktopHighlightPlan.plan(call: call, target: target, frame: target.frame, dropFrame: target.dropFrame, dropPoint: target.dropPoint))
         onPresence(DesktopPresence.acting(call))
         var approved = false

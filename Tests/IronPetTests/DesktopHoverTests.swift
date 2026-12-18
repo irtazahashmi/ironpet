@@ -10,6 +10,7 @@ final class DesktopHoverTests: XCTestCase {
     var screen: ServiceDesktopScreen!
     var privacy: CapturePrivacy!
     var records: [DesktopActionRecord] = []
+    var moved: [(point: DesktopPoint, events: Int)] = []
     var questions: [String] = []
     var answer = true
 
@@ -46,6 +47,8 @@ final class DesktopHoverTests: XCTestCase {
         deps.ax = ax
         deps.enabled = { true }
         deps.record = { [unowned self] in records.append($0) }
+        moved = []
+        deps.pointerMoved = { [unowned self] point in moved.append((point, ax.pointer.events.count)) }
         service = DesktopService(deps)
         screen = ServiceDesktopScreen(service: service, launcher: FakeLauncher())
     }
@@ -81,6 +84,13 @@ final class DesktopHoverTests: XCTestCase {
         XCTAssertTrue(ax.performed.isEmpty)
         XCTAssertTrue(service.isHovering)
         XCTAssertTrue(records.contains { $0.action == "hover" && $0.outcome == .done })
+    }
+
+    func testHoverTellsTheFlameTheTargetBeforeThePointerMoves() async throws {
+        let tree = await screen.readTree()
+        _ = await run("hover", ["id": try id("Message from Dana", in: tree.text)])
+        XCTAssertEqual(moved.map(\.point), [try XCTUnwrap(row.frame?.center)])
+        XCTAssertEqual(moved.first?.events, 0)
     }
 
     func testHoverBringsTheWindowToTheFrontFirst() async throws {

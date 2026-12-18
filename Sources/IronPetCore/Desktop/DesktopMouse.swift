@@ -297,8 +297,9 @@ package enum DesktopDragRunner {
     /// Plays `plan` through `driver`. `beforeDown` runs once, right before the button goes down, with the pointer already at the start.
     /// `shouldContinue` is asked before every step. Whatever ends the drag early, the button is let go, and the pointer goes back to
     /// where it was.
+    /// `stepMoved` gets each step's point before it is posted, so the flame can follow. It is never called for the move back home.
     package static func run(_ plan: [DesktopDragStep], driver: DesktopPointerDriver, now: () -> Date = Date.init, beforeDown: () -> Bool,
-                            shouldContinue: () -> Bool) -> DesktopDragReport {
+                            shouldContinue: () -> Bool, stepMoved: (DesktopPoint) -> Void = { _ in }) -> DesktopDragReport {
         let home = driver.location()
         var down = false
         var downAt: Date?, upAt: Date?
@@ -319,6 +320,7 @@ package enum DesktopDragRunner {
         for step in plan {
             if !shouldContinue() { return finish(.cancelled) }
             if step.event.phase == .down, !beforeDown() { return finish(.refused) }
+            stepMoved(step.event.point)
             guard driver.post(step.event) else { return finish(.failed) }
             last = step.event.point
             if step.event.phase == .down { down = true; downAt = now() }

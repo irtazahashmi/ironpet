@@ -329,6 +329,7 @@ final class DesktopAgentController {
     /// Only the shortcut, Esc twice or the Off control (or voice mode) turns it off. It closes the microphone and stops what runs.
     /// Every call logs the reason, and a reason the user did not cause shows a notice by the pet.
     func turnModeOff(_ reason: DesktopModeOffReason, detail: String = "", alreadyOff: Bool = false) {
+        flameHome()
         screenFeed?.taskEnded()
         screenFeed?.modeTurnedOff()
         // `DesktopMode.esc` ends the mode itself on the second Esc, and the controller still has to close what it holds.
@@ -421,6 +422,7 @@ final class DesktopAgentController {
     /// The microphone cannot be used, so the mode does not keep trying: it turns off and the failure card says why.
     /// `shows` is false when the caller shows its own failure card next.
     private func modeFailed(_ reason: DesktopModeOffReason, shows: Bool = true) {
+        flameHome()
         screenFeed?.taskEnded()
         guard mode.isOn else { return }
         Self.log.notice(reason.logLine())
@@ -931,13 +933,14 @@ final class DesktopAgentController {
         agent.stop(reason: reason)
         resolve(false)
         if !agent.isRunning { settle() }
-        marker.hide()
+        flameHome()
     }
 
     /// The helper's x and the main agent's `desktop_helper_stop`. Stops what runs, turns desktop mode off, closes the microphones and hides
     /// the helper, also when its look is stuck. Returns whether anything was running or showing.
     @discardableResult
     func closeHelper(_ reason: DesktopModeOffReason) -> Bool {
+        flameHome()
         screenFeed?.taskEnded()
         let wasActive = agent.isRunning || mode.isOn || recorder.isActive || live != nil || followUp != nil || avatar.isVisible
         if !agent.isRunning, !mode.isOn, live == nil, followUp == nil, avatar.isVisible {
@@ -1084,6 +1087,7 @@ final class DesktopAgentController {
     }
 
     private func fail(_ message: String) {
+        flameHome()
         model.mode = .failed
         model.title = message
         model.detail = ""
@@ -1153,7 +1157,7 @@ final class DesktopAgentController {
             rearm()
         }
         stepPresence = nil
-        marker.hide()
+        flameHome()
         drawingFinishedAt = Date()
         removeMonitor()
         if followUp != nil, !agent.isRunning { micWindow.runEnded(at: Date()) }
@@ -1340,6 +1344,34 @@ final class DesktopAgentController {
     private var drawingFinishedAt: Date?
 
     /// The card's area in screen points, which a drawing keeps out of.
+    /// The side of the pointer the flame sits on, kept so a small move does not flip it.
+    private var flameSide: DesktopHelperSide?
+
+    /// The service is about to move the real pointer to `point` (global top-left points). The flame flies beside it.
+    func pointerMoved(_ point: DesktopPoint) {
+        let displays = Self.displayBounds()
+        let anchor = DesktopPointerCompanion.anchor(pointer: point, displays: displays, current: flameSide)
+        flameSide = anchor.side
+        marker.move(to: anchor.point)
+    }
+
+    /// The flame flies back to the pet. Called at every end of a request.
+    private func flameHome() {
+        flameSide = nil
+        marker.hide()
+    }
+
+    private static func displayBounds() -> [DesktopRect] {
+        var count: UInt32 = 0
+        CGGetActiveDisplayList(0, nil, &count)
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        CGGetActiveDisplayList(count, &ids, &count)
+        return ids.prefix(Int(count)).map {
+            let rect = CGDisplayBounds($0)
+            return DesktopRect(x: rect.origin.x, y: rect.origin.y, width: rect.width, height: rect.height)
+        }
+    }
+
     func cardArea() -> [DesktopRect] {
         guard cardPanel.isVisible else { return [] }
         let frame = cardPanel.panel.frame
