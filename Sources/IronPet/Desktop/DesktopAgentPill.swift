@@ -17,6 +17,41 @@ struct DesktopCardView: View {
     private var blue: Color { Color(red: 0.04, green: 0.52, blue: 1) }
 
     var body: some View {
+        if let lines = card.taskLines { taskChip(lines) } else { cardBody }
+    }
+
+    /// The running task: its words and how long it has run, with an x that is always shown.
+    private func taskChip(_ lines: (task: String, running: String)) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(lines.task).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary).lineLimit(1).padding(.trailing, 20)
+            Text(lines.running).font(.system(size: 12)).foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 9)
+        .frame(width: Self.chipWidth, alignment: .leading)
+        .background(scheme == .dark ? Color(white: 0.13) : Color(white: 0.985), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
+        .overlay(alignment: .topTrailing) { chipClose }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Desktop helper task: \(lines.task), running \(lines.running)")
+    }
+
+    static let chipWidth = 250.0
+
+    private var chipClose: some View {
+        Button(action: onClose) {
+            Image(systemName: "xmark")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(.secondary)
+                .frame(width: 18, height: 18)
+                .background(Circle().fill(Color.primary.opacity(0.08)))
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .padding(6)
+        .accessibilityLabel("Stop the task")
+    }
+
+    private var cardBody: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text(card.text)
                 .font(.system(size: DesktopCard.questionFontSize))
@@ -57,6 +92,7 @@ struct DesktopCardView: View {
         case .failure: return "Desktop helper failed: \(card.text)"
         case .notice: return "Desktop helper: \(card.text)"
         case .approval, .question: return "Desktop helper asks: \(card.text)"
+        case .task: return "Desktop helper task: \(card.text)"
         }
     }
 
@@ -114,8 +150,12 @@ final class DesktopCardPanel {
             self?.render()
         })
 
-    init(model: DesktopAvatarModel) {
+    /// What the x does, when it is not "hide the card and tell the model": the task chip stops the task.
+    private let closeAction: (() -> Void)?
+
+    init(model: DesktopAvatarModel, onClose: (() -> Void)? = nil) {
         self.model = model
+        closeAction = onClose
         panel = NonKeyPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -167,6 +207,7 @@ final class DesktopCardPanel {
 
     /// The x: hides the card at once, with no fade, and tells the model. The controller only drops the card; nothing else stops.
     func close() {
+        if let closeAction { return closeAction() }
         hide()
         model.onCloseCard()
     }

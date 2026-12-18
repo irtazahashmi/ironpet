@@ -3,7 +3,7 @@ import Foundation
 /// The small card next to the avatar. It shows a question the helper asks, or why a request failed. Built from the agent's state, so the
 /// view only draws it.
 package struct DesktopCard: Equatable {
-    package enum Kind: Equatable { case approval, question, failure, notice }
+    package enum Kind: Equatable { case approval, question, failure, notice, task }
 
     package struct Button: Equatable {
         package enum Role: String, Equatable { case yes, no, settings }
@@ -48,6 +48,19 @@ package struct DesktopCard: Equatable {
     /// A short statement of what happened: done, stopped, passed on, or why the mode turned off. It has no buttons.
     package static func notice(_ text: String) -> DesktopCard {
         DesktopCard(kind: .notice, text: text, buttons: [], hint: nil)
+    }
+
+    /// The running task's chip: the task on the first line and how long it has run on the second. It has no buttons and no timer; the
+    /// controller removes it when the task ends.
+    package static func task(_ task: String, running: String) -> DesktopCard {
+        DesktopCard(kind: .task, text: task + "\n" + running, buttons: [], hint: nil)
+    }
+
+    /// The two lines of a task chip.
+    package var taskLines: (task: String, running: String)? {
+        guard kind == .task else { return nil }
+        let parts = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        return (parts.first ?? "", parts.count > 1 ? parts[1] : "")
     }
 
     /// Whether a failure is one Settings can fix: the API key, the speech engine or server, or a missing microphone, Accessibility or

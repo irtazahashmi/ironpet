@@ -15,6 +15,10 @@ final class DesktopAgentController {
 
     private let model = DesktopAvatarModel()
     private lazy var cardPanel = DesktopCardPanel(model: model)
+    /// The chip of the running task, by the helper and below any card. Its x stops the task; desktop mode stays on.
+    private lazy var chipPanel = DesktopCardPanel(model: model, onClose: { [weak self] in self?.taskChipClosed() })
+    private var chipTask: DesktopTask?
+    private var chipTimer: Task<Void, Never>?
     private let marker = DesktopMarker()
     private let ink = DesktopInk()
     private lazy var avatar = DesktopAvatarPanel(model: model)
@@ -227,6 +231,7 @@ final class DesktopAgentController {
         }
         agent.onStatus = { [weak self] status in self?.working(status) }
         agent.onCostNotice = { [weak self] text in self?.costNotice(text) }
+        agent.onTask = { [weak self] task in self?.taskChanged(task) }
         agent.onPresence = { [weak self] presence in
             self?.stepPresence = presence
             self?.refresh()
@@ -1116,7 +1121,7 @@ final class DesktopAgentController {
             case .failure:
                 model.card = .failure(notice.text, offersSettings: DesktopCard.needsSettings(notice.text, missingKey: agent.missingKey))
             case .question: model.card = .question(notice.text)
-            case .notice, .approval: model.card = .notice(notice.text)
+            case .notice, .approval, .task: model.card = .notice(notice.text)
             }
             cardUntil = Date().addingTimeInterval(notice.kind == .question ? 0 : hold)
         }
@@ -1225,17 +1230,50 @@ final class DesktopAgentController {
         if let card = model.card, !avatarLeaving {
             cardPanel.present(card, near: Self.cgRect(spot.frame), side: spot.side, pet: pet, avoid: targetFrame)
         }
+        placeChip()
+    }
+
+    /// The running task changed or ended. The chip shows while a task runs and goes with it.
+    private func taskChanged(_ task: DesktopTask?) {
+        chipTask = task
+        chipTimer?.cancel()
+        guard task != nil else { chipPanel.hide(); return }
+        placeChip()
+        chipTimer = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 60_000_000_000)
+                if Task.isCancelled { return }
+                self?.placeChip()
+            }
+        }
+    }
+
+    /// Shows the chip by the helper, away from the card above it and from the pointer's target. Nothing shows while the helper is leaving.
+    private func placeChip() {
+        guard let task = chipTask, task.isRunning, !avatarLeaving, avatar.isVisible else { chipPanel.hide(); return }
+        let pet = petFrame()
+        let spot = avatar.spot(near: pet)
+        let above = cardPanel.isVisible ? cardPanel.panel.frame : targetFrame
+        chipPanel.present(DesktopTaskChip.make(task: task, now: Date()).card, near: Self.cgRect(spot.frame), side: spot.side, pet: pet, avoid: above)
+    }
+
+    /// The chip's x: the task ends as stopped by the x, and desktop mode stays on.
+    private func taskChipClosed() {
+        Self.log.notice("Task chip closed: stopping the task.")
+        chipPanel.hide()
+        stop("the task chip", by: .taskX)
     }
 
     private static func cgRect(_ r: DesktopRect) -> CGRect { CGRect(x: r.x, y: r.y, width: r.width, height: r.height) }
 
     /// The pet moved (a drag): the helper and its card follow. It never shows or hides anything and does nothing while the pet stands still.
     func followPet(_ frame: CGRect) {
-        guard frame != lastPetFrame, avatar.isVisible || cardPanel.isVisible else { return }
+        guard frame != lastPetFrame, avatar.isVisible || cardPanel.isVisible || chipPanel.isVisible else { return }
         lastPetFrame = frame
         let spot = avatar.spot(near: frame)
         if avatar.isVisible { avatar.place(near: frame) }
         if cardPanel.isVisible { cardPanel.move(nearHelper: Self.cgRect(spot.frame), side: spot.side, pet: frame) }
+        if chipPanel.isVisible { chipPanel.move(nearHelper: Self.cgRect(spot.frame), side: spot.side, pet: frame) }
         marker.setCompanion(model.companion, home: DesktopAvatarPanel.restingPoint(of: spot))
     }
 
@@ -1285,6 +1323,7 @@ final class DesktopAgentController {
     private func leaveAvatar() {
         guard avatar.isVisible, !avatarLeaving else { return }
         avatarLeaving = true
+        chipPanel.hide()
         avatar.hide(animated: true) { [weak self] in
             guard let self else { return }
             self.avatarLeaving = false
@@ -1390,10 +1429,11 @@ final class DesktopAgentController {
     }
 
     func cardArea() -> [DesktopRect] {
-        guard cardPanel.isVisible else { return [] }
-        let frame = cardPanel.panel.frame
         let height = NSScreen.screens.first?.frame.height ?? 0
-        return [DesktopRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height)]
+        return [cardPanel, chipPanel].filter(\.isVisible).map {
+            let frame = $0.panel.frame
+            return DesktopRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height)
+        }
     }
 
     /// True while marks show (or are about to be cleared by their life rules). Esc is held for as long as this is true.

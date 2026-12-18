@@ -17,12 +17,14 @@ package enum DesktopHelperLog {
         package let actions: [String]
         /// One line per model step, in order: timings and token counts. Empty for a request that made no model step.
         package let steps: [String]
+        /// What the task cost so far, or in all, as an estimate: "Cost so far about $0.08 (estimate)". Nil for a request with no model step.
+        package let cost: String?
         /// "Running", "Done", "Partly done", "Wrong result", "Not found", "Failed", "Stopped", "Declined" or "Handed over to <name>".
         package let ending: String
         /// What the helper answered. Nil while it runs.
         package let answer: String?
 
-        package init(id: String, source: String, time: String, ago: String, words: String, actions: [String], steps: [String] = [], ending: String, answer: String?) {
+        package init(id: String, source: String, time: String, ago: String, words: String, actions: [String], steps: [String] = [], cost: String? = nil, ending: String, answer: String?) {
             self.id = id
             self.source = source
             self.time = time
@@ -30,6 +32,7 @@ package enum DesktopHelperLog {
             self.words = words
             self.actions = actions
             self.steps = steps
+            self.cost = cost
             self.ending = ending
             self.answer = answer
         }
@@ -78,9 +81,20 @@ package enum DesktopHelperLog {
                        words: entry.request,
                        actions: entry.actions,
                        steps: entry.steps.map(\.line),
+                       cost: costText(entry),
                        ending: ending(entry, minutes: minutes),
                        answer: entry.outcome == .running ? nil : entry.summary)
         }
+    }
+
+    /// The cost of a task as the log shows it: a price when the provider reports one, else the tokens, else "Cost not reported". Nil when the
+    /// request made no model step.
+    package static func costText(_ entry: DesktopActivity.Entry) -> String? {
+        guard !entry.steps.isEmpty || entry.costSeen || entry.tokens > 0 else { return nil }
+        let running = entry.outcome == .running
+        if entry.costSeen { return String(format: running ? "Cost so far about $%.2f (estimate)" : "Cost about $%.2f (estimate)", entry.cost) }
+        if entry.tokens > 0 { return "Used about \(DesktopTask.tokenText(entry.tokens)) tokens" + (running ? " so far" : "") }
+        return "Cost not reported"
     }
 
     private static func ending(_ entry: DesktopActivity.Entry, minutes: Int) -> String {

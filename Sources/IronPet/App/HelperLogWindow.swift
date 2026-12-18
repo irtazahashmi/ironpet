@@ -92,6 +92,7 @@ struct HelperLogView: View {
                     Text("\(row.time), \(row.ago)").font(.caption).foregroundStyle(.secondary)
                 }
                 Text(row.words).font(.callout).textSelection(.enabled)
+                if let cost = row.cost { Text(cost).font(.caption).foregroundStyle(.secondary).textSelection(.enabled) }
                 if !row.actions.isEmpty {
                     VStack(alignment: .leading, spacing: 2) {
                         ForEach(Array(row.actions.enumerated()), id: \.offset) { _, line in

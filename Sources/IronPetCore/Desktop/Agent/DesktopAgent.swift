@@ -418,6 +418,7 @@ package final class DesktopAgent {
 
     private func noteTaskCost(cost: Double?, tokens: Int?) {
         currentTask?.add(cost: cost, tokens: tokens)
+        activity.addCost(cost: cost, tokens: tokens)
         if let text = currentTask?.nextCostNotice() {
             timing.add("cost notice", ms: 0, note: text)
             onCostNotice(text)

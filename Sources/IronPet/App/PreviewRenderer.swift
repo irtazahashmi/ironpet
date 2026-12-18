@@ -575,6 +575,11 @@ enum PreviewRenderer {
         }
         // The desktop helper's log window, with and without requests.
         let logRows = [
+            DesktopHelperLog.Row(id: "0", source: "Spoken", time: "2:30 PM", ago: "11 min ago", words: "play chess until the game ends",
+                                 actions: ["move the pawn to e4", "Compacted the earlier steps (about 61,000 tokens to 2,400)", "wait 20 s: woke on change"],
+                                 steps: [DesktopStepRecord(step: 41, firstToken: 0.6, model: 1.3, actions: 0.3, settle: 0.45, picture: 0.07,
+                                                           usage: DesktopUsage(input: 700, output: 90, cacheRead: 8_200, cacheWrite: 650)).line],
+                                 cost: "Cost so far about $0.08 (estimate)", ending: "Running for 11 min", answer: nil),
             DesktopHelperLog.Row(id: "1", source: "Spoken", time: "2:41 PM", ago: "just now", words: "close the tab", actions: [], ending: "Running", answer: nil),
             DesktopHelperLog.Row(id: "2", source: "Spoken", time: "2:40 PM", ago: "1 min ago", words: "why did the build fail",
                                  actions: ["passed the request to Bunny: needs an answer"], ending: "Handed over to Bunny", answer: "Passed to Bunny"),
@@ -941,6 +946,21 @@ enum PreviewRenderer {
                 let card: DesktopCard = notice.kind == .failure ? .failure(notice.text, offersSettings: false) : .notice(notice.text)
                 render(DesktopCardView(card: card, closeHovered: notice.closable).padding(16), to: dir, "desktop-card-notice-\(name)" + suffix, scheme: scheme)
             }
+            // The chip of the running task, which shows by the helper on either side and always has its x.
+            let chipTask = DesktopTask(text: "play chess until the game ends", startedAt: Date(timeIntervalSince1970: 0))
+            let chip = DesktopTaskChip.make(task: chipTask, now: Date(timeIntervalSince1970: 12 * 60))
+            render(DesktopCardView(card: chip.card).padding(16), to: dir, "desktop-task-chip" + suffix, scheme: scheme)
+            for side in [DesktopHelperSide.left, .right] {
+                let model = avatarModel(look: .listening, companion: .flame)
+                model.side = side
+                let avatar = DesktopAvatarView(model: model, time: 0.3).frame(width: 90, height: 90).clipped()
+                let chipView = DesktopCardView(card: chip.card)
+                render(HStack(spacing: 6) { if side == .left { chipView; avatar } else { avatar; chipView } }.padding(16).background(Color.gray.opacity(0.25)),
+                       to: dir, "desktop-task-chip-\(side.rawValue)" + suffix, scheme: scheme)
+            }
+            let longTask = DesktopTask(text: "find the cheapest flight to Lisbon next week and tell me when the price changes", startedAt: Date(timeIntervalSince1970: 0))
+            render(DesktopCardView(card: DesktopTaskChip.make(task: longTask, now: Date(timeIntervalSince1970: 75 * 60)).card).padding(16),
+                   to: dir, "desktop-task-chip-long" + suffix, scheme: scheme)
             let off = DesktopRequestNotice.make(for: .modeOff(.call(apps: ["com.google.Chrome"])))
             render(DesktopCardView(card: .notice(off.text), closeHovered: off.closable).padding(16),
                    to: dir, "desktop-card-notice-mode-off" + suffix, scheme: scheme)

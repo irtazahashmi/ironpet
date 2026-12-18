@@ -137,6 +137,8 @@ To stop, press the shortcut again, press <kbd>⎋</kbd> twice or click the x on 
 
 Settings → Desktop agent → Helper log opens a window with the last 20 requests from the past hour, newest first. Each row shows the words, whether they were spoken or sent by the main agent, the steps the helper took, how it ended (done, failed, stopped, declined, or "Handed over to <name>") and its answer. The window updates about once a second while it is open. The log is kept in memory and ends when ironpet quits. It is the same list `desktop_activity` gives the main agent, and it works while Desktop control is off.
 
+Each request that made a model step shows what it cost under its words: "Cost so far about $0.08 (estimate)" while it runs and "Cost about $0.31 (estimate)" after. The estimate comes from the saved price list. A model that reports tokens but no price shows "Used about 52,000 tokens", and one that reports nothing shows "Cost not reported".
+
 Under the actions of a request, each model step has one line in small type, and the same line goes to the log:
 
 ```
@@ -278,6 +280,7 @@ The avatar has 11 looks:
 | Thinking | The model thinks and no tool runs. The avatar orbits the pet's head. |
 | Acting: click | A tool runs. The companion flies to the element, or sits beside the pointer when the helper moves the pointer. |
 | Acting: typing | The agent types. |
+| Task chip | A task is running. A small chip below any card, by the helper, shows the task in one line (cut at 48 characters) and how long it has run, such as "12 min". Its x stops the task and leaves desktop mode on. The chip stays where the helper rests, so it never covers the target the flame points at. |
 | Asking you | A step needs your yes or no. A card shows the question. |
 | Done | A request ended. It plays for about 1.4 seconds. A short card says what was done, and it is said aloud. |
 | Failed | A request failed or fell short. A card shows the reason and it is said aloud. The card holds for 6 seconds plus 0.35 seconds a word (at most 30), and at least 2 seconds longer than the spoken line, or until you click it or its x. |

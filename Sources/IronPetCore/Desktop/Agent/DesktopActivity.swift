@@ -29,6 +29,11 @@ package final class DesktopActivity {
         package fileprivate(set) var shortfall: DesktopAgentResult.Shortfall? = nil
         /// One record per model step, oldest first, at most `maxSteps`. The Helper log shows them; `desktop_activity` does not.
         package fileprivate(set) var steps: [DesktopStepRecord] = []
+        /// What the model steps cost, added from each step's reported price. `costSeen` is false for a provider that reports none.
+        package fileprivate(set) var cost = 0.0
+        package fileprivate(set) var costSeen = false
+        /// The prompt tokens the steps reported.
+        package fileprivate(set) var tokens = 0
 
         /// The ending in words, lower case: "done", "partly done", "wrong result", "not found", "failed", "stopped", "declined".
         package var endingWords: String {
@@ -64,6 +69,14 @@ package final class DesktopActivity {
         guard current != nil else { return }
         current?.steps.append(record)
         if let count = current?.steps.count, count > Self.maxSteps { current?.steps.removeFirst(count - Self.maxSteps) }
+    }
+
+    /// A model call used `cost` (nil when the provider reports no price) and `tokens` prompt tokens (nil when it reports none). Ignored
+    /// when no request runs.
+    package func addCost(cost: Double?, tokens: Int?) {
+        guard current != nil else { return }
+        if let cost { current?.cost += cost; current?.costSeen = true }
+        if let tokens { current?.tokens += tokens }
     }
 
     /// The running request was handed to the chat of `name`. Ignored when no request runs.
