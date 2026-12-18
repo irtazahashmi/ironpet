@@ -15,18 +15,21 @@ package enum DesktopHelperLog {
         package let words: String
         /// The action lines, as `desktop_activity` shows them.
         package let actions: [String]
+        /// One line per model step, in order: timings and token counts. Empty for a request that made no model step.
+        package let steps: [String]
         /// "Running", "Done", "Partly done", "Wrong result", "Not found", "Failed", "Stopped", "Declined" or "Handed over to <name>".
         package let ending: String
         /// What the helper answered. Nil while it runs.
         package let answer: String?
 
-        package init(id: String, source: String, time: String, ago: String, words: String, actions: [String], ending: String, answer: String?) {
+        package init(id: String, source: String, time: String, ago: String, words: String, actions: [String], steps: [String] = [], ending: String, answer: String?) {
             self.id = id
             self.source = source
             self.time = time
             self.ago = ago
             self.words = words
             self.actions = actions
+            self.steps = steps
             self.ending = ending
             self.answer = answer
         }
@@ -74,6 +77,7 @@ package enum DesktopHelperLog {
                        ago: minutes == 0 ? "just now" : "\(minutes) min ago",
                        words: entry.request,
                        actions: entry.actions,
+                       steps: entry.steps.map(\.line),
                        ending: ending(entry),
                        answer: entry.outcome == .running ? nil : entry.summary)
         }

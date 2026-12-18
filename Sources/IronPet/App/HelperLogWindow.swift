@@ -99,6 +99,13 @@ struct HelperLogView: View {
                         }
                     }
                 }
+                if !row.steps.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(row.steps.enumerated()), id: \.offset) { _, line in
+                            Text(line).font(.system(size: 10).monospacedDigit()).foregroundStyle(.tertiary).textSelection(.enabled)
+                        }
+                    }
+                }
                 if let answer = row.answer, !answer.isEmpty { Text(answer).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
             }
             .padding(10)

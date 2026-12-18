@@ -131,6 +131,18 @@ To stop, press the shortcut again, press <kbd>⎋</kbd> twice or click the x on 
 
 Settings → Desktop agent → Helper log opens a window with the last 20 requests from the past hour, newest first. Each row shows the words, whether they were spoken or sent by the main agent, the steps the helper took, how it ended (done, failed, stopped, declined, or "Handed over to <name>") and its answer. The window updates about once a second while it is open. The log is kept in memory and ends when ironpet quits. It is the same list `desktop_activity` gives the main agent, and it works while Desktop control is off.
 
+Under the actions of a request, each model step has one line in small type, and the same line goes to the log:
+
+```
+Step 3: first token 0.58 s, model 1.21 s, actions 0.31 s, settle 0.42 s, picture 0.06 s, input 640, cache read 7,912, cache write 702, output 85
+```
+
+- First token is the time from sending the request to the first streamed word or tool input. The ChatGPT plan does not report it, and the line says so.
+- Model is the time to the end of the stream. Actions is the sum of the time spent inside the step's actions. The helper runs a call while the model still streams the next one, so the two overlap and do not add up.
+- Settle is the wait for the screen to stop changing after the actions. Picture is the time to take the picture and the screen text for the next request.
+- The counts are what the provider reported. Input is the part of the prompt that was not cached. Step 1 writes the cache (cache write is large) and later steps read it (cache read is large, cache write small). A step with cache read 0 after step 1 means the cache missed.
+- The lines hold numbers only, never your words, a label or picture data. `desktop_activity` does not carry them. A request keeps its newest 120.
+
 ### System keys
 
 The desktop agent has one tool for keys that the Mac itself handles, not one app: volume up and down, mute, brightness up and down, play or pause, next and previous track, the app switcher (Cmd+Tab), Spotlight and Mission Control. "Turn the volume down" presses the volume key and then reads the output volume back from the system, so the answer names the real level, such as "Volume is 31% now (was 62%)." When the level did not move, the helper says so and does not report it as done. Brightness works on the built-in display and on Apple displays. Most other external displays ignore it, and the helper cannot read the brightness back.
@@ -350,6 +362,8 @@ Every request writes one table to the log, with a row per step (listen, transcri
 ```sh
 log show --last 5m --predicate 'subsystem == "com.ironpet" && category == "desktop-agent"'
 ```
+
+Each model step also writes its step line, as shown under Helper log. The table has the rows `settle` (how the wait for the screen ended), `screen` (the size of the picture) and `model turn N headers` and `stream end` for each step.
 
 When earlier requests are sent along, the table has one more row, `conversation`, with how many. It holds only that count.
 

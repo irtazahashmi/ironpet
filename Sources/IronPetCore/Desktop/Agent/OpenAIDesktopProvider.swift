@@ -95,7 +95,7 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
             do { for try await line in answer.lines { text += line; if text.count > 2_000 { break } } } catch {}
             throw DesktopProviderError("OpenAI HTTP \(answer.status): \(OpenAIStream.errorMessage(in: text) ?? String(text.prefix(300)))")
         }
-        var reader = OpenAIStream()
+        var reader = OpenAIStream(start: start)
         var calls: [DesktopToolCall] = []
         var firstCall: TimeInterval?
         var held: [DesktopToolCall] = []
@@ -120,7 +120,7 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
         for call in held { _ = await run(call) }
         return DesktopTurn(text: reader.text, calls: calls, stopReason: reader.stopReason, headers: headers, firstCall: firstCall,
                            total: Date().timeIntervalSince(start), usage: reader.usage.isEmpty ? nil : reader.usage,
-                           cost: reporter?.cost(provider: "openai", model: model, usage: reader.usage))
+                           cost: reporter?.cost(provider: "openai", model: model, usage: reader.usage), firstToken: reader.firstToken)
     }
 }
 
@@ -139,8 +139,15 @@ package struct OpenAIStream {
     package private(set) var stopReason = ""
     /// The tokens of the final chunk, which `stream_options.include_usage` asks for. Cached prompt tokens are split out of the input.
     package private(set) var usage = DesktopUsage()
+    /// Seconds from `start` to the first chunk with `content` or `tool_calls`. Nil until one arrives, or when no start was given.
+    package private(set) var firstToken: TimeInterval?
+    private let start: Date?
+    private let clock: () -> Date
 
-    package init() {}
+    package init(start: Date? = nil, clock: @escaping () -> Date = { Date() }) {
+        self.start = start
+        self.clock = clock
+    }
 
     package static func errorMessage(in body: String) -> String? {
         (AnthropicStream.json(body)?["error"] as? [String: Any])?["message"] as? String
@@ -162,6 +169,9 @@ package struct OpenAIStream {
         guard let choice = (event["choices"] as? [[String: Any]])?.first else { return [] }
         var finished: [DesktopToolCall] = []
         let delta = choice["delta"] as? [String: Any] ?? [:]
+        if firstToken == nil, let start, delta["content"] is String || delta["tool_calls"] is [[String: Any]] {
+            firstToken = clock().timeIntervalSince(start)
+        }
         if let content = delta["content"] as? String { text += content }
         for piece in delta["tool_calls"] as? [[String: Any]] ?? [] {
             let index = piece["index"] as? Int ?? 0

@@ -127,6 +127,7 @@ final class DesktopAgentTests: XCTestCase {
     var agent: DesktopAgent!
     var provider: FakeProvider?
     var logged: [String] = []
+    var stepLines: [String] = []
     var markers: [DesktopPoint?] = []
     var questions: [String] = []
     var answers: [Bool] = []
@@ -138,7 +139,7 @@ final class DesktopAgentTests: XCTestCase {
         screen.events = events
         agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { [unowned self] in screen.appExists($0) }))
         agent.makeProvider = { [unowned self] in provider }
-        agent.writeLog = { [unowned self] in logged.append($0) }
+        agent.writeLog = { [unowned self] in if $0.hasPrefix("Step ") { stepLines.append($0) } else { logged.append($0) } }
         agent.showMarker = { [unowned self] point in markers.append(point); if point != nil { events.list.append("marker") } }
         agent.confirm = { [unowned self] question in
             questions.append(question)
@@ -200,6 +201,19 @@ final class DesktopAgentTests: XCTestCase {
     }
 
     // MARK: Model path
+
+    /// Part R: one step line per model turn goes to the log and to the request's activity entry, in order.
+    func testEveryModelTurnWritesOneStepLineToTheLogAndTheActivity() async {
+        provider = FakeProvider([[call("press", ["id": 2])], [done("Cancelled the dialog.")]])
+        _ = await run("close the dialog")
+        XCTAssertEqual(stepLines.count, 2, "two model turns, two lines: \(stepLines)")
+        XCTAssertTrue(stepLines[0].hasPrefix("Step 1: first token not reported, model "), stepLines[0])
+        XCTAssertTrue(stepLines[1].hasPrefix("Step 2: "), stepLines[1])
+        XCTAssertTrue(stepLines[0].hasSuffix("tokens not reported"), "the fake provider reports no tokens: \(stepLines[0])")
+        let steps = agent.activity.entries(at: Date()).first?.steps.map(\.line)
+        XCTAssertEqual(steps, stepLines, "the Helper log has the same lines")
+        XCTAssertFalse(stepLines.joined().contains("close the dialog"), "no words in the step lines")
+    }
 
     func testEachCallRunsAsItArrivesAndTheNextTurnSeesTheNewScreen() async {
         provider = FakeProvider([[call("press", ["id": 2])], [done("Cancelled the dialog.")]])

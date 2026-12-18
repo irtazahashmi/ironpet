@@ -173,7 +173,7 @@ final class DesktopFollowUpTests: XCTestCase {
         agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { _ in false }))
         provider = FakeProvider(script)
         agent.makeProvider = { [unowned self] in provider }
-        agent.writeLog = { [unowned self] in logged.append($0) }
+        agent.writeLog = { [unowned self] in if !$0.hasPrefix("Step ") { logged.append($0) } }
         agent.sleeper = { _ in await Task.yield() }
     }
 

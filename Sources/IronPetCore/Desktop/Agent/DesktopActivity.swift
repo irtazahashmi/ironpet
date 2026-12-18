@@ -11,6 +11,7 @@ package final class DesktopActivity {
     package static let maxEntries = 20
     package static let maxAge: TimeInterval = 3600
     package static let defaultLimit = 10
+    package static let maxSteps = 120
 
     package enum Source: String, Equatable { case voice, chat }
     package enum Outcome: String, Equatable { case running, done, failed, stopped, declined }
@@ -26,6 +27,8 @@ package final class DesktopActivity {
         package fileprivate(set) var handedTo: String? = nil
         /// How `done` said the request fell short. Nil for a plain failure and for every other ending.
         package fileprivate(set) var shortfall: DesktopAgentResult.Shortfall? = nil
+        /// One record per model step, oldest first, at most `maxSteps`. The Helper log shows them; `desktop_activity` does not.
+        package fileprivate(set) var steps: [DesktopStepRecord] = []
 
         /// The ending in words, lower case: "done", "partly done", "wrong result", "not found", "failed", "stopped", "declined".
         package var endingWords: String {
@@ -54,6 +57,13 @@ package final class DesktopActivity {
     /// An action ran, as a line from `DesktopConversation.describe`. Ignored when no request runs.
     package func action(_ line: String) {
         current?.actions.append(line)
+    }
+
+    /// A model step ended. Ignored when no request runs. Only the newest `maxSteps` stay.
+    package func step(_ record: DesktopStepRecord) {
+        guard current != nil else { return }
+        current?.steps.append(record)
+        if let count = current?.steps.count, count > Self.maxSteps { current?.steps.removeFirst(count - Self.maxSteps) }
     }
 
     /// The running request was handed to the chat of `name`. Ignored when no request runs.

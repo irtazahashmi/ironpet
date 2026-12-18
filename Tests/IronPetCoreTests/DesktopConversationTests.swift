@@ -75,7 +75,7 @@ final class DesktopConversationAgentTests: XCTestCase {
         screen = FakeScreen()
         agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { [unowned self] in screen.appExists($0) }))
         agent.makeProvider = { [unowned self] in provider }
-        agent.writeLog = { [unowned self] in logged.append($0) }
+        agent.writeLog = { [unowned self] in if !$0.hasPrefix("Step ") { logged.append($0) } }
         agent.now = { [unowned self] in clock.time }
         agent.sleeper = { _ in }
     }

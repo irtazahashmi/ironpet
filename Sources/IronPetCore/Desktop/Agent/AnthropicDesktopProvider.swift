@@ -120,7 +120,7 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
             do { for try await line in answer.lines { text += line; if text.count > 2_000 { break } } } catch {}
             throw DesktopProviderError("Anthropic HTTP \(answer.status): \(AnthropicStream.errorMessage(in: text) ?? String(text.prefix(300)))")
         }
-        var reader = AnthropicStream()
+        var reader = AnthropicStream(start: start)
         var calls: [DesktopToolCall] = []
         var firstCall: TimeInterval?
         var held: [DesktopToolCall] = []
@@ -143,7 +143,7 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
         for call in held { _ = await run(call) }
         return DesktopTurn(text: reader.text, calls: calls, stopReason: reader.stopReason, headers: headers, firstCall: firstCall,
                            total: Date().timeIntervalSince(start), usage: reader.usage.isEmpty ? nil : reader.usage,
-                           cost: reporter?.cost(provider: "anthropic", model: model, usage: reader.usage))
+                           cost: reporter?.cost(provider: "anthropic", model: model, usage: reader.usage), firstToken: reader.firstToken)
     }
 }
 
@@ -160,8 +160,16 @@ package struct AnthropicStream {
     package private(set) var stopReason = ""
     /// The tokens the stream has reported so far. `message_start` has the input and cache counts, `message_delta` the running output.
     package private(set) var usage = DesktopUsage()
+    /// Seconds from `start` to the first `content_block_delta`. Nil until one arrives, or when no start was given.
+    package private(set) var firstToken: TimeInterval?
+    private let start: Date?
+    private let clock: () -> Date
 
-    package init() {}
+    /// `start` is when the request was sent. `clock` is injectable so a test controls the first token's time.
+    package init(start: Date? = nil, clock: @escaping () -> Date = { Date() }) {
+        self.start = start
+        self.clock = clock
+    }
 
     private mutating func read(_ raw: Any?) {
         guard let raw = raw as? [String: Any] else { return }
@@ -189,6 +197,7 @@ package struct AnthropicStream {
             blocks[index] = event["content_block"] as? [String: Any] ?? [:]
         case "content_block_delta":
             guard let delta = event["delta"] as? [String: Any] else { break }
+            if firstToken == nil, let start { firstToken = clock().timeIntervalSince(start) }
             switch delta["type"] as? String {
             case "text_delta": text += delta["text"] as? String ?? ""
             case "input_json_delta": partial[index, default: ""] += delta["partial_json"] as? String ?? ""

@@ -791,6 +791,7 @@ package final class DesktopAgent {
                 }
             }
             turnResults = []
+            actionSeconds = 0
             replyUnread = false
             setRunning(.thinking)
             onStatus("Thinking")
@@ -819,6 +820,14 @@ package final class DesktopAgent {
                 outputTokens += usage.output ?? 0
             }
             if let cost = outcome.cost { costSeen = true; costTotal += cost }
+            // One record per model step, written when the step ends however it ends. Settle and picture are filled in as they are known.
+            var record = DesktopStepRecord(step: turn, firstToken: outcome.firstToken, model: outcome.total, actions: 0, settle: 0, picture: 0,
+                                           usage: outcome.usage)
+            defer {
+                record.actions = actionSeconds
+                activity.step(record)
+                writeLog(record.line)
+            }
             timing.add("model turn \(turn) headers", ms: outcome.headers * 1000)
             if let first = outcome.firstCall { timing.add("model → 1st action (turn \(turn))", ms: first * 1000, note: outcome.calls.first?.name ?? "") }
             timing.add("model turn \(turn) stream end", since: started, note: outcome.stopReason)
@@ -866,6 +875,7 @@ package final class DesktopAgent {
                 let waited = now()
                 let result = await screen.settle(stopped: { [unowned self] in self.stopped })
                 timing.add("settle", since: waited, note: Self.settleNote(result.outcome))
+                record.settle = now().timeIntervalSince(waited)
                 settled = result
             }
             let next = await readTree(label: "tree read")
@@ -899,6 +909,7 @@ package final class DesktopAgent {
                 result.outcome.image.map { DesktopPicture.sniffed($0, caption: result.outcome.text) }
             }
             timing.add("screen", since: taking, note: block.picture.map { "\($0.data.count / 1024) KB" } ?? "no picture")
+            record.picture = now().timeIntervalSince(taking)
             let stored = turnResults.map { result -> DesktopMessage.Result in
                 var kept = result
                 kept.outcome.image = nil
@@ -1055,7 +1066,17 @@ package final class DesktopAgent {
         return result.text
     }
 
+    /// The time spent inside this step's actions, added up. Calls run while the model still streams, so it overlaps the model's time.
+    private var actionSeconds: TimeInterval = 0
+
     private func runCall(_ call: DesktopToolCall) async -> DesktopToolResult {
+        let began = Date()
+        let result = await runCallBody(call)
+        actionSeconds += Date().timeIntervalSince(began)
+        return result
+    }
+
+    private func runCallBody(_ call: DesktopToolCall) async -> DesktopToolResult {
         if handedOver { return DesktopToolResult(text: "skipped", how: "skipped") }
         await waitIfPaused()
         if stopped { return DesktopToolResult(text: "stopped by the user", isError: true) }
