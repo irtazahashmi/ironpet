@@ -43,7 +43,7 @@ final class DesktopHelperPlacementTests: XCTestCase {
     // S75
     func testTheFrameStaysInsideTheDisplayInsetByFour() {
         let low = place(pet(x: 200, y: -10))
-        XCTAssertEqual(low.frame.y, main.y + 4)
+        XCTAssertEqual(low.frame.y, main.y + 28, "S308: the flame keeps the label's room above the bottom edge")
         let edge = place(DesktopRect(x: 1380, y: 200, width: 120, height: 120))
         XCTAssertEqual(edge.side, .left)
         XCTAssertLessThanOrEqual(edge.frame.x + edge.frame.width, main.x + main.width - 4)

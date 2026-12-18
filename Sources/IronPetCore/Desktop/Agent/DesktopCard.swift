@@ -132,7 +132,7 @@ package enum DesktopCardPlacement {
     package static let margin = 8.0
 
     package static func frame(size: (width: Double, height: Double), anchor pet: DesktopRect, target: DesktopRect?, screens: [DesktopRect],
-                              side: DesktopHelperSide = .right, pet avatarPet: DesktopRect? = nil) -> DesktopRect {
+                              side: DesktopHelperSide = .right, pet avatarPet: DesktopRect? = nil, keepClear: [DesktopRect] = []) -> DesktopRect {
         let screen = screens.max { overlap($0, pet) < overlap($1, pet) } ?? screens.first
             ?? DesktopRect(x: pet.x - 400, y: pet.y - 400, width: 1600, height: 1000)
         func clamped(_ x: Double, _ y: Double) -> DesktopRect {
@@ -153,6 +153,7 @@ package enum DesktopCardPlacement {
         ]
         func cost(_ rect: DesktopRect) -> Double {
             overlap(rect, pet) * 4 + (avatarPet.map { overlap(rect, $0) } ?? 0) * 4 + (target.map { overlap(rect, $0) } ?? 0) * 1000
+                + keepClear.reduce(0) { $0 + overlap(rect, $1) } * 1000
         }
         return candidates.min { cost($0) < cost($1) } ?? candidates[0]
     }

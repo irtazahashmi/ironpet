@@ -51,7 +51,13 @@ package enum DesktopHelperPlacement {
         var x = centerX - size / 2
         var y = centerY - size / 2
         if let screen {
-            let minX = screen.x + margin, minY = screen.y + margin
+            // The flame (28 pt high, centred in the frame) keeps `DesktopStatusPlacement.labelRoom` above the bottom edge, so the label
+            // fits under it without a vertical clamp.
+            let flameHalf = 14.0
+            // On a display too short for that, the frame still fits inside the display.
+            let minX = screen.x + margin
+            let room = screen.y + DesktopStatusPlacement.labelRoom + flameHalf - size / 2
+            let minY = max(screen.y + margin, min(room, screen.y + screen.height - margin - size))
             x = min(max(x, minX), max(screen.x + screen.width - margin - size, minX))
             y = min(max(y, minY), max(screen.y + screen.height - margin - size, minY))
         }

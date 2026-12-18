@@ -78,13 +78,15 @@ final class DesktopStatusLabelTests: XCTestCase {
     private let display = DesktopRect(x: 0, y: 0, width: 1440, height: 900)
     private let size = DesktopPoint(x: 120, y: 24)
 
-    private func place(flame: DesktopRect, target: DesktopPoint? = nil, display: DesktopRect? = nil, avoid: [DesktopRect] = []) -> DesktopRect {
-        DesktopStatusPlacement.frame(flame: flame, size: size, target: target, display: display ?? self.display, avoid: avoid)
+    private func place(flame: DesktopRect, size: DesktopPoint? = nil, display: DesktopRect? = nil) -> DesktopRect {
+        DesktopStatusPlacement.frame(flame: flame, size: size ?? self.size, display: display ?? self.display)
     }
 
     private func overlaps(_ a: DesktopRect, _ b: DesktopRect) -> Bool {
         a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
     }
+
+    private func flame(atCentre x: Double, _ y: Double) -> DesktopRect { DesktopRect(x: x - 12, y: y - 14, width: 24, height: 28) }
 
     func testTheLabelSitsCentredSixPointsUnderTheFlame() async {
         let flame = DesktopRect(x: 300, y: 400, width: 24, height: 28)
@@ -93,29 +95,91 @@ final class DesktopStatusLabelTests: XCTestCase {
         XCTAssertEqual(frame.x + frame.width / 2, 312, accuracy: 0.01)
     }
 
-    func testItFlipsAboveAtTheBottomEdgeAndWhenTheTargetWouldBeCovered() async {
-        let bottom = place(flame: DesktopRect(x: 600, y: 860, width: 24, height: 28))
-        XCTAssertLessThan(bottom.y, 860, "above the flame")
+    /// S311, at rest: a card beside the resting flame reaches under it. The label still sits centred under the flame, because the
+    /// placement takes no avoid list any more: the card makes room instead.
+    func testACardNextToTheRestingFlameDoesNotMoveTheLabel() async {
         let flame = DesktopRect(x: 300, y: 400, width: 24, height: 28)
-        let target = DesktopPoint(x: 280, y: 440)
-        let covering = place(flame: flame, target: target)
-        XCTAssertLessThan(covering.y, 400, "the target is under the flame, so the label goes above")
-        XCTAssertFalse(overlaps(covering, DesktopRect(x: 268, y: 428, width: 24, height: 24)))
+        let card = DesktopRect(x: 332, y: 380, width: 240, height: 120)
+        let label = place(flame: flame)
+        XCTAssertEqual(label.y, 400 + 28 + 6, "under the flame, not above or beside")
+        XCTAssertEqual(label.x + label.width / 2, 312, accuracy: 0.01)
+        let moved = DesktopCardPlacement.frame(size: (240, 120), anchor: DesktopRect(x: 296, y: 394, width: 40, height: 40), target: nil,
+                                               screens: [display], side: .right, keepClear: [label])
+        XCTAssertFalse(overlaps(moved, label), "the card makes room for the label: \(moved)")
+        _ = card
     }
 
-    func testItStaysInsideTheDisplayAndUsesTheDisplaysOwnEdges() async {
-        let edge = place(flame: DesktopRect(x: 1430, y: 400, width: 24, height: 28))
-        XCTAssertLessThanOrEqual(edge.x + edge.width, 1440 - 4)
-        let left = DesktopRect(x: -1920, y: -300, width: 1920, height: 1080)
-        let second = place(flame: DesktopRect(x: -1915, y: 100, width: 24, height: 28), display: left)
-        XCTAssertGreaterThanOrEqual(second.x, -1920 + 4)
+    func testItNeverGoesAboveOrBesideAtAnyPositionAndOnlySlidesSideways() async {
+        for (x, y) in [(6.0, 400.0), (1414.0, 400.0), (720.0, 12.0), (720.0, 880.0), (300.0, 450.0)] {
+            let f = flame(atCentre: x, y)
+            let frame = place(flame: f)
+            XCTAssertGreaterThanOrEqual(frame.y, f.y + f.height + 6 - 0.01 - max(0, f.y + f.height + 6 + 24 + 4 - 900), "(\(x), \(y)) is under the flame")
+            XCTAssertGreaterThanOrEqual(frame.x, 4)
+            XCTAssertLessThanOrEqual(frame.x + frame.width, 1440 - 4)
+            if x > 130, x < 1310 { XCTAssertEqual(frame.x + frame.width / 2, x, accuracy: 0.01) }
+        }
+        let left = place(flame: flame(atCentre: 6, 400))
+        XCTAssertEqual(left.x, 4, "clamped at the left edge")
+        XCTAssertEqual(left.y, 386 + 28 + 6, "still in the flame's row below it")
+        let right = place(flame: flame(atCentre: 1414, 400))
+        XCTAssertEqual(right.x + right.width, 1436)
     }
 
-    func testCardsAndTheChipPushTheLabelAway() async {
+    func testAShortDisplayMovesItUpByTheLeastAmountAndKeepsItInside() async {
+        let flame = flame(atCentre: 600, 880)
+        let frame = place(flame: flame)
+        XCTAssertEqual(frame.y + frame.height, 900 - 4, accuracy: 0.01, "inside the display's bottom")
+        XCTAssertLessThan(frame.y, 880 + 14 + 6)
+    }
+
+    func testItUsesTheDisplaysOwnEdgesOnASecondDisplay() async {
+        let second = DesktopRect(x: -1920, y: -300, width: 1920, height: 1080)
+        let near = place(flame: DesktopRect(x: -1915, y: 100, width: 24, height: 28), display: second)
+        XCTAssertGreaterThanOrEqual(near.x, -1920 + 4)
+        let wide = place(flame: DesktopRect(x: -1915, y: 100, width: 24, height: 28), size: DesktopPoint(x: 300, y: 24), display: second)
+        XCTAssertGreaterThanOrEqual(wide.x, -1920 + 4)
+        XCTAssertEqual(wide.y, 134)
+    }
+
+    func testTheFlameKeepsRoomForTheLabelAboveTheBottomEdge() async {
+        XCTAssertEqual(DesktopStatusPlacement.labelRoom, 34)
+        // Helper at rest (AppKit coordinates, origin bottom left), pet at the very bottom of the display.
+        let screen = DesktopRect(x: 0, y: 0, width: 1440, height: 900)
+        for petY in [0.0, 10, 200] {
+            let spot = DesktopHelperPlacement.place(pet: DesktopRect(x: 600, y: petY, width: 80, height: 80), screens: [screen], current: nil)
+            let flameBottom = spot.centerY - 14
+            XCTAssertGreaterThanOrEqual(flameBottom, 34 - 0.01, "pet at y \(petY)")
+        }
+        // The flame beside the pointer, at each bottom corner and the middle (top-left coordinates, bottom is the larger y).
+        for x in [2.0, 720, 1438] {
+            let anchor = DesktopPointerCompanion.anchor(pointer: DesktopPoint(x: x, y: 899), displays: [screen], current: nil)
+            XCTAssertLessThanOrEqual(anchor.point.y + 14 + 34, 900 + 0.01, "pointer at x \(x)")
+        }
+    }
+
+    func testTheLabelUnderThePointerFollowingFlameNeverCoversTheCursor() async {
+        let screen = DesktopRect(x: 0, y: 0, width: 1440, height: 900)
+        let label = DesktopPoint(x: 224, y: 24) // 28 characters wide
+        var checked = 0
+        for px in [2.0, 40, 400, 720, 1000, 1400, 1438] {
+            for py in [2.0, 40, 450, 800, 860, 898] {
+                for side in [DesktopHelperSide?.none, .left, .right] {
+                    let anchor = DesktopPointerCompanion.anchor(pointer: DesktopPoint(x: px, y: py), displays: [screen], current: side)
+                    let f = flame(atCentre: anchor.point.x, anchor.point.y)
+                    let frame = place(flame: f, size: label)
+                    let cursor = DesktopRect(x: px - 12, y: py - 12, width: 24, height: 24)
+                    XCTAssertFalse(overlaps(frame, cursor), "pointer (\(px), \(py)) label \(frame)")
+                    checked += 1
+                }
+            }
+        }
+        XCTAssertEqual(checked, 126)
+    }
+
+    func testTheRestingFlameIsNeverCoveredByTheCardOrTheLabelOverlapsIt() async {
         let flame = DesktopRect(x: 300, y: 400, width: 24, height: 28)
-        let card = DesktopRect(x: 240, y: 436, width: 240, height: 80)
-        let frame = place(flame: flame, avoid: [card])
-        XCTAssertFalse(overlaps(frame, card), "\(frame)")
+        let label = place(flame: flame)
+        XCTAssertFalse(overlaps(label, flame))
     }
 
     // MARK: throttle

@@ -142,44 +142,24 @@ package enum DesktopStatusModel {
     }
 }
 
-/// Where the label sits, in global top-left points: centred 6 pt under the flame, flipped above it at the bottom edge or when the pointer
-/// target would be covered, and kept inside the display.
+/// Where the label sits, in global top-left points: centred 6 pt under the flame, always. The only adjustments are a horizontal clamp at a
+/// display edge and, for a display too short to leave room, a vertical clamp that moves it up by the least amount. It is never above
+/// the flame and never beside it. Cards and the task chip make room for the label, not the reverse.
 package enum DesktopStatusPlacement {
     package static let gap = 6.0
     package static let inset = 4.0
-    package static let targetGrow = 12.0
+    /// The label's height (the canvas draws it 24 pt high).
+    package static let labelHeight = 24.0
+    /// The room the flame keeps under it: the label's height, the gap and the inset.
+    package static let labelRoom = labelHeight + gap + inset
 
-    package static func frame(flame: DesktopRect, size: DesktopPoint, target: DesktopPoint?, display: DesktopRect, avoid: [DesktopRect]) -> DesktopRect {
-        func clampX(_ x: Double) -> Double {
-            let low = display.x + inset
-            let high = display.x + display.width - inset - size.x
-            return min(max(x, low), max(low, high))
-        }
-        let x = clampX(flame.x + flame.width / 2 - size.x / 2)
-        let below = DesktopRect(x: x, y: flame.y + flame.height + gap, width: size.x, height: size.y)
-        let above = DesktopRect(x: x, y: flame.y - gap - size.y, width: size.x, height: size.y)
-        let side: [DesktopRect] = {
-            let toLeft = DesktopRect(x: clampX(flame.x - gap - size.x), y: flame.y + flame.height / 2 - size.y / 2, width: size.x, height: size.y)
-            let toRight = DesktopRect(x: clampX(flame.x + flame.width + gap), y: toLeft.y, width: size.x, height: size.y)
-            guard let target else { return [toRight, toLeft] }
-            return target.x >= flame.x + flame.width / 2 ? [toLeft, toRight] : [toRight, toLeft]
-        }()
-        func fits(_ rect: DesktopRect) -> Bool {
-            guard rect.y >= display.y + inset, rect.y + rect.height <= display.y + display.height - inset else { return false }
-            if let target {
-                let zone = DesktopRect(x: target.x - targetGrow, y: target.y - targetGrow, width: targetGrow * 2, height: targetGrow * 2)
-                if intersects(rect, zone) { return false }
-            }
-            return !avoid.contains { intersects(rect, $0) }
-        }
-        for candidate in [below, above] + side where fits(candidate) { return candidate }
-        // Nothing is free: stay under the flame, inside the display.
-        let y = min(max(below.y, display.y + inset), display.y + display.height - inset - size.y)
-        return DesktopRect(x: x, y: y, width: size.x, height: size.y)
-    }
-
-    private static func intersects(_ a: DesktopRect, _ b: DesktopRect) -> Bool {
-        a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+    package static func frame(flame: DesktopRect, size: DesktopPoint, display: DesktopRect) -> DesktopRect {
+        let low = display.x + inset
+        let high = display.x + display.width - inset - size.x
+        let x = min(max(flame.x + flame.width / 2 - size.x / 2, low), max(low, high))
+        let top = flame.y + flame.height + gap
+        let maxY = display.y + display.height - inset - size.y
+        return DesktopRect(x: x, y: min(top, max(maxY, display.y + inset)), width: size.x, height: size.y)
     }
 }
 

@@ -18,10 +18,8 @@ final class DesktopMarker {
     var onStatusDrawn: ((String?) -> Void)?
     /// Where the label was last drawn, in the canvas's coordinates.
     private(set) var statusFrame: CGRect?
-    /// Areas the label keeps out of: the cards and the task chip, in global top-left points.
-    private var statusAvoid: [DesktopRect] = []
-    /// Where the flame last went for a pointer action, so the label never covers it.
-    private var targetPoint: DesktopPoint?
+    /// Where the label was last drawn, in Cocoa screen coordinates (origin bottom left), for the cards and the chip to keep clear of.
+    var statusScreenFrame: CGRect? { statusFrame?.offsetBy(dx: origin.x, dy: origin.y) }
 
     /// The shape of the flying companion and where it rests beside the pet (AppKit screen coordinates). It starts there and flies back.
     private var companion = Config.DesktopCompanion.flame
@@ -80,15 +78,13 @@ final class DesktopMarker {
         lanternShown = true
         canvas.home = home.map { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) }
         canvas.flyFlame(to: local(point), duration: reduceMotion ? 0 : 0.2, fade: reduceMotion)
-        targetPoint = point
         if !panel.isVisible { panel.orderFrontRegardless() }
         updateStatus()
     }
 
     /// Sets the words under the flame, or hides them. The label is the existing one in the overlay, so it never takes a click.
-    func setStatus(_ text: String?, avoid: [DesktopRect]) {
+    func setStatus(_ text: String?) {
         statusText = text.flatMap { $0.isEmpty ? nil : $0 }
-        statusAvoid = avoid
         updateStatus()
     }
 
@@ -115,8 +111,7 @@ final class DesktopMarker {
         let screens = NSScreen.screens.map { DesktopRect(x: $0.frame.minX, y: mainHeight - $0.frame.maxY, width: $0.frame.width, height: $0.frame.height) }
         let display = screens.first { $0.contains(center) } ?? screens.first ?? DesktopRect(x: 0, y: 0, width: 1440, height: 900)
         let size = DesktopPoint(x: Double(DesktopOverlayCanvas.statusWidth(of: text)), y: Double(DesktopOverlayCanvas.statusHeight))
-        let target = lanternShown && !canvas.isFlyingHome ? targetPoint : nil
-        let frame = DesktopStatusPlacement.frame(flame: flame, size: size, target: target, display: display, avoid: statusAvoid)
+        let frame = DesktopStatusPlacement.frame(flame: flame, size: size, display: display)
         canvas.setStatus(text, frame: local(frame))
         statusFrame = local(frame)
         if !panel.isVisible { panel.orderFrontRegardless() }
@@ -144,7 +139,6 @@ final class DesktopMarker {
         // The companion flies back to the pet; with Reduce Motion it fades where it is.
         if reduceMotion { canvas.reset() } else { canvas.flyHome(duration: 0.25) }
         lanternShown = false
-        targetPoint = nil
         updateStatus()
         guard canvas.isFlyingHome else {
             if statusText == nil { panel?.orderOut(nil) }

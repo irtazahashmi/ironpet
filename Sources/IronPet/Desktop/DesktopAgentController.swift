@@ -1272,6 +1272,8 @@ final class DesktopAgentController {
         if !avatarLeaving {
             if dismissal.showsAvatar(look: model.look) { avatar.show(near: petFrame(), popped: false) } else { leaveAvatar() }
         }
+        cardPanel.labelFrame = marker.statusScreenFrame
+        chipPanel.labelFrame = marker.statusScreenFrame
         if let card = model.card, !avatarLeaving {
             cardPanel.present(card, near: Self.cgRect(spot.frame), side: spot.side, pet: pet, avoid: targetFrame)
         }
@@ -1490,13 +1492,13 @@ final class DesktopAgentController {
         statusModelText = text
         if let shown = statusThrottle.offer(text, at: Date(), immediate: immediate) {
             statusDueTask?.cancel()
-            marker.setStatus(shown, avoid: cardArea())
+            marker.setStatus(shown)
         } else if let due = statusThrottle.nextDue {
             statusDueTask?.cancel()
             statusDueTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(max(0, due.timeIntervalSinceNow) * 1_000_000_000) + 20_000_000)
                 guard !Task.isCancelled, let self else { return }
-                if let next = self.statusThrottle.due(at: Date()) { self.marker.setStatus(next, avoid: self.cardArea()) }
+                if let next = self.statusThrottle.due(at: Date()) { self.marker.setStatus(next) }
             }
         }
     }
@@ -1506,12 +1508,26 @@ final class DesktopAgentController {
         statusStep = nil
         statusDueTask?.cancel()
         statusThrottle.clear()
-        marker.setStatus(nil, avoid: [])
+        marker.setStatus(nil)
     }
 
     /// The marker drew `text`, or took the label down (nil).
     private func statusDrawn(_ text: String?) {
         if let text { statusThrottle.markDrawn(text, at: Date()) } else { statusThrottle.markHidden() }
+        keepCardsClearOfLabel()
+    }
+
+    /// The cards and the task chip make room for the label under the flame; the label never moves for them (S310).
+    private func keepCardsClearOfLabel() {
+        let frame = marker.statusScreenFrame
+        guard frame != cardPanel.labelFrame || frame != chipPanel.labelFrame else { return }
+        cardPanel.labelFrame = frame
+        chipPanel.labelFrame = frame
+        guard !avatarLeaving else { return }
+        let pet = petFrame()
+        let spot = avatar.spot(near: pet)
+        if cardPanel.isVisible { cardPanel.move(nearHelper: Self.cgRect(spot.frame), side: spot.side, pet: pet) }
+        placeChip()
     }
 
     /// The service is about to move the real pointer to `point` (global top-left points). The flame flies beside it.

@@ -66,6 +66,7 @@ enum PreviewRenderer {
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "status-label" {
             renderStatusLabel(to: dir)
             renderStatusLabelAtRest(to: dir)
+            renderStatusLabelPlacement(to: dir)
             for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
                 for (name, on) in [("on", true), ("off", false)] {
                     render(Form { Section { DesktopStatusLabelRow(isOn: .constant(on)) } }.formStyle(.grouped).frame(width: 560, height: 130).panel(), to: dir,
@@ -979,6 +980,34 @@ enum PreviewRenderer {
             let file = dir.appendingPathComponent("desktop-status-label-" + (ringOn ? "first-frame" : "at-rest") + "-avatar" + (dark ? "" : "-light") + ".png")
             try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: file)
             print("wrote \(file.path)")
+        }
+    }
+
+    /// The label under the flame at the left edge, the middle and the right edge of a display, light and dark: always centred under the
+    /// flame, sliding only sideways at an edge (S311).
+    private static func renderStatusLabelPlacement(to dir: URL) {
+        let displayRect = DesktopRect(x: 0, y: 0, width: 360, height: 120)
+        for dark in [false, true] {
+            for (name, flameX) in [("left", 14.0), ("middle", 180.0), ("right", 346.0)] {
+                let canvas = DesktopOverlayCanvas(frame: CGRect(x: 0, y: 0, width: displayRect.width, height: displayRect.height))
+                canvas.still = true
+                let text = "Clicking \u{201C}Send\u{201D}"
+                let flame = DesktopRect(x: flameX - 12, y: 30, width: 24, height: 28)
+                let size = DesktopPoint(x: Double(DesktopOverlayCanvas.statusWidth(of: text)), y: Double(DesktopOverlayCanvas.statusHeight))
+                let frame = DesktopStatusPlacement.frame(flame: flame, size: size, display: displayRect)
+                canvas.home = CGPoint(x: flameX, y: displayRect.height - 44)
+                canvas.setStatus(text, frame: CGRect(x: frame.x, y: displayRect.height - frame.y - frame.height, width: frame.width, height: frame.height))
+                guard let context = CGContext(data: nil, width: 720, height: 240, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
+                context.setFillColor(dark ? CGColor(gray: 0.11, alpha: 1) : CGColor(gray: 0.95, alpha: 1))
+                context.fill(CGRect(x: 0, y: 0, width: 720, height: 240))
+                context.scaleBy(x: 2, y: 2)
+                canvas.layer?.render(in: context)
+                guard let image = context.makeImage() else { continue }
+                let file = dir.appendingPathComponent("desktop-status-label-placement-\(name)" + (dark ? "" : "-light") + ".png")
+                try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: file)
+                print("wrote \(file.path)")
+            }
         }
     }
 

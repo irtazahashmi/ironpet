@@ -139,6 +139,8 @@ final class DesktopCardPanel {
     /// What the last `present` placed the card by, so `move` can place it again without a new render.
     private var lastSize = CGSize.zero
     private var lastAvoid: CGRect?
+    /// The status label under the flame (Cocoa coordinates). The card makes room for it; the label never moves for the card.
+    var labelFrame: CGRect?
     /// The card always takes clicks, so its area only shows the x.
     private lazy var pointer = DesktopPointerArea(
         area: { [weak self] in
@@ -201,7 +203,8 @@ final class DesktopCardPanel {
     private func frame(near avatar: CGRect, side: DesktopHelperSide, pet: CGRect?) -> CGRect {
         func rect(_ r: CGRect) -> DesktopRect { DesktopRect(x: r.minX, y: r.minY, width: r.width, height: r.height) }
         let frame = DesktopCardPlacement.frame(size: (lastSize.width, lastSize.height), anchor: rect(avatar), target: lastAvoid.map(rect),
-                                               screens: NSScreen.screens.map { rect($0.visibleFrame) }, side: side, pet: pet.map(rect))
+                                               screens: NSScreen.screens.map { rect($0.visibleFrame) }, side: side, pet: pet.map(rect),
+                                               keepClear: labelFrame.map { [rect($0)] } ?? [])
         return CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
     }
 

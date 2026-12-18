@@ -10,6 +10,8 @@ package enum DesktopPointerCompanion {
     package static let hysteresis = 24.0
     /// The flame stays this far inside the display's edge.
     package static let inset = 24.0
+    /// With the flame above the pointer at the bottom edge: the label (under the flame) ends this far above the pointer's centre.
+    package static let labelClear = 60.0
     /// The flame is never closer to the pointer than this.
     package static let minDistance = 16.0
 
@@ -54,8 +56,12 @@ package enum DesktopPointerCompanion {
         var point = DesktopPoint(x: pointer.x + (side == .right ? offsetX : -offsetX), y: pointer.y + offsetY)
         guard let display else { return point }
         let minX = display.x + inset, maxX = display.x + display.width - inset
-        let minY = display.y + inset, maxY = display.y + display.height - inset
+        // Top-left coordinates: the bottom edge is the larger y. The flame (28 pt high) keeps the label's room above it.
+        let minY = display.y + inset, maxY = display.y + display.height - max(inset, DesktopStatusPlacement.labelRoom + 14)
         if minX <= maxX { point.x = min(max(point.x, minX), maxX) }
+        // Pushed up by the bottom edge, the flame would sit level with the pointer and its label under the cursor: it goes above the
+        // pointer instead, far enough that the label ends above the cursor.
+        if point.y > maxY { point.y = min(pointer.y - labelClear, maxY) }
         if minY <= maxY { point.y = min(max(point.y, minY), maxY) }
         return point
     }
