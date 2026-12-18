@@ -428,7 +428,6 @@ package final class DesktopAgent {
         onTask(nil)
     }
 
-    /// Adds what a model step used to the task and tells the user at each dollar. Nothing ends because of it.
     /// Folds the older steps of a long task into one summary when the history passed `DesktopCompaction.threshold`. It runs between two
     /// steps, so it adds its own time once. When the summary cannot be written, the older steps become the shortened lines of the
     /// progress note and the task goes on. A provider with no writer (Codex keeps its own thread) never compacts.
@@ -1002,6 +1001,7 @@ package final class DesktopAgent {
             onStatus("Thinking")
             // The count of the request before is of a history that no longer exists once it is folded: the estimate governs until the next report.
             if await compactIfNeeded(&history, provider: provider, reportedPrompt: lastPrompt, screenEstimate: lastScreenEstimate, turn: turn) { lastPrompt = nil }
+            if stopped { return ending(.stopped, path: path, lastText: lastText) }
             let messages = history.messages
             largestRequest = max(largestRequest, DesktopHistory.estimate(messages, system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all))
             lastScreenEstimate = DesktopCompaction.screenEstimate(block)
@@ -1100,6 +1100,7 @@ package final class DesktopAgent {
                     }
                 }
                 if outcome.stopReason == "refusal" { return Self.errorResult(path: path, "The model declined this request.") }
+                if outcome.stopReason == "max_tokens", turnResults.isEmpty { return Self.errorResult(path: path, "The model's answer was cut off before it finished.") }
                 if turnResults.isEmpty {
                     // A turn with text and no calls ends the task at once. After actions nobody checked the screen, so the text is
                     // the summary and the check did not run. With no actions it is an answer.

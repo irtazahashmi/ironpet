@@ -14,6 +14,7 @@ package struct DesktopWait: Equatable {
     package static let errorArguments = "wait takes max_seconds, until and min_interval_seconds."
     package static let errorMaxSeconds = "max_seconds must be more than 0."
     package static let errorUntil = "until is a time like 17:15 or 2026-12-18T17:15:00+01:00."
+    package static let errorUntilPast = "until is already past. Give a later time, or use max_seconds."
     package static let errorMinInterval = "min_interval_seconds cannot be negative."
 
     /// Why the arguments were refused: the text the model reads.
@@ -33,6 +34,7 @@ package struct DesktopWait: Equatable {
         var until: Date?
         if let raw = args["until"], !(raw is NSNull) {
             guard let text = raw as? String, let parsed = Self.parseUntil(text, now: now, timeZone: timeZone) else { return .failure(Failure(message: errorUntil)) }
+            guard parsed > now else { return .failure(Failure(message: errorUntilPast)) }
             until = parsed
         }
         var minInterval = 0.0

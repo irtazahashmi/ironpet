@@ -1214,8 +1214,14 @@ final class DesktopAgentController {
         model.detail = result.headline == nil ? "" : result.summary
         model.canResume = result.resumable && result.kind == .failed
         model.result = ended
-        let hold = endRequest(DesktopRequestOutcome(result: result, targetName: (agent.handoverAgentName ?? agent.mainAgentName)()),
+        // `turnModeOff` already showed and said the mode-off notice, which names the task it stopped. A second one would repeat it.
+        var hold: TimeInterval = 0
+        if case .modeOff? = result.stopper {
+            screenFeed?.taskEnded()
+        } else {
+            hold = endRequest(DesktopRequestOutcome(result: result, targetName: (agent.handoverAgentName ?? agent.mainAgentName)()),
                               startedByChat: result.startedByChat)
+        }
         refresh()
         settle(after: DesktopAvatarHold.seconds(ended), cardHold: hold)
     }

@@ -26,11 +26,11 @@ final class HelperLogWindow {
             window.isReleasedWhenClosed = false
             window.center()
             self.window = window
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.model.stopReloading() }
+            }
         }
         model.startReloading()
-        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.model.stopReloading() }
-        }
         NSApp.activate()
         window?.makeKeyAndOrderFront(nil)
     }

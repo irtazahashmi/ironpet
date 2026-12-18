@@ -2353,7 +2353,7 @@ extension DesktopService {
             guard case .success(let stroke) = DesktopKeys.parse("esc") else { return }
             for _ in 0..<4 {
                 guard self.deps.ax.attributes(of: menu) != nil else { return }
-                _ = self.deps.ax.keyPoster?.post(DesktopKeySequence.events(for: stroke))
+                guard self.deps.ax.pressKey(stroke, in: app) == .posted else { return }
                 Thread.sleep(forTimeInterval: 0.05)
             }
         }

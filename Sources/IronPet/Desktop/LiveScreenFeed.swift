@@ -74,10 +74,14 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
             do {
                 try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: self.queue)
                 try await stream.startCapture()
-                self.locked {
+                // The task may have ended while the stream was starting: `stop` found no stream then, so this one must not outlive it.
+                let wanted = self.locked { () -> Bool in
+                    guard self.policy.streaming else { return false }
                     self.stream = stream
                     self.streamDisplay = display.displayID
+                    return true
                 }
+                if !wanted { try? await stream.stopCapture() }
             } catch {
                 Self.log.notice("The screen stream did not start: \(error.localizedDescription)")
                 self.locked { self.policy.streamFailed(at: Date()) }

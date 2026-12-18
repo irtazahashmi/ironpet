@@ -55,11 +55,18 @@ extension DesktopService {
             let map = DesktopPictureMap(display: display.frame, displayNumber: index + 1, displayCount: displays.count, width: size.width, height: size.height)
             let hidden = self.deps.ax.screenWindows().filter { $0.displayID == display.id && !self.windowAllowed($0) }.map(\.frame)
             var secure: [DesktopRect] = []
-            if let front, case .success(let shot) = self.read(app: front.app, window: front.window, windows: []) {
-                guard let frames = self.secureFrames(in: shot.tree) else {
-                    return .failure(Failure(message: "a password field in the front window has no position, so it could not be hidden."))
+            if let front {
+                switch self.read(app: front.app, window: front.window, windows: []) {
+                case .success(let shot):
+                    guard let frames = self.secureFrames(in: shot.tree) else {
+                        return .failure(Failure(message: "a password field in the front window has no position, so it could not be hidden."))
+                    }
+                    secure = frames
+                case .failure:
+                    // An unread window may hold a password field: paint all of it, or take no picture when its place is unknown.
+                    guard let frame = front.frame else { return .failure(Failure(message: "the front window could not be read, so no picture was taken.")) }
+                    secure = [frame]
                 }
-                secure = frames
             }
             let blanking = DesktopPictureBlanking.rects(windows: hidden, secure: secure, map: map)
             guard let picture = feed.take(display: display.id, width: size.width, height: size.height, blanking: blanking) else {
@@ -70,7 +77,7 @@ extension DesktopService {
                 if let pixel = map.pixel(of: pointer) { place = .at(x: pixel.x, y: pixel.y) } else { place = .otherDisplay }
             }
             return .success(DesktopScreenShot(picture: picture, map: map, frontApp: front?.app.name,
-                                              frontWindow: front.map { self.deps.clean($0.window.title ?? "") } ?? "", pointer: place))
+                                              frontWindow: front.map { self.shownTitle($0.app, $0.window) } ?? "", pointer: place))
         }
     }
 
@@ -89,6 +96,11 @@ extension DesktopService {
             pointer.x >= $0.frame.x && pointer.x < $0.frame.x + $0.frame.width && pointer.y >= $0.frame.y && pointer.y < $0.frame.y + $0.frame.height
         }) { return index }
         return 0
+    }
+
+    /// A window title the model may see: empty for a private browser window, whose picture is painted over as well.
+    private func shownTitle(_ app: CaptureApp, _ window: DesktopWindowInfo) -> String {
+        deps.privacy.isPrivateWindow(app: app, title: window.title) ? "" : deps.clean(window.title ?? "")
     }
 
     private func frontWindowForScreen() -> (app: CaptureApp, window: DesktopWindowInfo, frame: DesktopRect?)? {
@@ -170,7 +182,7 @@ extension DesktopService {
         guard deps.enabled() else { return ("", "") }
         return await onQueue {
             guard let front = self.frontWindowForScreen() else { return ("", "") }
-            return (front.app.name, self.deps.clean(front.window.title ?? ""))
+            return (front.app.name, self.shownTitle(front.app, front.window))
         }
     }
 
@@ -201,11 +213,17 @@ extension DesktopService {
             let display = displays[number - 1]
             let hidden = self.deps.ax.screenWindows().filter { $0.displayID == display.id && !self.windowAllowed($0) }.map(\.frame)
             var secure: [DesktopRect] = []
-            if let front = self.frontWindowForScreen(), case .success(let shot) = self.read(app: front.app, window: front.window, windows: []) {
-                guard let frames = self.secureFrames(in: shot.tree) else {
-                    return .failure(Failure(message: "a password field in the front window has no position, so it could not be hidden."))
+            if let front = self.frontWindowForScreen() {
+                switch self.read(app: front.app, window: front.window, windows: []) {
+                case .success(let shot):
+                    guard let frames = self.secureFrames(in: shot.tree) else {
+                        return .failure(Failure(message: "a password field in the front window has no position, so it could not be hidden."))
+                    }
+                    secure = frames
+                case .failure:
+                    guard let frame = front.frame else { return .failure(Failure(message: "the front window could not be read, so no picture was taken.")) }
+                    secure = [frame]
                 }
-                secure = frames
             }
             guard let picture = feed.takeRegion(display: display.id, rect: rect, longEdge: DesktopPictureMap.longEdge, blanking: hidden + secure) else {
                 return .failure(Failure(message: "could not take a closer look."))

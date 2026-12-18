@@ -37,9 +37,7 @@ final class DesktopWaitTests: XCTestCase {
         for bad in ["tomorrow", "25:00", "17", ""] {
             XCTAssertEqual(message(parse(["until": bad])), "until is a time like 17:15 or 2026-12-18T17:15:00+01:00.", bad)
         }
-        let passed = try parse(["until": "06:00"]).get()
-        let deadline = try XCTUnwrap(passed.deadline)
-        XCTAssertLessThanOrEqual(deadline, date("2026-12-18T11:00:00Z"), "a time that has passed ends the wait at once")
+        XCTAssertEqual(message(parse(["until": "06:00"])), DesktopWait.errorUntilPast, "a time that has passed is refused, so the model cannot loop on zero-second waits")
     }
 
     func testAClockTimeAcrossADaylightSavingChange() async throws {
