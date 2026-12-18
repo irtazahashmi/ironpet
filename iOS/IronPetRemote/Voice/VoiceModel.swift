@@ -44,11 +44,22 @@ final class ScreenAwake {
 @MainActor
 private final class CallStartRace {
     var done: CheckedContinuation<Bool, Never>?
+    /// Why the race ended without the first answer, for the log.
+    var note: String?
 
     func finish(_ started: Bool) {
         done?.resume(returning: started)
         done = nil
     }
+}
+
+/// A microphone that runs between two turns of a call and drops what it hears. Audio input keeps the app running in the background.
+@MainActor
+private final class KeepAliveMic {
+    let source: any MicSource
+    var starting: Task<Void, Never>?
+
+    init(source: any MicSource) { self.source = source }
 }
 
 /// The phone's side of the voice socket: the mic button, the transcript it gets back, and the spoken replies.
@@ -94,7 +105,12 @@ final class VoiceModel {
     /// True from the voice mode tap until the user turns it off. The phone ends each message itself after a pause. Silence only ends
     /// the turn: listening starts again. A message sent, or a reply that finishes, brings it back to listening.
     private(set) var voiceModeOn = false {
-        didSet { if voiceModeOn != oldValue { onVoiceModeChange?(voiceModeOn); voiceActivityChanged(); publishActivity() } }
+        didSet {
+            if voiceModeOn != oldValue {
+                connectionLog(voiceModeOn ? "voice mode on" : "voice mode off")
+                onVoiceModeChange?(voiceModeOn); voiceActivityChanged(); publishActivity()
+            }
+        }
     }
     /// Called when voice mode turns on or off, so the Live Activity that shows it follows.
     @ObservationIgnored var onVoiceModeChange: ((Bool) -> Void)?
@@ -232,6 +248,36 @@ final class VoiceModel {
     @ObservationIgnored private var readTimeout: Task<Void, Never>?
 
     private static let logger = Logger(subsystem: "com.ironpet.remote", category: "voice-launch")
+    private static let connectionLogger = Logger(subsystem: "com.ironpet.remote", category: "voice-connection")
+
+    /// Where the connection events of voice mode go: the socket opening, dropping with its reason, and each reconnect. Never holds a
+    /// transcript or reply text. A test replaces it to read the events.
+    @ObservationIgnored var connectionLog: (String) -> Void = { VoiceModel.connectionLogger.info("\($0, privacy: .public)") }
+
+    /// The chat as the voice mode replay needs it: whether a turn runs, and the ids of the assistant messages after the user's last one.
+    /// It reloads the chat first. The default has no chat.
+    @ObservationIgnored var missedReplies: () async -> (running: Bool, ids: [String]) = { (false, []) }
+    /// A reply was playing or awaited when the socket dropped, so the next reconnect reads it aloud.
+    @ObservationIgnored private var missedPending = false
+    /// True from the reconnect that follows a missed reply until the replay ends. Replies the phone did not ask for are ignored then.
+    @ObservationIgnored private var replayPending = false
+    /// The reply the replay asked the Mac for and has not heard the end of.
+    @ObservationIgnored private var replaying: String?
+    /// The replies the replay has yet to ask for, in chat order.
+    @ObservationIgnored private var replayIDs: [String] = []
+    /// What a connection loss during the replay left unspoken. The next replay reads these and does not ask the chat.
+    @ObservationIgnored private var replayRemaining: [String]?
+    @ObservationIgnored private var replayTask: Task<Void, Never>?
+    /// How long the replay waits for a running turn to end before it gives up.
+    static var replayTimeout: Duration = .seconds(300)
+
+    /// The microphone that keeps the app running while the phone waits for a reply, with every buffer dropped.
+    @ObservationIgnored private var keepAlive: KeepAliveMic?
+    @ObservationIgnored private var pinger: Task<Void, Never>?
+    /// The wait between two pings of the voice socket while voice mode is on.
+    static var pingInterval: Duration = .seconds(15)
+    /// How long the Mac has to answer a ping before the phone drops the socket.
+    static var pongTimeout: Duration = .seconds(10)
 
     /// How long the Mac has to start a reply that a speaker button asked for. An older Mac never answers.
     static var readTimeout: Duration = .seconds(20)
@@ -455,6 +501,12 @@ final class VoiceModel {
         voiceModeOn = false
         turn = nil
         stopReconnecting(keepDeadline: false)
+        pinger?.cancel()
+        pinger = nil
+        cancelReplay()
+        missedPending = false
+        replayRemaining = nil
+        _ = releaseKeepAlive()
         endCall()
     }
 
@@ -472,9 +524,18 @@ final class VoiceModel {
         if !connecting { connecting = true }
         reconnecting = Task { [weak self] in
             var said = false
+            var attempt = 0
             while !Task.isCancelled {
                 guard let self else { return }
-                if await reconnect() { return }
+                attempt += 1
+                connectionLog("reconnect attempt \(attempt)")
+                if await reconnect() {
+                    if voiceModeOn {
+                        connectionLog("reconnected after \(since.duration(to: clock.now).components.seconds) s, attempt \(attempt)")
+                        replayMissed()
+                    }
+                    return
+                }
                 if !said, clock.now >= since.advanced(by: Self.reconnectTimeout) {
                     said = true
                     notReached()
@@ -542,6 +603,15 @@ final class VoiceModel {
         // The Mac had these texts and was putting them in the chat. The chat sends them again, and the Mac makes each message once.
         for id in awaitingChat { onSend(.lost(id: id)) }
         awaitingChat = []
+        // A reply the phone waited for, or one that played, may have been cut. The reconnect reads out what the chat shows.
+        if waitingForReply || player.isBusy || pendingRead != nil { missedPending = true }
+        if replayPending {
+            // A replay still waiting for a running turn has no list yet, and the next one asks the chat again.
+            let rest = (replaying.map { [$0] } ?? []) + replayIDs
+            if !rest.isEmpty { replayRemaining = rest }
+            missedPending = true
+            cancelReplay()
+        }
         if player.isBusy || pendingRead != nil {
             pendingRead = nil
             readTimeout?.cancel()
@@ -608,6 +678,7 @@ final class VoiceModel {
         // One call for the whole voice mode: the turns after the first find it open. The mic opens only after the system activated it.
         if voiceMode, !voiceModeOn, call != nil, !callOn { await startCall() }
         // A later turn of a call tries a microphone that did not start once more, before voice mode ends.
+        await releaseKeepAlive()?.value
         let started = await startMic(retrying: voiceMode && voiceModeOn && callOn && !holdForBargeIn)
         guard let started else { return }
         let source: any MicSource
@@ -659,6 +730,7 @@ final class VoiceModel {
         streamMode = sendAtOnce || voiceMode ? .send : .draft
         if voiceMode { endReason = nil }
         voiceModeOn = voiceMode
+        if voiceMode { startPinging() }
         turn = voiceMode ? VoiceTurnDetector(endPause: endPause, silence: silence) : nil
         holding = holdForBargeIn && voiceMode
         turn?.playback = holding
@@ -880,6 +952,7 @@ final class VoiceModel {
             return resumeVoiceMode()
         }
         PhoneHopLog.mark("phone.voice.upload.done")
+        startKeepAlive()
         watchForText(id)
     }
 
@@ -969,6 +1042,7 @@ final class VoiceModel {
     /// Cuts the reply that plays or arrives. The player stops before `tts.stop` goes out.
     func stopSpeaking() async {
         guard player.isBusy else { return }
+        cancelReplay()
         player.stop()
         await send(.ttsStop)
     }
@@ -1008,6 +1082,185 @@ final class VoiceModel {
         Task { await stopSpeaking() }
     }
 
+    // MARK: Keeping the app running
+
+    /// While the phone waits for the reply of a call, no audio runs and the system suspends the app, and the voice socket with it. A
+    /// second microphone listens and drops everything until the next turn takes over. It never sends a frame.
+    private func startKeepAlive() {
+        guard callOn, voiceModeOn, keepAlive == nil else { return }
+        let keep = KeepAliveMic(source: makeMic())
+        keepAlive = keep
+        let source = keep.source
+        keep.starting = Task { [weak self, weak keep] in
+            do {
+                let audio = try await source.start()
+                guard let self, let keep, keepAlive === keep else { return source.stop() }
+                source.onFailure = { [weak self, weak keep] reason in
+                    Task { @MainActor in
+                        guard let self, let keep, self.keepAlive === keep else { return }
+                        self.keepAlive = nil
+                        self.connectionLog("the microphone that keeps the app running stopped: \(reason)")
+                    }
+                }
+                for await _ in audio {}
+            } catch {
+                guard let self, let keep, keepAlive === keep else { return }
+                keepAlive = nil
+                connectionLog("the microphone that keeps the app running did not start: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    /// Stops the microphone of `startKeepAlive`. The returned task ends when it has stopped, so the next microphone starts after it.
+    private func releaseKeepAlive() -> Task<Void, Never>? {
+        guard let keep = keepAlive else { return nil }
+        keepAlive = nil
+        let starting = keep.starting
+        let source = keep.source
+        return Task {
+            // A microphone that is still starting stops once it has started.
+            source.stop()
+            starting?.cancel()
+            _ = await starting?.value
+            source.stop()
+        }
+    }
+
+    // MARK: Ping
+
+    private func startPinging() {
+        guard pinger == nil else { return }
+        pinger = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: Self.pingInterval)
+                guard !Task.isCancelled, let self else { return }
+                await pingOnce()
+            }
+        }
+    }
+
+    /// One ping. A pong that does not come in time, or a ping that throws, drops the socket and starts the reconnect.
+    private func pingOnce() async {
+        guard voiceModeOn, reconnecting == nil, let pinged = channel else { return }
+        let race = CallStartRace()
+        let timeout = Self.pongTimeout
+        let answered = await withCheckedContinuation { (done: CheckedContinuation<Bool, Never>) in
+            race.done = done
+            Task { @MainActor in
+                do { try await pinged.ping(); race.finish(true) } catch {
+                    race.note = Self.describe(error)
+                    race.finish(false)
+                }
+            }
+            Task { @MainActor in
+                try? await Task.sleep(for: timeout)
+                race.finish(false)
+            }
+        }
+        guard !answered, voiceModeOn, channel === pinged, reconnecting == nil else { return }
+        connectionLog("ping failed: \(race.note ?? "no pong in time"), dropping the socket")
+        dropChannel()
+        connectionLost()
+    }
+
+    /// The error as one line for the log. It names the system error, never the content of a message.
+    private static func describe(_ error: Error) -> String {
+        let ns = error as NSError
+        return "\(ns.domain) \(ns.code) \(error.localizedDescription)"
+    }
+
+    /// Logs a scene change while voice mode is on, so a drop in the background can be tied to the app going there.
+    func sceneChanged(_ phase: String) {
+        guard voiceModeOn else { return }
+        connectionLog("app scene: \(phase)")
+    }
+
+    // MARK: Missed replies
+
+    /// After a reconnect that followed a missed reply: waits for a running turn to end, then reads the replies of the chat after the
+    /// user's last message, one after another.
+    private func replayMissed() {
+        guard missedPending, voiceModeOn else { return }
+        missedPending = false
+        replayTask?.cancel()
+        replayPending = true
+        replaying = nil
+        replayTask = Task { [weak self] in
+            guard let self else { return }
+            var ids = replayRemaining
+            replayRemaining = nil
+            if ids == nil {
+                let clock = ContinuousClock()
+                let deadline = clock.now.advanced(by: Self.replayTimeout)
+                var chat = await missedReplies()
+                while chat.running, clock.now < deadline, !Task.isCancelled, voiceModeOn {
+                    try? await Task.sleep(for: Self.reconnectInterval)
+                    chat = await missedReplies()
+                }
+                guard !Task.isCancelled, voiceModeOn else { return }
+                if chat.running {
+                    connectionLog("the replay gave up: the turn still runs")
+                    return finishReplay()
+                }
+                ids = chat.ids
+            }
+            guard !Task.isCancelled, voiceModeOn else { return }
+            connectionLog("replaying \(ids?.count ?? 0) missed replies")
+            replayIDs = ids ?? []
+            if replayIDs.isEmpty { waitingForReply = false }
+            await speakNextReplay()
+        }
+    }
+
+    /// Asks the Mac for the next missed reply. Its end brings the one after it.
+    private func speakNextReplay() async {
+        guard replayPending, voiceModeOn, replaying == nil else { return }
+        guard !replayIDs.isEmpty else { return finishReplay() }
+        let item = replayIDs.removeFirst()
+        guard let channel = ensureChannel() else {
+            replayIDs.insert(item, at: 0)
+            return
+        }
+        replaying = item
+        player.begin(reply: item)
+        pendingRead = item
+        readTimeout?.cancel()
+        readTimeout = Task { [weak self] in
+            try? await Task.sleep(for: Self.readTimeout)
+            guard !Task.isCancelled, let self, pendingRead == item else { return }
+            pendingRead = nil
+            player.stop()
+            cancelReplay()
+        }
+        do { try await channel.send(text: VoiceClientMessage.ttsSpeak(item: item).json) } catch {
+            // A socket that fails here ends in `channelClosed`, which notes this reply and the rest as missed.
+            pendingRead = nil
+            readTimeout?.cancel()
+            player.stop()
+            replayRemaining = [item] + replayIDs
+            missedPending = true
+            replayIDs = []
+            replaying = nil
+            replayPending = false
+        }
+    }
+
+    private func finishReplay() {
+        replayPending = false
+        replaying = nil
+        replayIDs = []
+        replayTask = nil
+        waitingForReply = false
+    }
+
+    private func cancelReplay() {
+        replayTask?.cancel()
+        replayTask = nil
+        replayPending = false
+        replaying = nil
+        replayIDs = []
+    }
+
     // MARK: Socket
 
     /// Writes to the socket, opening it first when it is not open.
@@ -1027,18 +1280,21 @@ final class VoiceModel {
         if let channel { return channel }
         let opened = openChannel()
         channel = opened
+        connectionLog("socket opened")
         let incoming = opened.incoming()
         listener = Task { [weak self] in
+            var failure: Error?
             do {
                 for try await message in incoming { self?.handle(message) }
-            } catch {}
-            self?.channelClosed(opened)
+            } catch { failure = error }
+            self?.channelClosed(opened, failure)
         }
         return opened
     }
 
-    private func channelClosed(_ closed: any VoiceChannel) {
+    private func channelClosed(_ closed: any VoiceChannel, _ failure: Error? = nil) {
         guard channel === closed else { return }
+        if voiceModeOn { connectionLog("socket dropped: \(failure.map { Self.describe($0) } ?? "closed by the Mac")") }
         channel = nil
         // A try that is running sees the closed socket itself. Voice mode never ends for a lost connection.
         if reconnecting != nil { return }
@@ -1150,14 +1406,25 @@ final class VoiceModel {
                     resumeVoiceMode()
                 }
             case .ttsChunk(let reply, _, _):
+                // The replay waits for its own replies. The reply of a turn the Mac sends meanwhile is read after it, from the chat.
+                if replayPending, reply != replaying {
+                    announcedReply = nil
+                    return
+                }
                 if pendingRead == reply { pendingRead = nil }
                 announcedReply = reply
                 waitingForReply = false
                 player.receive(reply: reply)
             case .ttsEnd(let reply):
+                if replayPending, reply != replaying { return }
                 if pendingRead == reply { pendingRead = nil }
                 player.finish(reply: reply)
                 waitingForReply = false
+                if replayPending {
+                    replaying = nil
+                    readTimeout?.cancel()
+                    Task { await speakNextReplay() }
+                }
                 // A reply with no audio, such as a failed turn, leaves nothing to wait for. A reply that plays resumes when it ends.
                 resumeVoiceMode()
             }

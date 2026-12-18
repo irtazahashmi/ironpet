@@ -112,6 +112,7 @@ struct RootView: View {
         // A Mac paired or removed in Settings, or a token renewed, gets its loop started or stopped here.
         .onChange(of: model.syncDevices) { _, devices in phone.sync.follow(devices); phone.toolLinks.follow(devices) }
         .onChange(of: scenePhase) { _, next in
+            phone.voice.sceneChanged("\(next)")
             switch next {
             case .active: phone.sync.start(); phone.toolLinks.start(); phone.voice.warmModels()
             case .background: phone.sync.stop(); phone.toolLinks.stop()
