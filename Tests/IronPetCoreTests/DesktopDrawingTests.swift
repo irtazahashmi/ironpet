@@ -14,7 +14,7 @@ final class DesktopDrawingTests: XCTestCase {
     }
 
     private func shapes(_ outcome: DesktopDraw.Outcome, file: StaticString = #filePath, line: UInt = #line) -> [DesktopDrawShape] {
-        guard case .draw(let shapes, _) = outcome else { XCTFail("expected shapes, got \(outcome)", file: file, line: line); return [] }
+        guard case .draw(let shapes, _, _) = outcome else { XCTFail("expected shapes, got \(outcome)", file: file, line: line); return [] }
         return shapes
     }
 
@@ -141,7 +141,7 @@ final class DesktopDrawingTests: XCTestCase {
     }
 
     func testARefusedLabelDropsTheTextAndKeepsTheShapeWithANote() {
-        guard case .draw(let drawn, let notes) = resolve([["type": "box", "id": 7, "label": "Enter your password"]]) else { return XCTFail() }
+        guard case .draw(let drawn, _, let notes) = resolve([["type": "box", "id": 7, "label": "Enter your password"]]) else { return XCTFail() }
         XCTAssertEqual(drawn.first?.label, "")
         XCTAssertEqual(notes.count, 1)
         XCTAssertTrue(notes[0].contains("shape 1"))
@@ -165,7 +165,7 @@ final class DesktopDrawingTests: XCTestCase {
     func testAShapeOverTheConfirmationPillIsLeftOut() {
         let pill = DesktopRect(x: 190, y: 290, width: 120, height: 60)
         let near = place(frames: [7: DesktopRect(x: 200, y: 300, width: 80, height: 20), 8: DesktopRect(x: 600, y: 600, width: 20, height: 20)], avoid: [pill])
-        guard case .draw(let drawn, let notes) = resolve([["type": "box", "id": 7], ["type": "box", "id": 8]], near) else { return XCTFail() }
+        guard case .draw(let drawn, _, let notes) = resolve([["type": "box", "id": 7], ["type": "box", "id": 8]], near) else { return XCTFail() }
         XCTAssertEqual(drawn.count, 1)
         XCTAssertEqual(drawn[0].rect?.x, 594)
         XCTAssertEqual(notes.count, 1)
@@ -219,5 +219,79 @@ final class DesktopDrawingTests: XCTestCase {
         XCTAssertNil(life.check(window: window, frontApp: "Notes", at: start))
         life.answerEnded(at: start)
         XCTAssertEqual(life.check(window: nil, frontApp: nil, at: start.addingTimeInterval(6)), .expired)
+    }
+
+    // MARK: Highlight, steps and the message
+
+    private func message(_ outcome: DesktopDraw.Outcome) -> String? {
+        guard case .draw(_, let message, _) = outcome else { return nil }
+        return message
+    }
+
+    func testAHighlightCoversTheElementFramePadded() {
+        let shape = shapes(resolve([["type": "highlight", "id": 7]])).first
+        XCTAssertEqual(shape?.kind, .highlight)
+        XCTAssertEqual(shape?.rect, DesktopRect(x: 194, y: 294, width: 92, height: 32))
+    }
+
+    func testAHighlightOnAPasswordFieldIsRefusedAndAvoidsThePill() {
+        let secure = place(frames: [7: DesktopRect(x: 0, y: 0, width: 10, height: 10)], secure: [7])
+        XCTAssertTrue(failure(resolve([["type": "highlight", "id": 7]], secure)).contains("password field"))
+        let covered = place(frames: [7: DesktopRect(x: 200, y: 300, width: 80, height: 20)], avoid: [DesktopRect(x: 0, y: 0, width: 1000, height: 1000)])
+        XCTAssertTrue(failure(resolve([["type": "highlight", "id": 7]], covered)).contains("confirmation"))
+    }
+
+    func testStepsAreNumberedInOrderOrByTheNumberField() {
+        let drawn = shapes(resolve([["type": "step", "id": 7], ["type": "step", "id": 7], ["type": "step", "id": 7, "number": 7]]))
+        XCTAssertEqual(drawn.map(\.number), [1, 2, 7])
+        XCTAssertEqual(drawn.first?.points.first, DesktopPoint(x: 240, y: 310))
+    }
+
+    func testStepsAreLimitedAndNeverOnAPasswordField() {
+        let many = Array(repeating: ["type": "step", "id": 7] as [String: Any], count: DesktopDraw.maxSteps + 1)
+        XCTAssertTrue(failure(resolve(many)).contains("at most \(DesktopDraw.maxSteps) steps"))
+        XCTAssertEqual(shapes(resolve(Array(many.dropLast()))).count, DesktopDraw.maxSteps)
+        let secure = place(frames: [7: DesktopRect(x: 0, y: 0, width: 10, height: 10)], secure: [7])
+        XCTAssertTrue(failure(resolve([["type": "step", "id": 7]], secure)).contains("password field"))
+    }
+
+    func testAMessageIsCleanedAndKept() {
+        let outcome = DesktopDraw.resolve(["message": "  Thursday 14:00\nis free "], in: place())
+        XCTAssertEqual(message(outcome), "Thursday 14:00 is free")
+        XCTAssertTrue(shapes(outcome).isEmpty)
+    }
+
+    func testAMessageThatLooksLikeASystemPromptIsLeftOutWithANote() {
+        let outcome = DesktopDraw.resolve(["message": "Enter your password", "shapes": [["type": "box", "id": 7]]],
+                                          in: place(frames: [7: DesktopRect(x: 200, y: 300, width: 80, height: 20)]))
+        guard case .draw(let drawn, let kept, let notes) = outcome else { return XCTFail("\(outcome)") }
+        XCTAssertNil(kept)
+        XCTAssertEqual(drawn.count, 1)
+        XCTAssertTrue(notes.contains { $0.contains("message was left out") })
+        XCTAssertTrue(failure(DesktopDraw.resolve(["message": "Sign in now"], in: place())).contains("message was left out"))
+        XCTAssertTrue(failure(DesktopDraw.resolve(["message": String(repeating: "a", count: 41)], in: place())).contains("message was left out"))
+    }
+
+    func testTheFadeAndHoldTimes() {
+        XCTAssertEqual(DesktopDraw.fadeOut, 0.8)
+        XCTAssertEqual(DesktopDraw.messageHold, 3)
+    }
+
+    // MARK: Displays
+
+    func testAPointFindsItsDisplayAndLocalPosition() {
+        let frames = [DesktopRect(x: 0, y: 0, width: 1440, height: 900), DesktopRect(x: 1440, y: -200, width: 2560, height: 1440)]
+        XCTAssertEqual(DesktopInkDisplays.index(of: DesktopPoint(x: 100, y: 100), in: frames), 0)
+        XCTAssertEqual(DesktopInkDisplays.index(of: DesktopPoint(x: 1500, y: -100), in: frames), 1)
+        XCTAssertEqual(DesktopInkDisplays.local(DesktopPoint(x: 1500, y: -100), in: frames[1]), DesktopPoint(x: 60, y: 100))
+        XCTAssertEqual(DesktopInkDisplays.index(of: DesktopPoint(x: 1440, y: 950), in: frames), 1, "the second display's left edge belongs to it")
+        XCTAssertEqual(DesktopInkDisplays.index(of: DesktopPoint(x: 5000, y: 0), in: frames), 1, "outside every display, the nearest")
+        XCTAssertNil(DesktopInkDisplays.index(of: DesktopPoint(x: 0, y: 0), in: []))
+    }
+
+    func testScrollingClearsTheMarks() {
+        var life = DesktopDrawLife(window: window, app: "Notes")
+        life.scrolled()
+        XCTAssertEqual(life.check(window: window, frontApp: "Notes", at: start), .scrolled)
     }
 }

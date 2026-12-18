@@ -10,9 +10,8 @@ final class DesktopMarker {
     private var origin = CGPoint.zero
     private var mainHeight: CGFloat { NSScreen.screens.first?.frame.height ?? 0 }
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-    /// True while the flame or an outline is showing, so clearing a drawing does not hide the Lantern.
+    /// True while the flame or an outline is showing.
     private(set) var lanternShown = false
-    var reduceMotionNow: Bool { reduceMotion }
 
     /// The shape of the flying companion and where it rests beside the pet (AppKit screen coordinates). It starts there and flies back.
     private var companion = Config.DesktopCompanion.flame
@@ -25,10 +24,6 @@ final class DesktopMarker {
             canvas.setCompanion(shape)
         }
     }
-
-    func ensurePanelForDrawing() -> NSPanel { ensurePanel() }
-    func localRect(_ rect: DesktopRect) -> CGRect { local(rect) }
-    func localPoint(_ point: DesktopPoint) -> CGPoint { local(point) }
 
     /// Window numbers of this overlay, for the capture filter.
     var windowNumber: Int? { panel.flatMap { $0.windowNumber > 0 ? $0.windowNumber : nil } }
@@ -96,15 +91,13 @@ final class DesktopMarker {
         // The companion flies back to the pet; with Reduce Motion it fades where it is.
         if reduceMotion { canvas.reset() } else { canvas.flyHome(duration: 0.25) }
         lanternShown = false
-        // A drawing outlives the request: it stays until its own rules clear it.
-        guard !canvas.hasDrawing else { return }
         guard canvas.isFlyingHome else {
             panel?.orderOut(nil)
             return
         }
         // The panel stays up until the flight home ends.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-            guard let self, !self.lanternShown, !self.canvas.hasDrawing else { return }
+            guard let self, !self.lanternShown else { return }
             self.panel?.orderOut(nil)
         }
     }

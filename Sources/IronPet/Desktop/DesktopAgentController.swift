@@ -16,6 +16,7 @@ final class DesktopAgentController {
     private let model = DesktopAvatarModel()
     private lazy var cardPanel = DesktopCardPanel(model: model)
     private let marker = DesktopMarker()
+    private let ink = DesktopInk()
     private lazy var avatar = DesktopAvatarPanel(model: model)
     /// The avatar is hopping back into the pet, so nothing shows it again until it has gone.
     private var avatarLeaving = false
@@ -202,8 +203,8 @@ final class DesktopAgentController {
         }
         agent.writeLog = { Self.log.notice($0) }
         if let service = agent.screen as? ServiceDesktopScreen {
-            service.drawSink = { [weak self] shapes, window, app in
-                MainActor.assumeIsolated { self?.drawing(shapes, window: window, app: app) } // ServiceDesktopScreen is main-actor, so this runs on the main thread
+            service.drawSink = { [weak self] shapes, message, window, app in
+                MainActor.assumeIsolated { self?.drawing(shapes, message: message, window: window, app: app) } // ServiceDesktopScreen is main-actor, so this runs on the main thread
             }
             service.drawAvoid = { [weak self] in MainActor.assumeIsolated { self?.cardArea() ?? [] } } // called from the main-actor screen
         }
@@ -379,6 +380,11 @@ final class DesktopAgentController {
     /// With desktop mode on, one Esc stops the task and a second within a moment turns the mode off. Esc is held only while there is a
     /// task to stop (and for that moment), so it is not taken from other apps while the mode only listens.
     private func escapePressed() {
+        // Ink on screen and nothing else to stop: this Esc only clears the ink. It does not count towards turning the mode off.
+        if inkShowing, !agent.isRunning, pending == nil {
+            clearDrawing("Esc")
+            return
+        }
         guard mode.isOn else { return stop("Esc") }
         switch mode.esc(at: Date()) {
         case .off: turnModeOff("Esc twice", alreadyOff: true)
@@ -390,7 +396,7 @@ final class DesktopAgentController {
                 guard !Task.isCancelled, let self else { return }
                 self.escRelease = nil
                 // A task that still runs releases Esc when it ends (`finished`).
-                guard !self.agent.isRunning, self.pending == nil else { return }
+                guard !self.agent.isRunning, self.pending == nil, !self.inkShowing else { return }
                 self.escape = nil
             }
         }
@@ -606,7 +612,7 @@ final class DesktopAgentController {
     private func stopLiveMic() {
         liveMic?.stop()
         liveMic = nil
-        if !mode.isOn { escape = nil }
+        if !mode.isOn, !inkShowing { escape = nil }
         guard model.mode == .listening || !agent.isRunning else { return }
         model.mode = .working
         model.title = Self.gotIt
@@ -842,7 +848,7 @@ final class DesktopAgentController {
     }
 
     private func recordingEnded() {
-        escape = nil
+        if !inkShowing { escape = nil }
         if !agent.isRunning, showsRecording { settle() }
         onStateChange()
     }
@@ -967,7 +973,7 @@ final class DesktopAgentController {
         // ran while a call had closed the microphone. `rearm` checks that nothing listens already.
         defer {
             // While the mode only listens, Esc is not held. Inside the window of a first Esc, its release task lets go.
-            if mode.isOn, !agent.isRunning, !mode.escPending(at: Date()) { escape = nil }
+            if mode.isOn, !agent.isRunning, !mode.escPending(at: Date()), !inkShowing { escape = nil }
             rearm()
         }
         stepPresence = nil
@@ -1126,14 +1132,21 @@ final class DesktopAgentController {
         return [DesktopRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height)]
     }
 
-    /// The `draw` tool ran: show the shapes (or clear), and watch the window they are on. It never touches the microphone, the input guard
-    /// or the request, so listening goes on.
-    private func drawing(_ shapes: [DesktopDrawShape]?, window: DesktopRect?, app: String) {
+    /// True while marks show (or are about to be cleared by their life rules). Esc is held for as long as this is true.
+    private var inkShowing: Bool { ink.isShowing }
+    private var scrollMonitor: Any?
+
+    /// The `draw` tool ran: show the shapes and the message (or clear), and watch the window they are on. It never touches the microphone,
+    /// the input guard or the request, so listening goes on. A new call replaces the marks at once, without the fade.
+    private func drawing(_ shapes: [DesktopDrawShape]?, message: String?, window: DesktopRect?, app: String) {
         guard let shapes else { return clearDrawing("draw clear") }
-        marker.drawShapes(shapes)
+        ink.show(shapes: shapes, message: message, frontWindow: window)
         drawLife = DesktopDrawLife(window: window, app: app)
         drawingFinishedAt = nil
-        Self.log.notice("drawing shown: \(shapes.count) shapes")
+        Self.log.notice("drawing shown: \(shapes.count) shapes\(message == nil ? "" : " and a message")")
+        // Esc clears the ink, so it is held while the ink shows, also when no task runs.
+        armEscape()
+        installScrollMonitor()
         drawWatch?.cancel()
         drawWatch = Task { [weak self] in
             while !Task.isCancelled {
@@ -1142,6 +1155,27 @@ final class DesktopAgentController {
                 await self.watchDrawing()
             }
         }
+    }
+
+    private func installScrollMonitor() {
+        guard scrollMonitor == nil else { return }
+        scrollMonitor = NSEvent.addGlobalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
+            // A scroll the agent posts itself carries a marker and is not the user's.
+            if event.cgEvent?.getIntegerValueField(.eventSourceUserData) == DesktopInputGuard.ownEventMarker { return }
+            MainActor.assumeIsolated { self?.userScrolled() } // the handler runs on the main thread
+        }
+    }
+
+    private func removeScrollMonitor() {
+        if let scrollMonitor { NSEvent.removeMonitor(scrollMonitor) }
+        scrollMonitor = nil
+    }
+
+    private func userScrolled() {
+        guard var life = drawLife else { return }
+        life.scrolled()
+        drawLife = life
+        clearDrawing(DesktopDrawLife.Reason.scrolled.rawValue)
     }
 
     private func watchDrawing() async {
@@ -1158,14 +1192,23 @@ final class DesktopAgentController {
         clearDrawing(reason.rawValue)
     }
 
+    /// Fades the ink out over 0.8 s and lets go of Esc and the scroll monitor when nothing else needs them.
     private func clearDrawing(_ reason: String) {
         drawWatch?.cancel()
         drawWatch = nil
         drawingFinishedAt = nil
-        guard drawLife != nil || marker.isDrawing else { return }
+        removeScrollMonitor()
+        guard drawLife != nil || ink.isShowing else { return }
         drawLife = nil
-        marker.clearDrawing()
+        ink.clear()
         Self.log.notice("drawing cleared: \(reason)")
+        releaseEscapeAfterInk()
+    }
+
+    /// Esc was armed for the ink. Let it go unless a task, a question, the first Esc of a double Esc or an open microphone needs it.
+    private func releaseEscapeAfterInk() {
+        guard !agent.isRunning, pending == nil, !mode.escPending(at: Date()) else { return }
+        if mode.isOn { escape = nil } else if liveMic == nil, !showsRecording { escape = nil }
     }
 
     // MARK: Questions
