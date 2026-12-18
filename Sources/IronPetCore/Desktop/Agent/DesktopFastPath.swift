@@ -38,6 +38,7 @@ package struct DesktopFastPath {
         if let (direction, amount) = scroll[text] { return [DesktopToolCall(name: "scroll", args: ["direction": direction, "amount": amount])] }
         if ["scroll to the top", "go to the top", "top"].contains(text) { return [Self.key("cmd+up")] }
         if ["scroll to the bottom", "go to the bottom", "bottom"].contains(text) { return [Self.key("cmd+down")] }
+        if Self.isAppSwitcher(text) { return [DesktopToolCall(name: "system_key", args: ["name": "app_switcher"])] }
         let keys: [String: String] = [
             "next tab": "ctrl+tab", "previous tab": "ctrl+shift+tab", "prev tab": "ctrl+shift+tab", "last tab": "ctrl+shift+tab",
             "new tab": "cmd+t", "open a new tab": "cmd+t", "open new tab": "cmd+t", "close tab": "cmd+w", "close this tab": "cmd+w",
@@ -61,6 +62,24 @@ package struct DesktopFastPath {
             if prefix != "go to ", appExists(rest) { return [DesktopToolCall(name: "open_app", args: ["name": rest])] }
         }
         return nil
+    }
+
+    private static let appSwitcherPhrases: Set<String> = [
+        "switch apps", "switch app", "switch windows", "switch the windows", "app switcher", "the app switcher",
+    ]
+    /// The transcript hears "command" as "comment" and "tab" as "tap".
+    private static let appSwitcherTokens = [
+        "command tab", "cmd tab", "comment tab", "comment app", "command app", "command tap", "comment tap",
+    ]
+
+    /// "command tab" and its misheard forms, alone or after switch, press, hit or do. "open the comment app" is not one.
+    package static func isAppSwitcher(_ text: String) -> Bool {
+        if appSwitcherPhrases.contains(text) { return true }
+        for token in appSwitcherTokens where text.contains(token) {
+            if text == token { return true }
+            if ["switch", "press", "hit", "do"].contains(where: { text.hasPrefix($0 + " ") }) { return true }
+        }
+        return false
     }
 
     private static func key(_ combo: String) -> DesktopToolCall { DesktopToolCall(name: "key", args: ["combo": combo]) }
