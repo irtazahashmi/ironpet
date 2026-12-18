@@ -223,9 +223,7 @@ final class DesktopAgentController {
         agent.onBargeIn = { [weak self] in
             self?.voiceCut.confirmed()
             self?.voice.stop()
-            // The user talks over the chat's answer: that message stops. Never when the chat is not speaking, since any stop of the shared
-            // speaker silences the rest of a running turn.
-            if self?.chatVoice.isSpeaking() == true { self?.chatVoice.cutMessage() }
+            self?.sharing.userWordsHeard(isEcho: false)
         }
         agent.locked = { WakeWordController.screenLocked() }
         agent.modeOn = { [weak self] in self?.mode.isOn == true }
@@ -591,6 +589,7 @@ final class DesktopAgentController {
         session.isAnswer = { [weak self] words in self?.agent.mainAnswer(for: words) != nil }
         session.onAnswer = { [weak self] words in self?.sentence(words, heardAt: Date()) }
         session.onCaption = { [weak self] words in self?.model.detail = words }
+        session.onFirstWords = { [weak self] in self?.sharing.userWordsHeard(isEcho: false) }
         session.onSpeechEnd = { [weak self] in self?.speechEnded() }
         session.onFinish = { [weak self] result in self?.liveFinished(result) }
         return session
@@ -711,7 +710,10 @@ final class DesktopAgentController {
     private func sentence(_ text: String, heardAt: Date) {
         let heard = agent.hear(text, heardAt: heardAt, path: "sentence")
         // A question the helper left on its card is answered, or no longer the point, once the user says the next sentence.
-        if heard != .ignored, model.card?.kind == .question { clearCard() }
+        if heard != .ignored {
+            sharing.userWordsHeard(isEcho: false)
+            if model.card?.kind == .question { clearCard() }
+        }
         if heard == .queued {
             stepPresence = DesktopCorrection.make(request: requestText, correction: text) == nil ? .changingCourse : .correction
             refresh()
