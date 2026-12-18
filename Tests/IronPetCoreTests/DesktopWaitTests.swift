@@ -174,7 +174,7 @@ final class DesktopWaitTests: XCTestCase {
             for message in messages {
                 switch message {
                 case .user(let text): XCTAssertFalse(text.contains("Time: "), "the head holds no clock line")
-                case .assistant(let text, _): XCTAssertFalse(text.contains("Time: "))
+                case .assistant(let text, _, _): XCTAssertFalse(text.contains("Time: "))
                 case .results(let results, let note):
                     XCTAssertFalse(note.contains("Time: "))
                     for result in results { XCTAssertFalse(result.outcome.text.contains("Time: ")) }

@@ -1062,7 +1062,8 @@ package final class DesktopAgent {
                 kept.outcome.image = nil
                 return kept
             }
-            history.add(text: outcome.text, calls: outcome.calls, results: stored, note: (said.isEmpty ? "" : spokenNote(said)) + note)
+            history.add(text: outcome.text, calls: outcome.calls, results: stored, note: (said.isEmpty ? "" : spokenNote(said)) + note,
+                        opaque: outcome.opaque)
         }
     }
 

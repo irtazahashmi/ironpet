@@ -214,7 +214,7 @@ final class DesktopAgentTests: XCTestCase {
         guard case .user(let first) = second[0] else { return XCTFail("first message is the request") }
         XCTAssertTrue(first.contains("Request: close the dialog"), first)
         XCTAssertTrue(provider?.screens.first?.text.contains("Submit review") == true, "the first tree is the first screen block")
-        guard case .assistant(_, let calls) = second[1], case .results(let results, _) = second[2] else { return XCTFail("shape") }
+        guard case .assistant(_, let calls, _) = second[1], case .results(let results, _) = second[2] else { return XCTFail("shape") }
         XCTAssertEqual(calls.map(\.name), ["press"])
         XCTAssertEqual(results.map(\.call.id), ["turn0-0"])
         XCTAssertTrue(provider?.screens.last?.text.contains("Frontmost app") == true)
@@ -237,7 +237,7 @@ final class DesktopAgentTests: XCTestCase {
         func text(_ message: DesktopMessage) -> String {
             switch message {
             case .user(let text): return text
-            case .assistant(let text, let calls): return text + calls.map { $0.id + $0.name }.joined()
+            case .assistant(let text, let calls, _): return text + calls.map { $0.id + $0.name }.joined()
             case .results(let list, let note): return list.map { $0.call.id + $0.outcome.text }.joined() + note
             }
         }

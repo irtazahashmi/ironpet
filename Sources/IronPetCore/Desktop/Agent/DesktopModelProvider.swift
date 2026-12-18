@@ -7,7 +7,9 @@ package enum DesktopMessage: @unchecked Sendable {
     /// The request.
     case user(String)
     /// What the model said and the calls it made, in order.
-    case assistant(text: String, calls: [DesktopToolCall])
+    /// `opaque` holds the reasoning items a provider asked to have passed back unchanged (raw JSON text, set once when the turn is added).
+    /// Only the OpenAI provider reads them.
+    case assistant(text: String, calls: [DesktopToolCall], opaque: [String] = [])
     /// The result of every call of the last turn, then what the loop added after them (the sentences the user said, a reminder).
     case results([Result], note: String)
 
@@ -77,6 +79,15 @@ package struct DesktopTurn: @unchecked Sendable {
     package var usage: DesktopUsage?
     /// What this request cost in USD, from the saved price list. Nil when the usage or the price is not known.
     package var cost: Double?
+    /// Reasoning items to pass back with the next request, as raw JSON text. Empty for the providers that keep none.
+    package var opaque: [String] = []
+
+    /// A copy that carries reasoning items to pass back with the next request.
+    package func withOpaque(_ items: [String]) -> DesktopTurn {
+        var copy = self
+        copy.opaque = items
+        return copy
+    }
 
     package init(text: String, calls: [DesktopToolCall], stopReason: String, headers: TimeInterval, firstCall: TimeInterval?, total: TimeInterval,
                  usage: DesktopUsage? = nil, cost: Double? = nil, firstToken: TimeInterval? = nil) {

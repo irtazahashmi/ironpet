@@ -1,9 +1,9 @@
 import Foundation
 
 /// The desktop agent's model on the Anthropic Messages API: streamed over server-sent events, with each tool call run as soon as its
-/// arguments finish (`eager_input_streaming`). Haiku with thinking off and low effort is the fast setting.
+/// arguments finish (`eager_input_streaming`). Low effort keeps it fast; Haiku 5 also runs with thinking off.
 package struct AnthropicDesktopProvider: DesktopModelProvider {
-    package static let defaultModel = "claude-haiku-5-5"
+    package static let defaultModel = "claude-sonnet-5-5"
     package static let endpoint = URL(string: "https://api.anthropic.com/v1/messages")!
     package static let version = "2026-10-21"
 
@@ -43,11 +43,10 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
             "tools": tools.map { ["name": $0.name, "description": $0.description, "input_schema": $0.schema, "eager_input_streaming": true] as [String: Any] },
             "messages": messages,
             "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]],
-            "output_config": ["effort": "low"],
         ]
-        // Haiku accepts thinking off at low effort, and that is its fastest setting. Thinking and effort never change between the
-        // steps of a request: either change would write the cache again.
-        if model.hasPrefix("claude-haiku-5") { body["thinking"] = ["type": "disabled"] }
+        let options = DesktopModelOptions.anthropic(model: model)
+        body["output_config"] = ["effort": options.effort]
+        if let thinking = options.thinking { body["thinking"] = ["type": thinking] }
         return try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     }
 
@@ -90,7 +89,7 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
             switch message {
             case .user(let text):
                 messages.append(["role": "user", "content": text])
-            case .assistant(let text, let calls):
+            case .assistant(let text, let calls, _):
                 var content: [[String: Any]] = []
                 if !text.isEmpty { content.append(["type": "text", "text": text]) }
                 for call in calls { content.append(["type": "tool_use", "id": call.id, "name": call.name, "input": call.args]) }

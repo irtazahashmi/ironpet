@@ -27,7 +27,7 @@ final class DesktopHistoryTests: XCTestCase {
     func describe(_ message: DesktopMessage) -> String {
         switch message {
         case .user(let text): return "u:" + text
-        case .assistant(let text, let calls): return "a:" + text + calls.map(\.id).joined()
+        case .assistant(let text, let calls, _): return "a:" + text + calls.map(\.id).joined()
         case .results(let list, let note): return "r:" + list.map { $0.outcome.text }.joined() + note
         }
     }
@@ -82,7 +82,7 @@ final class DesktopHistoryTests: XCTestCase {
         var uses = Set<String>(), results = Set<String>()
         for message in history.messages {
             switch message {
-            case .assistant(_, let calls): calls.forEach { uses.insert($0.id) }
+            case .assistant(_, let calls, _): calls.forEach { uses.insert($0.id) }
             case .results(let list, _): list.forEach { results.insert($0.call.id) }
             case .user: break
             }

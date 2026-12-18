@@ -30,18 +30,25 @@ final class DesktopStepRecordTests: XCTestCase {
         XCTAssertNil(reader.firstToken)
     }
 
-    func testOpenAISetsTheFirstTokenOnTheFirstChunkWithContentOrToolCalls() async {
+    func testOpenAISetsTheFirstTokenOnTheFirstDelta() async {
         let start = Date(timeIntervalSince1970: 1_000)
         var now = start
-        var reader = OpenAIStream(start: start, clock: { now })
+        var reader = OpenAIResponsesStream(start: start, clock: { now })
         now = start.addingTimeInterval(0.2)
-        _ = try? reader.feed(#"data: {"choices":[{"delta":{"role":"assistant"}}]}"#)
-        XCTAssertNil(reader.firstToken, "a chunk with only a role is not a token")
+        _ = try? reader.feed(#"data: {"type":"response.created","response":{}}"#)
+        XCTAssertNil(reader.firstToken, "a created event is not a token")
         now = start.addingTimeInterval(0.7)
-        _ = try? reader.feed(#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c1","function":{"name":"press","arguments":"{"}}]}}]}"#)
+        _ = try? reader.feed(#"data: {"type":"response.function_call_arguments.delta","item_id":"fc","delta":"{"}"#)
         now = start.addingTimeInterval(1.5)
-        _ = try? reader.feed(#"data: {"choices":[{"delta":{"content":"x"}}]}"#)
+        _ = try? reader.feed(#"data: {"type":"response.output_text.delta","delta":"x"}"#)
         XCTAssertEqual(reader.firstToken ?? -1, 0.7, accuracy: 0.0001)
+    }
+
+    // S209
+    func testTheLineLeavesOutATokenFieldTheProviderDoesNotReport() async {
+        let line = record(usage: DesktopUsage(input: 1_402, output: 64, cacheRead: 9_216, cacheWrite: nil)).line
+        XCTAssertTrue(line.hasSuffix("picture 0.06 s, input 1,402, cache read 9,216, output 64"), line)
+        XCTAssertFalse(line.contains("cache write"))
     }
 
     func testACodexTurnHasNoFirstToken() async {

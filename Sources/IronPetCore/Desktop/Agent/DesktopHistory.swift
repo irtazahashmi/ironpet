@@ -20,6 +20,7 @@ package struct DesktopHistory {
         var results: [DesktopMessage.Result]
         /// What the user said while the turn ran, and the loop's own notes.
         var note: String
+        var opaque: [String] = []
     }
 
     private var head: String
@@ -39,8 +40,9 @@ package struct DesktopHistory {
 
     /// Adds the turn the model just took. `note` is what the loop writes after the results: the sentences the user said and any
     /// reminder. A turn with no calls has no results to carry.
-    package mutating func add(text: String, calls: [DesktopToolCall], results: [DesktopMessage.Result], note: String = "") {
-        turns.append(Turn(text: text.isEmpty && calls.isEmpty ? "(no reply)" : text, calls: calls, results: results, note: note))
+    package mutating func add(text: String, calls: [DesktopToolCall], results: [DesktopMessage.Result], note: String = "",
+                              opaque: [String] = []) {
+        turns.append(Turn(text: text.isEmpty && calls.isEmpty ? "(no reply)" : text, calls: calls, results: results, note: note, opaque: opaque))
     }
 
     /// The messages to send.
@@ -50,7 +52,7 @@ package struct DesktopHistory {
         if !progress.isEmpty { first += "\n\nProgress so far (older steps, shortened):\n" + progress.joined(separator: "\n") }
         var out: [DesktopMessage] = [.user(first)]
         for turn in turns {
-            out.append(.assistant(text: turn.text, calls: turn.calls))
+            out.append(.assistant(text: turn.text, calls: turn.calls, opaque: turn.opaque))
             out.append(turn.results.isEmpty ? .user(turn.note.isEmpty ? "(no result)" : turn.note) : .results(turn.results, note: turn.note))
         }
         return out
@@ -70,7 +72,8 @@ package struct DesktopHistory {
         for message in messages {
             switch message {
             case .user(let text): bytes += text.utf8.count
-            case .assistant(let text, let calls):
+            case .assistant(let text, let calls, let opaque):
+                for item in opaque { bytes += item.utf8.count }
                 bytes += text.utf8.count
                 for call in calls { bytes += call.name.utf8.count + call.id.utf8.count + ((try? JSONSerialization.data(withJSONObject: call.args).count) ?? 2) }
             case .results(let results, let note):

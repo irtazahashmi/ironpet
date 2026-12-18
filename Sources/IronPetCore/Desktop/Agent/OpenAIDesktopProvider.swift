@@ -1,10 +1,12 @@
 import Foundation
 
-/// The desktop agent's model on OpenAI Chat Completions: streamed over server-sent events, each tool call run as soon as its
-/// arguments finish. Low reasoning effort keeps the GPT-5 and o-series models fast.
+/// The desktop agent's model on the OpenAI Responses API: streamed over server-sent events, each tool call run as soon as its
+/// arguments finish. `gpt-6.1-terra` needs the Responses API for tool calls, and one wire format serves every OpenAI model. The
+/// request sets `store: false`, so OpenAI keeps no history and no picture; reasoning items come back in the stream and go into the
+/// next request's `input` unchanged. Low reasoning effort keeps the GPT-5, GPT-6 and o-series models fast.
 package struct OpenAIDesktopProvider: DesktopModelProvider {
-    package static let defaultModel = "gpt-5-mini"
-    package static let endpoint = URL(string: "https://api.openai.com/v1/chat/completions")!
+    package static let defaultModel = "gpt-6.1-terra"
+    package static let endpoint = URL(string: "https://api.openai.com/v1/responses")!
 
     package let model: String
     private let key: @Sendable () -> String?
@@ -32,57 +34,59 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
     /// by itself, with no markers, so the stored history stays text only and the screen is the last message. Keys are sorted, so
     /// the prefix has the same bytes on every step.
     package func body(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef]) throws -> Data {
-        var messages = Self.wire(history, system: system)
-        messages.append(Self.screenMessage(screen))
+        var input = Self.wire(history)
+        input.append(Self.screenMessage(screen))
         var body: [String: Any] = [
-            "model": model, "stream": true, "stream_options": ["include_usage": true],
-            "messages": messages,
-            "tools": tools.map { ["type": "function", "function": ["name": $0.name, "description": $0.description, "parameters": $0.schema]] as [String: Any] },
+            "model": model, "stream": true, "store": false, "instructions": system,
+            "input": input,
+            "tools": tools.map { ["type": "function", "name": $0.name, "description": $0.description, "parameters": $0.schema] as [String: Any] },
+            // With `store: false` the reasoning items come back encrypted, to be sent with the next request.
+            "include": ["reasoning.encrypted_content"],
         ]
-        if model.hasPrefix("gpt-5") || model.hasPrefix("o") { body["reasoning_effort"] = "low" }
+        if let effort = DesktopModelOptions.openAI(model: model).reasoningEffort { body["reasoning"] = ["effort": effort] }
         return try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     }
 
     private static func picture(_ picture: DesktopPicture) -> [String: Any] {
-        ["type": "image_url", "image_url": ["url": "data:\(picture.mediaType);base64,\(picture.data.base64EncodedString())"]]
+        ["type": "input_image", "image_url": "data:\(picture.mediaType);base64,\(picture.data.base64EncodedString())", "detail": "original"]
     }
+
+    private static func text(_ text: String) -> [String: Any] { ["type": "input_text", "text": text] }
 
     /// The screen as one user message: its text, each extra picture with its caption, the current picture.
     static func screenMessage(_ screen: DesktopScreenBlock) -> [String: Any] {
-        var content: [[String: Any]] = [["type": "text", "text": screen.text]]
+        var content: [[String: Any]] = [text(screen.text)]
         for extra in screen.extras {
-            if let caption = extra.caption { content.append(["type": "text", "text": caption]) }
+            if let caption = extra.caption { content.append(text(caption)) }
             content.append(picture(extra))
         }
         if let current = screen.picture { content.append(picture(current)) }
         return ["role": "user", "content": content]
     }
 
-    /// The history as Chat Completions messages, text only.
-    package static func wire(_ history: [DesktopMessage], system: String) -> [[String: Any]] {
-        var messages: [[String: Any]] = [["role": "system", "content": system]]
+    /// The history as Responses input items, text only. A turn's reasoning items come first, as the model returned them, then its
+    /// text, then its calls.
+    package static func wire(_ history: [DesktopMessage]) -> [[String: Any]] {
+        var items: [[String: Any]] = []
         for message in history {
             switch message {
-            case .user(let text):
-                messages.append(["role": "user", "content": text])
-            case .assistant(let text, let calls):
-                var entry: [String: Any] = ["role": "assistant", "content": text.isEmpty ? NSNull() : text]
-                if !calls.isEmpty {
-                    entry["tool_calls"] = calls.map { call -> [String: Any] in
-                        let arguments = (try? JSONSerialization.data(withJSONObject: call.args, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
-                        return ["id": call.id, "type": "function", "function": ["name": call.name, "arguments": arguments]]
-                    }
+            case .user(let request):
+                items.append(["role": "user", "content": [text(request)]])
+            case .assistant(let reply, let calls, let opaque):
+                for raw in opaque {
+                    if let item = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any] { items.append(item) }
                 }
-                messages.append(entry)
+                if !reply.isEmpty { items.append(["role": "assistant", "content": [["type": "output_text", "text": reply]]]) }
+                for call in calls {
+                    let arguments = (try? JSONSerialization.data(withJSONObject: call.args, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                    items.append(["type": "function_call", "call_id": call.id, "name": call.name, "arguments": arguments])
+                }
             case .results(let results, let note):
-                for (index, result) in results.enumerated() {
-                    var text = result.outcome.text
-                    if index == results.count - 1, !note.isEmpty { text += "\n\n" + note }
-                    messages.append(["role": "tool", "tool_call_id": result.call.id, "content": text])
-                }
+                for result in results { items.append(["type": "function_call_output", "call_id": result.call.id, "output": result.outcome.text]) }
+                if !note.isEmpty { items.append(["role": "user", "content": [text(note)]]) }
             }
         }
-        return messages
+        return items
     }
 
     package func turn(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef],
@@ -97,9 +101,9 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
         guard answer.status == 200 else {
             var text = ""
             do { for try await line in answer.lines { text += line; if text.count > 2_000 { break } } } catch {}
-            throw DesktopProviderError("OpenAI HTTP \(answer.status): \(OpenAIStream.errorMessage(in: text) ?? String(text.prefix(300)))")
+            throw DesktopProviderError("OpenAI HTTP \(answer.status): \(OpenAIResponsesStream.errorMessage(in: text) ?? String(text.prefix(300)))")
         }
-        var reader = OpenAIStream(start: start)
+        var reader = OpenAIResponsesStream(start: start)
         var calls: [DesktopToolCall] = []
         var firstCall: TimeInterval?
         var held: [DesktopToolCall] = []
@@ -125,28 +129,32 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
         return DesktopTurn(text: reader.text, calls: calls, stopReason: reader.stopReason, headers: headers, firstCall: firstCall,
                            total: Date().timeIntervalSince(start), usage: reader.usage.isEmpty ? nil : reader.usage,
                            cost: reporter?.cost(provider: "openai", model: model, usage: reader.usage), firstToken: reader.firstToken)
+            .withOpaque(reader.opaque)
     }
 }
 
-/// Reads the server-sent events of a Chat Completions stream one line at a time. A tool call is complete when the next call starts
-/// (its index is higher) or the choice finishes, so the earlier call can run while the later ones still stream.
-package struct OpenAIStream {
+/// Reads the server-sent events of a Responses stream one line at a time. A tool call is complete when its arguments are done, so
+/// the call can run while the model still streams the next one.
+package struct OpenAIResponsesStream {
     private struct Partial {
-        var id = ""
+        var callID = ""
         var name = ""
         var arguments = ""
         var done = false
     }
 
-    private var partials: [Int: Partial] = [:]
+    private var partials: [String: Partial] = [:]
+    private var order: [String] = []
     package private(set) var text = ""
     package private(set) var stopReason = ""
-    /// The tokens of the final chunk, which `stream_options.include_usage` asks for. Cached prompt tokens are split out of the input.
     package private(set) var usage = DesktopUsage()
-    /// Seconds from `start` to the first chunk with `content` or `tool_calls`. Nil until one arrives, or when no start was given.
+    /// Reasoning items of the answer as raw JSON text (sorted keys), to be sent back unchanged with the next request.
+    package private(set) var opaque: [String] = []
+    /// Seconds from `start` to the first text or argument delta. Nil until one arrives, or when no start was given.
     package private(set) var firstToken: TimeInterval?
     private let start: Date?
     private let clock: () -> Date
+    private var sawCall = false
 
     package init(start: Date? = nil, clock: @escaping () -> Date = { Date() }) {
         self.start = start
@@ -157,60 +165,111 @@ package struct OpenAIStream {
         (AnthropicStream.json(body)?["error"] as? [String: Any])?["message"] as? String
     }
 
+    private mutating func touch() {
+        if firstToken == nil, let start { firstToken = clock().timeIntervalSince(start) }
+    }
+
+    /// `usage.input_tokens` counts the cached tokens; `input_tokens_details.cached_tokens` says how many. OpenAI reports no cache write.
+    static func usage(from raw: [String: Any]) -> DesktopUsage {
+        let cached = (raw["input_tokens_details"] as? [String: Any])?["cached_tokens"] as? Int ?? 0
+        let input = (raw["input_tokens"] as? Int).map { max($0 - cached, 0) }
+        return DesktopUsage(input: input, output: raw["output_tokens"] as? Int, cacheRead: input == nil ? nil : cached)
+    }
+
     /// The calls whose arguments are complete after this line, in order.
     package mutating func feed(_ line: String) throws -> [DesktopToolCall] {
         guard line.hasPrefix("data:") else { return [] }
         let payload = String(line.dropFirst(5)).trimmingCharacters(in: .whitespaces)
         if payload == "[DONE]" { return finish() }
-        guard let event = AnthropicStream.json(payload) else { return [] }
-        if let error = event["error"] as? [String: Any] {
-            throw DesktopProviderError("OpenAI: \(error["message"] as? String ?? "stream error")")
-        }
-        if let raw = event["usage"] as? [String: Any], let prompt = raw["prompt_tokens"] as? Int {
-            let cached = (raw["prompt_tokens_details"] as? [String: Any])?["cached_tokens"] as? Int ?? 0
-            usage = DesktopUsage(input: max(prompt - cached, 0), output: raw["completion_tokens"] as? Int, cacheRead: cached)
-        }
-        guard let choice = (event["choices"] as? [[String: Any]])?.first else { return [] }
-        var finished: [DesktopToolCall] = []
-        let delta = choice["delta"] as? [String: Any] ?? [:]
-        if firstToken == nil, let start, delta["content"] is String || delta["tool_calls"] is [[String: Any]] {
-            firstToken = clock().timeIntervalSince(start)
-        }
-        if let content = delta["content"] as? String { text += content }
-        for piece in delta["tool_calls"] as? [[String: Any]] ?? [] {
-            let index = piece["index"] as? Int ?? 0
-            // A higher index means every earlier call is complete.
-            finished += complete(below: index)
-            var partial = partials[index] ?? Partial()
-            if let id = piece["id"] as? String { partial.id = id }
-            if let function = piece["function"] as? [String: Any] {
-                if let name = function["name"] as? String { partial.name += name }
-                if let arguments = function["arguments"] as? String { partial.arguments += arguments }
+        guard let event = AnthropicStream.json(payload), let type = event["type"] as? String else { return [] }
+        switch type {
+        case "response.output_item.added":
+            guard let item = event["item"] as? [String: Any], item["type"] as? String == "function_call" else { return [] }
+            let id = Self.key(event, item)
+            var partial = partials[id] ?? Partial()
+            partial.callID = item["call_id"] as? String ?? partial.callID
+            partial.name = item["name"] as? String ?? partial.name
+            if let arguments = item["arguments"] as? String { partial.arguments = arguments }
+            partials[id] = partial
+            if !order.contains(id) { order.append(id) }
+            return []
+        case "response.function_call_arguments.delta":
+            touch()
+            let id = Self.key(event, nil)
+            var partial = partials[id] ?? Partial()
+            partial.arguments += event["delta"] as? String ?? ""
+            partials[id] = partial
+            if !order.contains(id) { order.append(id) }
+            return []
+        case "response.function_call_arguments.done":
+            let id = Self.key(event, nil)
+            var partial = partials[id] ?? Partial()
+            if let arguments = event["arguments"] as? String { partial.arguments = arguments }
+            if let name = event["name"] as? String, partial.name.isEmpty { partial.name = name }
+            partials[id] = partial
+            if !order.contains(id) { order.append(id) }
+            return complete(id)
+        case "response.output_item.done":
+            guard let item = event["item"] as? [String: Any], let kind = item["type"] as? String else { return [] }
+            if kind == "reasoning" {
+                if let data = try? JSONSerialization.data(withJSONObject: item, options: [.sortedKeys]) { opaque.append(String(decoding: data, as: UTF8.self)) }
+                return []
             }
-            partials[index] = partial
+            guard kind == "function_call" else { return [] }
+            let id = Self.key(event, item)
+            var partial = partials[id] ?? Partial()
+            partial.callID = item["call_id"] as? String ?? partial.callID
+            partial.name = item["name"] as? String ?? partial.name
+            if !partial.done, let arguments = item["arguments"] as? String { partial.arguments = arguments }
+            partials[id] = partial
+            if !order.contains(id) { order.append(id) }
+            return complete(id)
+        case "response.output_text.delta":
+            touch()
+            text += event["delta"] as? String ?? ""
+            return []
+        case "response.completed":
+            if let response = event["response"] as? [String: Any] {
+                if let raw = response["usage"] as? [String: Any] { usage = Self.usage(from: raw) }
+            }
+            stopReason = sawCall ? "tool_calls" : "stop"
+            return finish()
+        case "response.incomplete":
+            let reason = ((event["response"] as? [String: Any])?["incomplete_details"] as? [String: Any])?["reason"] as? String
+            throw DesktopProviderError("OpenAI: the answer stopped early (\(reason ?? "incomplete")).")
+        case "response.failed":
+            let error = (event["response"] as? [String: Any])?["error"] as? [String: Any]
+            throw DesktopProviderError("OpenAI: \(error?["message"] as? String ?? "the request failed")")
+        case "error":
+            let message = event["message"] as? String ?? (event["error"] as? [String: Any])?["message"] as? String
+            throw DesktopProviderError("OpenAI: \(message ?? "stream error")")
+        default:
+            return []
         }
-        if let reason = choice["finish_reason"] as? String {
-            stopReason = reason == "content_filter" ? "refusal" : reason
-            finished += finish()
-        }
-        return finished
+    }
+
+    /// A call is keyed by its item id, else by its output index.
+    private static func key(_ event: [String: Any], _ item: [String: Any]?) -> String {
+        if let id = event["item_id"] as? String ?? item?["id"] as? String { return id }
+        return "index-\(event["output_index"] as? Int ?? 0)"
     }
 
     /// Completes every call that is still open. Call it when the stream ends.
-    package mutating func finish() -> [DesktopToolCall] { complete(below: Int.max) }
-
-    private mutating func complete(below limit: Int) -> [DesktopToolCall] {
+    package mutating func finish() -> [DesktopToolCall] {
         var finished: [DesktopToolCall] = []
-        for index in partials.keys.sorted() where index < limit {
-            guard var partial = partials[index], !partial.done else { continue }
-            partial.done = true
-            partials[index] = partial
-            let arguments: [String: Any]? = partial.arguments.isEmpty ? [:] : AnthropicStream.json(partial.arguments)
-            var call = DesktopToolCall(id: partial.id, name: partial.name, args: arguments ?? [:])
-            call.malformed = arguments == nil
-            finished.append(call)
-        }
+        for id in order { finished += complete(id) }
         return finished
+    }
+
+    private mutating func complete(_ id: String) -> [DesktopToolCall] {
+        guard var partial = partials[id], !partial.done, !partial.name.isEmpty else { return [] }
+        partial.done = true
+        partials[id] = partial
+        sawCall = true
+        let arguments: [String: Any]? = partial.arguments.isEmpty ? [:] : AnthropicStream.json(partial.arguments)
+        var call = DesktopToolCall(id: partial.callID, name: partial.name, args: arguments ?? [:])
+        call.malformed = arguments == nil
+        return [call]
     }
 }
 
@@ -231,8 +290,9 @@ package struct OpenAISummaryWriter: DesktopSummaryWriter {
 
     package func body(_ text: String) throws -> Data {
         let body: [String: Any] = [
-            "model": Self.model, "max_completion_tokens": DesktopCompaction.maxTokens, "stream": false, "reasoning_effort": "low",
-            "messages": [["role": "system", "content": DesktopCompaction.system], ["role": "user", "content": text]],
+            "model": Self.model, "max_output_tokens": DesktopCompaction.maxTokens, "stream": false, "store": false,
+            "reasoning": ["effort": "low"], "instructions": DesktopCompaction.system,
+            "input": [["role": "user", "content": [["type": "input_text", "text": text]]]],
         ]
         return try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     }
@@ -247,16 +307,17 @@ package struct OpenAISummaryWriter: DesktopSummaryWriter {
         var raw = ""
         for try await line in answer.lines { raw += line; if raw.count > 200_000 { break } }
         guard answer.status == 200 else {
-            throw DesktopProviderError("OpenAI HTTP \(answer.status): \(OpenAIStream.errorMessage(in: raw) ?? String(raw.prefix(300)))")
+            throw DesktopProviderError("OpenAI HTTP \(answer.status): \(OpenAIResponsesStream.errorMessage(in: raw) ?? String(raw.prefix(300)))")
         }
         guard let json = AnthropicStream.json(raw) else { throw DesktopProviderError("The summary answer was not JSON.") }
-        let message = ((json["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])
-        let summary = message?["content"] as? String ?? ""
-        var usage = DesktopUsage()
-        if let raw = json["usage"] as? [String: Any], let prompt = raw["prompt_tokens"] as? Int {
-            let cached = (raw["prompt_tokens_details"] as? [String: Any])?["cached_tokens"] as? Int ?? 0
-            usage = DesktopUsage(input: max(prompt - cached, 0), output: raw["completion_tokens"] as? Int, cacheRead: cached)
+        var summary = ""
+        for item in json["output"] as? [[String: Any]] ?? [] where item["type"] as? String == "message" {
+            for part in item["content"] as? [[String: Any]] ?? [] where part["type"] as? String == "output_text" {
+                summary += part["text"] as? String ?? ""
+            }
         }
+        var usage = DesktopUsage()
+        if let raw = json["usage"] as? [String: Any] { usage = OpenAIResponsesStream.usage(from: raw) }
         reporter?.report(provider: "openai", model: Self.model, duration: Date().timeIntervalSince(start), usage: usage)
         return DesktopSummary(text: summary, usage: usage.isEmpty ? nil : usage,
                               cost: reporter?.cost(provider: "openai", model: Self.model, usage: usage))

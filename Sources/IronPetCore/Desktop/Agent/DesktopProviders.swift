@@ -4,7 +4,7 @@ import Foundation
 package enum DesktopAgentProvider: String, Codable, CaseIterable, Identifiable, Sendable {
     /// The Anthropic Messages API with the key picked in Settings (the built-in agent's key when none is picked).
     case anthropic
-    /// OpenAI Chat Completions with the OpenAI key from the same place.
+    /// The OpenAI Responses API with the OpenAI key from the same place.
     case openai
     /// The ChatGPT plan, through the Codex CLI the user signed in to with `codex login`.
     case chatgpt

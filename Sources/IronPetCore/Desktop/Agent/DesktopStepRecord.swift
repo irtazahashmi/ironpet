@@ -33,10 +33,11 @@ package struct DesktopStepRecord: Equatable, Sendable {
         var parts = [first, "model \(Self.seconds(model))", "actions \(Self.seconds(actions))", "settle \(Self.seconds(settle))",
                      "picture \(Self.seconds(picture))"]
         if let usage, !usage.isEmpty {
-            parts.append("input \(Self.count(usage.input))")
-            parts.append("cache read \(Self.count(usage.cacheRead))")
-            parts.append("cache write \(Self.count(usage.cacheWrite))")
-            parts.append("output \(Self.count(usage.output))")
+            // A token field the provider does not report is left out, not shown as 0 (OpenAI has no cache write).
+            if let input = usage.input { parts.append("input \(Self.count(input))") }
+            if let read = usage.cacheRead { parts.append("cache read \(Self.count(read))") }
+            if let write = usage.cacheWrite { parts.append("cache write \(Self.count(write))") }
+            if let output = usage.output { parts.append("output \(Self.count(output))") }
         } else {
             parts.append("tokens not reported")
         }

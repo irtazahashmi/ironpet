@@ -82,7 +82,7 @@ final class ScriptedProvider: DesktopModelProvider, @unchecked Sendable {
     static func text(_ message: DesktopMessage) -> String {
         switch message {
         case .user(let text): return text
-        case .assistant(let text, let calls): return text + calls.map(\.name).joined(separator: ",")
+        case .assistant(let text, let calls, _): return text + calls.map(\.name).joined(separator: ",")
         case .results(let results, let note): return results.map(\.outcome.text).joined(separator: "\n") + "\n" + note
         }
     }

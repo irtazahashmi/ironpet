@@ -41,7 +41,7 @@ final class DesktopCompactionTests: XCTestCase {
     func describe(_ message: DesktopMessage) -> String {
         switch message {
         case .user(let text): return "u:" + text
-        case .assistant(let text, let calls): return "a:" + text + calls.map { "\($0.id)\($0.args)" }.joined()
+        case .assistant(let text, let calls, _): return "a:" + text + calls.map { "\($0.id)\($0.args)" }.joined()
         case .results(let list, let note): return "r:" + list.map { $0.outcome.text + $0.call.id }.joined() + note
         }
     }
@@ -95,7 +95,7 @@ final class DesktopCompactionTests: XCTestCase {
         var uses = Set<String>(), results = Set<String>()
         for message in history.messages {
             switch message {
-            case .assistant(_, let calls): calls.forEach { uses.insert($0.id) }
+            case .assistant(_, let calls, _): calls.forEach { uses.insert($0.id) }
             case .results(let list, _): list.forEach { results.insert($0.call.id) }
             case .user: break
             }
@@ -186,7 +186,7 @@ final class DesktopCompactionTests: XCTestCase {
 
     func testTheOpenAIWriterUsesTheMiniModelWithNoTools() async throws {
         let transport = FakeTransport()
-        let json = #"{"choices":[{"message":{"content":"Short summary."}}],"usage":{"prompt_tokens":1000,"completion_tokens":200,"prompt_tokens_details":{"cached_tokens":100}}}"#
+        let json = #"{"output":[{"type":"message","content":[{"type":"output_text","text":"Short summary."}]}],"usage":{"input_tokens":1000,"output_tokens":200,"input_tokens_details":{"cached_tokens":100}}}"#
         transport.batches = [[json]]
         let writer = OpenAISummaryWriter(key: { "sk-test" }, transport: transport)
         let summary = try await writer.summarize("folded steps")

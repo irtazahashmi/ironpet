@@ -73,8 +73,8 @@ It needs Desktop control and Voice on, and a model. Pick one under **Settings â†
 
 | Model | Needs | Default model |
 |---|---|---|
-| Anthropic API key | An Anthropic key from the **API key** drop-down, or the key of the built-in agent when none is picked. | `claude-haiku-5-5`, thinking off, low effort. |
-| OpenAI API key | An OpenAI key, picked the same way. ironpet sends Chat Completions requests and streams the tool calls. | `gpt-5-mini`, low reasoning effort. |
+| Anthropic API key | An Anthropic key from the **API key** drop-down, or the key of the built-in agent when none is picked. | `claude-sonnet-5-5`, low effort, with the model's own thinking. A model name saved in Settings stays as it is: only an empty field uses the default. `claude-haiku-5-5` runs with thinking off. |
+| OpenAI API key | An OpenAI key, picked the same way. ironpet sends Responses API requests and streams the tool calls. | `gpt-6.1-terra`, low reasoning effort. A saved model name stays as it is. |
 | ChatGPT plan | The Codex CLI installed and signed in with ChatGPT (`codex login`). | Whatever Codex uses. |
 
 Leave **Model name** blank for the default, or type another model that provider accepts. Changing the provider clears the name. Without a key, or without the Codex CLI, a card next to the avatar says what is missing and has an **Open Settings** button, and no request is sent. If Codex is installed but not signed in, the card tells you to run `codex login` in Terminal.

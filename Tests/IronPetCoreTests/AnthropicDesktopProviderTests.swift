@@ -65,7 +65,7 @@ final class AnthropicDesktopProviderTests: XCTestCase {
     // MARK: The request
 
     func testTheRequestUsesHaikuWithThinkingOffLowEffortAndEagerToolStreaming() throws {
-        let body = try provider(FakeTransport()).body(history: [.user("hello")], screen: DesktopScreenBlock(text: ""), system: "be quick", tools: DesktopAgentTools.all)
+        let body = try provider(FakeTransport(), model: "claude-haiku-5-5").body(history: [.user("hello")], screen: DesktopScreenBlock(text: ""), system: "be quick", tools: DesktopAgentTools.all)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
         XCTAssertEqual(json["model"] as? String, "claude-haiku-5-5")
         XCTAssertEqual(json["stream"] as? Bool, true)

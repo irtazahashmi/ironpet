@@ -184,7 +184,7 @@ final class DesktopFollowUpTests: XCTestCase {
         switch last {
         case .user(let text): return text
         case .results(let results, let note): return results.map(\.outcome.text).joined(separator: "\n") + "\n" + note + "\n" + provider.screens[index].text
-        case .assistant(let text, _): return text
+        case .assistant(let text, _, _): return text
         }
     }
 
