@@ -46,7 +46,12 @@
             "agentModel" : "",
             "agentProvider" : "anthropic",
             "companion" : "flame",
-            "enabled" : false
+            "elementList" : true,
+            "enabled" : false,
+            "taskLimit" : {
+              "dollars" : 10,
+              "enabled" : true
+            }
           },
           "editors" : [
 
@@ -282,7 +287,12 @@
             "agentModel" : "",
             "agentProvider" : "anthropic",
             "companion" : "flame",
-            "enabled" : false
+            "elementList" : true,
+            "enabled" : false,
+            "taskLimit" : {
+              "dollars" : 10,
+              "enabled" : true
+            }
           },
           "editors" : [
 
@@ -515,7 +525,12 @@
             "agentModel" : "",
             "agentProvider" : "anthropic",
             "companion" : "flame",
-            "enabled" : false
+            "elementList" : true,
+            "enabled" : false,
+            "taskLimit" : {
+              "dollars" : 10,
+              "enabled" : true
+            }
           },
           "editors" : [
 
