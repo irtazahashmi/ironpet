@@ -811,10 +811,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         chat.voiceModeActive = { [weak controller] in controller?.recorder.isActive ?? false }
         controller.spokenTurnRunning = { [weak self] in self?.chat.readsReply ?? false }
-        // The microphone stays open while the pet reads. Echo cancellation keeps its voice out, and a loud, steady sound from
-        // the user stops the reading with the sentences still queued.
+        // The microphone stays open while the pet reads. Echo cancellation keeps its voice out. A loud, steady sound from the
+        // user pauses the reading. It continues when the sound holds no real word, and a real word stops it with the sentences
+        // still queued.
         controller.recorder.isSpeaking = { [weak self] in self?.chat.speech.isSpeaking ?? false }
         controller.recorder.stopSpeech = { [weak self] in self?.chat.speech.stop() }
+        controller.recorder.voiceGate = CoreMLVoiceGate.bundled()
+        controller.recorder.pauseSpeech = { [weak self] in (self?.chat.speech as? SpeechPlayer)?.pause() }
+        controller.recorder.resumeSpeech = { [weak self] in (self?.chat.speech as? SpeechPlayer)?.resume() }
         chat.onSpokenTurnEnded = { [weak controller] failed in controller?.turnEnded(failed: failed) }
         spokenSpeechToken = chat.speech.changes.observe { [weak controller] in
             DispatchQueue.main.async { MainActor.assumeIsolated { controller?.speechChanged() } }

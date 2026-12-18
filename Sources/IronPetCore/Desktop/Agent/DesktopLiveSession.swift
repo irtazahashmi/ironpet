@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// Turns audio into text while the user is still talking. The Mac one decodes the whole clip with Parakeet v3.
 package protocol DesktopLiveTranscribing: Sendable {
@@ -309,7 +310,7 @@ package final class DesktopLiveSession {
             }
             if heard != text {
                 text = heard
-                if !heardWords, !heard.isEmpty {
+                if !heardWords, TranscriptCleanup.hasWords(heard) {
                     heardWords = true
                     onFirstWords()
                     timing.add("first words", since: timing.started, note: String(format: "at %.1f s of audio, decode took %.0f ms", Double(count) / 16_000, now().timeIntervalSince(started) * 1000))

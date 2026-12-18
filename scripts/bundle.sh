@@ -85,6 +85,10 @@ mkdir -p "$APP/Contents/Resources/pets"
 for pet in ghost mochi hamster panda bunny cat; do
   swift tools/make_pet.swift "$pet" "$APP/Contents/Resources/pets/$pet.png" >/dev/null
 done
+# The voice gate: a Core ML model compiled for the app, and the tokenizer that feeds it.
+mkdir -p "$APP/Contents/Resources/voice-gate"
+cp Resources/voice-gate/tokenizer.json Resources/voice-gate/config.json "$APP/Contents/Resources/voice-gate/"
+xcrun coremlcompiler compile Resources/voice-gate/VoiceGate.mlpackage "$APP/Contents/Resources/voice-gate/" >/dev/null
 cp "$APP/Contents/Resources/pets/ghost.png" "$APP/Contents/Resources/spritesheet.png"
 cp tools/make_pet.swift "$APP/Contents/Resources/make_pet.swift"
 

@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// How a request ended.
 package struct DesktopAgentResult: Equatable {
@@ -344,6 +345,8 @@ package final class DesktopAgent {
         // An answer to the main agent's question is the one thing "okay" may be. "thank you" and "you" stay blocked: Whisper writes them for silence.
         let main = state == .confirming ? nil : mainAnswer(for: text, running: state != .idle)
         guard !Self.phantoms.contains(DesktopFastPath.normalize(text)) || main != nil, acceptsSentence(text) else { return .ignored }
+        // A filler or a sound with no word is not talking over the voice.
+        guard TranscriptCleanup.hasWords(text) else { return .ignored }
         // The user talks over the agent's voice: it stops at once.
         if echo.isSpeaking { onBargeIn() }
         let kind = DesktopInterrupt.classify(text, retryActive: retryActive)

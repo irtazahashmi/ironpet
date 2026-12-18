@@ -93,6 +93,26 @@ public enum TranscriptCleanup {
         return table
     }()
 
+    /// Every token that is a filler in some language, in lower case.
+    static let fillerTokens: Set<String> = Set(universalWords + gatedWords.values.flatMap { $0 })
+
+    private static let fillerPatterns: [NSRegularExpression] = universalPatterns.compactMap {
+        try? NSRegularExpression(pattern: "^(?:\($0))$", options: [.caseInsensitive])
+    }
+
+    /// Whether `text` holds a real word once fillers are gone. A filler in any language does not count, so a short utterance
+    /// whose language is unknown ("um") has no word either. A stutter or a repeated word is still a word. The
+    /// "Remove filler words" setting does not matter here.
+    public static func hasWords(_ text: String) -> Bool {
+        let cleaned = cleanAutomatically(text, enabled: true)
+        return cleaned.split(whereSeparator: \.isWhitespace).contains { token in
+            let word = token.trimmingCharacters(in: CharacterSet.letters.union(.decimalDigits).inverted).lowercased()
+            guard !word.isEmpty, !fillerTokens.contains(word) else { return false }
+            let range = NSRange(word.startIndex..., in: word)
+            return !fillerPatterns.contains { $0.firstMatch(in: word, range: range) != nil }
+        }
+    }
+
     /// One expression per language. A token counts only when no letter, digit, hyphen or apostrophe touches it, so "uh-huh", "e-mail"
     /// and "m'ha" stay. `\b` is not used because it is unreliable next to non-ASCII letters. A comma or full stop after the token
     /// belongs to it.

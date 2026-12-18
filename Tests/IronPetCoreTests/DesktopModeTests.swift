@@ -132,6 +132,17 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertEqual(stopped, 0)
     }
 
+    func testAFillerDoesNotStopTheVoice() async {
+        makeAgent()
+        var stopped = 0
+        agent.onBargeIn = { stopped += 1 }
+        agent.echo.began("The harbour walk is on Sunday")
+        for filler in ["um", "Uh.", "ähm", "hmm"] {
+            XCTAssertEqual(agent.hear(filler), .ignored)
+        }
+        XCTAssertEqual(stopped, 0)
+    }
+
     func testTryAgainWorksOnlyWhileTheFailedLookShows() async {
         makeAgent()
         XCTAssertEqual(agent.hear("try again"), .request("try again"), "a normal sentence in any other state")
