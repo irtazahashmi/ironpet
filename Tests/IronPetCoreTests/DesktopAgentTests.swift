@@ -150,7 +150,7 @@ final class DesktopAgentTests: XCTestCase {
     func testScrollDownRunsWithNoModelCallAndLogsATable() async {
         agent.makeProvider = { XCTFail("the fast path must not ask for a model"); return nil }
         let result = await run("scroll down")
-        XCTAssertEqual(result, DesktopAgentResult(kind: .done, path: "fast path, no model call", summary: "Done.", actions: ["scroll"]))
+        XCTAssertEqual(result, DesktopAgentResult(kind: .done, path: "fast path, no model call", summary: "Scrolled down.", actions: ["scroll"]))
         XCTAssertEqual(screen.performed.map(\.name), ["scroll"])
         XCTAssertEqual(screen.reads, 0, "no tree is read for a fast path")
         let table = try? XCTUnwrap(logged.first)

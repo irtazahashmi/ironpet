@@ -147,6 +147,9 @@ package final class DesktopAgent {
     private var declined = false
     private var stateBeforePause: State = .acting
     private var lastCalls: [DesktopToolCall] = []
+    /// The last fast-path scroll that worked, which "a bit more" repeats for 15 seconds. Every other action, every model turn, a stop
+    /// and Esc clear it.
+    private(set) var fastMemory: DesktopFastPathMemory?
     private var lastRequest = ""
     private var replayable: [DesktopToolCall] = []
     /// Edits of this request that were read back. The tree does not show an edit past the first 80 characters of a field, so the count
@@ -523,7 +526,9 @@ package final class DesktopAgent {
         if main != nil { return "answer to the main agent" }
         if countingDown { return "rule countdown" }
         if hasPhraseRule(text) { return "voice rule phrase" }
-        if fastPath.parse(text, last: lastCalls) != nil { return "known command" }
+        // Typed text is dictation: a noise the gate drops must type nothing, so the sentence goes through the gate.
+        if DesktopFastPath.isTypeCommand(text) { return nil }
+        if parseFast(text) != nil { return "known command" }
         return nil
     }
 
@@ -582,7 +587,7 @@ package final class DesktopAgent {
             }
         }
         if running { return waiting.answer(text) }
-        let route = question.route(text, isCommand: fastPath.parse(text, last: lastCalls) != nil)
+        let route = question.route(text, isCommand: parseFast(text) != nil)
         return route == .answer ? waiting.answer(text) : nil
     }
 
@@ -666,7 +671,12 @@ package final class DesktopAgent {
     }
 
     /// The calls for a spoken clause when it is a fast-path phrase, with "again" repeating the last request.
-    package func parseFast(_ text: String) -> [DesktopToolCall]? { fastPath.parse(text, last: lastCalls) }
+    package func parseFast(_ text: String) -> [DesktopToolCall]? {
+        fastPath.parse(text, last: lastCalls, memory: fastMemory, now: now())
+    }
+
+    /// Forgets the scroll that "more" would repeat: Esc, a stop or any other action.
+    package func clearFastMemory() { fastMemory = nil }
 
     /// Whether the calls may run before the user is sure to be done. An open_app whose name another app's name continues waits.
     package func canRunEarly(_ calls: [DesktopToolCall]) -> Bool {
@@ -695,6 +705,7 @@ package final class DesktopAgent {
             if result.isError { return Self.userFacing(result, call) }
         }
         lastCalls = calls
+        rememberScroll(calls)
         return nil
     }
 
@@ -772,6 +783,7 @@ package final class DesktopAgent {
 
     /// Stops the request. The next action does not run, and a question that waits is answered no.
     package func stop(reason: String, by: DesktopTask.Stopper = .voice) {
+        fastMemory = nil
         guard state != .idle else { return }
         stopped = true
         stoppedBy = by
@@ -810,16 +822,19 @@ package final class DesktopAgent {
             if forced { return DesktopAgentResult(kind: .ignored, path: "trigger", summary: "No rule matched.") }
         }
         let again = DesktopFastPath.isAgain(transcript)
-        if let calls = fastPath.parse(transcript, last: lastCalls) {
+        if let calls = parseFast(transcript) {
             setRunning(.acting)
             onStatus("Running")
             var summary = "Done."
             var kind = DesktopAgentResult.Kind.done
+            // The Helper log row starts with this line, so a request that never reached the model reads as one.
+            activity.action("Fast path, no model call")
             for call in calls {
                 let result = await runCall(call)
-                if result.isError { summary = Self.userFacing(result, call); kind = result.declined ? .declined : (stopped ? .stopped : .failed); break }
+                if result.isError { summary = Self.fastFailure(result, call); kind = result.declined ? .declined : (stopped ? .stopped : .failed); break }
+                summary = Self.fastSuccess(result, call, fallback: summary)
             }
-            if kind == .done { lastCalls = calls }
+            if kind == .done { lastCalls = calls; rememberScroll(calls) }
             return DesktopAgentResult(kind: kind, path: again ? "fast path (again)" : "fast path, no model call", summary: summary)
         }
         var request = again && !lastRequest.isEmpty ? lastRequest : transcript
@@ -840,6 +855,7 @@ package final class DesktopAgent {
         currentRequest = request
         onSteps(steps.title)
         guard let provider = makeProvider() else { return DesktopAgentResult(kind: .failed, path: "error", summary: missingKey) }
+        fastMemory = nil
         taskStarted()
         let path = provider.name
         var sent = request + resumeNote
@@ -1137,6 +1153,28 @@ package final class DesktopAgent {
 
     /// Runs one call: waits while paused, checks the limits, shows the marker, asks when it must, then acts.
     /// An error of a text tool may quote the document, so what the user and the summary see leaves it out.
+    /// A fast-path request that is one scroll that worked: "more" repeats it, and a "more" that worked refreshes the time.
+    private func rememberScroll(_ calls: [DesktopToolCall]) {
+        guard calls.count == 1, let call = calls.first, call.name == "scroll" else { return }
+        fastMemory = DesktopFastPathMemory(direction: (call.args["direction"] as? String ?? "down").lowercased(), at: now())
+    }
+
+    /// The short line a fast-path request ends with: what it did, in a few words.
+    private static func fastSuccess(_ result: DesktopToolResult, _ call: DesktopToolCall, fallback: String) -> String {
+        switch call.name {
+        case "scroll": return "Scrolled \((call.args["direction"] as? String ?? "down").lowercased())."
+        case "open_folder": return result.text
+        case "type_text": return "Typed it."
+        default: return fallback
+        }
+    }
+
+    /// The failure line of a fast-path request. Typing into a password field is refused with its own sentence.
+    private static func fastFailure(_ result: DesktopToolResult, _ call: DesktopToolCall) -> String {
+        if call.name == "type_text", result.text.contains("password field") { return "I don't type into password fields." }
+        return userFacing(result, call)
+    }
+
     private static func userFacing(_ result: DesktopToolResult, _ call: DesktopToolCall) -> String {
         if DesktopTextTools.names.contains(call.name), !result.declined { return "The text edit did not work." }
         // A failed scroll says why in its first sentence. The rest is advice for the model.
@@ -1162,6 +1200,8 @@ package final class DesktopAgent {
     }
 
     private func runCallBody(_ call: DesktopToolCall) async -> DesktopToolResult {
+        // Any action ends what "more" would repeat. A fast-path scroll that works sets it again when its request ends.
+        fastMemory = nil
         if handedOver { return DesktopToolResult(text: "skipped", how: "skipped") }
         await waitIfPaused()
         if stopped { return DesktopToolResult(text: "stopped by the user", isError: true) }

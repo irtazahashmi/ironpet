@@ -339,6 +339,8 @@ package final class DesktopLiveSession {
         let finished = settled || (stable && !isLast)
         // A clause that looks like sending, deleting or paying goes to the model, which asks first.
         guard DesktopConfirmation.riskyWord(in: clause) == nil, let calls = parseFast(clause) else { return }
+        // Typing waits for the final transcript: a pause in dictation would type half a sentence.
+        if calls.contains(where: { $0.name == "type_text" }) { return }
         // "again" inside a longer sentence means something else.
         if clauses.count > 1, DesktopFastPath.isAgain(clause) { return }
         let known = settled && level.silence(atLeast: Self.knownSilence)

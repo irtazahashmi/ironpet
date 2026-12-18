@@ -12,6 +12,12 @@ package protocol DesktopAppLauncher: AnyObject {
     func openResult(_ name: String) async -> DesktopAppOpen
     /// Brings a running process to the front: shows it, restores a minimised window, and gives it a window when it has none.
     func bringToFront(pid: Int32, name: String) async -> DesktopAppOpen
+    /// The user's home folder.
+    var homeFolder: URL { get }
+    /// The names of the directories directly in the home folder.
+    func homeDirectories() -> [String]
+    /// Shows the folder in Finder. False when it did not open.
+    func openFolder(_ url: URL) async -> Bool
 }
 
 package enum DesktopAppOpen: Equatable {
@@ -23,6 +29,13 @@ package enum DesktopAppOpen: Equatable {
 }
 
 extension DesktopAppLauncher {
+    package var homeFolder: URL { FileManager.default.homeDirectoryForCurrentUser }
+    package func homeDirectories() -> [String] {
+        let keys: [URLResourceKey] = [.isDirectoryKey]
+        let urls = (try? FileManager.default.contentsOfDirectory(at: homeFolder, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
+        return urls.filter { (try? $0.resourceValues(forKeys: Set(keys)).isDirectory) == true }.map(\.lastPathComponent)
+    }
+    package func openFolder(_ url: URL) async -> Bool { false }
     package func nameContinues(_ name: String) -> Bool { false }
     package func openResult(_ name: String) async -> DesktopAppOpen {
         if let opened = await open(name) { return .opened(opened) }
@@ -415,6 +428,13 @@ package final class ServiceDesktopScreen: DesktopScreen {
             case .single: break
             }
             return await openResult(await launcher.openResult(name), requested: name)
+        case "open_folder":
+            let spoken = args["name"] as? String ?? ""
+            guard let url = DesktopHomeFolders.resolve(spoken, home: launcher.homeFolder, list: launcher.homeDirectories()) else {
+                return DesktopToolResult(text: "error: no folder named \"\(spoken)\" in the home folder.", isError: true)
+            }
+            guard await launcher.openFolder(url) else { return DesktopToolResult(text: "error: Finder did not open \(url.lastPathComponent).", isError: true) }
+            return DesktopToolResult(text: "Opened \(url.lastPathComponent) in Finder.", how: "opened folder")
         case "open_url":
             var request: [String: Any] = ["url": args["url"] as? String ?? ""]
             if let browser = args["app"] as? String, !browser.isEmpty { request["browser"] = browser }

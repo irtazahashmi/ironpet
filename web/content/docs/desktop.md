@@ -94,7 +94,7 @@ The ChatGPT plan runs `codex app-server` in the background with its shell, web s
 
 How a request runs:
 
-- Simple requests skip the model. "Scroll down", "go back", "new tab", "press command shift t", "open Safari", "open apple.com" and "again" run at once.
+- Simple requests skip the model. "Scroll down", "go back", "new tab", "press command shift t", "open Safari", "open apple.com" and "again" run at once. "A bit more" right after a scroll (within 15 seconds) scrolls the same way again, "open downloads" or "open my projects folder" opens that folder in Finder (only folders directly in your home folder), and "type" followed by text types it into the focused field. Typing never goes into a password field, and the voice gate screens it first.
 - "Command Tab", "switch apps", "switch the windows" and the ways a transcript mishears them ("comment tab", "comment app", "command tap") run the Mac's app switcher at once, with no model call. "Switch to Safari" still opens Safari.
 - After a scroll up or down, the helper checks that the view moved. If the page does not move, it presses Page Down or Page Up, and it says so when nothing moves.
 - Anything else goes to the model with the window's elements, each with a stable id. The model calls tools (press, set value, focus, type, key, scroll, open app, focus window, open URL, click, click at a point, drag, hover, show menu, screenshot, wait, steps, done). Each call runs as soon as it finishes streaming, without waiting for the rest of the reply. A wait is the exception: it and every call after it start once the model has finished its reply.

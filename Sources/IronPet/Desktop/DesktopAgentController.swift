@@ -186,6 +186,7 @@ final class DesktopAgentController {
         self.config = config
         agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { [weak screen] in screen?.appExists($0) ?? false }))
         agent.fastPath.appNameContinues = { [weak screen] in screen?.appNameContinues($0) ?? false }
+        agent.fastPath.removesFillers = { [weak self] in self?.config().voice.removeFillerWords ?? true }
         wire()
     }
 

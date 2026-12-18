@@ -76,6 +76,12 @@ package struct DesktopConversation {
             return describing(call.name, ((call.args["name"] as? String) ?? "") + count)
         case "scroll":
             return describing(call.name, call.args["direction"] as? String)
+        case "open_folder":
+            return describing(call.name, call.args["name"] as? String)
+        case "type_text":
+            // The text can be anything the user said. Only its length is kept.
+            let length = (call.args["text"] as? String)?.count ?? 0
+            return "\(call.name) (\(length) characters)"
         default:
             return describing(call.name, secure ? nil : label)
         }
