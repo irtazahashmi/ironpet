@@ -212,6 +212,16 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
                                 print: LiveDesktopAX.pixelGrid(from: painted))
     }
 
+    /// A one-shot capture of the display with the picture of the front window drawn over its place, then the blanking painted.
+    func composeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], window png: Data, at window: DesktopRect) -> DesktopFrameShot? {
+        guard granted, let base = ScreenOCR.screenshot(ofDisplay: CGDirectDisplayID(display), size: (width, height), showsCursor: true),
+              let source = CGImageSourceCreateWithData(png as CFData, nil), let overlay = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let painted = Self.paint(base, width: width, height: height, blanking: blanking, overlay: (overlay, window)),
+              let data = Self.encode(painted) else { return nil }
+        return DesktopFrameShot(picture: DesktopPicture(data: data, mediaType: "image/jpeg", width: width, height: height),
+                                print: LiveDesktopAX.pixelGrid(from: painted))
+    }
+
     func takeRegion(display: UInt32, rect: DesktopRect, longEdge: Int, blanking: [DesktopRect]) -> DesktopPicture? {
         guard granted else { return nil }
         let id = CGDirectDisplayID(display)
@@ -269,13 +279,18 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
     }
 
     /// Draws into an opaque context, so a frame with alpha 0 cannot come out black.
-    static func paint(_ image: CGImage, width: Int, height: Int, blanking: [DesktopRect]) -> CGImage? {
+    /// `overlay` is a picture of one window drawn into a pixel rect (top-left origin) before the blanking is painted.
+    static func paint(_ image: CGImage, width: Int, height: Int, blanking: [DesktopRect], overlay: (image: CGImage, rect: DesktopRect)? = nil) -> CGImage? {
         guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         bitmap.interpolationQuality = .high
         bitmap.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
         bitmap.fill(CGRect(x: 0, y: 0, width: width, height: height))
         bitmap.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        if let overlay {
+            bitmap.draw(overlay.image, in: CGRect(x: overlay.rect.x, y: Double(height) - overlay.rect.y - overlay.rect.height,
+                                                  width: overlay.rect.width, height: overlay.rect.height))
+        }
         bitmap.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
         for rect in blanking {
             bitmap.fill(CGRect(x: rect.x, y: Double(height) - rect.y - rect.height, width: rect.width, height: rect.height))

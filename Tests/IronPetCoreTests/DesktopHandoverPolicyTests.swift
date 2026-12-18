@@ -75,6 +75,51 @@ final class DesktopHandoverPolicyTests: XCTestCase {
         XCTAssertTrue(tool?.description.contains("Before handing over because something is not visible, use read_window and scroll or search first.") ?? false)
     }
 
+    // MARK: S396, S398 (part AP)
+
+    private func facts(mean: Double?, black: Bool = false, treeRead: Bool = true) -> DesktopFrameFacts {
+        DesktopFrameFacts(app: "Calendar", origin: .stream, brightness: DesktopFrameBrightness(mean: 0.4, region: mean.map { .init(mean: $0, spread: 80) }, paintedShare: 0),
+                          painted: .no, paintedShare: 0, blackAfterAllCaptures: black, treeRead: treeRead)
+    }
+
+    func testAHandoverThatCallsThePictureBlackOrHiddenIsRefusedOnceWithTheMeasuredMean() async {
+        for reason in ["Calendar screen is hidden/black", "the screen is blank", "empty screen", "the window is black"] {
+            let verdict = DesktopHandoverPolicy.check(call: handOver(reason), triedSoFar: DesktopHandoverPolicy.Tried(),
+                                                      conditions: .init(frame: facts(mean: 0.46)))
+            XCTAssertEqual(verdict, .refuse("The picture of Calendar is not black (mean 0.46). Look at it, or use read_window, before you hand over."), reason)
+        }
+    }
+
+    func testABlackHandoverGoesThroughWhenEveryCaptureCameBackBlackAndTheTreeFailed() async {
+        let verdict = DesktopHandoverPolicy.check(call: handOver("the window is black"), triedSoFar: DesktopHandoverPolicy.Tried(),
+                                                  conditions: .init(frame: facts(mean: 0.01, black: true, treeRead: false)))
+        XCTAssertEqual(verdict, .allow(tried: false))
+    }
+
+    func testABlackCaptureWithATreeThatReadsStillGetsLookedAt() async {
+        let verdict = DesktopHandoverPolicy.check(call: handOver("the window is black"), triedSoFar: DesktopHandoverPolicy.Tried(),
+                                                  conditions: .init(frame: facts(mean: 0.01, black: true, treeRead: true)))
+        XCTAssertEqual(verdict, .refuse(DesktopHandoverPolicy.refusal))
+    }
+
+    func testTheNewPhrasesAreAboutFinding() async {
+        for reason in ["hidden", "black", "blank page", "empty screen"] { XCTAssertTrue(DesktopHandoverPolicy.isAboutFinding(reason), reason) }
+    }
+
+    func testTheGymCaseWithABlackSoundingHandoverReadsTheWindowAndCountsThreeModelCalls() async {
+        let answer = "Your gym appointment is on Saturday 19 December at 12:30."
+        let provider = make([[handOver("Calendar screen is hidden/black")], [call("read_window")], [done(answer)]],
+                            readResults: ["Window Calendar\n  Gym, Saturday 19 December 12:30"])
+        let measured = facts(mean: 0.46)
+        screen.screenBlockHook = { DesktopScreenBlock(text: "Screen:\nCalendar's window is in the picture (mean 0.46).", picture: DesktopPicture(data: Data([1]), mediaType: "image/jpeg"), log: [measured.logLine], frame: measured) }
+        let result = await agent.run(transcript: "when is my next gym appointment", timing: DesktopTiming(), gate: nil)
+        XCTAssertEqual(result.kind, .done)
+        XCTAssertEqual(result.summary, answer)
+        XCTAssertFalse(result.handedOver)
+        XCTAssertTrue(sent.isEmpty)
+        XCTAssertEqual(provider.histories.count, 3, "two turns to read and answer, one refused hand-over: three model calls")
+    }
+
     // MARK: S268
 
     private var screen: FakeScreen!

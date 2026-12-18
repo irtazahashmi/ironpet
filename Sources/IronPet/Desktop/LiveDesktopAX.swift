@@ -108,6 +108,40 @@ final class LiveDesktopAX: DesktopAX {
         return DesktopRead(app: app, window: window, root: root, elements: (tracker.elements ?? []).map { Box($0) })
     }
 
+    /// Walks the window for secure text fields without building the tree: only the role, the subrole and the children of each element are
+    /// asked for, and no text of any element is read. Nil when the budget ran out before the walk ended, or a field has no frame.
+    func secureFields(in window: DesktopWindowInfo, budget: CaptureReadBudget) -> [DesktopRect]? {
+        guard let root = ax(window.element) else { return nil }
+        let tracker = AXCaptureSource.Budget(budget)
+        var frames: [DesktopRect] = []
+        var complete = true
+        func walk(_ element: AXUIElement, depth: Int) {
+            guard complete else { return }
+            guard depth <= 64, tracker.allow() else { complete = false; return }
+            var head: CFArray?
+            AXUIElementCopyMultipleAttributeValues(element, ["AXRole", "AXSubrole", "AXChildren"] as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &head)
+            let values = (head as? [AnyObject]) ?? []
+            func get(_ index: Int) -> CFTypeRef? {
+                guard index < values.count else { return nil }
+                let value = values[index]
+                if CFGetTypeID(value) == AXValueGetTypeID(), AXValueGetType(value as! AXValue) == .axError { return nil }
+                return value
+            }
+            let role = get(0).flatMap { AXCaptureSource.text($0) } ?? ""
+            let subrole = get(1).flatMap { AXCaptureSource.text($0) } ?? ""
+            if role == "AXSecureTextField" || subrole == "AXSecureTextField" {
+                guard let frame = self.frame(of: Box(element)) else { complete = false; return }
+                frames.append(frame)
+                return
+            }
+            for child in (get(2) as? [AnyObject]) ?? [] where CFGetTypeID(child) == AXUIElementGetTypeID() {
+                walk(child as! AXUIElement, depth: depth + 1)
+            }
+        }
+        walk(root, depth: 0)
+        return complete ? frames : nil
+    }
+
     func attributes(of element: DesktopElement) -> AXNode? {
         guard let el = ax(element) else { return nil }
         var head: CFArray?

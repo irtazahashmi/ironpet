@@ -29,6 +29,14 @@ private final class FakeFeed: DesktopScreenFeed {
         frames = list
         return next
     }
+    /// What `composeFrame` gives, in order (nil is a capture that failed); the last one repeats. Empty means the feed cannot compose.
+    var composed: [DesktopFrameShot?] = []
+    var composeCalls: [(png: Data, rect: DesktopRect, blanking: [DesktopRect])] = []
+    func composeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], window png: Data, at window: DesktopRect) -> DesktopFrameShot? {
+        composeCalls.append((png, window, blanking))
+        guard !composed.isEmpty else { return nil }
+        return composed.count > 1 ? composed.removeFirst() : composed[0]
+    }
     var print: DesktopPixelPrint?
     func latestPrint(display: UInt32) -> DesktopPixelPrint? { print }
     /// When the newest stream frame was captured, by call: the last one repeats. Nil is a feed that cannot stamp.
@@ -139,16 +147,21 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
         XCTAssertFalse(feed.takes[0].blanking.contains(DesktopRect(x: 0, y: 0, width: 1280, height: 800)),
                        "the front window was painted black after one failed read: \(feed.takes[0].blanking)")
         XCTAssertTrue(shot.notes.isEmpty)
-        XCTAssertTrue(shot.log.isEmpty)
+        XCTAssertEqual(shot.log.count, 1, "only the frame line: \(shot.log)")
+        XCTAssertTrue(shot.log[0].hasPrefix("Frame: source stream"), shot.log[0])
     }
 
-    func testAFrontWindowThatStaysUnreadIsPaintedAndNamed() async throws {
-        ax.readFailures = 2
+    /// S400: when the walk for password fields cannot finish either, the window is painted and the note says why.
+    func testAFrontWindowThatCannotBeCheckedForPasswordFieldsIsPaintedAndNamed() async throws {
+        ax.noRead = true
+        ax.secureScan = nil
         let shot = try await service.screenPicture().get()
         let failure = "could not read Safari's window. It may have closed, or it answers too slowly."
         XCTAssertTrue(feed.takes[0].blanking.contains(DesktopRect(x: 0, y: 0, width: 1280, height: 800)), "\(feed.takes[0].blanking)")
-        XCTAssertEqual(shot.notes, ["The front window (Safari) could not be read, so it is hidden in the picture: \(failure)"])
-        XCTAssertEqual(shot.log, ["Front window not read, hidden in the picture: \(failure)"])
+        XCTAssertEqual(shot.notes, ["Safari's window could not be checked for password fields in time, so it is hidden in the picture."])
+        XCTAssertEqual(shot.log.first, "Front window not read, hidden in the picture: \(failure)")
+        XCTAssertTrue(shot.log.last?.contains("(painted: unread)") == true, shot.log.last ?? "")
+        XCTAssertEqual(ax.secureScans, 1)
     }
 
     func testTheRetryWaitsBeforeItReadsAgain() async throws {
@@ -162,6 +175,160 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
         _ = try await DesktopService(deps).screenPicture().get()
         XCTAssertEqual(waits, [0.3])
         XCTAssertEqual(ax.reads, 2)
+    }
+
+    // MARK: S394, S395 (part AP)
+
+    /// Calendar in front, its week view too big for the default read budget.
+    private func useCalendar(frame: DesktopRect = DesktopRect(x: 200, y: 100, width: 800, height: 500)) {
+        let calendar = CaptureApp(bundleId: "com.apple.iCal", name: "Calendar", pid: 5150)
+        ax.app = calendar
+        ax.windowTitle = "Week"
+        ax.window.frame = frame
+        ax.windowRefs = [DesktopWindowRef(app: calendar, title: "Week", windowID: 77, frame: frame, displayID: 1, isFront: true)]
+        ax.otherApps = []
+    }
+
+    func testAFrontWindowThatRunsPastTheReadBudgetTwiceIsNotPaintedBlack() async throws {
+        useCalendar()
+        ax.readFailures = 2
+        let shot = try await service.screenPicture().get()
+        let window = DesktopRect(x: 177, y: 88, width: 711, height: 445)
+        XCTAssertFalse(feed.takes[0].blanking.contains(window), "the whole Calendar window was painted black: \(feed.takes[0].blanking)")
+        XCTAssertFalse(shot.notes.joined().contains("hidden in the picture"), shot.notes.joined())
+    }
+
+    /// A display with content everywhere except the front window, which is where Calendar is: the display-wide check passes it.
+    private func printWithBlackWindow(inside: UInt8 = 0) -> DesktopPixelPrint {
+        var cells = [UInt8](repeating: 90, count: 1024)
+        for index in stride(from: 0, to: 1024, by: 3) { cells[index] = 200 }
+        for row in 3..<22 { for column in 4..<23 { cells[row * 32 + column] = inside } }
+        return DesktopPixelPrint(width: 32, height: 32, cells: cells)
+    }
+
+    private func normalPrint() -> DesktopPixelPrint {
+        var cells = [UInt8](repeating: 90, count: 1024)
+        for index in stride(from: 0, to: 1024, by: 3) { cells[index] = 200 }
+        return DesktopPixelPrint(width: 32, height: 32, cells: cells)
+    }
+
+    private func frame(_ marker: UInt8, _ print: DesktopPixelPrint?) -> DesktopFrameShot {
+        DesktopFrameShot(picture: DesktopPicture(data: Data([marker]), mediaType: "image/jpeg", width: 1280, height: 800), print: print)
+    }
+
+    /// S395: the first capture of the window came back black, the window itself is taken and drawn into the picture.
+    func testABlackFrontWindowRegionInsideANormalFrameIsTakenAgainFromTheWindow() async throws {
+        useCalendar()
+        feed.frames = [frame(1, printWithBlackWindow())]
+        feed.composed = [frame(2, normalPrint())]
+        let shot = try await service.screenPicture().get()
+        XCTAssertEqual(ax.shots, 1, "a black Calendar region was sent as it was, with no capture of the window")
+        XCTAssertEqual(feed.composeCalls.count, 1)
+        XCTAssertEqual(feed.composeCalls[0].rect, DesktopRect(x: 177, y: 88, width: 712, height: 446), "the window's place in the picture")
+        XCTAssertEqual(shot.picture.data, Data([2]))
+        XCTAssertTrue(shot.log.last?.hasPrefix("Frame: source window, mean ") == true, shot.log.last ?? "")
+        XCTAssertTrue(shot.notes.contains { $0.contains("Calendar's window is in the picture") }, "\(shot.notes)")
+    }
+
+    func testWhenTheWindowCaptureIsBlackToTheDisplayCaptureIsTried() async throws {
+        useCalendar()
+        feed.frames = [frame(1, printWithBlackWindow()), frame(3, normalPrint())]
+        feed.composed = [frame(2, printWithBlackWindow())]
+        let shot = try await service.screenPicture().get()
+        XCTAssertEqual(shot.picture.data, Data([3]))
+        XCTAssertEqual(feed.frameSources.last, .oneShot)
+        XCTAssertTrue(shot.log.last?.hasPrefix("Frame: source one-shot display") == true, shot.log.last ?? "")
+    }
+
+    func testWhenEveryCaptureIsBlackTheBlockCarriesTheWindowsTextAndTheMeasuredMean() async throws {
+        useCalendar()
+        feed.frames = [frame(1, printWithBlackWindow())]
+        feed.composed = [frame(2, printWithBlackWindow())]
+        let tree = DesktopTree(text: "Window Calendar\n  Gym, Saturday 19 December 12:30", count: 2)
+        let block = await screen.screenBlock(settle: .first, listOn: false, tree: tree)
+        XCTAssertNil(block.picture)
+        XCTAssertTrue(block.text.contains("No usable picture of Calendar's window this step: the capture came back black (mean 0.00)."), block.text)
+        XCTAssertTrue(block.text.contains("Gym, Saturday 19 December 12:30"), block.text)
+        XCTAssertEqual(block.frame?.blackAfterAllCaptures, true)
+        XCTAssertEqual(block.frame?.measuredBlack, false, "the tree read, so a black hand-over is still looked at")
+        XCTAssertTrue(block.log.last?.hasPrefix("Frame: source stream") == true, block.log.last ?? "")
+    }
+
+    func testARegionPaintedOnPurposeIsNotRetaken() async throws {
+        useCalendar()
+        ax.noRead = true
+        ax.secureScan = nil
+        feed.frames = [frame(1, printWithBlackWindow())]
+        _ = try await service.screenPicture().get()
+        XCTAssertEqual(ax.shots, 0, "the window was painted on purpose, so its black region is no failure")
+        XCTAssertTrue(feed.composeCalls.isEmpty)
+    }
+
+    // MARK: S394
+
+    func testAnUnreadWindowWhoseScanFindsNoPasswordFieldIsShown() async throws {
+        useCalendar()
+        ax.noRead = true
+        ax.secureScan = []
+        let shot = try await service.screenPicture().get()
+        XCTAssertTrue(feed.takes[0].blanking.isEmpty, "\(feed.takes[0].blanking)")
+        XCTAssertFalse(shot.notes.joined().contains("hidden in the picture"), shot.notes.joined())
+        XCTAssertTrue(shot.log.contains { $0.contains("checked for password fields (0 found), shown") }, "\(shot.log)")
+    }
+
+    func testAnUnreadWindowWhoseScanFindsAPasswordFieldPaintsOnlyThatField() async throws {
+        useCalendar()
+        ax.noRead = true
+        ax.secureScan = [DesktopRect(x: 300, y: 200, width: 200, height: 40)]
+        let shot = try await service.screenPicture().get()
+        XCTAssertEqual(feed.takes[0].blanking, [DesktopRect(x: 266, y: 177, width: 179, height: 37)])
+        XCTAssertTrue(shot.log.last?.contains("(painted: privacy)") == true, shot.log.last ?? "")
+    }
+
+    func testTheScanAndTheLargerReadRunBeforeAnythingIsPainted() async throws {
+        useCalendar()
+        ax.readFailures = 2
+        _ = try await service.screenPicture().get()
+        XCTAssertEqual(ax.secureScans, 1)
+        XCTAssertEqual(ax.reads, 3)
+        XCTAssertEqual(ax.budgets.last, CaptureReadBudget(maxNodes: 20_000, maxTime: 3.0))
+        XCTAssertEqual(ax.budgets.first, CaptureReadBudget(maxNodes: 6_000, maxTime: 1.0))
+    }
+
+    func testAnUnreadBrowserWindowIsPaintedEvenWhenTheScanFindsNothing() async throws {
+        ax.app = CaptureApp(bundleId: "com.google.Chrome", name: "Google Chrome", pid: 4243)
+        ax.windowRefs = []
+        ax.noRead = true
+        ax.secureScan = []
+        let shot = try await service.screenPicture().get()
+        XCTAssertTrue(feed.takes[0].blanking.contains(DesktopRect(x: 0, y: 0, width: 1280, height: 800)), "\(feed.takes[0].blanking)")
+        XCTAssertEqual(shot.notes.first, "Google Chrome's window could not be read and its address is unknown, so it is hidden in the picture.")
+    }
+
+    // MARK: S397, S398
+
+    func testReadWindowGetsOneMoreTryWithTheLargerBudget() async throws {
+        ax.readFailures = 1
+        let listing = try await service.windowList().get().first { $0.title == "YouTube" }
+        let found = try XCTUnwrap(listing)
+        _ = try await service.readWindow(found).get()
+        XCTAssertEqual(ax.reads, 2)
+        XCTAssertEqual(ax.budgets.last, CaptureReadBudget(maxNodes: 20_000, maxTime: 3.0))
+    }
+
+    func testTheGymQuestionOnACalendarThatRunsPastTheBudgetGetsAPictureAndFrameFacts() async throws {
+        useCalendar()
+        ax.readFailures = 2
+        feed.frames = [frame(1, normalPrint())]
+        let tree = DesktopTree(text: "Window Calendar", count: 1)
+        let block = await screen.screenBlock(settle: .first, listOn: false, tree: tree)
+        XCTAssertNotNil(block.picture)
+        XCTAssertFalse(block.text.contains("hidden in the picture"), block.text)
+        XCTAssertEqual(block.frame?.app, "Calendar")
+        XCTAssertEqual(block.frame?.origin, .stream)
+        XCTAssertTrue(block.log.last?.hasPrefix("Frame: source stream, mean ") == true, block.log.last ?? "")
+        XCTAssertTrue(block.log.last?.contains("front window Calendar mean 0.") == true, block.log.last ?? "")
+        XCTAssertNil(block.log.last?.range(of: "Gym"), "no window text in the log")
     }
 
     // MARK: S265
@@ -200,7 +367,9 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
         deps.settle = { _ in }
         let shot = try await DesktopService(deps).screenPicture().get()
         XCTAssertEqual(shot.picture.data, Data([9]))
-        XCTAssertEqual(shot.log, ["Dropped a blank screen frame (reason: blank), retake 1"])
+        XCTAssertEqual(shot.log.first, "Dropped a blank screen frame (reason: blank), retake 1")
+        XCTAssertEqual(shot.log.count, 2, "\(shot.log)")
+        XCTAssertTrue(shot.log.last?.hasPrefix("Frame: source stream") == true, shot.log.last ?? "")
     }
 
     func testWhenNoCaptureIsUsableTheBlockCarriesTheWindowsTextAndNeverSaysBlack() async throws {

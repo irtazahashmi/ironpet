@@ -56,8 +56,11 @@ package struct DesktopScreenBlock: Sendable, Equatable {
     package var extras: [DesktopPicture]
     /// Helper log lines for how this block came about (frames dropped, a window not read). Never sent to the model.
     package var log: [String]
+    /// What was measured about the picture of this step. Never sent to the model as such: the text carries what it needs.
+    package var frame: DesktopFrameFacts?
 
-    package init(text: String, picture: DesktopPicture? = nil, extras: [DesktopPicture] = [], log: [String] = []) {
+    package init(text: String, picture: DesktopPicture? = nil, extras: [DesktopPicture] = [], log: [String] = [], frame: DesktopFrameFacts? = nil) {
+        self.frame = frame
         self.text = text
         self.picture = picture
         self.extras = extras

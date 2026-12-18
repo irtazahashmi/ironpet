@@ -51,11 +51,14 @@ package enum DesktopHandoverPolicy {
         package var protectedApp = false
         /// The task already had one refusal.
         package var refusedBefore = false
+        /// The measured facts of the latest picture: a window the helper calls hidden or black is checked against them.
+        package var frame: DesktopFrameFacts?
 
-        package init(nothingToLookAt: Bool = false, protectedApp: Bool = false, refusedBefore: Bool = false) {
+        package init(nothingToLookAt: Bool = false, protectedApp: Bool = false, refusedBefore: Bool = false, frame: DesktopFrameFacts? = nil) {
             self.nothingToLookAt = nothingToLookAt
             self.protectedApp = protectedApp
             self.refusedBefore = refusedBefore
+            self.frame = frame
         }
     }
 
@@ -67,7 +70,8 @@ package enum DesktopHandoverPolicy {
 
     private static let notFoundPhrases = ["not visible", "cannot find", "can't find", "cant find", "could not find", "couldn't find", "unreadable",
                                           "not on screen", "not on the screen", "isn't visible", "is not showing", "not showing", "can't see",
-                                          "cannot see", "not readable", "can't read", "cannot read", "unable to find", "not shown"]
+                                          "cannot see", "not readable", "can't read", "cannot read", "unable to find", "not shown",
+                                          "hidden", "black", "blank", "empty screen"]
 
     /// Whether a hand-over reason says something could not be seen or found.
     package static func isAboutFinding(_ reason: String) -> Bool {
@@ -75,13 +79,26 @@ package enum DesktopHandoverPolicy {
         return notFoundPhrases.contains { lower.contains($0) }
     }
 
+    /// The reason names the picture as black, hidden or empty.
+    static func isAboutBlack(_ reason: String) -> Bool {
+        let lower = reason.lowercased()
+        return ["hidden", "black", "blank", "empty screen"].contains { lower.contains($0) }
+    }
+
     package static func check(call: DesktopToolCall, triedSoFar: Tried, conditions: Conditions) -> Verdict {
         guard call.name == "hand_over" else { return .allow(tried: false) }
         let reason = (call.args["reason"] as? String) ?? ""
         guard isAboutFinding(reason) else { return .allow(tried: false) }
         if conditions.nothingToLookAt || conditions.protectedApp { return .allow(tried: false) }
+        // The helper's own capture is not the user's screen: a window it calls black or hidden goes through only when the measurement
+        // says black after every capture and the window's tree could not be read either.
+        if conditions.frame?.measuredBlack == true { return .allow(tried: false) }
         if triedSoFar.looked { return .allow(tried: true) }
         if conditions.refusedBefore { return .allow(tried: triedSoFar.readWindow || triedSoFar.scrolled || triedSoFar.searched) }
+        if let frame = conditions.frame, let mean = frame.windowMean ?? frame.mean, !frame.blackAfterAllCaptures, isAboutBlack(reason) {
+            let app = frame.app.isEmpty ? "the window" : frame.app
+            return .refuse("The picture of \(app) is not black (mean \(DesktopFrameFacts.level(mean))). Look at it, or use read_window, before you hand over.")
+        }
         return .refuse(refusal)
     }
 }

@@ -12,6 +12,8 @@ package struct DesktopScreenShot {
     package var notes: [String] = []
     /// Helper log lines: the frames dropped and the window that was not read.
     package var log: [String] = []
+    /// What was measured about the picture.
+    package var frame: DesktopFrameFacts?
 }
 
 /// One element of the front window for the element list, before the loop gives it an id.
@@ -65,6 +67,9 @@ extension DesktopService {
             var secure: [DesktopRect] = []
             var notes: [String] = []
             var log: [String] = []
+            var painted = DesktopFramePainted.no
+            var treeRead = true
+            var frontPaintedReason = "password field"
             if let front {
                 var result = self.read(app: front.app, window: front.window, windows: [])
                 if case .failure(let first) = result, !first.refusedByPrivacy {
@@ -72,19 +77,44 @@ extension DesktopService {
                     self.deps.settle(Self.frontReadRetryDelay)
                     result = self.read(app: front.app, window: front.window, windows: [])
                 }
+                var scanned: [DesktopRect]?
+                if case .failure(let second) = result, !second.refusedByPrivacy {
+                    // Still unread. Before painting the window, look for password fields only, then read it once more with more time.
+                    // The window's element can be stale by now: ask the app for its windows again and take the same window.
+                    let fresh = front.window.windowID.flatMap { id in self.deps.ax.windows(of: front.app).first { $0.windowID == id } } ?? front.window
+                    scanned = self.deps.ax.secureFields(in: fresh, budget: self.deps.secureScanBudget)
+                    let larger = self.read(app: front.app, window: fresh, windows: [], budget: self.deps.largeBudget)
+                    if case .success = larger {
+                        result = larger
+                        log.append("Front window read past the default budget, read again with a larger one")
+                    }
+                }
                 switch result {
                 case .success(let shot):
                     guard let frames = self.secureFrames(in: shot.tree) else {
                         return .failure(Failure(message: "a password field in the front window has no position, so it could not be hidden."))
                     }
                     secure = frames
+                    if !frames.isEmpty { painted = .privacy }
                 case .failure(let failure):
-                    // An unread window may hold a password field: paint all of it, or take no picture when its place is unknown.
-                    guard let frame = front.frame else { return .failure(Failure(message: "the front window could not be read, so no picture was taken.")) }
-                    secure = [frame]
-                    if !failure.refusedByPrivacy {
-                        notes.append("The front window (\(front.app.name)) could not be read, so it is hidden in the picture: \(failure.message)")
-                        log.append("Front window not read, hidden in the picture: \(failure.message)")
+                    treeRead = false
+                    if !failure.refusedByPrivacy, let scanned, !CaptureFloor.isBrowser(front.app.bundleId) {
+                        // The scan finished: only the password fields it found are painted. A browser window is not shown unread, because
+                        // its address, which the privacy rules check, is not known.
+                        secure = scanned
+                        if !scanned.isEmpty { painted = .privacy }
+                        log.append("Front window not read, checked for password fields (\(scanned.count) found), shown: \(failure.message)")
+                    } else {
+                        // An unread window may hold a password field: paint all of it, or take no picture when its place is unknown.
+                        guard let frame = front.frame else { return .failure(Failure(message: "the front window could not be read, so no picture was taken.")) }
+                        secure = [frame]
+                        painted = failure.refusedByPrivacy ? .privacy : .unread
+                        frontPaintedReason = failure.refusedByPrivacy ? "window the privacy rules refuse" : "unread window"
+                        if !failure.refusedByPrivacy {
+                            let why = CaptureFloor.isBrowser(front.app.bundleId) ? "could not be read and its address is unknown" : "could not be checked for password fields in time"
+                            notes.append("\(front.app.name)'s window \(why), so it is hidden in the picture.")
+                            log.append("Front window not read, hidden in the picture: \(failure.message)")
+                        }
                     }
                 }
             }
@@ -97,10 +127,52 @@ extension DesktopService {
                 feed.takeFrame(display: display.id, width: size.width, height: size.height, blanking: blanking, source: stale ? .oneShot : source)
             }
             log.append(contentsOf: outcome.log)
-            guard let picture = outcome.picture else {
+            guard var picture = outcome.picture else {
                 if stale { log.append("The screen has not refreshed since the last action") }
                 return .failure(Failure(message: stale ? DesktopFrameStamp.notRefreshedText : Self.noUsablePictureText, log: log))
             }
+            // The check above is display-wide. A window region that is black inside a frame with content passes it, so the front window's
+            // own region is measured too, outside what is painted on purpose.
+            let stats = DesktopFrameCheck.Stats(width: size.width, height: size.height)
+            let frontPixels = front?.frame.flatMap { map.pixelRect(of: $0) }
+            func measure(_ print: DesktopPixelPrint?) -> DesktopFrameBrightness? {
+                print.map { DesktopFrameBrightness.measure(print: $0, stats: stats, window: frontPixels, blanked: blanking) }
+            }
+            let appName = front?.app.name ?? ""
+            var origin = outcome.origin
+            var brightness = measure(outcome.print)
+            if let measured = brightness, measured.regionIsBlack, let front, let frontPixels {
+                log.append("The front window's region of the frame is black (mean \(DesktopFrameFacts.level(measured.region?.mean))), taking it again")
+                var fixed = false
+                // The window itself first, by the path `desktop_screenshot` uses. Only a window whose tree was read: the privacy rules ran on it.
+                if treeRead, front.window.windowID != nil, let png = self.deps.ax.screenshot(of: front.window, app: front.app),
+                   let shot = feed.composeFrame(display: display.id, width: size.width, height: size.height, blanking: blanking, window: png, at: frontPixels),
+                   let print = shot.print, let again = measure(print), !again.regionIsBlack {
+                    picture = shot.picture; brightness = again; origin = .window; fixed = true
+                }
+                if !fixed, let shot = feed.takeFrame(display: display.id, width: size.width, height: size.height, blanking: blanking, source: .oneShot),
+                   let print = shot.print, let again = measure(print), !again.regionIsBlack {
+                    picture = shot.picture; brightness = again; origin = .oneShotDisplay; fixed = true
+                }
+                if fixed {
+                    log.append("Took the front window's region again from the \(origin.logName)")
+                    notes.append("\(appName)'s window is in the picture (mean \(DesktopFrameFacts.level(brightness?.region?.mean))), taken again after the first capture of it came back black.")
+                } else {
+                    let facts = DesktopFrameFacts(app: appName, origin: origin, brightness: measured, painted: painted, paintedShare: outcome.blankedShare,
+                                                  blackAfterAllCaptures: true, treeRead: treeRead)
+                    log.append(facts.logLine)
+                    return .failure(Failure(message: facts.blackText, log: log, frame: facts))
+                }
+            }
+            var facts = DesktopFrameFacts(app: appName, origin: origin, brightness: brightness, painted: painted, paintedShare: outcome.blankedShare, treeRead: treeRead)
+            facts.capturedAt = self.deps.now()
+            facts.actionEnd = self.actionClock.lastActionEnd
+            let blank = { (rect: DesktopRect, reason: String) in DesktopFrameFacts.Blank(x: rect.x, y: rect.y, width: rect.width, height: rect.height, reason: reason) }
+            var blanks: [DesktopFrameFacts.Blank] = []
+            for rect in hidden { if let pixels = map.pixelRect(of: rect) { blanks.append(blank(pixels, "window hidden by privacy settings")) } }
+            for rect in secure { if let pixels = map.pixelRect(of: rect) { blanks.append(blank(pixels, frontPaintedReason)) } }
+            facts.blanks = blanks
+            log.append(facts.logLine)
             if let line = Self.hiddenByPrivacyLine(hiddenRefs, deps: self.deps) { notes.append(line) }
             var place = DesktopScreenBlock.PointerPlace.unknown
             if let pointer {
@@ -108,7 +180,7 @@ extension DesktopService {
             }
             return .success(DesktopScreenShot(picture: picture, map: map, frontApp: front?.app.name,
                                               frontWindow: front.map { self.shownTitle($0.app, $0.window) } ?? "", pointer: place,
-                                              notes: notes, log: log))
+                                              notes: notes, log: log, frame: facts))
         }
     }
 

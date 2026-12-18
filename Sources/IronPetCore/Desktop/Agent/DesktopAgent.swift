@@ -288,6 +288,11 @@ package final class DesktopAgent {
     private var handoverRefused = false
     /// The last screen had no picture, and the last tree read failed.
     private var lastScreenHadNoPicture = false
+    /// What was measured about the latest picture of the screen (part AP).
+    private var lastFrameFacts: DesktopFrameFacts?
+    /// Saves each picture the model gets, in a dev build started with `IRONPET_SAVE_FRAMES`. Nil otherwise.
+    package var frameSaver: DesktopFrameSaver?
+    private var frameStep = 0
     private var lastTreeFailure: String?
     /// What each mid-task sentence led to, written to the log when the request ends.
     private var midTask: [MidTask] = []
@@ -426,6 +431,8 @@ package final class DesktopAgent {
         handoverTried = DesktopHandoverPolicy.Tried()
         handoverRefused = false
         lastScreenHadNoPicture = false
+        lastFrameFacts = nil
+        frameStep = 0
         lastTreeFailure = nil
         heardWords = []
         triggerSentence = nil
@@ -1373,6 +1380,16 @@ package final class DesktopAgent {
     private func withClock(_ block: DesktopScreenBlock) -> DesktopScreenBlock {
         handoverTried.noteScreen()
         lastScreenHadNoPicture = block.picture == nil
+        lastFrameFacts = block.frame
+        var block = block
+        if let saver = frameSaver, let picture = block.picture {
+            frameStep += 1
+            let stamp = DesktopTaskClock.fileStamp(currentTask?.startedAt ?? now(), timeZone: timeZone)
+            if let name = saver.save(picture: picture, facts: block.frame, screenBlock: block.text, task: stamp, step: frameStep),
+               let index = block.log.firstIndex(where: { $0.hasPrefix("Frame:") }) {
+                block.log[index] += " [file \(name)]"
+            }
+        }
         for line in block.log {
             activity.action(line)
             writeLog(line)
@@ -1753,7 +1770,7 @@ package final class DesktopAgent {
         let conditions = DesktopHandoverPolicy.Conditions(
             nothingToLookAt: lastScreenHadNoPicture && lastTreeFailure != nil,
             protectedApp: lastTreeFailure?.contains("does not read or act on") == true,
-            refusedBefore: handoverRefused)
+            refusedBefore: handoverRefused, frame: lastFrameFacts)
         var triedLine: String?
         switch DesktopHandoverPolicy.check(call: call, triedSoFar: handoverTried, conditions: conditions) {
         case .refuse(let text):

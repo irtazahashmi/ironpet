@@ -65,6 +65,10 @@ package final class DesktopService: @unchecked Sendable {
         package var settle: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
         /// Seconds. An agent asked for this read, so it may take longer than the background capture, which uses 0.2.
         package var budget = CaptureReadBudget(maxNodes: 6_000, maxTime: 1.0)
+        /// The second try at a window that ran past `budget` (a Calendar week view): more nodes, more time.
+        package var largeBudget = CaptureReadBudget(maxNodes: 20_000, maxTime: 3.0)
+        /// The walk for password fields of a window that could not be read, which does not build the tree.
+        package var secureScanBudget = CaptureReadBudget(maxNodes: 20_000, maxTime: 3.0)
         package var ownBundleId = Bundle.main.bundleIdentifier ?? "com.ironpet.app"
         /// The `capture` tool: takes the picture, holds it on the clipboard and keeps it in a temporary file. All idle until the app sets them.
         package var capturer: DesktopCapturer = IdleDesktopCapturer()
@@ -271,11 +275,11 @@ package final class DesktopService: @unchecked Sendable {
 
     /// `page` is false for a menu or a menu bar item, which is not a web page: the rule that a browser window without a readable address
     /// is refused does not apply to it.
-    func read(app: CaptureApp, window: DesktopWindowInfo, windows: [DesktopWindowInfo], page: Bool = true) -> Result<Snapshot, Failure> {
+    func read(app: CaptureApp, window: DesktopWindowInfo, windows: [DesktopWindowInfo], page: Bool = true, budget: CaptureReadBudget? = nil) -> Result<Snapshot, Failure> {
         if deps.privacy.isPrivateWindow(app: app, title: window.title) {
             return .failure(Failure(message: "ironpet does not read or act on a private browser window.", refusedByPrivacy: true))
         }
-        guard let live = deps.ax.read(app: app, window: window, budget: deps.budget) else {
+        guard let live = deps.ax.read(app: app, window: window, budget: budget ?? deps.budget) else {
             return .failure(Failure(message: "could not read \(app.name)'s window. It may have closed, or it answers too slowly."))
         }
         let prepared = CaptureTree.prepare(live.root, clean: deps.clean, cleanURL: CaptureURL.redact)
@@ -2229,7 +2233,12 @@ extension DesktopService {
             guard let chosen = windows.first(where: { $0.windowID == listing.windowID }) else {
                 return .failure(Failure(message: "that window is gone. List the windows again."))
             }
-            switch self.read(app: app, window: chosen, windows: windows) {
+            var result = self.read(app: app, window: chosen, windows: windows)
+            // A big window (a Calendar week view) can run past the default budget. The tool the model uses to read it gets one more try.
+            if case .failure(let first) = result, !first.refusedByPrivacy {
+                result = self.read(app: app, window: chosen, windows: windows, budget: self.deps.largeBudget)
+            }
+            switch result {
             case .failure(let failure): return .failure(failure)
             case .success(let shot):
                 return .success(DesktopFrontRead(app: shot.app, windowTitle: self.deps.clean(shot.window.title ?? ""),

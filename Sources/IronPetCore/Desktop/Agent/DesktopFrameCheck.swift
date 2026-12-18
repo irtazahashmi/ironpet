@@ -99,6 +99,9 @@ package struct DesktopFrameOutcome: Sendable {
     package var picture: DesktopPicture?
     package var log: [String]
     package var blankedShare: Double
+    /// The grey print of the picture used, when the feed made one, and which capture path gave it.
+    package var print: DesktopPixelPrint?
+    package var origin: DesktopFrameOrigin = .stream
 }
 
 /// Takes the picture of a step: a frame that is incomplete or blank is dropped and taken again twice, 0.2 s apart. After that one
@@ -127,7 +130,7 @@ package struct DesktopFrameRetake {
         var attempt = 0
         while attempt <= Self.retakes {
             let frame = take(.stream)
-            if let good = judged(frame) { return DesktopFrameOutcome(picture: good.shot.picture, log: log, blankedShare: good.share) }
+            if let good = judged(frame) { return DesktopFrameOutcome(picture: good.shot.picture, log: log, blankedShare: good.share, print: good.shot.print, origin: .stream) }
             let reason = frame == nil ? "incomplete" : "blank"
             if attempt < Self.retakes {
                 log.append("\(Self.droppedPrefix) (reason: \(reason)), retake \(attempt + 1)")
@@ -139,9 +142,9 @@ package struct DesktopFrameRetake {
         }
         if let good = judged(take(.oneShot)) {
             log.append(Self.oneShotLine)
-            return DesktopFrameOutcome(picture: good.shot.picture, log: log, blankedShare: good.share)
+            return DesktopFrameOutcome(picture: good.shot.picture, log: log, blankedShare: good.share, print: good.shot.print, origin: .oneShotDisplay)
         }
         log.append(Self.textLine)
-        return DesktopFrameOutcome(picture: nil, log: log, blankedShare: 0)
+        return DesktopFrameOutcome(picture: nil, log: log, blankedShare: 0, print: nil, origin: .oneShotDisplay)
     }
 }

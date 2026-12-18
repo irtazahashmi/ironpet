@@ -200,7 +200,18 @@ final class DesktopAgentController {
         agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { [weak screen] in screen?.appExists($0) ?? false }))
         agent.fastPath.appNameContinues = { [weak screen] in screen?.appNameContinues($0) ?? false }
         agent.fastPath.removesFillers = { [weak self] in self?.config().voice.removeFillerWords ?? true }
+        agent.frameSaver = Self.frameSaver()
         wire()
+    }
+
+    /// The saver of the pictures the model gets, in a dev build started with `IRONPET_SAVE_FRAMES=<folder>`. A release build has none.
+    static func frameSaver(environment: [String: String] = ProcessInfo.processInfo.environment,
+                           info: [String: Any]? = Bundle.main.infoDictionary) -> DesktopFrameSaver? {
+        guard let folder = DesktopFrameSaver.folder(environment: environment, isDev: AppVersion(info: info).isDev) else { return nil }
+        return DesktopFrameSaver(folder: folder, png: { picture in
+            guard let source = CGImageSourceCreateWithData(picture.data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+            return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+        })
     }
 
     private func wire() {

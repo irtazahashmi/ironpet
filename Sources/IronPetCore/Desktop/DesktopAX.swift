@@ -45,6 +45,9 @@ package protocol DesktopAX: AnyObject {
     var ownAppInFront: Bool { get }
     func windows(of app: CaptureApp) -> [DesktopWindowInfo]
     func read(app: CaptureApp, window: DesktopWindowInfo, budget: CaptureReadBudget) -> DesktopRead?
+    /// The frames of the password fields in the window, found by walking it for secure text fields without building the tree. Nil when
+    /// the walk did not finish within `budget`, or a field has no position: the window may hold one that was not found.
+    func secureFields(in window: DesktopWindowInfo, budget: CaptureReadBudget) -> [DesktopRect]?
     /// The element's own fields, without children. Nil when the element is gone.
     func attributes(of element: DesktopElement) -> AXNode?
     func actions(of element: DesktopElement) -> [String]
@@ -195,6 +198,7 @@ extension DesktopAX {
     }
     package func openMenuBarItem(_ item: DesktopMenuBarItem) -> DesktopElement? { nil }
     package func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data? { nil }
+    package func secureFields(in window: DesktopWindowInfo, budget: CaptureReadBudget) -> [DesktopRect]? { nil }
 }
 
 /// Nothing is reachable. Test mode uses it, so an automated run never touches the real screen.
@@ -263,6 +267,7 @@ package final class IdleDesktopOpener: DesktopOpener {
 }
 
 extension DesktopScreenFeed {
+    package func composeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], window png: Data, at window: DesktopRect) -> DesktopFrameShot? { nil }
     package func newestFrameTime(display: UInt32) -> Date? { nil }
     package func takeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], source: DesktopFrameSource) -> DesktopFrameShot? {
         take(display: display, width: width, height: height, blanking: blanking).map { DesktopFrameShot(picture: $0) }
@@ -281,6 +286,9 @@ package protocol DesktopScreenFeed: AnyObject {
     /// the display (`.oneShot`). Nil when that path has no complete frame. A feed that cannot make a print returns none, and the frame
     /// is then trusted.
     func takeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], source: DesktopFrameSource) -> DesktopFrameShot?
+    /// A frame of `display` (a one-shot capture) with the PNG picture of one window drawn into `window` (a pixel rect of the picture)
+    /// before `blanking` is painted. Nil when the feed cannot do it.
+    func composeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], window png: Data, at window: DesktopRect) -> DesktopFrameShot?
     /// A JPEG of `rect` (global points) of `display` at its full resolution, at most `longEdge` pixels on its long edge, with `blanking`
     /// (global points) painted black. Nil when no picture could be taken.
     func takeRegion(display: UInt32, rect: DesktopRect, longEdge: Int, blanking: [DesktopRect]) -> DesktopPicture?

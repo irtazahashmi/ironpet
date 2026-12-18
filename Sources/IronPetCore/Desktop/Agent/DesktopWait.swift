@@ -146,6 +146,15 @@ package enum DesktopTaskClock {
         "America/Los_Angeles": ("PST", "PDT"), "UTC": ("UTC", "UTC"), "GMT": ("GMT", "GMT"),
     ]
 
+    /// "20261218-170244": a task's start as part of a file name.
+    package static func fileStamp(_ date: Date, timeZone: TimeZone) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        return formatter.string(from: date)
+    }
+
     /// "Time: Fri 2026-12-18 17:02 CET. Task started 16:47 (15 min ago)."
     package static func line(now: Date, started: Date, timeZone: TimeZone) -> String {
         var calendar = Calendar(identifier: .gregorian)

@@ -141,8 +141,15 @@ final class FakeAX: DesktopAX {
     /// The next this many reads fail (the budget ran out), then reads work again.
     var readFailures = 0
 
+    /// What the walk for password fields finds. Nil is a walk that ran out of time.
+    var secureScan: [DesktopRect]?
+    var secureScans = 0
+    var budgets: [CaptureReadBudget] = []
+    func secureFields(in window: DesktopWindowInfo, budget: CaptureReadBudget) -> [DesktopRect]? { secureScans += 1; return secureScan }
+
     func read(app: CaptureApp, window info: DesktopWindowInfo, budget: CaptureReadBudget) -> DesktopRead? {
         reads += 1
+        budgets.append(budget)
         if noRead { return nil }
         if readFailures > 0 { readFailures -= 1; return nil }
         let root = (info.element as? FakeEl) ?? window

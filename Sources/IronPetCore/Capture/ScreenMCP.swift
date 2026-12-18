@@ -55,6 +55,8 @@ package enum ScreenMCP {
         var refusedByPrivacy = false
         /// Helper log lines for what happened on the way (a dropped screen frame, a window that could not be read).
         var log: [String] = []
+        /// What was measured about the picture, when a picture was tried.
+        var frame: DesktopFrameFacts?
     }
 
     package static func row(_ capture: StoredCapture, _ calendar: Calendar, ref: String? = nil) -> [String: Any] {

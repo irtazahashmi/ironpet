@@ -19,6 +19,7 @@ extension ServiceDesktopScreen {
             let recordingOff = problem.message == DesktopService.screenRecordingOffText
             // The model is told the real reason, never that the screen is black or unreadable because of our own capture.
             let withText = problem.message == DesktopService.noUsablePictureText || problem.message == DesktopFrameStamp.notRefreshedText
+                || problem.message.hasPrefix("No usable picture of ")
             let reason = recordingOff ? "No picture: Screen Recording access is off. Work from the elements, read_window and element_at."
                 : withText ? problem.message + " Work from the window's text, read_window and element_at."
                 : "No picture this step: \(problem.message) Work from the elements, read_window and element_at."
@@ -29,7 +30,7 @@ extension ServiceDesktopScreen {
             if let tree, listOn || withText {
                 text += "\nThe front window as a tree:\n" + DesktopScreenBlock.cut(tree.shown)
             }
-            return DesktopScreenBlock(text: text, log: problem.log)
+            return DesktopScreenBlock(text: text, log: problem.log, frame: problem.frame)
         case .success(let shot):
             pictureMap = shot.map
             var elements: [DesktopScreenElement] = []
@@ -42,7 +43,7 @@ extension ServiceDesktopScreen {
             let front = shot.frontApp.map { (app: $0, window: shot.frontWindow) }
             let text = DesktopScreenBlock.text(map: shot.map, front: front, pointer: shot.pointer, settle: settle, elements: lines,
                                                failure: failure, listOn: listOn, pictureMissing: false, notes: shot.notes)
-            return DesktopScreenBlock(text: text, picture: shot.picture, log: shot.log)
+            return DesktopScreenBlock(text: text, picture: shot.picture, log: shot.log, frame: shot.frame)
         }
     }
 
