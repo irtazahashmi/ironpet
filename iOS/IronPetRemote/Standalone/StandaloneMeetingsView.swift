@@ -24,9 +24,32 @@ final class StandaloneMeetingsModel {
         waiting = agent.recordings.pending.count
     }
 
+    enum Gate: Equatable { case busy, waitingForModel, run }
+
+    /// Whether `process()` may start a run. A run in progress is busy. A missing model means no run can happen while the app runs.
+    nonisolated static func gate(draining: Bool, ready: Bool) -> Gate {
+        if draining { return .busy }
+        return ready ? .run : .waitingForModel
+    }
+
+    /// Whether another run starts right after a drain. When it does not, the activity of a stopped recording ends.
+    nonisolated static func followUpRuns(ready: Bool, pending: Bool, isRecording: Bool) -> Bool { ready && pending && !isRecording }
+
     /// Runs the waiting chunks through the speech models. Only one run goes at a time.
     func process() {
-        guard !draining, agent.speech.transcriptionReady || !agent.processesMeetingsHere else { reload(); return }
+        let ready = agent.speech.transcriptionReady || !agent.processesMeetingsHere
+        switch Self.gate(draining: draining, ready: ready) {
+        case .busy:
+            reload()
+            return
+        case .waitingForModel:
+            // Nothing more happens while the app runs, so the activity of a stopped recording ends as queued.
+            recorder.drained()
+            reload()
+            return
+        case .run:
+            break
+        }
         draining = true
         processing = true
         let recorder = recorder
@@ -35,12 +58,11 @@ final class StandaloneMeetingsModel {
         }
         Task {
             await agent.recordings.drain(using: processor)
-            recorder.drained()
             draining = false
             processing = false
             reload()
-            // A chunk that arrived during the run waits for the next one.
-            if agent.speech.transcriptionReady || !agent.processesMeetingsHere, !agent.recordings.pending.isEmpty, !recorder.isRecording { process() }
+            // A chunk that arrived during the run waits for the next one. Only when none starts does the activity end, so it stays up between two runs.
+            if Self.followUpRuns(ready: ready, pending: !agent.recordings.pending.isEmpty, isRecording: recorder.isRecording) { process() } else { recorder.drained() }
         }
     }
 

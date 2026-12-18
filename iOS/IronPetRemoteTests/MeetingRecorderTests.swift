@@ -111,7 +111,7 @@ final class MeetingRecorderTests: XCTestCase {
         let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
         let mic = ScriptedMic()
         let activity = FakeActivity()
-        let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: activity)
+        let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: activity, isInBackground: { false })
         let uploads = MeetingUploadsModel(queue: MeetingUploadQueue(folder: dir.appendingPathComponent("uploads")), transport: mac,
                                           recordings: queue, recordingTransport: mac, retryDelay: .milliseconds(20))
         recorder.onChunk = { uploads.kick() }
@@ -177,7 +177,7 @@ final class MeetingRecorderTests: XCTestCase {
         let activity = FakeActivity()
         var time = Date(timeIntervalSince1970: 1_000)
         var timers: [@MainActor () -> Void] = []
-        let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: activity, now: { time }, schedule: { _, action in timers.append(action) })
+        let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: activity, now: { time }, schedule: { _, action in timers.append(action) }, isInBackground: { false })
         recorder.start()
         try await wait { recorder.state == .recording }
         let loud = Data((0..<3_200).flatMap { _ in [UInt8(0x80), 0x3E] })
@@ -242,14 +242,12 @@ final class MeetingRecorderTests: XCTestCase {
         let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
         let mic = ScriptedMic()
         let activity = FakeActivity()
-        let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: activity)
+        let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: activity, isInBackground: { false })
         recorder.start()
         try await wait { recorder.state == .recording }
         mic.feed(seconds: 1)
         recorder.stop()
         try await wait { recorder.state == .idle }
-        recorder.drained()
-        XCTAssertEqual(activity.ended, 0, "a recording that waits for the Mac keeps its activity")
         let id = try XCTUnwrap(queue.pending.first?.id)
         let refusing = RefusingTransport()
         await queue.drain(using: refusing)
@@ -292,5 +290,135 @@ final class MeetingRecorderTests: XCTestCase {
         try await wait { recorder.state == .idle }
         XCTAssertTrue(mic.stopped)
         XCTAssertEqual(recorder.state, .idle)
+    }
+}
+
+
+// Live Activity phases after Stop (#1097).
+@MainActor
+final class MeetingRecorderActivityTests: XCTestCase {
+    private var dir: URL!
+
+    override func setUpWithError() throws {
+        dir = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-recorder-activity-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+    }
+
+    override func tearDownWithError() throws { try? FileManager.default.removeItem(at: dir) }
+
+    private func wait(_ condition: () -> Bool) async throws {
+        for _ in 0..<300 where !condition() { try await Task.sleep(nanoseconds: 10_000_000) }
+    }
+
+    private struct Rig {
+        let recorder: MeetingRecorder
+        let queue: MeetingRecordingQueue
+        let mic: ScriptedMic
+        let activity: FakeActivity
+        var background: Box
+    }
+
+    final class Box { var value = false }
+
+    private func rig() -> Rig {
+        let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings"))
+        let mic = ScriptedMic()
+        let activity = FakeActivity()
+        let box = Box()
+        // The timers never run, so a held update would show as a missing one.
+        let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: activity, schedule: { _, _ in }, isInBackground: { box.value })
+        return Rig(recorder: recorder, queue: queue, mic: mic, activity: activity, background: box)
+    }
+
+    private func recordAndStop(_ rig: Rig, seconds: Double = 1) async throws {
+        rig.recorder.start()
+        try await wait { rig.recorder.state == .recording }
+        if seconds > 0 { rig.mic.feed(seconds: seconds) }
+        rig.recorder.stop()
+        try await wait { rig.recorder.state == .idle }
+    }
+
+    // S1
+    func testStopSendsANonRecordingPhaseAtOnce() async throws {
+        let rig = rig()
+        try await recordAndStop(rig)
+        XCTAssertNotNil(rig.activity.updates.last)
+        XCTAssertNotEqual(rig.activity.updates.last?.phase, .recording)
+        XCTAssertEqual(rig.activity.updates.last?.phase, .queued)
+    }
+
+    // S2
+    func testTheLiveActivityStopStopsWithANonRecordingPhase() async throws {
+        let rig = rig()
+        rig.recorder.start()
+        try await wait { rig.recorder.state == .recording }
+        rig.mic.feed(seconds: 1)
+        NotificationCenter.default.post(name: .stopMeetingRecording, object: nil)
+        try await wait { rig.recorder.state == .idle }
+        XCTAssertEqual(rig.activity.updates.last?.phase, .queued)
+    }
+
+    // S3
+    func testStoppingInTheBackgroundEndsTheActivityAsQueued() async throws {
+        let rig = rig()
+        rig.background.value = true
+        try await recordAndStop(rig)
+        XCTAssertEqual(rig.activity.ended, 1)
+        XCTAssertEqual(rig.activity.last?.phase, .queued)
+        rig.recorder.processing(rig.queue.pending.first?.id ?? "", .saved, final: true)
+        XCTAssertEqual(rig.activity.ended, 1, "a late report does nothing")
+    }
+
+    // S3
+    func testGoingToTheBackgroundEndsALingeringActivityOnce() async throws {
+        let rig = rig()
+        try await recordAndStop(rig)
+        XCTAssertEqual(rig.activity.ended, 0)
+        rig.recorder.enteredBackground()
+        XCTAssertEqual(rig.activity.ended, 1)
+        XCTAssertEqual(rig.activity.last?.phase, .queued)
+        rig.recorder.enteredBackground()
+        XCTAssertEqual(rig.activity.ended, 1)
+    }
+
+    // S3
+    func testGoingToTheBackgroundDuringARecordingEndsNothing() async throws {
+        let rig = rig()
+        rig.recorder.start()
+        try await wait { rig.recorder.state == .recording }
+        rig.recorder.enteredBackground()
+        XCTAssertEqual(rig.activity.ended, 0)
+        rig.recorder.stop()
+    }
+
+    // S3
+    func testARecordingWithNoAudioInTheBackgroundEndsFailed() async throws {
+        let rig = rig()
+        rig.background.value = true
+        try await recordAndStop(rig, seconds: 0)
+        XCTAssertEqual(rig.activity.ended, 1)
+        XCTAssertEqual(rig.activity.last?.phase, .failed)
+        XCTAssertEqual(rig.activity.last?.detail, "No audio was recorded.")
+    }
+
+    // S4
+    func testAQueuedRecordingEndsQueuedWhenAFinishedDrainLeavesIt() async throws {
+        let rig = rig()
+        try await recordAndStop(rig)
+        rig.recorder.processing(try XCTUnwrap(rig.queue.pending.first?.id), .transcribingOnPhone, final: false)
+        XCTAssertEqual(rig.activity.ended, 0)
+        rig.recorder.drained()
+        XCTAssertEqual(rig.activity.ended, 1)
+        XCTAssertEqual(rig.activity.last?.phase, .queued)
+    }
+
+    // S4
+    func testADrainWhileRecordingEndsNothing() async throws {
+        let rig = rig()
+        rig.recorder.start()
+        try await wait { rig.recorder.state == .recording }
+        rig.recorder.drained()
+        XCTAssertEqual(rig.activity.ended, 0)
+        rig.recorder.stop()
     }
 }
