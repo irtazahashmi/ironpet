@@ -1,11 +1,9 @@
 import Foundation
 
 /// Desktop mode: on after the shortcut, it listens across requests until the shortcut, Esc twice or the Off control turns it off. A call,
-/// a meeting recording or a locked screen close the microphone, and the mode resumes by itself when they end. There is no idle timeout.
+/// a meeting recording or a locked screen turn it off too, and it stays off after they end. There is no idle timeout.
 package struct DesktopMode: Equatable {
     package private(set) var isOn = false
-    /// Why the microphone is closed while the mode is on ("a call", "a locked screen"), or nil.
-    package private(set) var suspendedFor: String?
     private var lastEsc: Date?
 
     package static let escWindow: TimeInterval = 1.5
@@ -13,34 +11,25 @@ package struct DesktopMode: Equatable {
     package init() {}
 
     /// The microphone may be open.
-    package var listens: Bool { isOn && suspendedFor == nil }
+    package var listens: Bool { isOn }
 
     package mutating func turnOn() {
         isOn = true
-        suspendedFor = nil
         lastEsc = nil
     }
 
     package mutating func turnOff() {
         isOn = false
-        suspendedFor = nil
         lastEsc = nil
     }
 
-    package enum Change: Equatable { case none, suspended(String), resumed }
+    package enum Change: Equatable { case none, off(String) }
 
-    /// The reason the mic must be quiet now, or nil. Reports what changed.
+    /// The reason the mic must be quiet now, or nil. A reason turns the mode off. A later nil does not turn it back on.
     package mutating func quiet(_ reason: String?) -> Change {
-        guard isOn else { return .none }
-        if let reason, suspendedFor == nil {
-            suspendedFor = reason
-            return .suspended(reason)
-        }
-        if reason == nil, suspendedFor != nil {
-            suspendedFor = nil
-            return .resumed
-        }
-        return .none
+        guard isOn, let reason else { return .none }
+        turnOff()
+        return .off(reason)
     }
 
     package enum EscAction: Equatable { case stopTask, off }
