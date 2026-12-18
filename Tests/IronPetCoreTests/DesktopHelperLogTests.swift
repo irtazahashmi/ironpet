@@ -30,7 +30,7 @@ final class DesktopHelperLogTests: XCTestCase {
         DesktopHelperLog.rows(from: activity.entries(limit: DesktopActivity.maxEntries, at: now), now: now, timeZone: utc, locale: us)
     }
 
-    func testFourRowsInOrderWithTheirSourceEndingAndAge() {
+    func testFourRowsInOrderWithTheirSourceEndingAndAge() async {
         let list = rows(make())
         XCTAssertEqual(list.map(\.words), ["close the tab", "why did the build fail", "click Merge", "open Calendar"])
         XCTAssertEqual(list.map(\.source), ["Spoken", "Spoken", "Sent by the main agent", "Spoken"])
@@ -41,7 +41,7 @@ final class DesktopHelperLogTests: XCTestCase {
         XCTAssertEqual(list[0].actions, [])
     }
 
-    func testTheClockTimeUsesTheGivenZoneAndLocale() {
+    func testTheClockTimeUsesTheGivenZoneAndLocale() async {
         let list = rows(make())
         // 1_800_000_000 is 2027-01-15 08:00:00 UTC.
         // The locale puts a narrow no-break space before AM.
@@ -49,7 +49,7 @@ final class DesktopHelperLogTests: XCTestCase {
         XCTAssertEqual(list[3].time.replacingOccurrences(of: "\u{202F}", with: " "), "7:48 AM")
     }
 
-    func testStoppedAndDeclinedHaveTheirOwnEnding() {
+    func testStoppedAndDeclinedHaveTheirOwnEnding() async {
         let activity = DesktopActivity()
         for (kind, name) in [(DesktopAgentResult.Kind.stopped, "a"), (.declined, "b")] {
             activity.start(request: name, source: .voice, at: now)
@@ -58,7 +58,7 @@ final class DesktopHelperLogTests: XCTestCase {
         XCTAssertEqual(rows(activity).map(\.ending), ["Declined", "Stopped"])
     }
 
-    func testTwentyFiveFinishedEntriesStopAtTwentyWithUniqueIDs() {
+    func testTwentyFiveFinishedEntriesStopAtTwentyWithUniqueIDs() async {
         let activity = DesktopActivity()
         for index in 0..<25 {
             // Two requests share each second, so a clash would show.
@@ -73,7 +73,7 @@ final class DesktopHelperLogTests: XCTestCase {
     }
 
     // S69
-    func testDroppedSentencesAreRowsMergedByTime() {
+    func testDroppedSentencesAreRowsMergedByTime() async {
         let activity = make()
         func decision(_ ago: TimeInterval, _ text: String, _ source: VoiceGateDecision.Source, _ confidence: Float, _ outcome: VoiceGateDecision.Outcome) -> VoiceGateDecision {
             VoiceGateDecision(at: now.addingTimeInterval(-ago), source: source, text: text,
@@ -93,13 +93,13 @@ final class DesktopHelperLogTests: XCTestCase {
         XCTAssertEqual(Set(list.map(\.id)).count, list.count)
     }
 
-    func testTheS46RowsStandWithNoDroppedSentences() {
+    func testTheS46RowsStandWithNoDroppedSentences() async {
         let activity = make()
         XCTAssertEqual(DesktopHelperLog.rows(from: activity.entries(limit: 20, at: now), dropped: [], now: now, timeZone: utc, locale: us),
                        rows(activity))
     }
 
-    func testNoEntriesNoRows() {
+    func testNoEntriesNoRows() async {
         XCTAssertEqual(rows(DesktopActivity()), [])
     }
 }

@@ -56,7 +56,7 @@ final class DesktopHelperStopTests: XCTestCase {
     }
 
     // S20
-    func testTheToolIsListedAndNeedsNoApproval() {
+    func testTheToolIsListedAndNeedsNoApproval() async {
         // Not `throws`: a throwing MainActor test cannot be discovered by XCTest on Linux.
         XCTAssertTrue(DesktopMCP.names.contains("desktop_helper_stop"))
         XCTAssertTrue(MCPEndpoint.tools.contains { $0["name"] as? String == "desktop_helper_stop" })

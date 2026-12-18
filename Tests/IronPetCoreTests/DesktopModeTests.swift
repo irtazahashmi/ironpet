@@ -62,7 +62,7 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertFalse(encoded.contains("speakReplies"))
     }
 
-    func testThePromptSaysToTakeTheFastestRouteFirst() {
+    func testThePromptSaysToTakeTheFastestRouteFirst() async {
         XCTAssertTrue(DesktopAgentPrompt.system.contains("Take the fastest route first: a key shortcut, open_url, open_app or a menu command"))
     }
 

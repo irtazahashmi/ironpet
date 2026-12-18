@@ -8,7 +8,7 @@ final class ChatHandoverTests: XCTestCase {
     private let terminal = FrontSelection.handover(text: nil, appName: "Terminal", windowTitle: "build", note: nil)
 
     // S40
-    func testOutgoingPromptUsesTheHandoverPromptAndNotTheLookingAtLine() {
+    func testOutgoingPromptUsesTheHandoverPromptAndNotTheLookingAtLine() async {
         let prompt = ChatSession.outgoingPrompt(text: "Why did it fail?", reply: nil, selection: terminal, handover: handover)
         XCTAssertEqual(prompt, DesktopHandoverPrompt.build(words: "Why did it fail?", reason: "needs an answer", note: "opened Safari", selection: terminal))
         XCTAssertFalse(prompt.contains("The user was looking at Terminal.\n"), prompt)
@@ -16,7 +16,7 @@ final class ChatHandoverTests: XCTestCase {
         XCTAssertEqual(ChatSession.outgoingPrompt(text: "Why", reply: nil, selection: nil), "Why")
     }
 
-    func testAJobMessageUsesIt() {
+    func testAJobMessageUsesIt() async {
         XCTAssertTrue(ChatSession.jobMessage("Why", reply: nil, files: [], selection: nil, handover: handover).hasPrefix(DesktopHandoverPrompt.marker))
     }
 

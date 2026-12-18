@@ -11,7 +11,7 @@ final class VoiceGateLogTests: XCTestCase {
         VoiceGateDecision(at: now.addingTimeInterval(-ago), source: source, text: text, verdict: verdict, outcome: outcome)
     }
 
-    func testEntriesOlderThanAnHourAreGoneAndTheNewestComeFirst() {
+    func testEntriesOlderThanAnHourAreGoneAndTheNewestComeFirst() async {
         let log = VoiceGateLog()
         log.record(decision(3700, text: "old"))
         log.record(decision(600, text: "a"))
@@ -19,7 +19,7 @@ final class VoiceGateLogTests: XCTestCase {
         XCTAssertEqual(log.entries(at: now).map(\.text), ["b", "a"])
     }
 
-    func testAtMostTwoHundredStay() {
+    func testAtMostTwoHundredStay() async {
         let log = VoiceGateLog()
         for index in 0..<250 { log.record(decision(Double(250 - index), text: "\(index)")) }
         let entries = log.entries(at: now)
@@ -28,7 +28,7 @@ final class VoiceGateLogTests: XCTestCase {
         XCTAssertEqual(entries.last?.text, "50")
     }
 
-    func testOnlyTheHelpersDroppedSentencesAreListedUpToTwenty() {
+    func testOnlyTheHelpersDroppedSentencesAreListedUpToTwenty() async {
         let log = VoiceGateLog()
         let noise = VoiceGateVerdict(basis: .model, label: .noise, confidence: 0.97)
         log.record(decision(10, .voiceMode, noise))
@@ -39,7 +39,7 @@ final class VoiceGateLogTests: XCTestCase {
         XCTAssertTrue(dropped.allSatisfy { $0.source == .helper && $0.outcome == .dropped })
     }
 
-    func testOnRecordGetsTheWholeDecision() {
+    func testOnRecordGetsTheWholeDecision() async {
         let log = VoiceGateLog()
         var got: [VoiceGateDecision] = []
         log.onRecord = { got.append($0) }
@@ -48,7 +48,7 @@ final class VoiceGateLogTests: XCTestCase {
         XCTAssertEqual(got, [made])
     }
 
-    func testTheLineFormats() {
+    func testTheLineFormats() async {
         func noise(_ value: Float) -> VoiceGateVerdict { VoiceGateVerdict(basis: .model, label: .noise, confidence: value) }
         let command = VoiceGateVerdict(basis: .model, label: .command, confidence: 0.93)
         XCTAssertEqual(VoiceGateLog.line(for: decision(1, .helper, noise(0.97), .dropped)), "helper, noise 0.97, dropped")
@@ -59,7 +59,7 @@ final class VoiceGateLogTests: XCTestCase {
         XCTAssertEqual(VoiceGateLog.line(for: decision(1, .helper, nil, .bypassed("stop or wait word"))), "helper, not gated (stop or wait word)")
     }
 
-    func testTheLineNeverHoldsTheWords() {
+    func testTheLineNeverHoldsTheWords() async {
         let line = VoiceGateLog.line(for: decision(1, .helper, VoiceGateVerdict(basis: .model, label: .noise, confidence: 0.97), .dropped, text: "my secret words"))
         XCTAssertFalse(line.contains("secret"))
     }

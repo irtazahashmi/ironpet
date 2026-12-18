@@ -234,13 +234,13 @@ final class DesktopHandoverTests: XCTestCase {
         XCTAssertTrue(actions.contains("passed the request to Ghost: no reason given"), "\(actions)")
     }
 
-    func testALongReasonIsFlattenedAndClipped() {
+    func testALongReasonIsFlattenedAndClipped() async {
         let reason = DesktopAgent.handOverReason("line one\nline two " + String(repeating: "x", count: 200))
         XCTAssertFalse(reason.contains("\n"))
         XCTAssertEqual(reason.count, 120)
     }
 
-    func testThePromptLetsTheAgentDoOnScreenWorkItself() {
+    func testThePromptLetsTheAgentDoOnScreenWorkItself() async {
         let prompt = DesktopAgentPrompt.system
         for text in ["an explanation or an answer", "a tool or access you lack", "you do not know how"] {
             XCTAssertTrue(prompt.contains(text), text)

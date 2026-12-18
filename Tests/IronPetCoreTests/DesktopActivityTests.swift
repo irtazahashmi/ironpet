@@ -50,7 +50,7 @@ final class DesktopActivityTests: XCTestCase {
     }
 
     // S45
-    func testAHandedOverRequestRemembersTheName() {
+    func testAHandedOverRequestRemembersTheName() async {
         let activity = DesktopActivity()
         activity.handedOver(to: "Bunny")
         XCTAssertTrue(activity.entries(at: start).isEmpty, "nothing runs, so nothing changes")
@@ -78,7 +78,7 @@ final class DesktopActivityTests: XCTestCase {
 
     // S48
     // S70
-    func testTheHelperLogAddsTheGateLogsDroppedSentences() {
+    func testTheHelperLogAddsTheGateLogsDroppedSentences() async {
         let activity = DesktopActivity()
         activity.start(request: "open Calendar", source: .voice, at: start)
         activity.finish(kind: .done, summary: "Opened.", at: start)
@@ -92,7 +92,7 @@ final class DesktopActivityTests: XCTestCase {
         XCTAssertEqual(withLog.helperLog().first?.ending, "Dropped by the voice gate (noise 0.97)")
     }
 
-    func testTheHelperLogReadsTheSameActivityAlsoWhenDesktopControlIsOff() {
+    func testTheHelperLogReadsTheSameActivityAlsoWhenDesktopControlIsOff() async {
         let activity = DesktopActivity()
         activity.start(request: "open Calendar", source: .voice, at: start)
         activity.finish(kind: .done, summary: "Opened.", at: start)
@@ -104,7 +104,7 @@ final class DesktopActivityTests: XCTestCase {
         XCTAssertEqual(none.helperLog(), [])
     }
 
-    func testStoppedDeclinedAndIgnored() {
+    func testStoppedDeclinedAndIgnored() async {
         let activity = DesktopActivity()
         for (kind, name) in [(DesktopAgentResult.Kind.stopped, "a"), (.declined, "b"), (.ignored, "c")] {
             activity.start(request: name, source: .voice, at: start)
@@ -114,7 +114,7 @@ final class DesktopActivityTests: XCTestCase {
     }
 
     // S2
-    func testARunningRequestIsFirstWithItsActionsSoFar() {
+    func testARunningRequestIsFirstWithItsActionsSoFar() async {
         let activity = DesktopActivity()
         activity.start(request: "old", source: .voice, at: start)
         activity.finish(kind: .done, summary: "ok", at: start)
@@ -154,7 +154,7 @@ final class DesktopActivityTests: XCTestCase {
     }
 
     // S5
-    func testTheLimitTheCountAndTheHour() {
+    func testTheLimitTheCountAndTheHour() async {
         let activity = DesktopActivity()
         for n in 0..<25 {
             activity.start(request: "r\(n)", source: .voice, at: start.addingTimeInterval(Double(n)))
@@ -172,7 +172,7 @@ final class DesktopActivityTests: XCTestCase {
         XCTAssertTrue(activity.entries(at: start.addingTimeInterval(7200)).isEmpty)
     }
 
-    func testStartingANewConversationDoesNotClearIt() {
+    func testStartingANewConversationDoesNotClearIt() async {
         let agent = DesktopAgent(screen: FakeScreen())
         agent.activity.start(request: "x", source: .voice, at: start)
         agent.activity.finish(kind: .done, summary: "ok", at: start)
@@ -181,7 +181,7 @@ final class DesktopActivityTests: XCTestCase {
     }
 
     // S6
-    func testTheToolIsListedAsReadOnlyWithWhenToUseIt() {
+    func testTheToolIsListedAsReadOnlyWithWhenToUseIt() async {
         // Not `throws`: a throwing MainActor test cannot be discovered by XCTest on Linux.
         guard let tool = DesktopMCP.tools.first(where: { $0["name"] as? String == "desktop_activity" }),
               let description = tool["description"] as? String else { return XCTFail("desktop_activity is not listed") }
