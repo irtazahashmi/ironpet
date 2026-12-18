@@ -285,6 +285,74 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertEqual(call.endRequests, 0)
     }
 
+    private func keepAliveRig(call: FakeVoiceCall?) -> (voice: VoiceModel, factory: MicFactory, channel: CallChannel) {
+        let channel = CallChannel()
+        let factory = MicFactory()
+        let voice = VoiceModel(player: ReplyPlayer(engine: QuietEngine()), defaults: UserDefaults(suiteName: "voice-call-\(UUID().uuidString)")!,
+                               openChannel: { channel }, makeMic: { factory.make() }, idleTimer: CallIdle(), call: call)
+        return (voice, factory, channel)
+    }
+
+    /// Speaks one message and waits until its recording is over and the phone waits for the transcript.
+    private func finishAMessage(_ factory: MicFactory, _ channel: CallChannel) async {
+        factory.mics[0].feed(loud: true, seconds: 1)
+        factory.mics[0].feed(loud: false, seconds: 3)
+        await poll { channel.ends == 1 }
+    }
+
+    // S1 of #1093
+    func testAudioInputRunsBetweenTurnsOfACallDropsEveryBufferAndStopsWhenTheNextTurnListens() async throws {
+        let (voice, factory, channel) = keepAliveRig(call: FakeVoiceCall())
+        await voice.voiceModeTapped()
+        await finishAMessage(factory, channel)
+        await poll { factory.mics.count == 2 && factory.mics[1].started }
+        XCTAssertEqual(factory.mics.count, 2, "a second input starts when the recording ends")
+        let keep = factory.mics[1]
+        XCTAssertTrue(factory.mics[0].stopped)
+        XCTAssertTrue(keep.started)
+        XCTAssertFalse(keep.stopped, "the input runs while the phone waits")
+        let frames = channel.frames
+        keep.feed(loud: true, seconds: 1)
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(channel.frames, frames, "no frame goes to the Mac between turns")
+        XCTAssertEqual(factory.mics.count, 2)
+
+        // The reply starts, so the mic listens under it: the input of the wait stops and the turn's input starts.
+        var id = ""
+        for case .start(let found, _) in channel.messages { id = found }
+        voice.handle(.text(VoiceServerMessage.transcript(id: id, text: "hi").json))
+        voice.handle(.text(VoiceServerMessage.ttsChunk(reply: "r1", index: 0, last: true).json))
+        voice.handle(.binary(VoiceWire.ttsFrame(index: 0, wav: Data([1, 2]))))
+        await poll { factory.mics.count == 3 && factory.mics[2].started }
+        XCTAssertEqual(factory.mics.count, 3)
+        XCTAssertTrue(keep.stopped)
+        XCTAssertFalse(factory.mics[2].stopped)
+        voice.stop()
+        XCTAssertTrue(factory.mics[2].stopped)
+    }
+
+    // S1 of #1093
+    func testTheInputOfTheWaitStopsWhenVoiceModeEnds() async {
+        let (voice, factory, channel) = keepAliveRig(call: FakeVoiceCall())
+        await voice.voiceModeTapped()
+        await finishAMessage(factory, channel)
+        await poll { factory.mics.count == 2 && factory.mics[1].started }
+        await voice.voiceModeTapped()
+        await poll { factory.mics[1].stopped }
+        XCTAssertTrue(factory.mics[1].stopped)
+        XCTAssertFalse(voice.voiceModeOn)
+    }
+
+    // S1 of #1093
+    func testWithoutACallNoInputRunsBetweenTurns() async {
+        let (voice, factory, channel) = keepAliveRig(call: nil)
+        await voice.voiceModeTapped()
+        await finishAMessage(factory, channel)
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(factory.mics.count, 1)
+        voice.stop()
+    }
+
     // S2
     func testTheWaveformButtonAndAStopEachSendOneEndRequest() async {
         var call = FakeVoiceCall()
@@ -453,7 +521,7 @@ final class VoiceCallTests: XCTestCase {
     }
 
     /// Voice mode listens, a message is sent and answered, and its reply starts to play. The microphone that listens under the reply is
-    /// the second one made.
+    /// the third one made: the one of the first turn, the one that runs while the phone waits, and this one.
     private func sendAMessageAndStartTheReply(_ rig: ReplyRig, failNextMic: Error? = nil) async throws {
         await rig.voice.voiceModeTapped()
         let first = try XCTUnwrap(rig.mics.mics.first)
@@ -466,7 +534,7 @@ final class VoiceCallTests: XCTestCase {
         if let failNextMic { rig.mics.failures = [failNextMic] }
         rig.voice.handle(.text(VoiceServerMessage.ttsChunk(reply: "r1", index: 0, last: true).json))
         rig.voice.handle(.binary(VoiceWire.ttsFrame(index: 0, wav: Data([1, 2, 3]))))
-        await poll { rig.mics.mics.count == 2 && rig.mics.mics[1].startAttempts == 1 }
+        await poll { rig.mics.mics.count == 3 && rig.mics.mics[2].startAttempts == 1 }
     }
 
     private func endTheReply(_ rig: ReplyRig) {
@@ -496,7 +564,7 @@ final class VoiceCallTests: XCTestCase {
         try await sendAMessageAndStartTheReply(rig)
         await poll { rig.voice.state == .recording }
         let cancelsBefore = rig.channel.cancels
-        rig.mics.mics[1].onFailure?("The microphone is not available: the audio system stopped")
+        rig.mics.mics[2].onFailure?("The microphone is not available: the audio system stopped")
         await poll { rig.voice.state == .idle }
         XCTAssertEqual(rig.voice.state, .idle)
         XCTAssertTrue(rig.voice.voiceModeOn, "voice mode stays on")
@@ -507,7 +575,7 @@ final class VoiceCallTests: XCTestCase {
         endTheReply(rig)
         await poll { rig.voice.state == .recording }
         XCTAssertEqual(rig.voice.state, .recording, "the turn after the reply listens again")
-        XCTAssertEqual(rig.mics.mics.count, 3)
+        XCTAssertEqual(rig.mics.mics.count, 4)
         XCTAssertEqual(call.endRequests, 0)
         XCTAssertEqual(call.startRequests, 1)
     }
@@ -526,7 +594,7 @@ final class VoiceCallTests: XCTestCase {
         endTheReply(rig)
         await poll { rig.voice.state == .recording }
         XCTAssertEqual(rig.voice.state, .recording)
-        XCTAssertEqual(rig.mics.mics.count, 3)
+        XCTAssertEqual(rig.mics.mics.count, 4)
         XCTAssertEqual(call.endRequests, 0)
     }
 
@@ -536,7 +604,7 @@ final class VoiceCallTests: XCTestCase {
         let rig = replyRig(call: call)
         try await sendAMessageAndStartTheReply(rig, failNextMic: MicError.interrupted)
         endTheReply(rig)
-        await poll { rig.mics.mics.count == 3 && rig.voice.state == .recording }
+        await poll { rig.mics.mics.count == 4 && rig.voice.state == .recording }
         XCTAssertEqual(rig.voice.state, .recording)
         XCTAssertTrue(rig.voice.voiceModeOn)
     }
@@ -562,7 +630,7 @@ final class VoiceCallTests: XCTestCase {
         XCTAssertEqual(rig.voice.state, .recording)
         XCTAssertTrue(rig.voice.voiceModeOn)
         XCTAssertEqual(call.endRequests, 0)
-        XCTAssertEqual(rig.mics.mics.count, 3, "the first microphone, the one that failed and the retry")
+        XCTAssertEqual(rig.mics.mics.count, 4, "the first microphone, the one that waits, the one that failed and the retry")
     }
 
     // #1080

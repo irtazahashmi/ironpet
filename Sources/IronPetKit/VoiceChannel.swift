@@ -13,6 +13,12 @@ public protocol VoiceChannel: AnyObject, Sendable {
     /// What the Mac sends, until the socket closes. The stream throws when the socket fails.
     func incoming() -> AsyncThrowingStream<VoiceInbound, Error>
     func close()
+    /// Sends a WebSocket ping and returns when the pong arrives. Throws when the socket is gone. A channel with no ping returns at once.
+    func ping() async throws
+}
+
+extension VoiceChannel {
+    public func ping() async throws {}
 }
 
 // URLSessionWebSocketTask does not exist on Linux, so the socket and the client call that opens it are Darwin-only.
@@ -57,6 +63,14 @@ public final class URLSessionVoiceChannel: VoiceChannel, @unchecked Sendable {
                 }
             }
             continuation.onTermination = { _ in reader.cancel() }
+        }
+    }
+
+    public func ping() async throws {
+        try await withCheckedThrowingContinuation { (done: CheckedContinuation<Void, Error>) in
+            task.sendPing { error in
+                if let error { done.resume(throwing: error) } else { done.resume() }
+            }
         }
     }
 
