@@ -26,7 +26,7 @@ final class DesktopAgentPillModel: ObservableObject {
     /// How far a question or "Anything else?" has run down, 0 to 1.
     @Published var countdown: Double?
 
-    var flame: DesktopFlame { DesktopLantern.flame(presence: presence, micOpen: micOpen, level: level) }
+    var flame: DesktopFlame { DesktopLantern.flame(presence: presence, micOpen: micOpen, level: level, modeOn: modeOn) }
 
     var capsule: DesktopCapsule {
         DesktopCapsule.make(presence: presence, title: title, detail: detail, heard: heard, micOpen: micOpen, correction: correction, countdown: countdown,

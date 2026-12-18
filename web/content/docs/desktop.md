@@ -84,6 +84,7 @@ The ChatGPT plan runs `codex app-server` in the background with its shell, web s
 | Shortcut | `hotkeys.desktopAgent` | Default <kbd>⌃⌥D</kbd>. Empty turns it off. Settings → Desktop agent. |
 | Act while I talk | `desktopControl.actWhileTalking` | Default on. See [Acting while you talk](#acting-while-you-talk). |
 | End of message pause | `desktopControl.agentEndPauseSeconds` | Default 0.9 seconds, 0.3 to 5. How long you stay quiet before the request starts. It applies only when Act while I talk is off or the speech model is still loading. Chat's own pause is separate. |
+| Companion | `desktopControl.companion` | `flame` (default), `star` or `heart`. A missing or unknown value is `flame`. |
 | Model provider | `desktopControl.agentProvider` | `anthropic` (default), `openai` or `chatgpt`. |
 | Model name | `desktopControl.agentModel` | Empty (default) uses the provider's default model. |
 | Speech to text | `desktopControl.speech` | `provider` is `onDevice` (default) or `server`. With `server`, `baseUrl` and `model` name the speech server, and your speech is sent to it. It is separate from the Voice setting. |
@@ -94,7 +95,7 @@ How a request runs:
 - After a scroll up or down, the helper checks that the view moved. If the page does not move, it presses Page Down or Page Up, and it says so when nothing moves.
 - Anything else goes to the model with the window's elements, each with a stable id. The model calls tools (press, set value, focus, type, key, scroll, open app, focus window, open URL, click, click at a point, drag, hover, show menu, screenshot, wait, wait for reply, steps, done). Each call runs as soon as it finishes streaming, without waiting for the rest of the reply. Waiting for a reply is the exception: it and every call after it start once the model has finished its reply.
 - A screenshot is taken after blind actions (a click at a point or a drag), at most 3 blind actions in a row, and when the model asks for one. Old pictures and old screens leave the request as it grows, so a screenshot costs one turn and not the rest of the task. The turn limit is the only limit on pictures.
-- A glowing orange outline with a short label marks the element the agent is about to act on, or a ring when only a point is known. A small flame flies there from a lantern beside the pet, which stays where it is. With Reduce Motion on, nothing flies and the outline only fades. The outline and flame never take clicks and never appear in the agent's screenshots.
+- A glowing orange outline with a short label marks the element the agent is about to act on, or a ring when only a point is known. While desktop mode is on, a small companion shows beside the pet, a flame, star or heart you choose under Companion in Settings. It flies to the element, and back to the pet when the request ends. The pet stays where it is. The companion burns low while the mode only listens, blue while paused, and goes out after a failure. The note with the summary stays beside it for 4 seconds, a failure for 8 and the Open Settings case for 12. With Reduce Motion on, nothing flies and the outline only fades. The outline and companion never take clicks and never appear in the agent's screenshots.
 
 ### Requests with many parts
 
@@ -317,7 +318,7 @@ With `seconds` the `capture` tool records a video instead of a picture, for "rec
 - The pill shows "Recording 3 s…" while it runs, then the first frame and a line such as "Recorded 3 s of the chart". Your typing does not pause the agent during a recording. Stop, or Esc twice, ends it, deletes the file and pastes nothing.
 - The privacy rules of a picture apply before it starts. A password field in the area refuses the recording, because it cannot be painted over moving content.
 - They keep applying while it runs. Every half second ironpet checks again. The recording stops, the partial file is deleted and the result says why when capture is paused, the screen locks, an excluded app's or a private window moves into the area, the recorded window turns private or its app becomes excluded, or a password field takes the focus. The pill then shows "Not captured" and the reason.
-- A recording of a region leaves out ironpet's own pill, marker, lantern and drawing. A recording counts as one screenshot toward the request's limit.
+- A recording of a region leaves out ironpet's own pill, marker, companion and drawing. A recording counts as one screenshot toward the request's limit.
 
 ## Drawing on the screen
 

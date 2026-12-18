@@ -167,6 +167,15 @@ enum PreviewRenderer {
             pill.presence = .finished
             pill.title = "Passed to Ghost"
             render(DesktopAgentPillView(model: pill).padding(16), to: dir, "desktop-pill-passed" + suffix, scheme: scheme)
+            // The helper's companion in each shape and state.
+            let states: [(String, DesktopPresence, Bool, Double)] = [("listening", .listening, true, 0), ("working", .onTheWay, false, 0),
+                                                                       ("paused", .paused, false, 0), ("failed", .failed, false, 0)]
+            for companion in Config.DesktopCompanion.allCases {
+                for (state, presence, micOpen, level) in states {
+                    let flame = DesktopLantern.flame(presence: presence, micOpen: micOpen, level: level, modeOn: true)
+                    render(CompanionDrawing(companion: companion, flame: flame).padding(12), to: dir, "desktop-companion-\(companion.rawValue)-\(state)" + suffix, scheme: scheme)
+                }
+            }
         }
         // A ~60 KB crash log pasted into the chat: over the paste limits, so the input shows an attachment chip.
         let pasted = ChatSession(restore: false)

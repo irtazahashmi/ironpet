@@ -311,3 +311,30 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertEqual(DesktopPresence.derive(mode: .failed, starting: false, gotIt: false, step: nil, micOpen: true), .failed)
     }
 }
+
+// MARK: The companion beside the pet
+
+final class DesktopCompanionTests: XCTestCase {
+    func testIdleWithTheModeOnIsALowFlameAndOffIsHidden() {
+        XCTAssertEqual(DesktopLantern.flame(presence: .idle, micOpen: false, level: 0, modeOn: true), DesktopFlame(.low, height: 0.22))
+        XCTAssertEqual(DesktopLantern.flame(presence: .idle, micOpen: false, level: 0, modeOn: false).mode, .hidden)
+        XCTAssertEqual(DesktopLantern.flame(presence: .idle, micOpen: false, level: 0).mode, .hidden)
+    }
+
+    func testTheCompanionDecodesWithAFlameDefault() throws {
+        func decode(_ json: String) throws -> Config.DesktopControl { try JSONDecoder().decode(Config.DesktopControl.self, from: Data(json.utf8)) }
+        XCTAssertEqual(try decode("{}").companion, .flame)
+        XCTAssertEqual(try decode(#"{"companion":"heart"}"#).companion, .heart)
+        XCTAssertEqual(try decode(#"{"companion":"star"}"#).companion, .star)
+        XCTAssertEqual(try decode(#"{"companion":"unicorn"}"#).companion, .flame)
+        XCTAssertEqual(try decode(#"{"companion":7}"#).companion, .flame)
+    }
+
+    func testTheNoteStaysForTheKindOfRequest() {
+        XCTAssertEqual(DesktopNoteDuration.seconds(kind: .done, offersSettings: false, modeOn: true), 4)
+        XCTAssertEqual(DesktopNoteDuration.seconds(kind: .failed, offersSettings: false, modeOn: true), 8)
+        XCTAssertEqual(DesktopNoteDuration.seconds(kind: .failed, offersSettings: true, modeOn: true), 12)
+        XCTAssertEqual(DesktopNoteDuration.seconds(kind: .done, offersSettings: false, modeOn: false), 3.5)
+        XCTAssertEqual(DesktopNoteDuration.seconds(kind: .done, offersSettings: false, modeOn: false, followUpGrace: 6), 6)
+    }
+}

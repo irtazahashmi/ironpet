@@ -1020,15 +1020,17 @@ final class DesktopAgentController {
         model.compact = false
         refresh()
         // The pill, with its microphone sign, stays for as long as the microphone is open.
-        let shown: TimeInterval = mode.isOn ? 8 : (followUp != nil ? DesktopMicWindow.grace + 0.5 : 3.5)
-        dismissPill(after: model.offersSettings ? 12 : (result.kind == .failed ? 8 : shown))
+        dismissPill(after: DesktopNoteDuration.seconds(kind: result.kind, offersSettings: model.offersSettings, modeOn: mode.isOn,
+                                                       followUpGrace: followUp != nil ? DesktopMicWindow.grace + 0.5 : nil))
     }
 
     private func refresh() {
         idleTask?.cancel()
         updatePresence()
         pill.present(near: petFrame(), avoid: targetFrame)
-        lantern.update(near: petFrame())
+        let companion = config().desktopControl.companion
+        lantern.update(near: petFrame(), companion: companion)
+        marker.setCompanion(companion, home: DesktopLanternPanel.restingPoint(near: petFrame()))
     }
 
     private func noteTarget(_ highlight: DesktopHighlight?) {
