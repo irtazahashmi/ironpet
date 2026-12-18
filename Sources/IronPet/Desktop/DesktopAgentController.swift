@@ -320,6 +320,7 @@ final class DesktopAgentController {
         // `DesktopMode.esc` ends the mode itself on the second Esc, and the controller still has to close what it holds.
         guard mode.isOn || alreadyOff else { return }
         mode.turnOff()
+        sentenceTask?.cancel()
         agent.triggers?.clearSession()
         micWindow.persistent = false
         model.modeOn = false
@@ -856,6 +857,7 @@ final class DesktopAgentController {
         }
         // First, so a refresh that the stop triggers cannot show the avatar again.
         dismissal.dismiss()
+        sentenceTask?.cancel()
         if mode.isOn {
             turnModeOff(reason)
         } else {

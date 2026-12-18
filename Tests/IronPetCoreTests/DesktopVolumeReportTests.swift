@@ -36,6 +36,12 @@ final class DesktopVolumeReportTests: XCTestCase {
         XCTAssertTrue(r.ok)
     }
 
+    func testMuteThatChangesNothingIsAnError() {
+        let r = DesktopVolumeReport.text(action: .mute, presses: 1, before: v(0.31), after: v(0.31))
+        XCTAssertFalse(r.ok)
+        XCTAssertTrue(r.text.contains("stayed"), r.text)
+    }
+
     func testADeviceThatDoesNotReportIsAnUnknownLevelNotAnError() {
         var r = DesktopVolumeReport.text(action: .volumeDown, presses: 5, before: v(0.5), after: nil)
         XCTAssertEqual(r.text, "Pressed volume down 5 times. The output device does not report its volume, so the level is unknown.")

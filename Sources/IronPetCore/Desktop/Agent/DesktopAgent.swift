@@ -450,6 +450,8 @@ package final class DesktopAgent {
             return act(on: text, arrived: screened.arrived, main: screened.main)
         }
         let verdict = await voiceGate.verdict(text)
+        // The helper was closed while the model ran: the sentence no longer starts or answers anything.
+        guard !Task.isCancelled else { return .ignored }
         guard verdict.sends else {
             recordGate(text, verdict: verdict, outcome: .dropped)
             return .ignored
@@ -1151,7 +1153,6 @@ package final class DesktopAgent {
         }
     }
 
-    /// Watches the window for a reply with no model call. The state stays acting, and `waiting` keeps the user's input from pausing it.
     /// `wait_for_change`: watches the window until something in it changes and holds still, with no model call. The picture-only change
     /// owes a screenshot to the next turn. Esc, the helper's x and `desktop_helper_stop` reach `stop`, which ends it within an interval.
     private func waitForChange(_ call: DesktopToolCall) async -> DesktopToolResult {
@@ -1189,6 +1190,7 @@ package final class DesktopAgent {
         return DesktopToolResult(text: outcome.text, isError: failed, how: "waited for a change")
     }
 
+    /// Watches the window for a reply with no model call. The state stays acting, and `waiting` keeps the user's input from pausing it.
     private func waitForReply(_ call: DesktopToolCall) async -> DesktopToolResult {
         guard screen.unavailable == nil else { return DesktopToolResult(text: "error: \(screen.unavailable ?? "")", isError: true) }
         setRunning(.acting)

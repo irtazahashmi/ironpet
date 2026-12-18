@@ -468,6 +468,8 @@ package final class SpokenMessageRecorder: ObservableObject {
             let outcome: VoiceGateDecision.Outcome = wasHolding ? (sent ? .replyStopped : .replyResumed) : (sent ? .sent : .dropped)
             onGateDecision(VoiceGateDecision(at: now(), source: .voiceMode, text: text, verdict: verdict, outcome: outcome))
             if wasHolding { if sent { stopSpeech() } else { resumeSpeech() } }
+            // The reply used its pauses before this speech began, so no hold was open: a request still stops the reading.
+            else if sent, verdict.stopsReply, isSpeaking() { stopSpeech() }
             guard sent else {
                 // Noise, a cough or a filler: nothing to send and nothing to say. Listening goes on.
                 if endsAfterMessage {

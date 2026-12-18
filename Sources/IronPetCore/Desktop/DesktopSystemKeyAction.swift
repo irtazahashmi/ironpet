@@ -131,6 +131,9 @@ package enum DesktopVolumeReport {
         let now = percent(after.level)
         switch action {
         case .mute:
+            if let before, before.muted == after.muted {
+                return ("The mute state stayed \(after.muted ? "muted" : "on"). The key did not reach the system, or the output device has no mute.", false)
+            }
             return after.muted ? ("Sound is muted. The volume under it is \(now)%.", true) : ("Sound is on at \(now)%.", true)
         default:
             guard let before else { return ("Volume is \(now)% now.", true) }

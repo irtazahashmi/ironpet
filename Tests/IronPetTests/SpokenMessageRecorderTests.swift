@@ -682,6 +682,26 @@ final class SpokenMessageRecorderTests: XCTestCase {
         XCTAssertEqual(counts.pauses, DesktopVoiceCut.selfPauseLimit + 1, "a new reply counts from zero")
     }
 
+    func testARequestAfterTheSelfPausesAreUsedStillStopsTheReply() async {
+        var speaking = true
+        let counts = Counts()
+        _ = gated([0.95, 0.03, 0.02])
+        wire(counts, speaking: { speaking }, stops: { speaking = false })
+        await listen()
+        for _ in 0..<(DesktopVoiceCut.selfPauseLimit + 1) {
+            mic.startTalking()
+            mic.onEvent?(.discarded)
+            await settle()
+        }
+        XCTAssertEqual(counts.stops, 0)
+        mic.startTalking()
+        mic.finishTalking("stop reading")
+        await settle()
+        elapse?()
+        await settle()
+        XCTAssertEqual(counts.stops, 1)
+    }
+
     // MARK: The voice gate
 
     private final class StubGate: VoiceGateClassifier, @unchecked Sendable {
