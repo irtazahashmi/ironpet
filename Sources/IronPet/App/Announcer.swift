@@ -15,6 +15,15 @@ final class Announcer {
     var urlOpener: URLOpener = UnsupportedURLOpener()
     var openSession: (String) -> Void = { _ in }
     var openChat: () -> Void = {}
+    /// Desktop mode is on. The helper's avatar is then the only thing on screen, so the pet's narrating bubbles wait.
+    var desktopModeOn: () -> Bool = { false }
+
+    /// The bubbles that narrate what the pet does or says, which desktop mode holds back. Approval, permission, pairing, call and
+    /// meeting bubbles are never held.
+    static let narratingIDs: Set<String> = ["chat", "say"]
+
+    /// Whether the bubble with this id stays hidden now.
+    static func holdsBubble(id: String, desktopModeOn: Bool) -> Bool { desktopModeOn && narratingIDs.contains(id) }
     var ask: (String) -> Void = { _ in }
     var decide: (UUID, Bool) -> Void = { _, _ in }
     var automationAction: (_ ids: [String], _ snooze: Bool) -> Void = { _, _ in }
@@ -196,11 +205,13 @@ final class Announcer {
     }
 
     func chat(_ title: String, detail: String = "Click to open the chat.") {
-        bubbles.show(BubbleDraft(id: "chat", symbol: "bubble.left.fill", tint: .accent, title: title, body: detail,
-                            actions: [.init("open-chat", "Open chat", style: .primary) { [weak self] in self?.openChat() }],
-                            onTap: { [weak self] in self?.openChat() },
-                            expires: Date().addingTimeInterval(20)))
-        chime()
+        if !Self.holdsBubble(id: "chat", desktopModeOn: desktopModeOn()) {
+            bubbles.show(BubbleDraft(id: "chat", symbol: "bubble.left.fill", tint: .accent, title: title, body: detail,
+                                actions: [.init("open-chat", "Open chat", style: .primary) { [weak self] in self?.openChat() }],
+                                onTap: { [weak self] in self?.openChat() },
+                                expires: Date().addingTimeInterval(20)))
+            chime()
+        }
         if alsoSystemNotifications { notifier.announceChat(title) }
     }
 
@@ -383,6 +394,7 @@ final class Announcer {
 
     /// Small talk from the Actions menu.
     func say(_ text: String) {
+        guard !Self.holdsBubble(id: "say", desktopModeOn: desktopModeOn()) else { return }
         bubbles.show(BubbleDraft(id: "say", symbol: SharedSymbols.pet, tint: .accent, title: ConfigStore.shared.config.pet.name, body: text,
                             expires: Date().addingTimeInterval(8)))
     }

@@ -86,6 +86,26 @@ final class PetView: NSView {
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
 
+    /// A short squash for desktop mode turning on or off. Only the view's layer animates, so the window never moves or resizes.
+    func squash(duration: TimeInterval = 0.3) {
+        wantsLayer = true
+        guard let layer else { return }
+        let half = bounds.height / 2
+        // Scales about the bottom center, so the pet stays on its feet.
+        func about(_ x: CGFloat, _ y: CGFloat) -> NSValue {
+            var transform = CATransform3DMakeTranslation(0, half, 0)
+            transform = CATransform3DConcat(transform, CATransform3DMakeScale(x, y, 1))
+            transform = CATransform3DConcat(transform, CATransform3DMakeTranslation(0, -half, 0))
+            return NSValue(caTransform3D: transform)
+        }
+        let animation = CAKeyframeAnimation(keyPath: "transform")
+        animation.values = [about(1, 1), about(1.12, 0.84), about(0.96, 1.06), about(1, 1)]
+        animation.keyTimes = [0, 0.35, 0.7, 1]
+        animation.duration = duration
+        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        layer.add(animation, forKey: "squash")
+    }
+
     func setAtlas(_ newAtlas: Atlas?) {
         atlas = newAtlas
         play(atlas?.has(mood.row) == false ? mood.fallbackRow : mood.row)

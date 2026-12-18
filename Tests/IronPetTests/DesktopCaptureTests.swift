@@ -462,19 +462,6 @@ final class DesktopCaptureTests: XCTestCase {
         XCTAssertEqual(clipboard.restores, 1)
     }
 
-    // MARK: S10 the pill
-
-    func testThePillModelHoldsTheCaptureAndDrawsItAtMost120PointsWide() {
-        let model = DesktopAgentPillModel()
-        XCTAssertNil(model.captured)
-        model.captured = DesktopCapturePreview(thumbnail: Data([1]), line: "Captured the chart")
-        XCTAssertEqual(model.captured?.line, "Captured the chart")
-        model.captured = nil
-        XCTAssertNil(model.captured)
-        XCTAssertEqual(DesktopAgentPillModel.thumbnailSize(pixelWidth: 800, pixelHeight: 400), CGSize(width: 120, height: 60))
-        XCTAssertEqual(DesktopAgentPillModel.thumbnailSize(pixelWidth: 60, pixelHeight: 30), CGSize(width: 60, height: 30))
-    }
-
     // MARK: The Mac adapters
 
     private func solid(width: Int, height: Int, red: UInt8) -> CGImage {

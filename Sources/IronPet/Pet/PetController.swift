@@ -279,6 +279,9 @@ final class PetController: NSObject {
         refreshMood()
     }
 
+    /// A short squash of the pet's view for desktop mode turning on or off. The window does not move (`DesktopPetReaction.movesPet`).
+    func squash() { view.squash() }
+
     func refreshMood() {
         if let desktop = DesktopPetReaction.mood(for: desktopPresence) {
             lastActivity = Date()

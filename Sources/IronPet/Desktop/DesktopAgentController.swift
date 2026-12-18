@@ -5,19 +5,24 @@ import IronPetCore
 import IronPetKit
 
 /// The desktop agent's shortcut on the Mac. One press records a request, the transcript goes straight to `DesktopAgent` and the agent
-/// carries it out on screen. It is separate from the chat: no chat turn, no agent process. While it works, the pill shows what it does
-/// and asks before anything risky, the marker shows where it acts, the user's own keyboard or mouse pauses it, and Esc twice stops it.
+/// carries it out on screen. It is separate from the chat: no chat turn, no agent process. While it works, the avatar shows its state and
+/// a card next to it asks before anything risky, the marker shows where it acts, the user's own keyboard or mouse pauses it, and Esc
+/// twice stops it.
 @MainActor
 final class DesktopAgentController {
     let recorder = SpokenMessageRecorder()
     let agent: DesktopAgent
 
-    private let model = DesktopAgentPillModel()
-    private lazy var pill = DesktopAgentPillPanel(model: model)
+    private let model = DesktopAvatarModel()
+    private lazy var cardPanel = DesktopCardPanel(model: model)
     private let marker = DesktopMarker()
     private let ink = DesktopInk()
-    private lazy var lantern = DesktopLanternPanel(model: model)
-    /// The frame of the element being acted on (Cocoa coordinates), so the capsule stays off it.
+    private lazy var avatar = DesktopAvatarPanel(model: model)
+    /// The avatar is hopping back into the pet, so nothing shows it again until it has gone.
+    private var avatarLeaving = false
+    /// The Done look plays before an open microphone shows the Listening look.
+    private var playingDone = false
+    /// The frame of the element being acted on (Cocoa coordinates), so the card stays off it.
     private var targetFrame: CGRect?
     /// Records the spoken yes or no to a question.
     private let answer = SpokenMessageRecorder()
@@ -28,7 +33,7 @@ final class DesktopAgentController {
     /// Builds the model for the provider chosen in Settings. Reads the keys when it is used, so a key saved later works.
     private var providers: DesktopProviders { DesktopProviders(keys: keys(), transport: transport, codex: codex) }
 
-    /// The pet's frame, to place the pill next to it.
+    /// The pet's frame, to place the avatar and its card next to it.
     var petFrame: () -> CGRect = { .zero }
     /// Opens Settings on the page with the model key.
     var openSettings: () -> Void = {}
@@ -133,7 +138,6 @@ final class DesktopAgentController {
     /// Ends voice mode, so desktop mode can take the microphone.
     /// The request as said, for recognising a spoken correction.
     private var requestText = ""
-    private var heardGeneration = 0
     private var idleTask: Task<Void, Never>?
     private var smoother = DesktopLevelSmoother()
     private var lastLevelAt = Date.distantPast
@@ -174,7 +178,7 @@ final class DesktopAgentController {
         }
         recorder.onStarted = { [weak self] in self?.listening() }
         recorder.onEnded = { [weak self] in self?.recordingEnded() }
-        recorder.onStartFailed = { [weak self] in self?.dismissPill() }
+        recorder.onStartFailed = { [weak self] in self?.settle() }
         recorder.onMessage = { [weak self] text in self?.heard(text) }
         recorder.onFailure = { [weak self] message in self?.fail(message) }
         recorder.$state.removeDuplicates().sink { [weak self] state in
@@ -202,19 +206,9 @@ final class DesktopAgentController {
             service.drawSink = { [weak self] shapes, message, window, app in
                 MainActor.assumeIsolated { self?.drawing(shapes, message: message, window: window, app: app) } // ServiceDesktopScreen is main-actor, so this runs on the main thread
             }
-            service.drawAvoid = { [weak self] in MainActor.assumeIsolated { self?.pillArea() ?? [] } } // called from the main-actor screen
+            service.drawAvoid = { [weak self] in MainActor.assumeIsolated { self?.cardArea() ?? [] } } // called from the main-actor screen
         }
         agent.onStatus = { [weak self] status in self?.working(status) }
-        agent.onCapture = { [weak self] preview in
-            guard let self, self.model.captured != preview else { return }
-            self.model.captured = preview
-            if self.model.mode == .working { self.refresh() }
-        }
-        agent.onSteps = { [weak self] line in
-            guard let self, self.model.step != line else { return }
-            self.model.step = line
-            if self.model.mode == .working { self.refresh() }
-        }
         agent.onPresence = { [weak self] presence in
             self?.stepPresence = presence
             self?.refresh()
@@ -222,16 +216,15 @@ final class DesktopAgentController {
         agent.onState = { [weak self] state in self?.agentState(state) }
         model.onYes = { [weak self] in self?.resolve(true) }
         model.onNo = { [weak self] in self?.resolve(false) }
-        model.onStop = { [weak self] in self?.stop("pill") }
-        model.onSettings = { [weak self] in self?.openSettings() }
-        model.onResume = { [weak self] in self?.agent.resume() }
-        model.onOff = { [weak self] in self?.turnModeOff("the Off control") }
+        model.onSettings = { [weak self] in
+            self?.openSettings()
+            self?.clearCard()
+        }
+        model.onDismissCard = { [weak self] in self?.clearCard() }
         agent.onBargeIn = { [weak self] in
             self?.voiceCut.confirmed()
             self?.voice.stop()
-            // The user talks over the chat's answer: that message stops. Never when the chat is not speaking, since any stop of the shared
-            // speaker silences the rest of a running turn.
-            if self?.chatVoice.isSpeaking() == true { self?.chatVoice.cutMessage() }
+            self?.sharing.userWordsHeard(isEcho: false)
         }
         agent.locked = { WakeWordController.screenLocked() }
         agent.modeOn = { [weak self] in self?.mode.isOn == true }
@@ -243,11 +236,13 @@ final class DesktopAgentController {
         // Every voice player writes what it says into the shared guard, so the chat's read-aloud and spoken updates are covered too.
         agent.echo = .shared
         agent.echo.log = { Self.log.notice($0) }
-        model.onRetry = { [weak self] in
-            guard let self, !self.requestText.isEmpty else { return }
-            // A request that stopped part way goes on from there. Running it again would repeat the steps that are done.
-            self.startFollowUpRequest(self.model.canResume && self.agent.canContinue ? "continue" : self.requestText)
-        }
+    }
+
+    /// "try again" or "continue", said while the Failed look shows.
+    private func retry() {
+        guard !requestText.isEmpty else { return }
+        // A request that stopped part way goes on from there. Running it again would repeat the steps that are done.
+        startFollowUpRequest(model.canResume && agent.canContinue ? "continue" : requestText)
     }
 
     /// The model the Settings choice names, or nil with the reason in `agent.missingKey`, so no request is sent.
@@ -302,6 +297,10 @@ final class DesktopAgentController {
         mode.turnOn()
         micWindow.persistent = true
         model.modeOn = true
+        avatarLeaving = false
+        idleTask?.cancel()
+        model.companion = config().desktopControl.companion
+        avatar.show(near: petFrame(), popped: true)
         onModeChange(true)
         startModeWatch()
         startListening()
@@ -326,12 +325,15 @@ final class DesktopAgentController {
         // Esc goes back to the other apps, also when no microphone was open to release it.
         escape = nil
         onModeChange(false)
-        dismissPill()
+        idleTask?.cancel()
+        model.result = nil
+        clearCard()
+        leaveAvatar()
         agent.clearCaptures()
     }
 
-    /// While the mode is on: voice mode taking the microphone turns it off, and a call, a meeting recording or a locked screen close the
-    /// microphone until they end. Half a second is fast enough for either and runs only while the mode is on.
+    /// While the mode is on: voice mode taking the microphone turns it off, and so does a call, a meeting recording or a locked screen.
+    /// It stays off after they end. Half a second is fast enough for either and runs only while the mode is on.
     private func startModeWatch() {
         modeWatch?.cancel()
         modeWatch = Task { [weak self] in
@@ -339,23 +341,18 @@ final class DesktopAgentController {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 guard let self, self.mode.isOn else { return }
                 if self.voiceModeActive() { return self.turnModeOff("voice mode took the microphone") }
-                switch self.mode.quiet(self.quietReason()) {
-                case .suspended(let reason): self.suspendMode(reason)
-                case .resumed: self.resumeMode()
-                case .none: break
-                }
+                if case .off(let reason) = self.mode.quiet(self.quietReason()) { return self.turnModeOff(reason, alreadyOff: true) }
             }
         }
     }
 
-    /// The microphone cannot be used, so the mode does not keep trying: it turns off and the pill says why.
+    /// The microphone cannot be used, so the mode does not keep trying: it turns off and the failure card says why.
     private func modeFailed() {
         guard mode.isOn else { return }
         mode.turnOff()
         agent.triggers?.clearSession()
         micWindow.persistent = false
         model.modeOn = false
-        model.compact = false
         modeWatch?.cancel()
         modeWatch = nil
         escRelease?.cancel()
@@ -364,27 +361,12 @@ final class DesktopAgentController {
         onModeChange(false)
     }
 
-    private func suspendMode(_ reason: String) {
-        closeFollowUp(force: true)
-        if live != nil { endLive() }
-        voice.stop()
-        showIdleListening()
-    }
-
-    private func resumeMode() {
-        guard mode.listens, live == nil, followUp == nil, !agent.isRunning else { return }
-        startListening()
-    }
-
-    /// Desktop mode waits for the next request: a small capsule with the mic row and the Off control.
-    private func showIdleListening() {
-        // A request that still runs keeps its capsule; the small one comes when it ends.
-        guard mode.isOn, !agent.isRunning else { return }
+    /// Desktop mode waits for the next request: the avatar shows the Listening look.
+    private func showListening() {
+        guard mode.isOn || followUp != nil else { return goIdle() }
         model.mode = .listening
-        model.title = mode.suspendedFor.map { "Paused during \($0)" } ?? "Listening"
+        model.title = "Listening"
         model.detail = ""
-        model.offersSettings = false
-        model.compact = true
         refresh()
     }
 
@@ -575,17 +557,16 @@ final class DesktopAgentController {
         }
     }
 
-    /// The shortcut was pressed and the microphone is starting. Esc works, and the pill says so until sound arrives.
+    /// The shortcut was pressed and the microphone is starting. Esc works.
     private func startingMic() {
         if !mode.isOn || agent.isRunning { armEscape() }
         model.mode = .working
         model.title = micStart.title
         model.detail = ""
-        model.offersSettings = false
         refresh()
     }
 
-    /// Called for every buffer of the open microphone. The first one is the moment the pill may say "Listening…".
+    /// Called for every buffer of the open microphone. The first one is the moment the avatar may show that it listens.
     private func firstAudio() {
         guard live != nil, micStart.audio(timing: timing, since: started) else { return }
         listening()
@@ -606,7 +587,7 @@ final class DesktopAgentController {
         session.startRequest = { [weak self] text, gate in await self?.startHeldRequest(text, gate: gate) ?? DesktopAgentResult(kind: .stopped, path: "stopped", summary: "Stopped.") }
         session.cancelRequest = { [weak self] in
             self?.agent.stop(reason: "you kept talking")
-            // The user talks on, so the pill goes back to listening.
+            // The user talks on, so the avatar goes back to listening.
             self?.model.mode = .listening
             self?.model.title = "Listening…"
             self?.refresh()
@@ -614,6 +595,7 @@ final class DesktopAgentController {
         session.isAnswer = { [weak self] words in self?.agent.mainAnswer(for: words) != nil }
         session.onAnswer = { [weak self] words in self?.sentence(words, heardAt: Date()) }
         session.onCaption = { [weak self] words in self?.model.detail = words }
+        session.onFirstWords = { [weak self] in self?.sharing.userWordsHeard(isEcho: false) }
         session.onSpeechEnd = { [weak self] in self?.speechEnded() }
         session.onFinish = { [weak self] result in self?.liveFinished(result) }
         return session
@@ -685,7 +667,8 @@ final class DesktopAgentController {
         agent.speechInProgress = false
         model.micOpen = false
         stopLiveMic()
-        if !agent.isRunning, model.mode == .finished || model.mode == .failed || model.title == Self.gotIt { dismissPill() } else { refresh() }
+        if model.card?.kind == .question { clearCard() }
+        if !agent.isRunning, !mode.isOn, model.mode == .finished || model.mode == .listening || model.title == Self.gotIt { settle() } else { refresh() }
         onStateChange()
     }
 
@@ -716,8 +699,7 @@ final class DesktopAgentController {
         }
     }
 
-    /// The loudness of a chunk, for the lantern's flame and the capsule's mic row. At most about 30 times a second, and only while the
-    /// microphone is open.
+    /// The loudness of a chunk, for the avatar's ring. At most about 30 times a second, and only while the microphone is open.
     private func micLevel(_ samples: [Float]) {
         var sum: Float = 0
         for value in samples { sum += value * value }
@@ -733,25 +715,17 @@ final class DesktopAgentController {
     /// A finished sentence from the open microphone.
     private func sentence(_ text: String, heardAt: Date) {
         let heard = agent.hear(text, heardAt: heardAt, path: "sentence")
+        // A question the helper left on its card is answered, or no longer the point, once the user says the next sentence.
         if heard != .ignored {
-            model.heard = text
-            heardGeneration += 1
-            let generation = heardGeneration
-            Task { [weak self] in
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
-                guard let self, generation == self.heardGeneration else { return }
-                self.model.heard = ""
-                self.model.correction = nil
-                self.refresh()
-            }
+            sharing.userWordsHeard(isEcho: false)
+            if model.card?.kind == .question { clearCard() }
         }
         if heard == .queued {
-            model.correction = DesktopCorrection.make(request: requestText, correction: text)
-            stepPresence = model.correction == nil ? .changingCourse : .correction
+            stepPresence = DesktopCorrection.make(request: requestText, correction: text) == nil ? .changingCourse : .correction
             refresh()
         }
         switch heard {
-        case .retry: model.onRetry()
+        case .retry: retry()
         case .answered(let yes): resolve(yes)
         case .toMain(let answer): answerMain(answer)
         case .stopped(let rest): if !rest.isEmpty { startFollowUpRequest(rest) }
@@ -827,7 +801,7 @@ final class DesktopAgentController {
         guard recorder.isActive || live != nil else { return }
         if live != nil { endLive() }
         recorder.cancel()
-        if !agent.isRunning { dismissPill() }
+        if !agent.isRunning { settle() }
         resolve(false)
     }
 
@@ -841,7 +815,7 @@ final class DesktopAgentController {
         if live != nil, !mode.listens { endLive() }
         agent.stop(reason: reason)
         resolve(false)
-        if !agent.isRunning { dismissPill() }
+        if !agent.isRunning { settle() }
         marker.hide()
     }
 
@@ -865,23 +839,21 @@ final class DesktopAgentController {
     private func listening() {
         if !mode.isOn || agent.isRunning { armEscape() }
         model.mode = .listening
-        // The speech model compiles on the first run after an install, which took minutes. Until it can transcribe, the pill says so
-        // instead of looking as if it listened.
+        // The speech model compiles on the first run after an install, which took minutes. Until it can transcribe, the detail says so.
         let loading = liveWarming && !liveReady
         model.title = loading ? Self.loadingSpeech : "Listening…"
         model.detail = loading ? "Ready in a moment. What you say now is read once it is ready." : (pendingNotice ?? "")
         pendingNotice = nil
-        model.offersSettings = false
         refresh()
     }
 
     private func recordingEnded() {
         if !inkShowing { escape = nil }
-        if !agent.isRunning, showsRecording { dismissPill() }
+        if !agent.isRunning, showsRecording { settle() }
         onStateChange()
     }
 
-    /// The pill still shows "Listening…" or "Got it…", so nothing came of the recording and the pill goes.
+    /// The avatar still shows "Listening…" or "Got it…", so nothing came of the recording and it goes.
     private var showsRecording: Bool { model.mode == .listening || (model.mode == .working && model.title == Self.gotIt) }
 
     private static let gotIt = "Got it…"
@@ -908,7 +880,7 @@ final class DesktopAgentController {
 
     /// The chat's `desktop_do` tool: runs a task like a spoken one and returns how it ended, or nil when a request or a recording is
     /// still going after 30 seconds. A live session that only waits for words is put aside: the follow-up listener keeps the microphone,
-    /// so "stop" is heard. The pill, the marker, the questions, pausing and stopping are the shortcut's.
+    /// so "stop" is heard. The avatar, the marker, the questions, pausing and stopping are the shortcut's.
     func runForChat(_ task: String) async -> DesktopAgentResult? {
         let state = { [weak self] () -> DesktopChatTurn.State in
             guard let self else { return DesktopChatTurn.State(recording: true, listening: .talking, running: true) }
@@ -946,17 +918,19 @@ final class DesktopAgentController {
         clearDrawing("next request")
         if followUp != nil { micWindow.runStarted() }
         stepPresence = nil
-        model.compact = false
+        idleTask?.cancel()
+        model.result = nil
+        playingDone = false
+        if model.card?.kind != .approval { clearCard() }
         escRelease?.cancel()
         if mode.isOn { armEscape() }
         // "continue" goes on with the request that stopped, so a later "try again" must not run the word "continue" as a request.
         if !(DesktopResume.isContinue(transcript) && agent.canContinue) { requestText = gate == nil ? transcript : (live?.transcript ?? transcript) }
-        // An early request, started while the user may still talk, leaves the pill on "Listening…": it moves on once the speech is final.
+        // An early request, started while the user may still talk, leaves the avatar listening: it moves on once the speech is final.
         if gate != nil, live?.isListening == true { return task }
         model.mode = .working
         model.title = "Working…"
         model.detail = gate == nil ? transcript : (live?.transcript ?? "")
-        model.offersSettings = false
         refresh()
         return task
     }
@@ -965,14 +939,16 @@ final class DesktopAgentController {
         model.mode = .failed
         model.title = message
         model.detail = ""
+        model.result = .failed
+        model.card = .failure(message, offersSettings: DesktopCard.needsSettings(message, missingKey: agent.missingKey))
         refresh()
-        dismissPill(after: 6)
+        settle(after: DesktopAvatarHold.seconds(.failed))
     }
 
     // MARK: The agent's state
 
     private func working(_ status: String) {
-        // Until the speech is final the pill says "Listening…", then it only moves forward.
+        // Until the speech is final the avatar listens, then it only moves forward.
         if live?.isListening == true { return }
         guard model.mode == .working || model.mode == .paused else { return }
         model.title = status
@@ -981,6 +957,7 @@ final class DesktopAgentController {
 
     private func agentState(_ state: DesktopAgent.State) {
         if state == .idle { removeMonitor() } else { installMonitor() }
+        model.thinking = state == .thinking
         switch state {
         case .paused: model.mode = .paused
         case .confirming: model.mode = .asking
@@ -1006,37 +983,57 @@ final class DesktopAgentController {
         if followUp != nil, !agent.isRunning { micWindow.runEnded(at: Date()) }
         // A sentence the model never read becomes the next request.
         if let leftover = agent.takeLeftover() { startFollowUpRequest(leftover) }
+        let ended: DesktopAvatarLook.Result
         switch result.kind {
         case .done:
             model.mode = .finished
+            ended = result.handedOver ? .handedOver : .done
+            playingDone = ended == .done
         case .ignored:
-            // Nothing came of it, so the microphone does not stay open with no pill to show its sign.
+            // Nothing came of it, so the microphone does not stay open with no avatar to show its sign.
             closeFollowUp()
-            dismissPill()
+            settle()
             return
-        case .failed, .stopped, .declined:
-            model.mode = result.kind == .failed ? .failed : .finished
+        case .failed:
+            model.mode = .failed
+            ended = .failed
+        case .stopped, .declined:
+            // Saying no and stopping both end in the Stopped look.
+            model.mode = .finished
+            ended = .stopped
         }
         // An early end has a short line for the title and the full account below it.
         model.title = result.headline ?? result.summary
         model.detail = result.headline == nil ? "" : result.summary
         model.canResume = result.resumable && result.kind == .failed
-        model.step = nil
-        model.offersSettings = result.summary == agent.missingKey
-        model.compact = false
+        model.result = ended
+        if result.kind == .failed {
+            model.card = .failure(result.headline ?? result.summary, offersSettings: DesktopCard.needsSettings(result.headline ?? result.summary, missingKey: agent.missingKey) || DesktopCard.needsSettings(result.summary, missingKey: agent.missingKey))
+        } else if ended == .done, DesktopCard.asksBack(result.summary) {
+            model.card = .question(result.summary)
+        } else if model.card?.kind != .approval {
+            clearCard()
+        }
         refresh()
-        // The pill, with its microphone sign, stays for as long as the microphone is open.
-        dismissPill(after: DesktopNoteDuration.seconds(kind: result.kind, offersSettings: model.offersSettings, modeOn: mode.isOn,
-                                                       followUpGrace: followUp != nil ? DesktopMicWindow.grace + 0.5 : nil))
+        settle(after: DesktopAvatarHold.seconds(ended))
     }
 
     private func refresh() {
-        idleTask?.cancel()
         updatePresence()
-        pill.present(near: petFrame(), avoid: targetFrame)
+        model.micLive = liveMic != nil
+        if liveMic == nil, followUp == nil {
+            smoother.reset()
+            model.level = 0
+        }
         let companion = config().desktopControl.companion
-        lantern.update(near: petFrame(), companion: companion)
-        marker.setCompanion(companion, home: DesktopLanternPanel.restingPoint(near: petFrame()))
+        model.companion = companion
+        marker.setCompanion(companion, home: DesktopAvatarPanel.restingPoint(near: petFrame()))
+        if !avatarLeaving {
+            if model.look == .off { leaveAvatar() } else { avatar.show(near: petFrame(), popped: false) }
+        }
+        if let card = model.card, !avatarLeaving {
+            cardPanel.present(card, near: DesktopAvatarPanel.restingFrame(near: petFrame()), avoid: targetFrame)
+        }
     }
 
     private func noteTarget(_ highlight: DesktopHighlight?) {
@@ -1045,7 +1042,7 @@ final class DesktopAgentController {
         targetFrame = CGRect(x: rect.x, y: height - rect.y - rect.height, width: rect.width, height: rect.height)
     }
 
-    /// What the agent is doing for the pet, the lantern and the capsule. Called whenever the pill changes.
+    /// What the agent is doing for the pet and the avatar. Called whenever the state changes.
     private func updatePresence() {
         let mode: DesktopPresence.Mode
         switch model.mode {
@@ -1057,51 +1054,66 @@ final class DesktopAgentController {
         case .failed: mode = .failed
         }
         let presence = DesktopPresence.derive(mode: mode, starting: model.title == DesktopMicStart.startingTitle, gotIt: model.title == Self.gotIt,
-                                              step: stepPresence, micOpen: model.micOpen)
+                                              step: stepPresence, micOpen: model.micOpen, playingDone: playingDone)
         model.canRetry = presence == .failed && !requestText.isEmpty
-        // "try again" is a command only while the Failed capsule offers it.
+        // "try again" is a command only while the Failed look shows.
         agent.retryActive = model.canRetry
         guard presence != model.presence else { return }
         model.presence = presence
         onPresence(presence)
     }
 
-    /// Hides the capsule and sends the pet back to what it was doing. Nothing runs afterwards: no timer, no display link.
-    private func dismissPill(after seconds: TimeInterval = 0) {
-        if mode.isOn {
-            // Desktop mode never leaves: the capsule goes small and keeps showing that the microphone listens.
-            idleTask?.cancel()
-            if seconds <= 0 { return showIdleListening() }
-            idleTask = Task { [weak self] in
-                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                if !Task.isCancelled { self?.showIdleListening() }
-            }
-            return
-        }
-        pill.dismiss(after: seconds)
-        idleTask?.cancel()
-        if seconds <= 0 { goIdle(); return }
-        idleTask = Task { [weak self] in
-            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-            if !Task.isCancelled { self?.goIdle() }
+    /// Fades the card out in 0.2 s.
+    private func clearCard() {
+        guard model.card != nil || cardPanel.isVisible else { return }
+        model.card = nil
+        cardPanel.fadeOut()
+    }
+
+    /// The avatar hops back into the pet, and everything it showed is reset once it has gone.
+    private func leaveAvatar() {
+        guard avatar.isVisible, !avatarLeaving else { return }
+        avatarLeaving = true
+        avatar.hide(animated: true) { [weak self] in
+            guard let self else { return }
+            self.avatarLeaving = false
+            // Desktop mode came back on while the avatar was leaving: it stays.
+            if self.model.look == .off { self.goIdle() } else { self.refresh() }
         }
     }
 
+    /// The end of a request's look: the avatar goes back to listening while the mode or an open microphone listens, else into the pet.
+    /// A failure holds as long as its card, and a question holds until it is answered or the mic window closes.
+    private func settle(after seconds: TimeInterval = 0) {
+        idleTask?.cancel()
+        guard seconds > 0 else { return endNote() }
+        idleTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+            if !Task.isCancelled { self?.endNote() }
+        }
+    }
+
+    private func endNote() {
+        model.result = nil
+        playingDone = false
+        if model.card?.kind == .failure || (!mode.isOn && followUp == nil) { clearCard() }
+        if mode.isOn || followUp != nil { showListening() } else { goIdle() }
+    }
+
     private func goIdle() {
-        model.compact = false
+        model.mode = .listening
         model.canRetry = false
         model.canResume = false
-        model.step = nil
+        model.result = nil
+        playingDone = false
         agent.retryActive = false
-        // A pending "heard" clear must not redraw the capsule after it is gone.
-        heardGeneration += 1
-        lantern.hide()
         targetFrame = nil
         stepPresence = nil
         model.presence = .idle
+        model.thinking = false
         model.level = 0
-        model.heard = ""
-        model.correction = nil
+        if model.card?.kind != .approval { clearCard() }
+        leaveAvatar()
         onPresence(.idle)
     }
 
@@ -1112,10 +1124,10 @@ final class DesktopAgentController {
     /// When the request that drew ended, so the hold starts after its answer is spoken.
     private var drawingFinishedAt: Date?
 
-    /// The confirmation pill's area in screen points, which a drawing keeps out of.
-    private func pillArea() -> [DesktopRect] {
-        guard pill.panel.isVisible else { return [] }
-        let frame = pill.panel.frame
+    /// The card's area in screen points, which a drawing keeps out of.
+    private func cardArea() -> [DesktopRect] {
+        guard cardPanel.isVisible else { return [] }
+        let frame = cardPanel.panel.frame
         let height = NSScreen.screens.first?.frame.height ?? 0
         return [DesktopRect(x: frame.minX, y: height - frame.maxY, width: frame.width, height: frame.height)]
     }
@@ -1203,7 +1215,7 @@ final class DesktopAgentController {
 
     private var askedAt = Date()
 
-    /// Asks in the pill and listens for a spoken answer. A click on Yes, or a spoken yes, continues. Anything else cancels.
+    /// Asks on the card and listens for a spoken answer. A click on Yes, or a spoken yes, continues. Anything else cancels.
     private func ask(_ question: String) async -> Bool {
         resolve(false)
         askedAt = Date()
@@ -1214,6 +1226,7 @@ final class DesktopAgentController {
             model.mode = .asking
             model.title = question
             model.detail = "Say yes, or click Yes."
+            model.card = .approval(question)
             refresh()
             // With the microphone open, the spoken yes or no arrives as a sentence.
             if followUp == nil { answer.start() }
@@ -1232,6 +1245,7 @@ final class DesktopAgentController {
         pendingTimeout = nil
         answer.cancel()
         model.mode = .working
+        if model.card?.kind == .approval { clearCard() }
         continuation.resume(returning: yes)
     }
 

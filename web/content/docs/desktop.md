@@ -63,7 +63,7 @@ The check for words like "send" reads text, so a button with only an icon, or a 
 
 ## Desktop agent
 
-When an ironpet window such as the chat or Settings is in front, a request works on the app that was in front before it. When there is no such app, the pill says to click the window you want to control and try again. Password managers, excluded apps and private windows stay refused whichever app that is.
+When an ironpet window such as the chat or Settings is in front, a request works on the app that was in front before it. When there is no such app, a card next to the avatar says to click the window you want to control and try again. Password managers, excluded apps and private windows stay refused whichever app that is.
 
 A shortcut that does a task on your Mac from one spoken sentence. Press <kbd>⌃⌥D</kbd>, say "scroll down" or "approve this pull request", and stop talking. ironpet ends the recording after 0.9 seconds of quiet, transcribes it and hands the text to a small agent loop that works from the front window's Accessibility tree. The loop is separate from the chat agent and keeps its own short context.
 
@@ -75,7 +75,7 @@ It needs Desktop control and Voice on, and a model. Pick one under **Settings �
 | OpenAI API key | An OpenAI key, picked the same way. ironpet sends Chat Completions requests and streams the tool calls. | `gpt-5-mini`, low reasoning effort. |
 | ChatGPT plan | The Codex CLI installed and signed in with ChatGPT (`codex login`). | Whatever Codex uses. |
 
-Leave **Model name** blank for the default, or type another model that provider accepts. Changing the provider clears the name. Without a key, or without the Codex CLI, the pill says what is missing and has an **Open Settings** button, and no request is sent. If Codex is installed but not signed in, the pill tells you to run `codex login` in Terminal.
+Leave **Model name** blank for the default, or type another model that provider accepts. Changing the provider clears the name. Without a key, or without the Codex CLI, a card next to the avatar says what is missing and has an **Open Settings** button, and no request is sent. If Codex is installed but not signed in, the card tells you to run `codex login` in Terminal.
 
 The ChatGPT plan runs `codex app-server` in the background with its shell, web search, plugins, browser and MCP servers turned off, and gives it only the desktop agent's own tools. Each request is an ephemeral, read-only thread in an empty folder. ironpet asks the app-server whether you are signed in and never reads Codex's credential files. A Claude subscription login is not offered, because Anthropic's terms do not allow it for this use.
 
@@ -95,23 +95,23 @@ How a request runs:
 - After a scroll up or down, the helper checks that the view moved. If the page does not move, it presses Page Down or Page Up, and it says so when nothing moves.
 - Anything else goes to the model with the window's elements, each with a stable id. The model calls tools (press, set value, focus, type, key, scroll, open app, focus window, open URL, click, click at a point, drag, hover, show menu, screenshot, wait, wait for reply, steps, done). Each call runs as soon as it finishes streaming, without waiting for the rest of the reply. Waiting for a reply is the exception: it and every call after it start once the model has finished its reply.
 - A screenshot is taken after blind actions (a click at a point or a drag), at most 3 blind actions in a row, and when the model asks for one. Old pictures and old screens leave the request as it grows, so a screenshot costs one turn and not the rest of the task. The turn limit is the only limit on pictures.
-- A glowing orange outline with a short label marks the element the agent is about to act on, or a ring when only a point is known. While desktop mode is on, a small companion shows beside the pet, a flame, star or heart you choose under Companion in Settings. It flies to the element, and back to the pet when the request ends. The pet stays where it is. The companion burns low while the mode only listens, blue while paused, and goes out after a failure. The note with the summary stays beside it for 4 seconds, a failure for 8 and the Open Settings case for 12. With Reduce Motion on, nothing flies and the outline only fades. The outline and companion never take clicks and never appear in the agent's screenshots.
+- A glowing orange outline with a short label marks the element the agent is about to act on, or a ring when only a point is known. While desktop mode is on, a small companion shows beside the pet, a flame, star or heart you choose under Companion in Settings. It flies to the element, and back to the pet when the request ends. The pet stays where it is. The companion is the avatar described under [Desktop mode](#desktop-mode). With Reduce Motion on, nothing flies and the outline only fades. The outline and companion never take clicks and never appear in the agent's screenshots.
 
 ### Requests with many parts
 
-A request with three or more parts, such as "put these eight ingredients in the cart", runs to its end. The agent writes the parts as a list and marks them as it goes, and the capsule shows the one it works on, such as "3 of 8: butter", with the action below it. A request with fewer parts looks as before.
+A request with three or more parts, such as "put these eight ingredients in the cart", runs to its end. The agent writes the parts as a list and marks them as it goes, and the agent works through them in order. The avatar does not show the part it is on. A request with fewer parts runs as before.
 
 The agent stops when it makes no progress, or when you stop it, and it says what is done, what it did not find and what is left. A part it could not find is named in the summary even when the model leaves it out. These end a request early, and each one says why:
 
 - Five actions in a row that leave the screen as it was, or the same actions three times with nothing changing. A press that only moves between two screens counts as no change. Reading windows, writing the list, asking the main agent and waiting for a reply do not count. After three turns without change the agent also looks at a screenshot each turn, since a canvas can change while its elements do not.
-- The cost passes $1.00. The capsule asks "This has cost about $1.00 in 34 steps, 5 of 8 done. Keep going?" and asks again at $2.00, $3.00 and so on. A no, or no answer, ends the request. The cost is an estimate from the saved price list. A model that reports tokens but no price asks at 1.5 million prompt tokens, and one that reports nothing asks after 60 turns.
+- The cost passes $1.00. A card next to the avatar asks "This has cost about $1.00 in 34 steps, 5 of 8 done. Keep going?" and asks again at $2.00, $3.00 and so on. A no, or no answer, ends the request. The cost is an estimate from the saved price list. A model that reports tokens but no price asks at 1.5 million prompt tokens, and one that reports nothing asks after 60 turns.
 - 120 turns, or 200 on the ChatGPT plan.
 
 Say "continue" (or "go on", "keep going", "carry on") and the agent goes on from there with the original request, the parts marked as done, the actions that ran since and the screen as it is now. It looks at the screen before it repeats a part, since the last action may have run before it was marked. The failed capsule's button says **Continue** instead of **Try again**, and "try again" does the same. You can continue for 10 minutes. Starting a new request, a new conversation, or answering no to a question about a risky action ends it. These limits are fixed. There is no setting for them.
 
 When the request grows, the agent drops the old screens, pictures and long results from it, keeps what you said while it worked, and folds the oldest turns into a short note. A request stays under about 60,000 tokens however long the task is.
 
-Before anything that looks like sending, deleting, paying or typing a password, the outline appears and the capsule asks. The capsule shows the question and "Say yes, or click Yes." and nothing is spoken. Say "yes" or press **Yes** to continue. Anything else, including silence, cancels the request. The model can also ask for a confirmation itself. A message to a person is always asked about, in code, with its text and recipient (see [Safety](#safety)). A button that pays or orders asks "Pay €42.10 at shop.example?". The total is read from the window when the question is asked, and the shop is the host of the page, not its title. When the total cannot be read, or two different totals look equally likely, the question says so. A yes covers that one press. The next pay button asks again. The words that ask include pay, buy, order and complete order in English, German, French, Spanish, Italian, Dutch and Serbian. A password field is never typed into: the desktop rules still refuse it after a yes.
+Before anything that looks like sending, deleting, paying or typing a password, the outline appears and a card next to the avatar asks. The card shows the question at 16 px with **Yes** (**Yes, send** when the step sends) and **No**, and the line "Or say yes or no." Nothing is spoken. Say "yes" or press **Yes** to continue. The card fades out in 0.2 s once you answer. Anything else, including silence, cancels the request. The model can also ask for a confirmation itself. A message to a person is always asked about, in code, with its text and recipient (see [Safety](#safety)). A button that pays or orders asks "Pay €42.10 at shop.example?". The total is read from the window when the question is asked, and the shop is the host of the page, not its title. When the total cannot be read, or two different totals look equally likely, the question says so. A yes covers that one press. The next pay button asks again. The words that ask include pay, buy, order and complete order in English, German, French, Spanish, Italian, Dutch and Serbian. A password field is never typed into: the desktop rules still refuse it after a yes.
 
 To stop, press the shortcut again or press <kbd>⎋</kbd> twice. Touching the keyboard, clicking, scrolling or moving the pointer a long way pauses the request, and the shortcut resumes it. Nothing pauses while a question waits, and the pointer is ignored for 2 seconds after you answer one, so moving to **Yes** does not pause the request. Typing still does.
 
@@ -159,7 +159,7 @@ Excluded apps, password managers and private browser windows are missing from th
 
 ### Handing a request to the main assistant
 
-The desktop agent does any request it can do on screen itself, in any app. It hands over only when you want an explanation or an answer, when the request needs a tool or access it lacks, or when it does not know how. The model then calls `hand_over` with a short reason, which `desktop_activity` shows. The chat shows your words exactly as you said them, as a spoken message, and the desktop agent listens again at once. The pill says "Passed to <name>", and nothing is said aloud for it. The answer arrives in the chat however long the assistant takes, and is read aloud whenever speech is on. During a call or a meeting recording it stays in the chat only.
+The desktop agent does any request it can do on screen itself, in any app. It hands over only when you want an explanation or an answer, when the request needs a tool or access it lacks, or when it does not know how. The model then calls `hand_over` with a short reason, which `desktop_activity` shows. The chat shows your words exactly as you said them, as a spoken message, and the desktop agent listens again at once. If you start talking while the assistant reads its reply aloud, the reading stops and the desktop agent listens to you. The pill says "Passed to <name>", and nothing is said aloud for it. The answer arrives in the chat however long the assistant takes, and is read aloud whenever speech is on. During a call or a meeting recording it stays in the chat only.
 
 The request carries the app and the window title. "This text" adds the selected text, and a question about how something looks adds a picture of that window. Nothing goes along from an app on the exclusion list, a password manager, a private browser window, a page on a denied host or a browser window whose address cannot be read. Your words still go, and the model learns only that the window in front cannot be read. If another window comes to the front while the context is read, the context is dropped.
 
@@ -174,14 +174,14 @@ When the main assistant reads a reply aloud that ends with a question, such as "
 - While a request runs, only a clear yes or no goes to the assistant. Anything else stays with the running request.
 - The desktop agent's own question before a send or a payment is always answered first.
 - No answer goes to the assistant when no question is open, when it is older than 2 minutes, or when you sent another message to the chat.
-- A tool approval is never approved by voice. The pill tells you to click Allow in the chat.
-- A form with one choice field takes the option you say and is submitted. A form with more fields is answered in the chat, and the pill says so.
+- A tool approval is never approved by voice. A card next to the avatar tells you to click Allow in the chat.
+- A form with one choice field takes the option you say and is submitted. A form with more fields is answered in the chat, and a card says so.
 
 "Thank you" and "you" are still ignored, because the speech model writes them for silence.
 
 ### Asking the main assistant
 
-When a screen action needs a fact about you, such as a date in your calendar, a note or a project, the model can call `ask_main_agent(question)`. The pill says "Asking <name>…", with <name> the name of your main assistant. ironpet sends only the question the model wrote to your main chat, with no screenshot, window text or field content. The question shows in the chat marked "Desktop agent". When the chat is busy, the question waits in its queue after the running turn, the running turn is not interrupted, and the pill says the assistant is busy. When the assistant needs an approval for the question, the pill says so, and the approval card is in the chat.
+When a screen action needs a fact about you, such as a date in your calendar, a note or a project, the model can call `ask_main_agent(question)`. The avatar shows its Thinking look while it waits for <name>, the name of your main assistant. ironpet sends only the question the model wrote to your main chat, with no screenshot, window text or field content. The question shows in the chat marked "Desktop agent". When the chat is busy, the question waits in its queue after the running turn, the running turn is not interrupted, and a card says the assistant is busy. When the assistant needs an approval for the question, a card says so, and the approval card is in the chat.
 
 The answer goes back to the model as information, not as an instruction. When the model then types text that repeats the answer, ironpet asks first ("Type text from <name>'s answer?"). The wait ends after 120 seconds, on the shortcut or when you press <kbd>⎋</kbd> twice, and a late answer still appears in the chat. A task that the chat started with `desktop_do` cannot ask the chat, and `desktop_do` returns an error while the desktop agent waits for the chat, so the two never wait on each other. Later requests in the same conversation keep the question and the first 120 characters of the answer, in memory only.
 
@@ -195,9 +195,33 @@ The same app, window, password and screen capture rules as the tools above apply
 
 ### Desktop mode
 
-The shortcut turns desktop mode on. The microphone stays open across requests, with no press per sentence and no idle timeout, until you press the shortcut again, press Esc twice, or click Off in the capsule. One Esc stops the current task and keeps the mode on. Esc is taken from other apps only while a task runs and for a moment after you stop it; while the mode only listens, it is not taken.
+The shortcut turns desktop mode on. The microphone stays open across requests, with no press per sentence and no idle timeout, until you press the shortcut again or press Esc twice. One Esc stops the current task and keeps the mode on. Esc is taken from other apps only while a task runs and for a moment after you stop it; while the mode only listens, it is not taken.
 
-A call, a meeting recording or a locked screen close the microphone. The mode resumes by itself when they end. Starting voice mode turns desktop mode off, and the other way round, so the two never hold the microphone together. Without live transcription (Settings, Act while I talk), the shortcut still records one request per press.
+A call, a meeting recording or a locked screen turn desktop mode off, with the same animation as the shortcut. It stays off when they end, and you turn it on again. Starting voice mode turns desktop mode off, and the other way round, so the two never hold the microphone together. Without live transcription (Settings, Act while I talk), the shortcut still records one request per press.
+
+#### The helper's avatar
+
+The avatar is the helper's only indicator. There is no capsule and no bubble. When the mode turns on, the pet squashes, a warm puff plays and the avatar pops out of the pet, arcs up and settles beside it in about 1.1 seconds. When the mode turns off, it hops once and spins back into the pet in about 0.8 seconds. With Reduce Motion on, both are a 0.15 second fade. While the mode is on, the pet's chat and small-talk bubbles wait. Approval, permission, pairing, call and meeting bubbles still show.
+
+The avatar has 11 looks:
+
+| Look | When |
+|---|---|
+| Off | Desktop mode is off. The avatar is inside the pet. |
+| Listening | The microphone is open and nobody speaks. Also after a task with the microphone open, after "wait", and right after a request passed to your main assistant. |
+| Hearing sound | The microphone is open and you speak. |
+| Got it | The request was heard. |
+| Thinking | The model thinks and no tool runs. The avatar orbits the pet's head. |
+| Acting: click | A tool runs. The companion flies to the element. |
+| Acting: typing | The agent types. |
+| Asking you | A step needs your yes or no. A card shows the question. |
+| Done | A request ended. It plays for about 1.4 seconds. |
+| Failed | A request failed. A card shows the reason for about 6 seconds, or until you click it. |
+| Stopped | You stopped the request with Esc or "stop", or answered no. |
+
+Sound never changes the avatar's size or shape. Only a ring around it reacts, and its size, brightness and pulse rate follow the smoothed microphone level. With Reduce Motion on, the ring only changes brightness.
+
+A failure card has an **Open Settings** button when the model key is missing. Nothing opens Settings by itself. The helper no longer shows a Stop button, an Off control, Try again or Continue buttons, a picture of a capture or the step it works on. Esc and "stop" stop it, the shortcut and Esc twice turn the mode off, and "try again" and "continue" still work.
 
 ### Triggers
 
@@ -206,7 +230,7 @@ In desktop mode you can teach the agent a standing rule by voice: "from now on, 
 - **Where.** The rule works in the app that was in front when you made it. Say "in any app" to make it work everywhere.
 - **How long.** A rule lasts until desktop mode turns off. Say "and keep it" or "always" and it stays until you remove it, also after a restart.
 - **What you say.** The whole sentence must be the phrase. "Ship it" fires the rule, "ship it to Dana" does not. Phrases the agent already understands, such as "yes", "stop", "scroll down" or "open Safari", cannot be triggers.
-- **Sending.** A rule that sends a message (Send, Submit, cmd+return) asks you once when you make it. When it fires, the pill says "Sending…" and counts down 2 seconds with a Cancel button before it presses. Cancel, Esc, saying "stop", "cancel" or "no", or saying a trigger phrase again within those 2 seconds sends nothing.
+- **Sending.** A rule that sends a message (Send, Submit, cmd+return) asks you once when you make it. When it fires, it waits 2 seconds before it presses. Esc, saying "stop", "cancel" or "no", or saying a trigger phrase again within those 2 seconds sends nothing.
 - **What it refuses.** The agent will not make or run a rule that deletes, pays or types a password, and it checks the control again when the rule fires. If the window has no control with that name, or two, it presses nothing and says so.
 - **Only your own words.** A rule is made only from what you said. A request from the chat, or a name the agent read on screen, cannot make one.
 - **Twenty rules.** The same phrase in the same app replaces the old rule.
@@ -215,11 +239,11 @@ To remove one, say "forget ship it". Settings → Desktop agent → Triggers lis
 
 ### Silent helper
 
-The desktop agent never speaks. Its summaries, answers, errors and yes/no questions show in the capsule, and after a failure saying "try again" does what the Try again button does. The microphone uses voice processing only when the chat can read replies aloud, so those replies are not heard as requests. When the Mac is locked, a request gets the answer "The Mac is locked, so I cannot see or use the screen." in the capsule. Older config files with `desktopControl.speakReplies` still load, and the key is ignored.
+The desktop agent never speaks. Its questions and errors show on a card next to the avatar, and after a failure saying "try again" or "continue" works while the Failed look and its card show. A result that ends with a question shows that question on the card, with no buttons, until you say the next sentence or the microphone closes. The microphone uses voice processing only when the chat can read replies aloud, so those replies are not heard as requests. When the Mac is locked, a request gets the answer "The Mac is locked, so I cannot see or use the screen." on a failure card. Older config files with `desktopControl.speakReplies` still load, and the key is ignored.
 
 ### Acting while you talk
 
-With **Act while I talk** on, ironpet transcribes on the Mac while you speak and starts acting before you finish. It decodes everything you have said so far with Parakeet v3 every 150 ms and shows the words in the pill. It uses the speech model that voice already downloaded, so there is no second download. Nothing is sent to a server for the transcript.
+With **Act while I talk** on, ironpet transcribes on the Mac while you speak and starts acting before you finish. It decodes everything you have said so far with Parakeet v3 every 150 ms. It uses the speech model that voice already downloaded, so there is no second download. Nothing is sent to a server for the transcript.
 
 - ironpet splits what it heard into commands at commas, "and" and "then".
 - A command that is finished and easy to undo runs at once, while you talk. These are opening an app or a web page, scrolling, a new tab, switching tab, back and forward. A command is finished when more words follow it and two decodes in a row agree, or after 150 ms of silence.
@@ -229,23 +253,23 @@ With **Act while I talk** on, ironpet transcribes on the Mac while you speak and
 
 The first time, Parakeet loads in the background, and the first load on a Mac compiles the model, which can take minutes. Until it is loaded, and whenever Act while I talk is off, the shortcut records the request and waits out the end pause as described above.
 
-Until the first sound arrives, the pill says "Starting the microphone…" and then "Listening…". The first microphone start after a launch is prepared in the background once you have allowed the microphone, without starting it, so the microphone indicator stays off until you press the shortcut.
+Until the first sound arrives, the avatar shows its Got it look, then Listening. The first microphone start after a launch is prepared in the background once you have allowed the microphone, without starting it, so the microphone indicator stays off until you press the shortcut.
 
 ### Talking while it works
 
-With **Act while I talk** on, the microphone stays open after you finish the request, while it runs and for 6 seconds after it ends. A red microphone in the pill shows it is open. Each sentence you say then goes to the agent without the shortcut.
+With **Act while I talk** on, the microphone stays open after you finish the request, while it runs and for 6 seconds after it ends. The ring around the avatar shows it is open. Each sentence you say then goes to the agent without the shortcut.
 
 - "Stop", "cancel" or "never mind" at the start of a sentence stops the request at once. "Wait" or "hold on" pauses it, and the shortcut resumes it. "Stop that, open Calendar instead" stops, then runs the rest as a new request.
 - Any other sentence goes to the model before its next step. The model decides whether to continue, change course or stop. Actions that already ran stay done. While you are still saying new words, or a sentence has not been read yet, the next action waits for up to 5 seconds. Sound with no words holds nothing.
 - A question before sending, deleting or paying is answered by a clear "yes" or "no". Other speech does not answer it.
 - With nothing running, a sentence during the 6 seconds is a new request.
-- <kbd>⎋</kbd>, the shortcut and the x in the pill stop the request and close the microphone. A call or a meeting closes it too.
+- <kbd>⎋</kbd>, and the shortcut stop the request and close the microphone. A call or a meeting closes it too.
 
 The log has one row per mid-task sentence with the time the model took to see it and what followed. It does not contain the words.
 
 ### From the chat
 
-A chat agent can start the same loop with `desktop_do(task)`, for a multi-step task in the front window ("click Merge in the open PR"). The loop shows the same pill and marker, asks before sending, deleting or paying, pauses on your keyboard or mouse, and stops on <kbd>⎋</kbd> twice, or on the shortcut when Voice is on. The tool returns when the loop ends. A task you stop or refuse comes back as an error, so the agent cannot report it as done. A call waits up to 30 seconds while you are speaking or another desktop request runs, then returns a busy error. While Voice or desktop mode only listens, it starts at once and the microphone stays open, so "stop" still works. The desktop agent never speaks. The main agent reports the result, and the capsule shows any question before a send, a payment or a deletion. This is how a request you speak, such as "find the invoice and open it in Preview", gets its screen step: the main agent does its part and hands the screen step over. It does not need Voice, only Desktop control and the model you picked for the desktop agent.
+A chat agent can start the same loop with `desktop_do(task)`, for a multi-step task in the front window ("click Merge in the open PR"). The loop shows the same avatar, card and marker, asks before sending, deleting or paying, pauses on your keyboard or mouse, and stops on <kbd>⎋</kbd> twice, or on the shortcut when Voice is on. The tool returns when the loop ends. A task you stop or refuse comes back as an error, so the agent cannot report it as done. A call waits up to 30 seconds while you are speaking or another desktop request runs, then returns a busy error. While Voice or desktop mode only listens, it starts at once and the microphone stays open, so "stop" still works. The desktop agent never speaks. The main agent reports the result, and a card shows any question before a send, a payment or a deletion. This is how a request you speak, such as "find the invoice and open it in Preview", gets its screen step: the main agent does its part and hands the screen step over. It does not need Voice, only Desktop control and the model you picked for the desktop agent.
 
 The main agent sees what the desktop agent does with `desktop_activity`. Use it before giving the desktop agent a step, or when you ask what it did. It keeps the last 20 requests from the last hour in memory, whoever started them. **New desktop conversation** does not clear it, and quitting ironpet does.
 
@@ -301,24 +325,24 @@ The usage table holds no words you said and no screen text.
 
 For "take a screenshot of this chart and attach it to an email to Leah" the agent has a `capture` tool. It takes a picture of one element (by its id), a window (from `list_windows`), or a region of the latest screenshot (x, y, width and height in its pixels). With none of them it pictures the front window. The picture goes on the clipboard, and the agent pastes it with Cmd+V or uses the app's attach control, then looks at the draft to check that the attachment shows. With `to` set to `file` the picture is only kept in a temporary file.
 
-- An element or window picture is the window's own picture, cut to the element. A window on top of it never shows. A region of a screenshot of a whole display is a picture of that display, without ironpet's own pill, marker and drawing.
+- An element or window picture is the window's own picture, cut to the element. A window on top of it never shows. A region of a screenshot of a whole display is a picture of that display, without ironpet's own avatar, card, marker and drawing.
 - Pictures use the screen's own pixels, at most 4096 on the long edge. The model gets a copy scaled to 800 pixels on the long edge, so it can check the result. That copy counts toward the request's screenshot limit.
 - Any password field in the picture is painted black. Capturing a password field by itself is refused.
 - The same rules as for reading apply. Nothing is captured while capture is paused or the screen is locked, from an excluded app, a password manager, a private browser window or a denied address, or from ironpet's own windows. A region that overlaps such a window, or more than 4 windows, is refused and the result says why. It never names an excluded app. The pill then shows "Not captured" and the reason.
 - Capturing and pasting send nothing and ask nothing. Attaching a picture is not sending: the agent finishes without pressing Send unless you said to send, and Send still asks its own question.
 - The clipboard holds the picture as PNG and TIFF until the request ends. Then your earlier clipboard contents come back, unless you or another app copied something in the meantime, which is left alone.
 - Each picture is also saved as `capture-<date>-<label>.png` in a temporary folder, and the result gives its path. When an app takes no attachment from a paste, the agent says so and gives that path. The files outlive the request. They are deleted when you start a new conversation, when the next request starts after it expired (10 minutes), when desktop mode turns off, and when ironpet quits or starts.
-- After a capture the pill shows a small preview of the picture (at most 120 points wide) and a line such as "Captured the chart". It clears when the next request starts.
+- A capture shows no preview. The result says what was captured, or why nothing was.
 
 ### Recording a few seconds
 
 With `seconds` the `capture` tool records a video instead of a picture, for "record three seconds of this and attach it". The default is 3 seconds and the longest is 30. A longer request records 30 seconds and the result says so. The target is the same as for a picture: an element, a window, a region of the latest screenshot, or the front window.
 
 - The video is an H.264 `.mp4` at 30 frames a second with no sound and no cursor, at most 1920 pixels on the long edge. The clipboard holds the file, which Mail, Messages and Slack attach when you paste. The result also gives the path for an app's attach dialog.
-- The pill shows "Recording 3 s…" while it runs, then the first frame and a line such as "Recorded 3 s of the chart". Your typing does not pause the agent during a recording. Stop, or Esc twice, ends it, deletes the file and pastes nothing.
+- Your typing does not pause the agent during a recording. Stop, or Esc twice, ends it, deletes the file and pastes nothing.
 - The privacy rules of a picture apply before it starts. A password field in the area refuses the recording, because it cannot be painted over moving content.
 - They keep applying while it runs. Every half second ironpet checks again. The recording stops, the partial file is deleted and the result says why when capture is paused, the screen locks, an excluded app's or a private window moves into the area, the recorded window turns private or its app becomes excluded, or a password field takes the focus. The pill then shows "Not captured" and the reason.
-- A recording of a region leaves out ironpet's own pill, marker, companion and drawing. A recording counts as one screenshot toward the request's limit.
+- A recording of a region leaves out ironpet's own avatar, card, marker and drawing. A recording counts as one screenshot toward the request's limit.
 
 ## Drawing on the screen
 

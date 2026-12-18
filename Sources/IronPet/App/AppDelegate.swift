@@ -1294,12 +1294,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         controller.onModeChange = { [weak self] on in
             // Desktop mode holds the microphone: the wake phrase listener hands it over, and gives it back when the mode ends.
+            let plan = DesktopMotionPlan.make(reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
             if on {
                 arbiter.acquire(.desktop)
                 self?.spokenMessages.conversationStarted()
+                if plan.squashesPet { self?.pet.squash() }
             } else {
                 arbiter.release(.desktop)
                 self?.spokenMessages.conversationEnded()
+                // The avatar spins back into the pet, and the pet squashes as it arrives.
+                if plan.squashesPet {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + plan.disappearSeconds - 0.25) { self?.pet.squash() }
+                }
             }
         }
         controller.onStateChange = { [weak self] in self?.pet.refreshMood() }
@@ -1307,6 +1313,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.onPresence = { [weak self] presence in self?.pet.setDesktopPresence(presence) }
         if DesktopAgentController.debugEntryEnabled { controller.installDebugEntry() }
         desktopAgent = controller
+        announcer.desktopModeOn = { [weak self] in self?.desktopAgent?.isModeOn == true }
         controller.warmLive()
     }
 

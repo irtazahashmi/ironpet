@@ -344,6 +344,20 @@ final class DesktopLiveSessionTests: XCTestCase {
         XCTAssertTrue(requests.isEmpty)
     }
 
+    func testTheFirstWordsAreReportedOnceAndSilenceReportsNone() async {
+        var firstWords = 0
+        makeSession { seconds in seconds < 0.4 ? "open" : "open Safari" }
+        session.onFirstWords = { firstWords += 1 }
+        await feed(1.0, speech: true)
+        XCTAssertEqual(firstWords, 1)
+
+        firstWords = 0
+        makeSession { _ in "" }
+        session.onFirstWords = { firstWords += 1 }
+        await feed(0.5, speech: true)
+        XCTAssertEqual(firstWords, 0)
+    }
+
     // MARK: A spoken answer to the main agent
 
     func testALoneYesEndsTheRequestAsAnAnswerWhenOneIsExpected() async {
