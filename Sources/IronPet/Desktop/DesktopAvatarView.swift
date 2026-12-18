@@ -180,14 +180,23 @@ struct DesktopAvatarView: View {
     }
 
     private func smoke(t: Double) -> some View {
-        let p = min(1, max(0, t / 1.2))
+        let p: CGFloat = CGFloat(min(1, max(0, t / 1.2)))
         return ZStack {
             ForEach(0..<3, id: \.self) { index in
-                Circle().fill(Color.gray.opacity(0.5)).frame(width: 6 + CGFloat(index) * 2, height: 6 + CGFloat(index) * 2)
-                    .offset(x: CGFloat(index - 1) * 5, y: -14 - 16 * p - CGFloat(index) * 3)
-                    .opacity(p < 1 ? (1 - p) : 0)
+                smokePuff(index: index, progress: p)
             }
         }
+    }
+
+    private func smokePuff(index: Int, progress p: CGFloat) -> some View {
+        let i = CGFloat(index)
+        let size: CGFloat = 6 + i * 2
+        let dx: CGFloat = (i - 1) * 5
+        let dy: CGFloat = -14 - 16 * p - i * 3
+        let alpha: Double = p < 1 ? Double(1 - p) : 0
+        return Circle().fill(Color.gray.opacity(0.5)).frame(width: size, height: size)
+            .offset(x: dx, y: dy)
+            .opacity(alpha)
     }
 }
 
