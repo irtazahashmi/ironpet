@@ -206,12 +206,12 @@ final class DesktopRedirectTests: XCTestCase {
         }
     }
 
-    func testTheDecisionIsParsedFromStrictJSONWithOrWithoutFences() {
+    func testTheDecisionIsParsedFromStrictJSONWithOrWithoutFences() async {
         XCTAssertEqual(DesktopRedirectDecider.parse("{\"decision\":\"add\"}"), .add)
         XCTAssertEqual(DesktopRedirectDecider.parse("```json\n{\"decision\":\"replace\",\"task\":\"open Calendar\"}\n```"), .replace(task: "open Calendar"))
     }
 
-    func testTheDecisionCallCarriesTheTaskTheLastFiveStepsAndTheWords() {
+    func testTheDecisionCallCarriesTheTaskTheLastFiveStepsAndTheWords() async {
         let text = DesktopRedirectDecider.input(task: "write to Anna", steps: (1...7).map { "step \($0)" }, words: "also Bob")
         XCTAssertTrue(text.contains("Task: write to Anna"))
         XCTAssertFalse(text.contains("step 2"))

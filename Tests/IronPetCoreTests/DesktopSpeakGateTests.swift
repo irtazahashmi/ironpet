@@ -10,7 +10,7 @@ final class DesktopSpeakGateTests: XCTestCase {
     }
 
     // S271
-    func testTheSettingIsOffByDefaultAndAMissingKeyDecodesToOff() throws {
+    func testTheSettingIsOffByDefaultAndAMissingKeyDecodesToOff() async throws {
         XCTAssertFalse(Config.DesktopControl().speakReplies)
         XCTAssertFalse(try JSONDecoder().decode(Config.DesktopControl.self, from: Data(#"{"enabled":true}"#.utf8)).speakReplies)
         XCTAssertTrue(try JSONDecoder().decode(Config.DesktopControl.self, from: Data(#"{"speakReplies":true}"#.utf8)).speakReplies)
@@ -20,7 +20,7 @@ final class DesktopSpeakGateTests: XCTestCase {
     }
 
     // S272
-    func testWithTheSettingOffOnlyAVoiceModeReplySpeaks() {
+    func testWithTheSettingOffOnlyAVoiceModeReplySpeaks() async {
         let off = context(setting: false)
         XCTAssertFalse(DesktopSpeakGate.speaks(origin: .helperNotice, setting: false, context: off))
         XCTAssertFalse(DesktopSpeakGate.speaks(origin: .helperQuestion, setting: false, context: off))
@@ -28,7 +28,7 @@ final class DesktopSpeakGateTests: XCTestCase {
         XCTAssertTrue(DesktopSpeakGate.speaks(origin: .voiceModeReply, setting: false, context: off))
     }
 
-    func testWithTheSettingOnEveryOriginFollowsTodaysRules() {
+    func testWithTheSettingOnEveryOriginFollowsTodaysRules() async {
         let on = context()
         for origin in DesktopSpeakGate.Origin.allCases { XCTAssertTrue(DesktopSpeakGate.speaks(origin: origin, setting: true, context: on), "\(origin)") }
         for blocked in [context(speechOn: false), context(quiet: true), context(voice: true), context(reading: true), context(chat: true)] {
@@ -37,7 +37,7 @@ final class DesktopSpeakGateTests: XCTestCase {
         }
     }
 
-    func testTheEndNoticeAndTheQuestionAskTheGate() {
+    func testTheEndNoticeAndTheQuestionAskTheGate() async {
         let notice = DesktopEndNotice(text: "Opened YouTube.", spoken: "Opened YouTube.", kind: .notice, closable: true)
         XCTAssertFalse(DesktopEndNotice.speaks(notice, context: context(setting: false)))
         XCTAssertTrue(DesktopEndNotice.speaks(notice, context: context(setting: true)))
@@ -46,7 +46,7 @@ final class DesktopSpeakGateTests: XCTestCase {
     }
 
     // S273: the helper's three call sites ask the gate, and nothing else in the helper's sources speaks.
-    func testNoOtherHelperCodeCallsSay() throws {
+    func testNoOtherHelperCodeCallsSay() async throws {
         var root = URL(fileURLWithPath: #filePath)
         while root.lastPathComponent != "Tests" { root.deleteLastPathComponent() }
         let desktop = root.deletingLastPathComponent().appendingPathComponent("Sources/IronPet/Desktop")
@@ -63,7 +63,7 @@ final class DesktopSpeakGateTests: XCTestCase {
     }
 
     // S275
-    func testTheHandoverCardKeepsTheFirstSentencesAndPointsToTheChat() throws {
+    func testTheHandoverCardKeepsTheFirstSentencesAndPointsToTheChat() async throws {
         let short = try XCTUnwrap(DesktopHandoverReplyCard.text(reply: "You have three emails. One is from Nora."))
         XCTAssertEqual(short, "You have three emails. One is from Nora.\nFull reply in the chat.")
         let long = (1...30).map { "Sentence number \($0) is here." }.joined(separator: " ")
@@ -75,7 +75,7 @@ final class DesktopSpeakGateTests: XCTestCase {
     }
 
     // S276 and S277
-    func testTheEchoGuardKeepsWorkingAndNeverMutesAStopWord() {
+    func testTheEchoGuardKeepsWorkingAndNeverMutesAStopWord() async {
         let guardrail = DesktopEchoGuard()
         let t0 = Date(timeIntervalSince1970: 1_000_000)
         guardrail.began("Opened YouTube.", at: t0)

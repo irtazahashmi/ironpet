@@ -37,7 +37,7 @@ final class DesktopBargeInDriverTests: XCTestCase {
 
     private func at(_ seconds: Double) -> Date { start.addingTimeInterval(seconds) }
 
-    func testANoiseOnlyChunkPausesAndThenResumesTheReply() {
+    func testANoiseOnlyChunkPausesAndThenResumesTheReply() async {
         let driver = makeDriver()
         driver.sound(rms: 0.05, seconds: 0.02)
         driver.sound(rms: 0.001, seconds: 0.7)
@@ -45,7 +45,7 @@ final class DesktopBargeInDriverTests: XCTestCase {
         XCTAssertEqual(chat.calls, ["pause", "resume"])
     }
 
-    func testANonEchoFirstWordStopsThePlayerAndTheChatWithin220Ms() {
+    func testANonEchoFirstWordStopsThePlayerAndTheChatWithin220Ms() async {
         let driver = makeDriver()
         current = at(0.210)
         driver.partial("actually", echoLikely: false, chunkStart: at(0), decodeEnd: at(0.210))
@@ -57,7 +57,7 @@ final class DesktopBargeInDriverTests: XCTestCase {
         XCTAssertTrue(logged.contains { $0.hasPrefix("Playback stopped by speech after 220 ms (recognition 210 ms, echo check 0 ms, stop 10 ms)") }, "\(logged)")
     }
 
-    func testAFirstWordThatMatchesTheEchoWaitsOnePartialAndStopsWithin370Ms() {
+    func testAFirstWordThatMatchesTheEchoWaitsOnePartialAndStopsWithin370Ms() async {
         let driver = makeDriver()
         current = at(0.210)
         driver.partial("open", echoLikely: true, chunkStart: at(0), decodeEnd: at(0.210))
@@ -68,13 +68,13 @@ final class DesktopBargeInDriverTests: XCTestCase {
         XCTAssertEqual(driver.timing?.totalMs, 370)
     }
 
-    func testStopOnlyForGoodAndTheFinalWordsComeBackAsTheNextCommand() {
+    func testStopOnlyForGoodAndTheFinalWordsComeBackAsTheNextCommand() async {
         let driver = makeDriver()
         driver.partial("actually", echoLikely: false, chunkStart: at(0), decodeEnd: at(0.2))
         XCTAssertEqual(driver.final("actually open Calendar"), "actually open Calendar")
     }
 
-    func testAStopWordStopsAtOnceAndNoFinalCommandFollowsFromNoise() {
+    func testAStopWordStopsAtOnceAndNoFinalCommandFollowsFromNoise() async {
         let driver = makeDriver()
         driver.partial("stop", echoLikely: false, chunkStart: at(0), decodeEnd: at(0.2))
         XCTAssertEqual(player.calls, ["stop"])
@@ -82,7 +82,7 @@ final class DesktopBargeInDriverTests: XCTestCase {
         XCTAssertNil(driver.final("..."))
     }
 
-    func testNoiseAFillerAndTheEchoNeverStop() {
+    func testNoiseAFillerAndTheEchoNeverStop() async {
         let driver = makeDriver()
         driver.partial("um", echoLikely: false, chunkStart: at(0), decodeEnd: at(0.2))
         driver.partial("", echoLikely: false, chunkStart: at(0.15), decodeEnd: at(0.35))

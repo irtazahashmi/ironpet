@@ -92,34 +92,34 @@ final class DesktopEchoResidualTests: XCTestCase {
         echo.residual(heard, from: Date().addingTimeInterval(-2), to: Date())
     }
 
-    func testHisWordsAfterTheEchoSurviveWithTheirFirstWord() {
+    func testHisWordsAfterTheEchoSurviveWithTheirFirstWord() async {
         XCTAssertEqual(residual("Opened YouTube actually open Calendar", guardPlaying("Opened YouTube.")), "actually open Calendar")
     }
 
-    func testTheEchoAloneLeavesNothing() {
+    func testTheEchoAloneLeavesNothing() async {
         XCTAssertEqual(residual("Opened YouTube", guardPlaying("Opened YouTube.")), "")
     }
 
-    func testAnUnrelatedLineLeavesTheTranscriptAsItWas() {
+    func testAnUnrelatedLineLeavesTheTranscriptAsItWas() async {
         XCTAssertEqual(residual("open my calendar", guardPlaying("The video is playing now.")), "open my calendar")
     }
 
-    func testWordsBeforeTheEchoSurviveToo() {
+    func testWordsBeforeTheEchoSurviveToo() async {
         XCTAssertEqual(residual("actually open Calendar the video is playing", guardPlaying("Opened YouTube, the video is playing now.")), "actually open Calendar")
     }
 
-    func testNoLineMeansNoChange() {
+    func testNoLineMeansNoChange() async {
         XCTAssertEqual(DesktopEchoGuard().residual("open my calendar", from: Date().addingTimeInterval(-2), to: Date()), "open my calendar")
     }
 
-    func testASingleWordThatTheVoiceJustSaidIsFlaggedAsLikelyEcho() {
+    func testASingleWordThatTheVoiceJustSaidIsFlaggedAsLikelyEcho() async {
         let echo = guardPlaying("Opened YouTube, the video is playing now.")
         let partial = echo.partial("open", from: Date().addingTimeInterval(-2), to: Date(), path: "test")
         XCTAssertEqual(partial, DesktopEchoGuard.Partial(residual: "open", echoLikely: true))
         XCTAssertFalse(echo.partial("calendar", from: Date().addingTimeInterval(-2), to: Date(), path: "test").echoLikely)
     }
 
-    func testAStopWordIsKeptUnlessALineStartsWithIt() {
+    func testAStopWordIsKeptUnlessALineStartsWithIt() async {
         XCTAssertEqual(residual("stop", guardPlaying("Say stop to end it.")), "stop")
         let echo = guardPlaying("Stop: you said stop.")
         XCTAssertTrue(echo.partial("stop", from: Date().addingTimeInterval(-2), to: Date(), path: "test").echoLikely, "a line that starts with the word may be its echo")
