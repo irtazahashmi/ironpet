@@ -216,6 +216,16 @@ final class DesktopHandoverTests: XCTestCase {
         XCTAssertEqual(actions.filter { $0.contains("passed the request to") }, ["passed the request to Ghost: needs a fact from memory"], "\(actions)")
     }
 
+    func testTheRequestCarriesTheReasonAndNilWhenThereIsNone() async {
+        _ = make([[call("hand_over", ["reason": "needs an answer"])]])
+        _ = await run("check my email")
+        XCTAssertEqual(sent.first?.reason, "needs an answer")
+        sent = []
+        _ = make([[call("hand_over")]])
+        _ = await run("check my email")
+        XCTAssertNil(sent.first?.reason)
+    }
+
     func testAHandOverWithoutAReasonStillPassesAndSaysSo() async {
         _ = make([[call("hand_over")]])
         let result = await run("check my email")

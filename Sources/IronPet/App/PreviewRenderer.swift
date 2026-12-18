@@ -160,7 +160,8 @@ enum PreviewRenderer {
             let session = ChatSession(restore: false)
             session.loadPreview(.done)
             session.items.append(ChatSession.Item(kind: .user("check my email"), origin: ChatSession.voiceOrigin,
-                                                  selection: FrontSelection.handover(text: nil, appName: "Mail", windowTitle: "Inbox", note: nil)))
+                                                  selection: FrontSelection.handover(text: nil, appName: "Mail", windowTitle: "Inbox", note: nil),
+                                                  handover: ChatHandover(reason: "needs an answer", note: nil)))
             render(ChatView(session: Self.chatModel(session)).frame(width: 520, height: 640).panel(), to: dir, "chat-handover-chip" + suffix, scheme: scheme)
         }
         // A ~60 KB crash log pasted into the chat: over the paste limits, so the input shows an attachment chip.

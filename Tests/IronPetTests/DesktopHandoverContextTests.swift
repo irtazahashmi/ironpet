@@ -43,7 +43,24 @@ final class DesktopHandoverContextTests: XCTestCase {
     /// The message the chat gets for the words "check my email" with whatever the window allowed.
     private func finalRequest(_ found: DesktopHandoverContext?) -> SendChatRequest {
         let upload = found?.picture.map { ChatUpload(fileName: "window.png", data: $0) }
-        return ChatViewModel.handoverRequest("check my email", selection: found?.selection(note: nil), upload: upload, otherMac: false)
+        return ChatViewModel.handoverRequest("check my email", selection: found?.selection(note: nil), upload: upload, handover: nil, otherMac: false)
+    }
+
+    // S42: the handover is text, so a chat on another Mac gets it, while the selection and the picture stay here.
+    func testTheRequestCarriesTheHandoverAlsoForAnotherMac() {
+        let handover = ChatHandover(reason: "needs an answer", note: "opened Safari")
+        let selection = FrontSelection.handover(text: nil, appName: "Mail", windowTitle: "Inbox", note: nil)
+        let upload = ChatUpload(fileName: "w.png", data: Data([1]))
+        let here = ChatViewModel.handoverRequest("check my email", selection: selection, upload: upload, handover: handover, otherMac: false)
+        XCTAssertEqual(here.handover, handover)
+        XCTAssertEqual(here.text, "check my email")
+        XCTAssertEqual(here.spoken, true)
+        XCTAssertNil(here.origin)
+        XCTAssertEqual(here.selection, selection)
+        let other = ChatViewModel.handoverRequest("check my email", selection: selection, upload: upload, handover: handover, otherMac: true)
+        XCTAssertEqual(other.handover, handover)
+        XCTAssertNil(other.selection)
+        XCTAssertTrue(other.uploads.isEmpty)
     }
 
     private func assertNothingGoes(_ found: DesktopHandoverContext?, file: StaticString = #filePath, line: UInt = #line) {

@@ -51,7 +51,9 @@ struct VoiceTranscriptRouter {
         guard !words.isEmpty else { return .failed("The request had no words.") }
         guard let chat = model(target) else { return .failed("\(name) has no chat open.") }
         let upload = request.context?.picture.map { ChatUpload(fileName: "window-\(Int(Date().timeIntervalSince1970)).png", data: $0) }
-        let outcome = await chat.sendHandoverNow(words, selection: request.context?.selection(note: request.note), upload: upload)
+        // The note and the reason travel in the handover, so the selection carries only the window and the selected text.
+        let outcome = await chat.sendHandoverNow(words, selection: request.context?.selection(note: nil), upload: upload,
+                                                 handover: ChatHandover(reason: request.reason, note: request.note))
         return DesktopHandoverResult(outcome, name: name)
     }
 }

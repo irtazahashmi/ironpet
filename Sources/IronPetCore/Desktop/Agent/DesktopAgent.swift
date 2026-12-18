@@ -1068,7 +1068,8 @@ package final class DesktopAgent {
         let context = await screen.handoverContext(with: DesktopHandoverWith(argument: call.args["with"]))
         if stopped { return DesktopToolResult(text: "stopped by the user", isError: true) }
         let note = memoryActions.isEmpty ? nil : memoryActions.joined(separator: "; ")
-        let outcome = await handOver(DesktopHandoverRequest(words: words, context: context, note: note))
+        let reason = Self.handOverReason(call.args["reason"])
+        let outcome = await handOver(DesktopHandoverRequest(words: words, context: context, note: note, reason: reason == "no reason given" ? nil : reason))
         timing.add("action hand_over", since: started, note: "\(outcome == .passed ? "passed" : "failed"), \(context == nil ? "no context" : "with context")")
         switch outcome {
         case .failed(let reason):
@@ -1080,7 +1081,7 @@ package final class DesktopAgent {
             shotOwed = false
             let summary = "Passed to \(name)"
             finished = summary
-            let line = "passed the request to \(name): \(Self.handOverReason(call.args["reason"]))"
+            let line = "passed the request to \(name): \(reason)"
             memoryActions.append(line)
             activity.action(line)
             return DesktopToolResult(text: "ok. The request is with \(name). Your part is over.", finished: summary, how: "handed over")
