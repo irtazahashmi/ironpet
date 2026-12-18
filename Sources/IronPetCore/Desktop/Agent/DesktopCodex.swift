@@ -310,9 +310,6 @@ package struct CodexDesktopProvider: DesktopModelProvider {
     /// The pictures of a screen block in the order the other providers send them: extras, then the current one.
     static func pictures(of screen: DesktopScreenBlock) -> [DesktopPicture] { screen.extras + (screen.picture.map { [$0] } ?? []) }
 
-    /// One request may take many more steps than a model that batches calls, because each call is its own turn.
-    package var turnLimit: Int? { 200 }
-
     package func warm() async { try? await server.start() }
 
     /// The Codex CLI reports no tokens to this loop, so each request is recorded with its model and time only.

@@ -53,10 +53,10 @@ final class DesktopReplyWatcherTests: XCTestCase {
         XCTAssertEqual(clock.elapsed, 60, accuracy: 0.5)
     }
 
-    func testTheLimitIsAtMost180AndAtLeast3() {
+    func testTheLimitIsAtLeast3AndHasNoUpperBound() {
         XCTAssertEqual(DesktopReplyWatcher.limit(from: nil), 60)
         XCTAssertEqual(DesktopReplyWatcher.limit(from: 120), 120)
-        XCTAssertEqual(DesktopReplyWatcher.limit(from: 900), 180)
+        XCTAssertEqual(DesktopReplyWatcher.limit(from: 900), 900)
         XCTAssertEqual(DesktopReplyWatcher.limit(from: 0), 3)
     }
 
@@ -194,8 +194,8 @@ final class DesktopReplyWaitAgentTests: XCTestCase {
         agent.makeProvider = { provider }
         _ = await agent.run(transcript: "ask", timing: DesktopTiming())
         guard case .results(let results, _) = try XCTUnwrap(provider.histories.last?.last) else { return XCTFail("no results") }
-        XCTAssertTrue(results.first?.outcome.text.hasPrefix("No reply: no new text appeared in 180 seconds.") == true, results.first?.outcome.text ?? "")
-        XCTAssertEqual(clock.elapsed, 180, accuracy: 1)
+        XCTAssertTrue(results.first?.outcome.text.hasPrefix("No reply: no new text appeared in 500 seconds.") == true, results.first?.outcome.text ?? "")
+        XCTAssertEqual(clock.elapsed, 500, accuracy: 1)
     }
     func testEscTwiceStopsTheWaitAndTheUsersInputDoesNotPauseIt() async {
         screen.textReads = [DesktopLines(app: "chat", lines: ["Old"])]

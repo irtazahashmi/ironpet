@@ -7,9 +7,6 @@ package enum DesktopEnding {
         case stopped
         /// No progress. `why` is one clause, such as "the same actions ran 3 times and nothing changed on screen".
         case stuck(why: String)
-        /// The user did not allow more spending, or did not answer.
-        case cost(String)
-        case turnLimit(Int)
         /// The provider failed. `message` is its error text.
         case failure(String)
     }
@@ -34,12 +31,6 @@ package enum DesktopEnding {
         case .stuck(let why):
             lead = place.isEmpty ? "I stopped because \(why)." : "I stopped at step \(place) because \(why)."
             headline = place.isEmpty ? "Stuck" : "Stuck at \(place)"
-        case .cost(let text):
-            lead = text
-            headline = place.isEmpty ? "Stopped, cost limit" : "Stopped at \(place)"
-        case .turnLimit(let count):
-            lead = "I stopped after \(count) steps."
-            headline = place.isEmpty ? "Step limit reached" : "Step limit at \(place)"
         case .failure(let message):
             lead = message.hasSuffix(".") ? message : message + "."
             headline = place.isEmpty ? "Something went wrong" : "Stopped at \(place)"

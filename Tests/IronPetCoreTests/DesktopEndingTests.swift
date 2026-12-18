@@ -19,11 +19,11 @@ final class DesktopEndingTests: XCTestCase {
     }
 
     func testWithoutStepsTheLastActionsAndTheLastTextAreUsed() {
-        let text = DesktopEnding.make(.turnLimit(120), steps: DesktopSteps(), recent: ["Opening shop.example", "Scrolling down", "Pressing “Next”", "Scrolling down"], lastText: "Still looking.")
-        XCTAssertTrue(text.summary.contains("120 steps"))
+        let text = DesktopEnding.make(.stopped, steps: DesktopSteps(), recent: ["Opening shop.example", "Scrolling down", "Pressing “Next”", "Scrolling down"], lastText: "Still looking.")
+        XCTAssertTrue(text.summary.hasPrefix("Stopped."))
         XCTAssertTrue(text.summary.contains("Scrolling down, Pressing “Next”, Scrolling down"), text.summary)
         XCTAssertTrue(text.summary.contains("Last I said: Still looking."))
-        XCTAssertEqual(text.headline, "Step limit reached")
+        XCTAssertEqual(text.headline, "Stopped")
     }
 
     func testWhenNothingRanThereIsNothingToContinue() {

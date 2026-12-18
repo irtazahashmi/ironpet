@@ -78,14 +78,14 @@ package enum DesktopHelperLog {
                        words: entry.request,
                        actions: entry.actions,
                        steps: entry.steps.map(\.line),
-                       ending: ending(entry),
+                       ending: ending(entry, minutes: minutes),
                        answer: entry.outcome == .running ? nil : entry.summary)
         }
     }
 
-    private static func ending(_ entry: DesktopActivity.Entry) -> String {
+    private static func ending(_ entry: DesktopActivity.Entry, minutes: Int) -> String {
         switch entry.outcome {
-        case .running: return "Running"
+        case .running: return minutes < 1 ? "Running" : "Running for \(minutes) min"
         case .done: return entry.handedTo.map { "Handed over to \($0)" } ?? "Done"
         case .failed:
             switch entry.shortfall {

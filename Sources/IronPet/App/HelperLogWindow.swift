@@ -115,9 +115,9 @@ struct HelperLogView: View {
         }
 
         private var color: Color {
+            if row.ending.hasPrefix("Running") { return .accentColor }
             switch row.ending {
             case "Failed": return .red
-            case "Running": return .accentColor
             case "Done": return .green
             default: return .secondary
             }

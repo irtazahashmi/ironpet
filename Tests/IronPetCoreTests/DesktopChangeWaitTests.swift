@@ -114,7 +114,7 @@ final class DesktopChangeWaitTests: XCTestCase {
         XCTAssertTrue(DesktopProgress.quiet.contains("wait_for_change"))
         XCTAssertTrue(DesktopHistory.answerTools.contains("wait_for_change"))
         XCTAssertEqual(DesktopStepTitle.title(for: call("wait_for_change")), "Waiting for a change")
-        XCTAssertTrue(DesktopAgentPrompt.system.contains("When the user asks you to keep doing something until it is done (play the whole game, go through every item), repeat act, wait_for_change and check within this request until the goal is reached, the user stops you, or you run out of steps. Never call done after one step to ask whether to go on."))
+        XCTAssertTrue(DesktopAgentPrompt.system.contains("There is one standing task: the user's request, changed only by update_task."))
         let names = DesktopAgentTools.all.map(\.name)
         XCTAssertEqual(names.firstIndex(of: "wait_for_change"), (names.firstIndex(of: "wait_for_reply") ?? -2) + 1)
     }

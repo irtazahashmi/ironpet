@@ -249,7 +249,8 @@ final class DesktopHandoverTests: XCTestCase {
         for text in [prompt, handOverText] {
             XCTAssertFalse(text.contains("mail, calendar"))
             XCTAssertFalse(text.contains("lunchtime"))
-            XCTAssertNil(text.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression), "no clock times")
+            // The standing-task paragraph gives one example time ("until 17:15"), so only the hand_over text must have none.
+            if text == handOverText { XCTAssertNil(text.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression), "no clock times") }
         }
     }
 

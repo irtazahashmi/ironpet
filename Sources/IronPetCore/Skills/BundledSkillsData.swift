@@ -248,7 +248,7 @@ A ref belongs to the last read of its window and works only while its element is
 
 ## Keys and addresses
 
-`desktop_do` also takes "until done" tasks, such as playing a whole game or going through a long list, in one call: its helper waits for the window to change and carries on. `desktop_activity` shows its waits.
+`desktop_do` also takes "until done" tasks, such as playing a whole game or going through a long list, in one call: its helper waits for the window to change and carries on. A task has no limit on steps or time and ends only when the helper says done or the user stops it, so `desktop_do` returns when its task ends and an "until" task can take long: tell the user that you handed it over. `desktop_activity` shows its waits.
 
 Prefer a ref action over a key. Use `desktop_key` when the app offers no element for what you need, such as a shortcut or moving through a list.
 

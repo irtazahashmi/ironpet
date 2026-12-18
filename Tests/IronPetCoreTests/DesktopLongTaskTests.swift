@@ -52,7 +52,6 @@ final class ScriptedProvider: DesktopModelProvider, @unchecked Sendable {
         var error: String?
     }
     var name = "Scripted model"
-    var turnLimit: Int?
     var script: (Int, [DesktopMessage]) -> Step
     private(set) var histories: [[DesktopMessage]] = []
     private(set) var screens: [DesktopScreenBlock] = []
@@ -229,7 +228,7 @@ final class DesktopLongTaskTests: XCTestCase {
 
     // MARK: S3, continue
 
-    private enum Way: CaseIterable { case escTwice, said, stuck, cost, turnLimit, providerError }
+    private enum Way: CaseIterable { case escTwice, said, stuck, providerError }
 
     /// Runs the shopping request until it ends at step 4 of 8 in the given way.
     private func stopAtStepFour(_ way: Way) async -> DesktopAgentResult {
@@ -242,14 +241,11 @@ final class DesktopLongTaskTests: XCTestCase {
                 default: step = .init(calls: [call("scroll", ["direction": "down", "amount": Double(index)])])
                 }
             }
-            if way == .cost { step.cost = 0.3 }
             return step
         }
         switch way {
         case .escTwice: shop.onPerform = { [self] _ in if shop.performed.count == 4 { agent.receive(.key(code: 53)); agent.receive(.key(code: 53)) } }
         case .said: shop.onPerform = { [self] _ in if shop.performed.count == 4 { agent.stop(reason: "you said stop") } }
-        case .cost: answers = [false]
-        case .turnLimit: agent.maxTurns = 4
         case .stuck, .providerError: break
         }
         return await run("put these in the cart")
@@ -395,63 +391,39 @@ final class DesktopLongTaskTests: XCTestCase {
         XCTAssertLessThan(largest.openAI, 60_000)
     }
 
-    // MARK: S6, spending
+    // MARK: S163, the cost notice informs and never asks
 
-    func testTheAgentAsksAtOneDollarThenAtTwoAndAYesGoesOn() async {
+    func testTheAgentSaysAtOneDollarThenAtTwoAndKeepsGoing() async {
+        var notices: [String] = []
+        agent.onCostNotice = { notices.append($0) }
         provider.replace { index, _ in index < 12 ? .init(calls: [self.press(index % 10 + 1), self.steps(["items": ["a", "b", "c", "d", "e", "f", "g", "h"], "done": [1, 2, 3, 4, 5]])], cost: 0.3)
             : .init(calls: [self.done("Finished.")], cost: 0.3) }
-        answers = [true, true, true]
         let result = await run("add everything")
-        XCTAssertEqual(result.kind, .done)
-        XCTAssertEqual(questions.first, "This has cost about $1.20 in 4 steps, 5 of 8 done. Keep going?")
-        XCTAssertEqual(questions.count, 3, "at $1, $2 and $3: \(questions)")
-        XCTAssertTrue(questions[1].hasPrefix("This has cost about $2.1"), questions[1])
+        XCTAssertEqual(result.kind, .done, result.summary)
+        XCTAssertTrue(questions.isEmpty, "no question is asked: \(questions)")
+        XCTAssertGreaterThanOrEqual(notices.count, 3, "at $1, $2 and $3: \(notices)")
+        XCTAssertEqual(notices.first, "This task has cost about $1.00 so far. Say stop to end it.")
+        XCTAssertTrue(notices[1].hasPrefix("This task has cost about $2.00"), notices[1])
     }
 
-    func testANoEndsWithWhatIsDoneAndContinueWorks() async {
-        provider.replace(shopping(items: eight)  { _ in .init(calls: [self.call("scroll", ["direction": "down"])]) })
-        let original = provider.script
-        provider.script = { index, history in var step = original(index, history); step.cost = 0.5; return step }
-        answers = [false]
-        let result = await run("put these in the cart")
-        XCTAssertEqual(result.kind, .failed)
-        XCTAssertTrue(result.resumable)
-        XCTAssertEqual(questions.count, 1)
-        XCTAssertTrue(result.summary.contains("did not want to spend more"), result.summary)
-        XCTAssertTrue(result.summary.contains("of 8 done"), result.summary)
-        XCTAssertEqual(provider.histories.count, 2, "no model turn ran after the no")
-        provider.replace { _, _ in .init(calls: [self.done("Carried on.")]) }
-        let second = await run("continue")
-        XCTAssertEqual(second.kind, .done)
-    }
-
-    func testNoAnswerCountsAsNo() async {
-        provider.replace { index, _ in .init(calls: [self.call("scroll", ["direction": "down", "amount": Double(index + 1)])], cost: 0.6) }
-        answers = []
-        let result = await run("scroll a lot")
-        XCTAssertEqual(result.kind, .failed)
-        XCTAssertEqual(questions.count, 1)
-    }
-
-    func testTokensWithNoPriceAskAtTheTokenStep() async {
-        XCTAssertEqual(agent.tokenStep, 1_500_000)
-        agent.tokenStep = 10_000
-        provider.replace { index, _ in index < 5 ? .init(calls: [self.call("scroll", ["direction": "down", "amount": Double(index + 1)])], usage: DesktopUsage(input: 4_000, output: 50))
-            : .init(calls: [self.done("ok")], usage: DesktopUsage(input: 4_000, output: 50)) }
-        answers = [true, true]
-        _ = await run("scroll")
-        XCTAssertEqual(questions.first, "This has used about 12 thousand tokens in 3 steps. Keep going?")
-    }
-
-    func testNoTokensAtAllAskAfterTheTurnStep() async {
-        XCTAssertEqual(agent.turnStep, 60)
-        agent.turnStep = 5
+    func testTokensWithNoPriceSayHowManyTokensAtEachStep() async {
+        var notices: [String] = []
+        agent.onCostNotice = { notices.append($0) }
         shop.filler = 2
-        provider.replace { index, _ in index < 7 ? .init(calls: [self.call("scroll", ["direction": "down", "amount": Double(index + 1)])]) : .init(calls: [self.done("ok")]) }
-        answers = [true]
+        provider.replace { index, _ in index < 5 ? .init(calls: [self.call("scroll", ["direction": "down", "amount": Double(index + 1)])], usage: DesktopUsage(input: 400_000, output: 50))
+            : .init(calls: [self.done("ok")], usage: DesktopUsage(input: 400_000, output: 50)) }
+        let result = await run("scroll")
+        XCTAssertEqual(result.kind, .done, result.summary)
+        XCTAssertTrue(questions.isEmpty)
+        XCTAssertEqual(notices.first, "This task has used about 1.6 million tokens so far. Say stop to end it.")
+    }
+
+    func testNoStepCountEverAsksOrStopsATaskThatKeepsChanging() async {
+        shop.filler = 2
+        provider.replace { index, _ in index < 130 ? .init(calls: [self.call("scroll", ["direction": "down", "amount": Double(index + 1)])]) : .init(calls: [self.done("ok")]) }
         let result = await run("scroll")
         XCTAssertEqual(result.kind, .done)
-        XCTAssertEqual(questions, ["This has taken 5 steps. Keep going?"])
+        XCTAssertTrue(questions.isEmpty)
     }
 
     func testAShortRequestIsNeverAsked() async {

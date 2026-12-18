@@ -56,7 +56,6 @@ package enum DesktopChangeWatcher {
     package static let interval: TimeInterval = 0.5
     package static let settle: TimeInterval = 1
     package static let defaultLimit: TimeInterval = 60
-    package static let maxLimit: TimeInterval = 180
     package static let minLimit: TimeInterval = 3
     package static let gridSize = 32
     package static let cellDelta = 16
@@ -128,9 +127,9 @@ package enum DesktopChangeWatcher {
         }
     }
 
-    /// The longest wait the model asked for, kept between 3 and 180 seconds. 60 when it gave none.
+    /// The longest wait the model asked for, at least 3 seconds and with no upper bound. 60 when it gave none.
     package static func limit(from value: Any?) -> TimeInterval {
-        min(maxLimit, max(minLimit, DesktopToolCall.number(value) ?? defaultLimit))
+        max(minLimit, DesktopToolCall.number(value) ?? defaultLimit)
     }
 
     /// Clocks and counters change by themselves, so digits do not count when lines are compared.

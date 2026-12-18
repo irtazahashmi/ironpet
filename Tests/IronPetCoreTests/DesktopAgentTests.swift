@@ -283,17 +283,14 @@ final class DesktopAgentTests: XCTestCase {
         XCTAssertTrue(results[0].outcome.isError)
     }
 
-    func testTheLoopStopsAfterOneHundredTwentyTurns() async {
-        // Each turn scrolls by another amount and the tree changes, so the progress check never stops it before the turn limit.
-        agent.turnStep = 1_000 // a provider that reports no tokens would be asked at 60 turns, which another test covers
-        provider = FakeProvider((0..<150).map { [call("scroll", ["direction": "down", "amount": Double($0 + 1)])] })
+    /// S158: no turn limit. Each turn scrolls by another amount and the tree changes, so the progress check never stops it.
+    func testTheLoopHasNoTurnLimit() async {
+        provider = FakeProvider((0..<500).map { [call("scroll", ["direction": "down", "amount": Double($0 + 1)])] } + [[done()]])
         var scrolls = 0
         screen.during = { [unowned self] _ in scrolls += 1; screen.tree = "Frontmost app: Chrome\n[1] button \"Submit review\"\nscrolled \(scrolls)" }
-        let result = await run("loop forever")
-        XCTAssertEqual(result.kind, .failed)
-        XCTAssertEqual(provider?.histories.count, 120)
-        XCTAssertTrue(result.resumable)
-        XCTAssertTrue(result.summary.contains("120 steps") && result.summary.contains("continue"), result.summary)
+        let result = await run("loop for a long time")
+        XCTAssertEqual(result.kind, .done)
+        XCTAssertEqual(provider?.histories.count, 501, "the request was still running at turn 500")
     }
 
     // MARK: Confirmation (S2)
@@ -569,13 +566,11 @@ final class DesktopAgentTests: XCTestCase {
         XCTAssertTrue(results.last?.outcome.text.contains("Nothing on the screen changed.") == true, results.last?.outcome.text ?? "")
     }
 
-    func testAtMostAsManyScreenshotsAsTheTurnLimit() async {
-        // Old pictures are dropped from the history, so the turn limit is the only picture limit.
-        agent.maxTurns = 8
+    func testNoScreenshotCallIsRefusedForACount() async {
         let shot = call("screenshot")
         provider = FakeProvider([Array(repeating: shot, count: 9), [done()]])
         screen.result = { call in call.name == "screenshot" ? DesktopToolResult(text: "shot", image: Data([1])) : DesktopToolResult(text: "ok") }
         _ = await run("look")
-        XCTAssertEqual(screen.performed.filter { $0.name == "screenshot" }.count, 8)
+        XCTAssertEqual(screen.performed.filter { $0.name == "screenshot" }.count, 9)
     }
 }

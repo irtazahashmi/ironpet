@@ -16,9 +16,9 @@ final class DesktopChangeWatcherTests: XCTestCase {
     }
 
     // S50
-    func testTheLimitIsClamped() {
+    func testTheLimitHasOnlyALowerBound() {
         let limits = [nil, 120, 900, 0, -5, "abc"].map { DesktopChangeWatcher.limit(from: $0) }
-        XCTAssertEqual(limits, [60, 120, 180, 3, 3, 60])
+        XCTAssertEqual(limits, [60, 120, 900, 3, 3, 60])
     }
 
     // S51

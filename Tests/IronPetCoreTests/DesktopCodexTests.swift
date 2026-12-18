@@ -253,9 +253,4 @@ final class DesktopCodexTests: XCTestCase {
         do { _ = try await turn.value; XCTFail("expected a cancellation") } catch is CancellationError {}
         try await waitFor(!process.sent(method: "turn/interrupt").isEmpty)
     }
-
-    func testTheLoopGetsMoreTurnsThanItsOwnLimitBecauseEachCallIsATurn() {
-        XCTAssertEqual(CodexDesktopProvider(model: "", server: DesktopCodexServer(launcher: FakeCodexLauncher(process: FakeCodexProcess()))).turnLimit, 200)
-        XCTAssertNil(OpenAIDesktopProvider(key: { nil }, transport: FakeTransport()).turnLimit)
-    }
 }

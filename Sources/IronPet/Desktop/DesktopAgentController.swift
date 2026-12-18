@@ -226,6 +226,7 @@ final class DesktopAgentController {
             service.drawAvoid = { [weak self] in MainActor.assumeIsolated { self?.cardArea() ?? [] } } // called from the main-actor screen
         }
         agent.onStatus = { [weak self] status in self?.working(status) }
+        agent.onCostNotice = { [weak self] text in self?.costNotice(text) }
         agent.onPresence = { [weak self] presence in
             self?.stepPresence = presence
             self?.refresh()
@@ -301,7 +302,7 @@ final class DesktopAgentController {
         if followUp != nil, !agent.isRunning { return closeFollowUp() }
         // A second press while listening live takes what was said as final, and the request starts at once.
         if let live, live.isListening { return live.endNow() }
-        if agent.isRunning { return stop("shortcut") }
+        if agent.isRunning { return stop("shortcut", by: .shortcut) }
         if recorder.isActive { return recorder.press() }
         turnModeOn()
     }
@@ -345,7 +346,7 @@ final class DesktopAgentController {
         escRelease?.cancel()
         escRelease = nil
         voice.stop()
-        stop(reason.tag)
+        stop(reason.tag, by: .modeOff(reason))
         closeFollowUp(force: true)
         if live != nil { endLive() }
         stopLiveMic(force: true)
@@ -466,11 +467,11 @@ final class DesktopAgentController {
             clearDrawing("Esc")
             return
         }
-        guard mode.isOn else { return stop("Esc") }
+        guard mode.isOn else { return stop("Esc", by: .esc) }
         switch mode.esc(at: Date()) {
         case .off: turnModeOff(.escTwice, alreadyOff: true)
         case .stopTask:
-            stop("Esc")
+            stop("Esc", by: .esc)
             escRelease?.cancel()
             escRelease = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64((DesktopMode.escWindow + 0.1) * 1_000_000_000))
@@ -923,14 +924,14 @@ final class DesktopAgentController {
     }
 
     /// Stops listening or acting. Nothing more runs, and a question that waits is answered no.
-    func stop(_ reason: String) {
+    func stop(_ reason: String, by: DesktopTask.Stopper = .voice) {
         clearDrawing(reason)
         stopEpoch += 1
         voice.stop()
         closeFollowUp()
         if recorder.isActive { recorder.cancel() }
         if live != nil, !mode.listens { endLive() }
-        agent.stop(reason: reason)
+        agent.stop(reason: reason, by: by)
         resolve(false)
         if !agent.isRunning { settle() }
         flameHome()
@@ -954,7 +955,7 @@ final class DesktopAgentController {
         if mode.isOn {
             turnModeOff(reason)
         } else {
-            stop(reason.tag)
+            stop(reason.tag, by: reason == .mainAgent ? .mainAgent : .helperX)
             closeFollowUp(force: true)
             if live != nil { endLive() }
             idleTask?.cancel()
@@ -1123,6 +1124,22 @@ final class DesktopAgentController {
             Task { [weak self] in try? await self?.voice.say(line) }
         }
         return notice.kind == .question ? 0 : hold
+    }
+
+    /// The running task passed another dollar. A notice card by the pet, said under the same rules as every other notice. It never asks
+    /// and never stops anything.
+    private func costNotice(_ text: String) {
+        guard model.card?.kind != .approval else { return }
+        let notice = DesktopRequestNotice(text: text, spoken: text, kind: .notice, closable: true)
+        let context = DesktopRequestNotice.SpeakContext(
+            speechOn: config().speech.canSpeak, quiet: quietReason() != nil, voiceModeActive: voiceModeActive(),
+            chatReading: chatVoice.isPlaying(), startedByChat: false)
+        let speaks = DesktopRequestNotice.speaks(notice, context: context)
+        let hold = DesktopRequestNotice.holdSeconds(kind: .notice, text: text, spokenSeconds: speaks ? DesktopRequestNotice.estimatedSeconds(of: text) : 0)
+        model.card = .notice(text)
+        cardUntil = Date().addingTimeInterval(hold)
+        refresh()
+        if speaks { Task { [weak self] in try? await self?.voice.say(text) } }
     }
 
     // MARK: The agent's state
