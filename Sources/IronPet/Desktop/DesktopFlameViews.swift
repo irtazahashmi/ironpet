@@ -3,8 +3,7 @@ import CoreGraphics
 import IronPetCore
 import SwiftUI
 
-/// The flame of the Lantern look as vector shapes: orange outside, a yellow core. One drawing serves the lantern, the capsule, the flying
-/// flame and the progress bar.
+/// The flame as a vector shape: orange outside, a yellow core. One drawing serves the avatar and the flying flame.
 struct FlameShape: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()
@@ -23,35 +22,13 @@ struct FlameShape: Shape {
 }
 
 struct TwoToneFlame: View {
-    var blue = false
-
     var body: some View {
         ZStack(alignment: .bottom) {
-            FlameShape().fill(LinearGradient(colors: blue ? [Color(red: 0.55, green: 0.75, blue: 1), Color(red: 0.2, green: 0.4, blue: 0.95)]
-                                                          : [Color(red: 1, green: 0.62, blue: 0.2), Color(red: 0.93, green: 0.36, blue: 0.1)],
+            FlameShape().fill(LinearGradient(colors: [Color(red: 1, green: 0.62, blue: 0.2), Color(red: 0.93, green: 0.36, blue: 0.1)],
                                              startPoint: .top, endPoint: .bottom))
-            FlameShape().fill(blue ? Color(red: 0.85, green: 0.93, blue: 1) : Color(red: 1, green: 0.9, blue: 0.45))
+            FlameShape().fill(Color(red: 1, green: 0.9, blue: 0.45))
                 .scaleEffect(0.5, anchor: .bottom).padding(.bottom, 1)
         }
-    }
-}
-
-/// Small flames that follow the voice: each stands at its own fraction of the level, so the row ripples with no timer.
-struct FlameRow: View {
-    var level: Double
-    var count = 6
-    var size: CGFloat = 14
-    private static let factors: [Double] = [0.55, 0.9, 0.7, 1.0, 0.62, 0.85]
-
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 2) {
-            ForEach(0..<count, id: \.self) { index in
-                let height = 0.3 + 0.7 * min(1, level * Self.factors[index % Self.factors.count] * 1.2)
-                TwoToneFlame().frame(width: size * 0.55, height: size * height)
-            }
-        }
-        .frame(height: size, alignment: .bottom)
-        .accessibilityHidden(true)
     }
 }
 
@@ -89,14 +66,13 @@ struct HeartShape: Shape {
     }
 }
 
-/// The helper's companion in the chosen shape, with the flame's two tones: orange outside, a yellow core, or blue for a pause.
+/// The helper's companion in the chosen shape, with the flame's two tones: orange outside, a yellow core.
 struct TwoToneCompanion: View {
     var companion: Config.DesktopCompanion
-    var blue = false
 
     var body: some View {
         switch companion {
-        case .flame: TwoToneFlame(blue: blue)
+        case .flame: TwoToneFlame()
         case .star: tones(StarShape())
         case .heart: tones(HeartShape())
         }
@@ -104,44 +80,41 @@ struct TwoToneCompanion: View {
 
     private func tones<S: Shape>(_ shape: S) -> some View {
         ZStack {
-            shape.fill(LinearGradient(colors: blue ? [Color(red: 0.55, green: 0.75, blue: 1), Color(red: 0.2, green: 0.4, blue: 0.95)]
-                                                   : [Color(red: 1, green: 0.62, blue: 0.2), Color(red: 0.93, green: 0.36, blue: 0.1)],
+            shape.fill(LinearGradient(colors: [Color(red: 1, green: 0.62, blue: 0.2), Color(red: 0.93, green: 0.36, blue: 0.1)],
                                       startPoint: .top, endPoint: .bottom))
-            shape.fill(blue ? Color(red: 0.85, green: 0.93, blue: 1) : Color(red: 1, green: 0.9, blue: 0.45)).scaleEffect(0.5)
+            shape.fill(Color(red: 1, green: 0.9, blue: 0.45)).scaleEffect(0.5)
         }
     }
 }
 
-/// The companion beside the pet. Each shape grows with the flame's height and keeps the flame's states: low, follows the voice, steady,
-/// blue when paused, an unlit outline when failed.
-struct CompanionDrawing: View {
+/// The avatar's body: the companion in the chosen shape at one fixed size, lit, or an unlit grey outline when it failed. The body never
+/// follows the voice.
+struct AvatarBody: View {
     var companion: Config.DesktopCompanion
-    var flame: DesktopFlame
+    var look: DesktopAvatarLook
+
+    /// The body's size. One value for every look.
+    static func size(_ companion: Config.DesktopCompanion) -> CGSize {
+        companion == .flame ? CGSize(width: 16, height: 24) : CGSize(width: 22, height: 22)
+    }
 
     var body: some View {
-        let lit = flame.mode != .out && flame.mode != .hidden
-        let blue = flame.mode == .blue
-        let size: CGSize = companion == .flame
-            ? CGSize(width: 14, height: 8 + 18 * flame.height)
-            : CGSize(width: 12 + 14 * flame.height, height: 12 + 14 * flame.height)
-        ZStack(alignment: .bottom) {
-            if lit {
-                TwoToneCompanion(companion: companion, blue: blue).frame(width: size.width, height: size.height)
-                    .shadow(color: (blue ? Color.blue : Color.orange).opacity(0.8), radius: 3 + 4 * flame.height)
-            } else {
-                outline(size: CGSize(width: 14, height: 18))
-            }
+        let size = Self.size(companion)
+        if look == .failed {
+            outline.frame(width: size.width, height: size.height)
+        } else {
+            TwoToneCompanion(companion: companion).frame(width: size.width, height: size.height)
+                .shadow(color: Color.orange.opacity(0.8), radius: 5)
         }
-        .frame(width: 36, height: 44, alignment: .bottom)
     }
 
     @ViewBuilder
-    private func outline(size: CGSize) -> some View {
+    private var outline: some View {
         let style = StrokeStyle(lineWidth: 1.5)
         switch companion {
-        case .flame: FlameShape().stroke(Color.gray.opacity(0.7), style: style).frame(width: size.width, height: size.height)
-        case .star: StarShape().stroke(Color.gray.opacity(0.7), style: style).frame(width: 18, height: 18)
-        case .heart: HeartShape().stroke(Color.gray.opacity(0.7), style: style).frame(width: 18, height: 18)
+        case .flame: FlameShape().stroke(Color.gray.opacity(0.7), style: style)
+        case .star: StarShape().stroke(Color.gray.opacity(0.7), style: style)
+        case .heart: HeartShape().stroke(Color.gray.opacity(0.7), style: style)
         }
     }
 }

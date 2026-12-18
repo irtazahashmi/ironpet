@@ -26,16 +26,21 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertFalse(window.isOpen(at: t0.addingTimeInterval(DesktopMicWindow.grace + 1)))
     }
 
-    func testACallClosesTheMicAndTheModeResumesByItself() async {
+    func testACallTurnsTheModeOffAndItStaysOffAfterwards() async {
         var mode = DesktopMode()
-        XCTAssertEqual(mode.quiet("a call"), .none, "off means nothing to suspend")
+        XCTAssertEqual(mode.quiet("a call"), .none, "off means nothing to turn off")
         mode.turnOn()
-        XCTAssertEqual(mode.quiet("a call"), .suspended("a call"))
+        XCTAssertEqual(mode.quiet(nil), .none)
+        XCTAssertTrue(mode.isOn)
+        XCTAssertEqual(mode.quiet("a call"), .off("a call"))
+        XCTAssertFalse(mode.isOn)
         XCTAssertFalse(mode.listens)
-        XCTAssertTrue(mode.isOn, "still on, only quiet")
-        XCTAssertEqual(mode.quiet("a call"), .none)
-        XCTAssertEqual(mode.quiet(nil), .resumed)
-        XCTAssertTrue(mode.listens)
+        XCTAssertEqual(mode.quiet(nil), .none, "the end of the call does not turn it back on")
+        XCTAssertFalse(mode.isOn)
+        mode.turnOn()
+        XCTAssertEqual(mode.quiet("a meeting recording"), .off("a meeting recording"))
+        mode.turnOn()
+        XCTAssertEqual(mode.quiet("a locked screen"), .off("a locked screen"))
     }
 
     func testOneEscStopsTheTaskAndTwoTurnTheModeOff() async {
@@ -93,7 +98,7 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertTrue(guardrail.isEcho("the file is saved", at: later.addingTimeInterval(1)))
     }
 
-    func testTryAgainStopsBeingACommandOnceTheCapsuleIsGone() async {
+    func testTryAgainStopsBeingACommandOnceTheFailedLookIsGone() async {
         makeAgent()
         agent.retryActive = true
         XCTAssertEqual(agent.hear("try again"), .retry)
@@ -127,7 +132,7 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertEqual(stopped, 0)
     }
 
-    func testTryAgainWorksOnlyWhileTheFailedCapsuleShows() async {
+    func testTryAgainWorksOnlyWhileTheFailedLookShows() async {
         makeAgent()
         XCTAssertEqual(agent.hear("try again"), .request("try again"), "a normal sentence in any other state")
         agent.retryActive = true
@@ -138,12 +143,10 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertEqual(DesktopInterrupt.classify("try again"), .none)
     }
 
-    func testTheFailedCapsuleOffersTheVoiceRetry() async {
-        let failed = DesktopCapsule.make(presence: .failed, title: "I couldn't find the Send button", micOpen: true, canRetry: true)
-        XCTAssertEqual(failed.micRow, "or say try again")
-        XCTAssertEqual(failed.buttons.map(\.title), ["Try again", "Close"])
-        let noRetry = DesktopCapsule.make(presence: .failed, title: "x", micOpen: true, canRetry: false)
-        XCTAssertNotEqual(noRetry.micRow, "or say try again")
+    func testAFailureCardAndTheFailedLookKeepTheVoiceRetryAvailable() async {
+        // The controller sets `retryActive` while the Failed look shows, so the spoken "try again" stays a command for the card's 6 s.
+        XCTAssertEqual(DesktopAvatarHold.seconds(.failed), 6)
+        XCTAssertEqual(DesktopAvatarLook.look(presence: .failed, agentThinking: false, result: .failed, modeOn: true, micOpen: true), .failed)
     }
 
     // MARK: A locked Mac
