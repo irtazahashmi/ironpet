@@ -2291,6 +2291,20 @@ extension DesktopService {
         deps.ax.menuBarItems(including: targetApp()).filter { checkApp($0.app) == nil }
     }
 
+    /// The failure for a menu bar name that matches nothing: the closest names, every item found and the hint. Built in steps because a
+    /// long string sum inside the queue closure is too slow for the Linux compiler to type-check.
+    private static func menuBarMissMessage(query: String, closest: [String], items: [DesktopMenuBarItem]) -> String {
+        var message: String = "no menu bar item matches \"" + query + "\"."
+        if !closest.isEmpty { message += " The closest are: " + closest.joined(separator: ", ") + "." }
+        let found: [String] = items.map { $0.app.name + " - " + $0.title }
+        if found.isEmpty {
+            message += " No menu bar items were found."
+        } else {
+            message += " Found: " + found.joined(separator: ", ") + "."
+        }
+        return message + " " + menuBarMissHint
+    }
+
     package static let menuBarMissHint = "Not in the menu bar list. Find the icon in the current screen picture and click_at it."
 
     /// Opens a menu bar item by a tolerant name and reads its menu, or the popover it opened. When several items match, nothing opens.
@@ -2309,10 +2323,7 @@ extension DesktopService {
             case .none(let closest):
                 let hint = closest.map { "\(items[$0].app.name) - \(items[$0].title)" }
                 note("no menu bar item matches" + (hint.isEmpty ? "" : "; closest: " + hint.joined(separator: ", ")))
-                let found = items.map { "\($0.app.name) - \($0.title)" }
-                return .failure(Failure(message: "no menu bar item matches \"\(query)\"." + (hint.isEmpty ? "" : " The closest are: " + hint.joined(separator: ", ") + ".")
-                    + (found.isEmpty ? " No menu bar items were found." : " Found: " + found.joined(separator: ", ") + ".")
-                    + " " + Self.menuBarMissHint))
+                return .failure(Failure(message: Self.menuBarMissMessage(query: query, closest: hint, items: items)))
             case .ambiguous(let indexes):
                 let hint = indexes.map { "\(items[$0].app.name) - \(items[$0].title)" }
                 note("several match: " + hint.joined(separator: ", "))
