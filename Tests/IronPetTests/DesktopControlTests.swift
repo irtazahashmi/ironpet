@@ -246,6 +246,7 @@ final class FakeAX: DesktopAX {
         if frontPid != nil { frontPid = app.pid }
     }
     var systemKeyPoster: DesktopSystemKeyPoster?
+    var volumeReader: DesktopVolumeReader?
     var frontReads = 0
     var infos: [DesktopProcessInfo]?
     func processInfos() -> [DesktopProcessInfo] {

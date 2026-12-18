@@ -70,6 +70,10 @@ package struct DesktopConversation {
             return describing(call.name, url)
         case "key":
             return describing(call.name, call.args["combo"] as? String)
+        case "system_key":
+            // The key and the count, never the level.
+            let count = DesktopToolCall.int(call.args["count"]).map { " x\($0)" } ?? ""
+            return describing(call.name, ((call.args["name"] as? String) ?? "") + count)
         case "scroll":
             return describing(call.name, call.args["direction"] as? String)
         default:

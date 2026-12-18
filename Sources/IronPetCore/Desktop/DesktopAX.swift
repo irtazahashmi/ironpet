@@ -88,6 +88,8 @@ package protocol DesktopAX: AnyObject {
     func activate(_ app: CaptureApp)
     /// Key events for the whole system, for the two shortcuts the system handles itself (`DesktopSystemKeys`). Nil when the adapter cannot.
     var systemKeyPoster: DesktopSystemKeyPoster? { get }
+    /// Reads the output volume, for the answer of a volume key. Nil when the adapter cannot.
+    var volumeReader: DesktopVolumeReader? { get }
     /// The running processes with what choosing among several of one app needs.
     func processInfos() -> [DesktopProcessInfo]
     /// Why the last picture of a window or display failed, in a few words, or nil when it is not known.
@@ -133,6 +135,7 @@ extension DesktopAX {
     package func setDate(_ date: Date, on element: DesktopElement) -> Bool { false }
     package func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool { a === b }
     package var systemKeyPoster: DesktopSystemKeyPoster? { nil }
+    package var volumeReader: DesktopVolumeReader? { nil }
     package var lastScreenshotProblem: String? { nil }
     package func processInfos() -> [DesktopProcessInfo] {
         let front = frontmostApp()

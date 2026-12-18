@@ -95,8 +95,10 @@ package enum DesktopAgentTools {
         DesktopToolDef(name: "focus", description: "Give keyboard focus to an element by id.", properties: ["id": elementID], required: ["id"]),
         DesktopToolDef(name: "type_text", description: "Type text with the keyboard into whatever has focus. submit=true presses Return after.",
                        properties: ["text": ["type": "string"], "submit": ["type": "boolean"], "needs_confirmation": confirm], required: ["text"]),
-        DesktopToolDef(name: "key", description: "Press a key combination, for example \"cmd+t\", \"cmd+l\", \"return\", \"esc\", \"ctrl+tab\", \"down\". cmd+tab and cmd+` go to the whole system and switch apps or windows: read the screen after them.",
+        DesktopToolDef(name: "key", description: "Press a key combination in the front app, for example \"cmd+t\", \"cmd+l\", \"return\", \"esc\", \"ctrl+tab\", \"down\". The key goes to that app only. f1 to f12 are plain function keys for that app: they never change volume, brightness or media. For those, Spotlight, Mission Control and switching apps use system_key.",
                        properties: ["combo": ["type": "string"], "needs_confirmation": confirm], required: ["combo"]),
+        DesktopToolDef(name: "system_key", description: "Press a key the Mac itself handles, not one app: volume_up, volume_down, mute, brightness_up, brightness_down, play_pause, next_track, previous_track, app_switcher (Cmd+Tab), spotlight, mission_control. count repeats volume and brightness keys, 1 to 16; one press is a sixteenth of the range, about 6%. After a volume key the result gives the real level: tell the user that number. Needs no front app.",
+                       properties: ["name": ["type": "string", "enum": DesktopSystemKeyAction.names], "count": ["type": "integer"]], required: ["name"]),
         DesktopToolDef(name: "scroll", description: "Scroll the page or a scroll area. amount is in pages (default 1).",
                        properties: ["direction": ["type": "string", "enum": ["up", "down", "left", "right"]],
                                     "amount": ["type": "number"], "id": ["type": "integer", "description": "scroll area id; omit for the main one"]],
@@ -181,8 +183,9 @@ package enum DesktopAgentPrompt {
     - Otherwise you get the new tree after your calls. Continue until the request is done, then call done with one short sentence.
     - Other windows and menu bar apps only when the request needs them: list_windows, then read_window or screenshot with window (ids belong to their own window), \
     and menu_bar for menu bar apps and menus. Ask the user when several items match.
+    - Volume, brightness, music playback, Spotlight and Mission Control: system_key, never key. Say the level it reports.
     - To bring a window to the front use focus_window with its handle from list_windows. "My other window" of an app with exactly two windows is the one not in front: \
-    use focus_window with other_of, no question. Listed titles include the browser profile. open_app for a whole app. cmd+tab and cmd+` through key only when asked for them.
+    use focus_window with other_of, no question. Listed titles include the browser profile. open_app for a whole app. system_key app_switcher and key cmd+` only when asked for them.
     - When open_app or focus_window fails, say plainly in done that it did not open or switch, and why. Never report it as done.
     - A control that only shows on hover: hover over its row or element, then read the new tree. A context menu: show_menu. An element may list \"actions:\" such as ShowMenu or Increment.
     - When a result says nothing changed on screen, the press or click did not work. Try another way or tell the user, do not report it as done.

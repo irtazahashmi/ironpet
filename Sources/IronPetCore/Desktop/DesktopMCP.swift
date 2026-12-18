@@ -68,7 +68,7 @@ package enum DesktopMCP {
              "inputSchema": ["type": "object", "properties": ["ref": ref], "required": ["ref"]]],
             ["name": "desktop_key",
              "description": "Press a key or key combo in an app, as the keyboard would: return, tab, escape, space, delete, the arrows, home, end, pageup, pagedown, f1 to f12, a letter, digit or punctuation key, "
-                + "with modifiers cmd, shift, opt and ctrl joined by \"+\", such as \"cmd+l\" or \"shift+tab\". The key goes to the app's focused element, so focus the right one first with desktop_focus. "
+                + "with modifiers cmd, shift, opt and ctrl joined by \"+\", such as \"cmd+l\" or \"shift+tab\". The key goes to the app's focused element, so focus the right one first with desktop_focus. f1 to f12 are function keys for that app and never change volume, brightness or media. "
                 + "The app's window is raised if it is not in front. Cmd+Tab and Cmd+backtick are the exception: they go to the whole system and switch apps or windows, so read the screen after them. For text use desktop_type: this tool sends one key at a time. Cmd+Return, Cmd+Q and Cmd+W always wait for the user's approval.\n\n" + guide,
              "inputSchema": ["type": "object",
                              "properties": ["app": text("The app, by name or bundle id"), "key": text("Such as return, escape, cmd+l, shift+tab, cmd+shift+t"),

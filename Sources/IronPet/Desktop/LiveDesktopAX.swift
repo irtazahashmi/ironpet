@@ -85,6 +85,7 @@ final class LiveDesktopAX: DesktopAX {
     }
 
     var systemKeyPoster: DesktopSystemKeyPoster? { LiveSystemKeyPoster.shared }
+    var volumeReader: DesktopVolumeReader? { LiveOutputVolume.shared }
 
     var lastScreenshotProblem: String? { ScreenOCR.lastProblem }
 
@@ -550,24 +551,43 @@ final class LiveSystemPointer: DesktopPointerDriver {
     }
 }
 
-/// Key events for the whole system, for Cmd+Tab and Cmd+backtick, which the system handles itself and never hands to one app. Every event
+/// Key events for the whole system: Cmd+Tab and Cmd+backtick through `key`, and the fixed list of `system_key` (volume, brightness and
+/// media keys, Spotlight, Mission Control, the app switcher), which the system handles itself and never hands to one app. Every event
 /// carries `DesktopInputGuard.ownEventMarker`, so the input guard does not take the sequence for the user.
 final class LiveSystemKeyPoster: DesktopSystemKeyPoster {
     static let shared = LiveSystemKeyPoster()
 
     private let source = CGEventSource(stateID: .privateState)
 
+    /// Builds one event, and posts nothing. A media key is an `NSSystemDefined` event of subtype 8 whose `data1` holds the NX key code
+    /// and the down or up state.
+    static func cgEvent(for event: DesktopSystemKeyEvent, source: CGEventSource?) -> CGEvent? {
+        let cg: CGEvent?
+        switch event.kind {
+        case .media:
+            cg = NSEvent.otherEvent(with: .systemDefined, location: .zero,
+                                    modifierFlags: NSEvent.ModifierFlags(rawValue: DesktopSystemKeys.mediaFlags(down: event.down)),
+                                    timestamp: 0, windowNumber: 0, context: nil, subtype: 8,
+                                    data1: DesktopSystemKeys.mediaData1(code: event.keyCode, down: event.down), data2: -1)?.cgEvent
+        case .modifier, .key:
+            cg = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(event.keyCode), keyDown: event.down)
+            if event.kind == .modifier { cg?.type = .flagsChanged }
+            cg?.flags = CGEventFlags(rawValue: UInt64(event.flags.rawValue))
+        }
+        cg?.setIntegerValueField(.eventSourceUserData, value: event.marker)
+        return cg
+    }
+
     func post(_ events: [DesktopSystemKeyEvent]) -> Bool {
         for event in events {
-            guard let cg = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(event.keyCode), keyDown: event.down) else { return false }
-            if event.kind == .modifier { cg.type = .flagsChanged }
-            cg.flags = CGEventFlags(rawValue: event.flags.rawValue)
-            cg.setIntegerValueField(.eventSourceUserData, value: event.marker)
+            guard let cg = Self.cgEvent(for: event, source: source) else { return false }
             cg.post(tap: .cghidEventTap)
             Thread.sleep(forTimeInterval: 0.03)
         }
-        // The switcher commits when Cmd goes up and the app takes the front a moment later.
-        Thread.sleep(forTimeInterval: 0.3)
+        // The switcher commits when Cmd goes up and the app takes the front a moment later. Media presses need no wait.
+        if events.contains(where: { $0.kind == .modifier || $0.keyCode == DesktopSystemKeys.missionControlCode }) {
+            Thread.sleep(forTimeInterval: 0.3)
+        }
         return true
     }
 }

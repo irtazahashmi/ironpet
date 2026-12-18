@@ -249,6 +249,7 @@ A ref belongs to the last read of its window and works only while its element is
 
 Prefer a ref action over a key. Use `desktop_key` when the app offers no element for what you need, such as a shortcut or moving through a list.
 
+- `desktop_key` cannot change the volume, the brightness or media playback, and cannot open Spotlight or Mission Control: f1 to f12 are plain function keys for that app. Ask `desktop_do` ("turn the volume down") for those; its helper presses the system keys and reports the real level.
 - `desktop_key` takes `app`, `key` and optionally `window`. A key is lowercase names joined by `+`: `return`, `tab`, `escape`, `space`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `f1` to `f12`, a letter, digit or punctuation mark, and the modifiers `cmd`, `shift`, `opt`, `ctrl`. Examples: `return`, `shift+tab`, `cmd+l`, `cmd+shift+t`.
 - The key goes to the element that has the keyboard focus, so call `desktop_focus` first when it matters. The app is brought to the front if it is not. One call sends one key. For text use `desktop_type`.
 - Approval. `cmd+return`, `cmd+q` and `cmd+w` always wait for the user. `return` and any `cmd` combo also wait when the focused window title or focused element says send, pay, delete, submit or buy. Letters, `tab`, `escape` and the arrows never ask. If the user declines, do not look for another key to do the same thing.

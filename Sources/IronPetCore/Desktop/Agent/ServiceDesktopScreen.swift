@@ -250,6 +250,8 @@ package final class ServiceDesktopScreen: DesktopScreen {
         if ["list_windows", "read_window", "menu_bar", "focus_window"].contains(call.name) || (call.name == "screenshot" && (args["window"] != nil || args["display"] != nil)) {
             return await windowsTool(call)
         }
+        // A system key goes to the whole system: no front app, no window check.
+        if call.name == "system_key" { return await systemKeyTool(call) }
         if let problem = windowMismatch(call) { return fail(problem) }
         if call.name == "capture" { return await captureTool(call) }
         guard let front = service.frontApp() else {
@@ -612,6 +614,16 @@ package final class ServiceDesktopScreen: DesktopScreen {
     }
 
     // MARK: Calling the service
+
+    private func systemKeyTool(_ call: DesktopToolCall) async -> DesktopToolResult {
+        switch await service.systemKey(call.args["name"] as? String ?? "", count: DesktopToolCall.int(call.args["count"])) {
+        case .failure(let failure): return DesktopToolResult(text: "error: \(failure.message)", isError: true, how: "system key")
+        case .success(let output):
+            var text = "done"
+            if case .value(let value) = output, let info = value as? [String: Any], let said = info["text"] as? String { text = said }
+            return DesktopToolResult(text: text, how: "system key")
+        }
+    }
 
     private enum Call {
         case tool(String, [String: Any])

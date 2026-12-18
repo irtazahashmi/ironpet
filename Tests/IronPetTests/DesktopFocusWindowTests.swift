@@ -15,6 +15,17 @@ final class FakePoster: DesktopSystemKeyPoster {
     }
 }
 
+/// A scripted output volume: each read returns the next value, and the last one repeats.
+final class FakeVolumeReader: DesktopVolumeReader {
+    var reads: [DesktopOutputVolume?]
+    private(set) var readCount = 0
+    init(_ reads: [DesktopOutputVolume?]) { self.reads = reads }
+    func outputVolume() -> DesktopOutputVolume? {
+        defer { readCount += 1 }
+        return reads[min(readCount, reads.count - 1)]
+    }
+}
+
 /// Bringing one window to the front (S125, S126), Cmd+Tab and Cmd+backtick (S127) and the open_app choice of a process (S138), on a
 /// synthetic Mac that has one browser process with two windows and a second process of the same bundle id.
 @MainActor

@@ -6,6 +6,8 @@ package struct DesktopSystemKeyEvent: Equatable {
         /// A modifier key going down or up. The Mac adapter posts it as a flags-changed event.
         case modifier
         case key
+        /// A media or brightness key (`NSSystemDefined`, subtype 8). `keyCode` holds the NX key code and `flags` is empty.
+        case media
     }
 
     package var kind: Kind
@@ -32,10 +34,13 @@ package protocol DesktopSystemKeyPoster: AnyObject {
     func post(_ events: [DesktopSystemKeyEvent]) -> Bool
 }
 
-/// The two shortcuts the system handles itself, so a key posted to one app never reaches them: the app switcher and the window switcher
-/// of the front app. Every other key stays with one app's process.
+/// The keys the system handles itself, so a key posted to one app never reaches them: the app switcher and the window switcher of the
+/// front app (`key` sends these two), and the fixed list of `DesktopSystemKeyAction` (`system_key`). Every other key stays with one
+/// app's process.
 package enum DesktopSystemKeys {
     package static let commandCode: UInt16 = 55
+    package static let spaceCode: UInt16 = 49
+    package static let missionControlCode: UInt16 = 160
     package static let tabCode: UInt16 = 48
     package static let backtickCode: UInt16 = 50
 
@@ -47,13 +52,24 @@ package enum DesktopSystemKeys {
     /// Cmd down, the key down, the key up, Cmd up. The system switches when Cmd goes up.
     package static func sequence(for stroke: DesktopKeyStroke) -> [DesktopSystemKeyEvent] {
         guard isSystemWide(stroke) else { return [] }
-        return [
-            DesktopSystemKeyEvent(kind: .modifier, keyCode: commandCode, down: true, flags: .maskCommand),
-            DesktopSystemKeyEvent(kind: .key, keyCode: stroke.keyCode, down: true, flags: .maskCommand),
-            DesktopSystemKeyEvent(kind: .key, keyCode: stroke.keyCode, down: false, flags: .maskCommand),
-            DesktopSystemKeyEvent(kind: .modifier, keyCode: commandCode, down: false, flags: []),
+        return chord(modifier: commandCode, flag: .maskCommand, key: stroke.keyCode)
+    }
+
+    /// The modifier goes down, the key goes down and up, the modifier goes up.
+    static func chord(modifier: UInt16, flag: DesktopKeyFlags, key: UInt16) -> [DesktopSystemKeyEvent] {
+        [
+            DesktopSystemKeyEvent(kind: .modifier, keyCode: modifier, down: true, flags: flag),
+            DesktopSystemKeyEvent(kind: .key, keyCode: key, down: true, flags: flag),
+            DesktopSystemKeyEvent(kind: .key, keyCode: key, down: false, flags: flag),
+            DesktopSystemKeyEvent(kind: .modifier, keyCode: modifier, down: false, flags: []),
         ]
     }
+
+    /// The `data1` of a media key event: the NX key code in the high half, 0xA00 for down and 0xB00 for up in the low half.
+    package static func mediaData1(code: UInt16, down: Bool) -> Int { (Int(code) << 16) | ((down ? 0xA : 0xB) << 8) }
+
+    /// The modifier flags a media key event carries: 0xA00 for down and 0xB00 for up.
+    package static func mediaFlags(down: Bool) -> UInt { down ? 0xA00 : 0xB00 }
 
     package static let afterNote = "Sent to the whole system, so another app may be in front now. The next action reads the front app first."
 }

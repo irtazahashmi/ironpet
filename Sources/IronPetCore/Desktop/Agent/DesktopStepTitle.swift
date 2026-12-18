@@ -26,6 +26,11 @@ package enum DesktopStepTitle {
             if secure { return "Filling in a field" }
             return shown.isEmpty ? "Editing the text" : "Editing \u{201C}\(shown)\u{201D}"
         case "read_text": return "Reading the text"
+        case "system_key":
+            switch DesktopSystemKeyAction.parse(call.args["name"] as? String ?? "") {
+            case .success(let action): return Self.title(for: action)
+            case .failure: return "Pressing a key"
+            }
         case "key":
             let combo = clean(call.args["combo"] as? String ?? "")
             return combo.isEmpty ? "Pressing a key" : "Pressing \(combo)"
@@ -57,6 +62,22 @@ package enum DesktopStepTitle {
         var host = String(text[..<end])
         if host.hasPrefix("www.") { host.removeFirst(4) }
         return clean(host)
+    }
+
+    static func title(for action: DesktopSystemKeyAction) -> String {
+        switch action {
+        case .volumeUp: return "Turning the volume up"
+        case .volumeDown: return "Turning the volume down"
+        case .mute: return "Muting or unmuting"
+        case .brightnessUp: return "Turning the brightness up"
+        case .brightnessDown: return "Turning the brightness down"
+        case .playPause: return "Playing or pausing"
+        case .nextTrack: return "Next track"
+        case .previousTrack: return "Previous track"
+        case .appSwitcher: return "Switching app"
+        case .spotlight: return "Opening Spotlight"
+        case .missionControl: return "Opening Mission Control"
+        }
     }
 
     private static func clean(_ text: String) -> String {

@@ -70,6 +70,8 @@ package final class DesktopService: @unchecked Sendable {
         package var recorder: DesktopRecorder = IdleDesktopRecorder()
         /// Waits between the privacy checks of a recording. A test replaces it to move `now` instead of waiting.
         package var recordingSleep: (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }
+        /// Waits between the reads of the output volume after a volume key. A test replaces it with a no-op.
+        package var settleWait: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
     }
 
     /// An element of the last read of a window.
@@ -2250,7 +2252,7 @@ extension DesktopService {
         }
     }
 
-    fileprivate func markSwitchPending() { switchLock.lock(); switchPending = true; switchLock.unlock() }
+    func markSwitchPending() { switchLock.lock(); switchPending = true; switchLock.unlock() }
 
     /// After a system-wide Cmd+Tab or Cmd+backtick the front app may be another one. The next action reads it first, and an app the
     /// privacy rules refuse stops the action. The check repeats until the front app is allowed.
