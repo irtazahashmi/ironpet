@@ -19,13 +19,22 @@ final class DesktopAgentController {
     private lazy var chipPanel = DesktopCardPanel(model: model, onClose: { [weak self] in self?.taskChipClosed() })
     private var chipTask: DesktopTask?
     private var chipTimer: Task<Void, Never>?
-    private let marker = DesktopMarker()
+    let marker = DesktopMarker()
     private let ink = DesktopInk()
-    private lazy var avatar = DesktopAvatarPanel(model: model)
+    lazy var avatar = DesktopAvatarPanel(model: model)
     /// The avatar is hopping back into the pet, so nothing shows it again until it has gone.
     private var avatarLeaving = false
     /// The user closed the helper (the x) or the main agent did (`desktop_helper_stop`). It stays hidden until the next request.
     private var dismissal = DesktopHelperDismissal()
+    /// Desktop mode was turned off and nothing has started since: no flame, no label and no avatar show, only the off notice by the pet
+    /// (`DesktopHelperVisibility`, S282). A new request or the mode coming on again clears it.
+    private var modeOffHides = false
+    private func helperRequestStarted() {
+        dismissal.requestStarted()
+        modeOffHides = false
+    }
+    /// Whether the avatar may show now: the look allows it, the user did not close it, and the mode was not just turned off.
+    private var avatarMayShow: Bool { dismissal.showsAvatar(look: model.look) && !modeOffHides }
     /// The Done look plays before an open microphone shows the Listening look.
     private var playingDone = false
     /// The frame of the element being acted on (Cocoa coordinates), so the card stays off it.
@@ -324,7 +333,7 @@ final class DesktopAgentController {
             return startListening()
         }
         // Voice mode holds the microphone: starting desktop mode ends it.
-        dismissal.requestStarted()
+        helperRequestStarted()
         mode.turnOn()
         quietWatch.reset()
         micWindow.persistent = true
@@ -363,6 +372,7 @@ final class DesktopAgentController {
         agent.triggers?.clearSession()
         micWindow.persistent = false
         model.modeOn = false
+        hideHelperForModeOff()
         modeWatch?.cancel()
         modeWatch = nil
         escRelease?.cancel()
@@ -379,6 +389,8 @@ final class DesktopAgentController {
         model.result = nil
         clearCard()
         _ = endRequest(.modeOff(reason, taskRunning: taskRunning))
+        // The off notice stays by the pet with no flame, also when the avatar was not on screen to leave.
+        if !avatar.isVisible { presentHeldCard() }
         leaveAvatar()
         agent.clearCaptures()
     }
@@ -460,6 +472,7 @@ final class DesktopAgentController {
         agent.triggers?.clearSession()
         micWindow.persistent = false
         model.modeOn = false
+        hideHelperForModeOff()
         modeWatch?.cancel()
         modeWatch = nil
         escRelease?.cancel()
@@ -565,7 +578,7 @@ final class DesktopAgentController {
     }
 
     private func startListening() {
-        dismissal.requestStarted()
+        helperRequestStarted()
         started = Date()
         timing = DesktopTiming(started: started)
         transcribingSince = nil
@@ -1107,7 +1120,7 @@ final class DesktopAgentController {
 
     private func begin(_ transcript: String, timing: DesktopTiming, gate: DesktopActionGate? = nil) -> Task<DesktopAgentResult, Never>? {
         guard let task = agent.start(transcript: transcript, timing: timing, gate: gate) else { return nil }
-        dismissal.requestStarted()
+        helperRequestStarted()
         // Every request this controller starts is the user's voice, except the chat's, which `runForChat` marks right after.
         agent.requestFromUser = true
         clearDrawing("next request")
@@ -1147,7 +1160,8 @@ final class DesktopAgentController {
     private func endRequest(_ outcome: DesktopRequestOutcome?, startedByChat: Bool = false) -> TimeInterval {
         screenFeed?.taskEnded()
         guard let outcome else { return 0 }
-        statusState(.ended(outcome.reason, check: outcome.check))
+        // A mode that went off shows no label: its notice is a card by the pet (S283).
+        if case .modeOff = outcome.reason { clearStatus() } else { statusState(.ended(outcome.reason, check: outcome.check)) }
         guard let notice = DesktopEndNotice.notice(for: outcome) else { return 0 }
         let context = DesktopEndNotice.SpeakContext(
             speechOn: config().speech.canSpeak, quiet: quietReason() != nil, voiceModeActive: voiceModeActive(),
@@ -1283,7 +1297,7 @@ final class DesktopAgentController {
         lastPetFrame = pet
         marker.setCompanion(companion, home: DesktopAvatarPanel.restingPoint(of: spot))
         if !avatarLeaving {
-            if dismissal.showsAvatar(look: model.look) { avatar.show(near: petFrame(), popped: false) } else { leaveAvatar() }
+            if avatarMayShow { avatar.show(near: petFrame(), popped: false) } else { leaveAvatar() }
         }
         cardPanel.labelFrame = marker.statusScreenFrame
         chipPanel.labelFrame = marker.statusScreenFrame
@@ -1391,21 +1405,31 @@ final class DesktopAgentController {
         avatar.hide(animated: true) { [weak self] in
             guard let self else { return }
             self.avatarLeaving = false
-            // A card still in its hold stays by the pet after the avatar has gone, and clears when the hold ends.
-            if self.cardHolding, let card = self.model.card {
-                let pet = self.petFrame()
-                let spot = self.avatar.spot(near: pet)
-                self.cardPanel.present(card, near: Self.cgRect(spot.frame), side: spot.side, pet: pet, avoid: nil)
-                self.cardClearTask?.cancel()
-                let wait = max(0.1, self.cardUntil.timeIntervalSinceNow)
-                self.cardClearTask = Task { [weak self] in
-                    try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-                    if !Task.isCancelled { self?.clearCard() }
-                }
-            }
+            self.presentHeldCard()
             // Desktop mode came back on while the avatar was leaving: it stays.
-            if self.dismissal.showsAvatar(look: self.model.look) { self.refresh() } else { self.goIdle() }
+            if self.avatarMayShow { self.refresh() } else { self.goIdle() }
         }
+    }
+
+    /// A card still in its hold stays by the pet with no avatar, and clears when the hold ends.
+    private func presentHeldCard() {
+        guard cardHolding, let card = model.card else { return }
+        let pet = petFrame()
+        let spot = avatar.spot(near: pet)
+        cardPanel.present(card, near: Self.cgRect(spot.frame), side: spot.side, pet: pet, avoid: nil)
+        cardClearTask?.cancel()
+        let wait = max(0.1, cardUntil.timeIntervalSinceNow)
+        cardClearTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+            if !Task.isCancelled { self?.clearCard() }
+        }
+    }
+
+    /// The mode went off: the label and the flame go at once, and a label text that is still waiting its 0.6 s is dropped (S283, S284).
+    private func hideHelperForModeOff() {
+        modeOffHides = true
+        clearStatus()
+        marker.hide()
     }
 
     /// The end of a request's look: the avatar goes back to listening while the mode or an open microphone listens, else into the pet.
@@ -1483,6 +1507,7 @@ final class DesktopAgentController {
     /// It costs no model call and no screenshot, and the setting hides every text, the action texts included.
     private func statusState(_ state: DesktopStatusState) {
         guard config().desktopControl.showStatusLabel else { return clearStatus() }
+        guard !modeOffHides else { return }
         statusStep = state
         guard let text = DesktopStatusLabel.text(for: state) else { return }
         var immediate = false
@@ -1495,7 +1520,7 @@ final class DesktopAgentController {
     /// events came in (S290, S291).
     private func drawStatus() {
         let setting = config().desktopControl.showStatusLabel
-        guard setting else { return clearStatus() }
+        guard setting, !modeOffHides else { return clearStatus() }
         guard let text = DesktopStatusModel.make(look: model.look, step: statusStep, modeOn: mode.isOn, setting: setting),
               text != statusModelText else { return }
         offerStatus(text, immediate: false)
@@ -1510,7 +1535,7 @@ final class DesktopAgentController {
             statusDueTask?.cancel()
             statusDueTask = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: UInt64(max(0, due.timeIntervalSinceNow) * 1_000_000_000) + 20_000_000)
-                guard !Task.isCancelled, let self else { return }
+                guard !Task.isCancelled, let self, !self.modeOffHides else { return }
                 if let next = self.statusThrottle.due(at: Date()) { self.marker.setStatus(next) }
             }
         }
