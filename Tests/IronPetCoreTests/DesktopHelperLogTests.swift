@@ -72,6 +72,33 @@ final class DesktopHelperLogTests: XCTestCase {
         XCTAssertEqual(list.map(\.id), rows(activity).map(\.id), "stable between reads")
     }
 
+    // S69
+    func testDroppedSentencesAreRowsMergedByTime() {
+        let activity = make()
+        func decision(_ ago: TimeInterval, _ text: String, _ source: VoiceGateDecision.Source, _ confidence: Float, _ outcome: VoiceGateDecision.Outcome) -> VoiceGateDecision {
+            VoiceGateDecision(at: now.addingTimeInterval(-ago), source: source, text: text,
+                              verdict: VoiceGateVerdict(basis: .model, label: .noise, confidence: confidence), outcome: outcome)
+        }
+        let log = VoiceGateLog()
+        log.record(decision(8 * 60, "Bon app\u{00E9}tit", .helper, 0.91, .dropped))
+        log.record(decision(4 * 60, "the weather", .voiceMode, 0.90, .dropped))
+        log.record(decision(3 * 60, "open Safari", .helper, 0.10, .sent))
+        log.record(decision(2 * 60, "Mm-hmm.", .helper, 0.97, .dropped))
+        let list = DesktopHelperLog.rows(from: activity.entries(limit: DesktopActivity.maxEntries, at: now),
+                                         dropped: log.droppedHelperSentences(at: now), now: now, timeZone: utc, locale: us)
+        XCTAssertEqual(list.map(\.words), ["close the tab", "why did the build fail", "Mm-hmm.", "click Merge", "Bon app\u{00E9}tit", "open Calendar"])
+        let dropped = list.filter { $0.ending.hasPrefix("Dropped") }
+        XCTAssertEqual(dropped.map(\.ending), ["Dropped by the voice gate (noise 0.97)", "Dropped by the voice gate (noise 0.91)"])
+        XCTAssertTrue(dropped.allSatisfy { $0.source == "Spoken" && $0.actions.isEmpty && $0.answer == nil })
+        XCTAssertEqual(Set(list.map(\.id)).count, list.count)
+    }
+
+    func testTheS46RowsStandWithNoDroppedSentences() {
+        let activity = make()
+        XCTAssertEqual(DesktopHelperLog.rows(from: activity.entries(limit: 20, at: now), dropped: [], now: now, timeZone: utc, locale: us),
+                       rows(activity))
+    }
+
     func testNoEntriesNoRows() {
         XCTAssertEqual(rows(DesktopActivity()), [])
     }

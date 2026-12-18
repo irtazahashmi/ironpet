@@ -74,7 +74,7 @@ struct HelperLogView: View {
                     }
                 }
             }
-            Text("Shows the last 20 requests from the past hour. The log is kept in memory and ends when ironpet quits.")
+            Text("The last hour, up to 20 requests and the sentences the voice gate dropped. ironpet keeps them in memory only, so they are gone when it quits.")
                 .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(12)

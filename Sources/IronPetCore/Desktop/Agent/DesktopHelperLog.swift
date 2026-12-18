@@ -34,6 +34,32 @@ package enum DesktopHelperLog {
 
     /// At most 20 rows, running first and then the newest finished.
     package static func rows(from entries: [DesktopActivity.Entry], now: Date, timeZone: TimeZone = .current, locale: Locale = .current) -> [Row] {
+        rows(from: entries, dropped: [], now: now, timeZone: timeZone, locale: locale)
+    }
+
+    /// The requests plus the sentences the voice gate dropped, as rows: running first, then every finished request and dropped sentence,
+    /// newest first. At most 20 requests and 20 dropped sentences.
+    package static func rows(from entries: [DesktopActivity.Entry], dropped: [VoiceGateDecision], now: Date,
+                             timeZone: TimeZone = .current, locale: Locale = .current) -> [Row] {
+        let requests = requestRows(from: entries, now: now, timeZone: timeZone, locale: locale)
+        guard !dropped.isEmpty else { return requests }
+        var style = Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: timeZone)
+        style.timeZone = timeZone
+        var stamped: [(at: Date, row: Row, running: Bool)] = []
+        for (entry, row) in zip(entries.prefix(DesktopActivity.maxEntries), requests) { stamped.append((entry.at, row, entry.outcome == .running)) }
+        for (index, decision) in dropped.prefix(20).enumerated() {
+            let minutes = max(0, Int(now.timeIntervalSince(decision.at) / 60))
+            let noise = decision.verdict?.confidence.map { String(format: "%.2f", Double($0)) }
+            let ending = noise.map { "Dropped by the voice gate (noise \($0))" } ?? "Dropped by the voice gate"
+            stamped.append((decision.at, Row(id: "gate-\(Int(decision.at.timeIntervalSince1970 * 1000))-\(index)", source: "Spoken",
+                                              time: decision.at.formatted(style), ago: minutes == 0 ? "just now" : "\(minutes) min ago",
+                                              words: decision.text, actions: [], ending: ending, answer: nil), false))
+        }
+        let running = stamped.filter(\.running), rest = stamped.filter { !$0.running }.sorted { $0.at > $1.at }
+        return (running + rest).map(\.row)
+    }
+
+    private static func requestRows(from entries: [DesktopActivity.Entry], now: Date, timeZone: TimeZone, locale: Locale) -> [Row] {
         var style = Date.FormatStyle(date: .omitted, time: .shortened, locale: locale, timeZone: timeZone)
         style.timeZone = timeZone
         var seen: [String: Int] = [:]

@@ -578,8 +578,12 @@ enum PreviewRenderer {
             DesktopHelperLog.Row(id: "1", source: "Spoken", time: "2:41 PM", ago: "just now", words: "close the tab", actions: [], ending: "Running", answer: nil),
             DesktopHelperLog.Row(id: "2", source: "Spoken", time: "2:40 PM", ago: "1 min ago", words: "why did the build fail",
                                  actions: ["passed the request to Bunny: needs an answer"], ending: "Handed over to Bunny", answer: "Passed to Bunny"),
+            DesktopHelperLog.Row(id: "d1", source: "Spoken", time: "2:39 PM", ago: "2 min ago", words: "Mm-hmm.", actions: [],
+                                 ending: "Dropped by the voice gate (noise 0.97)", answer: nil),
             DesktopHelperLog.Row(id: "3", source: "Sent by the main agent", time: "2:36 PM", ago: "5 min ago", words: "click Merge in the open PR",
                                  actions: ["press \"Merge\""], ending: "Failed", answer: "No Merge button."),
+            DesktopHelperLog.Row(id: "d2", source: "Spoken", time: "2:33 PM", ago: "8 min ago", words: "Bon appétit", actions: [],
+                                 ending: "Dropped by the voice gate (noise 0.91)", answer: nil),
             DesktopHelperLog.Row(id: "4", source: "Spoken", time: "2:29 PM", ago: "12 min ago", words: "open Calendar",
                                  actions: ["open_app \"Calendar\"", "press \"Today\""], ending: "Done", answer: "Opened.")]
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {

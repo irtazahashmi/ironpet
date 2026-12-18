@@ -146,6 +146,8 @@ final class DesktopAgentController {
     private var micWatch: Task<Void, Never>?
     /// Counts the stops (Esc, the shortcut, the x). A follow-up request that waited for the old run to end checks it before it starts.
     private var stopEpoch = 0
+    /// The sentences of the open microphone go through the voice gate one after another, so a slow model answer never reorders them.
+    private var sentenceTask: Task<Void, Never>?
     /// Parakeet is loaded, so a press can listen live. False until the first warm-up ends, since the first load compiles the model.
     private var liveReady = false
     private var liveWarming = false
@@ -611,6 +613,12 @@ final class DesktopAgentController {
     private func startHeldRequest(_ text: String, gate: DesktopActionGate) async -> DesktopAgentResult {
         for _ in 0..<100 where agent.isRunning && !gate.dropped { try? await Task.sleep(nanoseconds: 20_000_000) }
         guard !gate.dropped else { return DesktopAgentResult(kind: .ignored, path: "dropped", summary: "You kept talking.") }
+        // The first sentence of the session goes through the voice gate too. A noise is no request, and the session ends as it does for
+        // any sentence the helper did not hear as one.
+        guard await agent.gateRequest(text) else {
+            _ = await gate.wait()
+            return DesktopAgentResult(kind: .ignored, path: gate.dropped ? "dropped" : "voice gate", summary: "Heard no request.")
+        }
         guard let task = begin(text, timing: timing, gate: gate) else { return DesktopAgentResult(kind: .failed, path: "error", summary: "The desktop agent is busy.") }
         return await task.value
     }
@@ -720,7 +728,16 @@ final class DesktopAgentController {
 
     /// A finished sentence from the open microphone.
     private func sentence(_ text: String, heardAt: Date) {
-        let heard = agent.hear(text, heardAt: heardAt, path: "sentence")
+        let previous = sentenceTask
+        sentenceTask = Task { [weak self] in
+            await previous?.value
+            guard let self else { return }
+            let heard = await self.agent.hearGated(text, heardAt: heardAt, path: "sentence")
+            self.handleHeard(heard, text: text)
+        }
+    }
+
+    private func handleHeard(_ heard: DesktopHeard, text: String) {
         // A question the helper left on its card is answered, or no longer the point, once the user says the next sentence.
         if heard != .ignored {
             sharing.userWordsHeard(isEcho: false)

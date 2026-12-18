@@ -33,6 +33,10 @@ package final class SpokenMessageRecorder: ObservableObject {
     package var resumeSpeech: () -> Void = {}
     /// The on-device classifier that tells a request from noise. Without a model, any real word counts as a request.
     package var voiceGate = VoiceGate()
+    /// Called with every decision of the gate: a held reply that stopped or went on, a message that was sent or dropped. A clip that
+    /// a newer one replaced reports nothing.
+    package var onGateDecision: (VoiceGateDecision) -> Void = { _ in }
+    package var now: () -> Date = { Date() }
     /// Whether the microphone may be used. The Mac one asks the system.
     package var microphoneAllowed: () async -> Bool = { false }
     package var makeMic: () -> ConversationListening = { UnsupportedConversationMic() }
@@ -287,9 +291,13 @@ package final class SpokenMessageRecorder: ObservableObject {
         Task { [weak self] in
             let text = try? await clip.text()
             let stops: Bool
-            if let self, let text { stops = await voiceGate.stopsReply(text) } else { stops = false }
+            var verdict: VoiceGateVerdict?
+            if let self, let text { verdict = await voiceGate.verdict(text); stops = verdict?.stopsReply ?? false } else { stops = false }
             guard let self, current == generation, token == holdToken, holding, state == .listening else { return }
             pendingChecks -= 1
+            if let text, let verdict {
+                onGateDecision(VoiceGateDecision(at: now(), source: .voiceMode, text: text, verdict: verdict, outcome: stops ? .replyStopped : .replyResumed))
+            }
             if stops {
                 releaseHold(resume: false)
                 stopSpeech()
@@ -451,11 +459,14 @@ package final class SpokenMessageRecorder: ObservableObject {
             let text = parts.joined(separator: " ")
             // A held reply stops for a request and goes on otherwise. Without a held reply, only clear noise is dropped.
             let sent: Bool
-            if wasHolding { sent = await voiceGate.stopsReply(text) } else { sent = await voiceGate.sends(text) }
+            let verdict = await voiceGate.verdict(text)
+            if wasHolding { sent = verdict.stopsReply } else { sent = verdict.sends }
             guard current == generation else {
                 if wasHolding { resumeSpeech() }
                 return
             }
+            let outcome: VoiceGateDecision.Outcome = wasHolding ? (sent ? .replyStopped : .replyResumed) : (sent ? .sent : .dropped)
+            onGateDecision(VoiceGateDecision(at: now(), source: .voiceMode, text: text, verdict: verdict, outcome: outcome))
             if wasHolding { if sent { stopSpeech() } else { resumeSpeech() } }
             guard sent else {
                 // Noise, a cough or a filler: nothing to send and nothing to say. Listening goes on.

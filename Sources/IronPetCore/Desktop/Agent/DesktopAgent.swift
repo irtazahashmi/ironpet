@@ -100,6 +100,9 @@ package final class DesktopAgent {
     package var askingMain: Bool { mainAsker?.pending == true }
     /// A short line for the pill while the request runs.
     package var onStatus: (String) -> Void = { _ in }
+    /// The one voice gate of the app, shared with voice mode, and the log of its decisions.
+    package var voiceGate = VoiceGate()
+    package var gateLog: VoiceGateLog?
     package var onState: (State) -> Void = { _ in }
     /// Where the timing table goes. The app writes it to ironpet's log.
     package var writeLog: (String) -> Void = { _ in }
@@ -338,15 +341,27 @@ package final class DesktopAgent {
     /// While a question waits, only a clear yes or no answers it. With nothing running, the sentence is a new request.
     /// `heardAt` is when its words were first heard, so a sentence that was decoded late is still judged by when it was said.
     package func hear(_ text: String, heardAt: Date? = nil, path: String = "hear") -> DesktopHeard {
+        guard let screened = screenSentence(text, heardAt: heardAt, path: path) else { return .ignored }
+        return act(on: text, arrived: screened.arrived, main: screened.main)
+    }
+
+    /// The checks before a sentence counts: the app's own voice, a phantom transcript, the filter and a sentence with no word. Nil when
+    /// the sentence is ignored.
+    private func screenSentence(_ text: String, heardAt: Date?, path: String) -> (arrived: Date, main: DesktopMainAnswer?)? {
         speechInProgress = false
         let arrived = now()
         // The app's own voice through the speakers is never a request, an interruption or an answer.
-        if echo.isEcho(text, from: (heardAt ?? arrived).addingTimeInterval(-DesktopEchoGuard.lag), to: arrived, path: path) { return .ignored }
+        if echo.isEcho(text, from: (heardAt ?? arrived).addingTimeInterval(-DesktopEchoGuard.lag), to: arrived, path: path) { return nil }
         // An answer to the main agent's question is the one thing "okay" may be. "thank you" and "you" stay blocked: Whisper writes them for silence.
         let main = state == .confirming ? nil : mainAnswer(for: text, running: state != .idle)
-        guard !Self.phantoms.contains(DesktopFastPath.normalize(text)) || main != nil, acceptsSentence(text) else { return .ignored }
+        guard !Self.phantoms.contains(DesktopFastPath.normalize(text)) || main != nil, acceptsSentence(text) else { return nil }
         // A filler or a sound with no word is not talking over the voice.
-        guard TranscriptCleanup.hasWords(text) else { return .ignored }
+        guard TranscriptCleanup.hasWords(text) else { return nil }
+        return (arrived, main)
+    }
+
+    /// What a sentence that passed the checks does: stops, pauses, answers, queues or starts a request.
+    private func act(on text: String, arrived: Date, main: DesktopMainAnswer?) -> DesktopHeard {
         // The user talks over the agent's voice: it stops at once.
         if echo.isSpeaking { onBargeIn() }
         let kind = DesktopInterrupt.classify(text, retryActive: retryActive)
@@ -406,6 +421,52 @@ package final class DesktopAgent {
                 return .queued
             }
         }
+    }
+
+    // MARK: The voice gate on the helper's microphone
+
+    /// Why a sentence skips the voice gate, or nil when it goes through it. The words that run or stop the helper must never wait for the
+    /// model: it labels a bare "wait" as noise.
+    func gateBypass(_ text: String, main: DesktopMainAnswer?) -> String? {
+        if DesktopInterrupt.classify(text, retryActive: retryActive) != .none { return "stop or wait word" }
+        if state == .confirming { return "approval waiting" }
+        if main != nil { return "answer to the main agent" }
+        if countingDown { return "rule countdown" }
+        if hasPhraseRule(text) { return "voice rule phrase" }
+        if fastPath.parse(text, last: lastCalls) != nil { return "known command" }
+        return nil
+    }
+
+    private func recordGate(_ text: String, verdict: VoiceGateVerdict?, outcome: VoiceGateDecision.Outcome) {
+        gateLog?.record(VoiceGateDecision(at: now(), source: .helper, text: text, verdict: verdict, outcome: outcome))
+    }
+
+    /// `hear` behind the voice gate: a sentence the model is sure is noise ("Yeah.", a food label read aloud) is dropped before the
+    /// helper sees it. A bypass goes straight to the helper with no `await` first, so a "stop" is never late.
+    package func hearGated(_ text: String, heardAt: Date? = nil, path: String = "hear") async -> DesktopHeard {
+        guard let screened = screenSentence(text, heardAt: heardAt, path: path) else { return .ignored }
+        if let reason = gateBypass(text, main: screened.main) {
+            recordGate(text, verdict: nil, outcome: .bypassed(reason))
+            return act(on: text, arrived: screened.arrived, main: screened.main)
+        }
+        let verdict = await voiceGate.verdict(text)
+        guard verdict.sends else {
+            recordGate(text, verdict: verdict, outcome: .dropped)
+            return .ignored
+        }
+        recordGate(text, verdict: verdict, outcome: .sent)
+        return act(on: text, arrived: screened.arrived, main: screened.main)
+    }
+
+    /// The gate for the first sentence of a live session, which starts a request. True when it may start.
+    package func gateRequest(_ text: String) async -> Bool {
+        if let reason = gateBypass(text, main: nil) {
+            recordGate(text, verdict: nil, outcome: .bypassed(reason))
+            return true
+        }
+        let verdict = await voiceGate.verdict(text)
+        recordGate(text, verdict: verdict, outcome: verdict.sends ? .sent : .dropped)
+        return verdict.sends
     }
 
     /// What a spoken sentence does in the main agent's chat, or nil when it is not an answer. A short sentence that is no screen command

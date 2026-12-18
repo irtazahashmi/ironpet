@@ -77,6 +77,21 @@ final class DesktopActivityTests: XCTestCase {
     }
 
     // S48
+    // S70
+    func testTheHelperLogAddsTheGateLogsDroppedSentences() {
+        let activity = DesktopActivity()
+        activity.start(request: "open Calendar", source: .voice, at: start)
+        activity.finish(kind: .done, summary: "Opened.", at: start)
+        let log = VoiceGateLog()
+        log.record(VoiceGateDecision(at: start.addingTimeInterval(30), source: .helper, text: "Mm-hmm.",
+                                     verdict: VoiceGateVerdict(basis: .model, label: .noise, confidence: 0.97), outcome: .dropped))
+        let withLog = api(activity: activity, now: start.addingTimeInterval(120))
+        XCTAssertEqual(withLog.helperLog().map(\.words), ["open Calendar"], "without a gate log there are no dropped rows")
+        withLog.gateLog = log
+        XCTAssertEqual(withLog.helperLog().map(\.words), ["Mm-hmm.", "open Calendar"])
+        XCTAssertEqual(withLog.helperLog().first?.ending, "Dropped by the voice gate (noise 0.97)")
+    }
+
     func testTheHelperLogReadsTheSameActivityAlsoWhenDesktopControlIsOff() {
         let activity = DesktopActivity()
         activity.start(request: "open Calendar", source: .voice, at: start)

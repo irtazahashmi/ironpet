@@ -768,6 +768,47 @@ final class SpokenMessageRecorderTests: XCTestCase {
         }
     }
 
+    // S68
+    func testEveryDecisionOfTheGateIsReportedOnce() async {
+        var decisions: [VoiceGateDecision] = []
+        recorder.onGateDecision = { decisions.append($0) }
+        // The pet reads: noise lets the reply go on, a command stops it.
+        for (probs, text, outcome) in [([0.02, 0.03, 0.95] as [Float], "the weather is nice", VoiceGateDecision.Outcome.replyResumed),
+                                       ([0.95, 0.03, 0.02], "stop reading", .replyStopped)] {
+            var speaking = true
+            let counts = Counts()
+            _ = gated(probs)
+            wire(counts, speaking: { speaking }, stops: { speaking = false })
+            messages = []
+            decisions = []
+            recorder.cancel()
+            recorder.speechEnded()
+            await listen()
+            mic.startTalking()
+            mic.finishTalking(text)
+            await settle()
+            elapse?()
+            await settle()
+            XCTAssertEqual(decisions.filter { $0.source == .voiceMode && $0.outcome == outcome }.count, 1, "\(text): \(decisions)")
+            XCTAssertEqual(decisions.first?.text, text)
+        }
+        // The pet is quiet: noise 0.95 is dropped, 0.60 is sent.
+        for (probs, outcome) in [([0.02, 0.03, 0.95] as [Float], VoiceGateDecision.Outcome.dropped), ([0.20, 0.20, 0.60], .sent)] {
+            _ = gated(probs)
+            wire(Counts(), speaking: { false })
+            decisions = []
+            recorder.cancel()
+            await listen()
+            mic.startTalking()
+            mic.finishTalking("the weather is nice")
+            await settle()
+            elapse?()
+            await settle()
+            XCTAssertEqual(decisions.map(\.outcome), [outcome], "\(probs)")
+            XCTAssertEqual(decisions.first?.verdict?.label, probs[2] > 0.9 || probs[2] == 0.60 ? .noise : nil)
+        }
+    }
+
     func testWithoutAModelARealWordStopsTheReply() async {
         var speaking = true
         let counts = Counts()

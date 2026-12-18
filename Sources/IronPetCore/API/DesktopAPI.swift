@@ -29,6 +29,8 @@ package final class DesktopAPI {
     /// What the desktop agent did lately. The app sets it.
     package var activity: DesktopActivity?
     package var now: () -> Date = { Date() }
+    /// What the voice gate decided lately, for the Helper log.
+    package var gateLog: VoiceGateLog?
 
     package var enabled: Bool { settings.config.desktopControl.enabled }
 
@@ -71,9 +73,10 @@ package final class DesktopAPI {
     /// The rows of Settings → Desktop agent → Helper log: the same requests `desktop_activity` reads, newest first, whether or not
     /// Desktop control is on, because the log only reads what already ran.
     package func helperLog() -> [DesktopHelperLog.Row] {
-        guard let activity else { return [] }
         let now = now()
-        return DesktopHelperLog.rows(from: activity.entries(limit: DesktopActivity.maxEntries, at: now), now: now)
+        guard let activity else { return DesktopHelperLog.rows(from: [], dropped: gateLog?.droppedHelperSentences(at: now) ?? [], now: now) }
+        return DesktopHelperLog.rows(from: activity.entries(limit: DesktopActivity.maxEntries, at: now),
+                                     dropped: gateLog?.droppedHelperSentences(at: now) ?? [], now: now)
     }
 
     private static let offMessage = "Desktop control is off. The user turns it on in ironpet Settings under Screen."

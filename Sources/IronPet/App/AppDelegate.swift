@@ -5,6 +5,7 @@ import IronPetKit
 import SwiftUI
 import Carbon
 import Combine
+import OSLog
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
@@ -147,6 +148,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var petStateLog: PetStateLog?
     /// The Mac chat window's state, on top of `ChatAPI`. Built with the API.
     var chatModel: ChatViewModel!
+    /// One voice gate and one log of its decisions, shared by voice mode and the desktop helper.
+    private lazy var voiceGate = CoreMLVoiceGate.bundled()
+    private lazy var voiceGateLog: VoiceGateLog = {
+        let log = VoiceGateLog()
+        let logger = Logger(subsystem: "ironpet", category: "voice-gate")
+        log.onRecord = { decision in
+            logger.notice("\(VoiceGateLog.line(for: decision), privacy: .public): \"\(decision.text, privacy: .private)\"")
+        }
+        return log
+    }()
     private lazy var logWindow = AutomationLogWindow(api: { [weak self] in self?.api?.automations })
     private lazy var helperLogWindow = HelperLogWindow(api: { [weak self] in self?.api?.desktop })
     /// Moves the automation clock in test mode (`POST /test/automations/advance`). Zero otherwise.
@@ -817,7 +828,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // still queued.
         controller.recorder.isSpeaking = { [weak self] in self?.chat.speech.isSpeaking ?? false }
         controller.recorder.stopSpeech = { [weak self] in self?.chat.speech.stop() }
-        controller.recorder.voiceGate = CoreMLVoiceGate.bundled()
+        controller.recorder.voiceGate = voiceGate
+        controller.recorder.onGateDecision = { [weak self] in self?.voiceGateLog.record($0) }
         controller.recorder.pauseSpeech = { [weak self] in (self?.chat.speech as? SpeechPlayer)?.pause() }
         controller.recorder.resumeSpeech = { [weak self] in (self?.chat.speech as? SpeechPlayer)?.resume() }
         chat.onSpokenTurnEnded = { [weak controller] failed in controller?.turnEnded(failed: failed) }
@@ -1218,6 +1230,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         api.desktop?.isAskingMain = { [weak self] in self?.desktopAgent?.isAskingMain ?? false }
         api.desktop?.isLocked = { WakeWordController.screenLocked() }
         api.desktop?.activity = desktopAgent?.agent.activity
+        desktopAgent?.agent.voiceGate = voiceGate
+        desktopAgent?.agent.gateLog = voiceGateLog
+        api.desktop?.gateLog = voiceGateLog
         api.desktop?.triggerStore = desktopAgent?.agent.triggers
         settingsModel.desktop = api.desktop
         settingsModel.showHelperLog = { [weak self] in

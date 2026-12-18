@@ -11,6 +11,32 @@ final class VoiceGateTests: XCTestCase {
 
     private func gate(_ probs: [Float]) -> VoiceGate { VoiceGate(classifier: Stub(answer: .success(probs))) }
 
+    // S63
+    func testTheVerdictNamesTheLabelTheConfidenceAndTheBasis() async {
+        let none = await gate([0.99, 0, 0.01]).verdict("um")
+        XCTAssertEqual(none, VoiceGateVerdict(basis: .noWords))
+        XCTAssertFalse(none.sends)
+        XCTAssertFalse(none.stopsReply)
+        let noise = await gate([0.02, 0.03, 0.95]).verdict("the weather is nice")
+        XCTAssertEqual(noise.basis, .model)
+        XCTAssertEqual(noise.label, .noise)
+        XCTAssertEqual(noise.confidence, 0.95)
+        XCTAssertFalse(noise.sends)
+        XCTAssertFalse(noise.stopsReply)
+        let command = await gate([0.93, 0.03, 0.04]).verdict("open Safari")
+        XCTAssertTrue(command.sends)
+        XCTAssertTrue(command.stopsReply)
+        let weak = await gate([0.30, 0.30, 0.40]).verdict("open Safari")
+        XCTAssertTrue(weak.sends)
+        XCTAssertFalse(weak.stopsReply)
+        let throwing = await VoiceGate(classifier: Stub(answer: .failure(Down()))).verdict("open Safari")
+        XCTAssertEqual(throwing, VoiceGateVerdict(basis: .noModel))
+        let missing = await VoiceGate().verdict("open Safari")
+        XCTAssertEqual(missing.basis, .noModel)
+        XCTAssertTrue(missing.sends)
+        XCTAssertTrue(missing.stopsReply)
+    }
+
     func testACommandOrQuestionAtTheThresholdStopsTheReply() async {
         let command = await gate([0.89, 0.05, 0.06]).stopsReply("stop reading")
         let question = await gate([0.02, 0.95, 0.03]).stopsReply("what time is it")
