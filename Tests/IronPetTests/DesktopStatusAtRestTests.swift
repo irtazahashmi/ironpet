@@ -7,7 +7,7 @@ import XCTest
 final class DesktopStatusAtRestTests: XCTestCase {
     private func marker(home: CGPoint? = CGPoint(x: 400, y: 400)) -> DesktopMarker {
         let marker = DesktopMarker()
-        marker.setCompanion(.flame, home: home)
+        marker.setFlame(at: home)
         return marker
     }
 
@@ -30,7 +30,7 @@ final class DesktopStatusAtRestTests: XCTestCase {
         marker.setStatus("Listening")
         XCTAssertFalse(marker.canvas.isAccessibilityElement(), "nowhere to hang from yet")
         XCTAssertTrue(drawn.isEmpty, "an undrawn text is not reported as drawn")
-        marker.setCompanion(.flame, home: CGPoint(x: 400, y: 400))
+        marker.setFlame(at: CGPoint(x: 400, y: 400))
         XCTAssertEqual(drawn, ["Listening"])
         XCTAssertTrue(marker.canvas.isAccessibilityElement())
     }
@@ -62,7 +62,7 @@ final class DesktopStatusFirstDrawTests: XCTestCase {
     func testTheFirstDrawBuildsThePanelAndTheLabelInOnePass() async {
         let marker = DesktopMarker()
         XCTAssertNil(marker.panel, "nothing is built before the first label")
-        marker.setCompanion(.flame, home: CGPoint(x: 400, y: 400))
+        marker.setFlame(at: CGPoint(x: 400, y: 400))
         marker.setStatus("Listening")
         XCTAssertNotNil(marker.panel)
         XCTAssertEqual(marker.canvas.accessibilityValue() as? String, "Listening")
@@ -70,17 +70,17 @@ final class DesktopStatusFirstDrawTests: XCTestCase {
 
     func testADisplayChangeMovesTheLabelWithTheFlame() async {
         let marker = DesktopMarker()
-        marker.setCompanion(.flame, home: CGPoint(x: 400, y: 400))
+        marker.setFlame(at: CGPoint(x: 400, y: 400))
         marker.setStatus("Listening")
         let before = marker.statusFrame
-        marker.setCompanion(.flame, home: CGPoint(x: 500, y: 420))
+        marker.setFlame(at: CGPoint(x: 500, y: 420))
         XCTAssertNotNil(marker.statusFrame)
         XCTAssertNotEqual(marker.statusFrame, before, "the label follows the new resting point")
     }
 
     func testTheLabelComesBackAfterTheHelperHidAndANewRequestShowsItAgain() async {
         let marker = DesktopMarker()
-        marker.setCompanion(.flame, home: CGPoint(x: 400, y: 400))
+        marker.setFlame(at: CGPoint(x: 400, y: 400))
         marker.setStatus("Listening")
         marker.setStatus(nil)
         marker.hide()

@@ -27,12 +27,12 @@ final class DesktopStatusLabelCanvasTests: XCTestCase {
         XCTAssertGreaterThan(DesktopOverlayCanvas.statusWidth(of: "Done"), 18)
     }
 
-    func testTheAnchorIsTheFlameOrTheRestingSpot() async {
+    func testTheAnchorIsTheFlamesCentre() async {
         let canvas = DesktopOverlayCanvas(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
         XCTAssertNil(canvas.statusAnchor)
-        canvas.home = CGPoint(x: 50, y: 60)
+        canvas.anchor = CGPoint(x: 50, y: 60)
         XCTAssertEqual(canvas.statusAnchor, CGPoint(x: 50, y: 60))
-        canvas.flyFlame(to: CGPoint(x: 200, y: 100), duration: 0, fade: false)
-        XCTAssertEqual(canvas.statusAnchor, CGPoint(x: 214, y: 114), "the flame rests on the corner of the target")
+        canvas.drawStillFlame(at: CGPoint(x: 214, y: 114))
+        XCTAssertEqual(canvas.statusAnchor, CGPoint(x: 214, y: 114), "the label hangs from the flame's centre")
     }
 }

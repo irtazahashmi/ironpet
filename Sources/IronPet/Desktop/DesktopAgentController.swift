@@ -231,7 +231,7 @@ final class DesktopAgentController {
         agent.makeProvider = { [weak self] in self?.makeProvider() }
         agent.confirm = { [weak self] question in await self?.ask(question) ?? false }
         agent.dismissConfirmation = { [weak self] in self?.resolve(false) }
-        agent.showMarker = { [weak self] point in self?.marker.move(to: point) }
+        agent.showMarker = { [weak self] point in if let point { self?.flameFlies(toTopLeft: point) } }
         agent.showTarget = { [weak self] highlight in
             self?.marker.show(highlight)
             self?.noteTarget(highlight)
@@ -352,7 +352,10 @@ final class DesktopAgentController {
         avatarLeaving = false
         idleTask?.cancel()
         model.companion = config().desktopControl.companion
+        flameSide = nil
+        flame.show(rest: restCenter())
         avatar.show(near: petFrame(), popped: true)
+        applyFlame(animated: false)
         onModeChange(true)
         startModeWatch()
         startListening()
@@ -368,7 +371,7 @@ final class DesktopAgentController {
         }
         // A request that ran when the mode went off is part of what the notice says, even when the user turned the mode off.
         let taskRunning = agent.isRunning
-        flameHome()
+        flameGone()
         screenFeed?.taskEnded()
         screenFeed?.modeTurnedOff()
         // `DesktopMode.esc` ends the mode itself on the second Esc, and the controller still has to close what it holds.
@@ -471,7 +474,7 @@ final class DesktopAgentController {
             Self.log.notice("Desktop mode off refused: \(reason.tag)")
             return
         }
-        flameHome()
+        flameGone()
         screenFeed?.taskEnded()
         guard mode.isOn else {
             Self.log.notice("Desktop mode off requested: \(reason.tag), already off")
@@ -1054,14 +1057,14 @@ final class DesktopAgentController {
         agent.stop(reason: reason, by: by)
         resolve(false)
         if !agent.isRunning { settle() }
-        flameHome()
+        flame.finished()
     }
 
     /// The helper's x and the main agent's `desktop_helper_stop`. Stops what runs, turns desktop mode off, closes the microphones and hides
     /// the helper, also when its look is stuck. Returns whether anything was running or showing.
     @discardableResult
     func closeHelper(_ reason: DesktopModeOffReason) -> Bool {
-        flameHome()
+        flameGone()
         screenFeed?.taskEnded()
         let wasActive = agent.isRunning || mode.isOn || recorder.isActive || live != nil || followUp != nil || avatar.isVisible
         if !agent.isRunning, !mode.isOn, live == nil, followUp == nil, avatar.isVisible {
@@ -1208,7 +1211,7 @@ final class DesktopAgentController {
     }
 
     private func fail(_ message: String) {
-        flameHome()
+        flame.finished()
         model.mode = .failed
         model.title = message
         model.detail = ""
@@ -1318,7 +1321,7 @@ final class DesktopAgentController {
         }
         stepPresence = nil
         if mode.listens { listenTiming.ended(at: Date()) }
-        flameHome()
+        flame.finished()
         drawingFinishedAt = Date()
         removeMonitor()
         if followUp != nil, !agent.isRunning { micWindow.runEnded(at: Date()) }
@@ -1366,12 +1369,20 @@ final class DesktopAgentController {
         let companion = config().desktopControl.companion
         model.companion = companion
         let pet = petFrame()
-        let spot = avatar.spot(near: pet)
         lastPetFrame = pet
-        marker.setCompanion(companion, home: DesktopAvatarPanel.restingPoint(of: spot))
+        let rest = restCenter()
+        flame.petMoved(rest: rest)
+        flame.displaysChanged(Self.screenFrames(), rest: rest)
         if !avatarLeaving {
-            if avatarMayShow { avatar.show(near: petFrame(), popped: false) } else { leaveAvatar() }
+            if avatarMayShow {
+                if flame.state == .hidden { flame.show(rest: rest) }
+                avatar.show(near: petFrame(), popped: false)
+            } else {
+                leaveAvatar()
+            }
         }
+        applyFlame(animated: false)
+        let spot = avatar.spot(near: pet)
         cardPanel.labelFrame = marker.statusScreenFrame
         chipPanel.labelFrame = marker.statusScreenFrame
         if let card = model.card, !avatarLeaving {
@@ -1431,11 +1442,12 @@ final class DesktopAgentController {
     func followPet(_ frame: CGRect) {
         guard frame != lastPetFrame, avatar.isVisible || cardPanel.isVisible || chipPanel.isVisible else { return }
         lastPetFrame = frame
+        // A flame resting by the pet follows it; one that stayed at an action does not (S347).
+        flame.petMoved(rest: restCenter(petFrame: frame))
+        applyFlame(animated: false)
         let spot = avatar.spot(near: frame)
-        if avatar.isVisible { avatar.place(near: frame) }
         if cardPanel.isVisible { cardPanel.move(nearHelper: Self.cgRect(spot.frame), side: spot.side, pet: frame) }
         if chipPanel.isVisible { chipPanel.move(nearHelper: Self.cgRect(spot.frame), side: spot.side, pet: frame) }
-        marker.setCompanion(model.companion, home: DesktopAvatarPanel.restingPoint(of: spot))
     }
 
     private func noteTarget(_ highlight: DesktopHighlight?) {
@@ -1491,6 +1503,8 @@ final class DesktopAgentController {
         avatar.hide(animated: true) { [weak self] in
             guard let self else { return }
             self.avatarLeaving = false
+            self.flame.hide()
+            self.marker.setFlame(at: nil)
             self.presentHeldCard()
             // Desktop mode came back on while the avatar was leaving: it stays.
             if self.avatarMayShow { self.refresh() } else { self.goIdle() }
@@ -1580,6 +1594,8 @@ final class DesktopAgentController {
     /// The card's area in screen points, which a drawing keeps out of.
     /// The side of the pointer the flame sits on, kept so a small move does not flip it.
     private var flameSide: DesktopHelperSide?
+    /// Where the one flame is (S338). The avatar panel draws it.
+    private(set) var flame = DesktopFlamePosition()
 
     // MARK: The label under the flame
 
@@ -1647,6 +1663,11 @@ final class DesktopAgentController {
         guard frame != cardPanel.labelFrame || frame != chipPanel.labelFrame else { return }
         cardPanel.labelFrame = frame
         chipPanel.labelFrame = frame
+        repositionAroundFlame()
+    }
+
+    /// The card and the chip stand beside the flame wherever it is (S340).
+    private func repositionAroundFlame() {
         guard !avatarLeaving else { return }
         let pet = petFrame()
         let spot = avatar.spot(near: pet)
@@ -1659,13 +1680,44 @@ final class DesktopAgentController {
         let displays = Self.displayBounds()
         let anchor = DesktopPointerCompanion.anchor(pointer: point, displays: displays, current: flameSide)
         flameSide = anchor.side
-        marker.move(to: anchor.point)
+        flameFlies(toTopLeft: anchor.point)
     }
 
-    /// The flame flies back to the pet. Called at every end of a request.
-    private func flameHome() {
+    /// The one flame flies to a point in global top-left points (the avatar panel moves, 0.2 s). It rests on the corner of the target.
+    private func flameFlies(toTopLeft point: DesktopPoint) {
+        let height = NSScreen.screens.first?.frame.height ?? 0
+        let target = DesktopPoint(x: point.x + 14, y: height - point.y + 14)
+        let frames = Self.screenFrames()
+        let display = frames.first { $0.contains(target) } ?? frames.first
+        flame.fly(to: display.map { DesktopFlamePosition.clamp(target, in: $0) } ?? target)
+        applyFlame(animated: true)
+        repositionAroundFlame()
+        DispatchQueue.main.asyncAfter(deadline: .now() + DesktopAvatarPanel.flyDuration) { [weak self] in self?.flame.arrived() }
+    }
+
+    /// The mode went off or the helper was closed: the flame is gone.
+    private func flameGone() {
         flameSide = nil
-        marker.hide()
+        flame.hide()
+        applyFlame(animated: false)
+    }
+
+    /// Where the flame rests beside the pet, in AppKit screen coordinates.
+    private func restCenter(petFrame frame: CGRect? = nil) -> DesktopPoint {
+        let point = DesktopAvatarPanel.restingPoint(of: avatar.restSpot(near: frame ?? petFrame()))
+        return DesktopPoint(x: point.x, y: point.y)
+    }
+
+    /// Puts the avatar panel, which is the one flame, and the label's anchor where the flame state says.
+    private func applyFlame(animated: Bool) {
+        let point = flame.point.map { CGPoint(x: $0.x, y: $0.y) }
+        if avatar.isVisible { avatar.moveFlame(to: flame.isAway ? point : nil, near: petFrame(), animated: animated && flame.isAway) }
+        marker.setFlame(at: point)
+    }
+
+    /// The displays' frames in AppKit screen coordinates.
+    private static func screenFrames() -> [DesktopRect] {
+        NSScreen.screens.map { DesktopRect(x: $0.frame.minX, y: $0.frame.minY, width: $0.frame.width, height: $0.frame.height) }
     }
 
     private static func displayBounds() -> [DesktopRect] {

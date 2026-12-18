@@ -253,6 +253,8 @@ final class DesktopAvatarPanel {
         onChange: { [weak self] inside in self?.setHovered(inside) })
 
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
+    /// How long the flame takes to fly to an action.
+    static let flyDuration = 0.2
 
     init(model: DesktopAvatarModel) {
         self.model = model
@@ -272,10 +274,32 @@ final class DesktopAvatarPanel {
 
     private static func rect(_ r: DesktopRect) -> CGRect { CGRect(x: r.x, y: r.y, width: r.width, height: r.height) }
 
+    /// Where the flame is while it is away from the pet (AppKit screen coordinates, its centre). Nil: it rests beside the pet.
+    private(set) var flameCenter: CGPoint?
+
     /// Where the helper rests for a pet at `pet`: the side facing the middle of the pet's display, kept on that display.
-    func spot(near pet: CGRect) -> DesktopHelperSpot {
+    func restSpot(near pet: CGRect) -> DesktopHelperSpot {
         func rect(_ r: CGRect) -> DesktopRect { DesktopRect(x: r.minX, y: r.minY, width: r.width, height: r.height) }
         return DesktopHelperPlacement.place(pet: rect(pet), screens: NSScreen.screens.map { rect($0.visibleFrame) }, current: spot?.side)
+    }
+
+    /// Where the flame is now, for the cards and the chip to stand beside: its rest by the pet, or where it stayed (S340). The side is the
+    /// one facing the middle of its display.
+    func spot(near pet: CGRect) -> DesktopHelperSpot {
+        guard let center = flameCenter else { return restSpot(near: pet) }
+        let screens = NSScreen.screens.map { $0.visibleFrame }
+        let display = screens.first { $0.contains(center) } ?? screens.first ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let side = DesktopFlamePosition.cardSide(at: DesktopPoint(x: center.x, y: center.y),
+                                                 display: DesktopRect(x: display.minX, y: display.minY, width: display.width, height: display.height))
+        let size = DesktopHelperPlacement.size
+        return DesktopHelperSpot(side: side, frame: DesktopRect(x: center.x - size / 2, y: center.y - size / 2, width: size, height: size))
+    }
+
+    /// The flame moves to `center` (0.2 s, none with Reduce Motion), or goes back beside the pet with nil. The ring, the pulse, the x and its
+    /// hover area go with it, because they are the window's own.
+    func moveFlame(to center: CGPoint?, near pet: CGRect, animated: Bool) {
+        flameCenter = center
+        place(near: pet, animated: animated)
     }
 
     /// Where the avatar rests, in screen coordinates (AppKit, origin at the bottom left).
@@ -284,8 +308,8 @@ final class DesktopAvatarPanel {
     /// Where the pointer shows the x: the avatar's resting frame grown by 8 pt on each side, 56 × 56 pt.
     static func closeArea(of resting: CGRect) -> CGRect { resting.insetBy(dx: -8, dy: -8) }
 
-    /// Puts the window at the pet's side. Called on each state change and while the pet moves.
-    func place(near pet: CGRect) {
+    /// Puts the window at the flame: beside the pet, or where it stayed. Called on each state change and while the pet moves.
+    func place(near pet: CGRect, animated: Bool = false) {
         let spot = spot(near: pet)
         self.spot = spot
         model.side = spot.side
@@ -294,7 +318,14 @@ final class DesktopAvatarPanel {
         let rest = Self.restingPoint(of: spot)
         let size = DesktopAvatarPose.windowSize
         let origin = CGPoint(x: rest.x - DesktopAvatarPose.rest.x, y: rest.y - (size.height - DesktopAvatarPose.rest.y))
-        panel.setFrameOrigin(origin)
+        if animated, panel.isVisible, !reduceMotion {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = Self.flyDuration
+                panel.animator().setFrame(NSRect(origin: origin, size: panel.frame.size), display: true)
+            }
+        } else {
+            panel.setFrameOrigin(origin)
+        }
         // The window's coordinates start at its top left.
         func local(_ point: CGPoint) -> CGPoint { CGPoint(x: point.x - origin.x, y: size.height - (point.y - origin.y)) }
         model.petCenter = local(CGPoint(x: pet.midX, y: pet.midY))
@@ -311,6 +342,8 @@ final class DesktopAvatarPanel {
     /// The avatar pops out of the pet (desktop mode on), or fades in (a request outside the mode, or Reduce Motion).
     func show(near pet: CGRect, popped: Bool) {
         hideTask?.cancel()
+        // A flame that comes back shows beside the pet, wherever it ended last time.
+        if !panel.isVisible { flameCenter = nil }
         place(near: pet)
         let wasHidden = !panel.isVisible || model.presentation == .hidden
         panel.orderFrontRegardless()

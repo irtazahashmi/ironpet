@@ -30,7 +30,7 @@ final class DesktopModeOffVisibilityTests: XCTestCase {
     func testTheLabelIsGoneTheMomentTheModeTurnsOffByEveryReason() async {
         for reason in [DesktopModeOffReason.shortcut, .escTwice, .settings, .closeButton, .mainAgent, .meeting] {
             let controller = controller()
-            controller.marker.setCompanion(.flame, home: CGPoint(x: 400, y: 400))
+            controller.marker.setFlame(at: CGPoint(x: 400, y: 400))
             controller.marker.setStatus("Listening")
             XCTAssertTrue(labelShows(controller), "\(reason.tag): set up")
             controller.turnModeOff(reason, alreadyOff: true)
@@ -46,7 +46,7 @@ final class DesktopModeOffVisibilityTests: XCTestCase {
 
     func testAnActionLabelOfARunningTaskGoesWithTheMode() async {
         let controller = controller()
-        controller.marker.setCompanion(.flame, home: CGPoint(x: 400, y: 400))
+        controller.marker.setFlame(at: CGPoint(x: 400, y: 400))
         controller.marker.setStatus("Clicking \u{201C}Send\u{201D}")
         controller.turnModeOff(.shortcut, alreadyOff: true)
         XCTAssertFalse(labelShows(controller))

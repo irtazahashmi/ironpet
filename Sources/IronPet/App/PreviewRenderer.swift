@@ -62,6 +62,11 @@ enum PreviewRenderer {
             renderMeetingBubble(to: dir)
             return
         }
+        // The one flame at a target with the end card beside it, near the right edge, and at rest by the pet at its first show (S344).
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "one-flame" {
+            renderOneFlame(to: dir)
+            return
+        }
         // The label under the flame at rest and by the pointer, and the Show status row, light and dark.
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "status-label" {
             renderStatusLabel(to: dir)
@@ -936,7 +941,7 @@ enum PreviewRenderer {
                 let canvas = DesktopOverlayCanvas(frame: CGRect(origin: .zero, size: size))
                 canvas.still = true
                 let center = CGPoint(x: 160, y: 80)
-                if flame { canvas.flyFlame(to: CGPoint(x: center.x - 14, y: center.y - 14), duration: 0, fade: false) } else { canvas.home = center }
+                if flame { canvas.drawStillFlame(at: center) } else { canvas.anchor = center }
                 let width = DesktopOverlayCanvas.statusWidth(of: text)
                 let anchor = canvas.statusAnchor ?? center
                 canvas.setStatus(text, frame: CGRect(x: anchor.x - width / 2, y: anchor.y - 14 - 6 - DesktopOverlayCanvas.statusHeight,
@@ -969,7 +974,7 @@ enum PreviewRenderer {
             let canvas = DesktopOverlayCanvas(frame: CGRect(origin: .zero, size: size))
             canvas.still = true
             let anchor = CGPoint(x: 160, y: 66)
-            canvas.home = anchor
+            canvas.anchor = anchor
             let width = DesktopOverlayCanvas.statusWidth(of: text)
             canvas.setStatus(text, frame: CGRect(x: anchor.x - width / 2, y: anchor.y - 14 - 6 - DesktopOverlayCanvas.statusHeight,
                                                         width: width, height: DesktopOverlayCanvas.statusHeight))
@@ -999,7 +1004,7 @@ enum PreviewRenderer {
                 let flame = DesktopRect(x: flameX - 12, y: 30, width: 24, height: 28)
                 let size = DesktopPoint(x: Double(DesktopOverlayCanvas.statusWidth(of: text)), y: Double(DesktopOverlayCanvas.statusHeight))
                 let frame = DesktopStatusPlacement.frame(flame: flame, size: size, display: displayRect)
-                canvas.home = CGPoint(x: flameX, y: displayRect.height - 44)
+                canvas.anchor = CGPoint(x: flameX, y: displayRect.height - 44)
                 canvas.setStatus(text, frame: CGRect(x: frame.x, y: displayRect.height - frame.y - frame.height, width: frame.width, height: frame.height))
                 guard let context = CGContext(data: nil, width: 720, height: 240, bitsPerComponent: 8, bytesPerRow: 0,
                                               space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
@@ -1012,6 +1017,39 @@ enum PreviewRenderer {
                 try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: file)
                 print("wrote \(file.path)")
             }
+        }
+    }
+
+    /// The one flame (the avatar) on a display backdrop: at an action with the end card beside it on the side facing the middle, near the
+    /// right edge with the card on the left, and at rest beside the pet at the first show.
+    private static func renderOneFlame(to dir: URL) {
+        let size = CGSize(width: 520, height: 200)
+        func scene(look: DesktopAvatarLook, flameX: CGFloat, card: DesktopCard?, cardOnLeft: Bool, pet: Bool, scheme: ColorScheme) -> some View {
+            ZStack(alignment: .topLeading) {
+                Rectangle().fill(scheme == .dark ? Color(white: 0.16) : Color(white: 0.93)).frame(width: size.width, height: size.height)
+                if pet {
+                    RoundedRectangle(cornerRadius: 18).fill(Color.gray.opacity(0.5)).frame(width: 90, height: 100).offset(x: flameX - 130, y: 70)
+                }
+                if let flame = snapshot(DesktopAvatarView(model: avatarModel(look: look, companion: .flame), time: 0.3).frame(width: 90, height: 90).clipped(), scheme: scheme)?.cgImage {
+                    Image(decorative: flame, scale: 2).frame(width: 90, height: 90).offset(x: flameX - 45, y: 56)
+                }
+                if let card {
+                    if cardOnLeft {
+                        HStack { Spacer(minLength: 0); DesktopCardView(card: card).fixedSize() }.frame(width: flameX - 53).offset(y: 64)
+                    } else {
+                        DesktopCardView(card: card).fixedSize().offset(x: flameX + 53, y: 64)
+                    }
+                }
+            }
+            .frame(width: size.width, height: size.height)
+        }
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(scene(look: .done, flameX: 150, card: .notice("Opened Calendar"), cardOnLeft: false, pet: false, scheme: scheme), to: dir,
+                   "desktop-one-flame-at-target" + suffix, scheme: scheme)
+            render(scene(look: .done, flameX: 470, card: .notice("Opened Calendar"), cardOnLeft: true, pet: false, scheme: scheme), to: dir,
+                   "desktop-one-flame-right-edge" + suffix, scheme: scheme)
+            render(scene(look: .listening, flameX: 220, card: nil, cardOnLeft: false, pet: true, scheme: scheme), to: dir,
+                   "desktop-one-flame-at-rest" + suffix, scheme: scheme)
         }
     }
 
