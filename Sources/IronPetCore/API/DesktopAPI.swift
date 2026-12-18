@@ -60,7 +60,7 @@ package final class DesktopAPI {
         let time = Date.FormatStyle(date: .omitted, time: .shortened)
         let blocks = entries.map { entry -> String in
             let minutes = Int(now.timeIntervalSince(entry.at) / 60)
-            let ending = entry.outcome == .done ? entry.handedTo.map { "handed over to \($0)" } ?? "done" : entry.outcome.rawValue
+            let ending = entry.outcome == .done ? entry.handedTo.map { "handed over to \($0)" } ?? "done" : entry.endingWords
             var lines = ["\(entry.at.formatted(time)) (\(minutes == 0 ? "just now" : "\(minutes) min ago")), \(entry.source.rawValue), \(ending)",
                          "request: \(entry.request)"]
             if !entry.actions.isEmpty { lines.append("actions: " + entry.actions.joined(separator: "; ")) }

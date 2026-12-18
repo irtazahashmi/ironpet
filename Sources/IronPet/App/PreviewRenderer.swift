@@ -926,6 +926,18 @@ enum PreviewRenderer {
                 render(DesktopCardView(card: card).padding(16), to: dir, "desktop-card-\(name)" + suffix, scheme: scheme)
                 render(DesktopCardView(card: card, closeHovered: true).padding(16), to: dir, "desktop-card-\(name)-hovered" + suffix, scheme: scheme)
             }
+            // The notice at the end of a request, with the x showing.
+            let notices: [(String, DesktopRequestOutcome)] = [
+                ("done", .success("Opened YouTube.")),
+                ("partial", .partial("Opened YouTube in the default profile, not Work. Only one Chrome profile is signed in.")),
+            ]
+            for (name, outcome) in notices {
+                let notice = DesktopRequestNotice.make(for: outcome)
+                let card: DesktopCard = notice.kind == .failure ? .failure(notice.text, offersSettings: false) : .notice(notice.text)
+                render(DesktopCardView(card: card, closeHovered: notice.closable).padding(16), to: dir, "desktop-card-notice-\(name)" + suffix, scheme: scheme)
+            }
+            render(DesktopCardView(card: .notice("Google Chrome is using the microphone, so desktop mode turned off."), closeHovered: true).padding(16),
+                   to: dir, "desktop-card-notice-mode-off" + suffix, scheme: scheme)
         }
     }
 

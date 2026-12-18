@@ -20,8 +20,12 @@ package struct DesktopAgentResult: Equatable {
     package var handedOver: Bool
     /// The chat's `desktop_do` started this request. The main agent reports its end, so the main agent's report is the only one.
     package var startedByChat: Bool
+    /// How `done` said it fell short: partly, a wrong result or nothing found. Such a result is `.failed` and can be continued.
+    package var shortfall: Shortfall?
 
-    package init(kind: Kind, path: String, summary: String, actions: [String] = [], headline: String? = nil, resumable: Bool = false, handedOver: Bool = false, startedByChat: Bool = false) {
+    package enum Shortfall: String, Equatable { case partial, wrongResult, notFound }
+
+    package init(kind: Kind, path: String, summary: String, actions: [String] = [], headline: String? = nil, resumable: Bool = false, handedOver: Bool = false, startedByChat: Bool = false, shortfall: Shortfall? = nil) {
         self.kind = kind
         self.path = path
         self.summary = summary
@@ -30,6 +34,7 @@ package struct DesktopAgentResult: Equatable {
         self.resumable = resumable
         self.handedOver = handedOver
         self.startedByChat = startedByChat
+        self.shortfall = shortfall
     }
 }
 
@@ -179,6 +184,8 @@ package final class DesktopAgent {
     private var timing = DesktopTiming()
     private var turnResults: [DesktopMessage.Result] = []
     private var finished: String?
+    /// The outcome the model gave with `done`: nil or "done" is a success.
+    private var finishedOutcome: String?
     var actionLog: [String] = []
     /// What the voice rules keep between their files: the gate that spaces them, the countdown, the sentence the code wrote, the sound
     /// event that started the request, and the words the user said in this request.
@@ -279,6 +286,7 @@ package final class DesktopAgent {
         turnsUsed = 0
         finalLookGiven = false
         stepReminderGiven = false
+        finishedOutcome = nil
         progress = DesktopProgress()
         rememberAs = nil
         runLines = []
@@ -639,7 +647,7 @@ package final class DesktopAgent {
             activity.start(request: words, source: startedByChat ? .chat : .voice, at: now())
             memoryActions.forEach(activity.action)
         }
-        activity.finish(kind: result.kind, summary: result.summary, at: now())
+        activity.finish(kind: result.kind, summary: result.summary, shortfall: result.shortfall, at: now())
     }
 
     // MARK: Pause and stop
@@ -838,7 +846,14 @@ package final class DesktopAgent {
                     } else {
                         endReason = "done"
                         lastRequest = request; lastCalls = replayable
-                        return DesktopAgentResult(kind: .done, path: path, summary: handedOver ? done : Self.withMissing(done, steps: steps))
+                        let summary = handedOver ? done : Self.withMissing(done, steps: steps)
+                        if !handedOver, let shortfall = Self.shortfall(of: finishedOutcome) {
+                            return DesktopAgentResult(kind: .failed, path: path, summary: summary, resumable: true, shortfall: shortfall)
+                        }
+                        if !handedOver, finishedOutcome == "failed" {
+                            return DesktopAgentResult(kind: .failed, path: path, summary: summary, resumable: true)
+                        }
+                        return DesktopAgentResult(kind: .done, path: path, summary: summary)
                     }
                 }
                 if outcome.stopReason == "refusal" { return DesktopAgentResult(kind: .failed, path: path, summary: "The model declined this request.") }
@@ -977,6 +992,16 @@ package final class DesktopAgent {
         return tree
     }
 
+    /// The shortfall a `done` outcome names, nil for done, failed or no outcome.
+    package static func shortfall(of outcome: String?) -> DesktopAgentResult.Shortfall? {
+        switch outcome {
+        case "partial": return .partial
+        case "wrong_result": return .wrongResult
+        case "not_found": return .notFound
+        default: return nil
+        }
+    }
+
     /// One call from the model, run as soon as it finished streaming.
     private func handle(_ call: DesktopToolCall) async -> DesktopToolResult {
         let result: DesktopToolResult
@@ -1028,6 +1053,7 @@ package final class DesktopAgent {
         if call.name == "done" {
             let summary = (call.args["summary"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? "Done."
             finished = summary
+            finishedOutcome = call.args["outcome"] as? String
             return DesktopToolResult(text: "ok", finished: summary)
         }
         if DesktopAgentTools.blind.contains(call.name), blindSinceShot >= blindLimit {

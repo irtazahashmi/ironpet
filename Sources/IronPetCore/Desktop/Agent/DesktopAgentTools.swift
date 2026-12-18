@@ -157,8 +157,9 @@ package enum DesktopAgentTools {
                                     "reason": ["type": "string", "description": "why the not_found parts were not found"], "current": ["type": "integer"]],
                        required: []),
     ] + DesktopTextTools.all + DesktopTriggerTools.all + [
-        DesktopToolDef(name: "done", description: "Finish. summary is one short sentence for the user, or up to three when they asked a question. Call it when the request is done or you are stuck. Never say an edit worked when its last result was an error or the value read back did not change.",
-                       properties: ["summary": ["type": "string"]], required: ["summary"]),
+        DesktopToolDef(name: "done", description: "Finish. summary is one short sentence for the user, or up to three when they asked a question. outcome says how it went: done (the goal is reached and you checked it), partial (some of it), wrong_result (it ran but the screen shows something else), not_found (the thing to act on is not there), failed. Never say an edit worked when its last result was an error or the value read back did not change.",
+                       properties: ["summary": ["type": "string"],
+                                    "outcome": ["type": "string", "enum": ["done", "partial", "wrong_result", "not_found", "failed"]]], required: ["summary"]),
     ]
 }
 

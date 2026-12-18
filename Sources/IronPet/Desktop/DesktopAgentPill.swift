@@ -47,9 +47,17 @@ struct DesktopCardView: View {
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
         .overlay(alignment: .topTrailing) { closeButton }
         .contentShape(Rectangle())
-        .onTapGesture { if card.kind == .failure { onClose() } }
+        .onTapGesture { if card.kind == .failure || card.kind == .notice { onClose() } }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(card.kind == .failure ? "Desktop helper failed: \(card.text)" : "Desktop helper asks: \(card.text)")
+        .accessibilityLabel(label)
+    }
+
+    private var label: String {
+        switch card.kind {
+        case .failure: return "Desktop helper failed: \(card.text)"
+        case .notice: return "Desktop helper: \(card.text)"
+        case .approval, .question: return "Desktop helper asks: \(card.text)"
+        }
     }
 
     private var closeButton: some View {

@@ -998,9 +998,36 @@ final class DesktopAgentController {
         model.title = message
         model.detail = ""
         model.result = .failed
-        model.card = .failure(message, offersSettings: DesktopCard.needsSettings(message, missingKey: agent.missingKey))
+        let hold = endRequest(.failed(message))
         refresh()
-        settle(after: DesktopAvatarHold.seconds(.failed))
+        settle(after: DesktopAvatarHold.seconds(.failed), cardHold: hold)
+    }
+
+    /// The one place a request ends in a notice: a card by the flame and, when allowed, the line said aloud. A waiting approval card is
+    /// never replaced. Returns how long the card stays.
+    @discardableResult
+    private func endRequest(_ outcome: DesktopRequestOutcome?, startedByChat: Bool = false) -> TimeInterval {
+        guard let outcome else { return 0 }
+        let notice = DesktopRequestNotice.make(for: outcome)
+        let context = DesktopRequestNotice.SpeakContext(
+            speechOn: config().speech.canSpeak, quiet: quietReason() != nil, voiceModeActive: voiceModeActive(),
+            chatReading: chatVoice.isPlaying(), startedByChat: startedByChat)
+        let speaks = DesktopRequestNotice.speaks(notice, context: context)
+        let spokenSeconds = speaks ? DesktopRequestNotice.estimatedSeconds(of: notice.spoken) : 0
+        let hold = DesktopRequestNotice.holdSeconds(kind: notice.kind, text: notice.text, spokenSeconds: spokenSeconds)
+        if model.card?.kind != .approval {
+            switch notice.kind {
+            case .failure:
+                model.card = .failure(notice.text, offersSettings: DesktopCard.needsSettings(notice.text, missingKey: agent.missingKey))
+            case .question: model.card = .question(notice.text)
+            case .notice, .approval: model.card = .notice(notice.text)
+            }
+            cardUntil = Date().addingTimeInterval(notice.kind == .question ? 0 : hold)
+        }
+        if speaks, let line = notice.spoken {
+            Task { [weak self] in try? await self?.voice.say(line) }
+        }
+        return notice.kind == .question ? 0 : hold
     }
 
     // MARK: The agent's state
@@ -1065,15 +1092,10 @@ final class DesktopAgentController {
         model.detail = result.headline == nil ? "" : result.summary
         model.canResume = result.resumable && result.kind == .failed
         model.result = ended
-        if result.kind == .failed {
-            model.card = .failure(result.headline ?? result.summary, offersSettings: DesktopCard.needsSettings(result.headline ?? result.summary, missingKey: agent.missingKey) || DesktopCard.needsSettings(result.summary, missingKey: agent.missingKey))
-        } else if ended == .done, DesktopCard.asksBack(result.summary) {
-            model.card = .question(result.summary)
-        } else if model.card?.kind != .approval {
-            clearCard()
-        }
+        let hold = endRequest(DesktopRequestOutcome(result: result, targetName: (agent.handoverAgentName ?? agent.mainAgentName)()),
+                              startedByChat: result.startedByChat)
         refresh()
-        settle(after: DesktopAvatarHold.seconds(ended))
+        settle(after: DesktopAvatarHold.seconds(ended), cardHold: hold)
     }
 
     private func refresh() {
@@ -1158,6 +1180,18 @@ final class DesktopAgentController {
         avatar.hide(animated: true) { [weak self] in
             guard let self else { return }
             self.avatarLeaving = false
+            // A card still in its hold stays by the pet after the avatar has gone, and clears when the hold ends.
+            if self.cardHolding, let card = self.model.card {
+                let pet = self.petFrame()
+                let spot = self.avatar.spot(near: pet)
+                self.cardPanel.present(card, near: Self.cgRect(spot.frame), side: spot.side, pet: pet, avoid: nil)
+                self.cardClearTask?.cancel()
+                let wait = max(0.1, self.cardUntil.timeIntervalSinceNow)
+                self.cardClearTask = Task { [weak self] in
+                    try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                    if !Task.isCancelled { self?.clearCard() }
+                }
+            }
             // Desktop mode came back on while the avatar was leaving: it stays.
             if self.dismissal.showsAvatar(look: self.model.look) { self.refresh() } else { self.goIdle() }
         }
@@ -1165,8 +1199,16 @@ final class DesktopAgentController {
 
     /// The end of a request's look: the avatar goes back to listening while the mode or an open microphone listens, else into the pet.
     /// A failure holds as long as its card, and a question holds until it is answered or the mic window closes.
-    private func settle(after seconds: TimeInterval = 0) {
+    private func settle(after seconds: TimeInterval = 0, cardHold: TimeInterval = 0) {
         idleTask?.cancel()
+        // The card stays for its own hold even when the look returns to listening earlier.
+        cardClearTask?.cancel()
+        if cardHold > seconds {
+            cardClearTask = Task { [weak self] in
+                try? await Task.sleep(nanoseconds: UInt64(cardHold * 1_000_000_000))
+                if !Task.isCancelled { self?.endNote() }
+            }
+        }
         guard seconds > 0 else { return endNote() }
         idleTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
@@ -1174,10 +1216,15 @@ final class DesktopAgentController {
         }
     }
 
+    /// A failure or notice card whose hold has not passed. It stays through the look's return to listening and the avatar's leaving.
+    private var cardHolding: Bool {
+        (model.card?.kind == .failure || model.card?.kind == .notice) && Date() < cardUntil
+    }
+
     private func endNote() {
         model.result = nil
         playingDone = false
-        if model.card?.kind == .failure || (!mode.isOn && followUp == nil) { clearCard() }
+        if !cardHolding, model.card?.kind == .failure || model.card?.kind == .notice || (!mode.isOn && followUp == nil) { clearCard() }
         if mode.isOn || followUp != nil { showListening() } else { goIdle() }
     }
 
@@ -1193,7 +1240,7 @@ final class DesktopAgentController {
         model.presence = .idle
         model.thinking = false
         model.level = 0
-        if model.card?.kind != .approval { clearCard() }
+        if model.card?.kind != .approval, !cardHolding { clearCard() }
         leaveAvatar()
         onPresence(.idle)
     }
@@ -1302,6 +1349,9 @@ final class DesktopAgentController {
     // MARK: Questions
 
     private var askedAt = Date()
+    /// When the card of the last end may go.
+    private var cardUntil = Date.distantPast
+    private var cardClearTask: Task<Void, Never>?
 
     /// Asks on the card and listens for a spoken answer. A click on Yes, or a spoken yes, continues. Anything else cancels.
     private func ask(_ question: String) async -> Bool {
@@ -1315,6 +1365,13 @@ final class DesktopAgentController {
             model.title = question
             model.detail = "Say yes, or click Yes."
             model.card = .approval(question)
+            // The question is said aloud too, unless the user cannot hear it now.
+            let context = DesktopRequestNotice.SpeakContext(
+                speechOn: config().speech.canSpeak, quiet: quietReason() != nil, voiceModeActive: voiceModeActive(),
+                chatReading: chatVoice.isPlaying(), startedByChat: false)
+            if DesktopRequestNotice.speaks(DesktopRequestNotice(text: question, spoken: question, kind: .approval, closable: true), context: context) {
+                Task { [weak self] in try? await self?.voice.say(question) }
+            }
             refresh()
             // With the microphone open, the spoken yes or no arrives as a sentence.
             if followUp == nil { answer.start() }

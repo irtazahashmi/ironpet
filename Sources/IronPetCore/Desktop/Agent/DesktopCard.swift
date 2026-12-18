@@ -3,7 +3,7 @@ import Foundation
 /// The small card next to the avatar. It shows a question the helper asks, or why a request failed. Built from the agent's state, so the
 /// view only draws it.
 package struct DesktopCard: Equatable {
-    package enum Kind: Equatable { case approval, question, failure }
+    package enum Kind: Equatable { case approval, question, failure, notice }
 
     package struct Button: Equatable {
         package enum Role: String, Equatable { case yes, no, settings }
@@ -45,6 +45,11 @@ package struct DesktopCard: Equatable {
         DesktopCard(kind: .failure, text: reason, buttons: offersSettings ? [Button("Open Settings", .settings)] : [], hint: nil)
     }
 
+    /// A short statement of what happened: done, stopped, passed on, or why the mode turned off. It has no buttons.
+    package static func notice(_ text: String) -> DesktopCard {
+        DesktopCard(kind: .notice, text: text, buttons: [], hint: nil)
+    }
+
     /// Whether a failure is one Settings can fix: the API key, the speech engine or server, or a missing microphone, Accessibility or
     /// Screen Recording permission. `missingKey` is the agent's own text for a missing key.
     package static func needsSettings(_ reason: String, missingKey: String) -> Bool {
@@ -59,7 +64,13 @@ package struct DesktopCard: Equatable {
     }
 
     /// Seconds the card stays: a failure for `failureSeconds`, a question until it is answered.
-    package var lifetime: Double? { kind == .failure ? Self.failureSeconds : nil }
+    package var lifetime: Double? {
+        switch kind {
+        case .failure: return Self.failureSeconds
+        case .notice: return DesktopRequestNotice.noticeSeconds
+        default: return nil
+        }
+    }
 
     package var offersSettings: Bool { buttons.contains { $0.role == .settings } }
 }

@@ -15,7 +15,7 @@ package enum DesktopHelperLog {
         package let words: String
         /// The action lines, as `desktop_activity` shows them.
         package let actions: [String]
-        /// "Running", "Done", "Failed", "Stopped", "Declined" or "Handed over to <name>".
+        /// "Running", "Done", "Partly done", "Wrong result", "Not found", "Failed", "Stopped", "Declined" or "Handed over to <name>".
         package let ending: String
         /// What the helper answered. Nil while it runs.
         package let answer: String?
@@ -83,7 +83,13 @@ package enum DesktopHelperLog {
         switch entry.outcome {
         case .running: return "Running"
         case .done: return entry.handedTo.map { "Handed over to \($0)" } ?? "Done"
-        case .failed: return "Failed"
+        case .failed:
+            switch entry.shortfall {
+            case .partial?: return "Partly done"
+            case .wrongResult?: return "Wrong result"
+            case .notFound?: return "Not found"
+            case nil: return "Failed"
+            }
         case .stopped: return "Stopped"
         case .declined: return "Declined"
         }

@@ -113,7 +113,7 @@ Say "continue" (or "go on", "keep going", "carry on") and the agent goes on from
 
 When the request grows, the agent drops the old screens, pictures and long results from it, keeps what you said while it worked, and folds the oldest turns into a short note. A request stays under about 60,000 tokens however long the task is.
 
-Before anything that looks like sending, deleting, paying or typing a password, the outline appears and a card next to the avatar asks. The card shows the question at 16 px with **Yes** (**Yes, send** when the step sends) and **No**, and the line "Or say yes or no." Nothing is spoken. Say "yes" or press **Yes** to continue. The card has an x at its top right while you point at it. The x hides the card at once, the question still waits for a spoken yes or no, and no answer in 30 seconds is a no. The card fades out in 0.2 s once you answer. Anything else, including silence, cancels the request. The model can also ask for a confirmation itself. A message to a person is always asked about, in code, with its text and recipient (see [Safety](#safety)). A button that pays or orders asks "Pay €42.10 at shop.example?". The total is read from the window when the question is asked, and the shop is the host of the page, not its title. When the total cannot be read, or two different totals look equally likely, the question says so. A yes covers that one press. The next pay button asks again. The words that ask include pay, buy, order and complete order in English, German, French, Spanish, Italian, Dutch and Serbian. A password field is never typed into: the desktop rules still refuse it after a yes.
+Before anything that looks like sending, deleting, paying or typing a password, the outline appears and a card next to the avatar asks. The card shows the question at 16 px with **Yes** (**Yes, send** when the step sends) and **No**, and the line "Or say yes or no." The question is said aloud, unless the chat is reading, voice mode is on, a call or meeting is on, or speech is off. Say "yes" or press **Yes** to continue. The card has an x at its top right while you point at it. The x hides the card at once, the question still waits for a spoken yes or no, and no answer in 30 seconds is a no. The card fades out in 0.2 s once you answer. Anything else, including silence, cancels the request. The model can also ask for a confirmation itself. A message to a person is always asked about, in code, with its text and recipient (see [Safety](#safety)). A button that pays or orders asks "Pay €42.10 at shop.example?". The total is read from the window when the question is asked, and the shop is the host of the page, not its title. When the total cannot be read, or two different totals look equally likely, the question says so. A yes covers that one press. The next pay button asks again. The words that ask include pay, buy, order and complete order in English, German, French, Spanish, Italian, Dutch and Serbian. A password field is never typed into: the desktop rules still refuse it after a yes.
 
 To stop, press the shortcut again, press <kbd>⎋</kbd> twice or click the x on the helper. Touching the keyboard, clicking, scrolling or moving the pointer a long way pauses the request, and the shortcut resumes it. Nothing pauses while a question waits, and the pointer is ignored for 2 seconds after you answer one, so moving to **Yes** does not pause the request. Typing still does.
 
@@ -235,8 +235,8 @@ The avatar has 11 looks:
 | Acting: click | A tool runs. The companion flies to the element. |
 | Acting: typing | The agent types. |
 | Asking you | A step needs your yes or no. A card shows the question. |
-| Done | A request ended. It plays for about 1.4 seconds. |
-| Failed | A request failed. A card shows the reason for about 6 seconds, or until you click it or its x. |
+| Done | A request ended. It plays for about 1.4 seconds. A short card says what was done, and it is said aloud. |
+| Failed | A request failed or fell short. A card shows the reason and it is said aloud. The card holds for 6 seconds plus 0.35 seconds a word (at most 30), and at least 2 seconds longer than the spoken line, or until you click it or its x. |
 | Stopped | You stopped the request with Esc or "stop", or answered no. |
 
 Sound never changes the avatar's size or shape. Only a ring around it reacts, and its size, brightness and pulse rate follow the smoothed microphone level. With Reduce Motion on, the ring only changes brightness.
@@ -249,7 +249,7 @@ Point at the helper and a small x shows at its top right. The helper holds its r
 
 ### Closing a card or message
 
-Every card (an approval, a question or a failure) and the drawing's big message show an x while you point at them. The x hides only that message, at once. The request, the microphone and the helper go on: a request that runs keeps running, a hidden approval is still answered by a spoken yes or no and is declined after 30 seconds without one, and a hidden failure leaves the Failed look until its timer ends. Closing the big message leaves the shapes, and when it was the only mark, the drawing ends as if you had cleared it. The marker's label, the drawing's labels and step badges and the shapes have no x. Esc clears them.
+Every card (an approval, a question, a failure or an end message) and the drawing's big message show an x while you point at them. The x hides only that message, at once. The request, the microphone and the helper go on: a request that runs keeps running, a hidden approval is still answered by a spoken yes or no and is declined after 30 seconds without one, and a hidden failure leaves the Failed look until its timer ends. Closing the big message leaves the shapes, and when it was the only mark, the drawing ends as if you had cleared it. The marker's label, the drawing's labels and step badges and the shapes have no x. Esc clears them.
 
 ### Triggers
 
@@ -265,9 +265,26 @@ In desktop mode you can teach the agent a standing rule by voice: "from now on, 
 
 To remove one, say "forget ship it". Settings → Desktop agent → Triggers lists every rule with a switch and a Remove button.
 
+### Messages at the end of a request
+
+Every request that was asked ends with a card by the flame, and the line is said aloud when it can be. A request that was only noise leaves nothing.
+
+| End | Card | Said aloud |
+|---|---|---|
+| Done | The model's summary, held 4 seconds | Its first sentence, or "Done." when it is over 20 words |
+| Partly done, wrong result, not found, failed, gave up | The full summary as a failure card | The summary |
+| A question | The question | The question |
+| Stopped | "Stopped." | Nothing |
+| You said no | "Cancelled: you said no." | Nothing |
+| Passed to the main assistant | "Passed to the assistant's name." | Nothing, its answer is read aloud |
+
+The model says how it went with the outcome of `done`: done, partial, wrong_result, not_found or failed. The last four end as a failed request that you can continue. The Helper log and `desktop_activity` show them as "partly done", "wrong result" and "not found".
+
+The line is said only when speech is on, no call, meeting or locked screen holds the microphone, voice mode is not active, the chat is not reading an answer aloud, and the request did not start from the chat's `desktop_do`. The helper's own voice is registered as playing, so the microphone never takes it for a request. Every card has an x while you point at it.
+
 ### Silent helper
 
-The desktop agent never speaks. Its questions and errors show on a card next to the avatar, and after a failure saying "try again" or "continue" works while the Failed look and its card show. A result that ends with a question shows that question on the card, with no buttons, until you say the next sentence or the microphone closes. The card's x hides it and the microphone stays open. The microphone uses voice processing only when the chat can read replies aloud, so those replies are not heard as requests. When the Mac is locked, a request gets the answer "The Mac is locked, so I cannot see or use the screen." on a failure card. Older config files with `desktopControl.speakReplies` still load, and the key is ignored.
+The desktop agent says only these end messages and its questions. After a failure saying "try again" or "continue" works while the Failed look and its card show. A result that ends with a question shows that question on the card, with no buttons, until you say the next sentence or the microphone closes. The card's x hides it and the microphone stays open. The microphone uses voice processing only when the chat can read replies aloud, so those replies are not heard as requests. When the Mac is locked, a request gets the answer "The Mac is locked, so I cannot see or use the screen." on a failure card. Older config files with `desktopControl.speakReplies` still load, and the key is ignored.
 
 ### Acting while you talk
 

@@ -24,6 +24,18 @@ package final class DesktopActivity {
         package fileprivate(set) var summary: String
         /// The name of the agent the request was handed over to. Nil for a request that stayed with the helper.
         package fileprivate(set) var handedTo: String? = nil
+        /// How `done` said the request fell short. Nil for a plain failure and for every other ending.
+        package fileprivate(set) var shortfall: DesktopAgentResult.Shortfall? = nil
+
+        /// The ending in words, lower case: "done", "partly done", "wrong result", "not found", "failed", "stopped", "declined".
+        package var endingWords: String {
+            switch (outcome, shortfall) {
+            case (.failed, .partial?): return "partly done"
+            case (.failed, .wrongResult?): return "wrong result"
+            case (.failed, .notFound?): return "not found"
+            default: return outcome.rawValue
+            }
+        }
     }
 
     private var finished: [Entry] = []
@@ -50,12 +62,14 @@ package final class DesktopActivity {
     }
 
     /// The request ended. `.ignored` (noise, a dropped guess) leaves no entry.
-    package func finish(kind: DesktopAgentResult.Kind, summary: String, at now: Date) {
+    package func finish(kind: DesktopAgentResult.Kind, summary: String, shortfall: DesktopAgentResult.Shortfall? = nil, at now: Date) {
         guard var entry = current else { return }
         current = nil
         switch kind {
         case .done: entry.outcome = .done
-        case .failed: entry.outcome = .failed
+        case .failed:
+            entry.outcome = .failed
+            entry.shortfall = shortfall
         case .stopped: entry.outcome = .stopped
         case .declined: entry.outcome = .declined
         case .ignored: return
