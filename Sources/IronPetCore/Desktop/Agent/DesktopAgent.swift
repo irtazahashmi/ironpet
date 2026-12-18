@@ -220,6 +220,11 @@ package final class DesktopAgent {
     private var replyUnread = false
     /// The agent watches for a reply. Nothing is pressed, so the user's input does not pause it.
     var waiting = false
+    /// A `wait` tool is running. The avatar shows the listening look, not the thinking or acting one, while it does.
+    package private(set) var waitRunning = false {
+        didSet { if waitRunning != oldValue { onWaiting(waitRunning) } }
+    }
+    package var onWaiting: (Bool) -> Void = { _ in }
     /// Sentences the user said while the request ran, until the model has read them.
     private var spoken: [DesktopSpoken] = []
     /// The user's own words of this request, without the note about early actions.
@@ -1386,6 +1391,7 @@ package final class DesktopAgent {
         setRunning(.acting)
         onStatus("Waiting…")
         waiting = true
+        waitRunning = true
         showMarker(nil)
         showTarget(nil)
         let started = now()
@@ -1399,6 +1405,7 @@ package final class DesktopAgent {
             now: { [weak self] in self?.now() ?? Date() },
             sleep: { [sleeper] seconds in await sleeper(seconds) })
         waiting = false
+        waitRunning = false
         onStatus("Working")
         lastWake = now()
         replyUnread = true

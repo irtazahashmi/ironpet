@@ -129,6 +129,17 @@ final class DesktopWaitTests: XCTestCase {
         XCTAssertTrue(text.hasPrefix("woke: change after 3 s.\n"), text)
     }
 
+    // S213: the avatar learns that a wait runs and that it ended, so the next model request shows the thinking look again.
+    func testTheAgentTellsTheAvatarWhileAWaitRuns() async throws {
+        var seen: [Bool] = []
+        agent.onWaiting = { seen.append($0) }
+        let provider = FakeProvider([[call("wait", ["max_seconds": 3])], [call("done", ["summary": "Seen."])]])
+        agent.makeProvider = { provider }
+        _ = await agent.run(transcript: "wait a bit", timing: DesktopTiming())
+        XCTAssertEqual(seen, [true, false])
+        XCTAssertFalse(agent.waitRunning)
+    }
+
     func testAnUnknownNameIsAnErrorTellingTheModelToUseWait() async throws {
         let provider = FakeProvider([[call("wait_for_reply")], [call("done", ["summary": "x"])]])
         agent.makeProvider = { provider }

@@ -75,3 +75,33 @@ final class DesktopAvatarCloseTests: XCTestCase {
         XCTAssertEqual(closed, 1)
     }
 }
+
+/// S214: the thinking look pulses the sprite's opacity in place, also with Reduce Motion, and never moves it.
+@MainActor
+final class DesktopThinkingPoseTests: XCTestCase {
+    private let head = CGSize(width: 0, height: -60)
+
+    func testThinkingOnlyChangesTheOpacityAndNeverMoves() async {
+        for t in stride(from: 0.0, through: 3.2, by: 0.2) {
+            for reduce in [false, true] {
+                let pose = DesktopAvatarPose.pose(.thinking, t: t, head: head, reduceMotion: reduce)
+                XCTAssertEqual(pose.offset, .zero, "t \(t) reduce \(reduce)")
+                XCTAssertEqual(pose.rotation, 0)
+                XCTAssertEqual(pose.opacity, DesktopThinkingMotion.pulseOpacity(t: t), accuracy: 1e-9)
+            }
+        }
+    }
+
+    func testThePointerOnTheAvatarHoldsItAtFullOpacity() async {
+        let pose = DesktopAvatarPose.pose(.thinking, t: 0.8, head: head, reduceMotion: false, hovered: true)
+        XCTAssertEqual(pose, DesktopAvatarPose.Pose())
+        XCTAssertEqual(pose.opacity, 1)
+    }
+
+    func testOtherLooksKeepFullOpacityAndStillShowNoMotionUnderReduceMotion() async {
+        for look in DesktopAvatarLook.allCases where look != .thinking {
+            XCTAssertEqual(DesktopAvatarPose.pose(look, t: 0.8, head: head, reduceMotion: false).opacity, 1, "\(look)")
+            XCTAssertEqual(DesktopAvatarPose.pose(look, t: 0.8, head: head, reduceMotion: true), DesktopAvatarPose.Pose(), "\(look)")
+        }
+    }
+}

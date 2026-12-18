@@ -931,6 +931,12 @@ enum PreviewRenderer {
                            to: dir, "desktop-avatar-\(companion.rawValue)-\(look.rawValue)-hovered" + suffix, scheme: scheme)
                 }
             }
+            // The thinking pulse at its two ends: full opacity at t = 0 and 80 % at t = 0.8, in the same place.
+            for (name, time) in [("full", 0.0), ("low", 0.8)] {
+                let model = avatarModel(look: .thinking, companion: .flame)
+                render(DesktopAvatarView(model: model, time: time).frame(width: 90, height: 90).clipped().background(Color.gray.opacity(0.25)),
+                       to: dir, "desktop-avatar-thinking-pulse-\(name)" + suffix, scheme: scheme)
+            }
             // The helper rests on either side of the pet, and the x sits on its outer top corner.
             for side in [DesktopHelperSide.left, .right] {
                 let model = avatarModel(look: .listening, companion: .flame)

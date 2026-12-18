@@ -22,6 +22,8 @@ final class DesktopAvatarModel: ObservableObject {
     @Published var countdown: Double?
     /// The agent's model thinks and no tool runs.
     @Published var thinking = false
+    /// A `wait` runs: the avatar listens instead of thinking or acting.
+    @Published var waiting = false
     /// How the last request ended, while its look shows.
     @Published var result: DesktopAvatarLook.Result?
     /// The card next to the avatar: a question or a failure.
@@ -38,7 +40,7 @@ final class DesktopAvatarModel: ObservableObject {
     enum Presentation: Equatable { case hidden, popped, faded }
     @Published var presentation: Presentation = .hidden
     /// The pet's center and the point above its head, in the avatar window's coordinates (origin top left). The avatar pops out of the
-    /// first and orbits the second while it thinks.
+    /// first. The second is kept for the pop-out arc.
     @Published var petCenter = CGPoint(x: 100, y: 100)
     @Published var petHead = CGPoint(x: 100, y: 40)
     /// The side of the pet the helper rests on. The x sits on its outer top corner.
@@ -48,7 +50,7 @@ final class DesktopAvatarModel: ObservableObject {
     @Published var closeHovered = false
 
     var look: DesktopAvatarLook {
-        DesktopAvatarLook.look(presence: presence, agentThinking: thinking, result: result, modeOn: modeOn, micOpen: micOpen || micLive, level: level)
+        DesktopAvatarLook.look(presence: presence, agentThinking: thinking, result: result, modeOn: modeOn, micOpen: micOpen || micLive, level: level, waiting: waiting)
     }
 
     /// The x on the avatar: stops what runs and hides the helper.

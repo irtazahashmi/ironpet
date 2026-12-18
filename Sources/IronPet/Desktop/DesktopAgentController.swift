@@ -238,6 +238,7 @@ final class DesktopAgentController {
             self?.refresh()
         }
         agent.onState = { [weak self] state in self?.agentState(state) }
+        agent.onWaiting = { [weak self] waiting in self?.model.waiting = waiting; self?.refresh() }
         model.onYes = { [weak self] in self?.resolve(true) }
         model.onNo = { [weak self] in self?.resolve(false) }
         model.onSettings = { [weak self] in

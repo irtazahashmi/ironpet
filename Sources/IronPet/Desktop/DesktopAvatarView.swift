@@ -12,11 +12,15 @@ enum DesktopAvatarPose {
         var offset = CGSize.zero
         var rotation = 0.0
         var glow = 5.0
+        /// The sprite's opacity. Only the thinking look changes it.
+        var opacity = 1.0
     }
 
     /// `t` is the seconds since the look began. `head` is the offset from the resting spot to the point above the pet's head. While the
     /// pointer rests on the avatar (`hovered`) it holds its resting pose, so the x and the avatar line up in every look.
     static func pose(_ look: DesktopAvatarLook, t: Double, head: CGSize, reduceMotion: Bool, hovered: Bool = false) -> Pose {
+        // An opacity change is not motion, so the thinking pulse also runs with Reduce Motion on. The pointer on the avatar holds it still.
+        if look == .thinking, !hovered { return Pose(opacity: DesktopThinkingMotion.pulseOpacity(t: t)) }
         guard !reduceMotion, !hovered else { return Pose() }
         switch look {
         case .off, .stopped: return Pose()
@@ -24,9 +28,7 @@ enum DesktopAvatarPose {
         case .gotIt:
             let p = min(1, t / 0.5)
             return Pose(offset: CGSize(width: 0, height: -7 * sin(p * .pi)))
-        case .thinking:
-            let angle = t * 2 * .pi / 2.4
-            return Pose(offset: CGSize(width: head.width + 24 * cos(angle), height: head.height + 12 * sin(angle)))
+        case .thinking: return Pose()
         case .actingClick: return Pose(offset: CGSize(width: 0, height: -2 * sin(t * 5)))
         case .actingTyping: return Pose(offset: CGSize(width: 4 * sin(t * 3), height: -5 * abs(sin(t * 6))))
         case .asking: return Pose(offset: CGSize(width: 0, height: -6 * abs(sin(t * 4))), rotation: 0.22 * sin(t * 4), glow: 8)
@@ -136,6 +138,7 @@ struct DesktopAvatarView: View {
                     .shadow(color: Color.orange.opacity(look == .failed ? 0 : 0.5), radius: pose.glow)
                     .rotationEffect(.radians(pose.rotation))
                     .offset(pose.offset)
+                    .opacity(pose.opacity)
                 if look == .done { sparks(t: t) }
                 if look == .failed { smoke(t: t) }
             }
