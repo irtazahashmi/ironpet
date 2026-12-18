@@ -37,18 +37,18 @@ Voice, screen capture, desktop control, meetings, connections, the iPhone API an
 
 | | |
 | --- | --- |
-| <img src="docs/screenshots/real-agents-dark-collapsed.png" alt="The ironpet window listing sessions that need you, are working and are finished"> | <img src="docs/screenshots/chat-approval.png" alt="The chat waiting for Allow or Deny before running a command"> |
-| **Agents:** every agent session, most urgent first | **Approvals:** edits and commands wait for you |
-| <img src="docs/screenshots/real-alerts-dark-collapsed.png" alt="The Alerts section with a failed CI run, review requests and an approval"> | <img src="docs/screenshots/reminder.png" alt="Ghost drinking water next to a break reminder"> |
+| <img src="docs/readme/shots/agents.jpg" alt="The ironpet Agents window listing sessions that need you, are working and are finished"> | <img src="docs/readme/shots/chat.jpg" alt="Ghost's chat window diagnosing and fixing a flaky login test with tool steps"> |
+| **Agents:** every agent session, most urgent first | **Chat:** ask Ghost in your project with tool steps |
+| <img src="docs/readme/shots/alerts.jpg" alt="The Alerts section with a failed CI run, review requests and an approved pull request"> | <img src="docs/readme/shots/breaks.jpg" alt="Ghost drinking water next to a break reminder bubble"> |
 | **Alerts:** CI, reviews and Sentry, with Ask Ghost | **Breaks:** Ghost drinks along with you |
-| <img src="docs/screenshots/real-inbox-dark-collapsed.png" alt="The Inbox with items from a watcher, chats and screen capture"> | <img src="docs/screenshots/dashboard-window-dark.png" alt="A Work dashboard in the sidebar with counts, the agents that need you and a chart"> |
+| <img src="docs/readme/shots/inbox.jpg" alt="The Inbox with items from watchers, chats, screen capture and meetings"> | <img src="docs/readme/shots/dashboards.jpg" alt="A Work dashboard in the sidebar with counts, agents that need you and a weekly chart"> |
 | **Inbox:** what watchers, chats and meetings leave for you | **Dashboards:** small apps Ghost builds for you |
-| <img src="docs/screenshots/memory-person-dark.png" alt="Ghost's memory page about Maya Chen, with three facts, their sources and a link to her project"> | <img src="docs/screenshots/welcome-back.png" alt="Ghost waving with a welcome back bubble that lists what happened while you were away"> |
+| <img src="docs/readme/shots/memory.jpg" alt="Ghost's memory page about Maya Chen, with sourced facts and a link to her project"> | <img src="docs/readme/shots/welcome.jpg" alt="Ghost waving with a welcome back bubble listing what happened while you were away"> |
 | **Memory:** facts about you, your projects and people | **Welcome back:** what happened while you were away |
-| <img src="docs/screenshots/timeline.png" alt="The Timeline with a journal entry for each day: what you shipped, reviewed and decided"> | <img src="docs/screenshots/real-weekly-time-dark.png" alt="Where your active time went today and this week, per app"> |
+| <img src="docs/readme/shots/journal.jpg" alt="The Timeline with a journal entry for each day: what you shipped, reviewed and decided"> | <img src="docs/readme/shots/weekly.jpg" alt="Where your active time went today and this week, per app"> |
 | **Journal:** a timeline of what you did each day | **Weekly review:** where your time went |
-| <img src="docs/screenshots/agents-two-pets.png" alt="Ghost and Bunny, two pets for two agents, side by side"> | <img src="docs/screenshots/chat-agent-switcher.png" alt="Bunny's chat, with the agent switcher in its header"> |
-| **Several pets:** each with its own chat | **Their own chats:** switch between them in the header |
+| <img src="docs/readme/shots/today.jpg" alt="The Today morning brief grouping alerts, meeting follow-ups and waiting agents"> | <img src="docs/readme/shots/pets.jpg" alt="Ghost and Bunny side by side, showing a finished agent update and an Allow or Deny approval bubble"> |
+| **Today:** your morning brief from alerts, meetings and agents | **Several pets & approvals:** each pet runs its own chat and asks first |
 
 ## Install
 
