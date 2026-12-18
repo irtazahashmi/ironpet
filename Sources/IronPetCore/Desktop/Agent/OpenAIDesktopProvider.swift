@@ -22,6 +22,10 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
 
     package var name: String { "OpenAI \(model)" }
 
+    package var summaryWriter: DesktopSummaryWriter? {
+        OpenAISummaryWriter(key: key, transport: transport, reporter: reporter)
+    }
+
     package func warm() async { await transport.warm(Self.endpoint) }
 
     /// The request body for a turn. Public to the module so a test can read it. OpenAI caches a prompt prefix of 1,024 tokens or more
@@ -207,5 +211,54 @@ package struct OpenAIStream {
             finished.append(call)
         }
         return finished
+    }
+}
+
+/// Writes the summary of a long task with the cheap model, in one request with no tools and no streaming.
+package struct OpenAISummaryWriter: DesktopSummaryWriter {
+    package static let model = "gpt-5-mini"
+    private let key: @Sendable () -> String?
+    private let transport: DesktopModelTransport
+    private let reporter: DesktopUsageReporter?
+
+    package init(key: @escaping @Sendable () -> String?, transport: DesktopModelTransport, reporter: DesktopUsageReporter? = nil) {
+        self.key = key
+        self.transport = transport
+        self.reporter = reporter
+    }
+
+    package var model: String { Self.model }
+
+    package func body(_ text: String) throws -> Data {
+        let body: [String: Any] = [
+            "model": Self.model, "max_completion_tokens": DesktopCompaction.maxTokens, "stream": false, "reasoning_effort": "low",
+            "messages": [["role": "system", "content": DesktopCompaction.system], ["role": "user", "content": text]],
+        ]
+        return try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+    }
+
+    package func summarize(_ text: String) async throws -> DesktopSummary {
+        guard let key = key(), !key.isEmpty else { throw DesktopProviderError("There is no OpenAI key.") }
+        let request = DesktopHTTPRequest(url: OpenAIDesktopProvider.endpoint,
+                                         headers: ["content-type": "application/json", "authorization": "Bearer \(key)"],
+                                         body: try body(text))
+        let start = Date()
+        let answer = try await transport.stream(request)
+        var raw = ""
+        for try await line in answer.lines { raw += line; if raw.count > 200_000 { break } }
+        guard answer.status == 200 else {
+            throw DesktopProviderError("OpenAI HTTP \(answer.status): \(OpenAIStream.errorMessage(in: raw) ?? String(raw.prefix(300)))")
+        }
+        guard let json = AnthropicStream.json(raw) else { throw DesktopProviderError("The summary answer was not JSON.") }
+        let message = ((json["choices"] as? [[String: Any]])?.first?["message"] as? [String: Any])
+        let summary = message?["content"] as? String ?? ""
+        var usage = DesktopUsage()
+        if let raw = json["usage"] as? [String: Any], let prompt = raw["prompt_tokens"] as? Int {
+            let cached = (raw["prompt_tokens_details"] as? [String: Any])?["cached_tokens"] as? Int ?? 0
+            usage = DesktopUsage(input: max(prompt - cached, 0), output: raw["completion_tokens"] as? Int, cacheRead: cached)
+        }
+        reporter?.report(provider: "openai", model: Self.model, duration: Date().timeIntervalSince(start), usage: usage)
+        return DesktopSummary(text: summary, usage: usage.isEmpty ? nil : usage,
+                              cost: reporter?.cost(provider: "openai", model: Self.model, usage: usage))
     }
 }

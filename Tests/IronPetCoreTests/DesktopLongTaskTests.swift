@@ -51,6 +51,8 @@ final class ScriptedProvider: DesktopModelProvider, @unchecked Sendable {
         var error: String?
     }
     var name = "Scripted model"
+    /// The writer of the summary of a long task. Nil, like Codex, never compacts.
+    var summaryWriter: DesktopSummaryWriter?
     var script: (Int, [DesktopMessage]) -> Step
     private(set) var histories: [[DesktopMessage]] = []
     private(set) var screens: [DesktopScreenBlock] = []

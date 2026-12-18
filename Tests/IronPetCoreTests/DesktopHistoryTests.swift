@@ -1,7 +1,7 @@
 import XCTest
 @testable import IronPetCore
 
-/// The history is text only and append-only (S133). The only change to an earlier message is the one cut past the hard limit.
+/// The history is text only and append-only (S133). The only change to an earlier message is a compaction (S167).
 final class DesktopHistoryTests: XCTestCase {
     let system = DesktopAgentPrompt.system
     let tools = DesktopAgentTools.all
@@ -35,7 +35,7 @@ final class DesktopHistoryTests: XCTestCase {
     func testAShortHistoryIsNotTouched() async {
         var history = filled(turns: 3)
         let before = history.messages.map(describe)
-        XCTAssertFalse(history.trim(system: system, tools: tools))
+        XCTAssertNil(DesktopCompaction.plan(history: history, reportedPrompt: 900_000, screenEstimate: 0))
         XCTAssertEqual(history.messages.map(describe), before)
     }
 
@@ -46,13 +46,12 @@ final class DesktopHistoryTests: XCTestCase {
         for turn in 1...12 {
             let c = call(turn)
             history.add(text: "step \(turn)", calls: [c], results: [result(c, "result \(turn)")], note: turn == 5 ? "\nnote" : "")
-            history.trim(system: system, tools: tools)
             let now = history.messages.map(describe)
             XCTAssertEqual(Array(now.prefix(previous.count)), previous, "turn \(turn) starts with the messages of turn \(turn - 1)")
             XCTAssertEqual(now.count, 1 + 2 * turn)
             previous = now
         }
-        XCTAssertFalse(history.trimmed)
+        XCTAssertFalse(history.compacted)
     }
 
     func testNoMessageHoldsAScreenOrAPicture() async {
@@ -66,20 +65,20 @@ final class DesktopHistoryTests: XCTestCase {
         XCTAssertFalse(text.contains("Screen:"))
     }
 
-    func testAnHundredTwentyStepRequestStaysUnderTheHardLimitWithoutACut() async {
+    func testAnHundredTwentyStepRequestStaysUnderTheCompactionThreshold() async {
         var history = DesktopHistory(head: "Request: fill the cart")
         for turn in 1...120 {
             let c = call(turn)
             history.add(text: "", calls: [c], results: [result(c, "pressed [\(turn)] and the page changed a little")])
         }
-        XCTAssertFalse(history.trim(system: system, tools: tools))
-        XCTAssertLessThan(history.estimate(system: system, tools: tools), DesktopHistory.hardLimit)
+        XCTAssertNil(DesktopCompaction.plan(history: history, reportedPrompt: nil, screenEstimate: 0))
+        XCTAssertLessThan(history.estimate(system: system, tools: tools), DesktopCompaction.threshold)
     }
 
-    func testEveryToolUseKeepsItsToolResultAfterTheCut() async {
+    func testEveryToolUseKeepsItsToolResultAfterAFold() async {
         var history = filled(turns: 60, text: String(repeating: "long result text ", count: 400))
-        XCTAssertTrue(history.trim(system: system, tools: tools))
-        XCTAssertTrue(history.trimmed)
+        history.foldToProgress(oldest: 54)
+        XCTAssertTrue(history.compacted)
         var uses = Set<String>(), results = Set<String>()
         for message in history.messages {
             switch message {
@@ -89,20 +88,19 @@ final class DesktopHistoryTests: XCTestCase {
             }
         }
         XCTAssertEqual(uses, results)
-        XCTAssertLessThanOrEqual(history.estimate(system: system, tools: tools), DesktopHistory.hardLimit)
-        XCTAssertGreaterThanOrEqual(uses.count, DesktopHistory.freshTurns)
+        XCTAssertEqual(uses.count, DesktopCompaction.keep)
     }
 
-    func testWhatTheUserSaidMidTaskSurvivesTheCut() async {
+    func testWhatTheUserSaidMidTaskSurvivesAFold() async {
         var history = filled(turns: 60, text: String(repeating: "long result text ", count: 400), spoken: [3: "use the blue one"])
-        XCTAssertTrue(history.trim(system: system, tools: tools))
+        history.foldToProgress(oldest: 54)
         let first = history.messages.map(describe).first ?? ""
         XCTAssertTrue(first.contains("The user said: \"use the blue one\""), first)
     }
 
     func testTheStepsAreRepeatedInTheProgressNote() async {
         var history = filled(turns: 60, text: String(repeating: "long result text ", count: 400))
-        history.trim(system: system, tools: tools, steps: "1. open the shop\n2. add milk")
+        history.foldToProgress(oldest: 54, steps: "1. open the shop\n2. add milk")
         let first = history.messages.map(describe).first ?? ""
         XCTAssertTrue(first.contains("Steps now:\n1. open the shop\n2. add milk"), first)
     }

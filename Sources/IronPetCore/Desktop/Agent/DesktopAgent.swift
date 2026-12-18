@@ -115,6 +115,8 @@ package final class DesktopAgent {
     package var onState: (State) -> Void = { _ in }
     /// Where the timing table goes. The app writes it to ironpet's log.
     package var writeLog: (String) -> Void = { _ in }
+    /// How long the summary call may take before the loop folds the step list instead.
+    package var compactionTimeout: TimeInterval = DesktopCompaction.timeout
     package var now: () -> Date = { Date() }
     /// Sleeps for a number of seconds. A test replaces it to move `now` instead of waiting.
     package var sleeper: (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }
@@ -388,6 +390,32 @@ package final class DesktopAgent {
     }
 
     /// Adds what a model step used to the task and tells the user at each dollar. Nothing ends because of it.
+    /// Folds the older steps of a long task into one summary when the history passed `DesktopCompaction.threshold`. It runs between two
+    /// steps, so it adds its own time once. When the summary cannot be written, the older steps become the shortened lines of the
+    /// progress note and the task goes on. A provider with no writer (Codex keeps its own thread) never compacts.
+    @discardableResult
+    private func compactIfNeeded(_ history: inout DesktopHistory, provider: DesktopModelProvider, reportedPrompt: Int?, screenEstimate: Int, turn: Int) async -> Bool {
+        guard let writer = provider.summaryWriter,
+              let plan = DesktopCompaction.plan(history: history, reportedPrompt: reportedPrompt, screenEstimate: screenEstimate) else { return false }
+        let started = now()
+        let text = history.foldedText(oldest: plan.fold)
+        do {
+            let summary = try await DesktopCompaction.write(text, with: writer, timeout: compactionTimeout)
+            history.compact(summary: summary.text, oldest: plan.fold)
+            if let cost = summary.cost { costSeen = true; costTotal += cost }
+            if let usage = summary.usage { tokensSeen = true; tokensTotal += usage.prompt; inputTokens += usage.prompt; outputTokens += usage.output ?? 0 }
+            noteTaskCost(cost: summary.cost, tokens: summary.usage?.prompt)
+        } catch {
+            if stopped || error is CancellationError { return false }
+            writeLog("compaction fell back to the step list")
+            history.foldToProgress(oldest: plan.fold, steps: steps.isEmpty ? nil : steps.listing)
+        }
+        let after = DesktopHistory.estimate(history.messages, system: "", tools: [])
+        timing.add("compaction", since: started, note: "turn \(turn)")
+        activity.action(DesktopCompaction.line(from: plan.size, to: after))
+        return true
+    }
+
     private func noteTaskCost(cost: Double?, tokens: Int?) {
         currentTask?.add(cost: cost, tokens: tokens)
         if let text = currentTask?.nextCostNotice() {
@@ -836,6 +864,9 @@ package final class DesktopAgent {
         progress = DesktopProgress(tree: tree.shown)
         var lastText = ""
         var turn = 0
+        // What the provider counted for the last request, and what its screen block was estimated at: the history is the difference.
+        var lastPrompt: Int?
+        var lastScreenEstimate = 0
         while true {
             turn += 1
             turnsUsed = turn
@@ -846,11 +877,11 @@ package final class DesktopAgent {
             replyUnread = false
             setRunning(.thinking)
             onStatus("Thinking")
-            if history.trim(system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all, steps: steps.isEmpty ? nil : steps.listing) {
-                timing.add("history trimmed", ms: 0, note: "turn \(turn), about \(history.estimate(system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all)) tokens left")
-            }
+            // The count of the request before is of a history that no longer exists once it is folded: the estimate governs until the next report.
+            if await compactIfNeeded(&history, provider: provider, reportedPrompt: lastPrompt, screenEstimate: lastScreenEstimate, turn: turn) { lastPrompt = nil }
             let messages = history.messages
             largestRequest = max(largestRequest, DesktopHistory.estimate(messages, system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all))
+            lastScreenEstimate = DesktopCompaction.screenEstimate(block)
             let started = now()
             let outcome: DesktopTurn
             do {
@@ -864,6 +895,7 @@ package final class DesktopAgent {
                 if stopped { return ending(.stopped, path: path, lastText: lastText) }
                 return ending(.failure(error.localizedDescription), path: path, lastText: lastText)
             }
+            lastPrompt = outcome.usage?.prompt
             if let usage = outcome.usage {
                 tokensSeen = true
                 tokensTotal += usage.prompt

@@ -5,15 +5,11 @@ import Foundation
 /// nothing earlier changes, so each request starts with the bytes of the one before it and the provider reads that part from its
 /// prompt cache. The screen is not here; it goes to the provider with each request and is never kept.
 ///
-/// The one exception is a request that passes `hardLimit`: the oldest turns fold once into a progress note, and the cache is
-/// written again from there. Part T of the plan replaces this cut with one compaction.
+/// The one exception is a compaction (`DesktopCompaction`): past about 60,000 tokens the older turns are replaced once by one
+/// summary, and the cache is written again from there. The history then only grows again until the next compaction.
 package struct DesktopHistory {
     /// Tokens are estimated from the UTF-8 bytes of the request text.
     package static let bytesPerToken = 3.5
-    /// No request may be larger than this. Text only, a request of 120 steps stays near 50,000 tokens.
-    package static let hardLimit = 100_000
-    /// The newest turns the cut keeps.
-    package static let freshTurns = 6
     /// A result text of an answer from the main agent or a reply that was waited for stays up to this long, as content.
     package static let answerLimit = 1_000
     static let answerTools: Set<String> = ["ask_main_agent", "wait"]
@@ -29,8 +25,10 @@ package struct DesktopHistory {
     private var head: String
     private var progress: [String] = []
     private var turns: [Turn] = []
-    /// A cut ran at least once.
-    package private(set) var trimmed = false
+    /// The summary of the turns that were folded, or nil before the first compaction.
+    package private(set) var summary: String?
+    /// A compaction or a fold ran at least once.
+    package private(set) var compacted = false
 
     /// `head` is the date and the request.
     package init(head: String) {
@@ -48,6 +46,7 @@ package struct DesktopHistory {
     /// The messages to send.
     package var messages: [DesktopMessage] {
         var first = head
+        if let summary { first += "\n\nSummary of the earlier steps of this task:\n" + summary }
         if !progress.isEmpty { first += "\n\nProgress so far (older steps, shortened):\n" + progress.joined(separator: "\n") }
         var out: [DesktopMessage] = [.user(first)]
         for turn in turns {
@@ -82,16 +81,44 @@ package struct DesktopHistory {
         return Int((Double(bytes) / bytesPerToken).rounded(.up))
     }
 
-    /// Folds the oldest turns into the progress note when a request would pass `hardLimit`, and keeps the newest `freshTurns`. It
-    /// changes the start of the prompt once, and the cache is written again from there. `steps` is the list of parts, which the note
-    /// repeats. Returns whether it cut.
-    @discardableResult
-    package mutating func trim(system: String, tools: [DesktopToolDef], steps: String? = nil) -> Bool {
-        guard estimate(system: system, tools: tools) > Self.hardLimit else { return false }
-        trimmed = true
-        while estimate(system: system, tools: tools) > Self.hardLimit * 3 / 5, turns.count > Self.freshTurns { fold(oldest: 1) }
+    /// The text of the oldest `count` turns, for the summary call: the earlier summary and progress lines first, then each turn with its
+    /// calls and arguments, its results and its note. A turn goes whole, so no call is left without its result.
+    package func foldedText(oldest count: Int) -> String {
+        var lines: [String] = []
+        if let summary { lines.append("Summary so far:\n" + summary) }
+        lines.append(contentsOf: progress)
+        for (index, turn) in turns.prefix(count).enumerated() {
+            lines.append("Step \(index + 1):")
+            if !turn.text.isEmpty { lines.append("  The agent wrote: " + Self.clip(turn.text, 600)) }
+            for call in turn.calls {
+                let args = (try? JSONSerialization.data(withJSONObject: call.args, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                lines.append("  Action: \(call.name) \(Self.clip(args, 400))")
+            }
+            for result in turn.results {
+                lines.append("  Result of \(result.call.name)\(result.outcome.isError ? " (error)" : ""): " + Self.clip(result.outcome.text.replacingOccurrences(of: "\n", with: " "), 600))
+            }
+            if !turn.note.isEmpty { lines.append("  Note: " + Self.clip(turn.note.replacingOccurrences(of: "\n", with: " "), 600)) }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Replaces the oldest `count` turns, and the earlier summary and progress lines, with `summary`. The turns after them are kept as
+    /// they are, so the messages after the compaction point are byte-identical to what they were.
+    package mutating func compact(summary: String, oldest count: Int) {
+        guard count > 0, count <= turns.count else { return }
+        turns.removeFirst(count)
+        progress.removeAll()
+        self.summary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        compacted = true
+    }
+
+    /// The fallback when no summary could be written: the oldest `count` turns become the shortened lines of the progress note, and the
+    /// list of parts is repeated as its last line.
+    package mutating func foldToProgress(oldest count: Int, steps: String? = nil) {
+        guard count > 0, count <= turns.count else { return }
+        fold(oldest: count)
         if let steps { setStepsNote(steps) }
-        return true
+        compacted = true
     }
 
     private static func clip(_ text: String, _ limit: Int) -> String {

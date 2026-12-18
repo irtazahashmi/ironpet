@@ -45,7 +45,7 @@ package struct DesktopStepRecord: Equatable, Sendable {
 
     private static func seconds(_ value: TimeInterval) -> String { String(format: "%.2f s", value) }
 
-    private static func count(_ value: Int?) -> String {
+    package static func count(_ value: Int?) -> String {
         guard let value else { return "n/a" }
         // A fixed grouping, so the line reads the same in every locale.
         let digits = String(max(value, 0))

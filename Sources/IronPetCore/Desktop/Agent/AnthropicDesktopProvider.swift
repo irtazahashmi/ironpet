@@ -23,6 +23,10 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
 
     package var name: String { "Anthropic \(model)" }
 
+    package var summaryWriter: DesktopSummaryWriter? {
+        AnthropicSummaryWriter(key: key, transport: transport, reporter: reporter)
+    }
+
     package func warm() async { await transport.warm(Self.endpoint) }
 
     /// The request body for a turn. Public to the module so a test can read it.
@@ -219,5 +223,56 @@ package struct AnthropicStream {
             break
         }
         return []
+    }
+}
+
+/// Writes the summary of a long task with the cheap model, in one request with no tools and no streaming.
+package struct AnthropicSummaryWriter: DesktopSummaryWriter {
+    package static let model = "claude-haiku-5-5"
+    private let key: @Sendable () -> String?
+    private let transport: DesktopModelTransport
+    private let reporter: DesktopUsageReporter?
+
+    package init(key: @escaping @Sendable () -> String?, transport: DesktopModelTransport, reporter: DesktopUsageReporter? = nil) {
+        self.key = key
+        self.transport = transport
+        self.reporter = reporter
+    }
+
+    package var model: String { Self.model }
+
+    package func body(_ text: String) throws -> Data {
+        var body: [String: Any] = [
+            "model": Self.model, "max_tokens": DesktopCompaction.maxTokens, "stream": false,
+            "system": DesktopCompaction.system,
+            "messages": [["role": "user", "content": text]],
+        ]
+        body["thinking"] = ["type": "disabled"]
+        return try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+    }
+
+    package func summarize(_ text: String) async throws -> DesktopSummary {
+        guard let key = key(), !key.isEmpty else { throw DesktopProviderError("There is no Anthropic key.") }
+        let request = DesktopHTTPRequest(url: AnthropicDesktopProvider.endpoint,
+                                         headers: ["content-type": "application/json", "x-api-key": key, "anthropic-version": AnthropicDesktopProvider.version],
+                                         body: try body(text))
+        let start = Date()
+        let answer = try await transport.stream(request)
+        var raw = ""
+        for try await line in answer.lines { raw += line; if raw.count > 200_000 { break } }
+        guard answer.status == 200 else {
+            throw DesktopProviderError("Anthropic HTTP \(answer.status): \(AnthropicStream.errorMessage(in: raw) ?? String(raw.prefix(300)))")
+        }
+        guard let json = AnthropicStream.json(raw) else { throw DesktopProviderError("The summary answer was not JSON.") }
+        let blocks = json["content"] as? [[String: Any]] ?? []
+        let summary = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined()
+        var usage = DesktopUsage()
+        if let raw = json["usage"] as? [String: Any] {
+            usage = DesktopUsage(input: raw["input_tokens"] as? Int, output: raw["output_tokens"] as? Int,
+                                 cacheRead: raw["cache_read_input_tokens"] as? Int, cacheWrite: raw["cache_creation_input_tokens"] as? Int)
+        }
+        reporter?.report(provider: "anthropic", model: Self.model, duration: Date().timeIntervalSince(start), usage: usage)
+        return DesktopSummary(text: summary, usage: usage.isEmpty ? nil : usage,
+                              cost: reporter?.cost(provider: "anthropic", model: Self.model, usage: usage))
     }
 }

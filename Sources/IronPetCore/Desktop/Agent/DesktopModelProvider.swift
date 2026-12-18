@@ -108,10 +108,13 @@ package protocol DesktopModelProvider: Sendable {
               run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn
     /// Opens the connection early, while the user is still talking.
     func warm() async
+    /// Writes the summary that replaces the older steps of a long task. Nil for a provider that keeps its own thread (Codex).
+    var summaryWriter: DesktopSummaryWriter? { get }
 }
 
 extension DesktopModelProvider {
     package func warm() async {}
+    package var summaryWriter: DesktopSummaryWriter? { nil }
 }
 
 /// An HTTP request for a streamed model answer.
