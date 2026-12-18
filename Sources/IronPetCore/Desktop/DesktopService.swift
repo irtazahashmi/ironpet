@@ -49,6 +49,10 @@ package final class DesktopService: @unchecked Sendable {
 
         package var ax: DesktopAX = IdleDesktopAX()
         package var opener: DesktopOpener = IdleDesktopOpener()
+        /// Reads a file by its path under the user's home folder, for a browser's `Local State`. Nil when it cannot be read.
+        package var readFile: (String) -> Data? = { path in
+            FileManager.default.contents(atPath: (NSHomeDirectory() as NSString).appendingPathComponent(path))
+        }
         package var privacy: CapturePrivacy
         package var enabled: () -> Bool = { false }
         /// Asks the user to approve an action. Nothing runs unless this returns true.
@@ -147,7 +151,7 @@ package final class DesktopService: @unchecked Sendable {
         case "desktop_click", "desktop_scroll":
             return await mouseCall(name, args)
         case "desktop_open_url":
-            return await onQueue { self.openURL(text("url"), browser: text("browser"), tab: text("tab"), window: text("window")) }
+            return await onQueue { self.openURL(text("url"), browser: text("browser"), tab: text("tab"), window: text("window"), profile: text("profile")) }
         case "desktop_press", "desktop_focus", "desktop_set_value", "desktop_type", "desktop_select", "desktop_check", "desktop_expand":
             guard let ref = text("ref") else { return .failure(Failure(message: "ref is required. Take it from desktop_snapshot or desktop_find.")) }
             let action: Action
@@ -1624,7 +1628,7 @@ private extension DesktopService {
         return bare && !userinfoHasColon ? "https://" + text : text
     }
 
-    func openURL(_ raw: String?, browser query: String?, tab: String?, window title: String? = nil) -> Result<DesktopOutput, Failure> {
+    func openURL(_ raw: String?, browser query: String?, tab: String?, window title: String? = nil, profile: String? = nil) -> Result<DesktopOutput, Failure> {
         guard let raw else { return .failure(Failure(message: "url is required")) }
         guard tab == nil || tab == "new" || tab == "current" else {
             return .failure(Failure(message: "tab must be \"new\" or \"current\"."))
@@ -1665,6 +1669,9 @@ private extension DesktopService {
         }
         // Two processes can share one bundle id (two instances of a browser with their own profiles). The address must reach the one meant,
         // never the other one, so it goes by process id, and without a certain process nothing is sent.
+        if let profile, !profile.isEmpty {
+            return openURL(url, shownURL: shownURL, in: target, profile: profile, log: log)
+        }
         let running = target.map { deps.opener.processes(ofBundle: $0.bundleId) } ?? []
         var pid = chosenPid
         if pid == nil, let bundleId = target?.bundleId {
@@ -1710,6 +1717,43 @@ private extension DesktopService {
         }
         log(.done, "new tab")
         return .success(.value(["ok": true, "action": "open_url", "url": shownURL, "browser": name, "tab": "new"]))
+    }
+
+    /// Opens the address in the browser profile the user named. Only Chromium browsers take a profile; Safari and Firefox do not.
+    private func openURL(_ url: URL, shownURL: String, in target: (bundleId: String, name: String)?, profile spoken: String,
+                         log: (DesktopActionRecord.Outcome, String) -> Void) -> Result<DesktopOutput, Failure> {
+        guard let target, let browser = DesktopBrowserProfiles.browser(bundleId: target.bundleId) else {
+            let name = target?.name ?? "The default browser"
+            log(.failed, "the browser has no profile argument")
+            return .failure(Failure(message: "\(name) has no profile argument ironpet can use. Profiles work in Chrome, Brave and Edge. Click the profile button at the top right of the browser window and pick the profile, or leave profile out."))
+        }
+        guard let data = deps.readFile(browser.localStatePath) else {
+            log(.failed, "Local State not readable")
+            return .failure(Failure(message: "ironpet cannot read the profiles of \(target.name). Click the profile button at the top right of the browser window and pick the profile instead."))
+        }
+        let profiles = DesktopBrowserProfiles.parse(localState: data)
+        guard !profiles.isEmpty else {
+            log(.failed, "no profiles in Local State")
+            return .failure(Failure(message: "\(target.name) lists no profiles. Click the profile button at the top right of the browser window and pick the profile instead."))
+        }
+        let frontTitle = DesktopWindowList.build(deps.ax.allWindows(), displays: deps.ax.displays(), allowed: windowAllowed)
+            .first { $0.bundleId == target.bundleId && $0.front }?.title
+        switch DesktopBrowserProfiles.match(spoken, profiles: profiles, front: frontTitle) {
+        case .unknown(let names):
+            log(.failed, "no profile named that")
+            return .failure(Failure(message: "\(target.name) has no profile named \"\(spoken)\". Its profiles: \(names.joined(separator: ", "))."))
+        case .ambiguous(let names):
+            log(.failed, "several profiles match")
+            return .failure(Failure(message: "several profiles of \(target.name) match \"\(spoken)\": \(names.joined(separator: ", ")). Ask the user which one."))
+        case .profile(let found):
+            guard deps.opener.open(url, inBrowser: target.bundleId, arguments: ["--profile-directory=\(found.directory)", url.absoluteString]) else {
+                log(.failed, "the browser did not open it")
+                return .failure(Failure(message: "\(target.name) did not open the address in the profile \(found.name)."))
+            }
+            log(.done, "profile \(found.name)")
+            return .success(.value(["ok": true, "action": "open_url", "url": shownURL, "browser": target.name, "tab": "new", "profile": found.name,
+                                    "message": "Opened \(shownURL) in \(target.name), profile \(found.name)."]))
+        }
     }
 
     /// The browser window whose title matches `title`, from the window list. Several good matches fail and say which, so the agent asks.
@@ -2242,6 +2286,8 @@ extension DesktopService {
         deps.ax.menuBarItems(including: targetApp()).filter { checkApp($0.app) == nil }
     }
 
+    package static let menuBarMissHint = "Not in the menu bar list. Find the icon in the current screen picture and click_at it."
+
     /// Opens a menu bar item by a tolerant name and reads its menu, or the popover it opened. When several items match, nothing opens.
     package func openMenuBarItem(named query: String) async -> Result<DesktopFrontRead, Failure> {
         guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
@@ -2258,7 +2304,10 @@ extension DesktopService {
             case .none(let closest):
                 let hint = closest.map { "\(items[$0].app.name) - \(items[$0].title)" }
                 note("no menu bar item matches" + (hint.isEmpty ? "" : "; closest: " + hint.joined(separator: ", ")))
-                return .failure(Failure(message: "no menu bar item matches \"\(query)\"." + (hint.isEmpty ? "" : " The closest are: " + hint.joined(separator: ", ") + ".")))
+                let found = items.map { "\($0.app.name) - \($0.title)" }
+                return .failure(Failure(message: "no menu bar item matches \"\(query)\"." + (hint.isEmpty ? "" : " The closest are: " + hint.joined(separator: ", ") + ".")
+                    + (found.isEmpty ? " No menu bar items were found." : " Found: " + found.joined(separator: ", ") + ".")
+                    + " " + Self.menuBarMissHint))
             case .ambiguous(let indexes):
                 let hint = indexes.map { "\(items[$0].app.name) - \(items[$0].title)" }
                 note("several match: " + hint.joined(separator: ", "))

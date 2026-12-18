@@ -423,6 +423,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
             var request: [String: Any] = ["url": args["url"] as? String ?? ""]
             if let browser = args["app"] as? String, !browser.isEmpty { request["browser"] = browser }
             if let window = args["window"] as? String, !window.isEmpty { request["window"] = window }
+            if let profile = args["profile"] as? String, !profile.isEmpty { request["profile"] = profile }
             return await tool("desktop_open_url", request, done: "opened \(args["url"] as? String ?? "")")
         case "wait":
             let seconds = min(3, max(0, DesktopToolCall.number(args["seconds"]) ?? 1))

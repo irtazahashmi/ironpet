@@ -189,11 +189,11 @@ final class DesktopFollowUpTests: XCTestCase {
     }
 
     func testASentenceMidTaskReachesTheModelsNextMessageAndDoesNotCancel() async {
-        makeAgent([[call("press", ["id": 2])], [call("press", ["id": 2]), call("done")]])
+        makeAgent([[call("press", ["id": 2])], [call("press", ["id": 2])], [call("done")]])
         screen.during = { [unowned self] _ in if screen.performed.count == 1 { XCTAssertEqual(agent.hear("actually use the second one"), .queued) } }
         let result = await run()
         XCTAssertEqual(result.kind, .done)
-        XCTAssertEqual(provider.histories.count, 2, "the same run went on")
+        XCTAssertEqual(provider.histories.count, 3, "the same run went on")
         let seen = lastMessageText(1)
         XCTAssertTrue(seen.contains("The user said while you were working"), seen)
         XCTAssertTrue(seen.contains("actually use the second one"), seen)

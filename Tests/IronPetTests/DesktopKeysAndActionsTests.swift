@@ -421,6 +421,35 @@ final class DesktopKeysAndActionsTests: XCTestCase {
         XCTAssertEqual(records[0].name, "https://example.com/path?q=1")
     }
 
+    // S94
+    private func useLocalState(_ json: String?) {
+        var deps = service.deps
+        deps.readFile = { path in path == "Library/Application Support/Google/Chrome/Local State" ? json.map { Data($0.utf8) } : nil }
+        service = DesktopService(deps)
+    }
+
+    func testOpenURLWithAProfileStartsChromeWithThatProfileDirectory() async throws {
+        useLocalState(#"{"profile":{"info_cache":{"Default":{"name":"Aleksandar"},"Profile 1":{"name":"Work"}}}}"#)
+        let out = try await value("desktop_open_url", ["url": "https://youtube.com", "browser": "Google Chrome", "profile": "Work"])
+        XCTAssertEqual(opener.withArguments.count, 1)
+        XCTAssertEqual(opener.withArguments[0].bundleId, "com.google.Chrome")
+        XCTAssertEqual(opener.withArguments[0].arguments, ["--profile-directory=Profile 1", "https://youtube.com"])
+        XCTAssertEqual(out["message"] as? String, "Opened https://youtube.com/ in Google Chrome, profile Work.")
+        XCTAssertTrue(opener.opened.isEmpty)
+    }
+
+    func testAProfileNeedsReadableLocalStateAndAChromiumBrowser() async throws {
+        useLocalState(nil)
+        let unreadable = await failure("desktop_open_url", ["url": "https://youtube.com", "browser": "Google Chrome", "profile": "Work"])
+        XCTAssertTrue(unreadable.contains("profile button"), unreadable)
+        useLocalState(#"{"profile":{"info_cache":{"Default":{"name":"Aleksandar"}}}}"#)
+        let unknown = await failure("desktop_open_url", ["url": "https://youtube.com", "browser": "Google Chrome", "profile": "School"])
+        XCTAssertTrue(unknown.contains("Aleksandar"), unknown)
+        let safari = await failure("desktop_open_url", ["url": "https://youtube.com", "browser": "Safari", "profile": "Work"])
+        XCTAssertTrue(safari.contains("no profile argument"), safari)
+        XCTAssertTrue(opener.withArguments.isEmpty)
+    }
+
     func testTabCurrentNavigatesTheFrontTabWithoutOpeningANewOne() async throws {
         opener.front = "com.google.Chrome"
         let out = try await value("desktop_open_url", ["url": "https://example.com/next", "tab": "current"])

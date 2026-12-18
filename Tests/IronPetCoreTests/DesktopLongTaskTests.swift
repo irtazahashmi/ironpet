@@ -152,13 +152,13 @@ final class DesktopLongTaskTests: XCTestCase {
     func testDoneWithOpenStepsGetsOneReminderThenEndsAndNamesWhatIsLeft() async {
         provider.replace { index, _ in
             switch index {
-            case 0: return .init(calls: [self.steps(["items": ["milk", "butter", "eggs"]]), self.press(1), self.done("Done.")])
+            case 0: return .init(calls: [self.steps(["items": ["milk", "butter", "eggs"]]), self.press(1)])
             default: return .init(calls: [self.done("Done.")])
             }
         }
         let result = await run("put milk, butter and eggs in the cart")
-        XCTAssertEqual(provider.histories.count, 2, "one more turn after the reminder, then the request ends")
-        let reminder = ScriptedProvider.text(provider.histories[1].last!)
+        XCTAssertEqual(provider.histories.count, 3, "one more turn after the reminder, then the request ends")
+        let reminder = ScriptedProvider.text(provider.histories[2].last!)
         XCTAssertTrue(reminder.contains("still open") && reminder.contains("milk") && reminder.contains("butter"), reminder)
         XCTAssertEqual(result.kind, .done)
         XCTAssertEqual(result.summary, "Done. Not done: milk, butter, eggs.")

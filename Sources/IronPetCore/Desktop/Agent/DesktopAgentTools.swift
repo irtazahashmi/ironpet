@@ -105,8 +105,8 @@ package enum DesktopAgentTools {
                        required: ["direction"]),
         DesktopToolDef(name: "open_app", description: "Open an app by name, or bring it to the front when it runs (a hidden or minimised one is shown, one with no window gets one). Never starts a second copy. For one window of an app use focus_window.",
                        properties: ["name": ["type": "string"]], required: ["name"]),
-        DesktopToolDef(name: "open_url", description: "Open a web address. app is the browser to use (default: the frontmost browser, else the default browser). window is a browser window by its title when several are open, such as two browser profiles; with several matches ask the user.",
-                       properties: ["url": ["type": "string"], "app": ["type": "string"], "window": ["type": "string"]], required: ["url"]),
+        DesktopToolDef(name: "open_url", description: "Open a web address. app is the browser to use (default: the frontmost browser, else the default browser). window is a browser window by its title when several are open, such as two browser profiles; with several matches ask the user. profile is a browser profile by its name, or \"other\" for the profile not in front (Chrome, Brave, Edge).",
+                       properties: ["url": ["type": "string"], "app": ["type": "string"], "window": ["type": "string"], "profile": ["type": "string"]], required: ["url"]),
         DesktopToolDef(name: "click", description: "Fallback: real mouse click at the center of an element by id, when press does not work. It moves the real pointer, clicks, and puts the pointer back. count 2 is a double click (there is no separate double click tool).",
                        properties: ["id": elementID, "count": clickCount, "needs_confirmation": confirm], required: ["id"]),
         DesktopToolDef(name: "hover", description: "Move the real pointer over an element by id, or over pixel x,y of the current screen picture, and keep it there while the next screen is read, so controls that only show on hover appear (a reaction button, row actions, a tooltip menu). The pointer goes back when the request ends. Prefer show_menu when an element lists ShowMenu in its actions.",
@@ -179,8 +179,9 @@ package enum DesktopAgentPrompt {
     - Element actions: press, set_value, focus, scroll. Shortcuts with key (cmd+t new tab, cmd+l address bar, cmd+w close tab, cmd+[ back).
     - To open a web page use open_url (with app when the user names a browser). To open an app use open_app.
     - You may emit several tool calls in one turn when later ones do not depend on what earlier ones show.
-    - When your calls clearly finish the request (for example open_url or open_app for "open X", a key press for "new tab"), \
-    put done as the last call in the same turn. Do not wait for the new tree just to confirm.
+    - Check your work before done. Compare the current screen (picture and elements) with what the user asked: the right app, window, page, profile or value. If it is not right, fix it or try another way. When you cannot, call done with outcome partial, wrong_result or not_found and say what is off.
+    - Browser profiles: use open_url with profile, or click the profile button at the top right of the browser window and pick the profile. "My other profile" is the one not in front.
+    - Menu bar icons: menu_bar lists them. If the icon is not listed or pressing does nothing, find it in the picture and click_at it.
     - Transcripts mishear key names: "comment" is often "command", "tap" is "tab". Settle it by sound when one action fits. Ask only when two actions fit equally.
     - You do the request yourself when it can be done on screen, in any app. Settle vague words with your own judgement; they are no reason to hand over. \
     Call hand_over only when you cannot: the user wants an explanation or an answer, it needs a tool or access you lack, or you do not know how. Always give a reason. \

@@ -160,6 +160,8 @@ package final class DesktopAgent {
     /// The parts of the request that ran last, kept for "continue".
     package private(set) var steps = DesktopSteps()
     private var stepReminderGiven = false
+    /// Whether this request already held one done for the model to check its work.
+    private var doneDeferred = false
     /// What a request that ended early leaves for "continue".
     private var resumeRecord: DesktopResume?
     private var currentRequest = ""
@@ -282,6 +284,7 @@ package final class DesktopAgent {
         stopReason = ""
         turnsUsed = 0
         stepReminderGiven = false
+        doneDeferred = false
         finishedOutcome = nil
         progress = DesktopProgress()
         rememberAs = nil
@@ -839,7 +842,16 @@ package final class DesktopAgent {
             var note = ""
             if said.isEmpty {
                 if let done = finished {
-                    if !handedOver, !steps.openItems.isEmpty, !stepReminderGiven {
+                    if !handedOver, !doneDeferred, Self.shouldDeferDone(outcome: finishedOutcome, results: turnResults) {
+                        // A done in the same turn as an action is held once: the model looks at the screen after that action first.
+                        doneDeferred = true
+                        finished = nil
+                        finishedOutcome = nil
+                        if let index = turnResults.firstIndex(where: { $0.call.name == "done" }) {
+                            turnResults[index].outcome.text = Self.deferredDoneText
+                        }
+                        timing.add("done deferred", ms: 0, note: "done came in the same turn as an action, the model checks first")
+                    } else if !handedOver, !steps.openItems.isEmpty, !stepReminderGiven {
                         // A handed-over request is over for the desktop agent, whatever steps it listed.
                         // done with parts left gets one reminder. A second done ends the request, and the code names what is left.
                         stepReminderGiven = true
@@ -978,6 +990,22 @@ package final class DesktopAgent {
         if let done = steps.progress { question += ", \(done)" }
         timing.add("spending check", ms: 0, note: "asked at turn \(turn)")
         return question + ". Keep going?"
+    }
+
+    package static let deferredDoneText = "Not finished yet: check the current screen at the end of this message against the request. Then call done again with outcome done, partial, wrong_result, not_found or failed, or fix what is off."
+
+    /// Calls that only read or answer, so a done next to them needs no check.
+    private static let nonActing: Set<String> = ["done", "wait", "wait_for_change", "screenshot", "capture", "list_windows", "read_window", "read_text",
+                                                 "steps", "draw", "element_at", "ask_main_agent", "hand_over", "trigger_rule", "wait_for_reply"]
+
+    /// A done with outcome "done" (or none) in a turn where another call acted is held once. Reads, steps and drawings are not actions.
+    static func shouldDeferDone(outcome: String?, results: [DesktopMessage.Result]) -> Bool {
+        guard outcome == nil || outcome == "done" else { return false }
+        return results.contains { result in
+            guard !result.outcome.isError, !nonActing.contains(result.call.name) else { return false }
+            if result.call.name == "menu_bar" { return (result.call.args["name"] as? String)?.isEmpty == false }
+            return true
+        }
     }
 
     private static func tokenText(_ count: Int) -> String {

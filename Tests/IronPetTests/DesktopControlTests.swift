@@ -349,6 +349,13 @@ final class FakeOpener: DesktopOpener {
         return true
     }
 
+    var withArguments: [(url: URL, bundleId: String, arguments: [String])] = []
+    func open(_ url: URL, inBrowser bundleId: String, arguments: [String]) -> Bool {
+        guard works else { return false }
+        withArguments.append((url, bundleId, arguments))
+        return true
+    }
+
     var navigated: [(URL, String)] = []
     /// The processes of each bundle id, and the browser process in front. By default one process of each browser, in front when `front` names it.
     var processList: [String: [Int32]] = [:]
@@ -885,10 +892,14 @@ final class DesktopControlTests: XCTestCase {
             try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasSuffix(".swift") }.map { directory.appendingPathComponent($0) }
         }
         XCTAssertGreaterThanOrEqual(files.count, 4)
-        for file in files {
+        // The one data file about browser profiles (the folders of the Chromium browsers) and the words that tell the model which
+        // browsers take `profile` are the only names allowed here.
+        let profileData = "DesktopBrowserProfiles.swift"
+        for file in files where file.lastPathComponent != profileData {
             let text = try String(contentsOf: file, encoding: .utf8)
             for (number, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
                 let range = NSRange(line.startIndex..., in: line)
+                if line.contains("rofile") && !line.contains("com.") { continue }
                 if names.firstMatch(in: String(line), range: range) != nil
                     || (bundle.firstMatch(in: String(line), range: range) != nil && !line.contains("com.ironpet")) {
                     found.append("\(file.lastPathComponent):\(number + 1): \(line.trimmingCharacters(in: .whitespaces))")

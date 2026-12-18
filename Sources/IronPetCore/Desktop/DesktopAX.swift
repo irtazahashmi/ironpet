@@ -242,6 +242,12 @@ package protocol DesktopOpener: AnyObject {
     /// Loads the address in the front tab of the front window of the process `pid`, without opening a tab. False when the address did
     /// not reach exactly that process (it cannot be addressed by pid, the browser refused, or it has no window).
     func navigate(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool
+    /// Starts the browser (or asks the running one) with the address and these command line arguments, such as `--profile-directory=Profile 1`.
+    func open(_ url: URL, inBrowser bundleId: String, arguments: [String]) -> Bool
+}
+
+extension DesktopOpener {
+    package func open(_ url: URL, inBrowser bundleId: String, arguments: [String]) -> Bool { false }
 }
 
 package final class IdleDesktopOpener: DesktopOpener {

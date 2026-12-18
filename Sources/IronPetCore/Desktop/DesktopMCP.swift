@@ -103,7 +103,8 @@ package enum DesktopMCP {
              "inputSchema": ["type": "object",
                              "properties": ["url": text("A full address, such as https://example.com/path"), "browser": text("The browser, by name or bundle id. Default: the frontmost browser"),
                                             "tab": ["type": "string", "enum": ["new", "current"], "description": "new opens a tab (default). current reuses the front tab"],
-                                            "window": text("A browser window by its title, when several are open (two browser profiles). Several matches are refused with the list")],
+                                            "window": text("A browser window by its title, when several are open (two browser profiles). Several matches are refused with the list"),
+                                            "profile": text("A browser profile by its name, or \"other\" for the profile not in front (Chrome, Brave, Edge)")],
                              "required": ["url"]]],
             ["name": "desktop_select",
              "description": "Select an item. With text: pick the option with that text inside the element, such as an item of a popup button or combo box (it is opened for you), a row of a list, table or outline, a tab or a radio button. "

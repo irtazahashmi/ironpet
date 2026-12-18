@@ -266,7 +266,8 @@ final class DesktopAgentTests: XCTestCase {
     }
 
     func testCallsAfterDoneAreSkipped() async {
-        provider = FakeProvider([[call("press", ["id": 2]), done(), call("press", ["id": 2])]])
+        // The first done is held once so the model can check the press; the calls after it in its turn are skipped.
+        provider = FakeProvider([[call("press", ["id": 2]), done(), call("press", ["id": 2])], [done()]])
         let result = await run("close it")
         XCTAssertEqual(result.summary, "Finished.")
         XCTAssertEqual(screen.performed.count, 1)

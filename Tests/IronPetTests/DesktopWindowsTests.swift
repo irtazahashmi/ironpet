@@ -153,6 +153,14 @@ final class DesktopWindowsTests: XCTestCase {
         XCTAssertTrue(tree.text.contains("menu bar item"), tree.text)
     }
 
+    // S95
+    func testAMenuBarNameThatMatchesNothingListsWhatWasFoundAndPointsToTheScreen() async {
+        let result = await run("menu_bar", ["name": "Zzz"])
+        XCTAssertTrue(result.isError, result.text)
+        XCTAssertTrue(result.text.contains("WalkingMate - WalkingMate"), result.text)
+        XCTAssertTrue(result.text.hasSuffix("Not in the menu bar list. Find the icon in the current screen picture and click_at it."), result.text)
+    }
+
     func testAFrontAppWithNeitherWindowNorItemDoesNotEndTheRequestAndTheNextOneWorks() async {
         ax.noWindows = true
         ax.menuBarList = []

@@ -716,6 +716,22 @@ final class LiveDesktopOpener: DesktopOpener {
         return false
     }
 
+    /// Like `open -na <browser> --args ...`: a Chromium browser that is already running passes the arguments to the running process, which opens the
+    /// address in the profile they name.
+    func open(_ url: URL, inBrowser bundleId: String, arguments: [String]) -> Bool {
+        guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else { return false }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.arguments = arguments
+        configuration.createsNewApplicationInstance = true
+        let done = DispatchSemaphore(value: 0)
+        var opened = false
+        NSWorkspace.shared.openApplication(at: app, configuration: configuration) { running, error in
+            opened = running != nil && error == nil
+            done.signal()
+        }
+        return done.wait(timeout: .now() + 5) == .success && opened
+    }
+
     func open(_ url: URL, inBrowser bundleId: String?) -> Bool {
         guard let bundleId else { return NSWorkspace.shared.open(url) }
         guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleId) else { return false }

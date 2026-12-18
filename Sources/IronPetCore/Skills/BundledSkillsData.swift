@@ -233,6 +233,7 @@ For a task of several steps in the window that is in front ("click Merge in the 
    - `desktop_check` with `checked` true or false sets a checkbox, switch or radio button. If it is already in that state, the call succeeds and does nothing. A radio button cannot be unchecked.
    - `desktop_expand` with `expand` true or false opens or closes a disclosure triangle, an outline row or a popup. It also does nothing when the state already matches.
 4. Snapshot again to see what changed. Do not assume an action worked.
+5. The helper that `desktop_do` starts checks the current screen against the request before it reports done, so a `done` card that says "partly done", "wrong result" or "not found" names what is off.
 
 ## Refs go stale
 
