@@ -28,6 +28,8 @@ struct IronPetRemoteApp: App {
         let phone = PhoneCore(model: model)
         _model = State(initialValue: model)
         _phone = State(initialValue: phone)
+        // A recording activity from an earlier process would show a recording that is gone. This runs before any `start`.
+        RecordingActivity.endLeftovers()
         // The Action button can start a recording in the background, with no tabs. The recorder is the phone's own, whether a Mac is
         // paired or not. The closure holds the model and the phone, so it works before any view exists.
         RecordingLaunch.shared.installFallback(isDemo: { model.phase == .demo }, phone: { phone.agent.meetingsModel.recorder })

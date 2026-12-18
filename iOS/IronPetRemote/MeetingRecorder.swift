@@ -3,6 +3,7 @@ import Foundation
 import IronPetIntents
 import IronPetKit
 import Observation
+import UIKit
 import os
 
 /// Starts and ends the Live Activity of a recording. Tests pass a fake, because Live Activities do not run in the simulator tests.
@@ -48,6 +49,13 @@ final class RecordingActivity: RecordingActivityControlling {
         Task { await ending?.end(ActivityContent(state: content, staleDate: nil), dismissalPolicy: .after(Date().addingTimeInterval(Self.lingerSeconds))) }
     }
 
+    /// Ends every recording activity an earlier process left, with no linger. Runs once at launch, before any `start`.
+    static func endLeftovers() {
+        for activity in Activity<MeetingRecordingAttributes>.activities {
+            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+        }
+    }
+
     /// How long the last content stays on the lock screen.
     private static let lingerSeconds: TimeInterval = 8
 }
@@ -82,12 +90,15 @@ final class MeetingRecorder: RoomRecording {
     @ObservationIgnored private var source: MicSource?
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private var observer: NSObjectProtocol?
+    @ObservationIgnored private var backgroundObserver: NSObjectProtocol?
+    @ObservationIgnored private let isInBackground: () -> Bool
     @ObservationIgnored private var startCancelled = false
     /// Called after a chunk reached the disk and after the recording ended, so the upload model sends what waits.
     @ObservationIgnored var onChunk: @MainActor () -> Void = {}
 
-    init(queue: MeetingRecordingQueue, makeSource: @escaping () -> MicSource = { EngineMicSource() }, activity: RecordingActivityControlling? = nil, control: RecordingControlState = RecordingControlState(), now: @escaping () -> Date = Date.init, schedule: @escaping ActivitySchedule = sleepThenRun) {
+    init(queue: MeetingRecordingQueue, makeSource: @escaping () -> MicSource = { EngineMicSource() }, activity: RecordingActivityControlling? = nil, control: RecordingControlState = RecordingControlState(), now: @escaping () -> Date = Date.init, schedule: @escaping ActivitySchedule = sleepThenRun, isInBackground: @escaping () -> Bool = MeetingRecorder.appIsInBackground) {
         self.queue = queue
+        self.isInBackground = isInBackground
         self.control = control
         self.makeSource = makeSource
         self.activity = activity ?? RecordingActivity()
@@ -99,9 +110,28 @@ final class MeetingRecorder: RoomRecording {
         observer = NotificationCenter.default.addObserver(forName: .stopMeetingRecording, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.stop() }
         }
+        backgroundObserver = NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.enteredBackground() }
+        }
     }
 
-    deinit { if let observer { NotificationCenter.default.removeObserver(observer) } }
+    deinit {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        if let backgroundObserver { NotificationCenter.default.removeObserver(backgroundObserver) }
+    }
+
+    /// True when the app is not in the foreground. The system suspends it within seconds then, so nothing more happens to a stopped recording.
+    static func appIsInBackground() -> Bool { UIApplication.shared.applicationState != .active }
+
+    /// The app went to the background while a stopped recording's activity lingers. Nothing progresses from here, so the activity ends
+    /// as queued, or with its failure.
+    func enteredBackground() {
+        guard lingering != nil, state != .recording else { return }
+        if snapshot.failure != nil { snapshot.stage = .failed } else { snapshot.stage = .queued }
+        lingering = nil
+        throttle.reset()
+        activity.end(MeetingActivityMapping.content(snapshot))
+    }
 
     #if DEBUG
     /// For screenshots: the screen of a running recording, with no microphone.
@@ -229,9 +259,14 @@ final class MeetingRecorder: RoomRecording {
     /// The queue ran out of tries for now. A recording the Mac refused stays in it with its reason and is never reported, so this ends
     /// its activity.
     func drained() {
-        guard let id = lingering, state != .recording, let failure = queue.pending.first(where: { $0.id == id })?.failure else { return }
-        snapshot.failure = failure
-        processing(id, .failed, final: true)
+        guard let id = lingering, state != .recording, let waiting = queue.pending.first(where: { $0.id == id }) else { return }
+        // Still waiting after a drain with nothing more to run: the model is not ready or the Mac is away.
+        if let failure = waiting.failure {
+            snapshot.failure = failure
+            processing(id, .failed, final: true)
+        } else {
+            processing(id, .queued, final: true)
+        }
     }
 
     /// The one way the recorder changes what the Live Activity shows: it changes the snapshot, and the mapping and the throttle do the rest.
@@ -258,6 +293,7 @@ final class MeetingRecorder: RoomRecording {
         } else {
             snapshot.stage = .failed
             snapshot.failure = "No audio was recorded."
+            throttle.reset()
             activity.end(MeetingActivityMapping.content(snapshot))
         }
         control.update(false)
@@ -267,6 +303,8 @@ final class MeetingRecorder: RoomRecording {
         startedAt = nil
         currentID = nil
         state = .idle
+        // The app is suspended within seconds in the background, so nothing more happens to this recording while it runs.
+        if isInBackground() { enteredBackground() }
         onChunk()
     }
 }
