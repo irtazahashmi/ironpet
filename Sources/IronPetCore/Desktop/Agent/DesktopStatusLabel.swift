@@ -45,12 +45,6 @@ package enum DesktopStatusLabel {
         }
     }
 
-    /// Whether "Listening" is offered in the same update that draws the ring: the ring just appeared while the mode is on and nothing
-    /// else (a task, a card in its hold) owns the label, so the label shows from the ring's first frame.
-    package static func offersListeningWithRing(modeOn: Bool, ringWasOn: Bool, ringIsOn: Bool, running: Bool, cardHolding: Bool) -> Bool {
-        modeOn && ringIsOn && !ringWasOn && !running && !cardHolding
-    }
-
     /// The ending word of the Helper log for a reason and what the check of the result found.
     package static func endingWord(_ reason: DesktopEndReason, check: DesktopEndCheck.Result) -> String {
         switch reason {
@@ -118,6 +112,33 @@ package enum DesktopStatusLabel {
         calendar.timeZone = timeZone
         let parts = calendar.dateComponents([.hour, .minute], from: date)
         return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    }
+}
+
+/// The label as a function of the state that draws the ring: the avatar's look and the agent's step. The controller computes it in the
+/// same pass that draws the ring, so a ring on screen has a label whatever order the events came in (S290).
+package enum DesktopStatusModel {
+    /// The words under the flame. Nil when the setting or the mode is off, and when the helper is inside the pet (look `off`). A step text
+    /// (an action, an end word) wins over the look's own word; a step with no text (the `done` call) falls back to the look's word.
+    package static func make(look: DesktopAvatarLook, step: DesktopStatusState?, modeOn: Bool, setting: Bool, timeZone: TimeZone = .current) -> String? {
+        guard setting, modeOn, look != .off else { return nil }
+        if let step, step != .listening, let text = DesktopStatusLabel.text(for: step, timeZone: timeZone) { return text }
+        return word(for: look)
+    }
+
+    /// What each look shows when no step text applies.
+    package static func word(for look: DesktopAvatarLook) -> String? {
+        switch look {
+        case .off: return nil
+        case .listening, .hearing: return "Listening"
+        case .gotIt: return "Got it"
+        case .thinking: return "Thinking"
+        case .actingClick, .actingTyping: return "Working"
+        case .asking: return "Asking you"
+        case .done: return "Done"
+        case .failed: return "Failed"
+        case .stopped: return "Stopped"
+        }
     }
 }
 

@@ -951,10 +951,13 @@ enum PreviewRenderer {
     }
 
     /// The helper's avatar in its Listening look at rest, with "Listening" hanging from its resting point. The flame is not in flight.
+    /// The second picture is the first frame after mode on: the ring is on and the label comes from `DesktopStatusModel` (S292).
     private static func renderStatusLabelAtRest(to dir: URL) {
-        for dark in [false, true] {
+        for (dark, ringOn) in [(false, false), (true, false), (false, true), (true, true)] {
             let scheme: ColorScheme = dark ? .dark : .light
             let model = avatarModel(look: .listening, companion: .flame)
+            model.micLive = ringOn
+            let text = DesktopStatusModel.make(look: model.look, step: nil, modeOn: true, setting: true) ?? "Listening"
             guard let avatar = snapshot(DesktopAvatarView(model: model, time: 0.3).frame(width: 90, height: 90).clipped(), scheme: scheme),
                   let avatarImage = avatar.cgImage else { continue }
             let size = CGSize(width: 320, height: 160)
@@ -962,8 +965,8 @@ enum PreviewRenderer {
             canvas.still = true
             let anchor = CGPoint(x: 160, y: 66)
             canvas.home = anchor
-            let width = DesktopOverlayCanvas.statusWidth(of: "Listening")
-            canvas.setStatus("Listening", frame: CGRect(x: anchor.x - width / 2, y: anchor.y - 14 - 6 - DesktopOverlayCanvas.statusHeight,
+            let width = DesktopOverlayCanvas.statusWidth(of: text)
+            canvas.setStatus(text, frame: CGRect(x: anchor.x - width / 2, y: anchor.y - 14 - 6 - DesktopOverlayCanvas.statusHeight,
                                                         width: width, height: DesktopOverlayCanvas.statusHeight))
             guard let context = CGContext(data: nil, width: 640, height: 320, bitsPerComponent: 8, bytesPerRow: 0,
                                           space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
@@ -973,7 +976,7 @@ enum PreviewRenderer {
             context.draw(avatarImage, in: CGRect(x: 115, y: 66, width: 90, height: 90))
             canvas.layer?.render(in: context)
             guard let image = context.makeImage() else { continue }
-            let file = dir.appendingPathComponent("desktop-status-label-at-rest-avatar" + (dark ? "" : "-light") + ".png")
+            let file = dir.appendingPathComponent("desktop-status-label-" + (ringOn ? "first-frame" : "at-rest") + "-avatar" + (dark ? "" : "-light") + ".png")
             try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: file)
             print("wrote \(file.path)")
         }

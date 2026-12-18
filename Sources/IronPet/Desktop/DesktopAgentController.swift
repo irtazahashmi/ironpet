@@ -329,6 +329,7 @@ final class DesktopAgentController {
         quietWatch.reset()
         micWindow.persistent = true
         model.modeOn = true
+        statusStep = nil
         avatarLeaving = false
         idleTask?.cancel()
         model.companion = config().desktopControl.companion
@@ -433,14 +434,8 @@ final class DesktopAgentController {
 
     /// The ring follows the microphone wherever it changes, not only in `refresh` (S106).
     private func syncMic() {
-        let ringWasOn = model.micLive || model.micOpen
         model.micLive = liveMic != nil
         model.micOpen = followUp != nil
-        // The Listening label shows from the first frame the ring appears, not at the next end.
-        if DesktopStatusLabel.offersListeningWithRing(modeOn: mode.isOn, ringWasOn: ringWasOn, ringIsOn: model.micLive || model.micOpen,
-                                                      running: agent.isRunning, cardHolding: cardHolding) {
-            statusState(.listening)
-        }
         if liveMic == nil, followUp == nil {
             smoother.reset()
             model.level = 0
@@ -1281,6 +1276,7 @@ final class DesktopAgentController {
             cardPanel.present(card, near: Self.cgRect(spot.frame), side: spot.side, pet: pet, avoid: targetFrame)
         }
         placeChip()
+        drawStatus()
     }
 
     /// The running task changed or ended. The chip shows while a task runs and goes with it.
@@ -1464,14 +1460,34 @@ final class DesktopAgentController {
 
     private var statusThrottle = DesktopStatusThrottle()
     private var statusDueTask: Task<Void, Never>?
+    /// The last step state an event reported, and the text last offered for it or for a look.
+    private var statusStep: DesktopStatusState?
+    private var statusModelText: String?
 
     /// The state of the helper as a few words under the flame. Each text stays at least 0.6 s and the latest wins; an end shows at once.
     /// It costs no model call and no screenshot, and the setting hides every text, the action texts included.
     private func statusState(_ state: DesktopStatusState) {
         guard config().desktopControl.showStatusLabel else { return clearStatus() }
+        statusStep = state
         guard let text = DesktopStatusLabel.text(for: state) else { return }
         var immediate = false
         if case .ended = state { immediate = true }
+        offerStatus(text, immediate: immediate)
+    }
+
+    /// The label for the state that draws the ring (`DesktopStatusModel`), drawn in the same pass as the ring. The events above keep
+    /// the action texts and the end words; the model covers every look, so a ring on screen never has no label, whatever order the
+    /// events came in (S290, S291).
+    private func drawStatus() {
+        let setting = config().desktopControl.showStatusLabel
+        guard setting else { return clearStatus() }
+        guard let text = DesktopStatusModel.make(look: model.look, step: statusStep, modeOn: mode.isOn, setting: setting),
+              text != statusModelText else { return }
+        offerStatus(text, immediate: false)
+    }
+
+    private func offerStatus(_ text: String, immediate: Bool) {
+        statusModelText = text
         if let shown = statusThrottle.offer(text, at: Date(), immediate: immediate) {
             statusDueTask?.cancel()
             marker.setStatus(shown, avoid: cardArea())
@@ -1486,6 +1502,8 @@ final class DesktopAgentController {
     }
 
     private func clearStatus() {
+        statusModelText = nil
+        statusStep = nil
         statusDueTask?.cancel()
         statusThrottle.clear()
         marker.setStatus(nil, avoid: [])

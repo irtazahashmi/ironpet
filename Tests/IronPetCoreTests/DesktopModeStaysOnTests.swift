@@ -98,13 +98,10 @@ final class DesktopModeStaysOnTests: XCTestCase {
         XCTAssertEqual(throttle.shown, "Thinking", "the due text is not shown until it is drawn")
     }
 
-    // S259: the label shows from the first frame the ring appears.
-    func testListeningIsOfferedInTheUpdateThatDrawsTheRing() async {
-        XCTAssertTrue(DesktopStatusLabel.offersListeningWithRing(modeOn: true, ringWasOn: false, ringIsOn: true, running: false, cardHolding: false))
-        XCTAssertFalse(DesktopStatusLabel.offersListeningWithRing(modeOn: true, ringWasOn: true, ringIsOn: true, running: false, cardHolding: false), "only the ring's first frame")
-        XCTAssertFalse(DesktopStatusLabel.offersListeningWithRing(modeOn: false, ringWasOn: false, ringIsOn: true, running: false, cardHolding: false))
-        XCTAssertFalse(DesktopStatusLabel.offersListeningWithRing(modeOn: true, ringWasOn: false, ringIsOn: true, running: true, cardHolding: false))
-        XCTAssertFalse(DesktopStatusLabel.offersListeningWithRing(modeOn: true, ringWasOn: false, ringIsOn: true, running: false, cardHolding: true))
+    // S259: the label shows from the first frame the ring appears. The model of S290 has no memory of a first frame, so it holds for any ring.
+    func testListeningShowsWheneverTheRingShowsWithTheModeOn() async {
+        XCTAssertEqual(DesktopStatusModel.make(look: .listening, step: nil, modeOn: true, setting: true), "Listening")
+        XCTAssertNil(DesktopStatusModel.make(look: .listening, step: nil, modeOn: false, setting: true))
         XCTAssertEqual(DesktopStatusLabel.text(for: .listening), "Listening")
     }
 }
