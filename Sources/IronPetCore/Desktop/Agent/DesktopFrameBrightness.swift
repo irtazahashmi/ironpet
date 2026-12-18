@@ -98,7 +98,7 @@ package struct DesktopFrameFacts: Equatable, Sendable {
     package var blackAfterAllCaptures = false
     /// The front window's tree was read this step.
     package var treeRead = true
-    /// When the frame was taken and when the last action ended, for the saved frames of a dev build.
+    /// When the frame was taken and when the last action ended, for the saved frames.
     package var capturedAt: Date?
     package var actionEnd: Date?
     /// The parts of the picture painted over, in picture pixels, and why.

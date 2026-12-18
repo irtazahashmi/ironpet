@@ -205,7 +205,10 @@ final class DesktopAgentController {
         agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { [weak screen] in screen?.appExists($0) ?? false }))
         agent.fastPath.appNameContinues = { [weak screen] in screen?.appNameContinues($0) ?? false }
         agent.fastPath.removesFillers = { [weak self] in self?.config().voice.removeFillerWords ?? true }
-        agent.frameSaver = Self.frameSaver()
+        agent.frameSaverProvider = { [weak self] in
+            guard let self else { return nil }
+            return self.currentFrameSaver(setting: self.config().desktopControl.saveFramesFolder)
+        }
         wire()
         avatar.dragAllowed = { [weak self] in
             guard let self else { return false }
@@ -219,14 +222,25 @@ final class DesktopAgentController {
 
     private var screenObserver: NSObjectProtocol?
 
-    /// The saver of the pictures the model gets, in a dev build started with `IRONPET_SAVE_FRAMES=<folder>`. A release build has none.
-    static func frameSaver(environment: [String: String] = ProcessInfo.processInfo.environment,
-                           info: [String: Any]? = Bundle.main.infoDictionary) -> DesktopFrameSaver? {
-        guard let folder = DesktopFrameSaver.folder(environment: environment, isDev: AppVersion(info: info).isDev) else { return nil }
+    /// The saver of the pictures the model gets: `IRONPET_SAVE_FRAMES` when it is set, otherwise the folder of the setting
+    /// `desktopControl.saveFramesFolder`. Nil when both are empty or unusable. Any build saves, not only a dev build.
+    static func frameSaver(setting: String, environment: [String: String] = ProcessInfo.processInfo.environment) -> DesktopFrameSaver? {
+        guard let folder = DesktopFrameSaver.folder(setting: setting, environment: environment) else { return nil }
         return DesktopFrameSaver(folder: folder, png: { picture in
             guard let source = CGImageSourceCreateWithData(picture.data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
             return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
         })
+    }
+
+    private var cachedSaver: (key: String, saver: DesktopFrameSaver?)?
+
+    /// The saver for the current setting, made again only when the folder changes, so the old frames are pruned when it turns on.
+    func currentFrameSaver(setting: String, environment: [String: String] = ProcessInfo.processInfo.environment) -> DesktopFrameSaver? {
+        let key = (environment[DesktopFrameSaver.variable] ?? "") + "\u{0}" + setting
+        if let cachedSaver, cachedSaver.key == key { return cachedSaver.saver }
+        let saver = Self.frameSaver(setting: setting, environment: environment)
+        cachedSaver = (key, saver)
+        return saver
     }
 
     private func wire() {

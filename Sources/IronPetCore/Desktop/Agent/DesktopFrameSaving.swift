@@ -1,8 +1,10 @@
 import Foundation
 
-/// What a dev build saves of every picture the helper sends to the model, so a black or wrong frame can be looked at afterwards. It is
-/// switched on by `IRONPET_SAVE_FRAMES=<folder>`, honoured only by a dev build (`IronPetDevBuild`), and never writes inside a git
-/// repository. The folder gets `<task>-<step>-<source>.png` (the picture as sent, after blanking) and a `.json` with the same name.
+/// What the helper saves of every picture it sends to the model, so a black or wrong frame can be looked at afterwards. It is off unless
+/// `desktopControl.saveFramesFolder` names a folder or the environment variable `IRONPET_SAVE_FRAMES=<folder>` is set (the variable
+/// wins). It works in any build, takes only an absolute path (a leading `~` counts), and never writes inside a git repository. The folder
+/// gets `<task>-<step>-<source>.png` (the picture as sent, after blanking) and a `.json` with the same name. At most 500 frames are kept,
+/// and frames older than 7 days are deleted, so the option cannot fill the disk.
 package struct DesktopFrameRecord: Codable, Equatable {
     package var task: String
     package var step: Int
@@ -21,10 +23,17 @@ package struct DesktopFrameRecord: Codable, Equatable {
 package final class DesktopFrameSaver {
     package static let variable = "IRONPET_SAVE_FRAMES"
 
-    /// The folder to save into, or nil: not a dev build, no variable, a relative path, or a place inside a git repository.
-    package static func folder(environment: [String: String], isDev: Bool, fileManager: FileManager = .default) -> URL? {
-        guard isDev, let raw = environment[variable]?.trimmingCharacters(in: .whitespacesAndNewlines), raw.hasPrefix("/") else { return nil }
-        let url = URL(fileURLWithPath: raw, isDirectory: true).standardizedFileURL
+    package static let maxFrames = 500
+    package static let maxAge: TimeInterval = 7 * 24 * 3600
+
+    /// The folder to save into, or nil: nothing set, a relative path, or a place inside a git repository. The variable wins when it is
+    /// set, even when its value is not usable: then nothing is saved, and the setting is not used instead.
+    package static func folder(setting: String, environment: [String: String], fileManager: FileManager = .default) -> URL? {
+        let variableValue = environment[variable]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let raw = variableValue.isEmpty ? setting.trimmingCharacters(in: .whitespacesAndNewlines) : variableValue
+        let path = raw.hasPrefix("~") ? (raw as NSString).expandingTildeInPath : raw
+        guard path.hasPrefix("/") else { return nil }
+        let url = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
         var probe = url
         while probe.path != "/", !probe.path.isEmpty {
             if fileManager.fileExists(atPath: probe.appendingPathComponent(".git").path) { return nil }
@@ -37,11 +46,40 @@ package final class DesktopFrameSaver {
     /// The PNG bytes of a picture (decoded from the JPEG that was sent). The Mac target supplies it.
     private let png: (DesktopPicture) -> Data?
     private let fileManager: FileManager
+    private let now: () -> Date
+    private let limit: Int
+    private let age: TimeInterval
 
-    package init(folder: URL, png: @escaping (DesktopPicture) -> Data?, fileManager: FileManager = .default) {
+    /// Deletes frames that are too old or too many as soon as it is made, which is at launch or when the setting turns on.
+    package init(folder: URL, png: @escaping (DesktopPicture) -> Data?, fileManager: FileManager = .default, now: @escaping () -> Date = Date.init,
+                 maxFrames: Int = DesktopFrameSaver.maxFrames, maxAge: TimeInterval = DesktopFrameSaver.maxAge) {
         self.folder = folder
         self.png = png
         self.fileManager = fileManager
+        self.now = now
+        self.limit = maxFrames
+        self.age = maxAge
+        prune()
+    }
+
+    /// Deletes frames older than the age limit, then the oldest ones past the count limit. A frame is its `.png` and its `.json`.
+    package func prune() {
+        guard let urls = try? fileManager.contentsOfDirectory(at: folder, includingPropertiesForKeys: [.contentModificationDateKey]) else { return }
+        var frames: [String: Date] = [:]
+        for url in urls where ["png", "json"].contains(url.pathExtension) {
+            let stamp = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
+            let name = url.deletingPathExtension().lastPathComponent
+            // Only files this saver names are touched, so a folder with other files in it keeps them.
+            guard name.range(of: #"^\d{8}-\d{6}-\d{3}-[a-z-]+$"#, options: .regularExpression) != nil else { continue }
+            frames[name] = max(frames[name] ?? .distantPast, stamp)
+        }
+        let cutoff = now().addingTimeInterval(-age)
+        var doomed = Set(frames.filter { $0.value < cutoff }.keys)
+        let kept = frames.filter { !doomed.contains($0.key) }.sorted { $0.value < $1.value }
+        if kept.count > limit { doomed.formUnion(kept.prefix(kept.count - limit).map(\.key)) }
+        for name in doomed {
+            for ext in ["png", "json"] { try? fileManager.removeItem(at: folder.appendingPathComponent(name + "." + ext)) }
+        }
     }
 
     /// Writes the frame and its facts. Returns the file name (without the extension), or nil when nothing could be written.
@@ -50,7 +88,7 @@ package final class DesktopFrameSaver {
         let name = "\(task)-\(String(format: "%03d", step))-\(source)"
         guard let data = png(picture) else { return nil }
         do {
-            try fileManager.createDirectory(at: folder, withIntermediateDirectories: true)
+            try fileManager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try data.write(to: folder.appendingPathComponent(name + ".png"), options: .atomic)
             let record = DesktopFrameRecord(task: task, step: step, source: source, capturedAt: facts?.capturedAt, actionEnd: facts?.actionEnd,
                                             mean: facts?.mean, windowMean: facts?.windowMean, paintedShare: facts?.paintedShare ?? 0,
@@ -60,6 +98,7 @@ package final class DesktopFrameSaver {
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try encoder.encode(record).write(to: folder.appendingPathComponent(name + ".json"), options: .atomic)
+            prune()
             return name
         } catch {
             return nil

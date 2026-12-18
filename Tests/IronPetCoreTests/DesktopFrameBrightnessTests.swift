@@ -78,15 +78,68 @@ final class DesktopFrameBrightnessTests: XCTestCase {
         return folder
     }
 
-    func testFramesAreSavedOnlyByADevBuildWithAnAbsolutePathOutsideARepository() throws {
+    /// S435: the setting or the variable switches saving on in any build; the variable wins; relative paths and git repositories are refused.
+    func testFramesAreSavedFromTheSettingOrTheVariableWhateverTheBuild() throws {
         let root = try makeTemporaryFolder()
         let target = root.appendingPathComponent("frames").path
-        XCTAssertNotNil(DesktopFrameSaver.folder(environment: [DesktopFrameSaver.variable: target], isDev: true))
-        XCTAssertNil(DesktopFrameSaver.folder(environment: [DesktopFrameSaver.variable: target], isDev: false), "a release build ignores the variable")
-        XCTAssertNil(DesktopFrameSaver.folder(environment: [:], isDev: true))
-        XCTAssertNil(DesktopFrameSaver.folder(environment: [DesktopFrameSaver.variable: "relative/frames"], isDev: true))
+        let other = root.appendingPathComponent("other").path
+        XCTAssertEqual(DesktopFrameSaver.folder(setting: target, environment: [:])?.path, target, "the setting alone")
+        XCTAssertEqual(DesktopFrameSaver.folder(setting: "", environment: [DesktopFrameSaver.variable: target])?.path, target, "the variable alone")
+        XCTAssertEqual(DesktopFrameSaver.folder(setting: other, environment: [DesktopFrameSaver.variable: target])?.path, target, "the variable wins")
+        XCTAssertNil(DesktopFrameSaver.folder(setting: "", environment: [:]), "both empty means off")
+        XCTAssertNil(DesktopFrameSaver.folder(setting: other, environment: [DesktopFrameSaver.variable: "relative/frames"]), "an unusable variable still wins")
+        XCTAssertNil(DesktopFrameSaver.folder(setting: "relative/frames", environment: [:]))
+        XCTAssertEqual(DesktopFrameSaver.folder(setting: "~/.ironpet/helper-frames", environment: [:])?.path,
+                       (("~/.ironpet/helper-frames" as NSString).expandingTildeInPath as String))
         try FileManager.default.createDirectory(at: root.appendingPathComponent(".git"), withIntermediateDirectories: true)
-        XCTAssertNil(DesktopFrameSaver.folder(environment: [DesktopFrameSaver.variable: target], isDev: true), "never inside a git repository")
+        XCTAssertNil(DesktopFrameSaver.folder(setting: target, environment: [:]), "never inside a git repository")
+        XCTAssertNil(DesktopFrameSaver.folder(setting: "", environment: [DesktopFrameSaver.variable: target]))
+    }
+
+    /// S435: the config key is empty by default, an old config decodes to it, and it round-trips.
+    func testTheSettingIsEmptyByDefaultAndRoundTrips() throws {
+        XCTAssertEqual(Config.DesktopControl().saveFramesFolder, "")
+        let old = try JSONDecoder().decode(Config.DesktopControl.self, from: Data(#"{"enabled":true}"#.utf8))
+        XCTAssertEqual(old.saveFramesFolder, "")
+        var control = Config.DesktopControl()
+        control.saveFramesFolder = "/Users/Shared/pr1092-frames"
+        let back = try JSONDecoder().decode(Config.DesktopControl.self, from: JSONEncoder().encode(control))
+        XCTAssertEqual(back.saveFramesFolder, "/Users/Shared/pr1092-frames")
+    }
+
+    /// S437: at most 500 frames (the oldest go first) and none older than 7 days, counted from the injected clock; other files stay.
+    func testTheFolderKeepsAtMost500FramesAndNothingOlderThanSevenDays() throws {
+        let folder = try makeTemporaryFolder()
+        let fm = FileManager.default
+        let now = Date(timeIntervalSince1970: 2_000_000_000)
+        func frame(_ name: String, daysOld: Double, minutesOld: Double = 0) throws {
+            for ext in ["png", "json"] {
+                let url = folder.appendingPathComponent(name + "." + ext)
+                try Data([1]).write(to: url)
+                try fm.setAttributes([.modificationDate: now.addingTimeInterval(-daysOld * 86_400 - minutesOld * 60)], ofItemAtPath: url.path)
+            }
+        }
+        try frame("20261201-000000-001-stream", daysOld: 8)
+        try frame("20261218-000000-001-stream", daysOld: 6.9)
+        try Data([1]).write(to: folder.appendingPathComponent("notes.txt"))
+        for index in 0..<4 { try frame(String(format: "20261219-000000-%03d-stream", index), daysOld: 0, minutesOld: Double(100 - index)) }
+        _ = DesktopFrameSaver(folder: folder, png: { _ in nil }, now: { now }, maxFrames: 3)
+        var names = Set(try fm.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".png") }.map { $0.replacingOccurrences(of: ".png", with: "") })
+        XCTAssertFalse(names.contains("20261201-000000-001-stream"), "older than 7 days")
+        XCTAssertEqual(names.count, 3, "at most three kept")
+        XCTAssertTrue(names.contains("20261219-000000-003-stream"), "the newest stays")
+        XCTAssertFalse(names.contains("20261218-000000-001-stream"), "the oldest of the rest goes first")
+        XCTAssertTrue(fm.fileExists(atPath: folder.appendingPathComponent("notes.txt").path), "a file the saver did not name is never touched")
+        XCTAssertFalse(fm.fileExists(atPath: folder.appendingPathComponent("20261201-000000-001-stream.json").path), "the JSON goes with its frame")
+        names.removeAll()
+    }
+
+    func testAnEmptyFolderIsCreatedPrivate() throws {
+        let folder = try makeTemporaryFolder().appendingPathComponent("new")
+        let saver = DesktopFrameSaver(folder: folder, png: { _ in Data([0x89]) })
+        XCTAssertNotNil(saver.save(picture: DesktopPicture(data: Data([1]), mediaType: "image/jpeg"), facts: nil, screenBlock: "", task: "20261219-000000", step: 1))
+        let mode = try FileManager.default.attributesOfItem(atPath: folder.path)[.posixPermissions] as? Int
+        XCTAssertEqual(mode, 0o700)
     }
 
     func testASavedFrameIsAPNGWithAJSONOfItsFacts() throws {

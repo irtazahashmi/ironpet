@@ -290,8 +290,10 @@ package final class DesktopAgent {
     private var lastScreenHadNoPicture = false
     /// What was measured about the latest picture of the screen (part AP).
     private var lastFrameFacts: DesktopFrameFacts?
-    /// Saves each picture the model gets, in a dev build started with `IRONPET_SAVE_FRAMES`. Nil otherwise.
+    /// Saves each picture the model gets, when frame saving is on (a setting or `IRONPET_SAVE_FRAMES`). Nil otherwise.
     package var frameSaver: DesktopFrameSaver?
+    /// Asked for each picture, so the setting can change while the helper runs. It wins over `frameSaver` when it gives one.
+    package var frameSaverProvider: (() -> DesktopFrameSaver?)?
     private var frameStep = 0
     private var lastTreeFailure: String?
     /// What each mid-task sentence led to, written to the log when the request ends.
@@ -1382,7 +1384,7 @@ package final class DesktopAgent {
         lastScreenHadNoPicture = block.picture == nil
         lastFrameFacts = block.frame
         var block = block
-        if let saver = frameSaver, let picture = block.picture {
+        if let saver = frameSaverProvider?() ?? frameSaver, let picture = block.picture {
             frameStep += 1
             let stamp = DesktopTaskClock.fileStamp(currentTask?.startedAt ?? now(), timeZone: timeZone)
             if let name = saver.save(picture: picture, facts: block.frame, screenBlock: block.text, task: stamp, step: frameStep),

@@ -419,7 +419,8 @@ package struct Config: Codable, Equatable {
                      agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "", actWhileTalking: Bool = true,
                      companion: DesktopCompanion = .flame, elementList: Bool = true, taskLimit: DesktopTaskLimit = DesktopTaskLimit(),
                      showStatusLabel: Bool = true, speakReplies: Bool = false, showTaskTime: Bool = false,
-                     flameHome: DesktopFlameHome? = nil) {
+                     flameHome: DesktopFlameHome? = nil, saveFramesFolder: String = "") {
+            self.saveFramesFolder = saveFramesFolder
             self.flameHome = flameHome
             self.showTaskTime = showTaskTime
             self.speakReplies = speakReplies
@@ -450,6 +451,7 @@ package struct Config: Codable, Equatable {
             speakReplies = try c.decodeIfPresent(Bool.self, forKey: .speakReplies) ?? speakReplies
             showTaskTime = try c.decodeIfPresent(Bool.self, forKey: .showTaskTime) ?? showTaskTime
             flameHome = try? c.decodeIfPresent(DesktopFlameHome.self, forKey: .flameHome)
+            saveFramesFolder = try c.decodeIfPresent(String.self, forKey: .saveFramesFolder) ?? saveFramesFolder
         }
 
         /// The shape of the helper beside the pet. A missing or unknown value is `flame`.
@@ -483,6 +485,10 @@ package struct Config: Codable, Equatable {
         /// Where he dragged the flame to rest (part AR): a display and fractions of its visible frame. Nil rests beside the pet. The helper's
         /// Settings row "Reset flame position" clears it.
         package var flameHome: DesktopFlameHome?
+        /// For troubleshooting: the folder where the helper saves each picture it sends to its model, with a JSON of the picture's facts. Empty
+        /// is off. The environment variable `IRONPET_SAVE_FRAMES` wins when it is set. The pictures show the screen, with private windows and
+        /// password fields already hidden.
+        package var saveFramesFolder = ""
         /// The model the next request uses: `agentModel`, or the provider's default when it is blank.
         package var effectiveAgentModel: String {
             let model = agentModel.trimmingCharacters(in: .whitespacesAndNewlines)

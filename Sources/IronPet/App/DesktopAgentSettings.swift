@@ -94,6 +94,7 @@ struct DesktopAgentSettings: View {
             DesktopStatusLabelRow(isOn: Binding(get: { control.showStatusLabel }, set: { on in update { $0.showStatusLabel = on } }))
             DesktopSpeakRepliesRow(isOn: Binding(get: { control.speakReplies }, set: { on in update { $0.speakReplies = on } }))
             DesktopTaskTimeRow(isOn: Binding(get: { control.showTaskTime }, set: { on in update { $0.showTaskTime = on } }))
+            DesktopFrameSavingRow(folder: control.saveFramesFolder) { next in update { $0.saveFramesFolder = next } }
             DesktopFlameResetRow(hasSavedSpot: control.flameHome != nil) { update { $0.flameHome = nil } }
             DesktopTaskLimitRow(limit: control.taskLimit) { next in update { $0.taskLimit = next } }
             Stepper(value: Binding(get: { control.agentEndPauseSeconds }, set: { value in update { $0.agentEndPauseSeconds = value } }),
@@ -175,6 +176,44 @@ struct DesktopTaskTimeRow: View {
         Toggle("Show task time", isOn: $isOn)
         Text("Show how long the running task has taken on the task card by the flame.")
             .font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+/// Settings → Desktop agent: saves each picture the helper sends to its model, with its facts, for troubleshooting. A toggle and a folder
+/// field. Turning it on with an empty field fills in `~/.ironpet/helper-frames`; the field commits on return or when it loses focus, so a
+/// half-typed path is never used. Off clears the folder (empty means off); the saved files stay.
+struct DesktopFrameSavingRow: View {
+    static let suggestedFolder = "~/.ironpet/helper-frames"
+    let folder: String
+    let onChange: (String) -> Void
+    @State private var text: String
+    @FocusState private var focused: Bool
+
+    init(folder: String, onChange: @escaping (String) -> Void) {
+        self.folder = folder
+        self.onChange = onChange
+        _text = State(initialValue: folder)
+    }
+
+    var body: some View {
+        Toggle("Save the helper's pictures", isOn: Binding(get: { !folder.isEmpty }, set: { on in
+            let next = on ? (text.isEmpty ? Self.suggestedFolder : text) : ""
+            text = on ? next : text
+            onChange(next)
+        }))
+        if !folder.isEmpty {
+            TextField("Folder", text: $text, prompt: Text(Self.suggestedFolder))
+                .focused($focused)
+                .onSubmit { commit() }
+                .onChange(of: focused) { _, now in if !now { commit() } }
+        }
+        Text("Saves each picture the helper sends to its model, with its facts, for troubleshooting. The pictures show your screen as the model saw it, with private windows and password fields already hidden. Turn it off when you are done.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
+    private func commit() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, trimmed != folder { onChange(trimmed) }
     }
 }
 

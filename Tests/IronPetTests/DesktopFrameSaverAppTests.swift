@@ -2,7 +2,7 @@ import XCTest
 @testable import IronPet
 @testable import IronPetCore
 
-/// S403: the app switches frame saving on only in a dev build. S399: the diagnostic against a real Calendar window.
+/// S435: the app switches frame saving on from the setting or the variable, in any build. S399: the diagnostic against a real Calendar window.
 @MainActor
 final class DesktopFrameSaverAppTests: XCTestCase {
     private func folder() throws -> String {
@@ -12,20 +12,23 @@ final class DesktopFrameSaverAppTests: XCTestCase {
         return url.appendingPathComponent("frames").path
     }
 
-    func testAReleaseBuildIgnoresTheVariable() throws {
+    func testAnyBuildSavesFromTheSettingAndTheVariableWins() throws {
         let path = try folder()
-        XCTAssertNil(DesktopAgentController.frameSaver(environment: [DesktopFrameSaver.variable: path], info: ["CFBundleShortVersionString": "1.0"]))
-        XCTAssertNil(DesktopAgentController.frameSaver(environment: [DesktopFrameSaver.variable: path], info: ["IronPetDevBuild": false]))
+        let other = try folder()
+        XCTAssertNotNil(DesktopAgentController.frameSaver(setting: path, environment: [:]), "the setting alone, whatever the build")
+        XCTAssertNotNil(DesktopAgentController.frameSaver(setting: "", environment: [DesktopFrameSaver.variable: path]))
+        XCTAssertEqual(DesktopAgentController.frameSaver(setting: other, environment: [DesktopFrameSaver.variable: path])?.folder.path, path)
+        XCTAssertNil(DesktopAgentController.frameSaver(setting: "", environment: [:]), "nothing saved when both are empty")
     }
 
-    func testADevBuildSavesTheJPEGItSentAsAPNG() throws {
+    func testTheSavedFileIsAPNGOfTheJPEGThatWasSent() throws {
         let path = try folder()
-        let saver = try XCTUnwrap(DesktopAgentController.frameSaver(environment: [DesktopFrameSaver.variable: path], info: ["IronPetDevBuild": true]))
+        let saver = try XCTUnwrap(DesktopAgentController.frameSaver(setting: path, environment: [:]))
         let size = 8
         guard let context = CGContext(data: nil, width: size, height: size, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue), let image = context.makeImage(),
               let jpeg = LiveScreenFeed.encode(image) else { return XCTFail("could not make a test picture") }
-        let name = saver.save(picture: DesktopPicture(data: jpeg, mediaType: "image/jpeg", width: size, height: size), facts: nil, screenBlock: "t", task: "task", step: 1)
+        let name = saver.save(picture: DesktopPicture(data: jpeg, mediaType: "image/jpeg", width: size, height: size), facts: nil, screenBlock: "t", task: "20261219-000000", step: 1)
         let data = try Data(contentsOf: URL(fileURLWithPath: path).appendingPathComponent("\(try XCTUnwrap(name)).png"))
         XCTAssertEqual(Array(data.prefix(4)), [0x89, 0x50, 0x4E, 0x47], "a PNG")
     }

@@ -1,7 +1,7 @@
 import XCTest
 @testable import IronPetCore
 
-/// S403: the frames the model receives are saved by a dev build, and the Helper log line names the file.
+/// S403, S435: the frames the model receives are saved in any build when the setting or variable is on, and the Helper log line names the file.
 @MainActor
 final class DesktopFrameSavingAgentTests: XCTestCase {
     func testEveryPictureTheModelGetsIsSavedAndTheFrameLineNamesTheFile() async throws {
@@ -28,6 +28,25 @@ final class DesktopFrameSavingAgentTests: XCTestCase {
         let line = try XCTUnwrap(lines.first { $0.hasPrefix("Frame:") })
         XCTAssertTrue(line.hasSuffix(" [file \(files[1].dropLast(4))]"), line)
         XCTAssertFalse(line.contains("Gym"), "no window text in the log")
+    }
+
+    /// S435: the saver is asked for at every picture, so the setting can be turned on or off while the helper runs.
+    func testTheSettingIsReadAtEveryPictureAndOffMeansNothingIsWritten() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("agent-frames-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let screen = FakeScreen()
+        screen.screenBlockHook = {
+            DesktopScreenBlock(text: "Screen:\nCalendar", picture: DesktopPicture(data: Data([0xFF, 0xD8]), mediaType: "image/jpeg", width: 1280, height: 800), log: [], frame: nil)
+        }
+        let agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { _ in false }))
+        agent.makeProvider = { FakeProvider([[DesktopToolCall(name: "done", args: ["summary": "ok", "check": "The Calendar window lists Gym.", "outcome": "done"])]]) }
+        var on = false
+        agent.frameSaverProvider = { on ? DesktopFrameSaver(folder: folder, png: { _ in Data([0x89]) }) : nil }
+        _ = await agent.run(transcript: "first", timing: DesktopTiming(), gate: nil)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.path), "off: nothing is written")
+        on = true
+        _ = await agent.run(transcript: "second", timing: DesktopTiming(), gate: nil)
+        XCTAssertFalse(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty, "on: the next picture is saved")
     }
 
     func testWithoutASaverNothingIsWritten() async throws {
