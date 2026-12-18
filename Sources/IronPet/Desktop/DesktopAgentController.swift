@@ -643,6 +643,11 @@ final class DesktopAgentController {
         }
     }
 
+    /// With the mode on, the last 0.5 s of the open microphone is kept for the next session (part AL).
+    private func keepPreRoll(_ samples: [Float]) {
+        if mode.isOn { preRoll.push(samples) } else { preRoll.clear() }
+    }
+
     private func startLive() {
         if let reason = quietReason() {
             // With the mode on, the mode watch decides: a call must hold the microphone for 4 s before the mode turns off.
@@ -652,8 +657,11 @@ final class DesktopAgentController {
         let session = makeLiveSession()
         micStart = DesktopMicStart()
         if mode.isOn, liveMic != nil {
-            // One microphone for the whole mode: the next session starts on it and the ring never goes away (S106).
+            // One microphone for the whole mode: the next session starts on it and the ring never goes away (S106). It starts with the
+            // last 0.5 s of audio, so words said between two sessions are not lost (S316).
             session.start()
+            let earlier = preRoll.take()
+            if !earlier.isEmpty { session.feed(earlier) }
             return
         }
         startingMic()
@@ -671,6 +679,7 @@ final class DesktopAgentController {
             let mic = LiveDesktopMic(voiceProcessing: chatVoice.canSpeak())
             mic.onSamples = { [weak self] samples in
                 // The sink is read when the samples arrive: the mic outlives the session that started it.
+                self?.keepPreRoll(samples)
                 self?.firstAudio()
                 self?.micLevel(samples)
                 if let followUp = self?.followUp { followUp.feed(samples) } else { self?.live?.feed(samples) }
@@ -936,25 +945,24 @@ final class DesktopAgentController {
         agent.discardUnrecordedActions()
     }
 
-    /// Desktop mode listens again after a request that left no open microphone (nothing was heard, an early command ran). It waits for
-    /// the agent to be idle, because the end check of part AB may still run when the end is reported, and starts when it is.
+    /// Desktop mode listens again in the same call that handles a task's end (part AL). `DesktopMicRoute` says whether a listener is
+    /// open already; when none is, the next live session starts now on the mode's open microphone and gets the last 0.5 s of audio, so
+    /// nothing sleeps or polls between the end and the next session. The part AB end check is part of the task: the end arrives after it.
     private func rearm() {
-        guard mode.listens else { return }
-        rearmTask?.cancel()
-        rearmTask = Task { [weak self] in
-            let start = await DesktopListenAgain.resolve(
-                settle: 0.7, step: 0.1, limit: 120,
-                state: { [weak self] in
-                    guard let self, !Task.isCancelled else { return .nothing }
-                    return DesktopListenAgain.next(modeOn: self.mode.listens, sessionOpen: self.live != nil,
-                                                   followUpOpen: self.followUp != nil, running: self.agent.isRunning)
-                },
-                sleep: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) })
-            guard start, let self, !Task.isCancelled else { return }
-            self.startListening()
+        switch DesktopMicRoute.consumer(modeOn: mode.listens, taskRunning: agent.isRunning,
+                                        followUpOpen: followUp != nil, liveOpen: live != nil) {
+        case .none, .followUp, .live: return
+        case .startLive:
+            startListening()
+            if let line = listenTiming.listening(at: Date()) {
+                timing.add("listening again", ms: Double(line.ms), note: "")
+                Self.log.notice("\(line.line)")
+            }
         }
     }
-    private var rearmTask: Task<Void, Never>?
+    /// The pre-roll the new session starts with, and the end it measures from.
+    private var preRoll = DesktopPreRoll()
+    private var listenTiming = DesktopListenTiming()
 
     /// The live request ended: with early actions only, with the model's result, or with nothing heard.
     private func liveFinished(_ result: DesktopAgentResult) {
@@ -1161,7 +1169,15 @@ final class DesktopAgentController {
         screenFeed?.taskEnded()
         guard let outcome else { return 0 }
         // A mode that went off shows no label: its notice is a card by the pet (S283).
-        if case .modeOff = outcome.reason { clearStatus() } else { statusState(.ended(outcome.reason, check: outcome.check)) }
+        if case .modeOff = outcome.reason {
+            clearStatus()
+        } else if mode.listens, config().desktopControl.showStatusLabel, !modeOffHides {
+            // With the mode on the label says "Listening" at once. The end text stays on the card and in the Helper log (part AL).
+            statusStep = .listening
+            offerStatus(DesktopStatusLabel.text(for: .listening) ?? "Listening", immediate: true)
+        } else {
+            statusState(.ended(outcome.reason, check: outcome.check))
+        }
         guard let notice = DesktopEndNotice.notice(for: outcome) else { return 0 }
         let context = DesktopEndNotice.SpeakContext(
             speechOn: config().speech.canSpeak, quiet: quietReason() != nil, voiceModeActive: voiceModeActive(),
@@ -1245,6 +1261,7 @@ final class DesktopAgentController {
             rearm()
         }
         stepPresence = nil
+        if mode.listens { listenTiming.ended(at: Date()) }
         flameHome()
         drawingFinishedAt = Date()
         removeMonitor()

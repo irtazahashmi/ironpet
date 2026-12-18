@@ -25,54 +25,6 @@ final class DesktopModeStaysOnTests: XCTestCase {
         }
     }
 
-    // S256
-    func testTheRuleWaitsForIdleInsteadOfGivingUp() async {
-        XCTAssertEqual(DesktopListenAgain.next(modeOn: true, sessionOpen: false, followUpOpen: false, running: false), .startNow)
-        XCTAssertEqual(DesktopListenAgain.next(modeOn: true, sessionOpen: false, followUpOpen: false, running: true), .waitForIdle)
-        XCTAssertEqual(DesktopListenAgain.next(modeOn: true, sessionOpen: true, followUpOpen: false, running: false), .nothing)
-        XCTAssertEqual(DesktopListenAgain.next(modeOn: true, sessionOpen: false, followUpOpen: true, running: false), .nothing)
-        XCTAssertEqual(DesktopListenAgain.next(modeOn: false, sessionOpen: false, followUpOpen: false, running: false), .nothing)
-        XCTAssertEqual(DesktopListenAgain.next(modeOn: false, sessionOpen: false, followUpOpen: false, running: true), .nothing)
-    }
-
-    // S255 at the level the controller drives: a fast-path end whose check keeps the agent busy for 1.2 s still listens again within 2 s.
-    func testAFastPathEndWhoseCheckTakesOneSecondAndAHalfStartsListeningWithinTwoSeconds() async {
-        var clock = 0.0
-        let busyUntil = 1.2
-        let started = await DesktopListenAgain.resolve(
-            settle: 0.7, step: 0.1, limit: 60,
-            state: { DesktopListenAgain.next(modeOn: true, sessionOpen: false, followUpOpen: false, running: clock < busyUntil) },
-            sleep: { clock += $0 })
-        XCTAssertTrue(started, "the old single check at 0.7 s found the agent running and gave up for good")
-        XCTAssertLessThanOrEqual(clock, 2.0)
-        XCTAssertGreaterThanOrEqual(clock, busyUntil)
-    }
-
-    func testItStopsWaitingWhenTheModeTurnsOffOrAnotherListenerOpens() async {
-        var clock = 0.0
-        let off = await DesktopListenAgain.resolve(
-            settle: 0.7, step: 0.1, limit: 60,
-            state: { DesktopListenAgain.next(modeOn: clock < 1, sessionOpen: false, followUpOpen: false, running: true) },
-            sleep: { clock += $0 })
-        XCTAssertFalse(off)
-        var ticks = 0
-        let open = await DesktopListenAgain.resolve(
-            settle: 0, step: 0.1, limit: 60,
-            state: { ticks += 1; return DesktopListenAgain.next(modeOn: true, sessionOpen: ticks > 3, followUpOpen: false, running: true) },
-            sleep: { _ in })
-        XCTAssertFalse(open)
-    }
-
-    func testItGivesUpAfterTheLimit() async {
-        var clock = 0.0
-        let started = await DesktopListenAgain.resolve(
-            settle: 0, step: 1, limit: 5,
-            state: { DesktopListenAgain.next(modeOn: true, sessionOpen: false, followUpOpen: false, running: true) },
-            sleep: { clock += $0 })
-        XCTAssertFalse(started)
-        XCTAssertLessThanOrEqual(clock, 5)
-    }
-
     // S258
     func testATextCountsAsShownOnlyOnceTheMarkerDrewIt() async {
         var throttle = DesktopStatusThrottle()

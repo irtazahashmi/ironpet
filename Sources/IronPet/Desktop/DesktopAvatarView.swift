@@ -133,7 +133,7 @@ struct DesktopAvatarView: View {
         let avatar = ZStack {
             puffView(from: from)
             ZStack {
-                if look.showsRing(micOpen: micOpen) { ringView(ring, look: look, date: date) }
+                if look.showsRing(micOpen: micOpen, modeOn: model.modeOn) { ringView(ring, look: look, date: date) }
                 AvatarBody(companion: model.companion, look: look)
                     .shadow(color: Color.orange.opacity(look == .failed ? 0 : 0.5), radius: pose.glow)
                     .rotationEffect(.radians(pose.rotation))

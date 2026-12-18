@@ -59,7 +59,11 @@ package enum DesktopAvatarLook: String, CaseIterable, Equatable {
     }
 
     /// Whether the ring shows: while the microphone is open, in any look that is on screen.
-    package func showsRing(micOpen: Bool) -> Bool { micOpen && self != .off && self != .done && self != .failed && self != .stopped }
+    /// With the mode on the ring stays through the Done, Failed and Stopped looks: it shows that the helper listens (part AL).
+    package func showsRing(micOpen: Bool, modeOn: Bool = false) -> Bool {
+        guard micOpen, self != .off else { return false }
+        return modeOn || (self != .done && self != .failed && self != .stopped)
+    }
 }
 
 /// The ring around the avatar. It is the only thing that follows the microphone.
