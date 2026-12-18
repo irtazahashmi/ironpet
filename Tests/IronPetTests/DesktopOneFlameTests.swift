@@ -94,3 +94,82 @@ final class DesktopOneFlameTests: XCTestCase {
         XCTAssertEqual(markerFlames(controller), 0)
     }
 }
+
+/// Part AQ (S414, S415): the flame goes back to the pet when its end bubble ends.
+@MainActor
+final class DesktopEndBubbleFlameTests: XCTestCase {
+    private final class QuietScreen: DesktopScreen {
+        var unavailable: String? { nil }
+        func appExists(_ name: String) -> Bool { false }
+        func reset() {}
+        func readTree() async -> DesktopTree { DesktopTree(text: "", count: 0) }
+        func target(of call: DesktopToolCall) async -> DesktopTarget { DesktopTarget() }
+        func perform(_ call: DesktopToolCall, approved: Bool, ask: @escaping (String) async -> Bool) async -> DesktopToolResult { DesktopToolResult(text: "ok") }
+    }
+
+    private func controller() -> DesktopAgentController {
+        var config = Config()
+        config.desktopControl.enabled = true
+        let controller = DesktopAgentController(screen: QuietScreen(), keys: { BuiltinAgentKeys(store: UnsupportedSecretStore()) }, config: { config })
+        controller.petFrame = { CGRect(x: 300, y: 300, width: 120, height: 120) }
+        controller.avatar.show(near: controller.petFrame(), popped: false)
+        return controller
+    }
+
+    private func done() -> DesktopAgentResult { DesktopAgentResult(kind: .done, path: "model", summary: "Opened the note.", actions: ["open_app"]) }
+
+    func testTheCardsXFliesTheFlameBackBesideThePet() {
+        let controller = controller()
+        controller.agent.showMarker(DesktopPoint(x: 700, y: 500))
+        controller.finished(done())
+        XCTAssertNotNil(controller.model.card, "a done card shows by the flame")
+        XCTAssertTrue(controller.flame.isAway, "the flame waits at its last target while the card shows")
+        controller.cardClosed()
+        XCTAssertEqual(controller.flame.visibleFlames, 1)
+        XCTAssertTrue(controller.flame.returning, "closing the card flies the same flame back to the pet")
+        guard case .flying(_, let to) = controller.flame.state else { return XCTFail("the flame flies back, \(controller.flame.state)") }
+        XCTAssertEqual(to, controller.flame.restPoint, "it flies to the spot beside the pet")
+        XCTAssertEqual(controller.flame.visibleFlames, 1, "one flame throughout the flight")
+    }
+
+    func testTheHoldPassingFliesTheFlameBackAndALaterCloseDoesNothing() {
+        let controller = controller()
+        controller.agent.showMarker(DesktopPoint(x: 700, y: 500))
+        controller.finished(done())
+        controller.clearCard(.timedOut)
+        XCTAssertTrue(controller.flame.returning, "the bubble timed out and the same flame flies back")
+        XCTAssertEqual(controller.flame.visibleFlames, 1)
+        let state = controller.flame.state
+        controller.cardClosed()
+        XCTAssertEqual(controller.flame.state, state, "the bubble ended once; a second end changes nothing")
+    }
+
+    func testATaskWithNoBubbleFliesTheFlameBackAtOnce() {
+        let controller = controller()
+        controller.agent.showMarker(DesktopPoint(x: 700, y: 500))
+        controller.finished(DesktopAgentResult(kind: .ignored, path: "model", summary: "", actions: []))
+        XCTAssertTrue(controller.flame.returning, "nothing to show, so no bubble to wait for")
+        XCTAssertEqual(controller.flame.visibleFlames, 1)
+    }
+
+    func testANewRequestWhileTheBubbleShowsKeepsTheFlameWhereItIs() {
+        let controller = controller()
+        controller.agent.showMarker(DesktopPoint(x: 700, y: 500))
+        controller.finished(done())
+        let waited = controller.flame.state
+        controller.clearCard(.replaced)
+        XCTAssertEqual(controller.flame.state, waited, "a new request starts from where the flame waited")
+        XCTAssertFalse(controller.flame.returning)
+        controller.clearCard(.timedOut)
+        XCTAssertFalse(controller.flame.returning, "no return flight starts later for that bubble")
+    }
+
+    func testTheModeOffClearsTheBubbleAndHidesTheFlame() {
+        let controller = controller()
+        controller.agent.showMarker(DesktopPoint(x: 700, y: 500))
+        controller.finished(done())
+        controller.turnModeOff(.shortcut, alreadyOff: true)
+        XCTAssertEqual(controller.flame.state, .hidden)
+        XCTAssertEqual(controller.flame.visibleFlames, 0)
+    }
+}

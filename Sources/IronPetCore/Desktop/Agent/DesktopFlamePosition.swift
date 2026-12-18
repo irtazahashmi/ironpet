@@ -1,7 +1,7 @@
 import Foundation
 
-/// Where the one flame is (S338, S341, S347). The avatar panel is the flame: it rests beside the pet, flies to each action and stays where
-/// the last step or task ended. Every state shows at most one flame. Points are the flame's centre in AppKit screen coordinates.
+/// Where the one flame is (S338, S341, S347). The avatar panel is the flame: it rests beside the pet, flies to each action, stays where
+/// the last task ended while its end bubble shows, and then flies back beside the pet (part AQ). Every state shows at most one flame. Points are the flame's centre in AppKit screen coordinates.
 package struct DesktopFlamePosition: Equatable {
     package enum State: Equatable {
         /// Nothing shows: the mode is off, or the helper was closed.
@@ -12,13 +12,16 @@ package struct DesktopFlamePosition: Equatable {
         case flying(from: DesktopPoint, to: DesktopPoint)
         /// At the target of the current action.
         case at(DesktopPoint)
-        /// Where the last step or task ended. It stays until the next request, a display change, a new rest or the mode off.
+        /// Where the last step or task ended. It stays while the end bubble shows, then flies back beside the pet (part AQ). A new request, a
+    /// display change, a new rest or the mode off also end it.
         case stayed(DesktopPoint)
     }
 
     package private(set) var state = State.hidden
     /// The spot beside the pet, kept up to date while the flame is away, so a display change or a new show can return to it.
     package private(set) var restPoint: DesktopPoint?
+    /// True while the flame flies back to its rest spot, so its arrival is a rest and not a stop at a target.
+    package private(set) var returning = false
 
     package init() {}
 
@@ -45,18 +48,22 @@ package struct DesktopFlamePosition: Equatable {
     /// The mode turned on, or the helper shows for a request outside it: the flame is beside the pet.
     package mutating func show(rest: DesktopPoint) {
         restPoint = rest
+        returning = false
         state = .rest(rest)
     }
 
     /// An action's target or the pointer anchor: it flies from where it is. A request starts from where the last one stayed.
     package mutating func fly(to target: DesktopPoint) {
         let from = point ?? target
+        returning = false
         state = from == target ? .at(target) : .flying(from: from, to: target)
     }
 
     /// The flight is over.
     package mutating func arrived() {
-        if case .flying(_, let to) = state { state = .at(to) }
+        guard case .flying(_, let to) = state else { return }
+        state = returning ? .rest(to) : .at(to)
+        returning = false
     }
 
     /// A step or the task is done: it stays at the point it has.
@@ -68,18 +75,65 @@ package struct DesktopFlamePosition: Equatable {
     }
 
     /// The mode turned off, or the helper was closed.
-    package mutating func hide() { state = .hidden }
+    package mutating func hide() {
+        returning = false
+        state = .hidden
+    }
+
+    /// A task ended with no bubble to wait for: the same flame flies back at once. Returns whether it flew (S414).
+    @discardableResult
+    package mutating func finishedWithoutBubble(rest: DesktopPoint) -> Bool {
+        finished()
+        return flyBack(rest: rest)
+    }
+
+    /// The end bubble ended (part AQ, S414, S417). `closed` and `timedOut` fly the flame that stayed back to the rest spot, unless a task
+    /// runs. `replaced` keeps it where it is: the next task flies from there. `cleared` hides it. Returns whether it flew back.
+    @discardableResult
+    package mutating func bubbleEnded(reason: DesktopEndBubble.Reason, rest: DesktopPoint, taskRunning: Bool) -> Bool {
+        switch reason {
+        case .cleared:
+            hide()
+            return false
+        case .replaced:
+            return false
+        case .closed, .timedOut:
+            guard !taskRunning else { return false }
+            if case .stayed = state { return flyBack(rest: rest) }
+            return false
+        }
+    }
+
+    private mutating func flyBack(rest: DesktopPoint) -> Bool {
+        restPoint = rest
+        switch state {
+        case .stayed(let p), .at(let p):
+            if p == rest { state = .rest(rest); return false }
+            returning = true
+            state = .flying(from: p, to: rest)
+            return true
+        case .flying(let from, _):
+            returning = true
+            state = .flying(from: from, to: rest)
+            return true
+        case .hidden, .rest:
+            return false
+        }
+    }
 
     /// The pet moved: a flame resting beside it follows. A flame that is elsewhere stays, and only the rest spot moves.
     package mutating func petMoved(rest: DesktopPoint) {
         restPoint = rest
         if case .rest = state { state = .rest(rest) }
+        // A flight back follows the pet to its new spot.
+        if returning, case .flying(let from, _) = state { state = .flying(from: from, to: rest) }
     }
 
     /// The displays changed. A flame that is no longer on any display goes back beside the pet.
     package mutating func displaysChanged(_ displays: [DesktopRect], rest: DesktopPoint) {
         restPoint = rest
         guard isAway, let point, !displays.contains(where: { $0.contains(point) }) else { return }
+        returning = false
         state = .rest(rest)
     }
 

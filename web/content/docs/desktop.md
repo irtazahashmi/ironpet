@@ -301,7 +301,7 @@ The avatar has 11 looks:
 | Hearing sound | The microphone is open and you speak. |
 | Got it | The request was heard. |
 | Thinking | The model thinks and no tool runs. The avatar pulses gently in place, from full to 80 % opacity every 1.6 seconds. It does not move, so the x stays under the pointer. The pulse is the same with Reduce Motion on, because a change of opacity is not motion. There is no setting for it. While a `wait` runs, the avatar shows the Listening look instead. |
-| Acting: click | A tool runs. The one flame flies to the element, or sits beside the pointer when the helper moves the pointer, and stays there when the step ends. |
+| Acting: click | A tool runs. The one flame flies to the element, or sits beside the pointer when the helper moves the pointer. When the task ends it waits at its last target while the reply card shows, then flies back to its spot beside the pet when the card closes or times out. With no card it flies back at once. A new request while the card shows starts from where the flame waited. |
 | Acting: typing | The agent types. |
 | Task chip | A task is running. A small chip below any card, by the helper, shows the task in one line (cut at 48 characters). With Show task time on, it also shows how long the task has run, such as "12 min". Its x stops the task and leaves desktop mode on. The chip stays where the helper rests, so it never covers the target the flame points at. |
 | Waiting for your answer | A step needs your yes or no. A card shows the question, and a spoken yes or no answers it. |

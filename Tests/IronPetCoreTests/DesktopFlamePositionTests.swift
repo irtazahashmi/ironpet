@@ -41,7 +41,7 @@ final class DesktopFlamePositionTests: XCTestCase {
         XCTAssertEqual(flame.state, .at(target))
     }
 
-    func testAStepOrTaskEndLeavesTheFlameWhereItIs() {
+    func testATaskEndLeavesTheFlameWhereItIsWhileItsBubbleShows() {
         var flame = shown()
         let target = DesktopPoint(x: 700, y: 500)
         flame.fly(to: target)
@@ -66,7 +66,7 @@ final class DesktopFlamePositionTests: XCTestCase {
         XCTAssertEqual(flame.state, .rest(rest))
     }
 
-    func testTheNextRequestFliesFromWhereTheLastOneStayed() {
+    func testTheNextRequestFliesFromWhereTheFlameWaitedForItsBubble() {
         var flame = shown()
         let first = DesktopPoint(x: 700, y: 500), second = DesktopPoint(x: 300, y: 400)
         flame.fly(to: first)
@@ -170,5 +170,99 @@ final class DesktopFlamePositionTests: XCTestCase {
     func testTheCardSideFacesTheMiddleOfTheDisplay() {
         XCTAssertEqual(DesktopFlamePosition.cardSide(at: DesktopPoint(x: 200, y: 400), display: display), .right)
         XCTAssertEqual(DesktopFlamePosition.cardSide(at: DesktopPoint(x: 1300, y: 400), display: display), .left)
+    }
+
+    // MARK: Part AQ: the flame goes back to the pet when its bubble ends (S414, S417, S421)
+
+    private func stayed(at target: DesktopPoint = DesktopPoint(x: 700, y: 500)) -> DesktopFlamePosition {
+        var flame = shown()
+        flame.fly(to: target)
+        flame.arrived()
+        flame.finished()
+        return flame
+    }
+
+    func testABubbleThatTimesOutOrIsClosedFliesTheSameFlameBack() {
+        for reason in [DesktopEndBubble.Reason.timedOut, .closed] {
+            var flame = stayed()
+            XCTAssertTrue(flame.bubbleEnded(reason: reason, rest: rest, taskRunning: false), "\(reason)")
+            XCTAssertEqual(flame.state, .flying(from: DesktopPoint(x: 700, y: 500), to: rest))
+            XCTAssertEqual(flame.visibleFlames, 1, "one flame during the flight")
+            flame.arrived()
+            XCTAssertEqual(flame.state, .rest(rest), "the flight ends at rest, not at a target")
+            XCTAssertFalse(flame.isAway)
+        }
+    }
+
+    func testAReplacedBubbleKeepsTheFlameWhereItIsAndANewTaskFliesFromThere() {
+        var flame = stayed()
+        XCTAssertFalse(flame.bubbleEnded(reason: .replaced, rest: rest, taskRunning: true))
+        XCTAssertEqual(flame.state, .stayed(DesktopPoint(x: 700, y: 500)))
+        let next = DesktopPoint(x: 300, y: 200)
+        flame.fly(to: next)
+        XCTAssertEqual(flame.state, .flying(from: DesktopPoint(x: 700, y: 500), to: next), "no flight back first")
+    }
+
+    func testAClearedBubbleHidesTheFlame() {
+        var flame = stayed()
+        XCTAssertFalse(flame.bubbleEnded(reason: .cleared, rest: rest, taskRunning: false))
+        XCTAssertEqual(flame.state, .hidden)
+        XCTAssertEqual(flame.visibleFlames, 0)
+    }
+
+    func testABubbleThatEndsWhileATaskRunsDoesNotFlyTheFlameBack() {
+        var flame = stayed()
+        XCTAssertFalse(flame.bubbleEnded(reason: .timedOut, rest: rest, taskRunning: true))
+        XCTAssertEqual(flame.state, .stayed(DesktopPoint(x: 700, y: 500)))
+    }
+
+    func testATaskThatEndsWithNoBubbleFliesBackAtOnce() {
+        var flame = shown()
+        flame.fly(to: DesktopPoint(x: 700, y: 500))
+        flame.arrived()
+        XCTAssertTrue(flame.finishedWithoutBubble(rest: rest))
+        XCTAssertEqual(flame.state, .flying(from: DesktopPoint(x: 700, y: 500), to: rest))
+        XCTAssertFalse(shown().isAway)
+        var atRest = shown()
+        XCTAssertFalse(atRest.finishedWithoutBubble(rest: rest), "a flame at rest has nowhere to fly")
+        XCTAssertEqual(atRest.state, .rest(rest))
+    }
+
+    func testAnEndInFlightWithNoBubbleFliesBackFromTheTarget() {
+        var flame = shown()
+        flame.fly(to: DesktopPoint(x: 700, y: 500))
+        XCTAssertTrue(flame.finishedWithoutBubble(rest: rest))
+        XCTAssertEqual(flame.state, .flying(from: DesktopPoint(x: 700, y: 500), to: rest))
+        XCTAssertEqual(flame.visibleFlames, 1)
+    }
+
+    func testThePetDraggedWhileTheFlameWaitsIsTheSpotItReturnsTo() {
+        var flame = stayed()
+        let moved = DesktopPoint(x: 500, y: 600)
+        flame.petMoved(rest: moved)
+        XCTAssertEqual(flame.state, .stayed(DesktopPoint(x: 700, y: 500)), "it stays until the bubble ends")
+        XCTAssertTrue(flame.bubbleEnded(reason: .timedOut, rest: moved, taskRunning: false))
+        XCTAssertEqual(flame.point, moved)
+        flame.petMoved(rest: DesktopPoint(x: 520, y: 620))
+        XCTAssertEqual(flame.point, DesktopPoint(x: 520, y: 620), "a flight back follows the pet")
+    }
+
+    func testANewRequestCancelsAFlightBack() {
+        var flame = stayed()
+        XCTAssertTrue(flame.bubbleEnded(reason: .closed, rest: rest, taskRunning: false))
+        flame.fly(to: DesktopPoint(x: 300, y: 200))
+        XCTAssertFalse(flame.returning)
+        flame.arrived()
+        XCTAssertEqual(flame.state, .at(DesktopPoint(x: 300, y: 200)), "it arrives at the new target, not at rest")
+    }
+
+    func testEveryBubbleTransitionKeepsAtMostOneFlame() {
+        for reason in [DesktopEndBubble.Reason.closed, .timedOut, .replaced, .cleared] {
+            for running in [true, false] {
+                var flame = stayed()
+                flame.bubbleEnded(reason: reason, rest: rest, taskRunning: running)
+                XCTAssertLessThanOrEqual(flame.visibleFlames, 1, "\(reason) \(running)")
+            }
+        }
     }
 }

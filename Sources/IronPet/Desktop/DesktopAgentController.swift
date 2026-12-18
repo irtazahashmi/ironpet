@@ -13,7 +13,7 @@ final class DesktopAgentController {
     let recorder = SpokenMessageRecorder()
     let agent: DesktopAgent
 
-    private let model = DesktopAvatarModel()
+    let model = DesktopAvatarModel()
     private lazy var cardPanel = DesktopCardPanel(model: model)
     /// The chip of the running task, by the helper and below any card. Its x stops the task; desktop mode stays on.
     private lazy var chipPanel = DesktopCardPanel(model: model, onClose: { [weak self] in self?.taskChipClosed() })
@@ -277,7 +277,7 @@ final class DesktopAgentController {
         model.onNo = { [weak self] in self?.resolve(false) }
         model.onSettings = { [weak self] in
             self?.openSettings()
-            self?.clearCard()
+            self?.clearCard(.closed)
         }
         model.onCloseCard = { [weak self] in self?.cardClosed() }
         ink.onMessageClosed = { [weak self] marksLeft in self?.messageClosed(marksLeft) }
@@ -412,7 +412,7 @@ final class DesktopAgentController {
         onModeChange(false)
         idleTask?.cancel()
         model.result = nil
-        clearCard()
+        clearCard(.cleared)
         _ = endRequest(.modeOff(reason, taskRunning: taskRunning))
         // The off notice stays by the pet with no flame, also when the avatar was not on screen to leave.
         if !avatar.isVisible { presentHeldCard() }
@@ -895,7 +895,7 @@ final class DesktopAgentController {
         agent.speechInProgress = false
         syncMic()
         stopLiveMic()
-        if model.card?.kind == .question { clearCard() }
+        if model.card?.kind == .question { clearCard(.timedOut) }
         if !agent.isRunning, !mode.isOn, model.mode == .finished || model.mode == .listening || model.title == Self.gotIt { settle() } else { refresh() }
         onStateChange()
     }
@@ -946,7 +946,7 @@ final class DesktopAgentController {
         // A question the helper left on its card is answered, or no longer the point, once the user says the next sentence.
         if heard != .ignored {
             sharing.userWordsHeard(isEcho: false)
-            if model.card?.kind == .question { clearCard() }
+            if model.card?.kind == .question { clearCard(.replaced) }
         }
         if heard == .queued {
             stepPresence = DesktopCorrection.make(request: requestText, correction: text) == nil ? .changingCourse : .correction
@@ -1100,7 +1100,7 @@ final class DesktopAgentController {
             idleTask?.cancel()
             escape = nil
             model.result = nil
-            clearCard()
+            clearCard(.cleared)
             goIdle()
         }
         // A look that is stuck on something other than off would keep the avatar. It goes anyway: `leaveAvatar` hides it whatever the look
@@ -1236,7 +1236,7 @@ final class DesktopAgentController {
         idleTask?.cancel()
         model.result = nil
         playingDone = false
-        if model.card?.kind != .approval { clearCard() }
+        if model.card?.kind != .approval { clearCard(.replaced) }
         escRelease?.cancel()
         if mode.isOn { armEscape() }
         // "continue" goes on with the request that stopped, so a later "try again" must not run the word "continue" as a request.
@@ -1257,6 +1257,7 @@ final class DesktopAgentController {
         model.detail = ""
         model.result = .failed
         let hold = endRequest(.error(message))
+        if !bubble.isShown { returnFlame(reason: nil) }
         refresh()
         settle(after: DesktopAvatarHold.seconds(.failed), cardHold: hold)
     }
@@ -1293,6 +1294,7 @@ final class DesktopAgentController {
             case .notice, .approval, .task: model.card = .notice(notice.text)
             }
             cardUntil = Date().addingTimeInterval(notice.kind == .question ? 0 : hold)
+            bubbleShown(hold: notice.kind == .question ? nil : hold)
         }
         if speaks, let line = notice.spoken {
             Task { [weak self] in try? await self?.voice.say(line) }
@@ -1313,6 +1315,7 @@ final class DesktopAgentController {
         let hold = DesktopEndNotice.holdSeconds(kind: .notice, text: text, spokenSeconds: speaks ? DesktopEndNotice.estimatedSeconds(of: text) : 0)
         model.card = .notice(text)
         cardUntil = Date().addingTimeInterval(hold)
+        bubbleShown(hold: hold)
         refresh()
         if speaks { Task { [weak self] in try? await self?.voice.say(text) } }
     }
@@ -1324,6 +1327,7 @@ final class DesktopAgentController {
         let hold = DesktopEndNotice.holdSeconds(kind: .notice, text: text, spokenSeconds: 0)
         model.card = .notice(text)
         cardUntil = Date().addingTimeInterval(hold)
+        bubbleShown(hold: hold)
         Self.log.notice("Handover reply shown as a card, \(text.count) characters")
         refresh()
     }
@@ -1351,7 +1355,7 @@ final class DesktopAgentController {
         onStateChange()
     }
 
-    private func finished(_ result: DesktopAgentResult) {
+    func finished(_ result: DesktopAgentResult) {
         // The mode listens again after every request that leaves no open microphone: nothing heard, an early command, a request that
         // ran while a call had closed the microphone. `rearm` checks that nothing listens already.
         defer {
@@ -1376,6 +1380,7 @@ final class DesktopAgentController {
         case .ignored:
             // Nothing came of it, so the microphone does not stay open with no avatar to show its sign.
             closeFollowUp()
+            returnFlame(reason: nil)
             settle()
             return
         case .failed:
@@ -1399,6 +1404,8 @@ final class DesktopAgentController {
             hold = endRequest(DesktopRequestOutcome(result: result, targetName: (agent.handoverAgentName ?? agent.mainAgentName)()),
                               startedByChat: result.startedByChat)
         }
+        // With no bubble to wait for, the flame flies back at once. With one, it waits there until the bubble ends (S414).
+        if !bubble.isShown { returnFlame(reason: nil) }
         refresh()
         settle(after: DesktopAvatarHold.seconds(ended), cardHold: hold)
     }
@@ -1519,14 +1526,16 @@ final class DesktopAgentController {
 
     /// The x on a card hid it. Only the model's card goes: a waiting approval is still answered by a spoken yes or no or declined by its
     /// timeout, a question card's follow-up microphone stays open, a failure keeps its look until its timer, and the request runs on.
-    private func cardClosed() {
+    func cardClosed() {
         let kind = model.card.map { String(describing: $0.kind) } ?? "none"
         Self.log.notice("Card closed: \(kind).")
         model.card = nil
+        endBubble(.closed)
     }
 
-    /// Fades the card out in 0.2 s.
-    private func clearCard() {
+    /// Fades the card out in 0.2 s. Whatever takes the card away reports to the end bubble, which tells the flame (S413).
+    func clearCard(_ reason: DesktopEndBubble.Reason = .cleared) {
+        endBubble(reason)
         guard model.card != nil || cardPanel.isVisible else { return }
         model.card = nil
         cardPanel.fadeOut()
@@ -1561,7 +1570,7 @@ final class DesktopAgentController {
         let wait = max(0.1, cardUntil.timeIntervalSinceNow)
         cardClearTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
-            if !Task.isCancelled { self?.clearCard() }
+            if !Task.isCancelled { self?.clearCard(.timedOut) }
         }
     }
 
@@ -1599,7 +1608,7 @@ final class DesktopAgentController {
     private func endNote() {
         model.result = nil
         playingDone = false
-        if !cardHolding, model.card?.kind == .failure || model.card?.kind == .notice || (!mode.isOn && followUp == nil) { clearCard() }
+        if !cardHolding, model.card?.kind == .failure || model.card?.kind == .notice || (!mode.isOn && followUp == nil) { clearCard(.timedOut) }
         if mode.isOn || followUp != nil { showListening() } else { goIdle() }
     }
 
@@ -1619,7 +1628,7 @@ final class DesktopAgentController {
         model.presence = .idle
         model.thinking = false
         model.level = 0
-        if model.card?.kind != .approval, !cardHolding { clearCard() }
+        if model.card?.kind != .approval, !cardHolding { clearCard(.timedOut) }
         leaveAvatar()
         onPresence(.idle)
     }
@@ -1740,6 +1749,39 @@ final class DesktopAgentController {
         flameSide = nil
         flame.hide()
         applyFlame(animated: false)
+    }
+
+    /// A card shows as the end bubble. One that was still up ends as replaced and the flame stays where it is.
+    private func bubbleShown(hold: TimeInterval?) {
+        bubble.shown(hold: hold, at: Date())
+    }
+
+    /// The end bubble ends once, with one reason, and the flame hears it.
+    private func endBubble(_ reason: DesktopEndBubble.Reason) {
+        guard let ended = bubble.end(reason) else { return }
+        returnFlame(reason: ended)
+    }
+
+    /// The flame that stayed flies back beside the pet: the bubble ended, or the task ended with no bubble (`reason` nil). A new request
+    /// cancels it: the bubble ends as replaced, and the new task flies from where the flame is.
+    private func returnFlame(reason: DesktopEndBubble.Reason?) {
+        let rest = restCenter()
+        let flew: Bool
+        if let reason {
+            flew = flame.bubbleEnded(reason: reason, rest: rest, taskRunning: agent.isRunning)
+            if reason == .cleared { applyFlame(animated: false) }
+        } else {
+            flew = flame.finishedWithoutBubble(rest: rest)
+        }
+        guard flew else { return }
+        Self.log.notice("\(DesktopEndBubble.returnedLine(reason))")
+        applyFlame(animated: true)
+        repositionAroundFlame()
+        DispatchQueue.main.asyncAfter(deadline: .now() + DesktopAvatarPanel.flyDuration) { [weak self] in
+            guard let self else { return }
+            self.flame.arrived()
+            self.applyFlame(animated: false)
+        }
     }
 
     /// Where the flame rests beside the pet, in AppKit screen coordinates.
@@ -1870,6 +1912,8 @@ final class DesktopAgentController {
     private var askedAt = Date()
     /// When the card of the last end may go.
     private var cardUntil = Date.distantPast
+    /// The end card's life, the one owner of when the flame flies back beside the pet (part AQ).
+    private var bubble = DesktopEndBubble()
     private var cardClearTask: Task<Void, Never>?
 
     /// Asks on the card and listens for a spoken answer. A click on Yes, or a spoken yes, continues. Anything else cancels.
@@ -1910,7 +1954,7 @@ final class DesktopAgentController {
         pendingTimeout = nil
         answer.cancel()
         model.mode = .working
-        if model.card?.kind == .approval { clearCard() }
+        if model.card?.kind == .approval { clearCard(.replaced) }
         continuation.resume(returning: yes)
     }
 
