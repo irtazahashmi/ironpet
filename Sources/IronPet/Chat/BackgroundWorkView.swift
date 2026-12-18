@@ -7,13 +7,18 @@ import SwiftUI
 struct BackgroundCapsuleButton: View {
     @ObservedObject var session: ChatViewModel
     @State private var open = false
+    @State private var clickGuard = PopoverClickGuard()
+    @Environment(\.textScale) private var textScale
+    @Environment(\.colorScheme) private var colorScheme
 
-    /// `arrowEdge` names the edge of the pill that carries the arrow. `.top` puts the arrow on the pill's top edge, so the popover opens
-    /// above the pill with its arrow pointing down. `.bottom` opens it below, over the message field and past the window edge.
-    static let arrowEdge: Edge = .top
+    /// The list is an `NSPopover` shown from an AppKit view that has the pill's own frame, not a SwiftUI `.popover`. The capsule sits in a
+    /// safe-area bar, and SwiftUI computed the anchor rect of a popover there in the wrong space: the list covered the message field and its
+    /// arrow pointed below the window. `.maxY` puts the arrow on the pill's top edge, so the list opens above the pill. AppKit flips it
+    /// below only when there is no room above.
+    static let preferredEdge: NSRectEdge = .maxY
 
     var body: some View {
-        Button { open.toggle() } label: {
+        Button { if !clickGuard.consumesToggle() { open.toggle() } } label: {
             HStack(spacing: 6) {
                 Image(systemName: symbol).scaledFont(11, weight: .semibold)
                 Text(label).scaledFont(12, weight: .medium)
@@ -25,14 +30,16 @@ struct BackgroundCapsuleButton: View {
             .background(open ? Color.accentColor : tint.opacity(0.14), in: Capsule())
             .overlay(Capsule().strokeBorder(tint.opacity(0.45)))
             .contentShape(Capsule())
+            .background(PopoverAnchor(isPresented: $open, edge: Self.preferredEdge, clickGuard: clickGuard) {
+                BackgroundPopover(session: session)
+                    .environment(\.textScale, textScale)
+                    .environment(\.colorScheme, colorScheme)
+            })
         }
         .buttonStyle(.plain)
         .pointerCursor()
         .accessibilityLabel("Background work, \(label)")
         .accessibilityIdentifier("background-capsule")
-        .popover(isPresented: $open, arrowEdge: Self.arrowEdge) {
-            BackgroundPopover(session: session)
-        }
         .onChange(of: open) { _, isOpen in if isOpen { session.openBackground() } else { session.closeBackground() } }
         .opacity(visible ? 1 : 0)
         .allowsHitTesting(visible)
@@ -65,6 +72,85 @@ struct BackgroundCapsuleButton: View {
         case .running: return .accentColor
         case .waiting: return .orange
         case .failed: return .red
+        }
+    }
+}
+
+/// A transient popover closes on the mouse-down of a click on its own anchor, and the button then toggles on the mouse-up and would reopen
+/// it. The coordinator calls `noteDismissedByClickOnAnchor()` for that close, and the button skips the toggle that follows.
+final class PopoverClickGuard {
+    private var dismissedAt: Date?
+
+    func noteDismissedByClickOnAnchor(now: Date = Date()) { dismissedAt = now }
+
+    /// True once after a click on the anchor closed the popover, and only within a second of that close.
+    func consumesToggle(now: Date = Date()) -> Bool {
+        defer { dismissedAt = nil }
+        guard let dismissedAt else { return false }
+        return now.timeIntervalSince(dismissedAt) < 1
+    }
+}
+
+/// Shows `content` in an `NSPopover` anchored to this view's bounds while `isPresented` is true. A dismissal by the system (a click outside,
+/// Escape) sets `isPresented` back to false.
+struct PopoverAnchor<Content: View>: NSViewRepresentable {
+    @Binding var isPresented: Bool
+    let edge: NSRectEdge
+    var clickGuard: PopoverClickGuard?
+    @ViewBuilder let content: () -> Content
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    func makeNSView(context: Context) -> NSView { NSView() }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        let coordinator = context.coordinator
+        coordinator.isPresented = $isPresented
+        coordinator.anchorView = view
+        coordinator.clickGuard = clickGuard
+        if isPresented {
+            if let popover = coordinator.popover, popover.isShown {
+                (popover.contentViewController as? NSHostingController<Content>)?.rootView = content()
+            } else if view.window != nil {
+                let controller = NSHostingController(rootView: content())
+                controller.sizingOptions = .preferredContentSize
+                let popover = NSPopover()
+                popover.behavior = .transient
+                popover.contentViewController = controller
+                popover.delegate = coordinator
+                coordinator.popover = popover
+                popover.show(relativeTo: view.bounds, of: view, preferredEdge: edge)
+            }
+        } else if let popover = coordinator.popover {
+            coordinator.popover = nil
+            popover.delegate = nil
+            popover.close()
+        }
+    }
+
+    static func dismantleNSView(_ view: NSView, coordinator: Coordinator) {
+        coordinator.popover?.delegate = nil
+        coordinator.popover?.close()
+        coordinator.popover = nil
+    }
+
+    final class Coordinator: NSObject, NSPopoverDelegate {
+        var popover: NSPopover?
+        var isPresented: Binding<Bool> = .constant(false)
+        weak var anchorView: NSView?
+        var clickGuard: PopoverClickGuard?
+
+        /// Runs inside the mouse-down that dismissed the popover, while `NSApp.currentEvent` is still that click.
+        func popoverWillClose(_ notification: Notification) {
+            if let event = NSApp?.currentEvent, event.type == .leftMouseDown, let view = anchorView, event.window === view.window,
+               view.bounds.contains(view.convert(event.locationInWindow, from: nil)) {
+                clickGuard?.noteDismissedByClickOnAnchor()
+            }
+        }
+
+        func popoverDidClose(_ notification: Notification) {
+            popover = nil
+            isPresented.wrappedValue = false
         }
     }
 }
