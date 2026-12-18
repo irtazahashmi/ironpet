@@ -108,7 +108,7 @@ final class DesktopChangeWaitTests: XCTestCase {
     }
 
     // S58
-    func testTheToolTextsAndLists() throws {
+    func testTheToolTextsAndLists() async throws {
         let tool = try XCTUnwrap(DesktopAgentTools.all.first { $0.name == "wait_for_change" })
         XCTAssertEqual((tool.properties["seconds"] as? [String: Any])?["type"] as? String, "number")
         XCTAssertTrue(tool.required.isEmpty)

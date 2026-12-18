@@ -21,7 +21,7 @@ final class ChatHandoverTests: XCTestCase {
     }
 
     // S41
-    func testTheHandoverSurvivesEncodingAndOlderJSONHasNone() throws {
+    func testTheHandoverSurvivesEncodingAndOlderJSONHasNone() async throws {
         let item = ChatSession.Item(kind: .user("check my email"), handover: handover)
         XCTAssertTrue(item.isFromHelper)
         let back = try JSONDecoder().decode(ChatSession.Item.self, from: JSONEncoder().encode(item))
@@ -36,7 +36,7 @@ final class ChatHandoverTests: XCTestCase {
         XCTAssertFalse(decoded.isFromHelper)
     }
 
-    func testARequestKeepsItThroughJSON() throws {
+    func testARequestKeepsItThroughJSON() async throws {
         let request = SendChatRequest(text: "hi", spoken: true, handover: handover)
         XCTAssertEqual(try JSONDecoder().decode(SendChatRequest.self, from: JSONEncoder().encode(request)).handover, handover)
         let older = try JSONDecoder().decode(SendChatRequest.self, from: Data(#"{"text":"hi","files":[],"uploads":[]}"#.utf8))
