@@ -64,17 +64,17 @@ final class DesktopProgressTests: XCTestCase {
         XCTAssertEqual(progress.record(calls: press(2), tree: "A", pictureChanged: false, held: false), .fine)
         XCTAssertEqual(progress.unchanged, 2)
         let quiet: [[DesktopToolCall]] = [named("read_window", ["window": "w1"]), named("list_windows"), named("steps", ["done": [1]]),
-                                          named("ask_main_agent", ["question": "what size"]), named("wait_for_reply", ["seconds": 5]),
+                                          named("ask_main_agent", ["question": "what size"]), named("wait", ["max_seconds": 5]),
                                           named("menu_bar", ["name": "File"])]
         for calls in quiet { XCTAssertEqual(progress.record(calls: calls, tree: "A", pictureChanged: false, held: false), .fine) }
         XCTAssertEqual(progress.unchanged, 2, "six quiet turns did not move the count")
         XCTAssertEqual(progress.record(calls: press(3), tree: "A", pictureChanged: false, held: false), .warn)
     }
 
-    func testFiveWaitForReplyTurnsDoNotStop() {
+    func testFiveWaitTurnsDoNotStop() {
         var progress = DesktopProgress(tree: "A")
         for turn in 1...5 {
-            XCTAssertEqual(progress.record(calls: named("wait_for_reply", ["seconds": 60]), tree: "A", pictureChanged: false, held: false), .fine, "turn \(turn)")
+            XCTAssertEqual(progress.record(calls: named("wait", ["max_seconds": 60]), tree: "A", pictureChanged: false, held: false), .fine, "turn \(turn)")
         }
     }
 

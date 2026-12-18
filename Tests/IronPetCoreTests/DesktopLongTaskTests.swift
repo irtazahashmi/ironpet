@@ -26,7 +26,6 @@ final class ShopScreen: DesktopScreen {
         return lines.joined(separator: "\n")
     }
     func readTree() async -> DesktopTree { DesktopTree(text: tree, count: 12) }
-    func readLines(app: String?) async -> DesktopLines? { nil }
     func target(of call: DesktopToolCall) async -> DesktopTarget {
         let id = call.elementID ?? 0
         let label = id == 20 ? "Pay now" : (Self.products.indices.contains(id - 1) ? "Add \(Self.products[id - 1])" : "")

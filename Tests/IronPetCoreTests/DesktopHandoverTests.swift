@@ -197,7 +197,7 @@ final class DesktopHandoverTests: XCTestCase {
     }
 
     func testASentenceSaidBeforeTheCallGoesInWithTheWordsOnItsOwnLine() async {
-        _ = make([[call("wait", ["seconds": 0.01])], [call("hand_over")]])
+        _ = make([[call("list_windows")], [call("hand_over")]])
         var heard = false
         screen.result = { [unowned self] _ in
             if !heard { heard = true; _ = agent.hear("and also the calendar") }

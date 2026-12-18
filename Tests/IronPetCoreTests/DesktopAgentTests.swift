@@ -41,21 +41,11 @@ final class FakeScreen: DesktopScreen {
     var changeReads: [DesktopChangeSnapshot?] = []
     var changeReadCount = 0
     var onChangeRead: (() -> Void)?
-    func readChange(app: String?) async -> DesktopChangeSnapshot? {
+    func readChange() async -> DesktopChangeSnapshot? {
         defer { changeReadCount += 1 }
         onChangeRead?()
         guard !changeReads.isEmpty else { return nil }
         return changeReads[min(changeReadCount, changeReads.count - 1)]
-    }
-    /// What each text read returns, in order. The last one repeats.
-    var textReads: [DesktopLines?] = []
-    var textReadCount = 0
-    var onTextRead: (() -> Void)?
-    func readLines(app: String?) async -> DesktopLines? {
-        defer { textReadCount += 1 }
-        onTextRead?()
-        guard !textReads.isEmpty else { return nil }
-        return textReads[min(textReadCount, textReads.count - 1)]
     }
     /// What the settle after a turn returns, how often it ran, and the screens the loop took.
     var settleResult = DesktopSettle.Result(outcome: .noSource, first: nil, last: nil, elapsed: 0)
@@ -556,7 +546,7 @@ final class DesktopAgentTests: XCTestCase {
         XCTAssertEqual(screen.screenBlocks[1], .settled(after: 0.45))
         XCTAssertNil(screen.screenBlocks[2], "a turn of reads has nothing to settle")
         XCTAssertEqual(provider?.screens.count, 3)
-        XCTAssertTrue(provider?.screens.first?.text.hasPrefix("Screen:") == true)
+        XCTAssertTrue(provider?.screens.first?.text.contains("\nScreen:") == true, "the clock line comes first")
     }
 
     func testTheLastResultOfATurnCarriesTheChangeLine() async {

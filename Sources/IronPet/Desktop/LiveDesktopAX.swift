@@ -189,7 +189,7 @@ final class LiveDesktopAX: DesktopAX {
     }
 
     /// The image drawn into `size` x `size` grey cells, top row first. A bitmap context's memory starts at the top row of the picture.
-    static func pixelGrid(from image: CGImage, size: Int = DesktopChangeWatcher.gridSize) -> DesktopPixelPrint {
+    static func pixelGrid(from image: CGImage, size: Int = DesktopWaitWatch.gridSize) -> DesktopPixelPrint {
         var cells = [UInt8](repeating: 0, count: size * size)
         cells.withUnsafeMutableBytes { buffer in
             guard let context = CGContext(data: buffer.baseAddress, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size,

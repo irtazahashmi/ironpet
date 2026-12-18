@@ -160,11 +160,11 @@ final class DesktopConversationAgentTests: XCTestCase {
     }
 
     func testARequestThatWaitedForAReplyIsRememberedWithTheAnswer() async {
-        provider = FakeProvider([[call("wait_for_reply")], [done("The build is green, 412 tests passed.")], [done("ok")]])
+        provider = FakeProvider([[call("wait")], [done("The build is green, 412 tests passed.")], [done("ok")]])
         _ = await run("ask the agent for the status")
         _ = await run("and the one before")
         let text = lastRequestText()
-        XCTAssertTrue(text.contains("you did: waited for the reply"), text)
+        XCTAssertTrue(text.contains("you did: waited"), text)
         XCTAssertTrue(text.contains("you answered: The build is green, 412 tests passed."), text)
     }
 

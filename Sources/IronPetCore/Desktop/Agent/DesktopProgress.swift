@@ -21,7 +21,7 @@ package struct DesktopProgress {
     package static let sameLimit = 3
 
     /// Turns whose calls are only these neither count nor reset the turns without change.
-    static let quiet: Set<String> = ["list_windows", "read_window", "menu_bar", "element_at", "screenshot", "capture", "steps", "update_task", "ask_main_agent", "wait_for_reply", "wait_for_change", "done", "wait", "draw", "read_text"]
+    static let quiet: Set<String> = ["list_windows", "read_window", "menu_bar", "element_at", "screenshot", "capture", "steps", "update_task", "ask_main_agent", "done", "wait", "draw", "read_text"]
 
     package private(set) var unchanged = 0
     private var same = 0
@@ -54,7 +54,13 @@ package struct DesktopProgress {
     package mutating func record(calls: [DesktopToolCall], tree: String, pictureChanged: Bool, held: Bool) -> Verdict {
         let names = Set(calls.map(\.name))
         defer { lastTree = tree }
-        if held || names.contains("wait_for_reply") || names.contains("wait_for_change") { return .fine }
+        if held { return .fine }
+        // A wait is waiting for something to happen, not a loop, and what it woke to is new information.
+        if names.contains("wait") {
+            same = 0
+            lastSignature = ""
+            return .fine
+        }
         let treeSame = tree == lastTree
         let pictureMoved = treeSame && pictureChanged
         let isNew = !seen.contains(tree) || pictureMoved

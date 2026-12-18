@@ -514,13 +514,13 @@ package final class DesktopService: @unchecked Sendable {
             return DesktopPayment.read(lines: [], pageURL: nil, app: app.name)
         }
         let prepared = CaptureTree.prepare(live.root, clean: deps.clean, cleanURL: CaptureURL.redact)
-        return DesktopPayment.read(lines: DesktopReplyWatcher.textLines(in: prepared.tree), pageURL: CaptureText.pageURL(in: prepared.tree), app: app.name)
+        return DesktopPayment.read(lines: DesktopWaitWatch.textLines(in: prepared.tree), pageURL: CaptureText.pageURL(in: prepared.tree), app: app.name)
     }
 
     /// The payment question for the front window, for the agent's own question before it presses a button that pays.
     package func paymentOfFront() async -> DesktopPayment? {
         guard case .success(let front) = await readFront() else { return nil }
-        return DesktopPayment.read(lines: DesktopReplyWatcher.textLines(in: front.tree), pageURL: CaptureText.pageURL(in: front.tree), app: front.app.name)
+        return DesktopPayment.read(lines: DesktopWaitWatch.textLines(in: front.tree), pageURL: CaptureText.pageURL(in: front.tree), app: front.app.name)
     }
 
     private func staleRef(_ ref: String) -> Failure {

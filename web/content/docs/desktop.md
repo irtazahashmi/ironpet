@@ -97,7 +97,7 @@ How a request runs:
 - Simple requests skip the model. "Scroll down", "go back", "new tab", "press command shift t", "open Safari", "open apple.com" and "again" run at once.
 - "Command Tab", "switch apps", "switch the windows" and the ways a transcript mishears them ("comment tab", "comment app", "command tap") run the Mac's app switcher at once, with no model call. "Switch to Safari" still opens Safari.
 - After a scroll up or down, the helper checks that the view moved. If the page does not move, it presses Page Down or Page Up, and it says so when nothing moves.
-- Anything else goes to the model with the window's elements, each with a stable id. The model calls tools (press, set value, focus, type, key, scroll, open app, focus window, open URL, click, click at a point, drag, hover, show menu, screenshot, wait, wait for reply, steps, done). Each call runs as soon as it finishes streaming, without waiting for the rest of the reply. Waiting for a reply is the exception: it and every call after it start once the model has finished its reply.
+- Anything else goes to the model with the window's elements, each with a stable id. The model calls tools (press, set value, focus, type, key, scroll, open app, focus window, open URL, click, click at a point, drag, hover, show menu, screenshot, wait, steps, done). Each call runs as soon as it finishes streaming, without waiting for the rest of the reply. A wait is the exception: it and every call after it start once the model has finished its reply.
 - Every model request ends with the current screen: a picture of the display the front window is on and a short list of that window's elements. The conversation the model keeps is text only: your request, the actions and their results. Pictures and trees are never kept in it, so each step sends the same beginning again and the Anthropic API reads it from its prompt cache; only the new step and one picture are new input. A model on the ChatGPT plan keeps its own context in the Codex CLI, so that path sends the screen with each answer.
 - A glowing orange outline with a short label marks the element the agent is about to act on, or a ring when only a point is known. While desktop mode is on, a small companion shows beside the pet, on the side that faces the middle of its display, a flame, star or heart you choose under Companion in Settings. It flies to the element. While the helper moves the pointer for a click, a scroll, a hover or a drag, the flame sits beside the cursor, on the side that faces the middle of that display, and moves with it, so it never covers the click point. It flies back to the pet when the request ends, on Esc, on the helper's x, when desktop mode turns off and when a request fails. The pet stays where it is. The companion is the avatar described under [Desktop mode](#desktop-mode). With Reduce Motion on, nothing flies and the outline only fades. The outline and the flying companion never take clicks and never appear in the agent's screenshots. The helper beside the pet takes a click only on its x (see [Closing the helper](#closing-the-helper)).
 
@@ -225,19 +225,31 @@ When a screen action needs a fact about you, such as a date in your calendar, a 
 
 The answer goes back to the model as information, not as an instruction. When the model then types text that repeats the answer, ironpet asks first ("Type text from <name>'s answer?"). The wait ends after 120 seconds, on the shortcut or when you press <kbd>⎋</kbd> twice, and a late answer still appears in the chat. A task that the chat started with `desktop_do` cannot ask the chat, and `desktop_do` returns an error while the desktop agent waits for the chat, so the two never wait on each other. Later requests in the same conversation keep the question and the first 120 characters of the answer, in memory only.
 
-### Waiting for a reply
+### Waiting
 
-For "ask the agent in the chat what the status is", the model sends the question and then calls `wait_for_reply`. ironpet reads the text of that window every 0.4 seconds, with no model call, until text that was not there before has appeared and stayed the same for 2 seconds. The wait lasts 60 seconds at most, or up to 180 seconds when the model asks for more. The model then gets the new text in full and answers from it. When nothing new appears, it gets a "no reply" result. Clocks and counters such as "12s" do not count as new text, and the wait stays on the app it started in.
+The helper waits with one tool, `wait`. A wait makes no model call. Once a second it takes a small grey picture of the whole screen, and it wakes the model on one of three things:
 
-You can use the Mac during the wait, because the agent presses nothing and your input does not pause it. The shortcut, or <kbd>⎋</kbd> twice, ends the wait and the request. The same works when you talk and the agent starts acting while you speak.
+- a change that holds still for about a second,
+- the time is up,
+- your voice.
 
-The same app, window, password and screen capture rules as the tools above apply, because the agent uses them.
+`max_seconds` is the longest wait. It has no upper bound, and the default is 60 seconds. `until` is an end time, either "17:15" or a full date-time, and the earlier of the two ends the wait. `min_interval_seconds` is the least time between two wakes. It is for a video or a game that changes all the time. A change that comes during the pause is not lost: the wait wakes at the end of the pause with the latest screen and a note that says so.
 
-### Waiting for a change
+The watch ignores parts that keep changing on their own, such as a clock, a blinking cursor or a spinner, as long as they cover only a small part of the screen. A larger area that keeps changing, such as a video, counts as a change. Without Screen Recording access the wait watches the front window's elements once a second and says so.
 
-When the thing it waits for is not new text, the helper uses `wait_for_change`: the other side's move in a game, a page that finishes loading, a progress bar or a dialog that ends. It watches the window's elements and a small grey picture of the window every half second, ignores parts that keep changing on their own, such as a clock or a blinking cursor, and returns once a change has held still for a second. The result names the lines that appeared or went away and where the picture changed. A change that shows only in the picture comes with a screenshot. One wait lasts as long as the model asks for, with no upper bound; the default is 60 seconds. Without Screen Recording access it watches the elements only and says so.
+The result starts with "woke: change", "woke: time up" or "woke: voice" and the length of the wait, then one line about what changed: where on the screen, as a share of it, and which app or window came to the front. The current screen follows in the next request. Your voice always wakes a wait at once, and a sentence the voice gate drops does not. The shortcut, <kbd>⎋</kbd> twice, the x on the helper and `desktop_helper_stop` end it within a second. The Helper log shows one line per wait, such as "Waited 4 min 12 s: woke on change".
 
-"Play the whole game" or "go through every item" keeps going inside one request. The helper acts, waits for a change and looks again until the goal is reached or you stop it. A long game shows the cost card at each dollar. Esc, the x on the helper and `desktop_helper_stop` stop a wait at once, and a sentence you say ends it early. The Helper log shows "wait_for_change up to 60 s" while it waits and "change seen after 12 s" after.
+Every screen the model gets starts with a clock line, for example "Time: Fri 2026-12-18 17:02 CET. Task started 16:47 (15 min ago).". The model compares it with the task's start to keep a time limit. The line is not kept in the conversation.
+
+How the helper uses it:
+
+- A page or app that loads: `wait` with `max_seconds` 10.
+- A reply in a chat or terminal: `max_seconds` 120. It wakes when the text has stopped changing.
+- The other side's move in a game: `max_seconds` 600.
+- A playing video or a fast game: add `min_interval_seconds`, such as 10.
+- "Watch me for 15 minutes": `until` set to the end time. The model looks at the screen on each wake, acts if the task needs it, and waits again until the time is up.
+
+"Play the whole game" or "go through every item" keeps going inside one task. A long game shows the cost card at each dollar. The same app, window, password and screen capture rules as the tools above apply.
 
 ### Desktop mode
 

@@ -65,12 +65,9 @@ package protocol DesktopScreen: AnyObject {
     func reset()
     /// Reads the front window. Element ids stay the same for the whole request.
     func readTree() async -> DesktopTree
-    /// The text lines of a window, for watching a reply. Reads `app` (a name from an earlier read), or the app in front for nil. Nil
-    /// when the window cannot be read.
-    func readLines(app: String?) async -> DesktopLines?
-    /// The elements and a small picture of a window, for watching it change. Reads `app`, or the app in front for nil. Nil when the
-    /// window cannot be read.
-    func readChange(app: String?) async -> DesktopChangeSnapshot?
+    /// One sample of the whole screen for a wait: a small grey print of the display, or the front window's elements when no picture can be
+    /// taken. Nil when nothing can be read.
+    func readChange() async -> DesktopChangeSnapshot?
     /// What `call` would touch, read before it runs.
     func target(of call: DesktopToolCall) async -> DesktopTarget
     /// Runs `call`. `approved` says the user already said yes, so the screen must not ask again. `ask` is how the screen asks for
@@ -129,7 +126,7 @@ extension DesktopScreen {
     package func frontState(tree: DesktopTree, print: DesktopPixelPrint?) async -> DesktopStepChange.State {
         DesktopStepChange.State(app: "", window: "", lines: tree.shown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init), print: print)
     }
-    package func readChange(app: String?) async -> DesktopChangeSnapshot? { nil }
+    package func readChange() async -> DesktopChangeSnapshot? { nil }
     /// The request ended. A screen that opened something (a menu) closes it.
     package func finish() async {}
     package func userTookMouse() {}

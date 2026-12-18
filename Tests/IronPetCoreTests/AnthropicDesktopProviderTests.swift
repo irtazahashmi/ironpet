@@ -72,7 +72,7 @@ final class AnthropicDesktopProviderTests: XCTestCase {
         XCTAssertEqual((json["thinking"] as? [String: Any])?["type"] as? String, "disabled")
         XCTAssertEqual((json["output_config"] as? [String: Any])?["effort"] as? String, "low")
         let tools = try XCTUnwrap(json["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 33, "the prototype's 14 tools, system_key, wait_for_reply, wait_for_change, element_at, list_windows, read_window, focus_window, menu_bar, ask_main_agent, hand_over, hover, show_menu, draw, steps, read_text, edit_text, capture and trigger_rule")
+        XCTAssertEqual(tools.count, 31, "the prototype's 14 tools, system_key, wait, element_at, list_windows, read_window, focus_window, menu_bar, ask_main_agent, hand_over, hover, show_menu, draw, steps, read_text, edit_text, capture and trigger_rule")
         XCTAssertTrue(tools.allSatisfy { $0["eager_input_streaming"] as? Bool == true })
         let system = try XCTUnwrap((json["system"] as? [[String: Any]])?.first)
         XCTAssertEqual(system["text"] as? String, "be quick")
@@ -198,7 +198,7 @@ final class AnthropicDesktopProviderTests: XCTestCase {
     func testWaitForReplyRunsOnlyAfterTheStreamEndsAndHoldsTheCallsAfterIt() async throws {
         let transport = FakeTransport()
         transport.batches = [
-            toolCall(index: 0, id: "a", name: "type_text", json: #"{"text": "status?"}"#) + toolCall(index: 1, id: "b", name: "wait_for_reply", json: "{}")
+            toolCall(index: 0, id: "a", name: "type_text", json: #"{"text": "status?"}"#) + toolCall(index: 1, id: "b", name: "wait", json: "{}")
                 + toolCall(index: 2, id: "c", name: "done", json: #"{"summary": "x"}"#),
             end(),
         ]
@@ -214,8 +214,8 @@ final class AnthropicDesktopProviderTests: XCTestCase {
         XCTAssertEqual(ran.value, ["type_text"], "the wait and the call after it do not run while the stream is open")
         transport.release()
         let result = try await turn.value
-        XCTAssertEqual(ran.value, ["type_text", "wait_for_reply", "done"], "in the model's order, after the stream ended")
-        XCTAssertEqual(result.calls.map(\.name), ["type_text", "wait_for_reply", "done"])
+        XCTAssertEqual(ran.value, ["type_text", "wait", "done"], "in the model's order, after the stream ended")
+        XCTAssertEqual(result.calls.map(\.name), ["type_text", "wait", "done"])
         XCTAssertEqual(result.stopReason, "tool_use")
     }
 

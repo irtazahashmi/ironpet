@@ -144,15 +144,11 @@ package final class ServiceDesktopScreen: DesktopScreen {
         return DesktopFrontProbe(app: found.app.bundleId.isEmpty ? found.app.name : found.app.bundleId, frame: found.frame, name: found.app.name)
     }
 
-    package func readLines(app: String?) async -> DesktopLines? {
-        guard case .success(let front) = await service.readFront(app: app) else { return nil }
-        return DesktopLines(app: front.app.bundleId.isEmpty ? front.app.name : front.app.bundleId, lines: DesktopReplyWatcher.textLines(in: front.tree))
-    }
-
-    package func readChange(app: String?) async -> DesktopChangeSnapshot? {
-        guard case .success(let front) = await service.readFront(app: app) else { return nil }
+    package func readChange() async -> DesktopChangeSnapshot? {
+        if let print = await service.screenPrint() { return DesktopChangeSnapshot(app: "", lines: [], pixels: print) }
+        guard case .success(let front) = await service.readFront(app: nil) else { return nil }
         let id = front.app.bundleId.isEmpty ? front.app.name : front.app.bundleId
-        return DesktopChangeSnapshot(app: id, lines: DesktopChangeWatcher.treeLines(in: front.tree), pixels: await service.pixelPrint(app: id))
+        return DesktopChangeSnapshot(app: id, lines: DesktopWaitWatch.treeLines(in: front.tree), pixels: nil)
     }
 
     package func target(of call: DesktopToolCall) async -> DesktopTarget {
@@ -425,10 +421,6 @@ package final class ServiceDesktopScreen: DesktopScreen {
             if let window = args["window"] as? String, !window.isEmpty { request["window"] = window }
             if let profile = args["profile"] as? String, !profile.isEmpty { request["profile"] = profile }
             return await tool("desktop_open_url", request, done: "opened \(args["url"] as? String ?? "")")
-        case "wait":
-            let seconds = min(3, max(0, DesktopToolCall.number(args["seconds"]) ?? 1))
-            try? await Task.sleep(nanoseconds: UInt64(seconds * 1e9))
-            return DesktopToolResult(text: "waited", how: "waited")
         default:
             return DesktopToolResult(text: "error: unknown tool \(call.name)", isError: true)
         }

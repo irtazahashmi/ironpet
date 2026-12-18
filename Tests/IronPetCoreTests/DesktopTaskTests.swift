@@ -82,12 +82,12 @@ final class DesktopTaskTests: XCTestCase {
 
     // MARK: S159, S161
 
-    func testAWaitHasNoUpperBound() async {
+    func testAWaitHasNoUpperBound() async throws {
+        let now = Date(timeIntervalSince1970: 1_000_000)
         for seconds in [900.0, 7_200, 86_400] {
-            XCTAssertEqual(DesktopChangeWatcher.limit(from: seconds), seconds)
-            XCTAssertEqual(DesktopReplyWatcher.limit(from: seconds), seconds)
+            XCTAssertEqual(try DesktopWait.parse(args: ["max_seconds": seconds], now: now, timeZone: .current).get().maxSeconds, seconds)
         }
-        XCTAssertEqual(DesktopChangeWatcher.limit(from: nil), 60)
+        XCTAssertEqual(try DesktopWait.parse(args: [:], now: now, timeZone: .current).get().maxSeconds, 60)
     }
 
     func testThePromptHasTheStandingTaskParagraphAndNoLimit() async {
@@ -164,7 +164,7 @@ final class DesktopTaskTests: XCTestCase {
     func testHoursOfWaitsAndUpdatesNeverTriggerTheNoProgressStop() async {
         var progress = DesktopProgress(tree: "same")
         for index in 0..<400 {
-            let name = index % 3 == 0 ? "wait" : (index % 3 == 1 ? "update_task" : "wait_for_change")
+            let name = index % 3 == 0 ? "wait" : (index % 3 == 1 ? "update_task" : "wait")
             XCTAssertEqual(progress.record(calls: [call(name)], tree: "same", pictureChanged: false, held: false), .fine, "turn \(index)")
         }
     }

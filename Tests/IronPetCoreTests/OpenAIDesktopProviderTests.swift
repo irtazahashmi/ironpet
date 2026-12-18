@@ -28,7 +28,7 @@ final class OpenAIDesktopProviderTests: XCTestCase {
         XCTAssertEqual(json["stream"] as? Bool, true)
         XCTAssertEqual(json["reasoning_effort"] as? String, "low")
         let tools = try XCTUnwrap(json["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 33)
+        XCTAssertEqual(tools.count, 31)
         XCTAssertEqual(tools.first?["type"] as? String, "function")
         XCTAssertNotNil((tools.first?["function"] as? [String: Any])?["parameters"])
         let messages = try XCTUnwrap(json["messages"] as? [[String: Any]])
@@ -99,7 +99,7 @@ final class OpenAIDesktopProviderTests: XCTestCase {
     func testWaitForReplyRunsOnlyAfterTheStreamEnds() async throws {
         let transport = FakeTransport()
         transport.batches = [
-            call(index: 0, id: "call_a", name: "type_text", parts: [#"{"text": "status?"}"#]) + call(index: 1, id: "call_b", name: "wait_for_reply", parts: ["{}"])
+            call(index: 0, id: "call_a", name: "type_text", parts: [#"{"text": "status?"}"#]) + call(index: 1, id: "call_b", name: "wait", parts: ["{}"])
                 + call(index: 2, id: "call_c", name: "done", parts: [#"{"summary":"#]),
             [chunk(["tool_calls": [["index": 2, "function": ["arguments": #""x"}"#]]]]), chunk([:], finish: "tool_calls"), "data: [DONE]"],
         ]
@@ -115,7 +115,7 @@ final class OpenAIDesktopProviderTests: XCTestCase {
         XCTAssertEqual(ran.value, ["type_text"], "the wait is complete but the stream is still open")
         transport.release()
         _ = try await turn.value
-        XCTAssertEqual(ran.value, ["type_text", "wait_for_reply", "done"])
+        XCTAssertEqual(ran.value, ["type_text", "wait", "done"])
     }
 
     func testAToolCallRunsTheMomentItIsCompleteNotWhenTheStreamEnds() async throws {

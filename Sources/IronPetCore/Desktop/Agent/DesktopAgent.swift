@@ -180,6 +180,10 @@ package final class DesktopAgent {
     private var lastTreeShown: String?
     /// The front app, window and tree lines of the last screen the model got, for the line that says what a step changed.
     private var lastState = DesktopStepChange.State(app: "", window: "", lines: [])
+    /// When the task last woke the model: its start, or the end of its latest wait. `min_interval_seconds` counts from it.
+    private var lastWake = Date()
+    /// The time zone of the clock line at the top of each screen.
+    package var timeZone = TimeZone.current
     private var timing = DesktopTiming()
     private var turnResults: [DesktopMessage.Result] = []
     private var finished: String?
@@ -201,7 +205,7 @@ package final class DesktopAgent {
     package let activity = DesktopActivity()
     /// Holds the model's actions of a request the live session started before the user was sure to be done.
     private var gate: DesktopActionGate?
-    /// A wait_for_reply ran this turn. The model wrote the rest of the turn without knowing the reply, so the rest does not run.
+    /// A wait ran this turn. The model wrote the rest of the turn without knowing what woke it, so the rest does not run.
     private var replyUnread = false
     /// The agent watches for a reply. Nothing is pressed, so the user's input does not pause it.
     var waiting = false
@@ -314,6 +318,7 @@ package final class DesktopAgent {
         // An expired conversation is gone too, and so are the files its requests captured.
         if conversation.count(at: now()) == 0 { clearCaptures() }
         currentTask = DesktopTask(text: userWords, startedAt: now())
+        lastWake = now()
         stoppedBy = .voice
         onTask(currentTask)
         var result = await execute(transcript)
@@ -825,7 +830,7 @@ package final class DesktopAgent {
         lastTreeShown = tree.shown
         var history = DesktopHistory(head: DesktopAgentPrompt.head(request: sent, now: now()))
         let firstScreen = now()
-        var block = await screen.screenBlock(after: nil, tree: tree)
+        var block = withClock(await screen.screenBlock(after: nil, tree: tree))
         timing.add("screen", since: firstScreen, note: block.picture.map { "\($0.data.count / 1024) KB" } ?? "no picture")
         lastState = await screen.frontState(tree: tree, print: nil)
         progress = DesktopProgress(tree: tree.shown)
@@ -940,7 +945,7 @@ package final class DesktopAgent {
             var before = lastState
             before.print = settled?.first
             lastState = await screen.frontState(tree: next, print: settled?.last)
-            if !turnResults.isEmpty {
+            if let last = turnResults.last, last.call.name != "wait" {
                 turnResults[turnResults.count - 1].outcome.text += "\n" + DesktopStepChange.line(before: before, after: lastState)
             }
             lastTreeShown = next.shown
@@ -960,7 +965,7 @@ package final class DesktopAgent {
             }
             // The screen goes to the next request and is never stored. A picture the model asked for is sent once, as an extra of it.
             let taking = now()
-            block = await screen.screenBlock(after: settled?.outcome, tree: next)
+            block = withClock(await screen.screenBlock(after: settled?.outcome, tree: next))
             block.extras = turnResults.compactMap { result in
                 result.outcome.image.map { DesktopPicture.sniffed($0, caption: result.outcome.text) }
             }
@@ -973,6 +978,14 @@ package final class DesktopAgent {
             }
             history.add(text: outcome.text, calls: outcome.calls, results: stored, note: (said.isEmpty ? "" : spokenNote(said)) + note)
         }
+    }
+
+    /// The clock line opens every screen the model gets. The screen is never stored in the history, so the line is never stored either.
+    private func withClock(_ block: DesktopScreenBlock) -> DesktopScreenBlock {
+        guard let started = currentTask?.startedAt else { return block }
+        var out = block
+        out.text = DesktopTaskClock.line(now: now(), started: started, timeZone: timeZone) + "\n" + block.text
+        return out
     }
 
     /// The model's summary with the parts it left out named by the code: those it did not find, and those still open.
@@ -1010,8 +1023,8 @@ package final class DesktopAgent {
     package static let deferredDoneText = "Not finished yet: check the current screen at the end of this message against the request. Then call done again with outcome done, partial, wrong_result, not_found or failed, or fix what is off."
 
     /// Calls that only read or answer, so a done next to them needs no check.
-    private static let nonActing: Set<String> = ["done", "wait", "wait_for_change", "screenshot", "capture", "list_windows", "read_window", "read_text",
-                                                 "steps", "update_task", "draw", "element_at", "ask_main_agent", "hand_over", "trigger_rule", "wait_for_reply"]
+    private static let nonActing: Set<String> = ["done", "wait", "screenshot", "capture", "list_windows", "read_window", "read_text",
+                                                 "steps", "update_task", "draw", "element_at", "ask_main_agent", "hand_over", "trigger_rule"]
 
     /// A done with outcome "done" (or none) in a turn where another call acted is held once. Reads, steps and drawings are not actions.
     static func shouldDeferDone(outcome: String?, results: [DesktopMessage.Result]) -> Bool {
@@ -1047,7 +1060,7 @@ package final class DesktopAgent {
     }
 
     /// Calls that only read, answer or write the plan. A turn of them changes nothing on screen, so it is not waited for.
-    private static let readOnly: Set<String> = ["update_task", "list_windows", "read_window", "menu_bar", "element_at", "screenshot", "capture", "steps", "ask_main_agent", "done", "read_text"]
+    private static let readOnly: Set<String> = ["wait", "update_task", "list_windows", "read_window", "menu_bar", "element_at", "screenshot", "capture", "steps", "ask_main_agent", "done", "read_text"]
 
     private static func settleNote(_ outcome: DesktopSettle.Outcome) -> String {
         switch outcome {
@@ -1123,8 +1136,8 @@ package final class DesktopAgent {
         if let gate, await gate.wait() == false { return DesktopToolResult(text: "stopped by the user", isError: true) }
         if call.malformed { return DesktopToolResult(text: "error: tool input was not valid JSON", isError: true) }
         if replyUnread { return DesktopToolResult(text: "skipped: read the reply first, then decide", isError: true, how: "skipped") }
-        if call.name == "wait_for_reply" { return await waitForReply(call) }
-        if call.name == "wait_for_change" { return await waitForChange(call) }
+        if call.name == "wait" { return await runWait(call) }
+        if call.name == "wait_for_reply" || call.name == "wait_for_change" { return DesktopToolResult(text: "Unknown tool. Use wait.", isError: true) }
         if call.name == "ask_main_agent" { return await askMain(call) }
         if call.name == "hand_over" { return await handOverCall(call) }
         if call.name == "trigger_rule" { return await triggerRule(call) }
@@ -1250,63 +1263,77 @@ package final class DesktopAgent {
         }
     }
 
-    /// `wait_for_change`: watches the window until something in it changes and holds still, with no model call. Esc, the helper's x and `desktop_helper_stop` reach `stop`, which ends it within an interval.
-    private func waitForChange(_ call: DesktopToolCall) async -> DesktopToolResult {
+    /// `wait`: watches the whole screen once a second with no model call, until a change holds still, the time is up or the user speaks.
+    /// Esc, the helper's x and `desktop_helper_stop` reach `stop`, which ends it within one sample.
+    private func runWait(_ call: DesktopToolCall) async -> DesktopToolResult {
+        let parsed = DesktopWait.parse(args: call.args, now: now(), timeZone: timeZone)
+        guard case .success(let wait) = parsed else {
+            if case .failure(let failure) = parsed { return DesktopToolResult(text: "error: \(failure.message)", isError: true) }
+            return DesktopToolResult(text: "error: \(DesktopWait.errorArguments)", isError: true)
+        }
         guard screen.unavailable == nil else { return DesktopToolResult(text: "error: \(screen.unavailable ?? "")", isError: true) }
         setRunning(.acting)
-        onStatus("Waiting for a change…")
+        onStatus("Waiting…")
         waiting = true
         showMarker(nil)
         showTarget(nil)
-        let limit = DesktopChangeWatcher.limit(from: call.args["seconds"])
-        activity.action("wait_for_change up to \(Int(limit)) s")
         let started = now()
-        let outcome = await DesktopChangeWatcher.watch(
-            limit: limit,
-            read: { [screen] app in await screen.readChange(app: app) },
+        let before = lastState
+        let result = await DesktopWaitWatch.run(
+            wait: wait,
+            lastWake: lastWake,
+            sample: { [screen] in await screen.readChange() },
+            stopped: { [weak self] in (self?.stopped ?? true) || Task.isCancelled },
+            spoke: { [weak self] in !(self?.spoken.isEmpty ?? true) },
             now: { [weak self] in self?.now() ?? Date() },
-            sleep: { [sleeper] seconds in await sleeper(seconds) },
-            shouldStop: { [weak self] in (self?.stopped ?? true) || Task.isCancelled },
-            userSpoke: { [weak self] in !(self?.spoken.isEmpty ?? true) })
+            sleep: { [sleeper] seconds in await sleeper(seconds) })
         waiting = false
         onStatus("Working")
+        lastWake = now()
         replyUnread = true
-        memoryActions.append("waited for a change")
-        let seconds = Int(outcome.elapsed.rounded())
-        switch outcome.ending {
-        case .changed: activity.action("change seen after \(seconds) s")
-        case .timedOut: activity.action("no change in \(Int(limit)) s")
-        case .userSpoke: activity.action("wait ended, you spoke after \(seconds) s")
-        case .stopped: activity.action("wait stopped")
-        case .noWindow: activity.action("no window to watch")
+        memoryActions.append("waited")
+        let woke = await readTree(label: "tree read after wait")
+        let after = await screen.frontState(tree: woke, print: nil)
+        let text = Self.waitText(result, before: (before.app, before.window), after: (after.app, after.window))
+        let length = DesktopWait.durationText(result.elapsed)
+        let word: String
+        switch result.reason {
+        case .change: word = "change"
+        case .timeUp: word = "time up"
+        case .voice: word = "voice"
+        case .stopped: word = "stopped"
+        case .noWindow: word = "nothing to watch"
         }
-        let failed = outcome.ending == .noWindow || outcome.ending == .stopped
-        timing.add("action wait_for_change", since: started, note: "\(outcome.ending)")
-        return DesktopToolResult(text: outcome.text, isError: failed, how: "waited for a change")
+        activity.action("Waited \(length): woke on \(word)")
+        timing.add("action wait", since: started, note: word)
+        let failed = result.reason == .noWindow || result.reason == .stopped
+        return DesktopToolResult(text: text, isError: failed, how: "waited")
     }
 
-    /// Watches the window for a reply with no model call. The state stays acting, and `waiting` keeps the user's input from pausing it.
-    private func waitForReply(_ call: DesktopToolCall) async -> DesktopToolResult {
-        guard screen.unavailable == nil else { return DesktopToolResult(text: "error: \(screen.unavailable ?? "")", isError: true) }
-        setRunning(.acting)
-        onStatus("Waiting for the reply…")
-        waiting = true
-        showMarker(nil)
-        showTarget(nil)
-        let started = now()
-        let outcome = await DesktopReplyWatcher.watch(
-            limit: DesktopReplyWatcher.limit(from: call.args["seconds"]),
-            read: { [screen] app in await screen.readLines(app: app) },
-            now: { [weak self] in self?.now() ?? Date() },
-            sleep: { [sleeper] seconds in await sleeper(seconds) },
-            shouldStop: { [weak self] in (self?.stopped ?? true) || Task.isCancelled })
-        waiting = false
-        onStatus("Working")
-        replyUnread = true
-        memoryActions.append("waited for the reply")
-        let failed = outcome.ending == .noWindow || outcome.ending == .stopped
-        timing.add("action wait_for_reply", since: started, note: "\(outcome.lines.count) new lines, \(outcome.ending)")
-        return DesktopToolResult(text: outcome.text, isError: failed, how: "waited for the reply")
+    /// What the model reads after a wait: "woke: change after 4 min 12 s.", one line about what changed, and the note.
+    static func waitText(_ result: DesktopWaitWatch.Result, before: (app: String, window: String), after: (app: String, window: String)) -> String {
+        let length = DesktopWait.durationText(result.elapsed)
+        switch result.reason {
+        case .noWindow: return "error: nothing to watch: the screen could not be read."
+        case .stopped: return "stopped by the user"
+        case .voice: return "woke: voice after \(length).\nThe user spoke. Read what they said."
+        case .timeUp, .change:
+            let head = result.reason == .change ? "woke: change after \(length)." : "woke: time up after \(length)."
+            var line: String
+            if result.treeOnly {
+                line = result.linesChanged > 0 ? "Changed: \(result.linesChanged) lines in the front window." : "Nothing changed."
+                line += " Watched the front window's elements only: no picture of the screen could be taken."
+            } else {
+                line = DesktopWaitChange.describe(before: result.before, after: result.after, mask: result.mask,
+                                                  front: (before: before, after: after))
+                if result.reason == .timeUp, result.pending {
+                    line = (result.heldStill ? "A change was pending, held back by min_interval_seconds. " : "The screen kept changing until the time was up. ") + line
+                }
+            }
+            var text = head + "\n" + line
+            if let note = result.note { text += "\n" + note }
+            return text
+        }
     }
 
     /// Why a call failed, on one line for the log: the error text without its "error:" lead, cut at 160 characters. It is the tool's own

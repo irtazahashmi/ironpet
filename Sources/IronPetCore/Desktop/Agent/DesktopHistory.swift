@@ -16,7 +16,7 @@ package struct DesktopHistory {
     package static let freshTurns = 6
     /// A result text of an answer from the main agent or a reply that was waited for stays up to this long, as content.
     package static let answerLimit = 1_000
-    static let answerTools: Set<String> = ["ask_main_agent", "wait_for_reply", "wait_for_change"]
+    static let answerTools: Set<String> = ["ask_main_agent", "wait"]
 
     private struct Turn {
         var text: String
