@@ -14,6 +14,10 @@ final class DesktopMarker {
     private(set) var lanternShown = false
     /// The one label under the flame (`DesktopStatusLabel`). Nil hides it.
     private var statusText: String?
+    /// Told with the text each time the label is drawn, and with nil when it is taken down. A label that cannot be drawn yet says nothing.
+    var onStatusDrawn: ((String?) -> Void)?
+    /// Where the label was last drawn, in the canvas's coordinates.
+    private(set) var statusFrame: CGRect?
     /// Areas the label keeps out of: the cards and the task chip, in global top-left points.
     private var statusAvoid: [DesktopRect] = []
     /// Where the flame last went for a pointer action, so the label never covers it.
@@ -50,6 +54,8 @@ final class DesktopMarker {
         panel.ignoresMouseEvents = true
         panel.isReleasedWhenClosed = false
         panel.sharingType = .none
+        // An NSPanel hides when the app deactivates by default. The label and the flame stay up whichever app is in front.
+        panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         canvas.frame = CGRect(origin: .zero, size: union.size)
         canvas.autoresizingMask = [.width, .height]
@@ -90,6 +96,10 @@ final class DesktopMarker {
     private func updateStatus() {
         guard let text = statusText else {
             canvas.setStatus(nil, frame: nil)
+            if statusFrame != nil {
+                statusFrame = nil
+                onStatusDrawn?(nil)
+            }
             if !lanternShown, !canvas.isFlyingHome { panel?.orderOut(nil) }
             return
         }
@@ -108,7 +118,9 @@ final class DesktopMarker {
         let target = lanternShown && !canvas.isFlyingHome ? targetPoint : nil
         let frame = DesktopStatusPlacement.frame(flame: flame, size: size, target: target, display: display, avoid: statusAvoid)
         canvas.setStatus(text, frame: local(frame))
+        statusFrame = local(frame)
         if !panel.isVisible { panel.orderFrontRegardless() }
+        onStatusDrawn?(text)
     }
 
     /// Draws the outline, label and effect for the next action, or clears them.

@@ -138,3 +138,54 @@ package struct DesktopQuietWatch {
         }
     }
 }
+
+/// Which reasons may turn desktop mode off. The user's own (the shortcut, Esc twice, the x, the main agent, the voice shortcut,
+/// Settings) may, and so may what makes listening impossible (a call, a meeting recording, a locked screen, voice mode taking the
+/// microphone, a failed or stalled microphone, no live transcription). A dropped recording may not: it ends the session and the mode
+/// listens again. A task's end (done, a fast-path end, a check, a stall, the money limit, a single Esc) is a `DesktopTask` ending and
+/// has no `DesktopModeOffReason` at all.
+package enum DesktopModeOffPolicy {
+    package static func allows(_ reason: DesktopModeOffReason) -> Bool {
+        switch reason {
+        case .recordingCancelled: return false
+        default: return true
+        }
+    }
+}
+
+/// Whether desktop mode opens its microphone again after an end, and the wait for an agent that is still finishing. The first check
+/// once gave up when the part AB end check still ran 0.7 s after the end, which left the mode on and deaf.
+package enum DesktopListenAgain {
+    package enum Next: Equatable {
+        case startNow
+        case waitForIdle
+        case nothing
+    }
+
+    package static func next(modeOn: Bool, sessionOpen: Bool, followUpOpen: Bool, running: Bool) -> Next {
+        guard modeOn, !sessionOpen, !followUpOpen else { return .nothing }
+        return running ? .waitForIdle : .startNow
+    }
+
+    /// Waits `settle` seconds, then asks `state` every `step` seconds while it says `.waitForIdle`, for at most `limit` seconds in all.
+    /// True when the microphone should open now. False when the mode turned off, another listener opened or the limit passed.
+    @MainActor
+    package static func resolve(settle: TimeInterval, step: TimeInterval, limit: TimeInterval,
+                                state: () -> Next, sleep: (TimeInterval) async -> Void) async -> Bool {
+        var waited = 0.0
+        if settle > 0 {
+            await sleep(settle)
+            waited += settle
+        }
+        while true {
+            switch state() {
+            case .startNow: return true
+            case .nothing: return false
+            case .waitForIdle:
+                guard waited + step <= limit else { return false }
+                await sleep(step)
+                waited += step
+            }
+        }
+    }
+}

@@ -234,6 +234,8 @@ final class DesktopAgentController {
         agent.onCostNotice = { [weak self] text in self?.costNotice(text) }
         agent.onTask = { [weak self] task in self?.taskChanged(task) }
         agent.onStatusState = { [weak self] state in self?.statusState(state) }
+        // A text counts as shown once the marker drew it, so one that had nowhere to hang from is drawn at the next chance.
+        marker.onStatusDrawn = { [weak self] text in self?.statusDrawn(text) }
         agent.onPresence = { [weak self] presence in
             self?.stepPresence = presence
             self?.refresh()
@@ -339,13 +341,21 @@ final class DesktopAgentController {
     /// Only the shortcut, Esc twice or the Off control (or voice mode) turns it off. It closes the microphone and stops what runs.
     /// Every call logs the reason, and a reason the user did not cause shows a notice by the pet.
     func turnModeOff(_ reason: DesktopModeOffReason, detail: String = "", alreadyOff: Bool = false) {
+        // Every request is logged before any guard, so a mode that did not turn off leaves a line too.
+        guard DesktopModeOffPolicy.allows(reason) else {
+            Self.log.notice("Desktop mode off refused: \(reason.tag)")
+            return
+        }
         // A request that ran when the mode went off is part of what the notice says, even when the user turned the mode off.
         let taskRunning = agent.isRunning
         flameHome()
         screenFeed?.taskEnded()
         screenFeed?.modeTurnedOff()
         // `DesktopMode.esc` ends the mode itself on the second Esc, and the controller still has to close what it holds.
-        guard mode.isOn || alreadyOff else { return }
+        guard mode.isOn || alreadyOff else {
+            Self.log.notice("Desktop mode off requested: \(reason.tag), already off")
+            return
+        }
         Self.log.notice(reason.logLine(detail: detail))
         mode.turnOff()
         sentenceTask?.cancel()
@@ -423,8 +433,14 @@ final class DesktopAgentController {
 
     /// The ring follows the microphone wherever it changes, not only in `refresh` (S106).
     private func syncMic() {
+        let ringWasOn = model.micLive || model.micOpen
         model.micLive = liveMic != nil
         model.micOpen = followUp != nil
+        // The Listening label shows from the first frame the ring appears, not at the next end.
+        if DesktopStatusLabel.offersListeningWithRing(modeOn: mode.isOn, ringWasOn: ringWasOn, ringIsOn: model.micLive || model.micOpen,
+                                                      running: agent.isRunning, cardHolding: cardHolding) {
+            statusState(.listening)
+        }
         if liveMic == nil, followUp == nil {
             smoother.reset()
             model.level = 0
@@ -434,9 +450,16 @@ final class DesktopAgentController {
     /// The microphone cannot be used, so the mode does not keep trying: it turns off and the failure card says why.
     /// `shows` is false when the caller shows its own failure card next.
     private func modeFailed(_ reason: DesktopModeOffReason, shows: Bool = true) {
+        guard DesktopModeOffPolicy.allows(reason) else {
+            Self.log.notice("Desktop mode off refused: \(reason.tag)")
+            return
+        }
         flameHome()
         screenFeed?.taskEnded()
-        guard mode.isOn else { return }
+        guard mode.isOn else {
+            Self.log.notice("Desktop mode off requested: \(reason.tag), already off")
+            return
+        }
         Self.log.notice(reason.logLine())
         mode.turnOff()
         agent.triggers?.clearSession()
@@ -455,11 +478,12 @@ final class DesktopAgentController {
     /// Desktop mode waits for the next request: the avatar shows the Listening look.
     private func showListening() {
         guard mode.isOn || followUp != nil else { return goIdle() }
-        if !cardHolding { statusState(.listening) }
         model.mode = .listening
         model.title = "Listening"
         model.detail = ""
         refresh()
+        // After `refresh()`, which sets the pet's resting point the label hangs from.
+        if !cardHolding { statusState(.listening) }
     }
 
     private func armEscape() {
@@ -904,15 +928,25 @@ final class DesktopAgentController {
         agent.discardUnrecordedActions()
     }
 
-    /// Desktop mode listens again after a request that left no open microphone (nothing was heard, an early command ran).
+    /// Desktop mode listens again after a request that left no open microphone (nothing was heard, an early command ran). It waits for
+    /// the agent to be idle, because the end check of part AB may still run when the end is reported, and starts when it is.
     private func rearm() {
         guard mode.listens else { return }
-        Task { [weak self] in
-            try? await Task.sleep(nanoseconds: 700_000_000)
-            guard let self, DesktopChatTurn.listensAgain(modeListens: self.mode.listens, sessionOpen: self.live != nil, followUpOpen: self.followUp != nil, running: self.agent.isRunning) else { return }
+        rearmTask?.cancel()
+        rearmTask = Task { [weak self] in
+            let start = await DesktopListenAgain.resolve(
+                settle: 0.7, step: 0.1, limit: 120,
+                state: { [weak self] in
+                    guard let self, !Task.isCancelled else { return .nothing }
+                    return DesktopListenAgain.next(modeOn: self.mode.listens, sessionOpen: self.live != nil,
+                                                   followUpOpen: self.followUp != nil, running: self.agent.isRunning)
+                },
+                sleep: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) })
+            guard start, let self, !Task.isCancelled else { return }
             self.startListening()
         }
     }
+    private var rearmTask: Task<Void, Never>?
 
     /// The live request ended: with early actions only, with the model's result, or with nothing heard.
     private func liveFinished(_ result: DesktopAgentResult) {
@@ -926,13 +960,15 @@ final class DesktopAgentController {
 
     /// Drops a recording that has not become a request yet. A request that is running goes on.
     func cancelRecording() {
-        // Desktop mode holds the microphone through a live session: dropping the session alone would leave the mode deaf.
-        if mode.isOn { return turnModeOff(.recordingCancelled) }
+        // A dropped recording ends the session only. The policy refuses to turn the mode off for it (and logs the refusal), and the mode
+        // listens again.
+        if mode.isOn { turnModeOff(.recordingCancelled) }
         guard recorder.isActive || live != nil else { return }
         if live != nil { endLive() }
         recorder.cancel()
         if !agent.isRunning { settle() }
         resolve(false)
+        if mode.isOn { rearm() }
     }
 
     /// Stops listening or acting. Nothing more runs, and a question that waits is answered no.
@@ -1334,8 +1370,11 @@ final class DesktopAgentController {
     }
 
     /// The avatar hops back into the pet, and everything it showed is reset once it has gone.
-    private func leaveAvatar() {
+    private func leaveAvatar(_ caller: String = #function) {
         guard avatar.isVisible, !avatarLeaving else { return }
+        if mode.isOn {
+            Self.log.notice("Helper idle while desktop mode is on: \(caller), look \(model.look), mic \(liveMic != nil ? "open" : "closed")")
+        }
         avatarLeaving = true
         chipPanel.hide()
         avatar.hide(animated: true) { [weak self] in
@@ -1389,7 +1428,10 @@ final class DesktopAgentController {
         if mode.isOn || followUp != nil { showListening() } else { goIdle() }
     }
 
-    private func goIdle() {
+    private func goIdle(_ caller: String = #function) {
+        if mode.isOn {
+            Self.log.notice("Helper idle while desktop mode is on: \(caller), look \(model.look), mic \(liveMic != nil ? "open" : "closed")")
+        }
         clearStatus()
         model.mode = .listening
         model.canRetry = false
@@ -1447,6 +1489,11 @@ final class DesktopAgentController {
         statusDueTask?.cancel()
         statusThrottle.clear()
         marker.setStatus(nil, avoid: [])
+    }
+
+    /// The marker drew `text`, or took the label down (nil).
+    private func statusDrawn(_ text: String?) {
+        if let text { statusThrottle.markDrawn(text, at: Date()) } else { statusThrottle.markHidden() }
     }
 
     /// The service is about to move the real pointer to `point` (global top-left points). The flame flies beside it.

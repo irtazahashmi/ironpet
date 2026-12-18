@@ -45,6 +45,12 @@ package enum DesktopStatusLabel {
         }
     }
 
+    /// Whether "Listening" is offered in the same update that draws the ring: the ring just appeared while the mode is on and nothing
+    /// else (a task, a card in its hold) owns the label, so the label shows from the ring's first frame.
+    package static func offersListeningWithRing(modeOn: Bool, ringWasOn: Bool, ringIsOn: Bool, running: Bool, cardHolding: Bool) -> Bool {
+        modeOn && ringIsOn && !ringWasOn && !running && !cardHolding
+    }
+
     /// The ending word of the Helper log for a reason and what the check of the result found.
     package static func endingWord(_ reason: DesktopEndReason, check: DesktopEndCheck.Result) -> String {
         switch reason {
@@ -158,23 +164,24 @@ package enum DesktopStatusPlacement {
 
 /// Each text stays up for at least `minShow`, and the latest one wins: a burst of calls in one turn shows its last title instead of
 /// flickering through each. An end shows at once. The same text again does not restart the timer.
+/// A text counts as shown only when the marker confirms it drew it (`markDrawn`). One that could not be drawn (no resting point yet,
+/// no panel) is offered again at the next draw chance.
 package struct DesktopStatusThrottle {
     package static let minShow: TimeInterval = 0.6
+    /// The text the marker confirmed it drew.
     package private(set) var shown: String?
     package private(set) var pending: String?
     private var shownAt: Date?
 
     package init() {}
 
-    /// The text to draw now, or nil when it is not yet time (the text waits as `pending`).
+    /// The text to draw now, or nil when it is not yet time (the text waits as `pending`) or it is already on screen.
     package mutating func offer(_ text: String, at now: Date, immediate: Bool = false) -> String? {
         if text == shown {
             pending = nil
             return nil
         }
         if immediate || shown == nil || shownAt.map({ now.timeIntervalSince($0) >= Self.minShow }) ?? true {
-            shown = text
-            shownAt = now
             pending = nil
             return text
         }
@@ -182,14 +189,29 @@ package struct DesktopStatusThrottle {
         return nil
     }
 
+    /// The marker drew `text`: it is on screen from `now`.
+    package mutating func markDrawn(_ text: String, at now: Date) {
+        if shown == text {
+            if pending == text { pending = nil }
+            return
+        }
+        shown = text
+        shownAt = now
+        if pending == text { pending = nil }
+    }
+
+    /// The label went away (it was hidden or cleared), so the same text shows again when it is next offered.
+    package mutating func markHidden() {
+        shown = nil
+        shownAt = nil
+    }
+
     /// When the waiting text may be drawn.
     package var nextDue: Date? { pending == nil ? nil : shownAt.map { $0.addingTimeInterval(Self.minShow) } }
 
-    /// The waiting text when its time has come.
+    /// The waiting text when its time has come. It is drawn next, and shown once the marker confirms it.
     package mutating func due(at now: Date) -> String? {
         guard let pending, let nextDue, now >= nextDue else { return nil }
-        shown = pending
-        shownAt = now
         self.pending = nil
         return pending
     }

@@ -65,6 +65,7 @@ enum PreviewRenderer {
         // The label under the flame at rest and by the pointer, and the Show status row, light and dark.
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "status-label" {
             renderStatusLabel(to: dir)
+            renderStatusLabelAtRest(to: dir)
             for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
                 for (name, on) in [("on", true), ("off", false)] {
                     render(Form { Section { DesktopStatusLabelRow(isOn: .constant(on)) } }.formStyle(.grouped).frame(width: 560, height: 130).panel(), to: dir,
@@ -946,6 +947,35 @@ enum PreviewRenderer {
                 try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: file)
                 print("wrote \(file.path)")
             }
+        }
+    }
+
+    /// The helper's avatar in its Listening look at rest, with "Listening" hanging from its resting point. The flame is not in flight.
+    private static func renderStatusLabelAtRest(to dir: URL) {
+        for dark in [false, true] {
+            let scheme: ColorScheme = dark ? .dark : .light
+            let model = avatarModel(look: .listening, companion: .flame)
+            guard let avatar = snapshot(DesktopAvatarView(model: model, time: 0.3).frame(width: 90, height: 90).clipped(), scheme: scheme),
+                  let avatarImage = avatar.cgImage else { continue }
+            let size = CGSize(width: 320, height: 160)
+            let canvas = DesktopOverlayCanvas(frame: CGRect(origin: .zero, size: size))
+            canvas.still = true
+            let anchor = CGPoint(x: 160, y: 66)
+            canvas.home = anchor
+            let width = DesktopOverlayCanvas.statusWidth(of: "Listening")
+            canvas.setStatus("Listening", frame: CGRect(x: anchor.x - width / 2, y: anchor.y - 14 - 6 - DesktopOverlayCanvas.statusHeight,
+                                                        width: width, height: DesktopOverlayCanvas.statusHeight))
+            guard let context = CGContext(data: nil, width: 640, height: 320, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
+            context.setFillColor(dark ? CGColor(gray: 0.11, alpha: 1) : CGColor(gray: 0.95, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 640, height: 320))
+            context.scaleBy(x: 2, y: 2)
+            context.draw(avatarImage, in: CGRect(x: 115, y: 66, width: 90, height: 90))
+            canvas.layer?.render(in: context)
+            guard let image = context.makeImage() else { continue }
+            let file = dir.appendingPathComponent("desktop-status-label-at-rest-avatar" + (dark ? "" : "-light") + ".png")
+            try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: file)
+            print("wrote \(file.path)")
         }
     }
 

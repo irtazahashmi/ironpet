@@ -261,7 +261,7 @@ How the helper uses it:
 
 ### Desktop mode
 
-The shortcut turns desktop mode on. The microphone stays open across requests, with no press per sentence and no idle timeout, until you press the shortcut again, press Esc twice or click the x on the helper. One Esc stops the current task and keeps the mode on. Esc is taken from other apps only while a task runs and for a moment after you stop it; while the mode only listens, it is not taken.
+The shortcut turns desktop mode on. The microphone stays open across requests, with no press per sentence and no idle timeout, until you press the shortcut again, press Esc twice or click the x on the helper. One Esc stops the current task and keeps the mode on. A task that ends, by finishing, by a fast command, by a stall or by the money limit, never turns the mode off: the microphone opens again as soon as the helper is idle. A recording you drop ends only that request, and the mode listens again. Esc is taken from other apps only while a task runs and for a moment after you stop it; while the mode only listens, it is not taken.
 
 The helper rests on the side of the pet that faces the middle of the display the pet is on: to the pet's left when the pet is in the right half, to its right in the left half. It follows the pet when you drag it, switches sides only after the pet is 24 points past the middle so it does not flip back and forth there, and stays fully on that display, 4 points inside the edge of the visible area. A question or a failure appears on the helper's side too, and never over the pet when another spot fits. The x for closing the helper shows on its outer top corner.
 
