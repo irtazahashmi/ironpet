@@ -828,7 +828,7 @@ final class DesktopControlTests: XCTestCase {
         let stop = try XCTUnwrap(DesktopMCP.tools.first { $0["name"] as? String == "desktop_helper_stop" })
         let description = try XCTUnwrap(stop["description"] as? String)
         XCTAssertTrue(description.contains("stops") || description.contains("Stop"))
-        XCTAssertTrue(description.contains("turns off") && description.contains("hide its helper"))
+        XCTAssertTrue(description.contains("turn desktop mode off") && description.contains("hide its helper"))
         XCTAssertTrue(description.contains("changes nothing in other apps"))
     }
 

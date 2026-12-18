@@ -14,6 +14,8 @@ package enum DesktopRequestOutcome: Equatable {
     case stopped
     case declined
     case handedOver(String)
+    /// Desktop mode turned off. Only a reason that `notifies` becomes a notice.
+    case modeOff(DesktopModeOffReason)
 
     /// `targetName` is the agent a hand over went to. Nil for `.ignored`: nothing was asked, so nothing is said.
     package init?(result: DesktopAgentResult, targetName: String) {
@@ -42,7 +44,7 @@ package enum DesktopRequestOutcome: Equatable {
     package static let examples: [DesktopRequestOutcome] = [
         .success("Opened YouTube."), .partial("Opened YouTube in the default profile, not Work."), .wrongResult("It opened Maps, not Mail."),
         .notFound("There is no Merge button."), .failed("The key is missing."), .gaveUp("Stopped at 4 of 8: butter."),
-        .question("Which profile?"), .stopped, .declined, .handedOver("Ghost"),
+        .question("Which profile?"), .stopped, .declined, .handedOver("Ghost"), .modeOff(.call(apps: ["com.google.Chrome"])),
     ]
 }
 
@@ -76,7 +78,15 @@ package struct DesktopRequestNotice: Equatable {
             return DesktopRequestNotice(text: "Cancelled: you said no.", spoken: nil, kind: .notice, closable: true)
         case .handedOver(let name):
             return DesktopRequestNotice(text: "Passed to \(name).", spoken: nil, kind: .notice, closable: true)
+        case .modeOff(let reason):
+            return DesktopRequestNotice(text: reason.text, spoken: reason.text, kind: .notice, closable: true)
         }
+    }
+
+    /// The notice to show, or nil for the one end that shows nothing: an off the user caused.
+    package static func notice(for outcome: DesktopRequestOutcome) -> DesktopRequestNotice? {
+        if case .modeOff(let reason) = outcome, !reason.notifies { return nil }
+        return make(for: outcome)
     }
 
     /// The first sentence of a summary, or "Done." when it is over 20 words.

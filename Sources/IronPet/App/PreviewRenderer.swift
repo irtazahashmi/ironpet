@@ -936,7 +936,8 @@ enum PreviewRenderer {
                 let card: DesktopCard = notice.kind == .failure ? .failure(notice.text, offersSettings: false) : .notice(notice.text)
                 render(DesktopCardView(card: card, closeHovered: notice.closable).padding(16), to: dir, "desktop-card-notice-\(name)" + suffix, scheme: scheme)
             }
-            render(DesktopCardView(card: .notice("Google Chrome is using the microphone, so desktop mode turned off."), closeHovered: true).padding(16),
+            let off = DesktopRequestNotice.make(for: .modeOff(.call(apps: ["com.google.Chrome"])))
+            render(DesktopCardView(card: .notice(off.text), closeHovered: off.closable).padding(16),
                    to: dir, "desktop-card-notice-mode-off" + suffix, scheme: scheme)
         }
     }

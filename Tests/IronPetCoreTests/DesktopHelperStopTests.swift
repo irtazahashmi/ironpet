@@ -22,12 +22,31 @@ final class DesktopHelperStopTests: XCTestCase {
     // S19
     func testItStopsTheHelperAndSaysSoWhenSomethingRan() async {
         let api = api(enabled: true)
-        var reasons: [String] = []
+        var reasons: [DesktopModeOffReason] = []
         api.closeHelper = { reasons.append($0); return true }
         let result = outcome(await api.callTool("desktop_helper_stop", [:]))
-        XCTAssertEqual(reasons, ["the main agent"])
+        XCTAssertEqual(reasons, [.mainAgent])
         XCTAssertTrue(result.ok)
         XCTAssertEqual(result.text, "Stopped the desktop agent and hid the helper.")
+    }
+
+    // S103
+    func testItSaysDesktopModeWasTurnedOffWhenTheModeWasOn() async {
+        let api = api(enabled: true)
+        api.closeHelper = { _ in true }
+        api.modeOn = { true }
+        let result = outcome(await api.callTool("desktop_helper_stop", [:]))
+        XCTAssertEqual(result.text, "Stopped the desktop agent, turned desktop mode off and hid the helper.")
+    }
+
+    func testTheToolAndTheSkillInviteNoCloseOfAStuckHelper() async throws {
+        guard let tool = DesktopMCP.tools.first(where: { $0["name"] as? String == "desktop_helper_stop" }),
+              let description = tool["description"] as? String else { return XCTFail("desktop_helper_stop is not listed") }
+        XCTAssertTrue(description.contains("only when the user asked in their latest message"))
+        XCTAssertFalse(description.lowercased().contains("stuck"))
+        let skill = try XCTUnwrap(BundledSkills.named("ironpet-desktop"))
+        XCTAssertTrue(skill.content.contains("only when the user asked in their latest message"))
+        XCTAssertFalse(skill.content.contains("stuck on screen"))
     }
 
     func testItSaysThereWasNothingToStopWhenTheHelperWasIdle() async {
@@ -63,8 +82,7 @@ final class DesktopHelperStopTests: XCTestCase {
         XCTAssertTrue(ApprovalRules.isOwnTaskTool(server: "ironpet", tool: "desktop_helper_stop"))
         guard let tool = DesktopMCP.tools.first(where: { $0["name"] as? String == "desktop_helper_stop" }),
               let description = tool["description"] as? String else { return XCTFail("desktop_helper_stop is not listed") }
-        XCTAssertTrue(description.contains("Stop ironpet's desktop agent and hide its helper"))
-        XCTAssertTrue(description.contains("desktop mode turns off"))
+        XCTAssertTrue(description.contains("Stop ironpet's desktop agent, turn desktop mode off and hide its helper"))
         XCTAssertTrue(description.contains("It changes nothing in other apps"))
     }
 }

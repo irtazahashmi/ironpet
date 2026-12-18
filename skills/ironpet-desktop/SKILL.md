@@ -19,7 +19,7 @@ Use a command, an API or a file first. Use these tools for what only the app's w
 
 ## Close the helper with `desktop_helper_stop`
 
-`desktop_helper_stop` takes no arguments. It does what the user's click on the x beside the helper does: the request that runs stops, a question that waits is answered no, desktop mode turns off, the microphone closes and the helper (the flame, star or heart beside the pet) hides until the next request or the shortcut. Call it when the user asks you to stop the desktop agent or to close the helper, and when the helper is stuck on screen. It changes nothing in other apps, needs no approval and works with Desktop control off.
+`desktop_helper_stop` takes no arguments. It does what the user's click on the x beside the helper does: the request that runs stops, a question that waits is answered no, desktop mode turns off, the microphone closes and the helper (the flame, star or heart beside the pet) hides until the next request or the shortcut. Call it only when the user asked in their latest message to stop the desktop agent or to close the helper. After a handover the helper may still show its listening look: that is normal, so leave it. It changes nothing in other apps, needs no approval and works with Desktop control off.
 
 ## Hand a multi-step task to `desktop_do`
 

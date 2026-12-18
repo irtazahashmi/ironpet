@@ -846,7 +846,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.chatModel?.spokenActive = controller?.recorder.isActive ?? false
         }
         let wake = WakeWordController.shared
-        wake.attach(to: controller, quietReason: { [weak controller] in controller?.quietReason() })
+        wake.attach(to: controller, quietReason: { [weak controller] in controller?.quietReason() },
+                    desktopModeOn: { [weak self] in self?.desktopAgent?.isModeOn == true })
         wake.onBackToWaiting = { [weak self] in
             let name = ConfigStore.shared.config.pet.name
             self?.announcer.automation(AutomationNotice(id: "voice-wake-word", symbol: "ear.fill", tint: .info,
@@ -1228,6 +1229,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         api.attach(desktop: service)
         api.desktop?.runTask = { [weak self] task in await self?.desktopAgent?.runForChat(task) }
         api.desktop?.closeHelper = { [weak self] reason in self?.desktopAgent?.closeHelper(reason) ?? false }
+        api.desktop?.modeOn = { [weak self] in self?.desktopAgent?.isModeOn == true }
         api.desktop?.isAskingMain = { [weak self] in self?.desktopAgent?.isAskingMain ?? false }
         api.desktop?.isLocked = { WakeWordController.screenLocked() }
         api.desktop?.activity = desktopAgent?.agent.activity
@@ -1297,6 +1299,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// The desktop agent has its own `DesktopService`, so the refs of its reads never replace the ones an MCP agent holds. Its approvals go
     /// to the pill instead of a bubble: the screen passes the question to the agent's loop, which asks there.
+    /// What would turn desktop mode off now: a locked screen, a meeting recording, or the apps that hold the microphone for a call.
+    /// The mode watch lets a call hold it for 4 s before the mode turns off.
+    private func desktopQuiet() -> DesktopQuiet? {
+        if WakeWordController.screenLocked() { return .lockedScreen }
+        if [.recording, .finishing].contains(meeting.phase) { return .meeting }
+        let calls = callMonitor.flatMap { $0.isRunning ? $0.detector.activeApps : nil } ?? speechMic.calls()
+        return calls.isEmpty ? nil : .call(apps: calls.sorted())
+    }
+
     private func setUpDesktopAgent(_ shared: DesktopService.Dependencies) {
         var dependencies = shared
         dependencies.approve = { _ in false }
@@ -1312,11 +1323,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return self?.spokenMessages.quietReason()
         }
         controller.voiceModeActive = { [weak self] in self?.spokenMessages.recorder.isActive == true }
+        controller.desktopQuiet = { [weak self] in self?.desktopQuiet() }
         // Whichever of voice mode and desktop mode starts second ends the other, so they never both hold the microphone.
         let arbiter = MicArbiter { [weak self, weak controller] owner in
             switch owner {
             case .voice: self?.spokenMessages.recorder.cancel()
-            case .desktop: controller?.turnModeOff("voice mode started")
+            case .desktop: controller?.turnModeOff(.voiceModeStarted)
             }
         }
         controller.onModeChange = { [weak self] on in
@@ -1505,7 +1517,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             || new.desktopControl.enabled != old.desktopControl.enabled { registerHotKeys() }
         // Voice off ends a recording, not a task the chat started with `desktop_do`, which needs no voice.
         // Either setting off ends desktop mode, which holds the microphone, so nothing listens with its shortcut gone.
-        if !new.desktopControl.enabled || !new.voice.enabled { desktopAgent?.turnModeOff("settings") }
+        if !new.desktopControl.enabled || !new.voice.enabled { desktopAgent?.turnModeOff(.settings) }
         if !new.desktopControl.enabled { desktopAgent?.stop("settings") } else if !new.voice.enabled { desktopAgent?.cancelRecording() }
         if new.telegram.enabled != old.telegram.enabled { telegram.setEnabled(new.telegram.enabled) }
         if !new.voice.enabled { chatModel.voice.cancel(); dictation.cancel(); spokenMessages.recorder.cancel() }

@@ -24,7 +24,9 @@ package final class DesktopAPI {
 
     /// Stops the desktop agent, turns desktop mode off and hides the helper, as the helper's x does. It returns whether anything was running
     /// or showing. The app sets it.
-    package var closeHelper: (@MainActor (String) -> Bool)?
+    package var closeHelper: (@MainActor (DesktopModeOffReason) -> Bool)?
+    /// Whether desktop mode is on, read before the helper closes, so the result says what was turned off.
+    package var modeOn: (@MainActor () -> Bool)?
 
     /// What the desktop agent did lately. The app sets it.
     package var activity: DesktopActivity?
@@ -46,7 +48,10 @@ package final class DesktopAPI {
     /// still show after Desktop control was turned off.
     private func stopHelper() -> Result<DesktopOutput, DesktopService.Failure> {
         guard let closeHelper else { return .failure(.init(message: "The desktop agent is not available right now.")) }
-        if closeHelper("the main agent") { return .success(.value("Stopped the desktop agent and hid the helper.")) }
+        let modeWasOn = modeOn?() == true
+        if closeHelper(.mainAgent) {
+            return .success(.value(modeWasOn ? "Stopped the desktop agent, turned desktop mode off and hid the helper." : "Stopped the desktop agent and hid the helper."))
+        }
         return .success(.value("Nothing to stop: the desktop agent was idle and the helper was hidden."))
     }
 
