@@ -78,7 +78,6 @@ final class DesktopHoverTests: XCTestCase {
         let moves = ax.pointer.events.filter { $0.phase == .move }
         XCTAssertEqual(moves.last?.point, center)
         XCTAssertTrue(ax.pointer.events.allSatisfy { $0.phase == .move }, "a hover presses nothing")
-        XCTAssertTrue(ax.mouseEvents.isEmpty, "the real pointer, not an event to one process")
         XCTAssertTrue(ax.performed.isEmpty)
         XCTAssertTrue(service.isHovering)
         XCTAssertTrue(records.contains { $0.action == "hover" && $0.outcome == .done })

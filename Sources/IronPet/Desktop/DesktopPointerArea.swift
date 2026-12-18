@@ -1,4 +1,5 @@
 import AppKit
+import IronPetCore
 
 /// Tells when the pointer enters or leaves one screen area. The helper's panels are never key and ironpet is usually not the active app,
 /// so SwiftUI's `.onHover` does not fire: one global and one local `.mouseMoved` monitor compare the pointer with the area instead.
@@ -8,12 +9,16 @@ final class DesktopPointerArea {
     private let area: () -> CGRect?
     private let location: () -> CGPoint
     private let onChange: (Bool) -> Void
+    private let busy: (Date) -> Bool
+    private var recheck: DispatchWorkItem?
     private var monitors: [Any] = []
     private var started = false
     private(set) var inside = false
 
     /// `area` is in screen coordinates (AppKit, origin at the bottom left). Nil means the pointer is outside.
-    init(area: @escaping () -> CGRect?, location: @escaping () -> CGPoint = { NSEvent.mouseLocation }, onChange: @escaping (Bool) -> Void) {
+    init(area: @escaping () -> CGRect?, location: @escaping () -> CGPoint = { NSEvent.mouseLocation },
+         busy: @escaping (Date) -> Bool = { DesktopOwnInput.shared.pointerBusy(at: $0) }, onChange: @escaping (Bool) -> Void) {
+        self.busy = busy
         self.area = area
         self.location = location
         self.onChange = onChange
@@ -47,9 +52,28 @@ final class DesktopPointerArea {
     /// Tests the pointer against the area, and calls `onChange` only when it moved to the other side.
     func update() {
         guard started else { return }
+        // A click ironpet posts moves the pointer to its target. While that runs the area does not react, so the panel stays
+        // click-through and the posted click cannot land on the helper's own x. A pointer still inside afterwards is picked up then.
+        if busy(Date()) {
+            scheduleRecheck()
+            return
+        }
         let now = area()?.contains(location()) ?? false
         guard now != inside else { return }
         inside = now
         onChange(now)
+    }
+
+    /// Looks again once the busy time has passed, so a pointer that stayed inside the area is noticed without another move.
+    private func scheduleRecheck() {
+        guard recheck == nil else { return }
+        let item = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                self?.recheck = nil
+                self?.update()
+            }
+        }
+        recheck = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + DesktopOwnInput.pointerTail + 0.05, execute: item)
     }
 }

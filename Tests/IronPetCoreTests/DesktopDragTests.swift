@@ -16,6 +16,7 @@ final class DesktopDragTests: XCTestCase {
             onPost?(event)
             return true
         }
+        func scroll(_ event: DesktopScrollEvent) -> Bool { true }
         func warp(to point: DesktopPoint) { log.append("warp \(point.x),\(point.y)") }
         func pause(_ seconds: TimeInterval) {}
         func display(at point: DesktopPoint) -> DesktopDisplay? { nil }

@@ -13,11 +13,11 @@ extension DesktopService {
         case .failure(let error): return .failure(Failure(message: error.message))
         case .success(let value): action = value
         }
-        guard let poster = deps.ax.systemKeyPoster else { return .failure(Failure(message: "This Mac cannot post system keys.")) }
+        guard let poster = deps.ax.keyPoster else { return .failure(Failure(message: "This Mac cannot post system keys.")) }
         return await onQueue { self.postSystemKey(action, count: count, poster: poster) }
     }
 
-    private func postSystemKey(_ action: DesktopSystemKeyAction, count: Int?, poster: DesktopSystemKeyPoster) -> Result<DesktopOutput, Failure> {
+    private func postSystemKey(_ action: DesktopSystemKeyAction, count: Int?, poster: DesktopKeyPoster) -> Result<DesktopOutput, Failure> {
         let presses = action.presses(count: count)
         let reader = action.readsVolume ? deps.ax.volumeReader : nil
         let before = reader?.outputVolume()

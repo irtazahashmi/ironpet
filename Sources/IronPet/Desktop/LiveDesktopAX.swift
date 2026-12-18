@@ -84,7 +84,7 @@ final class LiveDesktopAX: DesktopAX {
         }
     }
 
-    var systemKeyPoster: DesktopSystemKeyPoster? { LiveSystemKeyPoster.shared }
+    var keyPoster: DesktopKeyPoster? { LiveKeyPoster.shared }
     var volumeReader: DesktopVolumeReader? { LiveOutputVolume.shared }
 
     var lastScreenshotProblem: String? { ScreenOCR.lastProblem }
@@ -279,41 +279,6 @@ final class LiveDesktopAX: DesktopAX {
         return CFEqual(left, right)
     }
 
-    func post(_ stroke: DesktopKeyStroke, to app: CaptureApp) -> Bool {
-        // A private source keeps the key state of the real keyboard out of the event. postToPid sends to this process only.
-        let source = CGEventSource(stateID: .privateState)
-        guard let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(stroke.keyCode), keyDown: true),
-              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(stroke.keyCode), keyDown: false) else { return false }
-        let flags = CGEventFlags(rawValue: stroke.flags.rawValue)
-        down.flags = flags
-        up.flags = flags
-        down.postToPid(app.pid)
-        Thread.sleep(forTimeInterval: 0.02)
-        up.postToPid(app.pid)
-        return true
-    }
-
-    func typeText(_ text: String, to app: CaptureApp) -> Bool {
-        let source = CGEventSource(stateID: .privateState)
-        // Each character goes as a key event that carries its own Unicode string, so the layout does not matter. Chunks stay short because
-        // a key event holds a limited number of UTF-16 units.
-        let units = Array(text.utf16)
-        var index = 0
-        while index < units.count {
-            let chunk = Array(units[index..<min(index + 16, units.count)])
-            index += chunk.count
-            guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
-                  let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else { return false }
-            down.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
-            up.keyboardSetUnicodeString(stringLength: chunk.count, unicodeString: chunk)
-            down.postToPid(app.pid)
-            Thread.sleep(forTimeInterval: 0.01)
-            up.postToPid(app.pid)
-            Thread.sleep(forTimeInterval: 0.01)
-        }
-        return true
-    }
-
     func frame(of element: DesktopElement) -> DesktopRect? {
         guard let el = ax(element) else { return nil }
         var position: CFTypeRef?, size: CFTypeRef?
@@ -331,34 +296,12 @@ final class LiveDesktopAX: DesktopAX {
         return Box(hit)
     }
 
-    func post(_ events: [DesktopMouseEvent], to app: CaptureApp) -> DesktopMouseOutcome {
-        // A private source keeps the state of the real mouse out of the events. postToPid sends to this process only, so the pointer stays.
-        let source = CGEventSource(stateID: .privateState)
-        var built: [CGEvent] = []
-        for event in events {
-            let type: CGEventType
-            switch (event.phase, event.button) {
-            case (.move, _): type = .mouseMoved
-            case (.drag, .left): type = .leftMouseDragged
-            case (.drag, .right): type = .rightMouseDragged
-            case (.down, .left): type = .leftMouseDown
-            case (.up, .left): type = .leftMouseUp
-            case (.down, .right): type = .rightMouseDown
-            case (.up, .right): type = .rightMouseUp
-            }
-            let button: CGMouseButton = event.button == .right ? .right : .left
-            guard let cg = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: CGPoint(x: event.point.x, y: event.point.y), mouseButton: button) else {
-                return .failed
-            }
-            cg.flags = CGEventFlags(rawValue: event.flags.rawValue)
-            if event.phase != .move { cg.setIntegerValueField(.mouseEventClickState, value: Int64(event.clickState)) }
-            built.append(cg)
-        }
-        for cg in built {
-            cg.postToPid(app.pid)
-            Thread.sleep(forTimeInterval: 0.02)
-        }
-        return .posted(cursorMoved: false)
+    func topWindowOwner(at point: DesktopPoint) -> Int32? {
+        var hit: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(AXUIElementCreateSystemWide(), Float(point.x), Float(point.y), &hit) == .success, let hit else { return nil }
+        var pid: pid_t = 0
+        guard AXUIElementGetPid(hit, &pid) == .success else { return nil }
+        return pid
     }
 
     var pointerDriver: DesktopPointerDriver? { LiveSystemPointer.shared }
@@ -501,22 +444,6 @@ final class LiveDesktopAX: DesktopAX {
         return NSBitmapImageRep(cgImage: Self.scaled(blanked, longEdge: 1_600)).representation(using: .png, properties: [:])
     }
 
-    func scroll(_ direction: DesktopScrollDirection, lines: Int, at point: DesktopPoint, to app: CaptureApp) -> DesktopMouseOutcome {
-        let source = CGEventSource(stateID: .privateState)
-        // Wheel 1 is vertical and positive scrolls up. Wheel 2 is horizontal and positive scrolls left.
-        let vertical: Int32, horizontal: Int32
-        switch direction {
-        case .up: (vertical, horizontal) = (Int32(lines), 0)
-        case .down: (vertical, horizontal) = (-Int32(lines), 0)
-        case .left: (vertical, horizontal) = (0, Int32(lines))
-        case .right: (vertical, horizontal) = (0, -Int32(lines))
-        }
-        guard let cg = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 2, wheel1: vertical, wheel2: horizontal, wheel3: 0) else { return .failed }
-        cg.location = CGPoint(x: point.x, y: point.y)
-        cg.postToPid(app.pid)
-        return .posted(cursorMoved: false)
-    }
-
     func ax(_ element: DesktopElement) -> AXUIElement? { (element as? Box)?.element }
 }
 
@@ -525,11 +452,12 @@ final class LiveDesktopAX: DesktopAX {
 final class LiveSystemPointer: DesktopPointerDriver {
     static let shared = LiveSystemPointer()
 
-    private let source = CGEventSource(stateID: .privateState)
+    private let source = CGEventSource(stateID: .combinedSessionState)
 
     func location() -> DesktopPoint? { CGEvent(source: nil).map { DesktopPoint(x: $0.location.x, y: $0.location.y) } }
 
-    func post(_ event: DesktopMouseEvent) -> Bool {
+    /// Builds one mouse event, and posts nothing.
+    static func cgEvent(for event: DesktopMouseEvent, source: CGEventSource?) -> CGEvent? {
         let type: CGEventType
         switch (event.phase, event.button) {
         case (.move, _): type = .mouseMoved
@@ -542,16 +470,44 @@ final class LiveSystemPointer: DesktopPointerDriver {
         }
         let button: CGMouseButton = event.button == .right ? .right : .left
         guard let cg = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: CGPoint(x: event.point.x, y: event.point.y), mouseButton: button) else {
-            return false
+            return nil
         }
         cg.flags = CGEventFlags(rawValue: event.flags.rawValue)
         if event.phase != .move { cg.setIntegerValueField(.mouseEventClickState, value: Int64(event.clickState)) }
-        cg.setIntegerValueField(.eventSourceUserData, value: DesktopInputGuard.ownEventMarker)
+        cg.setIntegerValueField(.eventSourceUserData, value: event.marker)
+        return cg
+    }
+
+    /// Builds one scroll event, and posts nothing. Wheel 1 is vertical and positive scrolls up. Wheel 2 is horizontal and positive scrolls left.
+    static func cgEvent(for event: DesktopScrollEvent, source: CGEventSource?) -> CGEvent? {
+        let units: CGScrollEventUnit = event.unit == .line ? .line : .pixel
+        guard let cg = CGEvent(scrollWheelEvent2Source: source, units: units, wheelCount: 2, wheel1: Int32(event.vertical),
+                               wheel2: Int32(event.horizontal), wheel3: 0) else { return nil }
+        cg.location = CGPoint(x: event.point.x, y: event.point.y)
+        cg.flags = CGEventFlags(rawValue: event.flags.rawValue)
+        cg.setIntegerValueField(.eventSourceUserData, value: event.marker)
+        return cg
+    }
+
+    func post(_ event: DesktopMouseEvent) -> Bool {
+        guard let cg = Self.cgEvent(for: event, source: source) else { return false }
+        DesktopOwnInput.shared.beginPointer()
+        defer { DesktopOwnInput.shared.endPointer() }
+        cg.post(tap: .cghidEventTap)
+        return true
+    }
+
+    func scroll(_ event: DesktopScrollEvent) -> Bool {
+        guard let cg = Self.cgEvent(for: event, source: source) else { return false }
+        DesktopOwnInput.shared.beginPointer()
+        defer { DesktopOwnInput.shared.endPointer() }
         cg.post(tap: .cghidEventTap)
         return true
     }
 
     func warp(to point: DesktopPoint) {
+        DesktopOwnInput.shared.beginPointer()
+        defer { DesktopOwnInput.shared.endPointer() }
         CGWarpMouseCursorPosition(CGPoint(x: point.x, y: point.y))
         CGAssociateMouseAndMouseCursorPosition(1)
     }
@@ -568,17 +524,18 @@ final class LiveSystemPointer: DesktopPointerDriver {
     }
 }
 
-/// Key events for the whole system: Cmd+Tab and Cmd+backtick through `key`, and the fixed list of `system_key` (volume, brightness and
-/// media keys, Spotlight, Mission Control, the app switcher), which the system handles itself and never hands to one app. Every event
-/// carries `DesktopInputGuard.ownEventMarker`, so the input guard does not take the sequence for the user.
-final class LiveSystemKeyPoster: DesktopSystemKeyPoster {
-    static let shared = LiveSystemKeyPoster()
+/// Key events and typed text for the whole system, through the HID tap from a combined-session source, so the app in front and the
+/// system's own shortcuts see what a keyboard makes. Every event carries `DesktopInputGuard.ownEventMarker`, so the input guard does not
+/// take it for the user, and the key codes are recorded in `DesktopOwnInput` before they are posted, so ironpet's own hot keys do not
+/// take them for the user either.
+final class LiveKeyPoster: DesktopKeyPoster {
+    static let shared = LiveKeyPoster()
 
-    private let source = CGEventSource(stateID: .privateState)
+    private let source = CGEventSource(stateID: .combinedSessionState)
 
     /// Builds one event, and posts nothing. A media key is an `NSSystemDefined` event of subtype 8 whose `data1` holds the NX key code
-    /// and the down or up state.
-    static func cgEvent(for event: DesktopSystemKeyEvent, source: CGEventSource?) -> CGEvent? {
+    /// and the down or up state. The flags are set on every event, so a modifier the user holds does not merge in.
+    static func cgEvent(for event: DesktopKeyEvent, source: CGEventSource?) -> CGEvent? {
         let cg: CGEvent?
         switch event.kind {
         case .media:
@@ -595,15 +552,42 @@ final class LiveSystemKeyPoster: DesktopSystemKeyPoster {
         return cg
     }
 
-    func post(_ events: [DesktopSystemKeyEvent]) -> Bool {
+    /// One typed chunk: a down and an up event of key code 0 that carry the characters.
+    static func typedEvents(_ chunk: String, source: CGEventSource?) -> [CGEvent]? {
+        let units = Array(chunk.utf16)
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: false) else { return nil }
+        for cg in [down, up] {
+            cg.keyboardSetUnicodeString(stringLength: units.count, unicodeString: units)
+            cg.flags = []
+            cg.setIntegerValueField(.eventSourceUserData, value: DesktopInputGuard.ownEventMarker)
+        }
+        return [down, up]
+    }
+
+    func post(_ events: [DesktopKeyEvent]) -> Bool {
+        DesktopOwnInput.shared.recordKeys(events.filter { $0.kind != .media }.map(\.keyCode))
         for event in events {
             guard let cg = Self.cgEvent(for: event, source: source) else { return false }
             cg.post(tap: .cghidEventTap)
-            Thread.sleep(forTimeInterval: 0.03)
+            Thread.sleep(forTimeInterval: 0.02)
         }
-        // The switcher commits when Cmd goes up and the app takes the front a moment later. Media presses need no wait.
-        if events.contains(where: { $0.kind == .modifier || $0.keyCode == DesktopSystemKeys.missionControlCode }) {
+        // A sequence that switches the front app commits when Cmd goes up, and the app takes the front a moment later. Media presses need no wait.
+        let switching: Set<UInt16> = [DesktopSystemKeys.tabCode, DesktopSystemKeys.backtickCode, DesktopSystemKeys.spaceCode]
+        if events.contains(where: { $0.kind == .key && $0.down && $0.flags == .maskCommand && switching.contains($0.keyCode) })
+            || events.contains(where: { $0.keyCode == DesktopSystemKeys.missionControlCode }) {
             Thread.sleep(forTimeInterval: 0.3)
+        }
+        return true
+    }
+
+    func type(_ text: String) -> Bool {
+        for chunk in DesktopKeySequence.chunks(of: text) {
+            guard let events = Self.typedEvents(chunk, source: source) else { return false }
+            for cg in events {
+                cg.post(tap: .cghidEventTap)
+                Thread.sleep(forTimeInterval: 0.01)
+            }
         }
         return true
     }

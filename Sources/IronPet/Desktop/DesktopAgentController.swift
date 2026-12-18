@@ -452,6 +452,8 @@ final class DesktopAgentController {
     /// With desktop mode on, one Esc stops the task and a second within a moment turns the mode off. Esc is held only while there is a
     /// task to stop (and for that moment), so it is not taken from other apps while the mode only listens.
     private func escapePressed() {
+        // The helper's own Esc (it closes a menu with one) must not stop its request or count towards turning the mode off.
+        if DesktopOwnInput.shared.isOwn(keyCode: UInt16(kVK_Escape)) { return }
         // Ink on screen and nothing else to stop: this Esc only clears the ink. It does not count towards turning the mode off.
         if inkShowing, !agent.isRunning, pending == nil {
             clearDrawing("Esc")
@@ -1331,7 +1333,7 @@ final class DesktopAgentController {
     private var drawingFinishedAt: Date?
 
     /// The card's area in screen points, which a drawing keeps out of.
-    private func cardArea() -> [DesktopRect] {
+    func cardArea() -> [DesktopRect] {
         guard cardPanel.isVisible else { return [] }
         let frame = cardPanel.panel.frame
         let height = NSScreen.screens.first?.frame.height ?? 0

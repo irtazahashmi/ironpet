@@ -68,8 +68,8 @@ package enum DesktopMCP {
              "inputSchema": ["type": "object", "properties": ["ref": ref], "required": ["ref"]]],
             ["name": "desktop_key",
              "description": "Press a key or key combo in an app, as the keyboard would: return, tab, escape, space, delete, the arrows, home, end, pageup, pagedown, f1 to f12, a letter, digit or punctuation key, "
-                + "with modifiers cmd, shift, opt and ctrl joined by \"+\", such as \"cmd+l\" or \"shift+tab\". The key goes to the app's focused element, so focus the right one first with desktop_focus. f1 to f12 are function keys for that app and never change volume, brightness or media. "
-                + "The app's window is raised if it is not in front. Cmd+Tab and Cmd+backtick are the exception: they go to the whole system and switch apps or windows, so read the screen after them. For text use desktop_type: this tool sends one key at a time. Cmd+Return, Cmd+Q and Cmd+W always wait for the user's approval.\n\n" + guide,
+                + "with modifiers cmd, shift, opt and ctrl joined by \"+\", such as \"cmd+l\" or \"shift+tab\". The key goes to the front app's focused element, so focus the right one first with desktop_focus. f1 to f12 are function keys for that app and never change volume, brightness or media. "
+                + "The app is brought to the front first and the key goes through the real keyboard path, so system shortcuts such as Cmd+Tab (which switches apps, so read the screen after it) work too. For text use desktop_type: this tool sends one key at a time. Cmd+Return, Cmd+Q and Cmd+W always wait for the user's approval.\n\n" + guide,
              "inputSchema": ["type": "object",
                              "properties": ["app": text("The app, by name or bundle id"), "key": text("Such as return, escape, cmd+l, shift+tab, cmd+shift+t"),
                                             "window": text("A part of the window title. Default: the focused window")],
@@ -77,8 +77,8 @@ package enum DesktopMCP {
             ["name": "desktop_click",
              "description": "Click with the mouse, for controls that ignore desktop_press, such as the drop-downs and pickers of web pages. Aim with ref (from desktop_snapshot or desktop_find: "
                 + "the centre of that element) or with app, optional window and x, y (points from the window's top-left corner; a point outside the window is refused). "
-                + "Prefer desktop_press when the element has a press action. The click goes to the app's process, and the app's window is raised if it is not in front. "
-                + "The result gives the screen point and says whether the real pointer moved. A click on something that says send, pay, delete, submit or buy waits for the user's approval.\n\n" + guide,
+                + "Prefer desktop_press when the element has a press action. The app is brought to the front, the real pointer moves to the point, clicks, and goes back. "
+                + "The result gives the screen point. A click on something that says send, pay, delete, submit or buy waits for the user's approval.\n\n" + guide,
              "inputSchema": ["type": "object",
                              "properties": ["ref": ref, "app": text("The app, by name or bundle id. With x and y, instead of ref"),
                                             "window": text("A part of the window title. Default: the focused window"),
@@ -89,7 +89,7 @@ package enum DesktopMCP {
             ["name": "desktop_scroll",
              "description": "Scroll with the mouse wheel over an element (ref: its centre) or over app and window, at the window's centre or at x, y (points from the window's top-left corner). "
                 + "direction is up, down, left or right. amount is in lines, default \(DesktopMouse.defaultScrollLines), at most \(DesktopMouse.maxScrollLines). "
-                + "Use it for lists that load items as they come into view. Refs may be stale afterwards: take a new desktop_snapshot.\n\n" + guide,
+                + "It moves the real pointer over the point, scrolls, and puts the pointer back. Use it for lists that load items as they come into view. Refs may be stale afterwards: take a new desktop_snapshot.\n\n" + guide,
              "inputSchema": ["type": "object",
                              "properties": ["ref": ref, "app": text("The app, by name or bundle id. Instead of ref"), "window": text("A part of the window title. Default: the focused window"),
                                             "x": ["type": "number", "description": "Points from the window's left edge. Default: the centre"],

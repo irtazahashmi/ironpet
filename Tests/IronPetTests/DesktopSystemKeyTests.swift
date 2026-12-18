@@ -16,7 +16,7 @@ final class DesktopSystemKeyTests: XCTestCase {
     override func setUp() async throws {
         ax = FakeAX(window: FakeEl(AXNode(role: "Window", title: "Page"), [FakeEl(AXNode(role: "TextField", title: "Address"))]))
         poster = FakePoster()
-        ax.systemKeyPoster = poster
+        ax.keyPoster = poster
         records = []
         questions = []
         enabled = true
@@ -119,12 +119,13 @@ final class DesktopSystemKeyTests: XCTestCase {
         XCTAssertEqual((system.properties["count"] as? [String: Any])?["type"] as? String, "integer")
         XCTAssertEqual(system.required, ["name"])
         let key = try XCTUnwrap(tools.first { $0.name == "key" })
-        XCTAssertTrue(key.description.contains("goes to that app only"), key.description)
-        XCTAssertTrue(key.description.contains("never change volume, brightness or media"), key.description)
-        XCTAssertTrue(key.description.contains("system_key"), key.description)
-        XCTAssertFalse(key.description.contains("cmd+tab"), "key no longer advertises cmd+tab")
-        XCTAssertTrue(DesktopAgentPrompt.system.contains("system_key, never key"))
-        XCTAssertTrue(DesktopAgentPrompt.system.contains("Say the level it reports"))
+        XCTAssertTrue(key.description.contains("It goes to the front app first, as a real keyboard does"), key.description)
+        XCTAssertTrue(key.description.contains("Volume, brightness, media keys and Mission Control use system_key"), key.description)
+        XCTAssertTrue(key.description.contains("cmd+tab"), "key takes cmd+tab now")
+        XCTAssertTrue(DesktopAgentPrompt.system.contains("Volume, brightness, music playback and Mission Control: system_key. Every other key, Cmd+Tab and Cmd+Space included: key."))
+        XCTAssertTrue(DesktopAgentPrompt.system.contains("Say the level a volume key reports"))
+        let click = try XCTUnwrap(tools.first { $0.name == "click" })
+        XCTAssertTrue(click.description.contains("moves the real pointer, clicks, and puts the pointer back"), click.description)
         let mcp = DesktopMCP.tools.first { $0["name"] as? String == "desktop_key" }?["description"] as? String
         XCTAssertTrue(mcp?.contains("never change volume, brightness or media") == true)
         func title(_ name: String) -> String { DesktopStepTitle.title(for: DesktopToolCall(name: "system_key", args: ["name": name])) }

@@ -54,6 +54,13 @@ final class FakePointer: DesktopPointerDriver {
         onPost?(event)
         return true
     }
+    var scrollEvents: [DesktopScrollEvent] = []
+    var onScroll: ((DesktopScrollEvent) -> Void)?
+    func scroll(_ event: DesktopScrollEvent) -> Bool {
+        scrollEvents.append(event)
+        onScroll?(event)
+        return true
+    }
     func warp(to point: DesktopPoint) { warps.append(point); current = point }
     func pause(_ seconds: TimeInterval) {}
     var displayInfo: DesktopDisplay? = DesktopDisplay(id: 2, frame: DesktopRect(x: -1440, y: 0, width: 1440, height: 900), scale: 2)
@@ -248,7 +255,6 @@ final class FakeAX: DesktopAX {
         frontmost = true
         if frontPid != nil { frontPid = app.pid }
     }
-    var systemKeyPoster: DesktopSystemKeyPoster?
     var volumeReader: DesktopVolumeReader?
     var frontReads = 0
     var infos: [DesktopProcessInfo]?
@@ -256,21 +262,27 @@ final class FakeAX: DesktopAX {
         infos ?? runningApps().map { DesktopProcessInfo(pid: $0.pid, frontmost: frontPid == $0.pid) }
     }
     func focusedElement(of app: CaptureApp) -> DesktopElement? { focusQueue.isEmpty ? focusedEl : focusQueue.removeFirst() }
-    func post(_ stroke: DesktopKeyStroke, to app: CaptureApp) -> Bool {
-        guard postWorks else { return false }
-        posted.append((stroke, app.pid))
-        onKey?(stroke)
-        // Esc closes the menu a test opened.
-        if stroke.label == "escape" { if let onPost { onPost() } else { menuTree?.gone = true } }
-        return true
-    }
+    /// Every key and typed text goes through one poster, as in the app. It reads the events back as the strokes the tests assert on.
+    lazy var keyPoster: DesktopKeyPoster? = StrokePoster(
+        stroke: { [unowned self] stroke in
+            guard postWorks else { return false }
+            posted.append((stroke, frontPid ?? app.pid))
+            onKey?(stroke)
+            // Esc closes the menu a test opened.
+            if stroke.label == "escape" { if let onPost { onPost() } else { menuTree?.gone = true } }
+            return true
+        },
+        text: { [unowned self] text in typeText(text) })
+    /// The process that owns the top window at a point. Nil means the target app's own window is there.
+    var topOwner: ((DesktopPoint) -> Int32?)?
+    func topWindowOwner(at point: DesktopPoint) -> Int32? { topOwner?(point) }
 
     /// A page that accepts an Accessibility write and keeps its own value.
     var ignoresSets = false
     var typed: [String] = []
     /// Where typed key events go: the focused element's value gets the text appended. Nil means the page ignores them.
     var typeLands = true
-    func typeText(_ text: String, to app: CaptureApp) -> Bool {
+    func typeText(_ text: String) -> Bool {
         guard postWorks else { return false }
         typed.append(text)
         if let typeHook, let e = focusedEl { typeHook(text, e) } else if typeLands, let e = focusedEl {
@@ -296,27 +308,28 @@ final class FakeAX: DesktopAX {
 
     /// What a hit test at a screen point finds. Nil means nothing is there.
     var hitTest: (DesktopPoint) -> FakeEl? = { _ in nil }
-    var mouseEvents: [(DesktopMouseEvent, Int32)] = []
-    var scrolls: [(direction: DesktopScrollDirection, lines: Int, point: DesktopPoint, pid: Int32)] = []
+    /// Every mouse event the real pointer got, with the process of the app a test targets.
+    var mouseEvents: [(DesktopMouseEvent, Int32)] { pointer.events.map { ($0, app.pid) } }
+    var scrolls: [(direction: DesktopScrollDirection, lines: Int, point: DesktopPoint, pid: Int32)] {
+        pointer.scrollEvents.map { event in
+            let direction: DesktopScrollDirection = event.vertical != 0 ? (event.vertical > 0 ? .up : .down) : (event.horizontal > 0 ? .left : .right)
+            return (direction, max(abs(event.vertical), abs(event.horizontal)), event.point, app.pid)
+        }
+    }
     var cursorMoves = false
-    let pointer = FakePointer()
+    lazy var pointer: FakePointer = {
+        let driver = FakePointer()
+        driver.onScroll = { [unowned self] event in
+            guard let onScroll else { return }
+            onScroll(event.vertical != 0 ? (event.vertical > 0 ? .up : .down) : (event.horizontal > 0 ? .left : .right))
+        }
+        return driver
+    }()
     /// False for a Mac whose pointer cannot be driven.
     var hasPointer = true
     var pointerDriver: DesktopPointerDriver? { hasPointer ? pointer : nil }
     func frame(of element: DesktopElement) -> DesktopRect? { el(element)?.frame }
     func element(at point: DesktopPoint, in app: CaptureApp) -> DesktopElement? { hitTest(point) }
-    func post(_ events: [DesktopMouseEvent], to app: CaptureApp) -> DesktopMouseOutcome {
-        guard postWorks else { return .failed }
-        mouseEvents += events.map { ($0, app.pid) }
-        return .posted(cursorMoved: cursorMoves)
-    }
-
-    func scroll(_ direction: DesktopScrollDirection, lines: Int, at point: DesktopPoint, to app: CaptureApp) -> DesktopMouseOutcome {
-        guard postWorks else { return .failed }
-        scrolls.append((direction, lines, point, app.pid))
-        onScroll?(direction)
-        return .posted(cursorMoved: cursorMoves)
-    }
 }
 
 final class FakeOpener: DesktopOpener {

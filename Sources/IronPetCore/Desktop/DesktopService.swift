@@ -72,6 +72,8 @@ package final class DesktopService: @unchecked Sendable {
         package var recordingSleep: (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }
         /// Waits between the reads of the output volume after a volume key. A test replaces it with a no-op.
         package var settleWait: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+        /// The screen rectangles of ironpet's own panels (the helper's card). A click or scroll inside one is refused.
+        package var ownPanels: () -> [DesktopRect] = { [] }
     }
 
     /// An element of the last read of a window.
@@ -682,7 +684,7 @@ package final class DesktopService: @unchecked Sendable {
             if let method, text.isEmpty || before == nil || ax.attributes(of: entry.element)?.value != before {
                 done = method
                 verified = before != nil
-            } else if ax.typeText(text, to: entry.app) {
+            } else if ax.typeKeys(text, in: entry.app) == .posted {
                 Thread.sleep(forTimeInterval: 0.1)
                 let after = ax.attributes(of: entry.element)?.value
                 if before != nil, after == before, !text.isEmpty {
@@ -762,8 +764,8 @@ package final class DesktopService: @unchecked Sendable {
         }
         _ = ax.focus(entry.element)
         for (index, group) in groups.enumerated() {
-            if index > 0 { _ = ax.post(tab, to: entry.app); Thread.sleep(forTimeInterval: 0.05) }
-            for digit in group { _ = ax.typeText(digit, to: entry.app); Thread.sleep(forTimeInterval: 0.04) }
+            if index > 0 { _ = ax.pressKey(tab, in: entry.app); Thread.sleep(forTimeInterval: 0.05) }
+            for digit in group { _ = ax.typeKeys(digit, in: entry.app); Thread.sleep(forTimeInterval: 0.04) }
         }
         Thread.sleep(forTimeInterval: 0.15)
         let after = ax.attributes(of: entry.element)?.value
@@ -776,7 +778,7 @@ package final class DesktopService: @unchecked Sendable {
 
     private func replaceByKeys(_ text: String, in entry: Entry) -> Bool {
         let ax = deps.ax
-        guard case .success(let selectAll) = DesktopKeys.parse("cmd+a"), ax.post(selectAll, to: entry.app), ax.typeText(text, to: entry.app) else { return false }
+        guard case .success(let selectAll) = DesktopKeys.parse("cmd+a"), ax.pressKey(selectAll, in: entry.app) == .posted, ax.typeKeys(text, in: entry.app) == .posted else { return false }
         Thread.sleep(forTimeInterval: 0.1)
         return ax.attributes(of: entry.element)?.value == text
     }
@@ -890,7 +892,7 @@ private extension DesktopService {
         if let name = ["AXPress", "AXShowMenu"].first(where: available.contains), deps.ax.perform(name, on: element) { return true }
         // A web combobox opens for a user with the focus and the down arrow.
         guard deps.ax.focus(element), case .success(let down) = DesktopKeys.parse("down") else { return false }
-        return deps.ax.post(down, to: app)
+        return deps.ax.pressKey(down, in: app) == .posted
     }
 
     private func select(_ entry: Entry, wanted: String?, asked: Bool) -> Result<String, Problem> {
@@ -941,8 +943,9 @@ private extension DesktopService {
         let available = ax.actions(of: option.element)
         if let name = ["AXPress", "AXPick", "AXOpen"].first(where: available.contains), ax.perform(name, on: option.element) { return .success("\(name) \"\(label)\"") }
         // A web option often has no press action, and a click is what a user does.
-        if let app = option.app, let frame = ax.frame(of: option.element),
-           case .posted = ax.post(DesktopMouse.events(button: .left, count: 1, flags: [], at: frame.center), to: app) {
+        if let app = option.app, let frame = ax.frame(of: option.element), let driver = ax.pointerDriver,
+           clearForPointer(frame.center, app: app) == nil,
+           DesktopPointerInput.click(button: .left, count: 1, flags: [], at: frame.center, home: driver.location(), driver: driver) {
             return .success("click \"\(label)\"")
         }
         return .failure(Problem("\"\(label)\" cannot be selected through Accessibility."))
@@ -1128,8 +1131,10 @@ private extension DesktopService {
             keyLog(plan.app, plan.windowTitle, plan.stroke, plan.focus, .refused, note: message)
             return .failure(Failure(message: message))
         }
-        // Time passed while the user decided, so the app, the window and the focus are checked again.
+        // Time passed while the user decided, so the app, the window and the focus are checked again. A key goes to whatever is in
+        // front, so the app comes to the front first and every check below reads it there.
         if let failure = ready() ?? checkApp(plan.app) { return stop(failure.message) }
+        guard deps.ax.bringToFront(plan.app) else { return stop("could not bring \(plan.app.name) to the front to press the key.") }
         if deps.privacy.isPrivateWindow(app: plan.app, title: plan.windowTitle) { return stop("ironpet does not read or act on a private browser window.") }
         // The key lands in the app's focused window. If that is another window than the one checked, it is checked too.
         if let keyWindow = deps.ax.windows(of: plan.app).first(where: \.focused),
@@ -1151,21 +1156,25 @@ private extension DesktopService {
                 return stop("the focus or the message changed while the key was prepared. Try again.")
             }
         }
-        if DesktopSystemKeys.isSystemWide(plan.stroke) {
-            guard let poster = deps.ax.systemKeyPoster, poster.post(DesktopSystemKeys.sequence(for: plan.stroke)) else {
-                keyLog(plan.app, plan.windowTitle, plan.stroke, plan.focus, .failed, note: "the system-wide key could not be posted")
+        switch deps.ax.pressKey(plan.stroke, in: plan.app) {
+        case .notFront:
+            return stop("could not bring \(plan.app.name) to the front to press the key.")
+        case .failed:
+            keyLog(plan.app, plan.windowTitle, plan.stroke, plan.focus, .failed, note: "the key could not be posted")
+            if DesktopSystemKeys.switchesFront(plan.stroke) {
                 return .failure(Failure(message: "\(plan.stroke.label) could not be sent to the system. Use focus_window or open_app to switch."))
             }
-            markSwitchPending()
-            keyLog(plan.app, plan.windowTitle, plan.stroke, plan.focus, .done, note: "sent system-wide from \(plan.app.name)")
-            return .success(.value(["ok": true, "action": "key \(plan.stroke.label)", "app": plan.app.name, "note": DesktopSystemKeys.afterNote]))
-        }
-        guard deps.ax.post(plan.stroke, to: plan.app) else {
-            keyLog(plan.app, plan.windowTitle, plan.stroke, plan.focus, .failed, note: "the key could not be posted")
             return .failure(Failure(message: "the key could not be posted to \(plan.app.name)."))
+        case .posted:
+            break
+        }
+        var out: [String: Any] = ["ok": true, "action": "key \(plan.stroke.label)", "app": plan.app.name]
+        if DesktopSystemKeys.switchesFront(plan.stroke) {
+            markSwitchPending()
+            out["note"] = DesktopSystemKeys.afterNote
         }
         keyLog(plan.app, plan.windowTitle, plan.stroke, plan.focus, .done, note: "posted to \(plan.app.name)")
-        return .success(.value(["ok": true, "action": "key \(plan.stroke.label)", "app": plan.app.name]))
+        return .success(.value(out))
     }
 }
 
@@ -1505,19 +1514,29 @@ private extension DesktopService {
             mouseLog(expected, kind, .refused, note: "the target changed")
             return .failure(Failure(message: "what is at that place changed while the action was prepared. Take a new desktop_snapshot and try again."))
         }
-        let outcome: DesktopMouseOutcome
+        guard let driver = ax.pointerDriver else {
+            mouseLog(now, kind, .failed, note: "this Mac cannot drive the pointer")
+            return .failure(Failure(message: "this Mac cannot drive the pointer."))
+        }
+        if let refusal = clearForPointer(now.point, app: app) {
+            mouseLog(now, kind, .refused, note: refusal)
+            return .failure(Failure(message: refusal))
+        }
+        let home = driver.location()
+        let posted: Bool
         switch kind {
         case .click(let button, let count, let flags, _):
-            outcome = ax.post(DesktopMouse.events(button: button, count: count, flags: flags, at: now.point), to: app)
+            posted = DesktopPointerInput.click(button: button, count: count, flags: flags, at: now.point, home: home, driver: driver)
         case .scroll(let direction, let lines):
-            outcome = ax.scroll(direction, lines: lines, at: now.point, to: app)
+            posted = DesktopPointerInput.scroll(direction: direction, amount: lines, unit: .line, at: now.point, home: home, driver: driver)
         case .drag, .hover:
             return .failure(Failure(message: "a drag or a hover is sent with the real pointer.")) // never reached
         }
-        guard case .posted(let moved) = outcome else {
+        guard posted else {
             mouseLog(now, kind, .failed, note: "the events could not be posted")
             return .failure(Failure(message: "the mouse events could not be posted to \(app.name)."))
         }
+        let moved = true
         let spot = "(\(Self.shown(now.point.x)), \(Self.shown(now.point.y)))"
         mouseLog(now, kind, .done, note: "at \(spot)" + (moved ? ", the pointer moved" : ""))
         var out: [String: Any] = ["ok": true, "action": kind.label, "app": app.name,
@@ -1526,10 +1545,19 @@ private extension DesktopService {
         var notes: [String] = []
         if case .point = target, !now.found { notes.append("No element was found under the point, so ironpet could not check what it is.") }
         if case .point = target, let landing = DesktopLanding.note(role: now.role, name: now.name, found: now.found) { notes.append(landing) }
-        notes.append(moved ? "The real pointer moved to the point." : "The real pointer did not move.")
+        notes.append("The real pointer moved to the point and went back.")
         if !kind.isClick { notes.append("Refs from before may be stale. Take a new desktop_snapshot before using one.") }
         out["note"] = notes.joined(separator: " ")
         return .success(.value(out))
+    }
+
+    /// Why a posted click or scroll at the point would not reach `app`, or nil. A real pointer event lands on the top window at the
+    /// point, so another app's window there, or ironpet's own card, refuses it.
+    func clearForPointer(_ point: DesktopPoint, app: CaptureApp) -> String? {
+        let message = "another window covers that point. Bring \(app.name)'s window to the front or pick another point."
+        if let owner = deps.ax.topWindowOwner(at: point), owner != app.pid { return message }
+        if deps.ownPanels().contains(where: { $0.contains(point) }) { return message }
+        return nil
     }
 
     static func shown(_ value: Double) -> String {
@@ -1912,7 +1940,7 @@ extension DesktopService {
             // A date or time field takes keys one segment at a time and can ignore a whole string. Its value is read back.
             let dateField = current.role == "DateTimeArea" || current.role == "DateField"
             let before = dateField ? current.element.flatMap { self.deps.ax.attributes(of: $0)?.value } : nil
-            guard self.deps.ax.typeText(text, to: app) else {
+            guard self.deps.ax.typeKeys(text, in: app) == .posted else {
                 self.deps.record(DesktopActionRecord(at: self.deps.now(), app: app.name, window: title, role: current.role, name: current.name,
                                                      action: "type", outcome: .failed, note: "the key events could not be posted"))
                 return .failure(Failure(message: "the text could not be typed into \(app.name)."))
@@ -2243,7 +2271,7 @@ extension DesktopService {
             guard case .success(let stroke) = DesktopKeys.parse("esc") else { return }
             for _ in 0..<4 {
                 guard self.deps.ax.attributes(of: menu) != nil else { return }
-                _ = self.deps.ax.post(stroke, to: app)
+                _ = self.deps.ax.keyPoster?.post(DesktopKeySequence.events(for: stroke))
                 Thread.sleep(forTimeInterval: 0.05)
             }
         }

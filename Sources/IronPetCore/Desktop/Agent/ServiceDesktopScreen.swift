@@ -344,7 +344,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         case "key":
             let combo = args["combo"] as? String ?? ""
             var done = "pressed \(combo)"
-            if case .success(let stroke) = DesktopKeys.parse(combo), DesktopSystemKeys.isSystemWide(stroke) { done += ". " + DesktopSystemKeys.afterNote }
+            if case .success(let stroke) = DesktopKeys.parse(combo), DesktopSystemKeys.switchesFront(stroke) { done += ". " + DesktopSystemKeys.afterNote }
             return await tool("desktop_key", ["app": app, "key": combo], done: done)
         case "scroll":
             let pages = DesktopToolCall.number(args["amount"]) ?? 1

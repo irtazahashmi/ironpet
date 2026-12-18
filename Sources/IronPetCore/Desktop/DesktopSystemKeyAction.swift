@@ -73,18 +73,19 @@ package enum DesktopSystemKeyAction: String, CaseIterable {
     /// How many times a key presses for `count`: 1 to 16 for volume and brightness, once for every other key.
     package func presses(count: Int?) -> Int { repeats ? min(max(count ?? 1, 1), 16) : 1 }
 
-    package func events(count: Int?) -> [DesktopSystemKeyEvent] {
+    package func events(count: Int?) -> [DesktopKeyEvent] {
         if let code = mediaCode {
             return (0..<presses(count: count)).flatMap { _ in
-                [true, false].map { DesktopSystemKeyEvent(kind: .media, keyCode: code, down: $0, flags: []) }
+                [true, false].map { DesktopKeyEvent(kind: .media, keyCode: code, down: $0, flags: []) }
             }
         }
         switch self {
-        case .spotlight: return DesktopSystemKeys.chord(modifier: DesktopSystemKeys.commandCode, flag: .maskCommand, key: DesktopSystemKeys.spaceCode)
+        case .spotlight:
+            return DesktopKeySequence.events(for: DesktopKeyStroke(keyCode: DesktopSystemKeys.spaceCode, flags: .maskCommand, label: "cmd+space"))
         case .missionControl:
-            return [true, false].map { DesktopSystemKeyEvent(kind: .key, keyCode: DesktopSystemKeys.missionControlCode, down: $0, flags: []) }
+            return [true, false].map { DesktopKeyEvent(kind: .key, keyCode: DesktopSystemKeys.missionControlCode, down: $0, flags: []) }
         default:
-            return DesktopSystemKeys.sequence(for: DesktopKeyStroke(keyCode: DesktopSystemKeys.tabCode, flags: .maskCommand, label: "cmd+tab"))
+            return DesktopKeySequence.events(for: DesktopKeyStroke(keyCode: DesktopSystemKeys.tabCode, flags: .maskCommand, label: "cmd+tab"))
         }
     }
 

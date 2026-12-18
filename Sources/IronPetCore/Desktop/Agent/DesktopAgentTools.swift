@@ -95,7 +95,7 @@ package enum DesktopAgentTools {
         DesktopToolDef(name: "focus", description: "Give keyboard focus to an element by id.", properties: ["id": elementID], required: ["id"]),
         DesktopToolDef(name: "type_text", description: "Type text with the keyboard into whatever has focus. submit=true presses Return after.",
                        properties: ["text": ["type": "string"], "submit": ["type": "boolean"], "needs_confirmation": confirm], required: ["text"]),
-        DesktopToolDef(name: "key", description: "Press a key combination in the front app, for example \"cmd+t\", \"cmd+l\", \"return\", \"esc\", \"ctrl+tab\", \"down\". The key goes to that app only. f1 to f12 are plain function keys for that app: they never change volume, brightness or media. For those, Spotlight, Mission Control and switching apps use system_key.",
+        DesktopToolDef(name: "key", description: "Press a key combination on the keyboard, for example \"cmd+t\", \"cmd+l\", \"return\", \"esc\", \"cmd+tab\", \"f11\". It goes to the front app first, as a real keyboard does, so system shortcuts work too. Volume, brightness, media keys and Mission Control use system_key.",
                        properties: ["combo": ["type": "string"], "needs_confirmation": confirm], required: ["combo"]),
         DesktopToolDef(name: "system_key", description: "Press a key the Mac itself handles, not one app: volume_up, volume_down, mute, brightness_up, brightness_down, play_pause, next_track, previous_track, app_switcher (Cmd+Tab), spotlight, mission_control. count repeats volume and brightness keys, 1 to 16; one press is a sixteenth of the range, about 6%. After a volume key the result gives the real level: tell the user that number. Needs no front app.",
                        properties: ["name": ["type": "string", "enum": DesktopSystemKeyAction.names], "count": ["type": "integer"]], required: ["name"]),
@@ -107,13 +107,13 @@ package enum DesktopAgentTools {
                        properties: ["name": ["type": "string"]], required: ["name"]),
         DesktopToolDef(name: "open_url", description: "Open a web address. app is the browser to use (default: the frontmost browser, else the default browser). window is a browser window by its title when several are open, such as two browser profiles; with several matches ask the user.",
                        properties: ["url": ["type": "string"], "app": ["type": "string"], "window": ["type": "string"]], required: ["url"]),
-        DesktopToolDef(name: "click", description: "Fallback: real mouse click at the center of an element by id, when press does not work. count 2 is a double click (there is no separate double click tool).",
+        DesktopToolDef(name: "click", description: "Fallback: real mouse click at the center of an element by id, when press does not work. It moves the real pointer, clicks, and puts the pointer back. count 2 is a double click (there is no separate double click tool).",
                        properties: ["id": elementID, "count": clickCount, "needs_confirmation": confirm], required: ["id"]),
         DesktopToolDef(name: "hover", description: "Move the real pointer over an element by id, or over pixel x,y of the latest screenshot, and keep it there while the next tree and screenshot are read, so controls that only show on hover appear (a reaction button, row actions, a tooltip menu). The pointer goes back when the request ends. Prefer show_menu when an element lists ShowMenu in its actions.",
                        properties: ["id": elementID, "x": ["type": "number"], "y": ["type": "number"]], required: []),
         DesktopToolDef(name: "show_menu", description: "Open an element's context menu by id: its own ShowMenu action when the tree lists it, else a real right click. The new tree shows the menu; press its items by id. Use it instead of hover when an element offers ShowMenu.",
                        properties: ["id": elementID, "needs_confirmation": confirm], required: ["id"]),
-        DesktopToolDef(name: "click_at", description: "Fallback: real mouse click at pixel x,y of the latest screenshot. A new screenshot follows; at most 3 drag/click_at per screenshot. count 2 is a double click.",
+        DesktopToolDef(name: "click_at", description: "Fallback: real mouse click at pixel x,y of the latest screenshot. It moves the real pointer, clicks, and puts the pointer back. A new screenshot follows; at most 3 drag/click_at per screenshot. count 2 is a double click.",
                        properties: ["x": ["type": "number"], "y": ["type": "number"], "count": clickCount, "needs_confirmation": confirm], required: ["x", "y"]),
         DesktopToolDef(name: "drag", description: "Fallback: real mouse drag. Start at element from_id or at pixel from_x,from_y of the latest screenshot; end at to_id or to_x,to_y. A new screenshot follows; at most 3 drag/click_at per screenshot.",
                        properties: ["from_id": ["type": "integer"], "to_id": ["type": "integer"],
@@ -188,7 +188,7 @@ package enum DesktopAgentPrompt {
     - Otherwise you get the new tree after your calls. Continue until the request is done, then call done with one short sentence.
     - Other windows and menu bar apps only when the request needs them: list_windows, then read_window or screenshot with window (ids belong to their own window), \
     and menu_bar for menu bar apps and menus. Ask the user when several items match.
-    - Volume, brightness, music playback, Spotlight and Mission Control: system_key, never key. Say the level it reports.
+    - Volume, brightness, music playback and Mission Control: system_key. Every other key, Cmd+Tab and Cmd+Space included: key. Say the level a volume key reports.
     - To bring a window to the front use focus_window with its handle from list_windows. "My other window" of an app with exactly two windows is the one not in front: \
     use focus_window with other_of, no question. Listed titles include the browser profile. open_app for a whole app. system_key app_switcher and key cmd+` only when asked for them.
     - When open_app or focus_window fails, say plainly in done that it did not open or switch, and why. Never report it as done.

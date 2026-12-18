@@ -1219,6 +1219,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             dependencies.clipboard = IdleDesktopClipboard()
         }
         dependencies.enabled = { ConfigStore.shared.config.desktopControl.enabled }
+        // A posted click lands on the top window at its point, so the helper's card must never be the target. The service asks from
+        // its own queue, and the card is read on the main thread.
+        dependencies.ownPanels = { [weak self] in
+            let read: () -> [DesktopRect] = { MainActor.assumeIsolated { self?.desktopAgent?.cardArea() ?? [] } }
+            return Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
+        }
         dependencies.approve = { request in await approvals.ask(request) }
         dependencies.record = { [weak self] record in
             DispatchQueue.main.async { self?.activity?.record(.desktopAction(record)) }

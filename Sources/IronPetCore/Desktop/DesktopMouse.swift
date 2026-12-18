@@ -41,7 +41,7 @@ package enum DesktopMouseButton: String {
     case left, right
 }
 
-/// One mouse event the Mac adapter posts to an app's process.
+/// One mouse event the Mac adapter posts to the system.
 package struct DesktopMouseEvent: Equatable {
     package enum Phase: String { case move, down, up, drag }
 
@@ -51,25 +51,55 @@ package struct DesktopMouseEvent: Equatable {
     package var clickState: Int
     package var flags: DesktopKeyFlags
     package var point: DesktopPoint
+    /// Goes in the event's user-data field, so `DesktopInputGuard` can tell ironpet's events from the user's.
+    package var marker: Int64
 
-    package init(phase: Phase, button: DesktopMouseButton, clickState: Int, flags: DesktopKeyFlags, point: DesktopPoint) {
+    package init(phase: Phase, button: DesktopMouseButton, clickState: Int, flags: DesktopKeyFlags, point: DesktopPoint,
+                 marker: Int64 = DesktopInputGuard.ownEventMarker) {
         self.phase = phase
         self.button = button
         self.clickState = clickState
         self.flags = flags
         self.point = point
+        self.marker = marker
+    }
+}
+
+/// One scroll wheel event over a point. `vertical` is positive for up and `horizontal` positive for left, as the system counts them.
+package struct DesktopScrollEvent: Equatable {
+    package enum Unit: Equatable { case line, pixel }
+
+    package var vertical: Int
+    package var horizontal: Int
+    package var unit: Unit
+    package var flags: DesktopKeyFlags
+    package var point: DesktopPoint
+    package var marker: Int64
+
+    package init(vertical: Int, horizontal: Int, unit: Unit, flags: DesktopKeyFlags = [], point: DesktopPoint,
+                 marker: Int64 = DesktopInputGuard.ownEventMarker) {
+        self.vertical = vertical
+        self.horizontal = horizontal
+        self.unit = unit
+        self.flags = flags
+        self.point = point
+        self.marker = marker
+    }
+
+    /// Down is a negative first wheel, left a positive second wheel.
+    package init(direction: DesktopScrollDirection, amount: Int, unit: Unit, flags: DesktopKeyFlags = [], at point: DesktopPoint) {
+        let n = max(0, amount)
+        switch direction {
+        case .up: self.init(vertical: n, horizontal: 0, unit: unit, flags: flags, point: point)
+        case .down: self.init(vertical: -n, horizontal: 0, unit: unit, flags: flags, point: point)
+        case .left: self.init(vertical: 0, horizontal: n, unit: unit, flags: flags, point: point)
+        case .right: self.init(vertical: 0, horizontal: -n, unit: unit, flags: flags, point: point)
+        }
     }
 }
 
 package enum DesktopScrollDirection: String, CaseIterable {
     case up, down, left, right
-}
-
-/// What posting a mouse event did.
-package enum DesktopMouseOutcome: Equatable {
-    case failed
-    /// `cursorMoved` is true when the events went through the system-wide stream, so the real pointer moved.
-    case posted(cursorMoved: Bool)
 }
 
 /// Parsing and building of the mouse tools' input, free of any Mac framework.
@@ -178,11 +208,61 @@ package protocol DesktopPointerDriver: AnyObject {
     func location() -> DesktopPoint?
     /// Posts one event to the system, tagged as ironpet's own so the input guard ignores it. False when it could not be posted.
     func post(_ event: DesktopMouseEvent) -> Bool
+    /// Posts one scroll wheel event to the system, tagged as ironpet's own. False when it could not be posted.
+    func scroll(_ event: DesktopScrollEvent) -> Bool
     /// Puts the pointer somewhere without sending any event.
     func warp(to point: DesktopPoint)
     func pause(_ seconds: TimeInterval)
     /// The display the point is on, for the log. Nil when none holds it.
     func display(at point: DesktopPoint) -> DesktopDisplay?
+}
+
+/// A click or a scroll through the real pointer: the pointer moves to the point, the events go to the system, and the pointer goes back
+/// to where it was unless the user moved it in the meantime.
+package enum DesktopPointerInput {
+    /// The pause between the move and the first press, so the target sees the pointer arrive.
+    package static let arrive = 0.03
+
+    /// Whether the pointer is still where ironpet put it. The user moving it during the click means it stays where the user left it.
+    private static func untouched(_ driver: DesktopPointerDriver, at point: DesktopPoint) -> Bool {
+        guard let here = driver.location() else { return true }
+        return abs(here.x - point.x) <= DesktopService.hoverSlack && abs(here.y - point.y) <= DesktopService.hoverSlack
+    }
+
+    private static func finish(_ driver: DesktopPointerDriver, at point: DesktopPoint, home: DesktopPoint?) {
+        driver.pause(0.03)
+        if let home, untouched(driver, at: point) { driver.warp(to: home) }
+    }
+
+    /// The events of a click: the move, then one down and up pair per count with the click state 1, 2.
+    package static func clickEvents(button: DesktopMouseButton, count: Int, flags: DesktopKeyFlags, at point: DesktopPoint) -> [DesktopMouseEvent] {
+        DesktopMouse.events(button: button, count: count, flags: flags, at: point)
+    }
+
+    /// False when an event could not be posted. The pointer goes back either way, and a pressed button is never left down.
+    @discardableResult
+    package static func click(button: DesktopMouseButton, count: Int, flags: DesktopKeyFlags, at point: DesktopPoint, home: DesktopPoint?,
+                              driver: DesktopPointerDriver) -> Bool {
+        var ok = true
+        for event in clickEvents(button: button, count: count, flags: flags, at: point) {
+            guard driver.post(event) else { ok = false; break }
+            if event.phase == .move { driver.pause(arrive) }
+        }
+        finish(driver, at: point, home: home)
+        return ok
+    }
+
+    @discardableResult
+    package static func scroll(direction: DesktopScrollDirection, amount: Int, unit: DesktopScrollEvent.Unit, at point: DesktopPoint,
+                               home: DesktopPoint?, driver: DesktopPointerDriver) -> Bool {
+        var ok = driver.post(DesktopMouseEvent(phase: .move, button: .left, clickState: 0, flags: [], point: point))
+        if ok {
+            driver.pause(arrive)
+            ok = driver.scroll(DesktopScrollEvent(direction: direction, amount: amount, unit: unit, at: point))
+        }
+        finish(driver, at: point, home: home)
+        return ok
+    }
 }
 
 /// A display as the drag log names it: an id, its frame in screen points and its scale (2 on Retina).

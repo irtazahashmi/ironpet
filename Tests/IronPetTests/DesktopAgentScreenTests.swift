@@ -394,7 +394,6 @@ final class DesktopAgentScreenTests: XCTestCase {
         XCTAssertEqual(ax.pointer.events.last?.point, DesktopPoint(x: -650, y: 120))
         XCTAssertEqual(ax.pointer.events.filter { $0.phase == .down }.first?.point, DesktopPoint(x: -850, y: 120))
         XCTAssertEqual(ax.pointer.warps, [ax.pointer.home], "the pointer went back")
-        XCTAssertTrue(ax.mouseEvents.isEmpty, "a drag sends no events to one process")
         XCTAssertTrue(result.text.hasPrefix("drag sent"), result.text)
         XCTAssertFalse(result.text.contains("dragged"))
     }

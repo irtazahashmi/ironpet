@@ -81,7 +81,7 @@ final class DesktopMouseTests: XCTestCase {
         XCTAssertEqual(presses.map(\.1), [4242, 4242])
         XCTAssertEqual(presses.map(\.0.button), [.left, .left])
         XCTAssertEqual(presses.map(\.0.clickState), [1, 1])
-        XCTAssertEqual(out["cursor_moved"] as? Bool, false)
+        XCTAssertEqual(out["cursor_moved"] as? Bool, true)
         XCTAssertEqual((out["screen_point"] as? [String: Double])?["x"], -850)
         XCTAssertEqual(out["element"] as? String, "button \"Save\"")
         XCTAssertEqual(records.last?.action, "click")
@@ -115,17 +115,61 @@ final class DesktopMouseTests: XCTestCase {
     }
 
     func testTheResultSaysWhenTheRealPointerMoved() async throws {
-        ax.cursorMoves = true
         let out = try await value("desktop_click", ["ref": try await ref("Save")])
         XCTAssertEqual(out["cursor_moved"] as? Bool, true)
         XCTAssertTrue((out["note"] as? String ?? "").contains("pointer moved"), "\(out)")
     }
 
     func testAPostThatFailsIsReportedAndLogged() async throws {
-        ax.postWorks = false
+        ax.pointer.failOnEvent = 0
         let message = await failure("desktop_click", ["ref": try await ref("Save")])
         XCTAssertTrue(message.contains("could not be posted"), message)
         XCTAssertEqual(records.last?.outcome, .failed)
+    }
+
+    // MARK: Part L, the real pointer
+
+    func testAClickMovesThePointerPressesAndPutsItBack() async throws {
+        ax.hitTest = { [save] _ in save }
+        ax.pointer.home = DesktopPoint(x: 100, y: 100)
+        _ = try await value("desktop_click", ["ref": try await ref("Save")])
+        let centre = DesktopPoint(x: -850, y: 120)
+        XCTAssertEqual(ax.pointer.events.map(\.phase), [.move, .down, .up])
+        XCTAssertEqual(ax.pointer.events.map(\.point), [centre, centre, centre])
+        XCTAssertEqual(ax.pointer.warps, [DesktopPoint(x: 100, y: 100)])
+        XCTAssertTrue(ax.pointer.events.allSatisfy { $0.marker == DesktopInputGuard.ownEventMarker })
+    }
+
+    func testAScrollIsOneWheelEventAtThePointAndThePointerGoesBack() async throws {
+        ax.pointer.home = DesktopPoint(x: 5, y: 6)
+        _ = try await value("desktop_scroll", ["app": "Notes", "x": 100, "y": 20.5, "direction": "down", "amount": 3])
+        XCTAssertEqual(ax.pointer.scrollEvents.count, 1)
+        XCTAssertEqual(ax.pointer.scrollEvents.first?.vertical, -3)
+        XCTAssertEqual(ax.pointer.scrollEvents.first?.unit, .line)
+        XCTAssertEqual(ax.pointer.scrollEvents.first?.point, DesktopPoint(x: -900, y: 70.5))
+        XCTAssertEqual(ax.pointer.warps, [DesktopPoint(x: 5, y: 6)])
+    }
+
+    func testAPointCoveredByAnotherAppsWindowIsRefused() async throws {
+        ax.hitTest = { [save] _ in save }
+        ax.topOwner = { _ in 777 }
+        let message = await failure("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertEqual(message, "another window covers that point. Bring Notes's window to the front or pick another point.")
+        XCTAssertTrue(ax.pointer.events.isEmpty)
+        XCTAssertEqual(records.last?.outcome, .refused)
+    }
+
+    func testAPointInsideTheHelpersOwnCardIsRefused() async throws {
+        ax.hitTest = { [save] _ in save }
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.approve = { _ in true }
+        deps.ownPanels = { [DesktopRect(x: -900, y: 100, width: 100, height: 100)] }
+        service = DesktopService(deps)
+        let message = await failure("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertTrue(message.hasPrefix("another window covers that point"), message)
+        XCTAssertTrue(ax.pointer.events.isEmpty)
     }
 
     // MARK: S2

@@ -44,7 +44,7 @@ A ref belongs to the last read of its window and works only while its element is
 - Password fields, password managers, apps the user excluded from screen capture and private browser windows are never read or operated. A field you cannot read shows its role only.
 - Nothing works while screen capture is paused.
 - An action on an element or window that says send, pay, delete, submit or buy waits for the user to approve it in a bubble. If they decline, the tool fails. Do not retry another way. Tell the user what you wanted to do and why.
-- Mouse events go to the app's process, never to the whole system, and only inside the app's window. A point outside the window is refused. If no press, key or click does the job, say so.
+- Keys, typed text, clicks and scrolls use the real keyboard and pointer. The app is brought to the front first, the pointer moves to the target and goes back, and a point outside the window, under another app's window or under the helper's card is refused. If no press, key or click does the job, say so.
 
 ## Keys and addresses
 
@@ -52,9 +52,9 @@ A ref belongs to the last read of its window and works only while its element is
 
 Prefer a ref action over a key. Use `desktop_key` when the app offers no element for what you need, such as a shortcut or moving through a list.
 
-- `desktop_key` cannot change the volume, the brightness or media playback, and cannot open Spotlight or Mission Control: f1 to f12 are plain function keys for that app. Ask `desktop_do` ("turn the volume down") for those; its helper presses the system keys and reports the real level.
+- `desktop_key` goes through the real keyboard path, so system shortcuts such as `cmd+tab` and `cmd+space` work. It cannot change the volume, the brightness or media playback, and cannot press Mission Control: f1 to f12 are real function keys. Ask `desktop_do` ("turn the volume down") for those; its helper presses the system keys and reports the real level.
 - `desktop_key` takes `app`, `key` and optionally `window`. A key is lowercase names joined by `+`: `return`, `tab`, `escape`, `space`, `delete`, `up`, `down`, `left`, `right`, `home`, `end`, `pageup`, `pagedown`, `f1` to `f12`, a letter, digit or punctuation mark, and the modifiers `cmd`, `shift`, `opt`, `ctrl`. Examples: `return`, `shift+tab`, `cmd+l`, `cmd+shift+t`.
-- The key goes to the element that has the keyboard focus, so call `desktop_focus` first when it matters. The app is brought to the front if it is not. One call sends one key. For text use `desktop_type`.
+- The key goes to the element that has the keyboard focus, so call `desktop_focus` first when it matters. The app is brought to the front first, and nothing is sent when it cannot be. One call sends one key. For text use `desktop_type`.
 - Approval. `cmd+return`, `cmd+q` and `cmd+w` always wait for the user. `return` and any `cmd` combo also wait when the focused window title or focused element says send, pay, delete, submit or buy. Letters, `tab`, `escape` and the arrows never ask. If the user declines, do not look for another key to do the same thing.
 - A key is never sent while a password field has the focus.
 - `desktop_open_url` takes `url` and optionally `browser` and `tab` (`new` or `current`). It opens the address in a new tab of that browser, or with `tab: "current"` loads it in the front tab without opening one. `current` needs the user's Automation permission for the browser. Without `tab` it opens the address in a new tab of that browser, else of the frontmost browser, else of the default browser. Only http and https work. Addresses with a user name or password, and hosts ironpet never reads, are refused.
@@ -65,7 +65,7 @@ Try `desktop_press` first. Some controls ignore it, such as the drop-downs and p
 
 - `desktop_click` with `ref` clicks the centre of that element. With `app`, optional `window`, `x` and `y` it clicks a point, in points from the window's top-left corner. Take the point from a screenshot of the window, scaled back to the window's size in points. `button` is `left` (default) or `right`. `count` 2 is a double click. `modifiers` is a list of `cmd`, `shift`, `opt`, `ctrl`.
 - `desktop_scroll` with `ref` scrolls over that element, or with `app` over the window's centre or at `x`, `y`. `direction` is `up`, `down`, `left` or `right`. `amount` is in lines, 3 by default, 20 at most. Use it for lists that draw their items only when they come into view. Take a new snapshot afterwards, because refs can be stale.
-- The result gives the screen point and `cursor_moved`. It says "none found under the point" when no element is there, so check with a snapshot or screenshot that the click did what you wanted.
+- A click or scroll moves the real pointer to the point and back. The result gives the screen point and `cursor_moved`. It says "none found under the point" when no element is there, so check with a snapshot or screenshot that the click did what you wanted.
 - Approval. A click on an element, point or window that says send, pay, delete, submit or buy waits for the user. A scroll never asks. Password fields are refused either way. If the user declines, do not click somewhere else to get the same result.
 
 ## Pictures

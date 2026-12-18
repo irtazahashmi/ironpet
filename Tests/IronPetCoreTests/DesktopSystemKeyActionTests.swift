@@ -45,16 +45,16 @@ final class DesktopSystemKeyActionTests: XCTestCase {
 
     func testTheThreeShortcuts() {
         let tab = DesktopKeyStroke(keyCode: 48, flags: .maskCommand, label: "cmd+tab")
-        XCTAssertEqual(DesktopSystemKeyAction.appSwitcher.events(count: nil), DesktopSystemKeys.sequence(for: tab))
+        XCTAssertEqual(DesktopSystemKeyAction.appSwitcher.events(count: nil), DesktopKeySequence.events(for: tab))
         XCTAssertEqual(DesktopSystemKeyAction.spotlight.events(count: nil), [
-            DesktopSystemKeyEvent(kind: .modifier, keyCode: 55, down: true, flags: .maskCommand),
-            DesktopSystemKeyEvent(kind: .key, keyCode: 49, down: true, flags: .maskCommand),
-            DesktopSystemKeyEvent(kind: .key, keyCode: 49, down: false, flags: .maskCommand),
-            DesktopSystemKeyEvent(kind: .modifier, keyCode: 55, down: false, flags: []),
+            DesktopKeyEvent(kind: .modifier, keyCode: 55, down: true, flags: .maskCommand),
+            DesktopKeyEvent(kind: .key, keyCode: 49, down: true, flags: .maskCommand),
+            DesktopKeyEvent(kind: .key, keyCode: 49, down: false, flags: .maskCommand),
+            DesktopKeyEvent(kind: .modifier, keyCode: 55, down: false, flags: []),
         ])
         XCTAssertEqual(DesktopSystemKeyAction.missionControl.events(count: nil), [
-            DesktopSystemKeyEvent(kind: .key, keyCode: 160, down: true, flags: []),
-            DesktopSystemKeyEvent(kind: .key, keyCode: 160, down: false, flags: []),
+            DesktopKeyEvent(kind: .key, keyCode: 160, down: true, flags: []),
+            DesktopKeyEvent(kind: .key, keyCode: 160, down: false, flags: []),
         ])
     }
 

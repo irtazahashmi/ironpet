@@ -369,7 +369,7 @@ final class DesktopAgentTests: XCTestCase {
         let stroke = try XCTUnwrap(try? DesktopKeys.parse("cmd+tab").get())
         screen.during = { [unowned self] _ in
             guard screen.performed.count == 1 else { return }
-            for event in DesktopSystemKeys.sequence(for: stroke) { agent.receive(.key(code: event.keyCode), userData: event.marker) }
+            for event in DesktopKeySequence.events(for: stroke) { agent.receive(.key(code: event.keyCode), userData: event.marker) }
             states.append(agent.state)
             agent.receive(.key(code: 0)) // the user's own key
         }

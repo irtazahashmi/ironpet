@@ -172,6 +172,43 @@ final class DesktopKeysAndActionsTests: XCTestCase {
         XCTAssertEqual(records.map(\.outcome), [.failed])
     }
 
+    // MARK: Part L, keys through the system
+
+    func testAKeyThatCannotBringTheAppToTheFrontPostsNothing() async {
+        ax.frontmost = false
+        ax.activationWorks = false
+        let message = await failure("desktop_key", ["app": "Notes", "key": "cmd+t"])
+        XCTAssertEqual(message, "could not bring Notes to the front to press the key.")
+        XCTAssertTrue(ax.posted.isEmpty)
+        XCTAssertEqual(records.map(\.outcome), [.refused])
+    }
+
+    func testAKeyInTheFrontAppGoesToThePosterAsTheFullSequence() async throws {
+        let poster = FakePoster()
+        ax.keyPoster = poster
+        let out = try await value("desktop_key", ["app": "Notes", "key": "cmd+shift+t"])
+        XCTAssertEqual(out["app"] as? String, "Notes")
+        XCTAssertEqual(poster.sent.first?.map(\.keyCode), [55, 56, 17, 17, 56, 55])
+        XCTAssertTrue(poster.sent.first?.allSatisfy { $0.marker == DesktopInputGuard.ownEventMarker } ?? false)
+    }
+
+    func testCmdTabSetsTheSwitchPendingAndNamesTheSystem() async throws {
+        let poster = FakePoster()
+        ax.keyPoster = poster
+        let out = try await value("desktop_key", ["app": "Notes", "key": "cmd+tab"])
+        XCTAssertEqual(poster.sent.first?.map(\.keyCode), [55, 48, 48, 55])
+        XCTAssertEqual(out["note"] as? String, DesktopSystemKeys.afterNote)
+    }
+
+    func testTypedTextWaitsForTheAppToBeInFront() async {
+        ax.frontmost = false
+        ax.activationWorks = false
+        let result = await service.typeFocused(app: "Notes", text: "hello")
+        guard case .failure(let failure) = result else { return XCTFail("expected a failure") }
+        XCTAssertTrue(failure.message.contains("could not be typed"), failure.message)
+        XCTAssertTrue(ax.typed.isEmpty)
+    }
+
     // MARK: S2 approval by context
 
     func testReturnAsksWhenTheFocusedElementOrWindowSaysSend() async throws {

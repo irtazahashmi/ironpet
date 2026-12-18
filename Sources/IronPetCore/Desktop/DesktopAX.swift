@@ -88,8 +88,10 @@ package protocol DesktopAX: AnyObject {
     func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data?
     /// Brings the app to the front, showing it first when it is hidden.
     func activate(_ app: CaptureApp)
-    /// Key events for the whole system, for the two shortcuts the system handles itself (`DesktopSystemKeys`). Nil when the adapter cannot.
-    var systemKeyPoster: DesktopSystemKeyPoster? { get }
+    /// Key events and typed text for the whole system (the HID stream). Every key goes through it, to whatever app is in front. Nil when the adapter cannot.
+    var keyPoster: DesktopKeyPoster? { get }
+    /// The process that owns the top window at a screen point, found with the system-wide element. Nil when it is not known.
+    func topWindowOwner(at point: DesktopPoint) -> Int32?
     /// Reads the output volume, for the answer of a volume key. Nil when the adapter cannot.
     var volumeReader: DesktopVolumeReader? { get }
     /// The running processes with what choosing among several of one app needs.
@@ -102,18 +104,10 @@ package protocol DesktopAX: AnyObject {
     func window(containing element: DesktopElement) -> DesktopElement?
     /// Whether two handles name the same element. A live adapter hands out a new handle on every read, so identity is not enough there.
     func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool
-    /// Posts the key down and key up to the app's process only, never to the system-wide event stream. False when it could not post.
-    func post(_ stroke: DesktopKeyStroke, to app: CaptureApp) -> Bool
-    /// Types the text into the app's focused element as key events, to the app's process only. False when it could not post.
-    func typeText(_ text: String, to app: CaptureApp) -> Bool
     /// The element's frame in screen points, or a window's. Nil when it has no position or is gone.
     func frame(of element: DesktopElement) -> DesktopRect?
     /// The element of the app under a screen point (an accessibility hit test). Nil when there is none.
     func element(at point: DesktopPoint, in app: CaptureApp) -> DesktopElement?
-    /// Posts the mouse events to the app's process. `failed` when they could not be posted.
-    func post(_ events: [DesktopMouseEvent], to app: CaptureApp) -> DesktopMouseOutcome
-    /// Posts scroll wheel events over a screen point to the app's process.
-    func scroll(_ direction: DesktopScrollDirection, lines: Int, at point: DesktopPoint, to app: CaptureApp) -> DesktopMouseOutcome
     /// The whole text of the element, however long. Nil when it has none or cannot be read. A secure field is never read.
     func textContent(of element: DesktopElement) -> String?
     /// The selection or caret in UTF-16 units of `textContent`. Nil when the element does not say.
@@ -126,7 +120,47 @@ package protocol DesktopAX: AnyObject {
     func selectedText(of element: DesktopElement) -> String?
 }
 
+/// What pressing a key or typing text did.
+package enum DesktopKeyPost: Equatable {
+    case posted
+    /// The app could not be brought to the front, so nothing was posted: a key goes to whatever is in front.
+    case notFront
+    /// The poster refused, or the Mac has none.
+    case failed
+}
+
 extension DesktopAX {
+    /// How long a key waits for the app to come to the front.
+    package static var frontWait: TimeInterval { 0.5 }
+
+    /// Brings the app to the front and waits up to `frontWait` for it to be there. A key or typed text goes to the app in front, so
+    /// this runs before every one. True when the app is in front.
+    package func bringToFront(_ app: CaptureApp) -> Bool {
+        if isFrontmost(app) { return true }
+        activate(app)
+        var waited = 0.0
+        while waited < Self.frontWait {
+            if isFrontmost(app) { return true }
+            Thread.sleep(forTimeInterval: 0.05)
+            waited += 0.05
+        }
+        return isFrontmost(app)
+    }
+
+    /// Presses a key like a keyboard does: the app first comes to the front, then the key events go to the system.
+    package func pressKey(_ stroke: DesktopKeyStroke, in app: CaptureApp) -> DesktopKeyPost {
+        guard let poster = keyPoster else { return .failed }
+        guard bringToFront(app) else { return .notFront }
+        return poster.post(DesktopKeySequence.events(for: stroke)) ? .posted : .failed
+    }
+
+    /// Types text into the app's focused element as key events, after the app has come to the front.
+    package func typeKeys(_ text: String, in app: CaptureApp) -> DesktopKeyPost {
+        guard let poster = keyPoster else { return .failed }
+        guard bringToFront(app) else { return .notFront }
+        return poster.type(text) ? .posted : .failed
+    }
+
     package func pixelPrint(of window: DesktopWindowInfo, app: CaptureApp) -> DesktopPixelPrint? { nil }
     package func textContent(of element: DesktopElement) -> String? { attributes(of: element)?.value }
     package func selectedRange(of element: DesktopElement) -> NSRange? { nil }
@@ -137,7 +171,8 @@ extension DesktopAX {
     package func dateValue(of element: DesktopElement) -> Date? { nil }
     package func setDate(_ date: Date, on element: DesktopElement) -> Bool { false }
     package func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool { a === b }
-    package var systemKeyPoster: DesktopSystemKeyPoster? { nil }
+    package var keyPoster: DesktopKeyPoster? { nil }
+    package func topWindowOwner(at point: DesktopPoint) -> Int32? { nil }
     package var volumeReader: DesktopVolumeReader? { nil }
     package var lastScreenshotProblem: String? { nil }
     package func processInfos() -> [DesktopProcessInfo] {
@@ -181,12 +216,8 @@ package final class IdleDesktopAX: DesktopAX {
     package func isFrontmost(_ app: CaptureApp) -> Bool { false }
     package func activate(_ app: CaptureApp) {}
     package func focusedElement(of app: CaptureApp) -> DesktopElement? { nil }
-    package func post(_ stroke: DesktopKeyStroke, to app: CaptureApp) -> Bool { false }
-    package func typeText(_ text: String, to app: CaptureApp) -> Bool { false }
     package func frame(of element: DesktopElement) -> DesktopRect? { nil }
     package func element(at point: DesktopPoint, in app: CaptureApp) -> DesktopElement? { nil }
-    package func post(_ events: [DesktopMouseEvent], to app: CaptureApp) -> DesktopMouseOutcome { .failed }
-    package func scroll(_ direction: DesktopScrollDirection, lines: Int, at point: DesktopPoint, to app: CaptureApp) -> DesktopMouseOutcome { .failed }
 }
 
 /// What opening an address needs from the system, behind a protocol so tests can drive the service without a browser.
