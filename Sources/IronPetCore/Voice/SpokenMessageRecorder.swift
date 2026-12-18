@@ -254,7 +254,7 @@ package final class SpokenMessageRecorder: ObservableObject {
 
     /// Pauses the reading for the sound being heard, unless this reply already paused itself `selfPauseLimit` times for nothing.
     private func holdSpeech() {
-        guard !holding, replyPauses < DesktopVoiceCut.selfPauseLimit else { return }
+        guard VoiceBargeIn.mayHold(pauses: replyPauses, holding: holding) else { return }
         replyPauses += 1
         holding = true
         pendingChecks = 0
@@ -292,7 +292,7 @@ package final class SpokenMessageRecorder: ObservableObject {
             let text = try? await clip.text()
             let stops: Bool
             var verdict: VoiceGateVerdict?
-            if let self, let text { verdict = await voiceGate.verdict(text); stops = verdict?.stopsReply ?? false } else { stops = false }
+            if let self, let text { verdict = await voiceGate.verdict(text); stops = VoiceBargeIn.gatedStops(verdictStopsReply: verdict?.stopsReply ?? false) } else { stops = false }
             guard let self, current == generation, token == holdToken, holding, state == .listening else { return }
             pendingChecks -= 1
             if let text, let verdict {

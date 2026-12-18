@@ -151,7 +151,9 @@ final class DesktopAgentController {
     /// Reads replies aloud with the voice mode's voice, speed and output device.
     private let voice = SpeechPlayer()
     /// Goes quiet at the first sound of the user's voice, resumes when no words follow.
-    private var voiceCut = DesktopVoiceCut()
+    private lazy var bargeIn = DesktopBargeInDriver(
+        player: VoiceBargePlayer(voice: voice), chat: ChatBargeAdapter(sharing: sharing),
+        log: { Self.log.notice("\($0)") })
     /// The mode turned on or off. The app uses it so that voice mode and desktop mode never both hold the microphone.
     var onModeChange: (Bool) -> Void = { _ in }
     /// Voice mode holds the microphone, so desktop mode turns off.
@@ -260,7 +262,7 @@ final class DesktopAgentController {
         model.onCloseCard = { [weak self] in self?.cardClosed() }
         ink.onMessageClosed = { [weak self] marksLeft in self?.messageClosed(marksLeft) }
         agent.onBargeIn = { [weak self] in
-            self?.voiceCut.confirmed()
+            self?.bargeIn.confirmed()
             self?.voice.stop()
             self?.sharing.userWordsHeard(isEcho: false)
         }
@@ -735,6 +737,14 @@ final class DesktopAgentController {
         session.onAnswer = { [weak self] words in self?.sentence(words, heardAt: Date()) }
         session.onCaption = { [weak self] words in self?.model.detail = words }
         session.onFirstWords = { [weak self] in self?.sharing.userWordsHeard(isEcho: false) }
+        session.onPartial = { [weak self] text, echoLikely, chunkStart, decodeEnd in
+            guard let self else { return }
+            let before = self.bargeIn.timing
+            self.bargeIn.partial(text, echoLikely: echoLikely, chunkStart: chunkStart, decodeEnd: decodeEnd)
+            if let stopped = self.bargeIn.timing, stopped != before {
+                self.timing.add("barge-in", ms: Double(stopped.totalMs), note: "recognition \(stopped.recognitionMs) ms, echo check \(stopped.echoCheckMs) ms, stop \(stopped.stopMs) ms")
+            }
+        }
         session.onSpeechEnd = { [weak self] in self?.speechEnded() }
         session.onFinish = { [weak self] result in self?.liveFinished(result) }
         return session
@@ -838,17 +848,7 @@ final class DesktopAgentController {
     /// The first sound of his voice pauses the reply within one mic chunk. Words that follow stop it for good (`onBargeIn`). No words
     /// resume it after 0.6 s. If the speakers keep pausing it, the cut gives up for this reply and says so in the log.
     private func cutVoice(rms: Float, seconds: Double) {
-        let wasDisabled = voiceCut.disabled
-        switch voiceCut.feed(rms: rms, seconds: seconds, voicePlaying: voice.isPlayingAudio || chatVoice.isPlaying()) {
-        case .pause: voice.pause(); sharing.voiceCutPaused()
-        case .resume: voice.resume(); sharing.voiceCutResumed()
-        case .none: break
-        }
-        if voiceCut.disabled, !wasDisabled {
-            Self.log.notice("Voice cut gave up for this reply: the reply paused itself \(DesktopVoiceCut.selfPauseLimit) times with no words after it, so its own sound reaches the microphone (level \(String(format: "%.3f", rms)))")
-            voice.resume()
-            chatVoice.resume()
-        }
+        bargeIn.sound(rms: rms, seconds: seconds)
     }
 
     /// The loudness of a chunk, for the avatar's ring. At most about 30 times a second, and only while the microphone is open.
@@ -1828,4 +1828,26 @@ final class DesktopAgentController {
         }
         Self.log.notice("Desktop agent debug entry on: post com.ironpet.desktop-agent.run with a transcript, or com.ironpet.desktop-agent.live with the path of a 16 kHz WAV.")
     }
+}
+
+/// The helper's own voice for the barge-in.
+@MainActor
+private final class VoiceBargePlayer: DesktopBargePlayer {
+    private let voice: SpeechPlayer
+    init(voice: SpeechPlayer) { self.voice = voice }
+    var isPlaying: Bool { voice.isPlayingAudio }
+    func pause() { voice.pause() }
+    func resume() { voice.resume() }
+    func stop() { voice.stop() }
+}
+
+/// The chat's read-aloud for the barge-in. The stop goes through `ChatVoiceSharing.userWordsHeard`, the chat's owner call.
+@MainActor
+private final class ChatBargeAdapter: DesktopBargeChat {
+    private unowned let sharing: ChatVoiceSharing
+    init(sharing: ChatVoiceSharing) { self.sharing = sharing }
+    var isPlaying: Bool { sharing.link.isPlaying() }
+    func pause() { sharing.voiceCutPaused() }
+    func resume() { sharing.voiceCutResumed() }
+    func userWordsHeard() { sharing.userWordsHeard(isEcho: false) }
 }
