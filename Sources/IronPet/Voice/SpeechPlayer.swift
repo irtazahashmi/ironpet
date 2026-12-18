@@ -111,6 +111,8 @@ final class SpeechPlayer: ObservableObject {
     }
 
     private func drain() async {
+        var played = false
+        var firstTextFailure: OnDeviceSpeechError?
         while !queued.isEmpty {
             let piece = queued.removeFirst()
             speakingID = piece.id
@@ -124,6 +126,11 @@ final class SpeechPlayer: ObservableObject {
                 echoLines.append(DesktopEchoGuard.shared.began(piece.text))
                 phase = .playing
                 try await playClip(audio)
+                played = true
+            } catch let error as OnDeviceSpeechError where error.isTextFailure {
+                // The model could not read this piece. The pieces behind it may still be readable.
+                NSLog("ironpet: speech skipped a piece of %d characters: %@", piece.text.count, error.localizedDescription)
+                firstTextFailure = firstTextFailure ?? error
             } catch is CancellationError {
                 // A stop ends the loop. A piece whose synthesis was cut short is skipped.
                 if Task.isCancelled { return }
@@ -139,6 +146,7 @@ final class SpeechPlayer: ObservableObject {
         guard !Task.isCancelled else { return }
         draining = nil
         finish()
+        if !played, let firstTextFailure { onFailure?(firstTextFailure.localizedDescription) }
     }
 
     /// Reads `markdown` and returns once it has been spoken, for spoken job updates. Throws what the
@@ -215,12 +223,26 @@ final class SpeechPlayer: ObservableObject {
     private func read(_ chunks: [String]) async throws {
         let reader = SpeechProducer(synthesize: synthesize).reader(for: chunks)
         self.reader = reader
+        var played = false
+        var firstTextFailure: OnDeviceSpeechError?
         while true {
             try Task.checkCancellation()
-            guard let audio = try await reader.next() else { return }
+            let audio: Data?
+            do {
+                audio = try await reader.next()
+            } catch let error as OnDeviceSpeechError where error.isTextFailure {
+                NSLog("ironpet: speech skipped a chunk: %@", error.localizedDescription)
+                firstTextFailure = firstTextFailure ?? error
+                continue
+            }
+            guard let audio else {
+                if !played, let firstTextFailure { throw firstTextFailure }
+                return
+            }
             try Task.checkCancellation()
             phase = .playing
             try await playClip(audio)
+            played = true
         }
     }
 
@@ -235,6 +257,13 @@ final class SpeechPlayer: ObservableObject {
     private func endEchoLines() {
         DesktopEchoGuard.shared.ended(echoLines)
         echoLines = []
+    }
+}
+
+private extension OnDeviceSpeechError {
+    var isTextFailure: Bool {
+        if case .textFailed = self { return true }
+        return false
     }
 }
 

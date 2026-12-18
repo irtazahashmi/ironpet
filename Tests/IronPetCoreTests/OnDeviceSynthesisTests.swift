@@ -26,7 +26,7 @@ final class OnDeviceSynthesisTests: XCTestCase {
 
     func testEmojiURLAndCodeAreRemoved() {
         let text = "Done \u{1F389} see https://example.com/a?b=1 and `rm -rf x`, then ```swift\nlet x = 1\n``` it\u{2019}s \u{4F60}\u{597D} fine."
-        XCTAssertEqual(OnDeviceSynthesis.prepare(text), "Done see and , then it's fine.")
+        XCTAssertEqual(OnDeviceSynthesis.prepare(text), "Done see and, then it's fine.")
     }
 
     func testPiecesWithNothingToSayAreDropped() {
@@ -61,7 +61,20 @@ final class OnDeviceSynthesisTests: XCTestCase {
             _ = try await OnDeviceSynthesis.speak("Alpha one here.", limit: 50, synthesize: { _ in throw Boom() }, healthCheck: {})
             XCTFail("expected a throw")
         } catch {
-            XCTAssertEqual(error as? OnDeviceSpeechError, .failed("a piece of 15 characters could not be spoken: postAlbert failed"))
+            XCTAssertEqual(error as? OnDeviceSpeechError, .textFailed("a piece of 15 characters could not be spoken: postAlbert failed"))
+        }
+    }
+
+    func testTheTextFailureStillReadsAsAnOnDeviceVoiceFailure() {
+        XCTAssertTrue(OnDeviceSpeechError.textFailed("x").errorDescription?.hasPrefix("On-device voice failed:") == true)
+    }
+
+    func testTextWithNothingToReadIsATextFailure() async {
+        do {
+            _ = try await OnDeviceSynthesis.speak("`~/a/b.swift`", limit: 50, synthesize: { _ in Data() }, healthCheck: {})
+            XCTFail("expected a throw")
+        } catch {
+            XCTAssertEqual(error as? OnDeviceSpeechError, .textFailed("There is nothing to read aloud in this text."))
         }
     }
 

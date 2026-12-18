@@ -22,7 +22,7 @@ final class SpeechTextTests: XCTestCase {
         > Run the tests again.
         """
         let spoken = SpeechText.spokenBlocks(of: reply)
-        XCTAssertEqual(spoken, ["Fixed it.", "The build was failing because of Package.swift.", "Run the tests again."])
+        XCTAssertEqual(spoken, ["Fixed it.", "The build was failing because of.", "Run the tests again."])
     }
 
     func testListItemsGetAPause() {
@@ -70,6 +70,55 @@ final class SpeechTextTests: XCTestCase {
     func testCodeOnlyReplyHasNothingToSay() {
         XCTAssertEqual(SpeechText.chunks(of: "```\nls -la\n```"), [])
         XCTAssertEqual(SpeechText.chunks(of: "   "), [])
+    }
+
+    // MARK: Paths, links and code are not read
+
+    func testAPathInBackticksIsLeftOutWithNoSpaceBeforeTheFullStop() {
+        let reply = "The error comes from `~/Projects/x/Foo.swift:85`."
+        XCTAssertEqual(SpeechText.chunks(of: reply), ["The error comes from."])
+        XCTAssertEqual(stream([reply]), ["The error comes from."])
+        XCTAssertEqual(stream(reply.map(String.init)), ["The error comes from."])
+    }
+
+    func testBareLinksAndPathsAreLeftOutButSlashedWordsStay() {
+        let removed = [
+            "PR 6184 is at github.ol.example.net/org/repo/pull/6184.": "PR 6184 is at.",
+            "See www.example.com/x.": "See.",
+            "Run /usr/local/bin.": "Run.",
+            "Run ./scripts/install.sh now.": "Run now.",
+            "Open Sources/IronPet/Voice/SpeechPlayer.swift now.": "Open now.",
+            "It fails at Foo.swift:85:3.": "It fails at.",
+            "It fails (Foo.swift:85).": "It fails.",
+        ]
+        for (reply, expected) in removed {
+            XCTAssertEqual(SpeechText.chunks(of: reply), [expected], reply)
+            XCTAssertEqual(stream(reply.map(String.init)), [expected], reply)
+        }
+        for reply in ["Use and/or here.", "It speaks TCP/IP today.", "Open 24/7 daily."] {
+            XCTAssertEqual(SpeechText.chunks(of: reply), [reply])
+        }
+    }
+
+    func testCodeInBackticksIsReadOnlyWhenItIsShortProse() {
+        XCTAssertEqual(SpeechText.chunks(of: "Turn on `Desktop control` in Settings."), ["Turn on Desktop control in Settings."])
+        for code in ["Package.swift", "snake_case_name", "git push --force", "a1b2c3d", "https://x.y/z", "", "one two three four five"] {
+            XCTAssertEqual(SpeechText.chunks(of: "Look at `\(code)` now."), ["Look at now."], code)
+        }
+    }
+
+    func testMarkdownLinksKeepOnlyTheirText() {
+        XCTAssertEqual(SpeechText.chunks(of: "Read [the PR](github.com/a/b/pull/1) now."), ["Read the PR now."])
+        XCTAssertEqual(SpeechText.chunks(of: "Read [docs](https://x.y/z) now."), ["Read docs now."])
+    }
+
+    func testNothingWithoutALetterOrDigitIsSpoken() {
+        let reply = "See:\n\n- `~/a/b.swift`\n- Done"
+        XCTAssertEqual(SpeechText.spokenBlocks(of: reply), ["See:", "Done."])
+        XCTAssertEqual(SpeechText.chunks(of: reply), ["See:", "Done."])
+        XCTAssertEqual(stream([reply]), ["See:", "Done."])
+        XCTAssertEqual(SpeechText.completeSentences("`~/a/b.swift`.\n", final: true).sentences, [])
+        XCTAssertEqual(SpeechText.chunks(of: "`~/a/b.swift`"), [])
     }
 
     // MARK: The reply as it streams in
