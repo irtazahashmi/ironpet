@@ -11,11 +11,13 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
     private let key: @Sendable () -> String?
     private let transport: DesktopModelTransport
     private let reporter: DesktopUsageReporter?
+    private let stall: DesktopStallGuard
 
     /// `key` is read for every turn. `reporter` records each request's tokens, also when it is dropped or fails.
     package init(model: String = AnthropicDesktopProvider.defaultModel, key: @escaping @Sendable () -> String?, transport: DesktopModelTransport,
-                reporter: DesktopUsageReporter? = nil) {
+                reporter: DesktopUsageReporter? = nil, stall: DesktopStallGuard = DesktopStallGuard()) {
         self.reporter = reporter
+        self.stall = stall
         self.model = model
         self.key = key
         self.transport = transport
@@ -115,38 +117,9 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
         let request = DesktopHTTPRequest(url: Self.endpoint,
                                          headers: ["content-type": "application/json", "x-api-key": key, "anthropic-version": Self.version],
                                          body: try body(history: history, screen: screen, system: system, tools: tools))
-        let start = Date()
-        let answer = try await transport.stream(request)
-        let headers = Date().timeIntervalSince(start)
-        guard answer.status == 200 else {
-            var text = ""
-            do { for try await line in answer.lines { text += line; if text.count > 2_000 { break } } } catch {}
-            throw DesktopProviderError("Anthropic HTTP \(answer.status): \(AnthropicStream.errorMessage(in: text) ?? String(text.prefix(300)))")
-        }
-        var reader = AnthropicStream(start: start)
-        var calls: [DesktopToolCall] = []
-        var firstCall: TimeInterval?
-        var held: [DesktopToolCall] = []
-        do {
-            for try await line in answer.lines {
-                try Task.checkCancellation()
-                for event in try reader.feed(line) {
-                    guard case .toolCall(let call) = event else { continue }
-                    if firstCall == nil { firstCall = Date().timeIntervalSince(start) }
-                    calls.append(call)
-                    if !held.isEmpty || DesktopAgentTools.afterStream.contains(call.name) { held.append(call) } else { _ = await run(call) }
-                }
-            }
-        } catch {
-            // A stopped, dropped or failed stream is paid for up to what the provider had reported.
-            reporter?.report(provider: "anthropic", model: model, duration: Date().timeIntervalSince(start), usage: reader.usage)
-            throw error
-        }
-        reporter?.report(provider: "anthropic", model: model, duration: Date().timeIntervalSince(start), usage: reader.usage)
-        for call in held { _ = await run(call) }
-        return DesktopTurn(text: reader.text, calls: calls, stopReason: reader.stopReason, headers: headers, firstCall: firstCall,
-                           total: Date().timeIntervalSince(start), usage: reader.usage.isEmpty ? nil : reader.usage,
-                           cost: reporter?.cost(provider: "anthropic", model: model, usage: reader.usage), firstToken: reader.firstToken)
+        return try await DesktopStreamTurn(name: "Anthropic", providerID: "anthropic", model: model, transport: transport, reporter: reporter,
+                                           stall: stall, classifier: .anthropic, errorMessage: { AnthropicStream.errorMessage(in: $0) })
+            .run(request, reader: { AnthropicStream(start: $0) }, run: run)
     }
 }
 

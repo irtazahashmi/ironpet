@@ -15,9 +15,18 @@ package struct DesktopStepRecord: Equatable, Sendable {
     /// Seconds spent taking the picture and the screen text for the next request.
     package var picture: TimeInterval
     package var usage: DesktopUsage?
+    /// Seconds from sending the request to the first line of any kind, a ping included.
+    package var firstByte: TimeInterval?
+    /// Seconds from the first line to the end of the stream.
+    package var streamTime: TimeInterval?
+    /// The tries of the request. More than one means the stream stalled.
+    package var attempts: [DesktopAttempt]
 
     package init(step: Int, firstToken: TimeInterval?, model: TimeInterval, actions: TimeInterval, settle: TimeInterval, picture: TimeInterval,
-                 usage: DesktopUsage?) {
+                 usage: DesktopUsage?, firstByte: TimeInterval? = nil, streamTime: TimeInterval? = nil, attempts: [DesktopAttempt] = []) {
+        self.firstByte = firstByte
+        self.streamTime = streamTime
+        self.attempts = attempts
         self.step = step
         self.firstToken = firstToken
         self.model = model
@@ -27,10 +36,12 @@ package struct DesktopStepRecord: Equatable, Sendable {
         self.usage = usage
     }
 
-    /// "Step 3: first token 0.58 s, model 1.21 s, actions 0.31 s, settle 0.42 s, picture 0.06 s, input 640, cache read 7,912, cache write 702, output 85"
+    /// "Step 3: first byte 0.41 s, first token 0.58 s, stream 0.80 s, model 1.21 s, actions 0.31 s, settle 0.42 s, picture 0.06 s, input 640, cache read 7,912, cache write 702, output 85"
     package var line: String {
+        let byte = firstByte.map { "first byte \(Self.seconds($0))" } ?? "first byte not reported"
         let first = firstToken.map { "first token \(Self.seconds($0))" } ?? "first token not reported"
-        var parts = [first, "model \(Self.seconds(model))", "actions \(Self.seconds(actions))", "settle \(Self.seconds(settle))",
+        let stream = streamTime.map { "stream \(Self.seconds($0))" } ?? "stream not reported"
+        var parts = [byte, first, stream, "model \(Self.seconds(model))", "actions \(Self.seconds(actions))", "settle \(Self.seconds(settle))",
                      "picture \(Self.seconds(picture))"]
         if let usage, !usage.isEmpty {
             // A token field the provider does not report is left out, not shown as 0 (OpenAI has no cache write).
@@ -42,6 +53,25 @@ package struct DesktopStepRecord: Equatable, Sendable {
             parts.append("tokens not reported")
         }
         return "Step \(step): " + parts.joined(separator: ", ")
+    }
+
+    /// One line per stalled try: "Stall: Anthropic, attempt 1, no answer for 8.0 s, retried". The last try says "gave up" when it stalled too.
+    /// A try that stalled after calls ran says "Stall after 2 actions ran; kept them, no retry". A try with no usage adds "usage not reported".
+    package func stallLines(provider: String) -> [String] {
+        var lines: [String] = []
+        for (index, attempt) in attempts.enumerated() {
+            guard let stalled = attempt.stalled else { continue }
+            let last = index == attempts.count - 1
+            var line: String
+            if attempt.ran > 0 {
+                line = "Stall after \(attempt.ran) action\(attempt.ran == 1 ? "" : "s") ran; kept them, no retry"
+            } else {
+                line = "Stall: \(provider), attempt \(index + 1), no answer for \(String(format: "%.1f s", stalled.waited)), \(last ? "gave up" : "retried")"
+            }
+            if attempt.usage == nil { line += ", usage not reported" }
+            lines.append(line)
+        }
+        return lines
     }
 
     private static func seconds(_ value: TimeInterval) -> String { String(format: "%.2f s", value) }

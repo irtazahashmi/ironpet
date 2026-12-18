@@ -197,7 +197,7 @@ final class DesktopAgentTests: XCTestCase {
         provider = FakeProvider([[call("press", ["id": 2])], [done("Cancelled the dialog.")]])
         _ = await run("close the dialog")
         XCTAssertEqual(stepLines.count, 2, "two model turns, two lines: \(stepLines)")
-        XCTAssertTrue(stepLines[0].hasPrefix("Step 1: first token not reported, model "), stepLines[0])
+        XCTAssertTrue(stepLines[0].hasPrefix("Step 1: first byte not reported, first token not reported, stream not reported, model "), stepLines[0])
         XCTAssertTrue(stepLines[1].hasPrefix("Step 2: "), stepLines[1])
         XCTAssertTrue(stepLines[0].hasSuffix("tokens not reported"), "the fake provider reports no tokens: \(stepLines[0])")
         let steps = agent.activity.entries(at: Date()).first?.steps.map(\.line)

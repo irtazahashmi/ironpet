@@ -81,6 +81,12 @@ package struct DesktopTurn: @unchecked Sendable {
     package var cost: Double?
     /// Reasoning items to pass back with the next request, as raw JSON text. Empty for the providers that keep none.
     package var opaque: [String] = []
+    /// Seconds from sending the request to the first line of any kind, a ping included. Nil when no line arrived.
+    package var firstByte: TimeInterval?
+    /// Seconds from the first line to the end of the stream.
+    package var streamTime: TimeInterval?
+    /// Each try of the request, in order. One try unless the stream stalled.
+    package var attempts: [DesktopAttempt] = []
 
     /// A copy that carries reasoning items to pass back with the next request.
     package func withOpaque(_ items: [String]) -> DesktopTurn {
@@ -104,9 +110,21 @@ package struct DesktopTurn: @unchecked Sendable {
 }
 
 package struct DesktopProviderError: LocalizedError, Equatable {
+    package static let stalledMessage = "The model stopped answering. Say continue to try again."
+
     package var message: String
+    /// Set when the stream stalled on every try. The tries say how long each waited.
+    package var attempts: [DesktopAttempt] = []
     package init(_ message: String) { self.message = message }
     package var errorDescription: String? { message }
+
+    package static func stalled(attempts: [DesktopAttempt]) -> DesktopProviderError {
+        var error = DesktopProviderError(stalledMessage)
+        error.attempts = attempts
+        return error
+    }
+
+    package var isStall: Bool { !attempts.isEmpty && message == Self.stalledMessage }
 }
 
 /// A model that drives the desktop. `turn` sends the history and streams the answer. It calls `run` for each tool call the moment

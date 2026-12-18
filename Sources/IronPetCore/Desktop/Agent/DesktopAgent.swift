@@ -34,6 +34,7 @@ package struct DesktopAgentResult: Equatable {
     package enum Early: Equatable {
         case noProgress(why: String)
         case error(message: String)
+        case modelStalled
     }
 
     package enum Shortfall: String, Equatable { case partial, wrongResult, notFound }
@@ -1015,6 +1016,18 @@ package final class DesktopAgent {
                 return ending(.stopped, path: path, lastText: lastText)
             } catch {
                 if stopped { return ending(.stopped, path: path, lastText: lastText) }
+                if let failure = error as? DesktopProviderError, failure.isStall {
+                    // Both tries stalled. The step still gets its record, so the Helper log shows what waited and for how long.
+                    let paid = failure.attempts.compactMap(\.cost).reduce(0, +)
+                    if paid > 0 { costSeen = true; costTotal += paid; noteTaskCost(cost: paid, tokens: nil) }
+                    var record = DesktopStepRecord(step: turn, firstToken: nil, model: failure.attempts.reduce(0) { $0 + $1.waited }, actions: 0, settle: 0,
+                                                   picture: 0, usage: nil, attempts: failure.attempts)
+                    record.actions = actionSeconds
+                    for line in record.stallLines(provider: provider.name) { activity.action(line); writeLog(line) }
+                    activity.step(record)
+                    writeLog(record.line)
+                    return ending(.stalled, path: path, lastText: lastText)
+                }
                 return ending(.failure(error.localizedDescription), path: path, lastText: lastText)
             }
             lastPrompt = outcome.usage?.prompt
@@ -1028,7 +1041,8 @@ package final class DesktopAgent {
             noteTaskCost(cost: outcome.cost, tokens: outcome.usage?.prompt)
             // One record per model step, written when the step ends however it ends. Settle and picture are filled in as they are known.
             var record = DesktopStepRecord(step: turn, firstToken: outcome.firstToken, model: outcome.total, actions: 0, settle: 0, picture: 0,
-                                           usage: outcome.usage)
+                                           usage: outcome.usage, firstByte: outcome.firstByte, streamTime: outcome.streamTime, attempts: outcome.attempts)
+            for line in record.stallLines(provider: provider.name) { activity.action(line); writeLog(line) }
             defer {
                 record.actions = actionSeconds
                 activity.step(record)
@@ -1183,12 +1197,14 @@ package final class DesktopAgent {
         case .stopped: kind = .stopped; why = "you stopped it"
         case .stuck(let because): kind = .failed; why = because
         case .failure(let message): kind = .failed; why = message
+        case .stalled: kind = .failed; why = "the model stopped answering"
         }
         endReason = {
             switch reason {
             case .stopped: return stopReason.isEmpty ? "stopped" : stopReason
             case .stuck(let because): return because
             case .failure: return "provider error"
+            case .stalled: return "model stalled"
             }
         }()
         if made {
@@ -1200,6 +1216,7 @@ package final class DesktopAgent {
         case .stopped: result.stopper = stoppedBy
         case .stuck(let because): result.early = .noProgress(why: because)
         case .failure(let message): result.early = .error(message: message)
+        case .stalled: result.early = .modelStalled
         }
         return result
     }

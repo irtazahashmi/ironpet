@@ -15,6 +15,8 @@ package enum DesktopEndReason: Equatable {
     case noProgress(why: String)
     /// The model, the screen or the key failed. `message` says what.
     case error(message: String)
+    /// The model's stream stalled on both tries.
+    case modelStalled
     case declined
     /// The user, or the main assistant, ended the task.
     case stopped(by: DesktopTask.Stopper)
@@ -59,6 +61,7 @@ package struct DesktopRequestOutcome: Equatable {
             switch (result.early, result.shortfall) {
             case (.noProgress(let why)?, _): self.init(reason: .noProgress(why: why), check: result.check, summary: summary)
             case (.error(let message)?, _): self.init(reason: .error(message: message), check: result.check, summary: summary)
+            case (.modelStalled?, _): self.init(reason: .modelStalled, check: .notRun, summary: summary)
             case (nil, .partial?): self.init(reason: .done(.partial), check: result.check, summary: summary)
             case (nil, .wrongResult?): self.init(reason: .done(.wrongResult), check: result.check, summary: summary)
             case (nil, .notFound?): self.init(reason: .done(.notFound), check: result.check, summary: summary)
@@ -102,6 +105,7 @@ package struct DesktopRequestOutcome: Equatable {
             DesktopRequestOutcome(reason: .moneyLimit(10), check: .notRun, summary: ""),
             DesktopRequestOutcome(reason: .noProgress(why: "the same action ran three times"), check: .notRun, summary: "2 of 5 done."),
             DesktopRequestOutcome(reason: .error(message: "The key is missing."), check: .notRun, summary: ""),
+            DesktopRequestOutcome(reason: .modelStalled, check: .notRun, summary: ""),
             DesktopRequestOutcome(reason: .declined, check: .notRun, summary: ""),
             DesktopRequestOutcome(reason: .handedOver("Ghost"), check: .notRun, summary: ""),
             DesktopRequestOutcome(reason: .question("Which profile?"), check: .notRun, summary: ""),
@@ -167,6 +171,8 @@ package struct DesktopEndNotice: Equatable {
         case .error(let message):
             let lead = "Stopped because of an error: "
             return failure(said.hasPrefix(lead) ? said : lead + message + (said.isEmpty || said == message ? "" : " " + said))
+        case .modelStalled:
+            return failure(DesktopProviderError.stalledMessage)
         case .declined:
             return silent("Cancelled: you said no.")
         case .stopped(let by):

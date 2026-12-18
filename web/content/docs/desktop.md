@@ -145,13 +145,15 @@ Each request that made a model step shows what it cost under its words: "Cost so
 Under the actions of a request, each model step has one line in small type, and the same line goes to the log:
 
 ```
-Step 3: first token 0.58 s, model 1.21 s, actions 0.31 s, settle 0.42 s, picture 0.06 s, input 640, cache read 7,912, cache write 702, output 85
+Step 3: first byte 0.41 s, first token 0.58 s, stream 0.80 s, model 1.21 s, actions 0.31 s, settle 0.42 s, picture 0.06 s, input 640, cache read 7,912, cache write 702, output 85
 ```
 
+- First byte is the time from sending the request to the first line of any kind, a keep-alive ping included. Stream is the time from that first line to the end of the stream. A step that did not report them says "not reported".
 - First token is the time from sending the request to the first streamed word or tool input. The ChatGPT plan does not report it, and the line says so.
 - Model is the time to the end of the stream. Actions is the sum of the time spent inside the step's actions. The helper runs a call while the model still streams the next one, so the two overlap and do not add up.
 - Settle is the wait for the screen to stop changing after the actions. Picture is the time to take the picture and the screen text for the next request.
 - The counts are what the provider reported. Input is the part of the prompt that was not cached. Step 1 writes the cache (cache write is large) and later steps read it (cache read is large, cache write small). A step with cache read 0 after step 1 means the cache missed.
+- A stalled model stream is cut. The model sends no answer event for 8 seconds, or 30 seconds inside a thinking block, and the helper counts that as a stall. Pings do not count as answers. Before any action of the request has run, the helper sends the identical request once more and the log says "Stall: Anthropic, attempt 1, no answer for 8.0 s, retried". After an action ran, a retry would run it twice, so the step keeps what completed and the log says "Stall after 2 actions ran; kept them, no retry". When the retry stalls too, the log says "Stall: Anthropic, attempt 2, no answer for 8.0 s, gave up". Each try's tokens are counted once, and a try that reported none says "usage not reported".
 - The lines hold numbers only, never your words, a label or picture data. `desktop_activity` does not carry them. A request keeps its newest 120.
 
 ### System keys
@@ -335,6 +337,7 @@ Every request that was asked ends with a card by the flame, and the line is said
 | Stopped by the main assistant | "Stopped by the main assistant." | The same line |
 | You said no | "Cancelled: you said no." | Nothing |
 | Passed to the main assistant | "Passed to the assistant's name." | Nothing, its answer is read aloud |
+| The model stopped answering twice | "The model stopped answering. Say continue to try again." | The same line |
 | Desktop mode turned off by a call, a meeting or the locked screen | Why it turned off | The same line |
 
 A fast-path command checks itself too. A scroll or a shortcut must change the screen, "open" must bring the app or folder to the front, and "type" must show the text in the focused field. A command that cannot be seen, such as copy or a media key, ends with "Copied, but I could not check it on screen." and a failed check ends with "Not done: " and what is wrong. A request never ends with a bare "Done." unless it was checked. The Helper log shows the same text as the card.
@@ -396,7 +399,7 @@ Every request writes one table to the log, with a row per step (listen, transcri
 log show --last 5m --predicate 'subsystem == "com.ironpet" && category == "desktop-agent"'
 ```
 
-Each model step also writes its step line, as shown under Helper log. The table has the rows `settle` (how the wait for the screen ended), `screen` (the size of the picture) and `model turn N headers` and `stream end` for each step.
+A debug build reproduces a stall when it starts with `IRONPET_DESKTOP_STALL=first` (no line at all) or `IRONPET_DESKTOP_STALL=after:20` (stops after 20 lines). Each model step also writes its step line, as shown under Helper log. The table has the rows `settle` (how the wait for the screen ended), `screen` (the size of the picture) and `model turn N headers` and `stream end` for each step.
 
 When earlier requests are sent along, the table has one more row, `conversation`, with how many. It holds only that count.
 

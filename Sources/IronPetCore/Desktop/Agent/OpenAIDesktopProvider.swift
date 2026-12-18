@@ -12,11 +12,13 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
     private let key: @Sendable () -> String?
     private let transport: DesktopModelTransport
     private let reporter: DesktopUsageReporter?
+    private let stall: DesktopStallGuard
 
     /// `key` is read for every turn. `reporter` records each request's tokens, also when it is dropped or fails.
     package init(model: String = OpenAIDesktopProvider.defaultModel, key: @escaping @Sendable () -> String?, transport: DesktopModelTransport,
-                reporter: DesktopUsageReporter? = nil) {
+                reporter: DesktopUsageReporter? = nil, stall: DesktopStallGuard = DesktopStallGuard()) {
         self.reporter = reporter
+        self.stall = stall
         self.model = model
         self.key = key
         self.transport = transport
@@ -95,41 +97,9 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
         let request = DesktopHTTPRequest(url: Self.endpoint,
                                          headers: ["content-type": "application/json", "authorization": "Bearer \(key)"],
                                          body: try body(history: history, screen: screen, system: system, tools: tools))
-        let start = Date()
-        let answer = try await transport.stream(request)
-        let headers = Date().timeIntervalSince(start)
-        guard answer.status == 200 else {
-            var text = ""
-            do { for try await line in answer.lines { text += line; if text.count > 2_000 { break } } } catch {}
-            throw DesktopProviderError("OpenAI HTTP \(answer.status): \(OpenAIResponsesStream.errorMessage(in: text) ?? String(text.prefix(300)))")
-        }
-        var reader = OpenAIResponsesStream(start: start)
-        var calls: [DesktopToolCall] = []
-        var firstCall: TimeInterval?
-        var held: [DesktopToolCall] = []
-        func execute(_ finished: [DesktopToolCall]) async {
-            for call in finished {
-                if firstCall == nil { firstCall = Date().timeIntervalSince(start) }
-                calls.append(call)
-                if !held.isEmpty || DesktopAgentTools.afterStream.contains(call.name) { held.append(call) } else { _ = await run(call) }
-            }
-        }
-        do {
-            for try await line in answer.lines {
-                try Task.checkCancellation()
-                await execute(try reader.feed(line))
-            }
-        } catch {
-            reporter?.report(provider: "openai", model: model, duration: Date().timeIntervalSince(start), usage: reader.usage)
-            throw error
-        }
-        reporter?.report(provider: "openai", model: model, duration: Date().timeIntervalSince(start), usage: reader.usage)
-        await execute(reader.finish())
-        for call in held { _ = await run(call) }
-        return DesktopTurn(text: reader.text, calls: calls, stopReason: reader.stopReason, headers: headers, firstCall: firstCall,
-                           total: Date().timeIntervalSince(start), usage: reader.usage.isEmpty ? nil : reader.usage,
-                           cost: reporter?.cost(provider: "openai", model: model, usage: reader.usage), firstToken: reader.firstToken)
-            .withOpaque(reader.opaque)
+        return try await DesktopStreamTurn(name: "OpenAI", providerID: "openai", model: model, transport: transport, reporter: reporter,
+                                           stall: stall, classifier: .openai, errorMessage: { OpenAIResponsesStream.errorMessage(in: $0) })
+            .run(request, reader: { OpenAIResponsesStream(start: $0) }, run: run)
     }
 }
 

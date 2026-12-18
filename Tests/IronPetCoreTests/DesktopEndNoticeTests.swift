@@ -27,6 +27,7 @@ final class DesktopEndNoticeTests: XCTestCase {
         XCTAssertEqual(notice(.noProgress(why: "the same click ran three times."), .notRun, "2 of 5 done.").text,
                        "Stopped because nothing changed on screen: the same click ran three times. 2 of 5 done.")
         XCTAssertEqual(notice(.error(message: "The key is missing.")).text, "Stopped because of an error: The key is missing.")
+        XCTAssertEqual(notice(.modelStalled), DesktopEndNotice(text: "The model stopped answering. Say continue to try again.", spoken: "The model stopped answering. Say continue to try again.", kind: .failure, closable: true))
         XCTAssertEqual(notice(.declined), DesktopEndNotice(text: "Cancelled: you said no.", spoken: nil, kind: .notice, closable: true))
         XCTAssertEqual(notice(.handedOver("Ghost")), DesktopEndNotice(text: "Passed to Ghost.", spoken: nil, kind: .notice, closable: true))
         XCTAssertEqual(notice(.question("Which one?")), DesktopEndNotice(text: "Which one?", spoken: "Which one?", kind: .question, closable: true))
@@ -62,6 +63,7 @@ final class DesktopEndNoticeTests: XCTestCase {
             case .moneyLimit: return "moneyLimit"
             case .noProgress: return "noProgress"
             case .error: return "error"
+            case .modelStalled: return "modelStalled"
             case .declined: return "declined"
             case .stopped: return "stopped"
             case .modeOff: return "modeOff"
@@ -69,7 +71,7 @@ final class DesktopEndNoticeTests: XCTestCase {
             case .question: return "question"
             }
         }
-        XCTAssertEqual(Set(DesktopRequestOutcome.examples.map { covered($0.reason) }).count, 10)
+        XCTAssertEqual(Set(DesktopRequestOutcome.examples.map { covered($0.reason) }).count, 11)
         for example in DesktopRequestOutcome.examples {
             let made = DesktopEndNotice.make(for: example)
             XCTAssertFalse(made.text.isEmpty)

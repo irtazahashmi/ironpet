@@ -5,7 +5,8 @@ import XCTest
 @MainActor
 final class DesktopStepRecordTests: XCTestCase {
     private func record(_ step: Int = 3, firstToken: TimeInterval? = 0.58, usage: DesktopUsage? = DesktopUsage(input: 640, output: 85, cacheRead: 7_912, cacheWrite: 702)) -> DesktopStepRecord {
-        DesktopStepRecord(step: step, firstToken: firstToken, model: 1.21, actions: 0.31, settle: 0.42, picture: 0.06, usage: usage)
+        DesktopStepRecord(step: step, firstToken: firstToken, model: 1.21, actions: 0.31, settle: 0.42, picture: 0.06, usage: usage,
+                          firstByte: 0.41, streamTime: 0.80)
     }
 
     // MARK: S151
@@ -60,17 +61,17 @@ final class DesktopStepRecordTests: XCTestCase {
 
     func testTheLineNamesEveryNumber() async {
         XCTAssertEqual(record().line,
-                       "Step 3: first token 0.58 s, model 1.21 s, actions 0.31 s, settle 0.42 s, picture 0.06 s, input 640, cache read 7,912, cache write 702, output 85")
+                       "Step 3: first byte 0.41 s, first token 0.58 s, stream 0.80 s, model 1.21 s, actions 0.31 s, settle 0.42 s, picture 0.06 s, input 640, cache read 7,912, cache write 702, output 85")
     }
 
     func testTheLineSaysWhatTheProviderDidNotReport() async {
         XCTAssertTrue(record(usage: nil).line.hasSuffix("picture 0.06 s, tokens not reported"))
-        XCTAssertTrue(record(firstToken: nil).line.hasPrefix("Step 3: first token not reported, model 1.21 s"))
+        XCTAssertTrue(record(firstToken: nil).line.hasPrefix("Step 3: first byte 0.41 s, first token not reported, stream 0.80 s, model 1.21 s"))
     }
 
     func testTheLineHoldsOnlyNumbers() async {
         let line = record().line
-        let allowed = Set("Step first token model actions settle picture input cache read write output not reported tokens ,.:0123456789s")
+        let allowed = Set("Step first byte token stream model actions settle picture input cache read write output not reported tokens ,.:0123456789s")
         XCTAssertTrue(line.allSatisfy { allowed.contains($0) }, line)
     }
 

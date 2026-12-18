@@ -21,7 +21,21 @@ struct URLSessionDesktopTransport: DesktopModelTransport {
         let lines = AsyncThrowingStream<String, Error> { continuation in
             let work = Task {
                 do {
+                    #if DEBUG
+                    // IRONPET_DESKTOP_STALL=first or after:<n> stops the lines there and keeps the connection open, to reproduce a stall.
+                    let stall = DesktopStallSwitch(ProcessInfo.processInfo.environment[DesktopStallSwitch.variable])
+                    var passed = 0
+                    for try await line in bytes.lines {
+                        if let stall, passed >= stall.lines {
+                            while !Task.isCancelled { try? await Task.sleep(nanoseconds: 1_000_000_000) }
+                            return
+                        }
+                        continuation.yield(line)
+                        passed += 1
+                    }
+                    #else
                     for try await line in bytes.lines { continuation.yield(line) }
+                    #endif
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)

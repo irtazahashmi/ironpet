@@ -9,6 +9,8 @@ package enum DesktopEnding {
         case stuck(why: String)
         /// The provider failed. `message` is its error text.
         case failure(String)
+        /// The model stream stalled on every try.
+        case stalled
     }
 
     package struct Text: Equatable {
@@ -32,6 +34,9 @@ package enum DesktopEnding {
             let because = why.hasSuffix(".") ? why : why + "."
             lead = "Stopped because nothing changed on screen: \(because)"
             headline = place.isEmpty ? "Stuck" : "Stuck at \(place)"
+        case .stalled:
+            lead = DesktopProviderError.stalledMessage.replacingOccurrences(of: " Say continue to try again.", with: "")
+            headline = place.isEmpty ? "No answer" : "Stopped at \(place)"
         case .failure(let message):
             lead = "Stopped because of an error: " + (message.hasSuffix(".") ? message : message + ".")
             headline = place.isEmpty ? "Something went wrong" : "Stopped at \(place)"
