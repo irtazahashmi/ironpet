@@ -1213,6 +1213,16 @@ private extension DesktopService {
         case ref(String)
         /// A point relative to the window's top-left corner. Nil x and y mean the window's centre, which only a scroll may omit.
         case point(app: String, window: String?, x: Double?, y: Double?)
+        /// A point of the screen in global points, from a pixel of the current screen picture. The app is the one whose window is on top
+        /// at that point.
+        case screen(DesktopPoint)
+
+        var isPoint: Bool {
+            switch self {
+            case .ref: return false
+            case .point, .screen: return true
+            }
+        }
     }
 
     /// Where a mouse action would land, and what is there.
@@ -1345,6 +1355,19 @@ private extension DesktopService {
                 }
                 point = frame.center
             }
+        case .screen(let global):
+            if let failure = ready() { return .failure(failure) }
+            // The app whose window is on top at the point, else the app in front.
+            guard let owner = ax.topWindowOwner(at: global).flatMap({ pid in ax.runningApps().first(where: { $0.pid == pid }) }) ?? targetApp() else {
+                return .failure(Failure(message: "nothing is at that point."))
+            }
+            switch capture(app: owner.name, window: nil) {
+            case .failure(let failure): return refuse(failure, app: owner, window: "")
+            case .success(let shot):
+                app = shot.app; window = shot.window; title = deps.clean(shot.window.title ?? "")
+            }
+            point = global
+            reason = DesktopSafety.approvalReason(element: [], window: title)
         case .point(let query, let wanted, let x, let y):
             if let failure = ready() { return .failure(failure) }
             let lookup = findApp(query)
@@ -1377,7 +1400,7 @@ private extension DesktopService {
         let under = describe(underElement)
         if under.secure { return refuse(Failure(message: "ironpet never acts on a password field."), app: app, window: title, role: role, name: name) }
         var found = !under.role.isEmpty
-        if case .point = target {
+        if target.isPoint {
             role = under.role
             name = under.name
         } else {
@@ -1545,8 +1568,8 @@ private extension DesktopService {
                                   "screen_point": ["x": now.point.x, "y": now.point.y], "cursor_moved": moved]
         out["element"] = now.found ? "\(now.role.lowercased())" + (now.name.isEmpty ? "" : " \"\(clip(now.name))\"") : "none found under the point"
         var notes: [String] = []
-        if case .point = target, !now.found { notes.append("No element was found under the point, so ironpet could not check what it is.") }
-        if case .point = target, let landing = DesktopLanding.note(role: now.role, name: now.name, found: now.found) { notes.append(landing) }
+        if target.isPoint, !now.found { notes.append("No element was found under the point, so ironpet could not check what it is.") }
+        if target.isPoint, let landing = DesktopLanding.note(role: now.role, name: now.name, found: now.found) { notes.append(landing) }
         notes.append("The real pointer moved to the point and went back.")
         if !kind.isClick { notes.append("Refs from before may be stale. Take a new desktop_snapshot before using one.") }
         out["note"] = notes.joined(separator: " ")
@@ -1759,6 +1782,8 @@ package struct DesktopFrontRead {
 package enum DesktopDragEnd {
     case ref(String)
     case point(x: Double, y: Double)
+    /// A point of the screen in global points.
+    case screen(DesktopPoint)
 }
 
 /// What the desktop agent needs beyond the `desktop_*` tools: the front window in one call, an element's position for the marker, typing
@@ -1974,6 +1999,7 @@ extension DesktopService {
             switch end {
             case .ref(let ref): return .ref(ref)
             case .point(let x, let y): return .point(app: query, window: window, x: x, y: y)
+            case .screen(let point): return .screen(point)
             }
         }
         let click = MouseKind.click(button: .left, count: 1, flags: [], modifiers: [])
@@ -2382,6 +2408,15 @@ extension DesktopService {
     /// The same for a point, in points from the window's top-left corner.
     package func hover(app: String, window: String?, x: Double, y: Double) async -> Result<DesktopOutput, Failure> {
         await hover(.point(app: app, window: window, x: x, y: y))
+    }
+
+    /// The same for a point of the screen in global points, from a pixel of the current screen picture.
+    package func hover(screen point: DesktopPoint) async -> Result<DesktopOutput, Failure> { await hover(.screen(point)) }
+
+    /// A click at a point of the screen in global points, from a pixel of the current screen picture.
+    package func click(screen point: DesktopPoint, count: Int) async -> Result<DesktopOutput, Failure> {
+        guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        return await mouse(.screen(point), .click(button: .left, count: count == 2 ? 2 : 1, flags: [], modifiers: []))
     }
 
     private func hover(_ target: MouseTarget) async -> Result<DesktopOutput, Failure> {

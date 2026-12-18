@@ -91,6 +91,13 @@ package protocol DesktopScreen: AnyObject {
     func performForRule(_ call: DesktopToolCall, consent: @escaping @Sendable (DesktopApproval) -> Bool) async -> DesktopToolResult
     /// The request was stopped: a recording under way ends and its file is deleted.
     func cancelRecording()
+    /// Waits until the screen settles after a turn's actions (`DesktopSettle`), once per turn. A screen with no frames gives `.noSource`.
+    func settle(stopped: @escaping () -> Bool) async -> DesktopSettle.Result
+    /// The screen block of now: the text with the element list and the picture of the display that holds the front window. `after` is
+    /// how the settle ended, nil for the first request of a task. `tree` is the fresh read of the front window.
+    func screenBlock(after: DesktopSettle.Outcome?, tree: DesktopTree) async -> DesktopScreenBlock
+    /// The front app, window and tree lines of now, for the line that says what a step changed. `print` is the settle's print.
+    func frontState(tree: DesktopTree, print: DesktopPixelPrint?) async -> DesktopStepChange.State
 }
 
 package enum DesktopFoundControl: Equatable {
@@ -113,6 +120,15 @@ package struct DesktopFrontProbe: Equatable {
 }
 
 extension DesktopScreen {
+    package func settle(stopped: @escaping () -> Bool) async -> DesktopSettle.Result {
+        DesktopSettle.Result(outcome: .noSource, first: nil, last: nil, elapsed: 0)
+    }
+    package func screenBlock(after: DesktopSettle.Outcome?, tree: DesktopTree) async -> DesktopScreenBlock {
+        DesktopScreenBlock(text: (after == nil ? "Screen:\n" : "New screen:\n") + tree.shown)
+    }
+    package func frontState(tree: DesktopTree, print: DesktopPixelPrint?) async -> DesktopStepChange.State {
+        DesktopStepChange.State(app: "", window: "", lines: tree.shown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init), print: print)
+    }
     package func readChange(app: String?) async -> DesktopChangeSnapshot? { nil }
     /// The request ended. A screen that opened something (a menu) closes it.
     package func finish() async {}

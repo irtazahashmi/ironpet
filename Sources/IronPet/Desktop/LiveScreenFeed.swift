@@ -179,6 +179,28 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
         return DesktopPicture(data: data, mediaType: "image/jpeg", width: width, height: height)
     }
 
+    func takeRegion(display: UInt32, rect: DesktopRect, longEdge: Int, blanking: [DesktopRect]) -> DesktopPicture? {
+        guard granted else { return nil }
+        let id = CGDirectDisplayID(display)
+        let bounds = CGDisplayBounds(id)
+        guard let full = ScreenOCR.screenshot(ofDisplay: id) else { return nil }
+        let scaleX = Double(full.width) / bounds.width, scaleY = Double(full.height) / bounds.height
+        let crop = CGRect(x: (rect.x - bounds.minX) * scaleX, y: (rect.y - bounds.minY) * scaleY, width: rect.width * scaleX, height: rect.height * scaleY)
+            .integral.intersection(CGRect(x: 0, y: 0, width: full.width, height: full.height))
+        guard crop.width >= 1, crop.height >= 1, let part = full.cropping(to: crop) else { return nil }
+        let factor = min(1, Double(longEdge) / Double(max(part.width, part.height)))
+        let width = max(1, Int((Double(part.width) * factor).rounded())), height = max(1, Int((Double(part.height) * factor).rounded()))
+        // Blanking rects are global points; they become pixels of the cropped, scaled picture.
+        let sx = Double(width) / rect.width, sy = Double(height) / rect.height
+        let rects = blanking.compactMap { area -> DesktopRect? in
+            let left = max(0, (area.x - rect.x) * sx), top = max(0, (area.y - rect.y) * sy)
+            let right = min(Double(width), (area.x + area.width - rect.x) * sx), bottom = min(Double(height), (area.y + area.height - rect.y) * sy)
+            return right > left && bottom > top ? DesktopRect(x: left, y: top, width: right - left, height: bottom - top) : nil
+        }
+        guard let data = Self.jpeg(of: part, width: width, height: height, blanking: rects) else { return nil }
+        return DesktopPicture(data: data, mediaType: "image/jpeg", width: width, height: height)
+    }
+
     func latestPrint(display: UInt32) -> DesktopPixelPrint? {
         let buffer: CVPixelBuffer? = locked { frameDisplay == CGDirectDisplayID(display) ? frame : nil }
         guard let buffer, let image = Self.cgImage(of: buffer) else { return nil }

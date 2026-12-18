@@ -41,6 +41,8 @@ package final class ServiceDesktopScreen: DesktopScreen {
     var registry = DesktopIdRegistry()
     /// How the pixels of the latest current-screen picture map to screen points (`DesktopPictureMap`). Nil before the first picture.
     var pictureMap: DesktopPictureMap?
+    /// Whether the screen block carries the element list (`desktopControl.elementList`). Read at every block, so a change applies at the next step.
+    package var elementListOn: () -> Bool = { true }
     var items: [Int: DesktopTreeText.Item] = [:]
     /// The ids of the latest read of the front window. `items` keeps older ones, so a search of the window must not use it whole.
     var lastRead: Set<Int> = []
@@ -55,7 +57,6 @@ package final class ServiceDesktopScreen: DesktopScreen {
     /// The app of the last window screenshot, so click_at and drag land in the window the picture shows, not the front one. Nil for a
     /// picture of a display, which cannot be clicked.
     var shotApp: String?
-    private var shotTag: String?
     /// The title of the window the last picture shows, so click_at and drag name that window and not the app's focused one.
     var shotWindow: String?
     /// The window each element id was read from, so an id from one window is never used as if it were in another.
@@ -86,7 +87,6 @@ package final class ServiceDesktopScreen: DesktopScreen {
         window = nil
         shot = nil
         shotApp = nil
-        shotTag = nil
         shotWindow = nil
         itemTag = [:]
         listing = [:]
@@ -215,17 +215,10 @@ package final class ServiceDesktopScreen: DesktopScreen {
         }
     }
 
-    /// A pixel of the last screenshot as a screen point.
+    /// A pixel of the current screen picture as a global screen point.
     private func screenPoint(x: Double?, y: Double?) -> DesktopPoint? {
-        guard let x, let y, let shot else { return nil }
-        return shot.screenPoint(x: x, y: y)
-    }
-
-    /// The same pixel as points from the window's top-left corner, which the service's mouse calls take.
-    private func windowPoint(x: Double?, y: Double?) -> (Double, Double)? {
-        guard let x, let y, let shot else { return nil }
-        let point = shot.windowPoint(x: x, y: y)
-        return (point.x, point.y)
+        guard let x, let y, let pictureMap else { return nil }
+        return pictureMap.point(x: x, y: y)
     }
 
     package func perform(_ call: DesktopToolCall, approved: Bool, ask: @escaping (String) async -> Bool) async -> DesktopToolResult {
@@ -255,7 +248,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         func fail(_ message: String) -> DesktopToolResult { DesktopToolResult(text: "error: \(message)", isError: true) }
         func ref(_ key: String = "id") -> String? { DesktopToolCall.int(args[key]).flatMap { items[$0]?.ref } }
         func unknown(_ key: String = "id") -> DesktopToolResult { fail("no element with id \(args[key] ?? "nil"). Use an id from the latest tree.") }
-        if ["list_windows", "read_window", "menu_bar", "focus_window"].contains(call.name) || (call.name == "screenshot" && (args["window"] != nil || args["display"] != nil)) {
+        if ["list_windows", "read_window", "menu_bar", "focus_window"].contains(call.name) || (call.name == "screenshot" && (args["window"] != nil || args["display"] != nil) && args["region"] == nil) {
             return await windowsTool(call)
         }
         // A system key goes to the whole system: no front app, no window check.
@@ -285,8 +278,8 @@ package final class ServiceDesktopScreen: DesktopScreen {
                 if item.secure { secure.insert(id) }
                 if let frame = await service.frame(ofRef: item.ref) { frames[id] = frame }
             }
-            let map = shot
-            let place = DesktopDraw.Place(frames: frames, secure: secure, pixel: { x, y in map?.screenPoint(x: x, y: y) }, avoid: drawAvoid())
+            let map = pictureMap
+            let place = DesktopDraw.Place(frames: frames, secure: secure, pixel: { x, y in map?.point(x: x, y: y) }, avoid: drawAvoid())
             switch DesktopDraw.resolve(args, in: place) {
             case .clear:
                 drawSink?(nil, nil, window, app)
@@ -307,11 +300,11 @@ package final class ServiceDesktopScreen: DesktopScreen {
                 return await tool(.hover(ref: ref), done: "pointer is over [\(call.elementID ?? 0)]")
             }
             if args["id"] != nil { return unknown() }
-            guard let (x, y) = windowPoint(x: DesktopToolCall.number(args["x"]), y: DesktopToolCall.number(args["y"])) else {
-                return fail("give id, or x and y of a screenshot (take one first).")
+            guard pictureMap != nil else { return fail(Self.noPicture) }
+            guard let point = screenPoint(x: DesktopToolCall.number(args["x"]), y: DesktopToolCall.number(args["y"])) else {
+                return fail("give id, or x and y of the current screen picture. " + (pictureMap?.outsideText ?? ""))
             }
-            guard let pixelApp = shotApp else { return fail("the last picture shows a whole display, so its pixels cannot be hovered. Take a picture of a window.") }
-            return await tool(.hoverPoint(app: pixelApp, window: shotWindow, x: x, y: y), done: "pointer is over the pixel")
+            return await tool(.hoverScreen(point), done: "pointer is over the pixel")
         case "click":
             guard let ref = ref() else { return unknown() }
             var request: [String: Any] = ["ref": ref]
@@ -376,29 +369,25 @@ package final class ServiceDesktopScreen: DesktopScreen {
             return fail("the page did not scroll. The wheel and \(name) both left the view as it was. "
                         + "Try scroll with the id of the page's scroll area, or click into the page first.")
         case "click_at":
-            guard let (x, y) = windowPoint(x: DesktopToolCall.number(args["x"]), y: DesktopToolCall.number(args["y"])) else {
-                return fail("take a screenshot first")
+            guard pictureMap != nil else { return fail(Self.noPicture) }
+            guard let point = screenPoint(x: DesktopToolCall.number(args["x"]), y: DesktopToolCall.number(args["y"])) else {
+                return fail("give x and y of the current screen picture. " + (pictureMap?.outsideText ?? ""))
             }
-            guard let pixelApp = shotApp else { return fail("the last picture shows a whole display, so its pixels cannot be clicked. Take a picture of a window.") }
-            var request: [String: Any] = ["app": pixelApp, "x": x, "y": y]
-            if let title = shotWindow { request["window"] = title }
             let twice = DesktopToolCall.int(args["count"]) == 2
-            if twice { request["count"] = 2 }
-            return await tool("desktop_click", request, done: twice ? "double clicked" : "clicked")
+            return await tool(.clickScreen(point, count: twice ? 2 : 1), done: twice ? "double clicked" : "clicked")
         case "drag":
+            let usesPixels = args["from_x"] != nil || args["to_x"] != nil
+            if usesPixels, pictureMap == nil { return fail(Self.noPicture) }
             guard let from = dragEnd(args, "from"), let to = dragEnd(args, "to") else {
-                return fail("give from_id or from_x and from_y, and to_id or to_x and to_y. Pixels need a screenshot first.")
+                return fail("give from_id or from_x and from_y, and to_id or to_x and to_y. Pixels are those of the current screen picture.")
             }
             let pixels = [("from_x", "from_y"), ("to_x", "to_y")].map { x, y in
                 DesktopToolCall.number(args[x]).flatMap { px in DesktopToolCall.number(args[y]).map { DesktopPoint(x: px, y: $0) } }
             }
             let pixelPair = pixels[0].flatMap { a in pixels[1].map { (from: a, to: $0) } }
-            guard let pixelApp = shotApp ?? (pixelPair == nil ? app : nil) else {
-                return fail("the last picture shows a whole display, so its pixels cannot be dragged. Take a picture of a window.")
-            }
-            return await tool(.drag(app: pixelApp, window: pixelPair == nil ? nil : shotWindow, from: from, to: to, pixels: pixelPair), done: "drag sent. It is not confirmed that the app took it. Check the screenshot that follows.")
+            return await tool(.drag(app: app, window: nil, from: from, to: to, pixels: pixelPair), done: "drag sent. It is not confirmed that the app took it. Look at the screen that follows.")
         case "screenshot":
-            return await takeScreenshot(app: app)
+            return await takeScreenshot(call)
         default:
             return await runWithoutFront(call)
         }
@@ -468,18 +457,35 @@ package final class ServiceDesktopScreen: DesktopScreen {
 
     private func dragEnd(_ args: [String: Any], _ side: String) -> DesktopDragEnd? {
         if let id = DesktopToolCall.int(args["\(side)_id"]) { return items[id].map { .ref($0.ref) } }
-        guard let point = windowPoint(x: DesktopToolCall.number(args["\(side)_x"]), y: DesktopToolCall.number(args["\(side)_y"])) else { return nil }
-        return .point(x: point.0, y: point.1)
+        guard let point = screenPoint(x: DesktopToolCall.number(args["\(side)_x"]), y: DesktopToolCall.number(args["\(side)_y"])) else { return nil }
+        return .screen(point)
     }
 
-    private func takeScreenshot(app: String) async -> DesktopToolResult {
-        let result = await service.call("desktop_screenshot", ["app": app])
-        switch result {
-        case .failure(let failure): return DesktopToolResult(text: "error: \(failure.message)", isError: true)
-        case .success(.value): return DesktopToolResult(text: "error: no picture", isError: true)
-        case .success(.image(let png, _)):
-            // The frame is read when the picture is taken, not when the tree was read: the window may have moved since.
-            return await finishShot(png, frame: await service.screenshotFrame() ?? window, app: app, tag: nil, what: "the front window")
+    static let noPicture = "No picture of the screen: use element ids, element_at or read_window."
+
+    /// `screenshot` with no display or window: only a region of the current screen picture gives a picture. Without it the model is
+    /// told that the screen already comes with every message.
+    private func takeScreenshot(_ call: DesktopToolCall) async -> DesktopToolResult {
+        func fail(_ message: String) -> DesktopToolResult { DesktopToolResult(text: "error: \(message)", isError: true) }
+        guard let region = call.args["region"] as? [String: Any] else {
+            return fail("The current screen is already at the end of every message. Use screenshot only with display, window or region.")
+        }
+        guard let x = DesktopToolCall.number(region["x"]), let y = DesktopToolCall.number(region["y"]),
+              let width = DesktopToolCall.number(region["width"]), let height = DesktopToolCall.number(region["height"]), width > 0, height > 0 else {
+            return fail("region needs x, y, width and height in pixels of the current screen picture.")
+        }
+        guard let map = pictureMap else { return fail(Self.noPicture) }
+        guard let corner = map.point(x: x, y: y), let far = map.point(x: x + width, y: y + height) ?? map.point(x: min(x + width, Double(map.width)), y: min(y + height, Double(map.height))) else {
+            return fail(map.outsideText)
+        }
+        let rect = DesktopRect(x: corner.x, y: corner.y, width: far.x - corner.x, height: far.y - corner.y)
+        switch await service.screenRegion(rect, display: map.displayNumber) {
+        case .failure(let failure): return fail(failure.message)
+        case .success(let picture):
+            let box = "\(Int(x)),\(Int(y)) to \(Int(x + width)),\(Int(y + height))"
+            return DesktopToolResult(
+                text: "A closer look at \(box) of the current screen comes with the next screen. Its pixels are not for click_at: click_at takes pixels of the current screen picture.",
+                image: picture.data, how: "closer look")
         }
     }
 
@@ -487,23 +493,21 @@ package final class ServiceDesktopScreen: DesktopScreen {
     private func finishShot(_ png: Data, frame: DesktopRect?, app: String?, tag: String?, windowTitle: String? = nil, what: String) async -> DesktopToolResult {
         shotApp = nil
         shotWindow = nil
-        shotTag = tag
         shot = nil
         guard let size = Self.pngSize(png), let frame else {
             return DesktopToolResult(text: "Screenshot of \(what).", image: png, how: "screenshot")
         }
         guard let map = DesktopShotMap(pixelWidth: size.width, pixelHeight: size.height, window: frame) else {
-            return DesktopToolResult(text: "Screenshot of \(what). Its size does not match the window, so click_at and drag cannot use its pixels. Use element ids.",
-                                     image: png, how: "screenshot")
+            return DesktopToolResult(text: "Picture of \(what), for looking only.", image: png, how: "screenshot")
         }
         let note = "\(Int(size.width))x\(Int(size.height))"
         guard let app else {
-            return DesktopToolResult(text: "Picture of \(what), \(note) pixels. It is for looking: click_at and drag need a picture of one window.", image: png, how: note)
+            return DesktopToolResult(text: "Picture of \(what), \(note) pixels. It is for looking only; click_at takes pixels of the current screen picture.", image: png, how: note)
         }
         shot = map
         shotApp = app
         shotWindow = windowTitle.flatMap { $0.isEmpty ? nil : $0 }
-        return DesktopToolResult(text: "Screenshot of \(what), \(note) pixels. click_at and drag use these pixel coordinates.", image: png, how: note)
+        return DesktopToolResult(text: "Picture of \(what), \(note) pixels. It is for looking only; click_at takes pixels of the current screen picture.", image: png, how: note)
     }
 
     // MARK: Other windows, displays and the menu bar
@@ -524,10 +528,6 @@ package final class ServiceDesktopScreen: DesktopScreen {
             guard let window = listed(args["window"]) else { return "no window \(args["window"] ?? ""). Call list_windows first." }
             let wanted = Self.tag(CaptureApp(bundleId: window.bundleId, name: window.app, pid: window.pid), window.title)
             for id in ids where itemTag[id] != wanted { return "element \(id) belongs to another window than w\(window.handle). Read that window first, then use its ids." }
-        }
-        // A drag from an element to a pixel (or the other way) must stay inside the window of the last picture.
-        if call.name == "drag", ids.count == 1, args["from_x"] != nil || args["to_x"] != nil, let id = ids.first, let tag = shotTag, itemTag[id] != tag {
-            return "element \(id) and the pixels of the last picture belong to different windows."
         }
         return nil
     }
@@ -641,7 +641,8 @@ package final class ServiceDesktopScreen: DesktopScreen {
         case action(String, ref: String)
         case showMenu(ref: String)
         case hover(ref: String)
-        case hoverPoint(app: String, window: String?, x: Double, y: Double)
+        case hoverScreen(DesktopPoint)
+        case clickScreen(DesktopPoint, count: Int)
     }
 
     /// The result of `read_text` or `edit_text`. Its text may hold the document, so it goes to the model only.
@@ -675,7 +676,8 @@ package final class ServiceDesktopScreen: DesktopScreen {
         case .action(let name, let ref): result = await service.perform(action: name, ref: ref)
         case .showMenu(let ref): result = await service.showMenu(ref: ref)
         case .hover(let ref): result = await service.hover(ref: ref)
-        case .hoverPoint(let app, let window, let x, let y): result = await service.hover(app: app, window: window, x: x, y: y)
+        case .hoverScreen(let point): result = await service.hover(screen: point)
+        case .clickScreen(let point, let count): result = await service.click(screen: point, count: count)
         }
         switch result {
         case .failure(let failure):

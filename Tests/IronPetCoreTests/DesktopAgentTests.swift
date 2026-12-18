@@ -57,6 +57,28 @@ final class FakeScreen: DesktopScreen {
         guard !textReads.isEmpty else { return nil }
         return textReads[min(textReadCount, textReads.count - 1)]
     }
+    /// What the settle after a turn returns, how often it ran, and the screens the loop took.
+    var settleResult = DesktopSettle.Result(outcome: .noSource, first: nil, last: nil, elapsed: 0)
+    var settles = 0
+    var screenBlocks: [DesktopSettle.Outcome?] = []
+    var picture: DesktopPicture?
+    var state = DesktopStepChange.State(app: "Chrome", window: "Reviews", lines: [])
+    func settle(stopped: @escaping () -> Bool) async -> DesktopSettle.Result {
+        settles += 1
+        events?.list.append("settle")
+        return settleResult
+    }
+    func screenBlock(after: DesktopSettle.Outcome?, tree: DesktopTree) async -> DesktopScreenBlock {
+        screenBlocks.append(after)
+        events?.list.append("screen")
+        return DesktopScreenBlock(text: (after == nil ? "Screen:\n" : "New screen:\n") + tree.shown, picture: picture)
+    }
+    func frontState(tree: DesktopTree, print: DesktopPixelPrint?) async -> DesktopStepChange.State {
+        var out = state
+        out.lines = tree.shown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        out.print = print
+        return out
+    }
     func target(of call: DesktopToolCall) async -> DesktopTarget {
         let id = call.elementID ?? 0
         var target = DesktopTarget(point: frames[id]?.center ?? DesktopPoint(x: 10, y: 20), label: labels[id] ?? "", secure: secure.contains(id), frame: frames[id])
@@ -266,7 +288,7 @@ final class DesktopAgentTests: XCTestCase {
         answers = [true]
         let result = await run("submit the review")
         XCTAssertEqual(result.kind, .done)
-        XCTAssertEqual(events.list, ["marker", "ask", "perform press"], "the marker comes first, the action only after the answer")
+        XCTAssertEqual(events.list.filter { $0 != "screen" && $0 != "settle" }, ["marker", "ask", "perform press"], "the marker comes first, the action only after the answer")
         XCTAssertEqual(questions, ["Press \"Submit review\"?"])
         XCTAssertTrue(logged[0].contains("confirm"))
     }
@@ -508,15 +530,28 @@ final class DesktopAgentTests: XCTestCase {
 
     // MARK: Screenshots
 
-    func testBlindActionsAreLimitedToThreeAndFollowedByAScreenshot() async {
+    /// S145: the first request carries a screen with no settle, a turn with calls settles once (not once per call) and gets a fresh
+    /// screen, a turn of only reads gets a screen without a settle, and no screenshot is taken for any of it.
+    func testEveryRequestEndsWithTheCurrentScreenAndNoScreenshotIsTaken() async {
         let click = call("click_at", ["x": 5, "y": 5])
-        provider = FakeProvider([[click, click, click, click], [done()]])
-        screen.result = { call in call.name == "screenshot" ? DesktopToolResult(text: "shot", image: Data([1]), how: "10x10") : DesktopToolResult(text: "ok", how: "click") }
+        provider = FakeProvider([[click, click, click, click], [call("read_window")], [done()]])
+        screen.settleResult = DesktopSettle.Result(outcome: .settled(after: 0.45), first: nil, last: nil, elapsed: 0.45)
         _ = await run("click around")
-        XCTAssertEqual(screen.performed.map(\.name), ["click_at", "click_at", "click_at", "screenshot"], "the fourth click is refused, then the owed screenshot")
-        guard case .results(let results, _)? = provider?.histories.last?.last else { return XCTFail("no results") }
-        XCTAssertTrue(results[3].outcome.isError)
-        XCTAssertEqual(provider?.screens.last?.picture?.data, Data([1]))
+        XCTAssertEqual(screen.performed.map(\.name), ["click_at", "click_at", "click_at", "click_at", "read_window"], "no blind limit and no screenshot")
+        XCTAssertEqual(screen.settles, 1, "one settle for the turn of four clicks, none for the read")
+        XCTAssertEqual(screen.screenBlocks.count, 3, "the first request, after the clicks, after the read")
+        XCTAssertNil(screen.screenBlocks[0], "the first screen has no settle")
+        XCTAssertEqual(screen.screenBlocks[1], .settled(after: 0.45))
+        XCTAssertNil(screen.screenBlocks[2], "a turn of reads has nothing to settle")
+        XCTAssertEqual(provider?.screens.count, 3)
+        XCTAssertTrue(provider?.screens.first?.text.hasPrefix("Screen:") == true)
+    }
+
+    func testTheLastResultOfATurnCarriesTheChangeLine() async {
+        provider = FakeProvider([[call("press", ["id": 2])], [done()]])
+        _ = await run("press it")
+        guard case .results(let results, _)? = provider?.histories.last?.last(where: { if case .results = $0 { return true } else { return false } }) else { return XCTFail("no results") }
+        XCTAssertTrue(results.last?.outcome.text.contains("Nothing on the screen changed.") == true, results.last?.outcome.text ?? "")
     }
 
     func testAtMostAsManyScreenshotsAsTheTurnLimit() async {

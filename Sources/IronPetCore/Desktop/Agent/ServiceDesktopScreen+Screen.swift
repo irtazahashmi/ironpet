@@ -4,7 +4,7 @@ import Foundation
 extension ServiceDesktopScreen {
     /// The screen block of now: the text with the element list, the picture of the display that holds the front window, and nothing
     /// else. Without Screen Recording access the text says so and the request works from the elements.
-    package func screenBlock(settle: DesktopScreenBlock.Settle, listOn: Bool) async -> DesktopScreenBlock {
+    func screenBlock(settle: DesktopScreenBlock.Settle, listOn: Bool, tree: DesktopTree? = nil) async -> DesktopScreenBlock {
         var failure: String?
         var listed: [DesktopListedElement] = []
         if listOn {
@@ -16,8 +16,10 @@ extension ServiceDesktopScreen {
         switch await service.screenPicture() {
         case .failure:
             pictureMap = nil
-            let text = DesktopScreenBlock.text(map: nil, front: nil, pointer: .unknown, settle: settle, elements: [], failure: failure,
+            var text = DesktopScreenBlock.text(map: nil, front: nil, pointer: .unknown, settle: settle, elements: [], failure: failure,
                                                listOn: listOn, pictureMissing: true)
+            // Without a picture there are no pixels for the list, so the tree stands in for it.
+            if listOn, let tree { text += "\nThe front window as a tree:\n" + tree.shown }
             return DesktopScreenBlock(text: text)
         case .success(let shot):
             pictureMap = shot.map
@@ -33,6 +35,26 @@ extension ServiceDesktopScreen {
                                                failure: failure, listOn: listOn, pictureMissing: false)
             return DesktopScreenBlock(text: text, picture: shot.picture)
         }
+    }
+
+    package func settle(stopped: @escaping () -> Bool) async -> DesktopSettle.Result {
+        await DesktopSettle().run(sample: { [service] in await service.screenPrint() }, stopped: stopped)
+    }
+
+    package func screenBlock(after: DesktopSettle.Outcome?, tree: DesktopTree) async -> DesktopScreenBlock {
+        let how: DesktopScreenBlock.Settle
+        switch after {
+        case .none, .noSource, .stopped?: how = .first
+        case .settled(let seconds)?: how = .settled(after: seconds)
+        case .stillChanging?: how = .stillChanging(after: DesktopSettle.cap)
+        }
+        return await screenBlock(settle: how, listOn: elementListOn(), tree: tree)
+    }
+
+    package func frontState(tree: DesktopTree, print: DesktopPixelPrint?) async -> DesktopStepChange.State {
+        let names = await service.frontNames()
+        return DesktopStepChange.State(app: names.app, window: names.window,
+                                       lines: tree.shown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init), print: print)
     }
 
     /// The id the model uses for the element with this ref: the one the tree text gave it, else a new one that `press` and the other tools

@@ -164,4 +164,53 @@ extension DesktopService {
             return .success(DesktopElementHit(app: app.name, role: node.role, label: name, secure: node.isSecure, ref: node.isSecure ? nil : found, frame: frame))
         }
     }
+
+    /// The front app and window title, for the line that says what a step changed.
+    package func frontNames() async -> (app: String, window: String) {
+        guard deps.enabled() else { return ("", "") }
+        return await onQueue {
+            guard let front = self.frontWindowForScreen() else { return ("", "") }
+            return (front.app.name, self.deps.clean(front.window.title ?? ""))
+        }
+    }
+
+    /// The newest grey print of the display the current screen picture is taken from, for the settle wait. Nil without a stream.
+    package func screenPrint() async -> DesktopPixelPrint? {
+        guard deps.enabled() else { return nil }
+        return await onQueue {
+            guard self.deps.ax.screenRecordingGranted, let feed = self.deps.screenFeed, feed.granted else { return nil }
+            let displays = self.deps.ax.displays()
+            guard !displays.isEmpty else { return nil }
+            let front = self.frontWindowForScreen()
+            let index = Self.displayIndex(displays: displays, window: front?.frame, pointer: self.deps.ax.pointerDriver?.location())
+            return feed.latestPrint(display: displays[index].id)
+        }
+    }
+
+    /// A closer look at part of the current screen: `rect` in global points, taken at full resolution with the same blanking as the
+    /// picture of the whole display.
+    package func screenRegion(_ rect: DesktopRect, display number: Int) async -> Result<DesktopPicture, Failure> {
+        guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        return await onQueue {
+            if let failure = self.ready() { return .failure(failure) }
+            guard self.deps.ax.screenRecordingGranted, let feed = self.deps.screenFeed, feed.granted else {
+                return .failure(Failure(message: Self.screenRecordingOffText))
+            }
+            let displays = self.deps.ax.displays()
+            guard displays.indices.contains(number - 1) else { return .failure(Failure(message: "there is no display \(number).")) }
+            let display = displays[number - 1]
+            let hidden = self.deps.ax.screenWindows().filter { $0.displayID == display.id && !self.windowAllowed($0) }.map(\.frame)
+            var secure: [DesktopRect] = []
+            if let front = self.frontWindowForScreen(), case .success(let shot) = self.read(app: front.app, window: front.window, windows: []) {
+                guard let frames = self.secureFrames(in: shot.tree) else {
+                    return .failure(Failure(message: "a password field in the front window has no position, so it could not be hidden."))
+                }
+                secure = frames
+            }
+            guard let picture = feed.takeRegion(display: display.id, rect: rect, longEdge: DesktopPictureMap.longEdge, blanking: hidden + secure) else {
+                return .failure(Failure(message: "could not take a closer look."))
+            }
+            return .success(picture)
+        }
+    }
 }

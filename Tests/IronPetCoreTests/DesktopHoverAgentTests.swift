@@ -29,7 +29,7 @@ final class DesktopHoverAgentTests: XCTestCase {
         provider = FakeProvider([[call("press", ["id": 2])], [done()]])
         _ = await agent.run(transcript: "cancel it", timing: DesktopTiming())
         let text = firstResultText()
-        XCTAssertTrue(text.contains("Nothing on the screen changed"), text)
+        XCTAssertTrue(text.contains("Nothing on the screen changed after this"), text)
         XCTAssertTrue(text.contains("do not report it as done"), text)
     }
 
@@ -37,34 +37,30 @@ final class DesktopHoverAgentTests: XCTestCase {
         provider = FakeProvider([[call("press", ["id": 2])], [done()]])
         screen.during = { [unowned self] _ in screen.tree += "\n[4] button \"Close\"" }
         _ = await agent.run(transcript: "cancel it", timing: DesktopTiming())
-        XCTAssertFalse(firstResultText().contains("Nothing on the screen changed"), firstResultText())
+        XCTAssertFalse(firstResultText().contains("Nothing on the screen changed after this"), firstResultText())
     }
 
     func testAClickThatChangedOnlyThePictureIsNotQuestioned() async {
-        // The tree is the same, but the picture taken after a click at a pixel differs from the one before.
-        provider = FakeProvider([[call("screenshot")], [call("click_at", ["x": 10, "y": 10])], [done()]])
-        var shots = 0
-        screen.result = { call in
-            if call.name == "screenshot" || call.name == "auto screenshot" { shots += 1 }
-            return DesktopToolResult(text: "ok", image: Data([UInt8(shots)]), how: "fake")
-        }
+        // The tree is the same, but the settle saw the picture move after a click at a pixel.
+        provider = FakeProvider([[call("click_at", ["x": 10, "y": 10])], [done()]])
+        screen.settleResult = DesktopSettle.Result(outcome: .settled(after: 0.45), first: DesktopPixelPrint(width: 1, height: 1, cells: [1]),
+                                                   last: DesktopPixelPrint(width: 1, height: 1, cells: [2]), elapsed: 0.45)
         _ = await agent.run(transcript: "click it", timing: DesktopTiming())
-        for message in provider?.histories.last ?? [] {
-            if case .results(let results, _) = message { XCTAssertFalse(results.map(\.outcome.text).joined().contains("Nothing on the screen changed")) }
-        }
+        XCTAssertFalse(firstResultText().contains("Nothing on the screen changed after this"), firstResultText())
+        XCTAssertTrue(firstResultText().contains("The window changed.") || firstResultText().contains("The picture changed; the elements did not."), firstResultText())
     }
 
     func testAPressInATurnWithAnotherActionIsLeftAlone() async {
         provider = FakeProvider([[call("press", ["id": 2]), call("type_text", ["text": "x"])], [done()]])
         _ = await agent.run(transcript: "do both", timing: DesktopTiming())
-        XCTAssertFalse(firstResultText().contains("Nothing on the screen changed"), firstResultText())
+        XCTAssertFalse(firstResultText().contains("Nothing on the screen changed after this"), firstResultText())
     }
 
     func testAFailedPressKeepsItsErrorOnly() async {
         provider = FakeProvider([[call("press", ["id": 2])], [done()]])
         screen.result = { _ in DesktopToolResult(text: "error: no press action", isError: true) }
         _ = await agent.run(transcript: "cancel it", timing: DesktopTiming())
-        XCTAssertFalse(firstResultText().contains("Nothing on the screen changed"))
+        XCTAssertFalse(firstResultText().contains("Nothing on the screen changed after this"))
     }
 
     func testAHoverThatShowedNothingSaysNothingAppeared() async {

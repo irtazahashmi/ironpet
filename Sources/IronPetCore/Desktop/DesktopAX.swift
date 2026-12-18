@@ -264,6 +264,9 @@ package protocol DesktopScreenFeed: AnyObject {
     /// A JPEG of `display` at `width` x `height` pixels with the pointer, and `blanking` (pixel rects of that picture) painted black. Nil
     /// when no picture could be taken.
     func take(display: UInt32, width: Int, height: Int, blanking: [DesktopRect]) -> DesktopPicture?
+    /// A JPEG of `rect` (global points) of `display` at its full resolution, at most `longEdge` pixels on its long edge, with `blanking`
+    /// (global points) painted black. Nil when no picture could be taken.
+    func takeRegion(display: UInt32, rect: DesktopRect, longEdge: Int, blanking: [DesktopRect]) -> DesktopPicture?
     /// The newest grey print of the display, for the settle wait. Nil when there is no frame yet.
     func latestPrint(display: UInt32) -> DesktopPixelPrint?
     /// A task starts or ends: the stream starts or stops.

@@ -53,25 +53,23 @@ final class DesktopChangeWaitTests: XCTestCase {
         guard case .results(let results, _) = try XCTUnwrap(provider.histories.last?.last) else { return XCTFail("no results") }
         XCTAssertEqual(results[1].outcome.text.hasPrefix("The window changed after "), true, results[1].outcome.text)
         XCTAssertTrue(results[1].outcome.text.contains("New or changed:\nStaticText: Black played e5") || results[1].outcome.text.contains("Black played e5"), results[1].outcome.text)
-        XCTAssertEqual(results[2].outcome.text, "skipped: read the reply first, then decide")
+        XCTAssertTrue(results[2].outcome.text.hasPrefix("skipped: read the reply first, then decide"), results[2].outcome.text)
         XCTAssertTrue(statuses.contains("Waiting for a change…"))
         let lines = agent.activity.entries(at: Date(timeIntervalSince1970: 1_000)).first?.actions ?? agent.activity.entries(at: clock.time).first?.actions ?? []
         XCTAssertTrue(lines.contains("wait_for_change up to 60 s"), "\(lines)")
         XCTAssertTrue(lines.contains { $0.hasPrefix("change seen after ") }, "\(lines)")
     }
 
-    func testAPictureOnlyChangeOwesAScreenshotToTheNextTurn() async throws {
+    func testAPictureOnlyChangeTakesNoScreenshotBecauseTheScreenFollowsEveryTurn() async throws {
         let clock = clock
         screen.onChangeRead = { [unowned screen] in
             screen?.changeReads = [DesktopChangeSnapshot(app: "browser", lines: ["Game"], pixels: self.grey(clock.elapsed >= 1 ? [0: 200] : [:]))]
         }
-        screen.result = { call in call.name == "screenshot" ? DesktopToolResult(text: "shot", image: Data([7])) : DesktopToolResult(text: "ok") }
         let provider = FakeProvider([[call("wait_for_change")], [call("done", ["summary": "x"])]])
         agent.makeProvider = { provider }
         _ = await agent.run(transcript: "wait", timing: DesktopTiming())
-        guard case .results? = provider.histories.last?.last else { return XCTFail("no results") }
-        XCTAssertEqual(provider.screens.last?.picture?.data, Data([7]), "a screenshot follows a picture-only change")
-        XCTAssertTrue(screen.performed.contains { $0.name == "screenshot" })
+        XCTAssertFalse(screen.performed.contains { $0.name == "screenshot" }, "no screenshot is owed")
+        XCTAssertEqual(provider.screens.count, 2, "the next request carries the current screen")
     }
 
     func testTheWaitIsFineForTheProgressCheckAndWaitingWasTrue() async {
@@ -86,7 +84,7 @@ final class DesktopChangeWaitTests: XCTestCase {
         XCTAssertTrue(sawWaiting)
         var progress = DesktopProgress()
         for turn in 0..<8 {
-            XCTAssertEqual(progress.record(calls: [call("wait_for_change", ["seconds": 60])], tree: "A", shot: nil, held: false), .fine, "turn \(turn)")
+            XCTAssertEqual(progress.record(calls: [call("wait_for_change", ["seconds": 60])], tree: "A", pictureChanged: false, held: false), .fine, "turn \(turn)")
         }
     }
 

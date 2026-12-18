@@ -12,7 +12,13 @@ private final class FakeFeed: DesktopScreenFeed {
         takes.append((display, width, height, blanking))
         return DesktopPicture(data: Data([0xFF, 0xD8]), mediaType: "image/jpeg", width: width, height: height)
     }
-    func latestPrint(display: UInt32) -> DesktopPixelPrint? { nil }
+    var regions: [(display: UInt32, rect: DesktopRect, blanking: [DesktopRect])] = []
+    func takeRegion(display: UInt32, rect: DesktopRect, longEdge: Int, blanking: [DesktopRect]) -> DesktopPicture? {
+        regions.append((display, rect, blanking))
+        return DesktopPicture(data: Data([0xFF, 0xD8]), mediaType: "image/jpeg", width: Int(rect.width), height: Int(rect.height))
+    }
+    var print: DesktopPixelPrint?
+    func latestPrint(display: UInt32) -> DesktopPixelPrint? { print }
     func taskStarted() { started += 1 }
     func taskEnded() { ended += 1 }
 }
@@ -190,6 +196,67 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
         XCTAssertTrue(result.isError)
         XCTAssertTrue(result.text.contains("1280 by 800"), result.text)
     }
+    // MARK: S146, S147, S150
+
+    func testAScreenshotRegionGivesACloserLookInPicturePixels() async throws {
+        let block = await screen.screenBlock(after: nil, tree: DesktopTree(text: "x", count: 1))
+        XCTAssertNotNil(block.picture)
+        let result = await screen.run(DesktopToolCall(name: "screenshot", args: ["region": ["x": 400, "y": 80, "width": 480, "height": 300]]))
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertEqual(result.text, "A closer look at 400,80 to 880,380 of the current screen comes with the next screen. Its pixels are not for click_at: click_at takes pixels of the current screen picture.")
+        XCTAssertNotNil(result.image)
+        XCTAssertEqual(feed.regions.count, 1)
+        // The picture is 1280 x 800 for a 1440 x 900 display, so a pixel is 1.125 points.
+        XCTAssertEqual(feed.regions[0].rect.x, 450, accuracy: 0.01)
+        XCTAssertEqual(feed.regions[0].rect.width, 540, accuracy: 0.01)
+    }
+
+    func testAScreenshotRegionPaintsOverRefusedWindows() async throws {
+        privacy.setExcluded(["com.example.vault"])
+        _ = await screen.screenBlock(after: nil, tree: DesktopTree(text: "x", count: 1))
+        _ = await screen.run(DesktopToolCall(name: "screenshot", args: ["region": ["x": 0, "y": 0, "width": 640, "height": 400]]))
+        XCTAssertTrue(feed.regions[0].blanking.contains(DesktopRect(x: 100, y: 100, width: 400, height: 300)))
+    }
+
+    func testAScreenshotRegionNeedsAPictureAndFourNumbers() async {
+        let none = await screen.run(DesktopToolCall(name: "screenshot", args: ["region": ["x": 1, "y": 1, "width": 10, "height": 10]]))
+        XCTAssertEqual(none.text, "error: " + ServiceDesktopScreen.noPicture)
+        _ = await screen.screenBlock(after: nil, tree: DesktopTree(text: "x", count: 1))
+        let partial = await screen.run(DesktopToolCall(name: "screenshot", args: ["region": ["x": 1, "y": 1]]))
+        XCTAssertTrue(partial.isError)
+        XCTAssertTrue(feed.regions.isEmpty)
+    }
+
+    func testThePixelToolsNeedAPictureAndGoThroughItsMap() async throws {
+        for name in ["click_at", "hover"] {
+            let before = await screen.run(DesktopToolCall(name: name, args: ["x": 640, "y": 400]))
+            XCTAssertEqual(before.text, "error: " + ServiceDesktopScreen.noPicture, name)
+        }
+        let drag = await screen.run(DesktopToolCall(name: "drag", args: ["from_x": 1, "from_y": 1, "to_x": 2, "to_y": 2]))
+        XCTAssertEqual(drag.text, "error: " + ServiceDesktopScreen.noPicture)
+        _ = await screen.screenBlock(after: nil, tree: DesktopTree(text: "x", count: 1))
+        let target = await screen.target(of: DesktopToolCall(name: "click_at", args: ["x": 640, "y": 400]))
+        XCTAssertEqual(target.point, DesktopPoint(x: 720, y: 450), "the middle of a 1440 x 900 display")
+    }
+
+    func testTheElementListSettingChangesTheBlockAtTheNextStep() async {
+        screen.elementListOn = { true }
+        let on = await screen.screenBlock(after: nil, tree: DesktopTree(text: "x", count: 1))
+        XCTAssertTrue(on.text.contains("Elements in the front window"), on.text)
+        screen.elementListOn = { false }
+        let off = await screen.screenBlock(after: nil, tree: DesktopTree(text: "x", count: 1))
+        XCTAssertTrue(off.text.contains("Element list off."), off.text)
+        XCTAssertFalse(off.text.contains("Elements in the front window"))
+        XCTAssertFalse(off.text.contains("\"Search\""))
+    }
+
+    func testTheSettleWatchesThePrintsOfTheStream() async {
+        let still = DesktopPixelPrint(width: 2, height: 2, cells: [1, 2, 3, 4])
+        feed.print = still
+        let result = await screen.settle(stopped: { false })
+        XCTAssertEqual(result.first, still)
+        if case .settled = result.outcome {} else { XCTFail("\(result.outcome)") }
+    }
 }
 
 /// One smoke test of the real stream. It needs Screen Recording access for the test process, so it runs only on a Mac that has it.
@@ -210,4 +277,5 @@ final class LiveScreenFeedSmokeTests: XCTestCase {
         XCTAssertEqual(picture.height, size.height)
         XCTAssertGreaterThan(picture.data.count, 1_000)
     }
+
 }

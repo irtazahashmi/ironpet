@@ -1321,6 +1321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let feed: LiveScreenFeed? = TestControl.isEnabled ? nil : LiveScreenFeed()
         dependencies.screenFeed = feed
         let screen = ServiceDesktopScreen(service: DesktopService(dependencies), launcher: LiveDesktopAppLauncher())
+        screen.elementListOn = { ConfigStore.shared.config.desktopControl.elementList }
         let controller = DesktopAgentController(screen: screen, keys: { BuiltinAgent.keys }, config: { ConfigStore.shared.config })
         controller.agent.clearCaptures = { [files = dependencies.captureFiles] in files.deleteAll() }
         controller.screenFeed = feed

@@ -9,7 +9,7 @@ import Foundation
 package struct DesktopProgress {
     package enum Verdict: Equatable {
         case fine
-        /// Nothing changed for `warnAt` turns: tell the model, and attach a picture each turn from now on.
+        /// Nothing changed for `warnAt` turns: tell the model.
         case warn
         /// Stop. `reason` is one sentence for the ending.
         case stop(String)
@@ -28,10 +28,6 @@ package struct DesktopProgress {
     private var lastSignature = ""
     private var seen: Set<String> = []
     private var lastTree: String?
-    private var lastShot: Data?
-
-    /// The next turns carry a picture, because the tree alone did not change.
-    package var wantsPicture: Bool { unchanged >= Self.warnAt }
 
     package init(tree: String? = nil) {
         if let tree { seen = [tree]; lastTree = tree }
@@ -44,7 +40,6 @@ package struct DesktopProgress {
         lastSignature = ""
         seen = tree.map { [$0] } ?? []
         lastTree = tree
-        lastShot = nil
     }
 
     /// The calls of a turn written as one string, equal for equal calls.
@@ -54,16 +49,14 @@ package struct DesktopProgress {
         }.joined(separator: "|")
     }
 
-    /// Records one turn: its calls, and the tree and picture read after it. `held` is a turn whose actions were held for speech.
-    package mutating func record(calls: [DesktopToolCall], tree: String, shot: Data?, held: Bool) -> Verdict {
+    /// Records one turn: its calls, the tree read after it, and whether the settle saw the picture change. `held` is a turn whose actions
+    /// were held for speech.
+    package mutating func record(calls: [DesktopToolCall], tree: String, pictureChanged: Bool, held: Bool) -> Verdict {
         let names = Set(calls.map(\.name))
-        defer {
-            lastTree = tree
-            if let shot { lastShot = shot }
-        }
+        defer { lastTree = tree }
         if held || names.contains("wait_for_reply") || names.contains("wait_for_change") { return .fine }
         let treeSame = tree == lastTree
-        let pictureMoved = treeSame && shot != nil && lastShot != nil && shot != lastShot
+        let pictureMoved = treeSame && pictureChanged
         let isNew = !seen.contains(tree) || pictureMoved
         seen.insert(tree)
         let acted = !names.isSubset(of: Self.quiet)
@@ -83,6 +76,6 @@ package struct DesktopProgress {
     }
 
     /// What the model reads when `warn` came back.
-    package static let warning = "No new screen for \(warnAt) turns in a row. A picture is attached to each turn from now on. "
-        + "Look at it, then try another way or stop and say what is done and what is left. After \(stopAt) turns without a new screen the request ends."
+    package static let warning = "No new screen for \(warnAt) turns in a row. "
+        + "Look at the picture, then try another way or stop and say what is done and what is left. After \(stopAt) turns without a new screen the request ends."
 }

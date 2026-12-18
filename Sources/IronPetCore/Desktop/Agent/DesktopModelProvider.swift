@@ -32,6 +32,11 @@ package struct DesktopPicture: Sendable, Equatable {
     /// A line that says what the picture is. Nil for the current screen.
     package var caption: String?
 
+    /// A picture from bytes of either kind: JPEG when they start with the JPEG marker, else PNG.
+    package static func sniffed(_ data: Data, caption: String? = nil) -> DesktopPicture {
+        DesktopPicture(data: data, mediaType: data.starts(with: [0xFF, 0xD8]) ? "image/jpeg" : "image/png", caption: caption)
+    }
+
     package init(data: Data, mediaType: String = "image/png", width: Int = 0, height: Int = 0, caption: String? = nil) {
         self.data = data
         self.mediaType = mediaType

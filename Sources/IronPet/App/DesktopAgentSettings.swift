@@ -88,6 +88,9 @@ struct DesktopAgentSettings: View {
                                                      set: { on in update { $0.actWhileTalking = on } }))
                 .disabled(!act.available)
             if let reason = act.reason { Text(reason).font(.caption).foregroundStyle(.secondary) }
+            Toggle("Element list with the screen", isOn: Binding(get: { control.elementList }, set: { on in update { $0.elementList = on } }))
+            Text("Each step sends the model a list of the front window's buttons, fields and texts with the picture. Turn it off to compare how the helper does with the picture alone.")
+                .font(.caption).foregroundStyle(.secondary)
             Stepper(value: Binding(get: { control.agentEndPauseSeconds }, set: { value in update { $0.agentEndPauseSeconds = value } }),
                     in: Config.DesktopControl.agentEndPauseRange, step: 0.1) {
                 Text("End the request after \(control.agentEndPauseSeconds, specifier: "%.1f") s of silence")

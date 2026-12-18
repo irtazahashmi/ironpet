@@ -417,8 +417,9 @@ package struct Config: Codable, Equatable {
     package struct DesktopControl: Codable, Equatable {
         package init(enabled: Bool = false, agentEndPauseSeconds: Double = DesktopControl.defaultAgentEndPauseSeconds,
                      agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "", actWhileTalking: Bool = true,
-                     companion: DesktopCompanion = .flame) {
+                     companion: DesktopCompanion = .flame, elementList: Bool = true) {
             self.companion = companion
+            self.elementList = elementList
             self.actWhileTalking = actWhileTalking
             self.enabled = enabled
             self.agentEndPauseSeconds = agentEndPauseSeconds
@@ -436,6 +437,7 @@ package struct Config: Codable, Equatable {
             actWhileTalking = try c.decodeIfPresent(Bool.self, forKey: .actWhileTalking) ?? actWhileTalking
             speech = try? c.decodeIfPresent(DesktopSpeechChoice.self, forKey: .speech)
             companion = (try? c.decodeIfPresent(DesktopCompanion.self, forKey: .companion)) ?? companion
+            elementList = try c.decodeIfPresent(Bool.self, forKey: .elementList) ?? elementList
         }
 
         /// The shape of the helper beside the pet. A missing or unknown value is `flame`.
@@ -454,6 +456,9 @@ package struct Config: Codable, Equatable {
         /// that are easy to undo during speech, and starts the model request at the first short pause. Off, or while Parakeet is not
         /// loaded, the agent records the request and waits out `agentEndPauseSeconds`.
         package var actWhileTalking = true
+        /// Each step sends the model a list of the front window's elements (id, role, label, centre in picture pixels) with the picture.
+        /// Off, the picture goes alone and the elements stay available through `read_window` and `element_at`.
+        package var elementList = true
         /// The model the next request uses: `agentModel`, or the provider's default when it is blank.
         package var effectiveAgentModel: String {
             let model = agentModel.trimmingCharacters(in: .whitespacesAndNewlines)

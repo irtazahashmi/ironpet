@@ -80,7 +80,7 @@ package enum DesktopAgentTools {
     /// reads for minutes can be cut by the server or the transport.
     package static let afterStream: Set<String> = ["wait_for_reply", "wait_for_change"]
 
-    /// Actions that act on pixel coordinates. The tree cannot show what they hit, so a screenshot follows them.
+    /// Actions that act on pixel coordinates.
     package static let blind: Set<String> = ["drag", "click_at"]
     /// Actions that show something and change nothing the tree lists. A tree that did not change after them is told to the model.
     package static let showsOnly: Set<String> = ["hover", "show_menu"]
@@ -109,21 +109,24 @@ package enum DesktopAgentTools {
                        properties: ["url": ["type": "string"], "app": ["type": "string"], "window": ["type": "string"]], required: ["url"]),
         DesktopToolDef(name: "click", description: "Fallback: real mouse click at the center of an element by id, when press does not work. It moves the real pointer, clicks, and puts the pointer back. count 2 is a double click (there is no separate double click tool).",
                        properties: ["id": elementID, "count": clickCount, "needs_confirmation": confirm], required: ["id"]),
-        DesktopToolDef(name: "hover", description: "Move the real pointer over an element by id, or over pixel x,y of the latest screenshot, and keep it there while the next tree and screenshot are read, so controls that only show on hover appear (a reaction button, row actions, a tooltip menu). The pointer goes back when the request ends. Prefer show_menu when an element lists ShowMenu in its actions.",
+        DesktopToolDef(name: "hover", description: "Move the real pointer over an element by id, or over pixel x,y of the current screen picture, and keep it there while the next screen is read, so controls that only show on hover appear (a reaction button, row actions, a tooltip menu). The pointer goes back when the request ends. Prefer show_menu when an element lists ShowMenu in its actions.",
                        properties: ["id": elementID, "x": ["type": "number"], "y": ["type": "number"]], required: []),
         DesktopToolDef(name: "show_menu", description: "Open an element's context menu by id: its own ShowMenu action when the tree lists it, else a real right click. The new tree shows the menu; press its items by id. Use it instead of hover when an element offers ShowMenu.",
                        properties: ["id": elementID, "needs_confirmation": confirm], required: ["id"]),
-        DesktopToolDef(name: "click_at", description: "Fallback: real mouse click at pixel x,y of the latest screenshot. It moves the real pointer, clicks, and puts the pointer back. A new screenshot follows; at most 3 drag/click_at per screenshot. count 2 is a double click.",
+        DesktopToolDef(name: "click_at", description: "Real mouse click at pixel x,y of the current screen picture (the picture at the end of the last message). count 2 is a double click. It moves the real pointer, clicks, and puts the pointer back.",
                        properties: ["x": ["type": "number"], "y": ["type": "number"], "count": clickCount, "needs_confirmation": confirm], required: ["x", "y"]),
-        DesktopToolDef(name: "drag", description: "Fallback: real mouse drag. Start at element from_id or at pixel from_x,from_y of the latest screenshot; end at to_id or to_x,to_y. A new screenshot follows; at most 3 drag/click_at per screenshot.",
+        DesktopToolDef(name: "drag", description: "Real mouse drag. Start at element from_id or at pixel from_x,from_y of the current screen picture; end at to_id or at to_x,to_y.",
                        properties: ["from_id": ["type": "integer"], "to_id": ["type": "integer"],
                                     "from_x": ["type": "number"], "from_y": ["type": "number"],
                                     "to_x": ["type": "number"], "to_y": ["type": "number"], "needs_confirmation": confirm],
                        required: []),
-        DesktopToolDef(name: "screenshot", description: "Look at the front window. Use only when the tree is not enough (canvas, unlabelled controls, checking a visual result). window (from list_windows) pictures another window and display pictures a whole display, both without bringing them to the front.",
-                       properties: ["window": ["type": "string", "description": "a window from list_windows, such as w2"], "display": ["type": "integer"]], required: []),
+        DesktopToolDef(name: "screenshot", description: "An extra picture: display (a number) or window (from list_windows) for another view, or region {x, y, width, height} in pixels of the current screen picture for a closer look. The current screen already ends every message, so never call this to check your work. Its pixels are for looking only.",
+                       properties: ["window": ["type": "string", "description": "a window from list_windows, such as w2"], "display": ["type": "integer"],
+                                    "region": ["type": "object", "description": "a part of the current screen picture, in its pixels",
+                                               "properties": ["x": ["type": "number"], "y": ["type": "number"], "width": ["type": "number"], "height": ["type": "number"]],
+                                               "required": ["x", "y", "width", "height"]]], required: []),
         capture,
-        DesktopToolDef(name: "element_at", description: "Name the element at a pixel of the current screen picture: its role, label, id and frame in pixels. Use it to learn what a spot is before click_at, or to get an id for press. x and y are pixels of the picture.",
+        DesktopToolDef(name: "element_at", description: "What is at pixel x,y of the current screen picture: its role, label, id and frame. Use it when the picture shows something the element list does not name.",
                        properties: ["x": ["type": "number"], "y": ["type": "number"]], required: ["x", "y"]),
         DesktopToolDef(name: "list_windows", description: "List the open windows on all displays (app, title, display, front). Only when the request involves another window.",
                        properties: [:], required: []),
@@ -199,7 +202,7 @@ package enum DesktopAgentPrompt {
     - To change part of a text, use edit_text with the passage and the new text, not set_value, which replaces the whole value. Read the text first with read_text when the tree cuts it. \
     When edit_text finds the passage more than once, quote more text around the one the user meant, or ask. After an error never say the edit worked. \
     Editing text that is open in the front window is a screen action for you, whether the request is about mail, a note, a file or code.
-    - Use screenshot only when the tree cannot tell you what you need. click and click_at are fallbacks for when press fails.
+    - Every message ends with the current screen: a picture of the display the front window is on, taken once the screen settled after your last actions, with the mouse pointer, and a list of the front window's elements (id, role, label, centre in picture pixels). It is always the newest state; earlier screens are not kept, so do not look for them. Act through ids with press, set_value, focus and key. When what you need is not in the list, find it in the picture and use click_at with its pixels, or element_at to see what is there. read_window gives the whole window, menu_bar the menu bar. Use screenshot only for another display or window, or a closer look at part of the screen.
     - Set needs_confirmation=true on any action that deletes something, pays or buys, or types a password. The user will be asked first. \
     A message to a person (Return in a message field, submit=true, a Send button, a reaction) is asked about by the app itself, with the text and the recipient, \
     so do not flag it and do not ask the user in words first. If the user says no, tell them it was not sent.

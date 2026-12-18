@@ -119,8 +119,6 @@ package final class DesktopAgent {
     /// Sleeps for a number of seconds. A test replaces it to move `now` instead of waiting.
     package var sleeper: (TimeInterval) async -> Void = { try? await Task.sleep(nanoseconds: UInt64($0 * 1e9)) }
     package var maxTurns = 120
-    /// Blind actions (drag and click_at) allowed before a screenshot shows what they did.
-    package var blindLimit = 3
     /// The spending that makes the agent ask before the next model turn, and the step after it: $1.00, then $2.00. The history
     /// keeps old pictures out of the request, so a picture costs one turn's tokens and the turn limit is the only picture limit.
     package var costStep = 1.0
@@ -151,16 +149,12 @@ package final class DesktopAgent {
     /// Edits of this request that were read back. The tree does not show an edit past the first 80 characters of a field, so the count
     /// goes into what the stuck check compares, and a run of good edits is not taken for a loop. A failed edit and a select do not count.
     private var verifiedEdits = 0
-    private var blindSinceShot = 0
     private var screenshots = 0
-    private var shotOwed = false
     /// How the request that ran last ended, for the log, and what a "continue" picks up after the turn limit.
     private var endReason = ""
     private var stopReason = ""
     private var turnsUsed = 0
-    private var finalLookGiven = false
-    private var finalLook = false
-    /// Screenshots one request may take, asked for or owed. It equals the turn limit of the request.
+    /// Screenshots one request may take, only the ones the model asks for. It equals the turn limit of the request.
     private var screenshotLimit = 120
     private var progress = DesktopProgress()
     /// The parts of the request that ran last, kept for "continue".
@@ -184,7 +178,8 @@ package final class DesktopAgent {
     private var costChecks = 0
     /// The tree and the picture the model saw last, to tell it when an action changed neither.
     private var lastTreeShown: String?
-    private var lastShot: Data?
+    /// The front app, window and tree lines of the last screen the model got, for the line that says what a step changed.
+    private var lastState = DesktopStepChange.State(app: "", window: "", lines: [])
     private var timing = DesktopTiming()
     private var turnResults: [DesktopMessage.Result] = []
     private var finished: String?
@@ -282,13 +277,10 @@ package final class DesktopAgent {
         self.gate = gate
         declined = false
         input.reset()
-        blindSinceShot = 0
         screenshots = 0
-        shotOwed = false
         endReason = ""
         stopReason = ""
         turnsUsed = 0
-        finalLookGiven = false
         stepReminderGiven = false
         finishedOutcome = nil
         progress = DesktopProgress()
@@ -297,7 +289,6 @@ package final class DesktopAgent {
         recentTitles = []
         costTotal = 0; costSeen = false; tokensTotal = 0; tokensSeen = false; inputTokens = 0; outputTokens = 0; largestRequest = 0; costChecks = 0
         lastTreeShown = nil
-        lastShot = nil
         replayable = []
         verifiedEdits = 0
         finished = nil
@@ -780,7 +771,10 @@ package final class DesktopAgent {
         if let failure = tree.failure, !tree.noApp { return DesktopAgentResult(kind: .failed, path: path, summary: failure) }
         lastTreeShown = tree.shown
         var history = DesktopHistory(head: DesktopAgentPrompt.head(request: sent, now: now()))
-        var screen = DesktopScreenBlock(text: "Screen:\n" + tree.text)
+        let firstScreen = now()
+        var block = await screen.screenBlock(after: nil, tree: tree)
+        timing.add("screen", since: firstScreen, note: block.picture.map { "\($0.data.count / 1024) KB" } ?? "no picture")
+        lastState = await screen.frontState(tree: tree, print: nil)
         progress = DesktopProgress(tree: tree.shown)
         var lastText = ""
         let turnLimit = max(maxTurns, provider.turnLimit ?? 0)
@@ -808,7 +802,7 @@ package final class DesktopAgent {
             let started = now()
             let outcome: DesktopTurn
             do {
-                outcome = try await provider.turn(history: messages, screen: screen, system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all) { [weak self] call in
+                outcome = try await provider.turn(history: messages, screen: block, system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all) { [weak self] call in
                     guard let self else { return DesktopToolResult(text: "stopped", isError: true) }
                     return await self.handle(call)
                 }
@@ -836,13 +830,7 @@ package final class DesktopAgent {
             var note = ""
             if said.isEmpty {
                 if let done = finished {
-                    if shotOwed, !finalLookGiven, screenshots < screenshotLimit {
-                        // After acting on pixels the model has not seen the result yet. It gets one more turn with the picture before it reports.
-                        finalLookGiven = true
-                        finished = nil
-                        finalLook = true
-                        timing.add("final look", ms: 0, note: "done was called after acting on pixels, one more turn with a picture")
-                    } else if !handedOver, !steps.openItems.isEmpty, !stepReminderGiven {
+                    if !handedOver, !steps.openItems.isEmpty, !stepReminderGiven {
                         // A handed-over request is over for the desktop agent, whatever steps it listed.
                         // done with parts left gets one reminder. A second done ends the request, and the code names what is left.
                         stepReminderGiven = true
@@ -871,28 +859,33 @@ package final class DesktopAgent {
                 finished = nil
                 timing.add("mid-task message read", ms: 0, note: "\(said.count) sentence(s) went to the model")
             }
+            // One settle per turn, after all its calls ran, then the fresh tree and the change line. A turn of only reads changes nothing.
+            var settled: DesktopSettle.Result?
+            if turnResults.contains(where: { !Self.readOnly.contains($0.call.name) }) {
+                setRunning(.acting)
+                let waited = now()
+                let result = await screen.settle(stopped: { [unowned self] in self.stopped })
+                timing.add("settle", since: waited, note: Self.settleNote(result.outcome))
+                settled = result
+            }
             let next = await readTree(label: "tree read")
-            var shot: Data?
-            if shotOwed || progress.wantsPicture, screenshots < screenshotLimit {
-                let result = await perform(DesktopToolCall(name: "screenshot"), label: "auto screenshot")
-                shot = result.image
+            let pictureChanged: Bool? = settled.flatMap { $0.outcome == .noSource ? nil : $0.changed }
+            noteUnchanged(tree: next.shown, pictureChanged: pictureChanged)
+            var before = lastState
+            before.print = settled?.first
+            lastState = await screen.frontState(tree: next, print: settled?.last)
+            if !turnResults.isEmpty {
+                turnResults[turnResults.count - 1].outcome.text += "\n" + DesktopStepChange.line(before: before, after: lastState)
             }
-            shotOwed = false
-            noteUnchanged(tree: next.shown, shot: shot)
             lastTreeShown = next.shown
-            if let shot { lastShot = shot }
-            if finalLook {
-                finalLook = false
-                note += "\n(You called done right after acting on the picture. Look at the new screenshot first. If the work is right, call done again. If not, fix it.)"
-            }
             // Nothing changing on screen is a loop, not progress. A sentence from the user is new information and starts the counts again.
             if said.isEmpty {
                 let held = turnResults.contains { $0.outcome.how == "held" }
-                switch progress.record(calls: outcome.calls, tree: next.shown + (verifiedEdits > 0 ? "\n(\(verifiedEdits) verified edits)" : ""), shot: shot, held: held) {
+                switch progress.record(calls: outcome.calls, tree: next.shown + (verifiedEdits > 0 ? "\n(\(verifiedEdits) verified edits)" : ""), pictureChanged: pictureChanged ?? false, held: held) {
                 case .fine: break
                 case .warn:
                     note += "\n(" + DesktopProgress.warning + ")"
-                    timing.add("no change", ms: 0, note: "\(progress.unchanged) turns, a picture is attached each turn")
+                    timing.add("no change", ms: 0, note: "\(progress.unchanged) turns without a new screen")
                 case .stop(let why):
                     return ending(.stuck(why: why), path: path, lastText: lastText)
                 }
@@ -900,12 +893,12 @@ package final class DesktopAgent {
                 progress.reset(tree: next.shown)
             }
             // The screen goes to the next request and is never stored. A picture the model asked for is sent once, as an extra of it.
-            screen = DesktopScreenBlock(
-                text: "New screen:\n" + next.shown,
-                picture: shot.map { DesktopPicture(data: $0) },
-                extras: turnResults.compactMap { result in
-                    result.outcome.image.map { DesktopPicture(data: $0, caption: "The picture you asked for with \(result.call.name):") }
-                })
+            let taking = now()
+            block = await screen.screenBlock(after: settled?.outcome, tree: next)
+            block.extras = turnResults.compactMap { result in
+                result.outcome.image.map { DesktopPicture.sniffed($0, caption: result.outcome.text) }
+            }
+            timing.add("screen", since: taking, note: block.picture.map { "\($0.data.count / 1024) KB" } ?? "no picture")
             let stored = turnResults.map { result -> DesktopMessage.Result in
                 var kept = result
                 kept.outcome.image = nil
@@ -982,24 +975,36 @@ package final class DesktopAgent {
 
     /// A press, click or hover that returned success while the tree and the picture stayed the same did not visibly do anything. The
     /// model is told, so it does not report the action as done. A turn with another action is left alone: that action may be what changed it.
-    private func noteUnchanged(tree: String, shot: Data?) {
+    private func noteUnchanged(tree: String, pictureChanged: Bool?) {
         let watched: Set<String> = ["press", "click", "click_at", "hover", "show_menu"]
         let quiet: Set<String> = ["done", "wait", "screenshot", "capture", "list_windows", "read_window", "element_at"]
         let ran = turnResults.filter { !$0.outcome.isError }
         let actions = ran.filter { watched.contains($0.call.name) }
         guard !actions.isEmpty, ran.allSatisfy({ watched.contains($0.call.name) || quiet.contains($0.call.name) }) else { return }
         guard tree == lastTreeShown else { return }
-        // A picture is compared when both exist. A pixel click cannot be judged from the tree alone.
-        if let shot, let last = lastShot, shot != last { return }
-        if actions.contains(where: { DesktopAgentTools.blind.contains($0.call.name) }), shot == nil || lastShot == nil { return }
+        // The picture is compared when there is one. A pixel click cannot be judged from the tree alone.
+        if pictureChanged == true { return }
+        let treeOnly = pictureChanged == nil
+        if actions.contains(where: { DesktopAgentTools.blind.contains($0.call.name) }), treeOnly { return }
         for index in turnResults.indices where watched.contains(turnResults[index].call.name) && !turnResults[index].outcome.isError {
             let name = turnResults[index].call.name
-            let treeOnly = shot == nil || lastShot == nil
             let same = treeOnly ? "the tree is the same, and no picture was compared" : "the tree and the picture are the same"
             turnResults[index].outcome.text += DesktopAgentTools.showsOnly.contains(name)
                 ? (treeOnly ? " Nothing new appeared in the tree after this (no picture was compared; take a screenshot if the page draws it itself)."
                             : " Nothing new appeared on screen after this: \(same).")
                 : " Nothing on the screen changed after this: \(same). The \(name == "press" ? "press" : "click") may not have done anything. Try another way or tell the user it did not work; do not report it as done."
+        }
+    }
+
+    /// Calls that only read, answer or write the plan. A turn of them changes nothing on screen, so it is not waited for.
+    private static let readOnly: Set<String> = ["list_windows", "read_window", "menu_bar", "element_at", "screenshot", "capture", "steps", "ask_main_agent", "done", "read_text"]
+
+    private static func settleNote(_ outcome: DesktopSettle.Outcome) -> String {
+        switch outcome {
+        case .settled(let after): return String(format: "settled after %.2f s", after)
+        case .stillChanging: return "still changing at the cap"
+        case .stopped: return "stopped"
+        case .noSource: return "no picture source"
         }
     }
 
@@ -1073,14 +1078,6 @@ package final class DesktopAgent {
             finished = summary
             finishedOutcome = call.args["outcome"] as? String
             return DesktopToolResult(text: "ok", finished: summary)
-        }
-        if DesktopAgentTools.blind.contains(call.name), blindSinceShot >= blindLimit {
-            timing.add("action \(call.name)", ms: 0, note: "skipped (blind limit \(blindLimit))")
-            // "Attached" is only true while a screenshot can still be taken for this turn.
-            let next = screenshots < screenshotLimit
-                ? "Look at the screenshot attached to these results, then continue."
-                : "No more screenshots can be taken in this request, so stop here and say what is done and what is left."
-            return DesktopToolResult(text: "skipped: \(blindLimit) drag or click_at actions already ran without a screenshot. " + next, isError: true, how: "skipped")
         }
         if call.name == "screenshot" || call.name == "capture", screenshots >= screenshotLimit {
             timing.add("action screenshot", ms: 0, note: "skipped (limit \(screenshotLimit))")
@@ -1186,7 +1183,6 @@ package final class DesktopAgent {
             wordsSent = true
             sentSaid = carried
             handedOver = true
-            shotOwed = false
             let summary = "Passed to \(name)"
             finished = summary
             let line = "passed the request to \(name): \(reason)"
@@ -1197,8 +1193,7 @@ package final class DesktopAgent {
         }
     }
 
-    /// `wait_for_change`: watches the window until something in it changes and holds still, with no model call. The picture-only change
-    /// owes a screenshot to the next turn. Esc, the helper's x and `desktop_helper_stop` reach `stop`, which ends it within an interval.
+    /// `wait_for_change`: watches the window until something in it changes and holds still, with no model call. Esc, the helper's x and `desktop_helper_stop` reach `stop`, which ends it within an interval.
     private func waitForChange(_ call: DesktopToolCall) async -> DesktopToolResult {
         guard screen.unavailable == nil else { return DesktopToolResult(text: "error: \(screen.unavailable ?? "")", isError: true) }
         setRunning(.acting)
@@ -1228,7 +1223,6 @@ package final class DesktopAgent {
         case .stopped: activity.action("wait stopped")
         case .noWindow: activity.action("no window to watch")
         }
-        if outcome.ending == .changed, let change = outcome.change, change.pictureChanged, !change.treeChanged { shotOwed = true }
         let failed = outcome.ending == .noWindow || outcome.ending == .stopped
         timing.add("action wait_for_change", since: started, note: "\(outcome.ending)")
         return DesktopToolResult(text: outcome.text, isError: failed, how: "waited for a change")
@@ -1286,10 +1280,7 @@ package final class DesktopAgent {
         if result.declined { declined = true }
         if call.name == "capture", let preview = result.captured { onCapture(preview) }
         if call.name == "screenshot" || call.name == "capture" {
-            if !result.isError { screenshots += 1; blindSinceShot = 0; shotOwed = false }
-        } else if DesktopAgentTools.blind.contains(call.name), !result.isError {
-            blindSinceShot += 1
-            shotOwed = true
+            if !result.isError { screenshots += 1 }
         }
         if !["screenshot", "done", "wait", "steps"].contains(call.name) {
             // The last action tried, also when it failed, so the end of a stuck request can name it.

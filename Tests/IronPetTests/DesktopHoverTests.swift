@@ -106,9 +106,8 @@ final class DesktopHoverTests: XCTestCase {
     func testTheNextPictureIsTakenWhileTheHoverHolds() async throws {
         let tree = await screen.readTree()
         _ = await run("hover", ["id": try id("Message from Dana", in: tree.text)])
-        ax.picture = png(width: 800, height: 600)
-        let shot = await run("screenshot")
-        XCTAssertFalse(shot.isError, shot.text)
+        let look = await run("element_at", ["x": 1, "y": 1])
+        XCTAssertTrue(look.isError, "there is no picture yet, and the call must not let the pointer go")
         XCTAssertTrue(service.isHovering)
     }
 
@@ -142,10 +141,8 @@ final class DesktopHoverTests: XCTestCase {
     }
 
     func testHoverByPixelUsesTheLatestPicture() async throws {
-        ax.picture = png(width: 800, height: 600)
         _ = await screen.readTree()
-        let shot = await run("screenshot")
-        XCTAssertFalse(shot.isError, shot.text)
+        screen.pictureMap = DesktopPictureMap(display: DesktopRect(x: 100, y: 50, width: 800, height: 600), width: 800, height: 600)
         let result = await run("hover", ["x": 100, "y": 100])
         XCTAssertFalse(result.isError, result.text)
         XCTAssertEqual(try XCTUnwrap(ax.pointer.current).x, 200, accuracy: 0.01, "window x 100 plus pixel 100 at scale 1")

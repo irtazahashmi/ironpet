@@ -45,7 +45,7 @@ final class DesktopEditTextAgentTests: XCTestCase {
     func testReadTextDoesNotCountAsAnActionForTheStuckCheck() {
         var progress = DesktopProgress(tree: "same")
         for offset in 0..<10 {
-            XCTAssertEqual(progress.record(calls: [call("read_text", ["id": 1, "offset": offset * 12_000])], tree: "same", shot: nil, held: false), .fine)
+            XCTAssertEqual(progress.record(calls: [call("read_text", ["id": 1, "offset": offset * 12_000])], tree: "same", pictureChanged: false, held: false), .fine)
         }
         XCTAssertEqual(progress.unchanged, 0)
     }

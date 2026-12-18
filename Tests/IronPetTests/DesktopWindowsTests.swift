@@ -205,35 +205,25 @@ final class DesktopWindowsTests: XCTestCase {
         XCTAssertTrue(ax.performed.isEmpty)
     }
 
-    func testAPixelOfAnotherWindowsPictureMapsThroughItsOwnFrameOnTheSecondDisplay() async {
+    func testAPixelOfTheCurrentScreenMapsThroughTheDisplayOfThePicture() async {
+        // A 1600 x 900 point second display at x -1600, pictured in 800 x 450 pixels.
+        screen.pictureMap = DesktopPictureMap(display: DesktopRect(x: -1600, y: 100, width: 1600, height: 900), displayNumber: 2, displayCount: 2, width: 800, height: 450)
+        let target = await screen.target(of: DesktopToolCall(name: "click_at", args: ["x": 400, "y": 225]))
+        XCTAssertEqual(target.point, DesktopPoint(x: -800, y: 550), "the display's origin and size, not a window's")
+    }
+
+    func testAPictureOfAnotherWindowIsForLookingOnlyAndItsPixelsAreNotClicked() async {
         _ = await run("list_windows")
-        // A 1600 x 900 point window at x -1600 shown in an 800 x 450 picture.
         var png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
         png += Data([0, 0, 3, 0x20, 0, 0, 1, 0xC2])
         ax.picture = png
-        _ = await run("screenshot", ["window": "w2"])
-        let target = await screen.target(of: DesktopToolCall(name: "click_at", args: ["x": 400, "y": 225]))
-        XCTAssertEqual(target.point, DesktopPoint(x: -800, y: 550), "the window's origin and size, not the front window's")
-    }
-
-    func testAClickInAPictureOfASecondWindowOfAnAppLandsInThatWindow() async {
-        let month = FakeEl(AXNode(role: "Window", title: "Month"))
-        month.frame = DesktopRect(x: -1500, y: 200, width: 1000, height: 600)
-        ax.otherApps[0].windows.append(DesktopWindowInfo(title: "Month", windowID: 21, focused: false, element: month))
-        ax.windowRefs.append(window(calendar, "Month", id: 21, display: 2, x: -1500))
-        let list = await run("list_windows")
-        let line = list.text.split(separator: "\n").first { $0.contains("Month") }.map(String.init) ?? ""
-        let handle = line.drop { $0 != "w" }.dropFirst().prefix { $0.isNumber }
-        // A 1000 x 600 point window shown in a 500 x 300 picture.
-        var png = Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52])
-        png += Data([0, 0, 1, 0xF4, 0, 0, 1, 0x2C])
-        ax.picture = png
-        let picture = await run("screenshot", ["window": "w\(handle)"])
+        let picture = await run("screenshot", ["window": "w2"])
         XCTAssertFalse(picture.isError, picture.text)
-        let click = await run("click_at", ["x": 250, "y": 150])
-        XCTAssertFalse(click.isError, click.text)
-        let point = ax.mouseEvents.first?.0.point
-        XCTAssertEqual(point, DesktopPoint(x: -1000, y: 500), "the Month window, not the Calendar window that has the focus")
+        XCTAssertTrue(picture.text.contains("looking only"), picture.text)
+        XCTAssertFalse(picture.text.contains("click_at and drag use"), picture.text)
+        let click = await run("click_at", ["x": 400, "y": 225])
+        XCTAssertTrue(click.isError, "there is no current screen picture, so the pixels of a window picture do not click")
+        XCTAssertTrue(ax.mouseEvents.isEmpty)
     }
 
     func testAPictureOfADisplayBlanksWhatThePrivacyRulesRefuse() async {

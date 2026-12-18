@@ -356,23 +356,26 @@ final class DesktopAgentScreenTests: XCTestCase {
 
     // MARK: Pixels
 
-    func testAScreenshotComesBackAsAPicture() async {
-        ax.picture = png(width: 400, height: 300)
-        _ = await screen.readTree()
-        let result = await run("screenshot")
-        XCTAssertFalse(result.isError, result.text)
-        XCTAssertEqual(result.image, png(width: 400, height: 300))
-        XCTAssertTrue(result.text.contains("400x300"), result.text)
+    /// The current screen picture of the display the window is on: 400 x 300 pixels for a display at the window's frame, so a pixel
+    /// is two points.
+    private func primePicture() {
+        screen.pictureMap = DesktopPictureMap(display: windowFrame, width: 400, height: 300)
     }
 
-    func testClickAtConvertsScreenshotPixelsToTheWindowsPoints() async {
-        ax.picture = png(width: 400, height: 300)
+    func testAScreenshotWithNothingGivenSaysTheScreenIsAlreadyThere() async {
+        let result = await run("screenshot")
+        XCTAssertTrue(result.isError)
+        XCTAssertEqual(result.text, "error: The current screen is already at the end of every message. Use screenshot only with display, window or region.")
+    }
+
+    func testClickAtConvertsPicturePixelsToScreenPoints() async {
         _ = await screen.readTree()
         let before = await run("click_at", ["x": 200, "y": 150])
-        XCTAssertTrue(before.isError, "a screenshot comes first")
-        _ = await run("screenshot")
+        XCTAssertTrue(before.isError)
+        XCTAssertEqual(before.text, "error: " + ServiceDesktopScreen.noPicture, "a screen comes first")
+        primePicture()
         let aimed = await screen.target(of: DesktopToolCall(name: "click_at", args: ["x": 200, "y": 150]))
-        XCTAssertEqual(aimed.point, DesktopPoint(x: -600, y: 350), "the window is twice the screenshot, and starts at its frame")
+        XCTAssertEqual(aimed.point, DesktopPoint(x: -600, y: 350), "the picture is half the display, and the display starts at its frame")
         let result = await run("click_at", ["x": 200, "y": 150])
         XCTAssertFalse(result.isError, result.text)
         XCTAssertEqual(ax.mouseEvents.filter { $0.0.phase == .down }.first?.0.point, DesktopPoint(x: -600, y: 350))
@@ -401,9 +404,8 @@ final class DesktopAgentScreenTests: XCTestCase {
     // MARK: Drags by pixels
 
     private func dragByPixels(beforeDrag: () -> Void = {}) async -> DesktopToolResult {
-        ax.picture = png(width: 400, height: 300)
         _ = await screen.readTree()
-        _ = await run("screenshot")
+        primePicture()
         beforeDrag()
         return await run("drag", ["from_x": 50, "from_y": 50, "to_x": 100, "to_y": 150])
     }

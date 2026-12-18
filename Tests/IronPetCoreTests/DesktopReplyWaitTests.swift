@@ -194,7 +194,7 @@ final class DesktopReplyWaitAgentTests: XCTestCase {
         agent.makeProvider = { provider }
         _ = await agent.run(transcript: "ask", timing: DesktopTiming())
         guard case .results(let results, _) = try XCTUnwrap(provider.histories.last?.last) else { return XCTFail("no results") }
-        XCTAssertEqual(results.first?.outcome.text, "No reply: no new text appeared in 180 seconds.")
+        XCTAssertTrue(results.first?.outcome.text.hasPrefix("No reply: no new text appeared in 180 seconds.") == true, results.first?.outcome.text ?? "")
         XCTAssertEqual(clock.elapsed, 180, accuracy: 1)
     }
     func testEscTwiceStopsTheWaitAndTheUsersInputDoesNotPauseIt() async {
