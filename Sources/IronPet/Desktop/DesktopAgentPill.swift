@@ -21,10 +21,10 @@ struct DesktopCardView: View {
     }
 
     /// The running task: its words and how long it has run, with an x that is always shown.
-    private func taskChip(_ lines: (task: String, running: String)) -> some View {
+    private func taskChip(_ lines: (task: String, running: String?)) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(lines.task).font(.system(size: 13, weight: .medium)).foregroundStyle(.primary).lineLimit(1).padding(.trailing, 20)
-            Text(lines.running).font(.system(size: 12)).foregroundStyle(.secondary)
+            if let running = lines.running { Text(running).font(.system(size: 12)).foregroundStyle(.secondary) }
         }
         .padding(.horizontal, 12).padding(.vertical, 9)
         .frame(width: Self.chipWidth, alignment: .leading)
@@ -32,7 +32,7 @@ struct DesktopCardView: View {
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.primary.opacity(0.12)))
         .overlay(alignment: .topTrailing) { chipClose }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Desktop helper task: \(lines.task), running \(lines.running)")
+        .accessibilityLabel(lines.running.map { "Desktop helper task: \(lines.task), running \($0)" } ?? "Desktop helper task: \(lines.task)")
     }
 
     static let chipWidth = 250.0

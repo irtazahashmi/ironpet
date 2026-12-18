@@ -50,17 +50,17 @@ package struct DesktopCard: Equatable {
         DesktopCard(kind: .notice, text: text, buttons: [], hint: nil)
     }
 
-    /// The running task's chip: the task on the first line and how long it has run on the second. It has no buttons and no timer; the
+    /// The running task's chip: the task on the first line and, when the time shows, how long it has run on the second. It has no buttons and no timer; the
     /// controller removes it when the task ends.
-    package static func task(_ task: String, running: String) -> DesktopCard {
-        DesktopCard(kind: .task, text: task + "\n" + running, buttons: [], hint: nil)
+    package static func task(_ task: String, running: String?) -> DesktopCard {
+        DesktopCard(kind: .task, text: running.map { task + "\n" + $0 } ?? task, buttons: [], hint: nil)
     }
 
     /// The two lines of a task chip.
-    package var taskLines: (task: String, running: String)? {
+    package var taskLines: (task: String, running: String?)? {
         guard kind == .task else { return nil }
         let parts = text.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-        return (parts.first ?? "", parts.count > 1 ? parts[1] : "")
+        return (parts.first ?? "", parts.count > 1 ? parts[1] : nil)
     }
 
     /// Whether a failure is one Settings can fix: the API key, the speech engine or server, or a missing microphone, Accessibility or

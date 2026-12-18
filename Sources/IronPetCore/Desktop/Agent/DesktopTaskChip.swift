@@ -1,18 +1,19 @@
 import Foundation
 
-/// The chip that shows the running task by the helper: the task cut to one line and how long it has run. It always has an x, which stops
+/// The chip that shows the running task by the helper: the task cut to one line and, with Show task time on, how long it has run. It always has an x, which stops
 /// the task and leaves desktop mode on. It is a card of its own kind, so it stacks below an approval or notice card.
 package struct DesktopTaskChip: Equatable {
     /// The longest task text the chip shows.
     package static let maxCharacters = 48
 
     package var task: String
-    package var running: String
+    /// How long the task has run, or nil when `desktopControl.showTaskTime` is off. The chip then shows the task text only.
+    package var running: String?
     /// The x always shows.
     package let closable = true
 
-    package static func make(task: DesktopTask, now: Date) -> DesktopTaskChip {
-        DesktopTaskChip(task: clip(task.text), running: runningText(seconds: now.timeIntervalSince(task.startedAt)))
+    package static func make(task: DesktopTask, now: Date, showTime: Bool) -> DesktopTaskChip {
+        DesktopTaskChip(task: clip(task.text), running: showTime ? runningText(seconds: now.timeIntervalSince(task.startedAt)) : nil)
     }
 
     /// "12 min", "1 h 5 min", or "under 1 min".

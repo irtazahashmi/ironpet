@@ -49,6 +49,7 @@
             "elementList" : true,
             "enabled" : false,
             "showStatusLabel" : true,
+            "showTaskTime" : false,
             "speakReplies" : false,
             "taskLimit" : {
               "dollars" : 10,
@@ -292,6 +293,7 @@
             "elementList" : true,
             "enabled" : false,
             "showStatusLabel" : true,
+            "showTaskTime" : false,
             "speakReplies" : false,
             "taskLimit" : {
               "dollars" : 10,
@@ -532,6 +534,7 @@
             "elementList" : true,
             "enabled" : false,
             "showStatusLabel" : true,
+            "showTaskTime" : false,
             "speakReplies" : false,
             "taskLimit" : {
               "dollars" : 10,

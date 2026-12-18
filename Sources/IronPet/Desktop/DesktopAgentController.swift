@@ -1312,24 +1312,37 @@ final class DesktopAgentController {
     private func taskChanged(_ task: DesktopTask?) {
         chipTask = task
         chipTimer?.cancel()
+        chipTimer = nil
         guard task != nil else { chipPanel.hide(); return }
         placeChip()
+    }
+
+    /// The minute redraw changes only the time text, so it runs only while the time shows (S303). Switching the setting on starts it at the
+    /// chip's next redraw; switching it off ends it at its next tick.
+    private func syncChipTimer() {
+        guard showsTaskTime, chipTask?.isRunning == true else { chipTimer?.cancel(); chipTimer = nil; return }
+        guard chipTimer == nil else { return }
         chipTimer = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 60_000_000_000)
                 if Task.isCancelled { return }
-                self?.placeChip()
+                guard let self else { return }
+                if !self.showsTaskTime { self.chipTimer = nil; self.placeChip(); return }
+                self.placeChip()
             }
         }
     }
 
+    private var showsTaskTime: Bool { config().desktopControl.showTaskTime }
+
     /// Shows the chip by the helper, away from the card above it and from the pointer's target. Nothing shows while the helper is leaving.
     private func placeChip() {
         guard let task = chipTask, task.isRunning, !avatarLeaving, avatar.isVisible else { chipPanel.hide(); return }
+        syncChipTimer()
         let pet = petFrame()
         let spot = avatar.spot(near: pet)
         let above = cardPanel.isVisible ? cardPanel.panel.frame : targetFrame
-        chipPanel.present(DesktopTaskChip.make(task: task, now: Date()).card, near: Self.cgRect(spot.frame), side: spot.side, pet: pet, avoid: above)
+        chipPanel.present(DesktopTaskChip.make(task: task, now: Date(), showTime: showsTaskTime).card, near: Self.cgRect(spot.frame), side: spot.side, pet: pet, avoid: above)
     }
 
     /// The chip's x: the task ends as stopped by the x, and desktop mode stays on.

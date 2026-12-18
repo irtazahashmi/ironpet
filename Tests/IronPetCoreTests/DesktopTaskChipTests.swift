@@ -8,7 +8,7 @@ final class DesktopTaskChipTests: XCTestCase {
 
     func testTheChipHasTheTaskAndTheTimeAndAnX() async {
         let task = DesktopTask(text: "play chess until the game ends", startedAt: t0)
-        let chip = DesktopTaskChip.make(task: task, now: t0.addingTimeInterval(12 * 60 + 5))
+        let chip = DesktopTaskChip.make(task: task, now: t0.addingTimeInterval(12 * 60 + 5), showTime: true)
         XCTAssertEqual(chip.task, "play chess until the game ends")
         XCTAssertEqual(chip.running, "12 min")
         XCTAssertTrue(chip.closable)
@@ -19,9 +19,44 @@ final class DesktopTaskChipTests: XCTestCase {
         XCTAssertEqual(card.taskLines?.running, "12 min")
     }
 
+    /// S301: the setting defaults to off, an old config decodes to off, and the key is written.
+    func testShowTaskTimeIsOffByDefaultAndOldConfigsDecodeToOff() async throws {
+        XCTAssertFalse(Config.DesktopControl().showTaskTime)
+        let old = try JSONDecoder().decode(Config.DesktopControl.self, from: Data(#"{"enabled":true}"#.utf8))
+        XCTAssertFalse(old.showTaskTime)
+        let on = try JSONDecoder().decode(Config.DesktopControl.self, from: Data(#"{"showTaskTime":true}"#.utf8))
+        XCTAssertTrue(on.showTaskTime)
+        let encoded = String(decoding: try JSONEncoder().encode(Config.DesktopControl()), as: UTF8.self)
+        XCTAssertTrue(encoded.contains("\"showTaskTime\":false"))
+    }
+
+    /// S302: with the time off the card is the task text only, at every age; with it on the text is today's.
+    func testWithTheTimeOffTheChipShowsOnlyTheTaskAtEveryAge() async {
+        let task = DesktopTask(text: "watch me for 3 minutes", startedAt: t0)
+        for seconds in [10.0, 59, 3_600, 86_400] {
+            let chip = DesktopTaskChip.make(task: task, now: t0.addingTimeInterval(seconds), showTime: false)
+            XCTAssertNil(chip.running, "\(seconds) s")
+            XCTAssertEqual(chip.card.text, "watch me for 3 minutes")
+            XCTAssertEqual(chip.card.taskLines?.task, "watch me for 3 minutes")
+            XCTAssertNil(chip.card.taskLines?.running)
+        }
+        let shown = [10.0: "under 1 min", 720: "12 min", 3_900: "1 h 5 min"]
+        for (seconds, text) in shown {
+            let chip = DesktopTaskChip.make(task: task, now: t0.addingTimeInterval(seconds), showTime: true)
+            XCTAssertEqual(chip.running, text)
+            XCTAssertEqual(chip.card.taskLines?.running, text)
+        }
+    }
+
+    /// S304: only the task chip reads the setting. The other texts that carry a time do not take a setting.
+    func testTheClockLineAndChatTimestampsDoNotDependOnTheSetting() async {
+        XCTAssertEqual(DesktopTaskChip.runningText(seconds: 5), "under 1 min")
+        XCTAssertEqual(DesktopCard.notice("Done.").taskLines == nil, true)
+    }
+
     func testALongTaskIsCutTo48CharactersWithAnEllipsis() async {
         let task = DesktopTask(text: String(repeating: "word ", count: 30), startedAt: t0)
-        let chip = DesktopTaskChip.make(task: task, now: t0)
+        let chip = DesktopTaskChip.make(task: task, now: t0, showTime: true)
         XCTAssertLessThanOrEqual(chip.task.count, DesktopTaskChip.maxCharacters)
         XCTAssertTrue(chip.task.hasSuffix("…"))
         XCTAssertEqual(chip.running, "under 1 min")

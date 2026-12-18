@@ -71,6 +71,8 @@ enum PreviewRenderer {
                 for (name, on) in [("on", true), ("off", false)] {
                     render(Form { Section { DesktopStatusLabelRow(isOn: .constant(on)) } }.formStyle(.grouped).frame(width: 560, height: 130).panel(), to: dir,
                            "settings-status-label-\(name)" + suffix, scheme: scheme)
+                    render(Form { Section { DesktopTaskTimeRow(isOn: .constant(on)) } }.formStyle(.grouped).frame(width: 560, height: 130).panel(), to: dir,
+                           "settings-task-time-\(name)" + suffix, scheme: scheme)
                     render(Form { Section { DesktopSpeakRepliesRow(isOn: .constant(on)) } }.formStyle(.grouped).frame(width: 560, height: 130).panel(), to: dir,
                            "settings-speak-replies-\(name)" + suffix, scheme: scheme)
                 }
@@ -1085,18 +1087,22 @@ enum PreviewRenderer {
             }
             // The chip of the running task, which shows by the helper on either side and always has its x.
             let chipTask = DesktopTask(text: "play chess until the game ends", startedAt: Date(timeIntervalSince1970: 0))
-            let chip = DesktopTaskChip.make(task: chipTask, now: Date(timeIntervalSince1970: 12 * 60))
+            let chip = DesktopTaskChip.make(task: chipTask, now: Date(timeIntervalSince1970: 12 * 60), showTime: true)
+            let chipNoTime = DesktopTaskChip.make(task: chipTask, now: Date(timeIntervalSince1970: 12 * 60), showTime: false)
             render(DesktopCardView(card: chip.card).padding(16), to: dir, "desktop-task-chip" + suffix, scheme: scheme)
+            render(DesktopCardView(card: chipNoTime.card).padding(16), to: dir, "desktop-task-chip-no-time" + suffix, scheme: scheme)
             for side in [DesktopHelperSide.left, .right] {
                 let model = avatarModel(look: .listening, companion: .flame)
                 model.side = side
                 let avatar = DesktopAvatarView(model: model, time: 0.3).frame(width: 90, height: 90).clipped()
-                let chipView = DesktopCardView(card: chip.card)
-                render(HStack(spacing: 6) { if side == .left { chipView; avatar } else { avatar; chipView } }.padding(16).background(Color.gray.opacity(0.25)),
-                       to: dir, "desktop-task-chip-\(side.rawValue)" + suffix, scheme: scheme)
+                for (name, shown) in [("", chip), ("-no-time", chipNoTime)] {
+                    let chipView = DesktopCardView(card: shown.card)
+                    render(HStack(spacing: 6) { if side == .left { chipView; avatar } else { avatar; chipView } }.padding(16).background(Color.gray.opacity(0.25)),
+                           to: dir, "desktop-task-chip\(name)-\(side.rawValue)" + suffix, scheme: scheme)
+                }
             }
             let longTask = DesktopTask(text: "find the cheapest flight to Lisbon next week and tell me when the price changes", startedAt: Date(timeIntervalSince1970: 0))
-            render(DesktopCardView(card: DesktopTaskChip.make(task: longTask, now: Date(timeIntervalSince1970: 75 * 60)).card).padding(16),
+            render(DesktopCardView(card: DesktopTaskChip.make(task: longTask, now: Date(timeIntervalSince1970: 75 * 60), showTime: true).card).padding(16),
                    to: dir, "desktop-task-chip-long" + suffix, scheme: scheme)
             let off = DesktopEndNotice.make(for: .modeOff(.call(apps: ["com.google.Chrome"]), taskRunning: true))
             render(DesktopCardView(card: .notice(off.text), closeHovered: off.closable).padding(16),

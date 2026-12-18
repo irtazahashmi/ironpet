@@ -93,6 +93,7 @@ struct DesktopAgentSettings: View {
                 .font(.caption).foregroundStyle(.secondary)
             DesktopStatusLabelRow(isOn: Binding(get: { control.showStatusLabel }, set: { on in update { $0.showStatusLabel = on } }))
             DesktopSpeakRepliesRow(isOn: Binding(get: { control.speakReplies }, set: { on in update { $0.speakReplies = on } }))
+            DesktopTaskTimeRow(isOn: Binding(get: { control.showTaskTime }, set: { on in update { $0.showTaskTime = on } }))
             DesktopTaskLimitRow(limit: control.taskLimit) { next in update { $0.taskLimit = next } }
             Stepper(value: Binding(get: { control.agentEndPauseSeconds }, set: { value in update { $0.agentEndPauseSeconds = value } }),
                     in: Config.DesktopControl.agentEndPauseRange, step: 0.1) {
@@ -161,6 +162,17 @@ struct DesktopStatusLabelRow: View {
     var body: some View {
         Toggle("Show status under the flame", isOn: $isOn)
         Text("A few words under the flame say what the helper is doing, including the button it is about to click. Turn it off to hide them. Notices and cards show either way.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+/// Settings → Desktop agent: whether the task card by the flame shows how long the running task has taken.
+struct DesktopTaskTimeRow: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle("Show task time", isOn: $isOn)
+        Text("Show how long the running task has taken on the task card by the flame.")
             .font(.caption).foregroundStyle(.secondary)
     }
 }
