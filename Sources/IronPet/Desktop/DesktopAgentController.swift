@@ -149,6 +149,10 @@ final class DesktopAgentController {
     private var idleTask: Task<Void, Never>?
     private var smoother = DesktopLevelSmoother()
     private var lastLevelAt = Date.distantPast
+    /// When the open microphone last delivered a buffer, and when it opened. The watchdog reads them (S106).
+    private var lastSampleAt: Date?
+    private var micOpenedAt: Date?
+    private var micWatchdog = DesktopMicWatchdog()
     private var micWatch: Task<Void, Never>?
     /// Counts the stops (Esc, the shortcut, the x). A follow-up request that waited for the old run to end checks it before it starts.
     private var stopEpoch = 0
@@ -339,6 +343,7 @@ final class DesktopAgentController {
         stop(reason.tag)
         closeFollowUp(force: true)
         if live != nil { endLive() }
+        stopLiveMic(force: true)
         // Esc goes back to the other apps, also when no microphone was open to release it.
         escape = nil
         onModeChange(false)
@@ -355,12 +360,57 @@ final class DesktopAgentController {
     private func startModeWatch() {
         modeWatch?.cancel()
         modeWatch = Task { [weak self] in
+            var ticks = 0
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 500_000_000)
                 guard let self, self.mode.isOn else { return }
                 let quiet: DesktopQuiet? = self.voiceModeActive() ? .voiceMode : self.desktopQuiet()
                 if let reason = self.quietWatch.feed(quiet, at: Date()) { return self.turnModeOff(reason) }
+                if self.checkMic() == .fail { return }
+                ticks += 1
+                if ticks % 2 == 0 { self.checkHelperShows() }
             }
+        }
+    }
+
+    /// The watchdog's verdict for the open microphone. A silent microphone is restarted once; a second silence is reported (S106).
+    @discardableResult
+    private func checkMic() -> DesktopMicWatchdog.Verdict {
+        let verdict = micWatchdog.check(open: liveMic != nil, openedAt: micOpenedAt, lastSample: lastSampleAt, at: Date())
+        switch verdict {
+        case .ok:
+            break
+        case .restart:
+            Self.log.notice("Microphone delivered no sound for 2 s, restarting")
+            liveMic?.restartNow()
+        case .fail:
+            Self.log.notice("Microphone delivered no sound after a restart")
+            if mode.isOn {
+                modeFailed(.micStalled)
+                endLive()
+            } else {
+                endLive()
+                _ = endRequest(.failed("The microphone stopped delivering sound. Check the input device."))
+            }
+        }
+        return verdict
+    }
+
+    /// The flame must show while the mode is on. When it is missing and nothing explains it, log the state and show it again (S107).
+    private func checkHelperShows() {
+        guard DesktopHelperInvariant.missing(modeOn: mode.isOn, dismissed: dismissal.dismissed, avatarVisible: avatar.isVisible, leaving: avatarLeaving) else { return }
+        let card = model.card.map { String(describing: $0.kind) } ?? "none"
+        Self.log.notice("The helper was missing while desktop mode was on: look \(model.look), presence \(model.presence), leaving \(avatarLeaving), card \(card), micLive \(model.micLive).")
+        refresh()
+    }
+
+    /// The ring follows the microphone wherever it changes, not only in `refresh` (S106).
+    private func syncMic() {
+        model.micLive = liveMic != nil
+        model.micOpen = followUp != nil
+        if liveMic == nil, followUp == nil {
+            smoother.reset()
+            model.level = 0
         }
     }
 
@@ -378,6 +428,7 @@ final class DesktopAgentController {
         escRelease?.cancel()
         escRelease = nil
         voice.stop()
+        stopLiveMic(force: true)
         onModeChange(false)
         if shows { _ = endRequest(.modeOff(reason)) }
     }
@@ -544,6 +595,11 @@ final class DesktopAgentController {
         }
         let session = makeLiveSession()
         micStart = DesktopMicStart()
+        if mode.isOn, liveMic != nil {
+            // One microphone for the whole mode: the next session starts on it and the ring never goes away (S106).
+            session.start()
+            return
+        }
         startingMic()
         let permissionAsked = Date()
         Task { [weak self] in
@@ -557,10 +613,11 @@ final class DesktopAgentController {
             }
             guard let self, self.live === session else { return }
             let mic = LiveDesktopMic(voiceProcessing: chatVoice.canSpeak())
-            mic.onSamples = { [weak self, weak session] samples in
+            mic.onSamples = { [weak self] samples in
+                // The sink is read when the samples arrive: the mic outlives the session that started it.
                 self?.firstAudio()
                 self?.micLevel(samples)
-                if let followUp = self?.followUp { followUp.feed(samples) } else { session?.feed(samples) }
+                if let followUp = self?.followUp { followUp.feed(samples) } else { self?.live?.feed(samples) }
             }
             mic.onFailure = { [weak self] message in
                 self?.modeFailed(.micFailed(message), shows: false)
@@ -575,6 +632,11 @@ final class DesktopAgentController {
                 return
             }
             liveMic = mic
+            micOpenedAt = Date()
+            lastSampleAt = nil
+            micWatchdog = DesktopMicWatchdog()
+            syncMic()
+            refresh()
             micStart.micStarted(timing: timing, began: micBegan)
             session.start()
         }
@@ -638,9 +700,12 @@ final class DesktopAgentController {
         return await task.value
     }
 
-    private func stopLiveMic() {
+    private func stopLiveMic(force: Bool = false) {
+        // Desktop mode keeps one microphone open until the mode turns off.
+        if mode.isOn, !force { return }
         liveMic?.stop()
         liveMic = nil
+        syncMic()
         if !mode.isOn, !inkShowing { escape = nil }
         guard model.mode == .listening || !agent.isRunning else { return }
         model.mode = .working
@@ -657,9 +722,9 @@ final class DesktopAgentController {
         listener.onEarly = { [weak self] kind in self?.early(kind) }
         listener.onSpeaking = { [weak self] speaking in self?.agent.speechInProgress = speaking }
         followUp = listener
+        syncMic()
         micWindow.runStarted()
         listener.start()
-        model.micOpen = true
         if model.mode == .listening, !agent.isRunning {
             model.mode = .working
             model.title = Self.gotIt
@@ -672,9 +737,13 @@ final class DesktopAgentController {
     private func watchMic() {
         micWatch?.cancel()
         micWatch = Task { [weak self] in
+            var ticks = 0
             while !Task.isCancelled {
                 try? await Task.sleep(nanoseconds: 250_000_000)
                 guard let self, let listener = self.followUp else { return }
+                ticks += 1
+                // Outside the mode the mode watch is not running, so the silent-microphone check runs here once a second.
+                if !self.mode.isOn, ticks % 4 == 0, self.checkMic() == .fail { return }
                 if self.quietReason() != nil || !self.micWindow.isOpen(at: Date(), speaking: listener.speaking) {
                     self.closeFollowUp()
                     return
@@ -694,7 +763,7 @@ final class DesktopAgentController {
         followUp?.cancel()
         followUp = nil
         agent.speechInProgress = false
-        model.micOpen = false
+        syncMic()
         stopLiveMic()
         if model.card?.kind == .question { clearCard() }
         if !agent.isRunning, !mode.isOn, model.mode == .finished || model.mode == .listening || model.title == Self.gotIt { settle() } else { refresh() }
@@ -730,6 +799,7 @@ final class DesktopAgentController {
 
     /// The loudness of a chunk, for the avatar's ring. At most about 30 times a second, and only while the microphone is open.
     private func micLevel(_ samples: [Float]) {
+        lastSampleAt = Date()
         var sum: Float = 0
         for value in samples { sum += value * value }
         let rms = samples.isEmpty ? 0 : (sum / Float(samples.count)).squareRoot()
@@ -1112,11 +1182,7 @@ final class DesktopAgentController {
 
     private func refresh() {
         updatePresence()
-        model.micLive = liveMic != nil
-        if liveMic == nil, followUp == nil {
-            smoother.reset()
-            model.level = 0
-        }
+        syncMic()
         let companion = config().desktopControl.companion
         model.companion = companion
         let pet = petFrame()

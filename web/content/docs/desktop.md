@@ -245,6 +245,8 @@ The avatar has 11 looks:
 
 Sound never changes the avatar's size or shape. Only a ring around it reacts, and its size, brightness and pulse rate follow the smoothed microphone level. With Reduce Motion on, the ring only changes brightness.
 
+While desktop mode is on, one microphone stays open for the whole mode. Each new request, also after a sentence the voice gate dropped, starts on it, so the ring has no gap between requests. If the microphone delivers no sound for 2 seconds, for example after the audio route changed, ironpet restarts it once. A second silence turns desktop mode off with the notice "The microphone stopped delivering sound. Check the input device." If the helper is missing while the mode is on, ironpet writes `The helper was missing while desktop mode was on` to the log and shows it again.
+
 A failure card has an **Open Settings** button when the model key is missing. Nothing opens Settings by itself. The helper no longer shows a Stop button, an Off control, Try again or Continue buttons, a picture of a capture or the step it works on. Esc and "stop" stop it, the shortcut, Esc twice and the x turn the mode off, and "try again" and "continue" still work.
 
 ### Closing the helper
