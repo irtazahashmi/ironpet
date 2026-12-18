@@ -19,6 +19,10 @@ package struct DesktopCommandLifecycle {
         case busy
         /// He talked on, so the early request was dropped.
         case keptTalking
+        /// The queue of the running task was full.
+        case tooMany
+        /// A new request replaced the task this was queued for.
+        case replaced
         /// Nothing closed it within the limit.
         case lost
     }
@@ -102,6 +106,8 @@ package struct DesktopCommandLifecycle {
         case .notAnswer: return "Not sent: I was waiting for yes or no."
         case .busy: return "Not sent: the helper was busy; say it again."
         case .keptTalking: return "Not sent: you kept talking."
+        case .tooMany: return "Not sent: \(DesktopHeardQueue.tooManyText)"
+        case .replaced: return "Not sent: replaced by your new request."
         case .lost: return "Not sent: it was not picked up; say it again."
         }
     }

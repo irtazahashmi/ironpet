@@ -214,9 +214,13 @@ package struct AnthropicSummaryWriter: DesktopSummaryWriter {
     package var model: String { Self.model }
 
     package func body(_ text: String) throws -> Data {
+        try body(system: DesktopCompaction.system, text: text, maxTokens: DesktopCompaction.maxTokens)
+    }
+
+    package func body(system: String, text: String, maxTokens: Int) throws -> Data {
         var body: [String: Any] = [
-            "model": Self.model, "max_tokens": DesktopCompaction.maxTokens, "stream": false,
-            "system": DesktopCompaction.system,
+            "model": Self.model, "max_tokens": maxTokens, "stream": false,
+            "system": system,
             "messages": [["role": "user", "content": text]],
         ]
         body["thinking"] = ["type": "disabled"]
@@ -224,10 +228,14 @@ package struct AnthropicSummaryWriter: DesktopSummaryWriter {
     }
 
     package func summarize(_ text: String) async throws -> DesktopSummary {
+        try await complete(system: DesktopCompaction.system, text: text, maxTokens: DesktopCompaction.maxTokens)
+    }
+
+    package func complete(system: String, text: String, maxTokens: Int) async throws -> DesktopSummary {
         guard let key = key(), !key.isEmpty else { throw DesktopProviderError("There is no Anthropic key.") }
         let request = DesktopHTTPRequest(url: AnthropicDesktopProvider.endpoint,
                                          headers: ["content-type": "application/json", "x-api-key": key, "anthropic-version": AnthropicDesktopProvider.version],
-                                         body: try body(text))
+                                         body: try body(system: system, text: text, maxTokens: maxTokens))
         let start = Date()
         let answer = try await transport.stream(request)
         var raw = ""

@@ -187,6 +187,7 @@ package struct DesktopEndNotice: Equatable {
                 return DesktopEndNotice(text: text, spoken: text, kind: .notice, closable: true)
             case .moneyLimit(let limit): return make(reason: .moneyLimit(limit), check: check, summary: summary)
             case .modeOff(let off): return make(reason: .modeOff(off, taskRunning: true), check: check, summary: summary)
+            case .replaced(let task): return silent("Replaced by your new request: \(task).")
             }
         case .modeOff(let off, let running):
             if off.notifies { return DesktopEndNotice(text: off.text, spoken: off.text, kind: .notice, closable: true) }

@@ -247,6 +247,7 @@ final class DesktopAgentController {
         agent.onCostNotice = { [weak self] text in self?.costNotice(text) }
         agent.onTask = { [weak self] task in self?.taskChanged(task) }
         agent.onStatusState = { [weak self] state in self?.statusState(state) }
+        agent.onHeard = { [weak self] text in self?.statusState(.heard(text)) }
         // A text counts as shown once the marker drew it, so one that had nowhere to hang from is drawn at the next chance.
         marker.onStatusDrawn = { [weak self] text in self?.statusDrawn(text) }
         agent.onPresence = { [weak self] presence in
@@ -944,7 +945,11 @@ final class DesktopAgentController {
         case .retry: retry()
         case .answered(let yes): resolve(yes)
         case .toMain(let answer): answerMain(answer)
-        case .stopped(let rest): if !rest.isEmpty { startFollowUpRequest(rest) }
+        case .stopped(let rest): if !rest.isEmpty { replaceRequest(rest) }
+        case .replace(let task): replaceRequest(task)
+        case .notSent(let reason):
+            Self.log.notice("Heard words not sent: \(reason)")
+            commandEnded(.notSent(.tooMany))
         case .request(let request): startFollowUpRequest(request)
         case .paused, .queued, .ignored: break
         }
@@ -1141,15 +1146,28 @@ final class DesktopAgentController {
     }
 
     /// Hands a transcript to the agent. The voice shortcut calls it, and so does the debug entry. The chat's `desktop_do` tool uses `runForChat` instead, and a later part's voice router will call this.
-    func run(_ transcript: String, timing: DesktopTiming = DesktopTiming()) {
-        guard let task = begin(transcript, timing: timing) else {
+    func run(_ transcript: String, timing: DesktopTiming = DesktopTiming(), replacing: Bool = false) {
+        guard let task = begin(transcript, timing: timing, replacing: replacing) else {
             fail("The desktop agent is busy.")
             return
         }
+        // A run that a later replace left behind ended when it was replaced: its late result shows nothing.
+        let generation = agent.generation
         Task { [weak self] in
             let result = await task.value
-            self?.finished(result)
+            guard let self, !self.agent.wasReplaced(generation: generation) else { return }
+            self.finished(result)
         }
+    }
+
+    /// New words replace the running task: it ends with "Replaced by your new request", and the new one starts at once, without waiting
+    /// for the old request to unwind (part AO).
+    private func replaceRequest(_ text: String) {
+        started = Date()
+        timing = DesktopTiming(started: started)
+        run(text, timing: timing, replacing: true)
+        _ = endRequest(DesktopRequestOutcome(reason: .stopped(by: .replaced(String(text.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80)))), check: .notRun, summary: ""))
+        refresh()
     }
 
     /// The chat's `desktop_do` tool: runs a task like a spoken one and returns how it ended, or nil when a request or a recording is
@@ -1185,9 +1203,20 @@ final class DesktopAgentController {
         return ending.result
     }
 
-    private func begin(_ transcript: String, timing: DesktopTiming, gate: DesktopActionGate? = nil) -> Task<DesktopAgentResult, Never>? {
-        guard let task = agent.start(transcript: transcript, timing: timing, gate: gate) else { return nil }
+    private func begin(_ transcript: String, timing: DesktopTiming, gate: DesktopActionGate? = nil, replacing: Bool = false) -> Task<DesktopAgentResult, Never>? {
+        let started = replacing ? agent.replace(with: transcript, timing: timing, gate: gate) : agent.start(transcript: transcript, timing: timing, gate: gate)
+        guard let task = started else { return nil }
         helperRequestStarted()
+        // The mic has a listener while this request runs, whatever started it (part AO).
+        switch DesktopMicRoute.followUp(modeOn: mode.listens, micOpen: liveMic != nil, followUpOpen: followUp != nil, liveOpen: live != nil,
+                                        start: gate == nil ? .other : .liveEarly) {
+        case .keep: break
+        case .open: speechEnded()
+        case .replaceLive:
+            live?.cancel()
+            live = nil
+            speechEnded()
+        }
         // Every request this controller starts is the user's voice, except the chat's, which `runForChat` marks right after.
         agent.requestFromUser = true
         clearDrawing("next request")

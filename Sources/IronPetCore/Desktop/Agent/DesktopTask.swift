@@ -15,6 +15,8 @@ package struct DesktopTask: Equatable {
 
     package enum Stopper: Equatable {
         case voice, esc, shortcut, helperX, taskX, mainAgent
+        /// A new request replaced this task. The associated text is the new task, as the user said it.
+        case replaced(String)
         /// The estimated cost reached the money limit of this amount.
         case moneyLimit(Double)
         case modeOff(DesktopModeOffReason)

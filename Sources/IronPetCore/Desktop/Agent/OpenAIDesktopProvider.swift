@@ -259,19 +259,27 @@ package struct OpenAISummaryWriter: DesktopSummaryWriter {
     package var model: String { Self.model }
 
     package func body(_ text: String) throws -> Data {
+        try body(system: DesktopCompaction.system, text: text, maxTokens: DesktopCompaction.maxTokens)
+    }
+
+    package func body(system: String, text: String, maxTokens: Int) throws -> Data {
         let body: [String: Any] = [
-            "model": Self.model, "max_output_tokens": DesktopCompaction.maxTokens, "stream": false, "store": false,
-            "reasoning": ["effort": "low"], "instructions": DesktopCompaction.system,
+            "model": Self.model, "max_output_tokens": maxTokens, "stream": false, "store": false,
+            "reasoning": ["effort": "low"], "instructions": system,
             "input": [["role": "user", "content": [["type": "input_text", "text": text]]]],
         ]
         return try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     }
 
     package func summarize(_ text: String) async throws -> DesktopSummary {
+        try await complete(system: DesktopCompaction.system, text: text, maxTokens: DesktopCompaction.maxTokens)
+    }
+
+    package func complete(system: String, text: String, maxTokens: Int) async throws -> DesktopSummary {
         guard let key = key(), !key.isEmpty else { throw DesktopProviderError("There is no OpenAI key.") }
         let request = DesktopHTTPRequest(url: OpenAIDesktopProvider.endpoint,
                                          headers: ["content-type": "application/json", "authorization": "Bearer \(key)"],
-                                         body: try body(text))
+                                         body: try body(system: system, text: text, maxTokens: maxTokens))
         let start = Date()
         let answer = try await transport.stream(request)
         var raw = ""

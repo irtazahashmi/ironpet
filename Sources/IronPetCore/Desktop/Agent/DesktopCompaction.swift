@@ -18,6 +18,15 @@ package protocol DesktopSummaryWriter: Sendable {
     /// The model that writes it, for the log.
     var model: String { get }
     func summarize(_ text: String) async throws -> DesktopSummary
+    /// One text-only call with another system text, for the short decisions that are not a summary (part AO's redirect decision).
+    func complete(system: String, text: String, maxTokens: Int) async throws -> DesktopSummary
+}
+
+extension DesktopSummaryWriter {
+    /// A writer with no such call fails, and the caller falls back.
+    package func complete(system: String, text: String, maxTokens: Int) async throws -> DesktopSummary {
+        throw DesktopProviderError("This model writer has no short calls.")
+    }
 }
 
 /// When a long task's history is folded into one summary, and what is folded. The size is the provider's own count of the last

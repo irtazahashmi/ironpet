@@ -13,6 +13,8 @@ package enum DesktopStatusState: Equatable {
     case reading
     case acting(DesktopToolCall, label: String, secure: Bool)
     case waiting(until: Date?)
+    /// Words heard while the task runs, queued for its next step (part AO). The text is what was said.
+    case heard(String)
     case ended(DesktopEndReason, check: DesktopEndCheck.Result)
 
     package static func == (lhs: DesktopStatusState, rhs: DesktopStatusState) -> Bool {
@@ -20,6 +22,7 @@ package enum DesktopStatusState: Equatable {
         case (.listening, .listening), (.thinking, .thinking), (.checking, .checking), (.looking, .looking), (.reading, .reading): return true
         case let (.acting(a, la, sa), .acting(b, lb, sb)): return a.id == b.id && a.name == b.name && la == lb && sa == sb
         case let (.waiting(a), .waiting(b)): return a == b
+        case let (.heard(a), .heard(b)): return a == b
         case let (.ended(a, ca), .ended(b, cb)): return a == b && ca == cb
         default: return false
         }
@@ -38,6 +41,10 @@ package enum DesktopStatusLabel {
         case .checking: return "Checking"
         case .looking: return "Looking at the screen"
         case .reading: return "Reading the window"
+        case .heard(let text):
+            // A typed text is dictation and can hold a secret: the label never shows it.
+            if DesktopFastPath.isTypeCommand(text) { return "Heard: typing text" }
+            return cut("Heard: " + text)
         case .waiting(let until):
             guard let until else { return "Waiting for a change" }
             return "Waiting until " + clock(until, timeZone: timeZone)
@@ -87,6 +94,7 @@ package enum DesktopStatusLabel {
             case .mainAgent: return "Stopped: main assistant"
             case .moneyLimit: return "Money limit reached"
             case .modeOff: return "Desktop mode off"
+            case .replaced: return "Replaced"
             }
         case .modeOff: return "Desktop mode off"
         case .handedOver(let name): return "Passed to \(name)"

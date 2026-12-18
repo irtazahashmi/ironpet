@@ -75,6 +75,10 @@ package enum DesktopHeard: Equatable {
     case retry
     /// An answer to the main agent. The app sends it, or says what to click.
     case toMain(DesktopMainAnswer)
+    /// The new words replace the running task: it ends, and this is the new task.
+    case replace(task: String)
+    /// The words were heard and not delivered, with the reason ("too many at once; say it again.").
+    case notSent(String)
 }
 
 /// A sentence the user said while a request ran, kept until the model reads it.

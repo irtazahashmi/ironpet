@@ -161,7 +161,20 @@ package final class DesktopAgent {
 
     private var input = DesktopInputGuard()
     private var task: Task<DesktopAgentResult, Never>?
-    var stopped = false
+    /// The run that is current. A run that a replace left behind has an older number, and for it `stopped` stays true, so nothing it
+    /// still awaits changes shared state or runs a tool call. The number travels with the run's tasks as a task local.
+    @TaskLocal private static var runID = 0
+    package private(set) var generation = 0
+    private var replacedRuns: Set<Int> = []
+    /// True for a run that a replace ended. Its late result is not shown.
+    package func wasReplaced(generation run: Int) -> Bool { replacedRuns.contains(run) }
+    private var stoppedFlag = false
+    var stopped: Bool {
+        get { stoppedFlag || (Self.runID != 0 && Self.runID != generation) }
+        set { stoppedFlag = newValue }
+    }
+    /// False for a run that a replace has left behind.
+    private var isCurrentRun: Bool { Self.runID == 0 || Self.runID == generation }
     private var declined = false
     private var stateBeforePause: State = .acting
     private var lastCalls: [DesktopToolCall] = []
@@ -260,7 +273,7 @@ package final class DesktopAgent {
     /// What the label under the flame says now. Called at each change: before a model request, before each call and when a wait starts.
     package var onStatusState: (DesktopStatusState) -> Void = { _ in }
     /// Sentences the user said while the request ran, until the model has read them.
-    private var spoken: [DesktopSpoken] = []
+    private var spoken = DesktopHeardQueue()
     /// The user's own words of this request, without the note about early actions.
     private var userWords = ""
     /// Every sentence the model has read, in order, and how many of them a hand over already carried.
@@ -326,13 +339,56 @@ package final class DesktopAgent {
         // Set before the task runs, so a second call cannot start while this one waits for its first turn.
         state = .thinking
         stopped = false
-        let task = Task { await self.run(transcript: transcript, timing: timing, gate: gate) }
+        generation += 1
+        let id = generation
+        let task = Task { await self.run(transcript: transcript, timing: timing, gate: gate, generation: id) }
         self.task = task
         return task
     }
 
+    /// Ends the running task with the reason "Replaced by your new request" and starts the new one at once, without waiting for the old
+    /// request to unwind: the old run's number is no longer current, so its late answers change nothing and no tool call of it runs.
+    /// With nothing running this is `start`.
+    @discardableResult
+    package func replace(with transcript: String, timing: DesktopTiming = DesktopTiming(), gate: DesktopActionGate? = nil) -> Task<DesktopAgentResult, Never>? {
+        guard state != .idle else { return start(transcript: transcript, timing: timing, gate: gate) }
+        let shown = String(transcript.trimmingCharacters(in: .whitespacesAndNewlines).prefix(80))
+        stoppedBy = .replaced(shown)
+        stopReason = "replaced"
+        fastMemory = nil
+        spoken.drop("replaced by your new request")
+        task?.cancel()
+        screen.cancelRecording()
+        dismissConfirmation()
+        showMarker(nil)
+        showTarget(nil)
+        var ended = DesktopAgentResult(kind: .stopped, path: "replaced", summary: "Replaced by your new request: \(shown).")
+        ended.stopper = stoppedBy
+        endTask(with: ended)
+        writeLog("Replaced the running task with a new request")
+        replacedRuns.insert(generation)
+        generation += 1
+        requestsInFlight = 0
+        waitRunning = false
+        task = nil
+        stoppedFlag = false
+        state = .idle
+        return start(transcript: transcript, timing: timing, gate: gate)
+    }
+
     /// Runs a request to its end and returns how it went. The timing table is written to the log first.
-    package func run(transcript: String, timing: DesktopTiming, gate: DesktopActionGate? = nil) async -> DesktopAgentResult {
+    package func run(transcript: String, timing: DesktopTiming, gate: DesktopActionGate? = nil, generation id: Int? = nil) async -> DesktopAgentResult {
+        var identity = id ?? 0
+        if id == nil {
+            generation += 1
+            identity = generation
+        }
+        return await Self.$runID.withValue(identity) {
+            await self.runBody(transcript: transcript, timing: timing, gate: gate)
+        }
+    }
+
+    private func runBody(transcript: String, timing: DesktopTiming, gate: DesktopActionGate?) async -> DesktopAgentResult {
         state = .thinking
         self.gate = gate
         declined = false
@@ -356,7 +412,7 @@ package final class DesktopAgent {
         verifiedEdits = 0
         finished = nil
         actionLog = []
-        spoken = []
+        spoken = DesktopHeardQueue()
         midTask = []
         userWords = (transcript.components(separatedBy: DesktopLiveSession.alreadyDoneMarker).first ?? transcript)
             .trimmingCharacters(in: .whitespacesAndNewlines)
@@ -396,8 +452,13 @@ package final class DesktopAgent {
             let line = "Step hung: \(step) for \(Int(stepSilence)) s"
             activity.action(line)
             writeLog(line)
-            requestsInFlight = 0
+            if isCurrentRun { requestsInFlight = 0 }
             result = ending(.stepHung(step), path: "step hung", lastText: "")
+        }
+        // A run that a replace left behind ends here: the new run owns every shared value, and the task ended when it was replaced.
+        guard isCurrentRun else {
+            result.stopper = stoppedBy
+            return result
         }
         if result.kind == .stopped, result.stopper == nil { result.stopper = stoppedBy }
         if result.kind == .stopped, case .moneyLimit(let limit) = stoppedBy {
@@ -555,6 +616,17 @@ package final class DesktopAgent {
         return (arrived, main)
     }
 
+    /// Adds words to the running task's queue, which holds five. A sixth is not sent, and the card and the Helper log say so.
+    private func queueHeard(_ text: String, arrived: Date) -> DesktopHeard {
+        if case .tooMany = spoken.add(text, arrived: arrived) {
+            writeLog("Heard words not sent: \(DesktopHeardQueue.tooManyText)")
+            return .notSent(DesktopHeardQueue.tooManyText)
+        }
+        heardWords.append(text)
+        midTask.append(MidTask(arrived: arrived))
+        return .queued
+    }
+
     /// What a sentence that passed the checks does: stops, pauses, answers, queues or starts a request.
     private func act(on text: String, arrived: Date, main: DesktopMainAnswer?) -> DesktopHeard {
         // The user talks over the agent's voice: it stops at once.
@@ -605,15 +677,9 @@ package final class DesktopAgent {
             case .wait(let rest):
                 // "Wait, open the browser": the rest is for the model, and the pause the first word may have caused ends.
                 if state == .paused { resume() }
-                spoken.append(DesktopSpoken(text: rest, arrived: arrived))
-                heardWords.append(rest)
-                midTask.append(MidTask(arrived: arrived))
-                return .queued
+                return queueHeard(rest, arrived: arrived)
             case .none, .retry:
-                spoken.append(DesktopSpoken(text: text, arrived: arrived))
-                heardWords.append(text)
-                midTask.append(MidTask(arrived: arrived))
-                return .queued
+                return queueHeard(text, arrived: arrived)
             }
         }
     }
@@ -654,7 +720,32 @@ package final class DesktopAgent {
             return .ignored
         }
         recordGate(text, verdict: verdict, outcome: .sent)
+        if screened.main == nil, state != .idle { onHeard(text) }
+        if screened.main == nil, let redirect = await redirectDecision(text) { return redirect }
         return act(on: text, arrived: screened.arrived, main: screened.main)
+    }
+
+    /// Called as soon as words that passed the gate are heard while a task runs, so the label can say "Heard" within a frame. A stop or
+    /// wait word is not announced: it acts at once.
+    package var onHeard: (String) -> Void = { _ in }
+
+    /// Words heard while a task runs go to one small model call that decides add or replace, in parallel with the request in flight. Nil
+    /// when the words add (or nothing decides), so they take the usual path. A stop or wait word never comes here.
+    private func redirectDecision(_ text: String) async -> DesktopHeard? {
+        switch state {
+        case .thinking, .acting, .paused: break
+        case .confirming: guard DesktopAnswer.verdict(text) == .unclear else { return nil }
+        case .idle: return nil
+        }
+        guard DesktopInterrupt.classify(text) == .none, let writer = makeProvider()?.summaryWriter else { return nil }
+        let before = generation
+        let result = await DesktopRedirectDecider(writer: writer).decide(task: currentTask?.text ?? userWords, steps: runLines, words: text)
+        writeLog(result.line)
+        // The cost counts in the task's cost and the money limit like any request.
+        if let cost = result.cost { costSeen = true; costTotal += cost; noteTaskCost(cost: cost, tokens: result.usage?.input) }
+        guard generation == before, state != .idle else { return nil }
+        if case .replace(let task) = result.decision { return .replace(task: task) }
+        return nil
     }
 
     /// The gate for the first sentence of a live session, which starts a request. True when it may start.
@@ -703,9 +794,7 @@ package final class DesktopAgent {
 
     /// The sentences nobody read before the request ended, as one new request, or nil.
     package func takeLeftover() -> String? {
-        guard !spoken.isEmpty else { return nil }
-        let text = spoken.map(\.text).joined(separator: " ")
-        spoken = []
+        guard let text = spoken.startNext() else { return nil }
         for index in midTask.indices where midTask[index].outcome == nil { midTask[index].outcome = "the request ended first, so it became a new request" }
         return text
     }
@@ -716,8 +805,7 @@ package final class DesktopAgent {
 
     /// The sentences the model has not read yet. Reading them is what lets the next action run.
     private func takeSpoken() -> [DesktopSpoken] {
-        let taken = spoken
-        spoken = []
+        let taken = spoken.deliver()
         saidSoFar += taken.map(\.text)
         let seen = now()
         for index in midTask.indices where midTask[index].seen == nil && midTask[index].outcome == nil {
@@ -900,7 +988,7 @@ package final class DesktopAgent {
         stopReason = reason
         // A sentence the model never read is dropped with the request, so it does not come back as a new request after the stop.
         for index in midTask.indices where midTask[index].outcome == nil && midTask[index].seen == nil { midTask[index].outcome = "dropped by the stop" }
-        spoken = []
+        spoken.drop("dropped by the stop")
         task?.cancel()
         screen.cancelRecording()
         dismissConfirmation()
@@ -1054,15 +1142,16 @@ package final class DesktopAgent {
             onStatus("Thinking")
             onStatusState(lastActionTurn == turn - 1 && turn > 1 ? .checking : .thinking)
             func requestEnded() {
+                // A run a replace left behind owns nothing any more: the new run counts its own requests.
+                guard isCurrentRun else { return }
                 requestsInFlight = max(0, requestsInFlight - 1)
                 watchdog.requestEnded()
             }
             do {
-                outcome = try await provider.turn(history: messages, screen: block, system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all) { [weak self] call in
-                    guard let self else { return DesktopToolResult(text: "stopped", isError: true) }
-                    return await self.handle(call)
-                }
+                outcome = try await requestTurn(provider: provider, messages: messages, block: &block)
                 requestEnded()
+                // The answer of a run a replace left behind changes nothing: no cost, no record, no history, no check turn.
+                guard isCurrentRun else { return DesktopAgentResult(kind: .stopped, path: path, summary: "Replaced.") }
             } catch is CancellationError {
                 requestEnded()
                 return ending(.stopped, path: path, lastText: lastText)
@@ -1223,6 +1312,61 @@ package final class DesktopAgent {
             history.add(text: outcome.text, calls: outcome.calls, results: stored, note: (said.isEmpty ? "" : spokenNote(said)) + note,
                         opaque: outcome.opaque)
         }
+    }
+
+    /// How long a request may run with no tool call before words heard meanwhile are sent with it (part AO).
+    package var resendAfter: TimeInterval = 4
+    /// A tool call came in the request that is in flight.
+    private var callThisRequest = false
+    private var resendRequested = false
+
+    /// Runs one model request. When words were heard and the request has made no tool call for `resendAfter` seconds, it is cancelled and
+    /// sent again with the words on the screen block, so a long model turn does not delay an addition. The history prefix is unchanged.
+    private func requestTurn(provider: DesktopModelProvider, messages: [DesktopMessage], block: inout DesktopScreenBlock) async throws -> DesktopTurn {
+        while true {
+            callThisRequest = false
+            let sent = block
+            let request = Task { () throws -> DesktopTurn in
+                try await provider.turn(history: messages, screen: sent, system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all) { [weak self] call in
+                    guard let self else { return DesktopToolResult(text: "stopped", isError: true) }
+                    await self.noteCall()
+                    return await self.handle(call)
+                }
+            }
+            resendRequested = false
+            let began = now()
+            let watcher = Task { [weak self] in
+                while !Task.isCancelled {
+                    // The real clock, not the injected sleeper: a sleeper that returns at once would spin this loop on the main actor.
+                    try? await Task.sleep(nanoseconds: 50_000_000)
+                    guard let self, !Task.isCancelled else { return }
+                    if self.shouldResend(began: began) {
+                        self.resendRequested = true
+                        request.cancel()
+                        return
+                    }
+                }
+            }
+            let result = await request.result
+            watcher.cancel()
+            if resendRequested, !stopped {
+                resendRequested = false
+                let said = takeSpoken()
+                if !said.isEmpty {
+                    block.text += spokenNote(said)
+                    writeLog("Request sent again with the words heard meanwhile")
+                    continue
+                }
+            }
+            return try result.get()
+        }
+    }
+
+    private func noteCall() { callThisRequest = true }
+
+    private func shouldResend(began: Date) -> Bool {
+        guard !callThisRequest, !stopped, let oldest = spoken.pending.first else { return false }
+        return now().timeIntervalSince(max(began, oldest.arrived)) >= resendAfter
     }
 
     /// The clock line opens every screen the model gets. The screen is never stored in the history, so the line is never stored either.
