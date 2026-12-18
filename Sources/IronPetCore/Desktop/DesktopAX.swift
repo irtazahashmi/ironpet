@@ -262,6 +262,12 @@ package final class IdleDesktopOpener: DesktopOpener {
     package func openTab(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool { false }
 }
 
+extension DesktopScreenFeed {
+    package func takeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], source: DesktopFrameSource) -> DesktopFrameShot? {
+        take(display: display, width: width, height: height, blanking: blanking).map { DesktopFrameShot(picture: $0) }
+    }
+}
+
 /// The live pictures of a display for the model: one stream that runs while a task runs, with a one-shot capture as the fallback. The
 /// Mac one is `LiveScreenFeed`.
 package protocol DesktopScreenFeed: AnyObject {
@@ -270,6 +276,10 @@ package protocol DesktopScreenFeed: AnyObject {
     /// A JPEG of `display` at `width` x `height` pixels with the pointer, and `blanking` (pixel rects of that picture) painted black. Nil
     /// when no picture could be taken.
     func take(display: UInt32, width: Int, height: Int, blanking: [DesktopRect]) -> DesktopPicture?
+    /// The same picture with the grey print of the frame as it was painted, taken from the stream (`.stream`) or by a one-shot capture of
+    /// the display (`.oneShot`). Nil when that path has no complete frame. A feed that cannot make a print returns none, and the frame
+    /// is then trusted.
+    func takeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], source: DesktopFrameSource) -> DesktopFrameShot?
     /// A JPEG of `rect` (global points) of `display` at its full resolution, at most `longEdge` pixels on its long edge, with `blanking`
     /// (global points) painted black. Nil when no picture could be taken.
     func takeRegion(display: UInt32, rect: DesktopRect, longEdge: Int, blanking: [DesktopRect]) -> DesktopPicture?

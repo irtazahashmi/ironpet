@@ -138,10 +138,13 @@ final class FakeAX: DesktopAX {
 
     /// A window whose tree cannot be read (the app answers too slowly).
     var noRead = false
+    /// The next this many reads fail (the budget ran out), then reads work again.
+    var readFailures = 0
 
     func read(app: CaptureApp, window info: DesktopWindowInfo, budget: CaptureReadBudget) -> DesktopRead? {
         reads += 1
         if noRead { return nil }
+        if readFailures > 0 { readFailures -= 1; return nil }
         let root = (info.element as? FakeEl) ?? window
         return DesktopRead(app: app, window: info, root: root.tree(), elements: root.preorder())
     }

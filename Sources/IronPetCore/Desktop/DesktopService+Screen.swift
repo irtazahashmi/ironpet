@@ -8,6 +8,10 @@ package struct DesktopScreenShot {
     package var frontApp: String?
     package var frontWindow: String
     package var pointer: DesktopScreenBlock.PointerPlace
+    /// Lines the screen block adds for the model: a front window hidden because it could not be read, areas hidden by privacy settings.
+    package var notes: [String] = []
+    /// Helper log lines: the frames dropped and the window that was not read.
+    package var log: [String] = []
 }
 
 /// One element of the front window for the element list, before the loop gives it an id.
@@ -35,6 +39,9 @@ extension DesktopService {
     package static let privateAreaText = "That part of the screen belongs to a window the helper may not read."
     static let screenRecordingOffText = "Screen Recording access is off"
     static let maxListedFrames = 120
+    package static let noUsablePictureText = "No usable picture this step: the capture came back empty."
+    /// The second read of an unread front window waits this long, in seconds.
+    static let frontReadRetryDelay: TimeInterval = 0.3
 
     /// The picture of the display that holds the front window, as the model sees it. Windows the privacy rules refuse and the password
     /// fields of the front window are painted over. Without Screen Recording access nothing is taken.
@@ -53,32 +60,67 @@ extension DesktopService {
             let display = displays[index]
             let size = DesktopPictureMap.pictureSize(display: display.frame)
             let map = DesktopPictureMap(display: display.frame, displayNumber: index + 1, displayCount: displays.count, width: size.width, height: size.height)
-            let hidden = self.deps.ax.screenWindows().filter { $0.displayID == display.id && !self.windowAllowed($0) }.map(\.frame)
+            let hiddenRefs = self.deps.ax.screenWindows().filter { $0.displayID == display.id && !self.windowAllowed($0) }
+            let hidden = hiddenRefs.map(\.frame)
             var secure: [DesktopRect] = []
+            var notes: [String] = []
+            var log: [String] = []
             if let front {
-                switch self.read(app: front.app, window: front.window, windows: []) {
+                var result = self.read(app: front.app, window: front.window, windows: [])
+                if case .failure(let first) = result, !first.refusedByPrivacy {
+                    // A busy window (a week view with many rows) can run past the read budget once and answer the next time.
+                    self.deps.settle(Self.frontReadRetryDelay)
+                    result = self.read(app: front.app, window: front.window, windows: [])
+                }
+                switch result {
                 case .success(let shot):
                     guard let frames = self.secureFrames(in: shot.tree) else {
                         return .failure(Failure(message: "a password field in the front window has no position, so it could not be hidden."))
                     }
                     secure = frames
-                case .failure:
+                case .failure(let failure):
                     // An unread window may hold a password field: paint all of it, or take no picture when its place is unknown.
                     guard let frame = front.frame else { return .failure(Failure(message: "the front window could not be read, so no picture was taken.")) }
                     secure = [frame]
+                    if !failure.refusedByPrivacy {
+                        notes.append("The front window (\(front.app.name)) could not be read, so it is hidden in the picture: \(failure.message)")
+                        log.append("Front window not read, hidden in the picture: \(failure.message)")
+                    }
                 }
             }
             let blanking = DesktopPictureBlanking.rects(windows: hidden, secure: secure, map: map)
-            guard let picture = feed.take(display: display.id, width: size.width, height: size.height, blanking: blanking) else {
-                return .failure(Failure(message: "could not take a picture of display \(index + 1)."))
+            let retake = DesktopFrameRetake(sleep: self.deps.settle)
+            let outcome = retake.run(stats: DesktopFrameCheck.Stats(width: size.width, height: size.height), blanked: blanking) { source in
+                feed.takeFrame(display: display.id, width: size.width, height: size.height, blanking: blanking, source: source)
             }
+            log.append(contentsOf: outcome.log)
+            guard let picture = outcome.picture else {
+                return .failure(Failure(message: Self.noUsablePictureText, log: log))
+            }
+            if let line = Self.hiddenByPrivacyLine(hiddenRefs, deps: self.deps) { notes.append(line) }
             var place = DesktopScreenBlock.PointerPlace.unknown
             if let pointer {
                 if let pixel = map.pixel(of: pointer) { place = .at(x: pixel.x, y: pixel.y) } else { place = .otherDisplay }
             }
             return .success(DesktopScreenShot(picture: picture, map: map, frontApp: front?.app.name,
-                                              frontWindow: front.map { self.shownTitle($0.app, $0.window) } ?? "", pointer: place))
+                                              frontWindow: front.map { self.shownTitle($0.app, $0.window) } ?? "", pointer: place,
+                                              notes: notes, log: log))
         }
+    }
+
+    /// "Parts of the screen are hidden by your privacy settings: Calendar." The app name is left out for a protected app (a password
+    /// manager, the login window), and a private window is named as such.
+    static func hiddenByPrivacyLine(_ windows: [DesktopWindowRef], deps: Dependencies) -> String? {
+        var names: [String] = []
+        for window in windows {
+            let name: String
+            if deps.privacy.isPrivateWindow(app: window.app, title: window.title) { name = "a private window" }
+            else if window.app.bundleId == CaptureFloor.loginWindow || CaptureFloor.deniesApp(window.app.bundleId) { name = "a protected app" }
+            else { name = window.app.name }
+            if !names.contains(name) { names.append(name) }
+        }
+        guard !names.isEmpty else { return nil }
+        return "Parts of the screen are hidden by your privacy settings: \(names.joined(separator: ", "))."
     }
 
     /// The display that holds most of the window, else the one with the pointer, else the first.

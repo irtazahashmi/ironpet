@@ -185,7 +185,9 @@ extension DesktopScreenBlock {
 
     /// The text that opens the screen block, word for word as the model reads it.
     package static func text(map: DesktopPictureMap?, front: (app: String, window: String)?, pointer: PointerPlace, settle: Settle,
-                             elements: [String], failure: String?, listOn: Bool, pictureMissing: Bool) -> String {
+                             elements: [String], failure: String?, listOn: Bool, pictureMissing: Bool,
+                             missingReason: String = "No picture: Screen Recording access is off. Work from the elements, read_window and element_at.",
+                             notes: [String] = []) -> String {
         func seconds(_ value: TimeInterval) -> String { String(format: "%.1f", value) }
         var head: String
         switch settle {
@@ -199,7 +201,7 @@ extension DesktopScreenBlock {
             lines.append(head)
         } else {
             lines.append(head)
-            lines.append("No picture: Screen Recording access is off. Work from the elements, read_window and element_at.")
+            lines.append(missingReason)
         }
         var frontLine = "Front: "
         if let front {
@@ -213,6 +215,7 @@ extension DesktopScreenBlock {
         case .unknown: break
         }
         lines.append(frontLine)
+        lines.append(contentsOf: notes)
         if let failure {
             lines.append(failure)
         } else if !listOn {

@@ -255,6 +255,12 @@ package final class DesktopAgent {
     private var wordsSent = false
     /// The request is handed over: every later call returns "skipped" until a new sentence ends it.
     private var handedOver = false
+    /// What the helper looked at in this task, and whether it was already refused a hand-over for not looking (`DesktopHandoverPolicy`).
+    private var handoverTried = DesktopHandoverPolicy.Tried()
+    private var handoverRefused = false
+    /// The last screen had no picture, and the last tree read failed.
+    private var lastScreenHadNoPicture = false
+    private var lastTreeFailure: String?
     /// What each mid-task sentence led to, written to the log when the request ends.
     private var midTask: [MidTask] = []
     /// New words are being said right now. The next action waits for them (at most `maxHold`), and sound with no words never sets this.
@@ -346,6 +352,10 @@ package final class DesktopAgent {
         sentSaid = 0
         wordsSent = false
         handedOver = false
+        handoverTried = DesktopHandoverPolicy.Tried()
+        handoverRefused = false
+        lastScreenHadNoPicture = false
+        lastTreeFailure = nil
         heardWords = []
         triggerSentence = nil
         userTranscript = transcript.components(separatedBy: DesktopLiveSession.alreadyDoneMarker).first ?? transcript
@@ -980,6 +990,7 @@ package final class DesktopAgent {
         let tree = await readTree(label: "tree read")
         if let failure = tree.failure, !tree.noApp { return Self.errorResult(path: path, failure) }
         lastTreeShown = tree.shown
+        lastTreeFailure = tree.failure
         var history = DesktopHistory(head: DesktopAgentPrompt.head(request: sent, now: now()))
         let firstScreen = now()
         var block = withClock(await screen.screenBlock(after: nil, tree: tree))
@@ -1136,6 +1147,7 @@ package final class DesktopAgent {
                 turnResults[turnResults.count - 1].outcome.text += "\n" + DesktopStepChange.line(before: before, after: lastState)
             }
             lastTreeShown = next.shown
+            lastTreeFailure = next.failure
             // Nothing changing on screen is a loop, not progress. A sentence from the user is new information and starts the counts again.
             if said.isEmpty {
                 let held = turnResults.contains { $0.outcome.how == "held" }
@@ -1171,6 +1183,12 @@ package final class DesktopAgent {
 
     /// The clock line opens every screen the model gets. The screen is never stored in the history, so the line is never stored either.
     private func withClock(_ block: DesktopScreenBlock) -> DesktopScreenBlock {
+        handoverTried.noteScreen()
+        lastScreenHadNoPicture = block.picture == nil
+        for line in block.log {
+            activity.action(line)
+            writeLog(line)
+        }
         guard let started = currentTask?.startedAt else { return block }
         var out = block
         out.text = DesktopTaskClock.line(now: now(), started: started, timeZone: timeZone) + "\n" + block.text
@@ -1391,6 +1409,7 @@ package final class DesktopAgent {
             finishedCheck = (call.args["check"] as? String) ?? ""
             return DesktopToolResult(text: "ok", finished: summary)
         }
+        handoverTried.note(tool: call.name)
         let target = await screen.target(of: call)
         onStatusState(.acting(call, label: target.label, secure: target.secure))
         if let point = target.point, !DesktopPointerCompanion.movesPointer(call.name) { showMarker(point) }
@@ -1472,6 +1491,19 @@ package final class DesktopAgent {
         let carried = saidSoFar.count
         let words = ((wordsSent ? [] : [userWords]) + saidSoFar.dropFirst(sentSaid)).filter { !$0.isEmpty }.joined(separator: "\n")
         guard !words.isEmpty else { return DesktopToolResult(text: "error: there is nothing new to pass on", isError: true) }
+        let conditions = DesktopHandoverPolicy.Conditions(
+            nothingToLookAt: lastScreenHadNoPicture && lastTreeFailure != nil,
+            protectedApp: lastTreeFailure?.contains("does not read or act on") == true,
+            refusedBefore: handoverRefused)
+        var triedLine: String?
+        switch DesktopHandoverPolicy.check(call: call, triedSoFar: handoverTried, conditions: conditions) {
+        case .refuse(let text):
+            handoverRefused = true
+            activity.action("Hand over refused: look first")
+            return DesktopToolResult(text: "error: \(text)", isError: true, how: "hand over refused")
+        case .allow(let tried):
+            if tried { triedLine = handoverTried.line(app: (lastState.app.isEmpty ? "the front app" : lastState.app)) }
+        }
         let name = (handoverAgentName ?? mainAgentName)()
         setRunning(.acting)
         onStatus("Passing to \(name)\u{2026}")
@@ -1481,7 +1513,7 @@ package final class DesktopAgent {
         let started = now()
         let context = await screen.handoverContext(with: DesktopHandoverWith(argument: call.args["with"]))
         if stopped { return DesktopToolResult(text: "stopped by the user", isError: true) }
-        let note = memoryActions.isEmpty ? nil : memoryActions.joined(separator: "; ")
+        let note = (memoryActions + (triedLine.map { [$0] } ?? [])).isEmpty ? nil : (memoryActions + (triedLine.map { [$0] } ?? [])).joined(separator: "; ")
         let reason = Self.handOverReason(call.args["reason"])
         let outcome = await handOver(DesktopHandoverRequest(words: words, context: context, note: note, reason: reason == "no reason given" ? nil : reason))
         timing.add("action hand_over", since: started, note: "\(outcome == .passed ? "passed" : "failed"), \(context == nil ? "no context" : "with context")")
@@ -1494,7 +1526,7 @@ package final class DesktopAgent {
             handedOver = true
             let summary = "Passed to \(name)"
             finished = summary
-            let line = "passed the request to \(name): \(reason)"
+            let line = "passed the request to \(name): \(reason)" + (triedLine.map { ". \($0)" } ?? "")
             memoryActions.append(line)
             activity.action(line)
             activity.handedOver(to: name)

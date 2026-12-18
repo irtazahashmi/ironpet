@@ -14,13 +14,21 @@ extension ServiceDesktopScreen {
             }
         }
         switch await service.screenPicture() {
-        case .failure:
+        case .failure(let problem):
             pictureMap = nil
+            let recordingOff = problem.message == DesktopService.screenRecordingOffText
+            // The model is told the real reason, never that the screen is black or unreadable because of our own capture.
+            let reason = recordingOff ? "No picture: Screen Recording access is off. Work from the elements, read_window and element_at."
+                : problem.message == DesktopService.noUsablePictureText ? DesktopService.noUsablePictureText + " Work from the window's text, read_window and element_at."
+                : "No picture this step: \(problem.message) Work from the elements, read_window and element_at."
             var text = DesktopScreenBlock.text(map: nil, front: nil, pointer: .unknown, settle: settle, elements: [], failure: failure,
-                                               listOn: listOn, pictureMissing: true)
-            // Without a picture there are no pixels for the list, so the tree stands in for it.
-            if listOn, let tree { text += "\nThe front window as a tree:\n" + tree.shown }
-            return DesktopScreenBlock(text: text)
+                                               listOn: listOn, pictureMissing: true, missingReason: reason)
+            // Without a picture there are no pixels for the list, so the tree stands in for it. A picture that came back empty carries the
+            // window's text for that turn whatever the list setting is.
+            if let tree, listOn || problem.message == DesktopService.noUsablePictureText {
+                text += "\nThe front window as a tree:\n" + DesktopScreenBlock.cut(tree.shown)
+            }
+            return DesktopScreenBlock(text: text, log: problem.log)
         case .success(let shot):
             pictureMap = shot.map
             var elements: [DesktopScreenElement] = []
@@ -32,8 +40,8 @@ extension ServiceDesktopScreen {
             let lines = DesktopScreenElements.list(items: elements, map: shot.map, blanked: [])
             let front = shot.frontApp.map { (app: $0, window: shot.frontWindow) }
             let text = DesktopScreenBlock.text(map: shot.map, front: front, pointer: shot.pointer, settle: settle, elements: lines,
-                                               failure: failure, listOn: listOn, pictureMissing: false)
-            return DesktopScreenBlock(text: text, picture: shot.picture)
+                                               failure: failure, listOn: listOn, pictureMissing: false, notes: shot.notes)
+            return DesktopScreenBlock(text: text, picture: shot.picture, log: shot.log)
         }
     }
 

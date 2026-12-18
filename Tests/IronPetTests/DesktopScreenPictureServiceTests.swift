@@ -17,6 +17,18 @@ private final class FakeFeed: DesktopScreenFeed {
         regions.append((display, rect, blanking))
         return DesktopPicture(data: Data([0xFF, 0xD8]), mediaType: "image/jpeg", width: Int(rect.width), height: Int(rect.height))
     }
+    /// When set, the next frames `takeFrame` gives, in order (nil is a frame the stream did not finish); the last one repeats.
+    var frames: [DesktopFrameShot?]?
+    var frameSources: [DesktopFrameSource] = []
+    func takeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], source: DesktopFrameSource) -> DesktopFrameShot? {
+        frameSources.append(source)
+        guard var list = frames else {
+            return take(display: display, width: width, height: height, blanking: blanking).map { DesktopFrameShot(picture: $0) }
+        }
+        let next = list.count > 1 ? list.removeFirst() : list[0]
+        frames = list
+        return next
+    }
     var print: DesktopPixelPrint?
     func latestPrint(display: UInt32) -> DesktopPixelPrint? { print }
     func taskStarted() { started += 1 }
@@ -109,6 +121,97 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
         XCTAssertTrue(blanking.contains(DesktopRect(x: 88, y: 88, width: 357, height: 268)), "the excluded app's window: \(blanking)")
         XCTAssertTrue(blanking.contains(DesktopRect(x: 88, y: 177, width: 268, height: 28)), "the password field: \(blanking)")
         XCTAssertEqual(blanking.count, 2)
+    }
+
+    // MARK: S264
+
+    func testAFrontWindowWhoseReadFailsOnceIsReadAgainAndNotPainted() async throws {
+        ax.readFailures = 1
+        let shot = try await service.screenPicture().get()
+        XCTAssertFalse(feed.takes[0].blanking.contains(DesktopRect(x: 0, y: 0, width: 1280, height: 800)),
+                       "the front window was painted black after one failed read: \(feed.takes[0].blanking)")
+        XCTAssertTrue(shot.notes.isEmpty)
+        XCTAssertTrue(shot.log.isEmpty)
+    }
+
+    func testAFrontWindowThatStaysUnreadIsPaintedAndNamed() async throws {
+        ax.readFailures = 2
+        let shot = try await service.screenPicture().get()
+        let failure = "could not read Safari's window. It may have closed, or it answers too slowly."
+        XCTAssertTrue(feed.takes[0].blanking.contains(DesktopRect(x: 0, y: 0, width: 1280, height: 800)), "\(feed.takes[0].blanking)")
+        XCTAssertEqual(shot.notes, ["The front window (Safari) could not be read, so it is hidden in the picture: \(failure)"])
+        XCTAssertEqual(shot.log, ["Front window not read, hidden in the picture: \(failure)"])
+    }
+
+    func testTheRetryWaitsBeforeItReadsAgain() async throws {
+        var waits: [TimeInterval] = []
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.screenFeed = feed
+        deps.settle = { waits.append($0) }
+        ax.readFailures = 1
+        _ = try await DesktopService(deps).screenPicture().get()
+        XCTAssertEqual(waits, [0.3])
+        XCTAssertEqual(ax.reads, 2)
+    }
+
+    // MARK: S265
+
+    func testTheBlockNamesWhatPrivacySettingsHide() async throws {
+        privacy.setExcluded(["com.example.vault"])
+        let shot = try await service.screenPicture().get()
+        XCTAssertEqual(shot.notes, ["Parts of the screen are hidden by your privacy settings: Vault."])
+    }
+
+    func testAPrivateWindowIsNamedAsOneAndAProtectedAppWithoutItsName() {
+        let privateWindow = DesktopWindowRef(app: CaptureApp(bundleId: "com.apple.Safari", name: "Safari", pid: 11), title: "Private Browsing", windowID: 5, frame: DesktopRect(x: 0, y: 0, width: 1, height: 1), displayID: 1, isFront: false)
+        let manager = DesktopWindowRef(app: CaptureApp(bundleId: "com.1password.1password", name: "1Password", pid: 7), title: "Vault", windowID: 6,
+                                       frame: DesktopRect(x: 0, y: 0, width: 1, height: 1), displayID: 1, isFront: false)
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        let line = DesktopService.hiddenByPrivacyLine([privateWindow, manager], deps: deps)
+        XCTAssertEqual(line, "Parts of the screen are hidden by your privacy settings: a private window, a protected app.")
+        XCTAssertFalse(line?.contains("1Password") ?? true)
+    }
+
+    // MARK: S263 through the service
+
+    private func blankPrint() -> DesktopPixelPrint { DesktopPixelPrint(width: 32, height: 32, cells: [UInt8](repeating: 0, count: 1024)) }
+
+    func testABlankFrameIsDroppedAndTheRetakeIsSent() async throws {
+        var cells = [UInt8](repeating: 30, count: 1024)
+        for index in stride(from: 0, to: 1024, by: 5) { cells[index] = 220 }
+        let good = DesktopFrameShot(picture: DesktopPicture(data: Data([9]), mediaType: "image/jpeg", width: 1280, height: 800),
+                                    print: DesktopPixelPrint(width: 32, height: 32, cells: cells))
+        feed.frames = [DesktopFrameShot(picture: DesktopPicture(data: Data([1]), mediaType: "image/jpeg"), print: blankPrint()), good]
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.screenFeed = feed
+        deps.settle = { _ in }
+        let shot = try await DesktopService(deps).screenPicture().get()
+        XCTAssertEqual(shot.picture.data, Data([9]))
+        XCTAssertEqual(shot.log, ["Dropped a blank screen frame (reason: blank), retake 1"])
+    }
+
+    func testWhenNoCaptureIsUsableTheBlockCarriesTheWindowsTextAndNeverSaysBlack() async throws {
+        feed.frames = [DesktopFrameShot(picture: DesktopPicture(data: Data([1]), mediaType: "image/jpeg"), print: blankPrint())]
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.screenFeed = feed
+        deps.settle = { _ in }
+        let service = DesktopService(deps)
+        let screen = ServiceDesktopScreen(service: service, launcher: FakeLauncher())
+        let tree = DesktopTree(text: "Window Calendar\n  Gym, Saturday 19 December 12:30", count: 2)
+        let block = await screen.screenBlock(settle: .first, listOn: false, tree: tree)
+        XCTAssertNil(block.picture)
+        XCTAssertTrue(block.text.contains("No usable picture this step: the capture came back empty."), block.text)
+        XCTAssertTrue(block.text.contains("Gym, Saturday 19 December 12:30"), block.text)
+        for word in ["black", "unreadable", "Screen Recording"] { XCTAssertFalse(block.text.lowercased().contains(word.lowercased()), "\(word): \(block.text)") }
+        XCTAssertEqual(block.log.last, "No usable picture, sent the window's text")
+        XCTAssertEqual(feed.frameSources.filter { $0 == .oneShot }.count, 1)
     }
 
     func testWithoutScreenRecordingNothingIsTaken() async {

@@ -54,11 +54,27 @@ package struct DesktopScreenBlock: Sendable, Equatable {
     package var text: String
     package var picture: DesktopPicture?
     package var extras: [DesktopPicture]
+    /// Helper log lines for how this block came about (frames dropped, a window not read). Never sent to the model.
+    package var log: [String]
 
-    package init(text: String, picture: DesktopPicture? = nil, extras: [DesktopPicture] = []) {
+    package init(text: String, picture: DesktopPicture? = nil, extras: [DesktopPicture] = [], log: [String] = []) {
         self.text = text
         self.picture = picture
         self.extras = extras
+        self.log = log
+    }
+}
+
+extension DesktopScreenBlock {
+    /// The window's text for a step with no picture, cut to the size of the element list.
+    package static func cut(_ text: String, maxBytes: Int = DesktopScreenElements.maxBytes) -> String {
+        guard text.utf8.count > maxBytes else { return text }
+        var out = ""
+        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
+            if out.utf8.count + line.utf8.count + 1 > maxBytes { break }
+            out += (out.isEmpty ? "" : "\n") + line
+        }
+        return out + "\n(cut)"
     }
 }
 

@@ -140,9 +140,12 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
     func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, sampleBuffer.isValid, let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         guard let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
-              let raw = attachments.first?[.status] as? Int, SCFrameStatus(rawValue: raw) == .complete else { return }
+              let raw = attachments.first?[.status] as? Int, let status = DesktopFrameCheck.StreamStatus(rawValue: raw),
+              DesktopFrameCheck.accept(status: status) else { return }
+        // The stream recycles its buffers, so the frame is copied out of the pool now instead of being kept for later.
+        guard let owned = Self.copy(of: buffer) else { return }
         locked {
-            frame = buffer
+            frame = owned
             frameDisplay = streamDisplay
         }
         frameArrived.signal()
@@ -181,6 +184,29 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
         if image == nil { image = ScreenOCR.screenshot(ofDisplay: id, size: (width, height), showsCursor: true) }
         guard let image, let data = Self.jpeg(of: image, width: width, height: height, blanking: blanking) else { return nil }
         return DesktopPicture(data: data, mediaType: "image/jpeg", width: width, height: height)
+    }
+
+    func takeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], source: DesktopFrameSource) -> DesktopFrameShot? {
+        guard granted else { return nil }
+        let id = CGDirectDisplayID(display)
+        var image: CGImage?
+        switch source {
+        case .stream:
+            let decision = locked { policy.take(display: display, granted: granted) }
+            guard let decision else { return nil }
+            if decision.0 == .stream { image = streamImage(display: id, width: width, height: height) } else {
+                let restart = locked { policy.restartIfNeeded(granted: granted) }
+                apply(restart)
+            }
+            apply(decision.1)
+            if image == nil { image = ScreenOCR.screenshot(ofDisplay: id, size: (width, height), showsCursor: true) }
+        case .oneShot:
+            image = ScreenOCR.screenshot(ofDisplay: id, size: (width, height), showsCursor: true)
+        }
+        guard let image, let painted = Self.paint(image, width: width, height: height, blanking: blanking),
+              let data = Self.encode(painted) else { return nil }
+        return DesktopFrameShot(picture: DesktopPicture(data: data, mediaType: "image/jpeg", width: width, height: height),
+                                print: LiveDesktopAX.pixelGrid(from: painted))
     }
 
     func takeRegion(display: UInt32, rect: DesktopRect, longEdge: Int, blanking: [DesktopRect]) -> DesktopPicture? {
@@ -230,20 +256,50 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
 
     /// The image at `width` x `height` with `blanking` (pixel rects, top-left origin) painted black, as a JPEG at quality 0.85.
     static func jpeg(of image: CGImage, width: Int, height: Int, blanking: [DesktopRect]) -> Data? {
+        paint(image, width: width, height: height, blanking: blanking).flatMap(encode)
+    }
+
+    /// Draws into an opaque context, so a frame with alpha 0 cannot come out black.
+    static func paint(_ image: CGImage, width: Int, height: Int, blanking: [DesktopRect]) -> CGImage? {
         guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+                                     space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         bitmap.interpolationQuality = .high
+        bitmap.setFillColor(CGColor(red: 1, green: 1, blue: 1, alpha: 1))
+        bitmap.fill(CGRect(x: 0, y: 0, width: width, height: height))
         bitmap.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         bitmap.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 1))
         for rect in blanking {
             bitmap.fill(CGRect(x: rect.x, y: Double(height) - rect.y - rect.height, width: rect.width, height: rect.height))
         }
-        guard let painted = bitmap.makeImage() else { return nil }
+        return bitmap.makeImage()
+    }
+
+    static func encode(_ image: CGImage) -> Data? {
         let out = NSMutableData()
         guard let destination = CGImageDestinationCreateWithData(out, UTType.jpeg.identifier as CFString, 1, nil) else { return nil }
-        CGImageDestinationAddImage(destination, painted, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        CGImageDestinationAddImage(destination, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
         guard CGImageDestinationFinalize(destination) else { return nil }
         return out as Data
+    }
+
+    /// A copy of a stream frame that the pool cannot recycle.
+    static func copy(of source: CVPixelBuffer) -> CVPixelBuffer? {
+        var out: CVPixelBuffer?
+        guard CVPixelBufferCreate(nil, CVPixelBufferGetWidth(source), CVPixelBufferGetHeight(source), CVPixelBufferGetPixelFormatType(source),
+                                  [kCVPixelBufferIOSurfacePropertiesKey: [:]] as CFDictionary, &out) == kCVReturnSuccess, let out else { return nil }
+        CVPixelBufferLockBaseAddress(source, .readOnly)
+        CVPixelBufferLockBaseAddress(out, [])
+        defer {
+            CVPixelBufferUnlockBaseAddress(out, [])
+            CVPixelBufferUnlockBaseAddress(source, .readOnly)
+        }
+        guard let from = CVPixelBufferGetBaseAddress(source), let to = CVPixelBufferGetBaseAddress(out) else { return nil }
+        let rows = CVPixelBufferGetHeight(source)
+        let fromStride = CVPixelBufferGetBytesPerRow(source), toStride = CVPixelBufferGetBytesPerRow(out)
+        for row in 0..<rows {
+            memcpy(to + row * toStride, from + row * fromStride, min(fromStride, toStride))
+        }
+        return out
     }
 
     private func locked<T>(_ body: () -> T) -> T {
