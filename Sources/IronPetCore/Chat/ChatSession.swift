@@ -1418,9 +1418,10 @@ package final class ChatSession {
         isRunning && canSteer && !steerFailed && (!approvals.isEmpty || !forms.isEmpty) && queue.contains { $0.steerable }
     }
 
-    /// A steered message joins the running turn, which cannot change model mid-turn. One that wants another model waits for the turn's end.
+    /// A steered message joins the running turn, which cannot change model mid-turn. A typed one that wants another model waits for
+    /// the turn's end. A spoken one joins at once and runs on the model of the turn, not the voice model.
     private func steersOnRunningModel(_ message: QueuedMessage) -> Bool {
-        turnModel(spoken: message.isSpokenTurn) == lastTurn?.model
+        message.isSpokenTurn || turnModel(spoken: false) == lastTurn?.model
     }
 
     /// Hands the oldest steerable queued message to the running turn, then the next, in order. Does nothing for an agent that
@@ -1452,7 +1453,7 @@ package final class ChatSession {
         }
         return ACPTurn(prompt: text,
                        preamble: nil, workspace: workspace ?? Self.scratchWorkspace,
-                       resume: agentSessionID, model: turnModel(spoken: message.isSpokenTurn),
+                       resume: agentSessionID, model: lastTurn?.model,
                        images: message.attachments.filter(FolderFileIntake.isImageFile), files: message.attachments.filter { !FolderFileIntake.isImageFile($0) })
     }
 
@@ -1475,7 +1476,7 @@ package final class ChatSession {
             items += message.attachments.map { Item(kind: .screenshot($0.path), origin: origin, sender: message.origin?.sender) }
             let prompt = Self.displayText(message)
             var user = Item(kind: .user(prompt), origin: origin, reply: message.reply, selection: message.selection, sender: message.origin?.sender)
-            user.answeredBy = answeringModelName(turnModel(spoken: message.isSpokenTurn))
+            user.answeredBy = answeringModelName(lastTurn?.model)
             items.append(user)
             if let sender = message.origin, stops != generation {
                 // Stop came while the message was on its way. Nothing is left to report the turn's end to this sender.

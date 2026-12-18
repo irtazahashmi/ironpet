@@ -365,6 +365,17 @@ final class SpokenMessageRecorderTests: XCTestCase {
         XCTAssertEqual(messages, ["first", "second"], "both go out in the order spoken, before the turn ends")
     }
 
+    func testThreeMessagesDuringOneRunningTurnArriveInOrderAndListeningGoesOn() async {
+        await listen()
+        for text in ["one", "two", "three"] {
+            await say(text)
+            XCTAssertEqual(recorder.state, .listening, "still listening after \(text)")
+        }
+        XCTAssertEqual(messages, ["one", "two", "three"])
+        XCTAssertEqual(ended, 0)
+        XCTAssertEqual(mic.startCount, 4)
+    }
+
     func testTheMicrophoneStaysOpenWhileThePetReads() async {
         recorder.isSpeaking = { true }
         await listen()
