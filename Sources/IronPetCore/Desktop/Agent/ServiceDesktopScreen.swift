@@ -45,7 +45,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
     private var window: DesktopRect?
     /// Shows the shapes of the `draw` tool on the overlay, or clears it (nil). It also gets the window they were drawn on and its app, so
     /// the drawing can clear when that window moves or goes away.
-    package var drawSink: (([DesktopDrawShape]?, DesktopRect?, String) -> Void)?
+    package var drawSink: (([DesktopDrawShape]?, String?, DesktopRect?, String) -> Void)?
     /// Areas a drawing must stay out of, such as the confirmation pill.
     package var drawAvoid: () -> [DesktopRect] = { [] }
     /// The last screenshot's size in pixels, to turn click_at's pixels into points.
@@ -278,13 +278,15 @@ package final class ServiceDesktopScreen: DesktopScreen {
             let place = DesktopDraw.Place(frames: frames, secure: secure, pixel: { x, y in map?.screenPoint(x: x, y: y) }, avoid: drawAvoid())
             switch DesktopDraw.resolve(args, in: place) {
             case .clear:
-                drawSink?(nil, window, app)
+                drawSink?(nil, nil, window, app)
                 return DesktopToolResult(text: "cleared the drawing", how: "draw")
             case .failure(let message):
                 return fail(message)
-            case .draw(let shapes, let notes):
-                drawSink?(shapes, window, app)
-                return DesktopToolResult(text: "drew \(shapes.count) shape\(shapes.count == 1 ? "" : "s")." + (notes.isEmpty ? "" : " " + notes.joined(separator: " ")), how: "draw")
+            case .draw(let shapes, let message, let notes):
+                drawSink?(shapes, message, window, app)
+                var said = shapes.isEmpty ? "" : "drew \(shapes.count) shape\(shapes.count == 1 ? "" : "s")."
+                if message != nil { said += (said.isEmpty ? "" : " ") + "showed the message." }
+                return DesktopToolResult(text: said + (notes.isEmpty ? "" : " " + notes.joined(separator: " ")), how: "draw")
             }
         case "show_menu":
             guard let ref = ref() else { return unknown() }
