@@ -84,7 +84,7 @@ package enum DesktopStatusLabel {
             }
         case .modeOff: return "Desktop mode off"
         case .handedOver(let name): return "Passed to \(name)"
-        case .question: return "Asking you"
+        case .question: return "Waiting for your answer"
         }
     }
 
@@ -134,7 +134,7 @@ package enum DesktopStatusModel {
         case .gotIt: return "Got it"
         case .thinking: return "Thinking"
         case .actingClick, .actingTyping: return "Working"
-        case .asking: return "Asking you"
+        case .asking: return "Waiting for your answer"
         case .done: return "Done"
         case .failed: return "Failed"
         case .stopped: return "Stopped"

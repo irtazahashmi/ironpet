@@ -125,7 +125,7 @@ final class DesktopEndNoticeTests: XCTestCase {
     // S83
     func testTheLineIsSpokenOnlyWhenAllFiveConditionsAllowIt() async {
         let notice = DesktopEndNotice.make(reason: .done(.done), check: .passed, summary: "Opened Safari.")
-        let ok = DesktopEndNotice.SpeakContext(speechOn: true, quiet: false, voiceModeActive: false, chatReading: false, startedByChat: false)
+        let ok = DesktopEndNotice.SpeakContext(speechOn: true, quiet: false, voiceModeActive: false, chatReading: false, startedByChat: false, speakReplies: true)
         XCTAssertTrue(DesktopEndNotice.speaks(notice, context: ok))
         var off = ok; off.speechOn = false
         var quiet = ok; quiet.quiet = true

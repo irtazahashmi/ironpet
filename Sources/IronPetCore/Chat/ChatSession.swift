@@ -1184,8 +1184,20 @@ package final class ChatSession {
     /// whether the message was spoken, typed or pasted.
     package var voiceModeActive: () -> Bool = { false }
 
-    private func replySpoken(afterSpokenMessage spoken: Bool) -> Bool {
-        (spoken || voiceModeActive()) && speech.isEnabled()
+    /// `desktopControl.speakReplies`, set by `AppDelegate`. Read only for the reply to a request the desktop helper handed over.
+    package var speakHandoverReplies: () -> Bool = { false }
+
+    /// Called when a handed-over request's turn ends without an error and no chat window is on screen, with the card text for the
+    /// reply (its first sentences). The Mac shows it by the flame.
+    package var onHandoverReply: ((String) -> Void)?
+    private var turnIsHandover = false
+
+    private func replySpoken(afterSpokenMessage spoken: Bool, handover: Bool = false) -> Bool {
+        guard (spoken || voiceModeActive()) && speech.isEnabled() else { return false }
+        // One gate for the helper's lines and the read-aloud of a handover reply. A message spoken into voice mode is not the helper's.
+        let context = DesktopEndNotice.SpeakContext(speechOn: true, quiet: false, voiceModeActive: voiceModeActive(), chatReading: false,
+                                                    startedByChat: false, speakReplies: speakHandoverReplies())
+        return DesktopSpeakGate.speaks(origin: handover ? .handoverReply : .voiceModeReply, setting: speakHandoverReplies(), context: context)
     }
 
     /// What happened to a message typed on this Mac.
@@ -1268,7 +1280,8 @@ package final class ChatSession {
         var preamble: String?
         if client == nil { preamble = buildPreamble?() }
         turnOrigin = client
-        turnSpeaks = client == nil && automation == nil && !silent && replySpoken(afterSpokenMessage: spoken)
+        turnIsHandover = handover != nil
+        turnSpeaks = client == nil && automation == nil && !silent && replySpoken(afterSpokenMessage: spoken, handover: handover != nil)
         turnReadAloudBySender = client != nil && readAloudBySender && automation == nil && !silent
         replyStream = ReplySpeech.Stream()
         turnSpeechStops = speech.stopCount
@@ -1469,7 +1482,7 @@ package final class ChatSession {
     private func steerTurn(_ message: QueuedMessage) -> ACPTurn {
         let prompt = Self.displayText(message)
         let sent = MetaTag.escape(Self.outgoingPrompt(text: prompt, reply: message.reply, selection: message.selection, handover: message.handover))
-        var text = ReplySpeech.prompt(sent, on: message.origin == nil && message.automation == nil && replySpoken(afterSpokenMessage: message.spoken))
+        var text = ReplySpeech.prompt(sent, on: message.origin == nil && message.automation == nil && replySpoken(afterSpokenMessage: message.spoken, handover: message.handover != nil))
         if message.automation == nil, let recalled = Self.autoRecallBuilderSync(prompt, nil) {
             text = MemoryPreamble.injectAutoRecall(recalled, into: text)
         }
@@ -1493,7 +1506,7 @@ package final class ChatSession {
             // A message that is read aloud turns the reading on for a turn that was not. Text before it was never queued, so only
             // text after it is read.
             if isRunning, !turnSpeaks, turnOrigin == nil, automationRun == nil, message.origin == nil, message.automation == nil,
-               replySpoken(afterSpokenMessage: message.spoken) {
+               replySpoken(afterSpokenMessage: message.spoken, handover: message.handover != nil) {
                 turnSpeaks = true
             }
             items += message.attachments.map { Item(kind: .screenshot($0.path), origin: origin, sender: message.origin?.sender) }
@@ -2077,11 +2090,22 @@ package final class ChatSession {
                 onAttention?(error == nil ? "\(name) finished your task" : "\(name)'s task failed")
             }
             turnSpeaks = false
+            if error == nil, turnIsHandover, !isVisible, !turnSpoke, let card = DesktopHandoverReplyCard.text(reply: lastReplyText()) { onHandoverReply?(card) }
             if error == nil, turnSpoke { onMoved?(.replyRead(turnSpokenText.joined(separator: " "))) }
             if error == nil { sendNextQueued() } else { restoreQueue(reason: "The turn before it failed, so this message did not run.") }
             if error != nil || (!isRunning && queue.isEmpty) { onSpokenTurnEnded?(error != nil) }
             rolloverIfDue()
         }
+    }
+
+    /// The assistant text after the last message of the user.
+    private func lastReplyText() -> String {
+        var parts: [String] = []
+        for item in items.reversed() {
+            if case .user = item.kind { break }
+            if case .assistant(let text) = item.kind { parts.insert(text, at: 0) }
+        }
+        return parts.joined(separator: " ")
     }
 
     /// Reads sentences of the running turn's reply. They play in order, behind the ones before them. The user's own stop, such as

@@ -68,6 +68,7 @@ package final class DesktopEchoGuard {
     private struct Line {
         var id: UUID
         var words: Set<String>
+        var first: String?
         var began: Date
         var ended: Date?
     }
@@ -84,7 +85,7 @@ package final class DesktopEchoGuard {
     package func began(_ text: String, at now: Date = Date()) -> UUID {
         lines.removeAll { ($0.ended ?? now).addingTimeInterval(Self.keep) < now }
         let id = UUID()
-        lines.append(Line(id: id, words: Set(Self.tokens(text)), began: now, ended: nil))
+        lines.append(Line(id: id, words: Set(Self.tokens(text)), first: Self.tokens(text).first, began: now, ended: nil))
         return id
     }
 
@@ -116,6 +117,14 @@ package final class DesktopEchoGuard {
         let playing = overlapping(from: from, to: to)
         guard !playing.isEmpty else { return false }
         let said = Self.tokens(heard)
+        // A stop or wait word is never muted: a short sentence that reads as one is an echo only when a line playing starts with that word.
+        // "Stop: you said stop." can be dropped; the user's "stop" over "Say stop to end it." is not.
+        if said.count <= 3 {
+            switch DesktopInterrupt.classify(heard) {
+            case .stop, .wait: if !playing.contains(where: { $0.first == said.first }) { return false }
+            default: break
+            }
+        }
         let score: Double
         if said.isEmpty { score = 1 } else {
             let words = playing.reduce(into: Set<String>()) { $0.formUnion($1.words) }

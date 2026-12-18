@@ -1151,7 +1151,8 @@ final class DesktopAgentController {
         guard let notice = DesktopEndNotice.notice(for: outcome) else { return 0 }
         let context = DesktopEndNotice.SpeakContext(
             speechOn: config().speech.canSpeak, quiet: quietReason() != nil, voiceModeActive: voiceModeActive(),
-            chatReading: chatVoice.isPlaying(), startedByChat: startedByChat)
+            chatReading: chatVoice.isPlaying(), startedByChat: startedByChat,
+            speakReplies: config().desktopControl.speakReplies)
         let speaks = DesktopEndNotice.speaks(notice, context: context)
         let spokenSeconds = speaks ? DesktopEndNotice.estimatedSeconds(of: notice.spoken) : 0
         let hold = DesktopEndNotice.holdSeconds(kind: notice.kind, text: notice.text, spokenSeconds: spokenSeconds)
@@ -1177,13 +1178,25 @@ final class DesktopAgentController {
         let notice = DesktopEndNotice(text: text, spoken: text, kind: .notice, closable: true)
         let context = DesktopEndNotice.SpeakContext(
             speechOn: config().speech.canSpeak, quiet: quietReason() != nil, voiceModeActive: voiceModeActive(),
-            chatReading: chatVoice.isPlaying(), startedByChat: false)
+            chatReading: chatVoice.isPlaying(), startedByChat: false,
+            speakReplies: config().desktopControl.speakReplies)
         let speaks = DesktopEndNotice.speaks(notice, context: context)
         let hold = DesktopEndNotice.holdSeconds(kind: .notice, text: text, spokenSeconds: speaks ? DesktopEndNotice.estimatedSeconds(of: text) : 0)
         model.card = .notice(text)
         cardUntil = Date().addingTimeInterval(hold)
         refresh()
         if speaks { Task { [weak self] in try? await self?.voice.say(text) } }
+    }
+
+    /// The reply to a request the helper handed over, when the chat window is closed and nothing is read aloud: a notice card by the
+    /// flame with the first sentences, and the line that says where the rest is. It waits behind an approval, like every notice.
+    func showHandoverReply(_ text: String) {
+        guard model.card?.kind != .approval else { return }
+        let hold = DesktopEndNotice.holdSeconds(kind: .notice, text: text, spokenSeconds: 0)
+        model.card = .notice(text)
+        cardUntil = Date().addingTimeInterval(hold)
+        Self.log.notice("Handover reply shown as a card, \(text.count) characters")
+        refresh()
     }
 
     // MARK: The agent's state
@@ -1671,7 +1684,8 @@ final class DesktopAgentController {
             // The question is said aloud too, unless the user cannot hear it now.
             let context = DesktopEndNotice.SpeakContext(
                 speechOn: config().speech.canSpeak, quiet: quietReason() != nil, voiceModeActive: voiceModeActive(),
-                chatReading: chatVoice.isPlaying(), startedByChat: false)
+                chatReading: chatVoice.isPlaying(), startedByChat: false,
+            speakReplies: config().desktopControl.speakReplies)
             if DesktopEndNotice.speaks(DesktopEndNotice(text: question, spoken: question, kind: .approval, closable: true), context: context) {
                 Task { [weak self] in try? await self?.voice.say(question) }
             }

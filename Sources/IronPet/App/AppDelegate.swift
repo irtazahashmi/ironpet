@@ -114,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var desktop: DesktopService?
     private var desktopApprovals: DesktopApprovals?
     /// The desktop agent: its own shortcut, recorder and loop, apart from the chat. Nil until desktop control is set up.
-    private var desktopAgent: DesktopAgentController?
+    var desktopAgent: DesktopAgentController?
     /// The tools of the other devices, offered to this Mac's agent through MCP.
     private var deviceTools: DeviceTools?
     /// Nil until the database is open, a moment after launch.
@@ -823,6 +823,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return true
         }
         chat.voiceModeActive = { [weak controller] in controller?.recorder.isActive ?? false }
+        chat.speakHandoverReplies = { ConfigStore.shared.config.desktopControl.speakReplies }
+        chat.onHandoverReply = { [weak self] text in self?.desktopAgent?.showHandoverReply(text) }
         controller.spokenTurnRunning = { [weak self] in self?.chat.readsReply ?? false }
         // The microphone stays open while the pet reads. Echo cancellation keeps its voice out. A loud, steady sound from the
         // user pauses the reading. It continues when the sound holds no real word, and a real word stops it with the sentences

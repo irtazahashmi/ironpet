@@ -237,8 +237,11 @@ package struct DesktopEndNotice: Equatable {
         package var chatReading: Bool
         /// `desktop_do` started the request. The main agent reports its end.
         package var startedByChat: Bool
+        /// `desktopControl.speakReplies`. Off, nothing the helper says is spoken.
+        package var speakReplies: Bool
 
-        package init(speechOn: Bool, quiet: Bool, voiceModeActive: Bool, chatReading: Bool, startedByChat: Bool) {
+        package init(speechOn: Bool, quiet: Bool, voiceModeActive: Bool, chatReading: Bool, startedByChat: Bool, speakReplies: Bool) {
+            self.speakReplies = speakReplies
             self.speechOn = speechOn
             self.quiet = quiet
             self.voiceModeActive = voiceModeActive
@@ -248,7 +251,7 @@ package struct DesktopEndNotice: Equatable {
     }
 
     package static func speaks(_ notice: DesktopEndNotice, context: SpeakContext) -> Bool {
-        notice.spoken != nil && context.speechOn && !context.quiet && !context.voiceModeActive && !context.chatReading && !context.startedByChat
+        notice.spoken != nil && DesktopSpeakGate.speaks(origin: notice.kind == .approval ? .helperQuestion : .helperNotice, setting: context.speakReplies, context: context)
     }
 
     /// Seconds the card stays. A notice holds 4. Any other card holds 6 plus 0.35 per word, between 6 and 30, and never less than

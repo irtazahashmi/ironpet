@@ -49,6 +49,7 @@
             "elementList" : true,
             "enabled" : false,
             "showStatusLabel" : true,
+            "speakReplies" : false,
             "taskLimit" : {
               "dollars" : 10,
               "enabled" : true
@@ -291,6 +292,7 @@
             "elementList" : true,
             "enabled" : false,
             "showStatusLabel" : true,
+            "speakReplies" : false,
             "taskLimit" : {
               "dollars" : 10,
               "enabled" : true
@@ -530,6 +532,7 @@
             "elementList" : true,
             "enabled" : false,
             "showStatusLabel" : true,
+            "speakReplies" : false,
             "taskLimit" : {
               "dollars" : 10,
               "enabled" : true

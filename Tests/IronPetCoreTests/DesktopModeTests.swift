@@ -67,13 +67,14 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertFalse(mode.isOn)
     }
 
-    func testAnOldConfigWithSpeakRepliesStillLoads() async throws {
+    func testAnOldConfigWithSpeakRepliesStillLoadsAndTheKeyIsNowTheSwitch() async throws {
         let old = try JSONDecoder().decode(Config.DesktopControl.self, from: Data(#"{"enabled":true,"speakReplies":true}"#.utf8))
         XCTAssertTrue(old.enabled)
+        XCTAssertTrue(old.speakReplies, "part AG: the key is the Speak replies switch")
         let off = try JSONDecoder().decode(Config.DesktopControl.self, from: Data(#"{"speakReplies":false}"#.utf8))
         XCTAssertEqual(off, Config.DesktopControl())
         let encoded = String(decoding: try JSONEncoder().encode(Config.DesktopControl()), as: UTF8.self)
-        XCTAssertFalse(encoded.contains("speakReplies"))
+        XCTAssertTrue(encoded.contains("\"speakReplies\":false"))
     }
 
     func testThePromptSaysToTakeTheFastestRouteFirst() async {

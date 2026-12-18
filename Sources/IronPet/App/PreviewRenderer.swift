@@ -71,6 +71,8 @@ enum PreviewRenderer {
                 for (name, on) in [("on", true), ("off", false)] {
                     render(Form { Section { DesktopStatusLabelRow(isOn: .constant(on)) } }.formStyle(.grouped).frame(width: 560, height: 130).panel(), to: dir,
                            "settings-status-label-\(name)" + suffix, scheme: scheme)
+                    render(Form { Section { DesktopSpeakRepliesRow(isOn: .constant(on)) } }.formStyle(.grouped).frame(width: 560, height: 130).panel(), to: dir,
+                           "settings-speak-replies-\(name)" + suffix, scheme: scheme)
                 }
             }
             return

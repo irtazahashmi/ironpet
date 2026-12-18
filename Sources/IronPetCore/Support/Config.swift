@@ -418,7 +418,8 @@ package struct Config: Codable, Equatable {
         package init(enabled: Bool = false, agentEndPauseSeconds: Double = DesktopControl.defaultAgentEndPauseSeconds,
                      agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "", actWhileTalking: Bool = true,
                      companion: DesktopCompanion = .flame, elementList: Bool = true, taskLimit: DesktopTaskLimit = DesktopTaskLimit(),
-                     showStatusLabel: Bool = true) {
+                     showStatusLabel: Bool = true, speakReplies: Bool = false) {
+            self.speakReplies = speakReplies
             self.showStatusLabel = showStatusLabel
             self.taskLimit = taskLimit
             self.companion = companion
@@ -443,12 +444,15 @@ package struct Config: Codable, Equatable {
             elementList = try c.decodeIfPresent(Bool.self, forKey: .elementList) ?? elementList
             taskLimit = (try? c.decodeIfPresent(DesktopTaskLimit.self, forKey: .taskLimit)) ?? taskLimit
             showStatusLabel = try c.decodeIfPresent(Bool.self, forKey: .showStatusLabel) ?? showStatusLabel
+            speakReplies = try c.decodeIfPresent(Bool.self, forKey: .speakReplies) ?? speakReplies
         }
 
         /// The shape of the helper beside the pet. A missing or unknown value is `flame`.
         package var companion = DesktopCompanion.flame
 
-        // The desktop agent never speaks. Config files from before that hold `speakReplies`; the key is ignored.
+        /// Off by default: the helper's end notices, the dollar notice and its questions, and the main agent's reply to a request the helper
+        /// handed over, show as text and are not read aloud. On, they are spoken too. A voice-mode reply is not affected.
+        package var speakReplies = false
         /// Where the desktop agent's speech-to-text runs. Nil keeps the earlier behaviour (Parakeet on this Mac for live listening).
         package var speech: DesktopSpeechChoice?
 

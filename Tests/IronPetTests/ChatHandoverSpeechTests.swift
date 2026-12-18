@@ -1,6 +1,7 @@
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
+import IronPetKit
 
 /// A request the desktop agent handed over is a spoken message of the chat: its words, a chip with the window, and the whole answer read
 /// aloud however late it comes.
@@ -80,6 +81,61 @@ final class ChatHandoverSpeechTests: XCTestCase {
         deliver[0](.finished(error: nil))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text), ["It is a chart."])
+    }
+
+    // Part AG, S274 and S275
+    private let handover = ChatHandover(reason: "needs an answer", note: "opened Safari")
+
+    func testAHandoverReplyIsNotReadAloudWithSpeakRepliesOff() async {
+        session.speakHandoverReplies = { false }
+        XCTAssertEqual(session.submitLocal("what is this", files: [], reply: nil, selection: chip, spoken: true, handover: handover), .sent)
+        await settle()
+        XCTAssertFalse(prompts[0].contains(ReplySpeech.note), "no spoken summary is asked for")
+        XCTAssertTrue(prompts[0].contains(WordListAgent.spokenMarker), "the words were still transcribed speech")
+        deliver[0](.assistant("It is a chart. "))
+        deliver[0](.finished(error: nil))
+        await settle()
+        XCTAssertTrue(fake.spoken.isEmpty)
+    }
+
+    func testAHandoverReplyIsReadAloudWithSpeakRepliesOn() async {
+        session.speakHandoverReplies = { true }
+        XCTAssertEqual(session.submitLocal("what is this", files: [], reply: nil, selection: chip, spoken: true, handover: handover), .sent)
+        await settle()
+        deliver[0](.assistant("It is a chart. "))
+        deliver[0](.finished(error: nil))
+        await settle()
+        XCTAssertEqual(fake.spoken.map(\.text), ["It is a chart."])
+    }
+
+    func testAMessageSpokenIntoVoiceModeIsReadAloudWithTheSettingOff() async {
+        session.speakHandoverReplies = { false }
+        XCTAssertEqual(session.submitLocal("what is this", files: [], reply: nil, spoken: true), .sent)
+        await settle()
+        deliver[0](.assistant("It is a chart. "))
+        deliver[0](.finished(error: nil))
+        await settle()
+        XCTAssertEqual(fake.spoken.map(\.text), ["It is a chart."])
+    }
+
+    func testAHandoverReplyGetsACardOnlyWhenNoChatWindowIsOnScreen() async {
+        session.speakHandoverReplies = { false }
+        var cards: [String] = []
+        session.onHandoverReply = { cards.append($0) }
+        session.isVisible = true
+        XCTAssertEqual(session.submitLocal("what is this", files: [], reply: nil, selection: chip, spoken: true, handover: handover), .sent)
+        await settle()
+        deliver[0](.assistant("It is a chart."))
+        deliver[0](.finished(error: nil))
+        await settle()
+        XCTAssertTrue(cards.isEmpty, "the reply is already in front of him")
+        session.isVisible = false
+        XCTAssertEqual(session.submitLocal("and this", files: [], reply: nil, selection: chip, spoken: true, handover: handover), .sent)
+        await waitUntil("the second turn") { deliver.count == 2 }
+        deliver[1](.assistant("It is a table."))
+        deliver[1](.finished(error: nil))
+        await settle()
+        XCTAssertEqual(cards, ["It is a table.\nFull reply in the chat."])
     }
 
     func testDuringACallTheAnswerStaysInTheChat() async {

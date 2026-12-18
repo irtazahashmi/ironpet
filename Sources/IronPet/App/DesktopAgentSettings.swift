@@ -92,6 +92,7 @@ struct DesktopAgentSettings: View {
             Text("Each step sends the model a list of the front window's buttons, fields and texts with the picture. Turn it off to compare how the helper does with the picture alone.")
                 .font(.caption).foregroundStyle(.secondary)
             DesktopStatusLabelRow(isOn: Binding(get: { control.showStatusLabel }, set: { on in update { $0.showStatusLabel = on } }))
+            DesktopSpeakRepliesRow(isOn: Binding(get: { control.speakReplies }, set: { on in update { $0.speakReplies = on } }))
             DesktopTaskLimitRow(limit: control.taskLimit) { next in update { $0.taskLimit = next } }
             Stepper(value: Binding(get: { control.agentEndPauseSeconds }, set: { value in update { $0.agentEndPauseSeconds = value } }),
                     in: Config.DesktopControl.agentEndPauseRange, step: 0.1) {
@@ -160,6 +161,17 @@ struct DesktopStatusLabelRow: View {
     var body: some View {
         Toggle("Show status under the flame", isOn: $isOn)
         Text("A few words under the flame say what the helper is doing, including the button it is about to click. Turn it off to hide them. Notices and cards show either way.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+/// Settings → Desktop agent: whether the helper's messages and the replies to requests it hands over are read aloud.
+struct DesktopSpeakRepliesRow: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle("Speak replies", isOn: $isOn)
+        Text("The helper's messages always show as text by the flame. Turn this on to also hear them, and to hear replies to requests it hands to the chat.")
             .font(.caption).foregroundStyle(.secondary)
     }
 }
