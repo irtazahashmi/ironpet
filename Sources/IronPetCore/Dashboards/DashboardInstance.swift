@@ -26,6 +26,7 @@ package final class DashboardInstance: @unchecked Sendable {
     }
     private var closed = false
     private var nextDue: Date?
+    private var changes = 0
     private var sandbox: DashboardRuntime.Sandbox?
     private var failureMessage: String?
     private var changeHandler: (@Sendable () -> Void)?
@@ -203,6 +204,20 @@ package final class DashboardInstance: @unchecked Sendable {
         sandbox = nil
     }
 
+    /// How many times the script asked to draw again (`cx.notify()`) or failed. Screenshots compare it before and after a wait.
+    package var changeCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return changes
+    }
+
+    /// A timer is due now or earlier. It stays true while that timer's callback runs, until its step has finished.
+    package var hasOverdueTimer: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return nextDue.map { $0 <= Date() } ?? false
+    }
+
     private func runDueTimers() {
         guard let sandbox, failure == nil else { return }
         do { _ = try step { try sandbox.evaluate("__runDue()") } } catch { fail(DashboardRuntime.Sandbox.describe(error)) }
@@ -220,13 +235,15 @@ package final class DashboardInstance: @unchecked Sendable {
         sandbox.beginStep(deadline: stepDeadline)
         let status = try sandbox.evaluate("__status()")
         if let object = (try? JSONSerialization.jsonObject(with: Data(status.utf8))) as? [String: Any] {
+            let dirty = object["dirty"] as? Bool == true
             lock.lock()
             let next = (object["next"] as? Double).flatMap { $0 >= 0 ? Date(timeIntervalSince1970: $0 / 1000) : nil }
             nextDue = next
+            if dirty { changes += 1 }
             let handler = changeHandler
             lock.unlock()
             if let message = object["failure"] as? String { throw Failed(message: message) }
-            if object["dirty"] as? Bool == true { handler?() }
+            if dirty { handler?() }
         }
         return result
     }
@@ -236,6 +253,7 @@ package final class DashboardInstance: @unchecked Sendable {
         guard failureMessage == nil else { lock.unlock(); return }
         failureMessage = message
         nextDue = nil
+        changes += 1
         let handler = changeHandler
         lock.unlock()
         handler?()

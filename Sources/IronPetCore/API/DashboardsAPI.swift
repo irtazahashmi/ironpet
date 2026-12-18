@@ -269,8 +269,6 @@ package final class DashboardsAPI {
     private var clickGates: [InstanceKey: ConfirmGate] = [:]
     /// The last tree each open class dashboard drew, to show beside a question while its script waits and cannot draw.
     private var lastRoots: [InstanceKey: DashboardNode] = [:]
-    /// How often each screenshot instance asked to draw again.
-    private var changeCounts: [InstanceKey: Int] = [:]
     /// The time limit for each step of an instance, and the shortest timer. Tests shorten them.
     package var stepDeadline = DashboardRuntime.stepDeadline
     package var minTimerMilliseconds = DashboardRuntime.minTimerMilliseconds
@@ -800,7 +798,8 @@ package final class DashboardsAPI {
     nonisolated package static let screenshotPrefix = "screenshot-"
     /// Draws a tree to a PNG. The Mac attaches it; every other host leaves it nil and the tool answers that screenshots are not available.
     package var pictureRenderer: (@MainActor (DashboardPictureRequest) async throws -> DashboardPicture)?
-    /// A screenshot of a class dashboard is taken once it has not asked to draw again for `screenshotQuiet`, or after `screenshotLimit`.
+    /// A screenshot of a class dashboard is taken once it has not asked to draw again for `screenshotQuiet` and no timer is overdue, or
+    /// after `screenshotLimit`. A timer due later does not hold the picture.
     package var screenshotQuiet: Duration = .milliseconds(500)
     package var screenshotLimit: Duration = .seconds(3)
 
@@ -824,7 +823,7 @@ package final class DashboardsAPI {
             defer { discard(key) }
             let instance = try await instance(for: dashboard, key: key, data: merged)
             if let failure = instance.failure { throw APIError.invalid(failure) }
-            var seen = changeCounts[key] ?? 0
+            var seen = instance.changeCount
             var rendered = try await instance.render(data: merged)
             let clock = ContinuousClock()
             let started = clock.now
@@ -832,12 +831,12 @@ package final class DashboardsAPI {
             while clock.now - started < screenshotLimit, instance.pendingConfirm == nil {
                 try await Task.sleep(for: .milliseconds(25))
                 if let failure = instance.failure { throw APIError.invalid(failure) }
-                let count = changeCounts[key] ?? 0
+                let count = instance.changeCount
                 if count != seen {
                     seen = count
                     lastChange = clock.now
                     rendered = try await instance.render(data: merged)
-                } else if clock.now - lastChange >= screenshotQuiet {
+                } else if clock.now - lastChange >= screenshotQuiet, !instance.hasOverdueTimer {
                     break
                 }
             }
@@ -944,11 +943,8 @@ package final class DashboardsAPI {
     /// `cx.notify()` ran, or the instance failed: every client that has this dashboard open asks for the view again.
     private func instanceChanged(_ key: InstanceKey) {
         guard instances[key] != nil else { return }
-        // A screenshot's instance is nobody's window: it only counts the change, so the picture waits for the dashboard to settle.
-        if key.session.hasPrefix(Self.screenshotPrefix) {
-            changeCounts[key, default: 0] += 1
-            return
-        }
+        // A screenshot's instance is nobody's window: it counts its own changes (`DashboardInstance.changeCount`), so nothing is sent.
+        if key.session.hasPrefix(Self.screenshotPrefix) { return }
         changes.send()
         store.events?.publish(.dashboardsChanged, id: key.id)
     }
@@ -968,7 +964,6 @@ package final class DashboardsAPI {
         if opening[key] != nil { closedWhileOpening.insert(key) }
         instances.removeValue(forKey: key)?.close()
         lastRoots[key] = nil
-        changeCounts[key] = nil
         // A click waiting on a question resolves it false and finishes.
         clickGates[key]?.close()
     }
