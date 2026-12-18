@@ -27,6 +27,14 @@ struct DesktopAgentSettings: View {
         Form {
             notice
             agentSection
+            Section {
+                LabeledContent("What the helper did in the last hour") {
+                    Button("Helper log…") { model.showHelperLog() }
+                }
+            } footer: {
+                Text("Every request the helper heard or got from the chat, the steps it took and how each ended, including a request it handed over.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             DesktopTriggerSettings(desktop: model.desktop)
             speechSection
         }

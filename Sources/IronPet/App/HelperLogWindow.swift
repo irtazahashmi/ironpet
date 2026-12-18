@@ -1,0 +1,119 @@
+import AppKit
+import IronPetCore
+import SwiftUI
+
+/// Settings → Desktop agent → Helper log: what the desktop helper did lately, one card per request. It reads `DesktopAPI.helperLog()`
+/// and reloads once a second while open, so a request that starts appears at once.
+@MainActor
+final class HelperLogWindow {
+    private var window: NSWindow?
+    private let model = HelperLogModel()
+    private let api: () -> DesktopAPI?
+
+    init(api: @escaping () -> DesktopAPI?) {
+        self.api = api
+    }
+
+    func show() {
+        model.api = api()
+        model.reload()
+        if window == nil {
+            let window = NSWindow(contentViewController: NSHostingController(rootView: HelperLogView(model: model)))
+            window.title = "Helper log"
+            window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
+            window.setContentSize(NSSize(width: 640, height: 520))
+            window.minSize = NSSize(width: 480, height: 320)
+            window.isReleasedWhenClosed = false
+            window.center()
+            self.window = window
+        }
+        model.startReloading()
+        NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.model.stopReloading() }
+        }
+        NSApp.activate()
+        window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+@MainActor
+final class HelperLogModel: ObservableObject {
+    var api: DesktopAPI?
+    @Published private(set) var rows: [DesktopHelperLog.Row] = []
+    private var timer: Timer?
+
+    init(rows: [DesktopHelperLog.Row] = []) { self.rows = rows }
+
+    func reload() { rows = api?.helperLog() ?? rows }
+
+    func startReloading() {
+        timer?.invalidate()
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.reload() }
+        }
+    }
+
+    func stopReloading() {
+        timer?.invalidate()
+        timer = nil
+    }
+}
+
+struct HelperLogView: View {
+    @ObservedObject var model: HelperLogModel
+
+    var body: some View {
+        VStack(spacing: 10) {
+            if model.rows.isEmpty {
+                Text("The helper has not run a request in the last hour.")
+                    .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 10) {
+                        ForEach(model.rows) { RowCard(row: $0) }
+                    }
+                }
+            }
+            Text("Shows the last 20 requests from the past hour. The log is kept in memory and ends when ironpet quits.")
+                .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(12)
+    }
+
+    private struct RowCard: View {
+        let row: DesktopHelperLog.Row
+
+        var body: some View {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(row.ending).font(.callout.weight(.semibold)).foregroundStyle(color)
+                    Text(row.source).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    Text("\(row.time), \(row.ago)").font(.caption).foregroundStyle(.secondary)
+                }
+                Text(row.words).font(.callout).textSelection(.enabled)
+                if !row.actions.isEmpty {
+                    VStack(alignment: .leading, spacing: 2) {
+                        ForEach(Array(row.actions.enumerated()), id: \.offset) { _, line in
+                            Text(line).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                        }
+                    }
+                }
+                if let answer = row.answer, !answer.isEmpty { Text(answer).font(.callout).foregroundStyle(.secondary).textSelection(.enabled) }
+            }
+            .padding(10)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .cardMaterial()
+            .accessibilityElement(children: .combine)
+        }
+
+        private var color: Color {
+            switch row.ending {
+            case "Failed": return .red
+            case "Running": return .accentColor
+            case "Done": return .green
+            default: return .secondary
+            }
+        }
+    }
+}

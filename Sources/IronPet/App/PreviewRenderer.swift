@@ -573,9 +573,22 @@ enum PreviewRenderer {
                    to: dir, "settings-voice-supertonic" + suffix, scheme: scheme)
             render(RatingsLegendView().padding(16).frame(width: 340).panel(), to: dir, "settings-voice-legend" + suffix, scheme: scheme)
         }
+        // The desktop helper's log window, with and without requests.
+        let logRows = [
+            DesktopHelperLog.Row(id: "1", source: "Spoken", time: "2:41 PM", ago: "just now", words: "close the tab", actions: [], ending: "Running", answer: nil),
+            DesktopHelperLog.Row(id: "2", source: "Spoken", time: "2:40 PM", ago: "1 min ago", words: "why did the build fail",
+                                 actions: ["passed the request to Bunny: needs an answer"], ending: "Handed over to Bunny", answer: "Passed to Bunny"),
+            DesktopHelperLog.Row(id: "3", source: "Sent by the main agent", time: "2:36 PM", ago: "5 min ago", words: "click Merge in the open PR",
+                                 actions: ["press \"Merge\""], ending: "Failed", answer: "No Merge button."),
+            DesktopHelperLog.Row(id: "4", source: "Spoken", time: "2:29 PM", ago: "12 min ago", words: "open Calendar",
+                                 actions: ["open_app \"Calendar\"", "press \"Today\""], ending: "Done", answer: "Opened.")]
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(HelperLogView(model: HelperLogModel(rows: logRows)).frame(width: 640, height: 520).panel(), to: dir, "helper-log" + suffix, scheme: scheme)
+            render(HelperLogView(model: HelperLogModel()).frame(width: 640, height: 240).panel(), to: dir, "helper-log-empty" + suffix, scheme: scheme)
+        }
         // The whole Settings window over the chat background.
         ConfigStore.shared.usePreview(patterned)
-        for tab in ["general", "screen", "writing"] {
+        for tab in ["general", "screen", "writing", "desktop"] {
             settingsModel.tab = tab
             for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
                 render(SettingsView(model: settingsModel).frame(height: 600), to: dir, "settings-window-\(tab)" + suffix, scheme: scheme)

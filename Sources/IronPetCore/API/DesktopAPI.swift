@@ -58,13 +58,22 @@ package final class DesktopAPI {
         let time = Date.FormatStyle(date: .omitted, time: .shortened)
         let blocks = entries.map { entry -> String in
             let minutes = Int(now.timeIntervalSince(entry.at) / 60)
-            var lines = ["\(entry.at.formatted(time)) (\(minutes == 0 ? "just now" : "\(minutes) min ago")), \(entry.source.rawValue), \(entry.outcome.rawValue)",
+            let ending = entry.outcome == .done ? entry.handedTo.map { "handed over to \($0)" } ?? "done" : entry.outcome.rawValue
+            var lines = ["\(entry.at.formatted(time)) (\(minutes == 0 ? "just now" : "\(minutes) min ago")), \(entry.source.rawValue), \(ending)",
                          "request: \(entry.request)"]
             if !entry.actions.isEmpty { lines.append("actions: " + entry.actions.joined(separator: "; ")) }
             if entry.outcome != .running { lines.append("answer: \(entry.summary)") }
             return lines.joined(separator: "\n")
         }
         return .success(.value(blocks.joined(separator: "\n\n")))
+    }
+
+    /// The rows of Settings → Desktop agent → Helper log: the same requests `desktop_activity` reads, newest first, whether or not
+    /// Desktop control is on, because the log only reads what already ran.
+    package func helperLog() -> [DesktopHelperLog.Row] {
+        guard let activity else { return [] }
+        let now = now()
+        return DesktopHelperLog.rows(from: activity.entries(limit: DesktopActivity.maxEntries, at: now), now: now)
     }
 
     private static let offMessage = "Desktop control is off. The user turns it on in ironpet Settings under Screen."

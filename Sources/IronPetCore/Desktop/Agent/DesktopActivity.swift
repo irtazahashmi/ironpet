@@ -22,6 +22,8 @@ package final class DesktopActivity {
         package fileprivate(set) var actions: [String]
         package fileprivate(set) var outcome: Outcome
         package fileprivate(set) var summary: String
+        /// The name of the agent the request was handed over to. Nil for a request that stayed with the helper.
+        package fileprivate(set) var handedTo: String? = nil
     }
 
     private var finished: [Entry] = []
@@ -40,6 +42,11 @@ package final class DesktopActivity {
     /// An action ran, as a line from `DesktopConversation.describe`. Ignored when no request runs.
     package func action(_ line: String) {
         current?.actions.append(line)
+    }
+
+    /// The running request was handed to the chat of `name`. Ignored when no request runs.
+    package func handedOver(to name: String) {
+        current?.handedTo = name
     }
 
     /// The request ended. `.ignored` (noise, a dropped guess) leaves no entry.

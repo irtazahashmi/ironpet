@@ -117,6 +117,10 @@ Before anything that looks like sending, deleting, paying or typing a password, 
 
 To stop, press the shortcut again, press <kbd>⎋</kbd> twice or click the x on the helper. Touching the keyboard, clicking, scrolling or moving the pointer a long way pauses the request, and the shortcut resumes it. Nothing pauses while a question waits, and the pointer is ignored for 2 seconds after you answer one, so moving to **Yes** does not pause the request. Typing still does.
 
+### Helper log
+
+Settings → Desktop agent → Helper log opens a window with the last 20 requests from the past hour, newest first. Each row shows the words, whether they were spoken or sent by the main agent, the steps the helper took, how it ended (done, failed, stopped, declined, or "Handed over to <name>") and its answer. The window updates about once a second while it is open. The log is kept in memory and ends when ironpet quits. It is the same list `desktop_activity` gives the main agent, and it works while Desktop control is off.
+
 ### System keys
 
 The desktop agent has one tool for keys that the Mac itself handles, not one app: volume up and down, mute, brightness up and down, play or pause, next and previous track, the app switcher (Cmd+Tab), Spotlight and Mission Control. "Turn the volume down" presses the volume key and then reads the output volume back from the system, so the answer names the real level, such as "Volume is 31% now (was 62%)." When the level did not move, the helper says so and does not report it as done. Brightness works on the built-in display and on Apple displays. Most other external displays ignore it, and the helper cannot read the brightness back.

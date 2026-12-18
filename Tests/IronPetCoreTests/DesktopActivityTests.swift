@@ -49,6 +49,46 @@ final class DesktopActivityTests: XCTestCase {
         XCTAssertLessThan(try XCTUnwrap(output.range(of: "Merge in")).lowerBound, try XCTUnwrap(output.range(of: "open Calendar")).lowerBound)
     }
 
+    // S45
+    func testAHandedOverRequestRemembersTheName() {
+        let activity = DesktopActivity()
+        activity.handedOver(to: "Bunny")
+        XCTAssertTrue(activity.entries(at: start).isEmpty, "nothing runs, so nothing changes")
+        activity.start(request: "why did the build fail", source: .voice, at: start)
+        activity.handedOver(to: "Bunny")
+        activity.finish(kind: .done, summary: "Passed to Bunny", at: start)
+        activity.start(request: "open Calendar", source: .voice, at: start.addingTimeInterval(10))
+        activity.finish(kind: .done, summary: "Opened.", at: start.addingTimeInterval(10))
+        XCTAssertEqual(activity.entries(at: start.addingTimeInterval(20)).map(\.handedTo), [nil, "Bunny"])
+    }
+
+    // S47
+    func testTheActivityTextSaysHandedOverInPlaceOfDone() async {
+        let activity = DesktopActivity()
+        activity.start(request: "open Calendar", source: .voice, at: start)
+        activity.finish(kind: .done, summary: "Opened.", at: start)
+        activity.start(request: "why did the build fail", source: .voice, at: start.addingTimeInterval(30))
+        activity.handedOver(to: "Bunny")
+        activity.finish(kind: .done, summary: "Passed to Bunny", at: start.addingTimeInterval(30))
+        let output = text(await api(activity: activity, now: start.addingTimeInterval(60)).callTool("desktop_activity", [:]))
+        XCTAssertTrue(output.contains("voice, handed over to Bunny\nrequest: why did the build fail"), output)
+        XCTAssertTrue(output.contains("voice, done\nrequest: open Calendar"), output)
+        XCTAssertFalse(output.contains("voice, done\nrequest: why"), output)
+    }
+
+    // S48
+    func testTheHelperLogReadsTheSameActivityAlsoWhenDesktopControlIsOff() {
+        let activity = DesktopActivity()
+        activity.start(request: "open Calendar", source: .voice, at: start)
+        activity.finish(kind: .done, summary: "Opened.", at: start)
+        let off = api(enabled: false, activity: activity, now: start.addingTimeInterval(120))
+        XCTAssertEqual(off.helperLog().map(\.words), ["open Calendar"])
+        XCTAssertEqual(off.helperLog().first?.ago, "2 min ago")
+        let none = api(activity: activity, now: start)
+        none.activity = nil
+        XCTAssertEqual(none.helperLog(), [])
+    }
+
     func testStoppedDeclinedAndIgnored() {
         let activity = DesktopActivity()
         for (kind, name) in [(DesktopAgentResult.Kind.stopped, "a"), (.declined, "b"), (.ignored, "c")] {

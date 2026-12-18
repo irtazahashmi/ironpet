@@ -1084,6 +1084,7 @@ package final class DesktopAgent {
             let line = "passed the request to \(name): \(reason)"
             memoryActions.append(line)
             activity.action(line)
+            activity.handedOver(to: name)
             return DesktopToolResult(text: "ok. The request is with \(name). Your part is over.", finished: summary, how: "handed over")
         }
     }

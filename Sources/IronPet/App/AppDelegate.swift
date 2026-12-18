@@ -148,6 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// The Mac chat window's state, on top of `ChatAPI`. Built with the API.
     var chatModel: ChatViewModel!
     private lazy var logWindow = AutomationLogWindow(api: { [weak self] in self?.api?.automations })
+    private lazy var helperLogWindow = HelperLogWindow(api: { [weak self] in self?.api?.desktop })
     /// Moves the automation clock in test mode (`POST /test/automations/advance`). Zero otherwise.
     private var testClockOffset: TimeInterval = 0
     lazy var announcer = Announcer(notifier: notifier)
@@ -1219,6 +1220,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         api.desktop?.activity = desktopAgent?.agent.activity
         api.desktop?.triggerStore = desktopAgent?.agent.triggers
         settingsModel.desktop = api.desktop
+        settingsModel.showHelperLog = { [weak self] in
+            // A normal window would open behind the floating ironpet window.
+            self?.pet.closeWindow()
+            self?.helperLogWindow.show()
+        }
         let chat = api.chat
         let origin = ChatOrigin(client: ChatOrigin.desktopClient, ref: "agent")
         desktopAgent?.connectMainAgent(

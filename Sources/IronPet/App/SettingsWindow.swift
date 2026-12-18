@@ -55,6 +55,8 @@ final class SettingsModel: ObservableObject {
     var updates: UpdateController?
     /// Opens the execution log window, for one automation or all of them.
     var showLogs: (String?) -> Void = { _ in }
+    /// Opens the desktop helper's log window.
+    var showHelperLog: () -> Void = {}
     /// Settings → Inbox → "Review all now": starts an inbox review of every open item.
     var reviewInboxNow: () -> Void = {}
     /// Sends what the user wants to the chat, for the agent to create the automation.
