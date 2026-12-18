@@ -194,15 +194,30 @@ final class DesktopAgentController {
         return config.hotkeys.desktopAgent
     }
 
-    init(screen: DesktopScreen, keys: @escaping () -> BuiltinAgentKeys, config: @escaping () -> Config) {
+    /// Saves or clears the flame's resting spot in the config (part AR). The app passes the config store's update; tests pass nothing.
+    private let saveFlameHome: (DesktopFlameHome?) -> Void
+
+    init(screen: DesktopScreen, keys: @escaping () -> BuiltinAgentKeys, config: @escaping () -> Config,
+         saveFlameHome: @escaping (DesktopFlameHome?) -> Void = { _ in }) {
         self.keys = keys
         self.config = config
+        self.saveFlameHome = saveFlameHome
         agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { [weak screen] in screen?.appExists($0) ?? false }))
         agent.fastPath.appNameContinues = { [weak screen] in screen?.appNameContinues($0) ?? false }
         agent.fastPath.removesFillers = { [weak self] in self?.config().voice.removeFillerWords ?? true }
         agent.frameSaver = Self.frameSaver()
         wire()
+        avatar.dragAllowed = { [weak self] in
+            guard let self else { return false }
+            return self.avatarMayShow && !self.avatarLeaving && self.flame.canDrag(taskRunning: self.agent.isRunning)
+        }
+        avatar.onDrop = { [weak self] center in self?.flameDropped(center) }
+        screenObserver = NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.syncHome(); if self?.avatar.isVisible == true { self?.refresh() } }
+        }
     }
+
+    private var screenObserver: NSObjectProtocol?
 
     /// The saver of the pictures the model gets, in a dev build started with `IRONPET_SAVE_FRAMES=<folder>`. A release build has none.
     static func frameSaver(environment: [String: String] = ProcessInfo.processInfo.environment,
@@ -365,6 +380,7 @@ final class DesktopAgentController {
         idleTask?.cancel()
         model.companion = config().desktopControl.companion
         flameSide = nil
+        syncHome()
         flame.show(rest: restCenter())
         avatar.show(near: petFrame(), popped: true)
         applyFlame(animated: false)
@@ -1410,7 +1426,8 @@ final class DesktopAgentController {
         settle(after: DesktopAvatarHold.seconds(ended), cardHold: hold)
     }
 
-    private func refresh() {
+    func refresh() {
+        syncHome()
         updatePresence()
         syncMic()
         let companion = config().desktopControl.companion
@@ -1774,7 +1791,7 @@ final class DesktopAgentController {
             flew = flame.finishedWithoutBubble(rest: rest)
         }
         guard flew else { return }
-        Self.log.notice("\(DesktopEndBubble.returnedLine(reason))")
+        Self.log.notice("\(DesktopEndBubble.returnedLine(reason, savedSpot: flame.home != nil))")
         applyFlame(animated: true)
         repositionAroundFlame()
         DispatchQueue.main.asyncAfter(deadline: .now() + DesktopAvatarPanel.flyDuration) { [weak self] in
@@ -1782,6 +1799,61 @@ final class DesktopAgentController {
             self.flame.arrived()
             self.applyFlame(animated: false)
         }
+    }
+
+    /// The displays as the flame's saved spot sees them: UUID, visible frame, main or not.
+    private static func flameDisplays() -> [DesktopFlameHome.Display] {
+        NSScreen.screens.enumerated().compactMap { index, screen in
+            guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? CGDirectDisplayID,
+                  let uuid = CGDisplayCreateUUIDFromDisplayID(number)?.takeRetainedValue(),
+                  let id = CFUUIDCreateString(nil, uuid) as String? else { return nil }
+            let v = screen.visibleFrame
+            return DesktopFlameHome.Display(id: id, visible: DesktopRect(x: v.minX, y: v.minY, width: v.width, height: v.height), isMain: index == 0)
+        }
+    }
+
+    /// Reads the saved resting spot from the config and resolves it against the displays now (S431). A spot that changed or was reset in
+    /// Settings moves the flame there or sends it back beside the pet (S429).
+    func syncHome() {
+        let target = config().desktopControl.flameHome.flatMap { $0.resolve(displays: Self.flameDisplays()) }
+        guard target != flame.home else { return }
+        avatar.homeCenter = target.map { CGPoint(x: $0.x, y: $0.y) }
+        guard let target else {
+            flame.setHome(nil)
+            let flew = flame.resetHome(rest: restCenter())
+            Self.log.notice("\(DesktopFlameHome.resetLine)")
+            applyFlame(animated: flew)
+            repositionAroundFlame()
+            if flew { scheduleArrival() }
+            return
+        }
+        if case .rest = flame.state { flame.moveHome(to: target) } else { flame.setHome(target) }
+        applyFlame(animated: false)
+        repositionAroundFlame()
+    }
+
+    private func scheduleArrival() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + DesktopAvatarPanel.flyDuration) { [weak self] in
+            guard let self else { return }
+            self.flame.arrived()
+            self.applyFlame(animated: false)
+        }
+    }
+
+    /// He dropped the flame (S427, S428): the spot is saved, the flame rests there, and an end bubble that was showing ends as closed.
+    private func flameDropped(_ center: CGPoint) {
+        guard flame.canDrag(taskRunning: agent.isRunning) else { return }
+        let displays = Self.flameDisplays()
+        guard let home = DesktopFlameHome.make(point: DesktopPoint(x: center.x, y: center.y), displays: displays),
+              let point = home.resolve(displays: displays) else { return }
+        saveFlameHome(home)
+        avatar.homeCenter = CGPoint(x: point.x, y: point.y)
+        flame.moveHome(to: point)
+        let number = (displays.firstIndex { $0.id == home.displayID } ?? 0) + 1
+        Self.log.notice("\(DesktopFlameHome.movedLine(display: number, point: point))")
+        if model.card != nil { cardClosed() } else { endBubble(.closed) }
+        applyFlame(animated: false)
+        repositionAroundFlame()
     }
 
     /// Where the flame rests beside the pet, in AppKit screen coordinates.

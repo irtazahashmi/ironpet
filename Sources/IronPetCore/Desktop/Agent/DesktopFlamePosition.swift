@@ -22,6 +22,8 @@ package struct DesktopFlamePosition: Equatable {
     package private(set) var restPoint: DesktopPoint?
     /// True while the flame flies back to its rest spot, so its arrival is a rest and not a stop at a target.
     package private(set) var returning = false
+    /// The flame's own resting spot (part AR), when he dragged it somewhere. It rests there and returns there, and it does not follow the pet.
+    package private(set) var home: DesktopPoint?
 
     package init() {}
 
@@ -47,9 +49,52 @@ package struct DesktopFlamePosition: Equatable {
 
     /// The mode turned on, or the helper shows for a request outside it: the flame is beside the pet.
     package mutating func show(rest: DesktopPoint) {
+        let rest = home ?? rest
         restPoint = rest
         returning = false
         state = .rest(rest)
+    }
+
+    /// Sets or clears the saved spot. It changes no state: a flame that is away keeps flying where it was going.
+    package mutating func setHome(_ point: DesktopPoint?) {
+        home = point
+        if let point { restPoint = point }
+    }
+
+    /// He dropped the flame at `point` (S428): it is the new resting spot and the flame is there, with no flight. An end bubble that was
+    /// showing ends as closed and finds the flame already at rest.
+    package mutating func moveHome(to point: DesktopPoint) {
+        home = point
+        restPoint = point
+        returning = false
+        if state != .hidden { state = .rest(point) }
+    }
+
+    /// The saved spot was reset: the flame flies from where it is to the spot beside the pet. Returns whether it flew. Call `setHome(nil)` first.
+    @discardableResult
+    package mutating func resetHome(rest: DesktopPoint) -> Bool {
+        home = nil
+        restPoint = rest
+        switch state {
+        case .rest(let p):
+            if p == rest { return false }
+            returning = true
+            state = .flying(from: p, to: rest)
+            return true
+        case .stayed, .at, .flying:
+            return flyBack(rest: rest)
+        case .hidden:
+            return false
+        }
+    }
+
+    /// The flame may be dragged when it rests or stayed after a task, and no task runs (S428).
+    package func canDrag(taskRunning: Bool) -> Bool {
+        guard !taskRunning else { return false }
+        switch state {
+        case .rest, .stayed: return true
+        case .hidden, .flying, .at: return false
+        }
     }
 
     /// An action's target or the pointer anchor: it flies from where it is. A request starts from where the last one stayed.
@@ -105,6 +150,7 @@ package struct DesktopFlamePosition: Equatable {
     }
 
     private mutating func flyBack(rest: DesktopPoint) -> Bool {
+        let rest = home ?? rest
         restPoint = rest
         switch state {
         case .stayed(let p), .at(let p):
@@ -123,6 +169,8 @@ package struct DesktopFlamePosition: Equatable {
 
     /// The pet moved: a flame resting beside it follows. A flame that is elsewhere stays, and only the rest spot moves.
     package mutating func petMoved(rest: DesktopPoint) {
+        // A saved spot does not follow the pet.
+        guard home == nil else { return }
         restPoint = rest
         if case .rest = state { state = .rest(rest) }
         // A flight back follows the pet to its new spot.
@@ -131,6 +179,7 @@ package struct DesktopFlamePosition: Equatable {
 
     /// The displays changed. A flame that is no longer on any display goes back beside the pet.
     package mutating func displaysChanged(_ displays: [DesktopRect], rest: DesktopPoint) {
+        let rest = home ?? rest
         restPoint = rest
         guard isAway, let point, !displays.contains(where: { $0.contains(point) }) else { return }
         returning = false

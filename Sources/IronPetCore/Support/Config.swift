@@ -418,7 +418,9 @@ package struct Config: Codable, Equatable {
         package init(enabled: Bool = false, agentEndPauseSeconds: Double = DesktopControl.defaultAgentEndPauseSeconds,
                      agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "", actWhileTalking: Bool = true,
                      companion: DesktopCompanion = .flame, elementList: Bool = true, taskLimit: DesktopTaskLimit = DesktopTaskLimit(),
-                     showStatusLabel: Bool = true, speakReplies: Bool = false, showTaskTime: Bool = false) {
+                     showStatusLabel: Bool = true, speakReplies: Bool = false, showTaskTime: Bool = false,
+                     flameHome: DesktopFlameHome? = nil) {
+            self.flameHome = flameHome
             self.showTaskTime = showTaskTime
             self.speakReplies = speakReplies
             self.showStatusLabel = showStatusLabel
@@ -447,6 +449,7 @@ package struct Config: Codable, Equatable {
             showStatusLabel = try c.decodeIfPresent(Bool.self, forKey: .showStatusLabel) ?? showStatusLabel
             speakReplies = try c.decodeIfPresent(Bool.self, forKey: .speakReplies) ?? speakReplies
             showTaskTime = try c.decodeIfPresent(Bool.self, forKey: .showTaskTime) ?? showTaskTime
+            flameHome = try? c.decodeIfPresent(DesktopFlameHome.self, forKey: .flameHome)
         }
 
         /// The shape of the helper beside the pet. A missing or unknown value is `flame`.
@@ -477,6 +480,9 @@ package struct Config: Codable, Equatable {
         /// Off by default: the task chip by the flame shows the task text only. On, it also shows how long the task has run ("under 1 min",
         /// "12 min"). Nothing else changes: chat times, the Helper log and the model's clock line are not affected.
         package var showTaskTime = false
+        /// Where he dragged the flame to rest (part AR): a display and fractions of its visible frame. Nil rests beside the pet. The helper's
+        /// Settings row "Reset flame position" clears it.
+        package var flameHome: DesktopFlameHome?
         /// The model the next request uses: `agentModel`, or the provider's default when it is blank.
         package var effectiveAgentModel: String {
             let model = agentModel.trimmingCharacters(in: .whitespacesAndNewlines)

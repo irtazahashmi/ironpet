@@ -232,6 +232,27 @@ struct DesktopAvatarView: View {
 /// The panel is a borderless `.nonactivatingPanel`: the first click on the x must act at once, without activating ironpet.
 private final class DesktopAvatarHostingView: NSHostingView<DesktopAvatarView> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// The panel's drag handling (part AR). A mouse-down it takes belongs to it for the whole gesture, so the window below gets nothing.
+    var onMouseDown: (() -> Bool)?
+    var onMouseDragged: (() -> Void)?
+    var onMouseUp: (() -> Void)?
+    private var tracking = false
+
+    override func mouseDown(with event: NSEvent) {
+        if onMouseDown?() == true { tracking = true; return }
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if tracking { onMouseDragged?(); return }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        if tracking { tracking = false; onMouseUp?(); return }
+        super.mouseUp(with: event)
+    }
 }
 
 /// The avatar's window: a click-through panel around the pet's side, left out of screenshots, hidden while the avatar is inside the pet.
@@ -240,7 +261,12 @@ private final class DesktopAvatarHostingView: NSHostingView<DesktopAvatarView> {
 final class DesktopAvatarPanel {
     private let panel: NSPanel
     private let model: DesktopAvatarModel
-    private let host: NSHostingView<DesktopAvatarView>
+    private let host: DesktopAvatarHostingView
+    /// Whether the flame may be dragged now (part AR, S428): it rests or stayed after a task, and no task runs.
+    var dragAllowed: () -> Bool = { false }
+    /// The flame was dropped at this centre after a drag (AppKit screen coordinates, already inside its display).
+    var onDrop: (CGPoint) -> Void = { _ in }
+    private var drag: DesktopFlameDrag?
     private var hideTask: Task<Void, Never>?
     /// Where the helper rests after the last `place`, for the hover test.
     private(set) var spot: DesktopHelperSpot?
@@ -270,6 +296,63 @@ final class DesktopAvatarPanel {
         panel.acceptsMouseMovedEvents = true
         host = DesktopAvatarHostingView(rootView: DesktopAvatarView(model: model, reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion))
         panel.contentView = host
+        host.onMouseDown = { [weak self] in self?.dragBegan() ?? false }
+        host.onMouseDragged = { [weak self] in self?.dragMoved() }
+        host.onMouseUp = { [weak self] in self?.dragEnded() }
+    }
+
+    /// His own resting spot for the flame (part AR), resolved against the displays. Nil rests beside the pet.
+    var homeCenter: CGPoint?
+
+    private static func point(_ p: CGPoint) -> DesktopPoint { DesktopPoint(x: p.x, y: p.y) }
+
+    /// The x's rect in screen coordinates, with a little room: a mouse-down there is the x's, never a drag.
+    private func closeButtonRect() -> CGRect? {
+        guard let spot else { return nil }
+        let offset = DesktopAvatarView.closeOffset(for: spot.side)
+        let d = DesktopAvatarView.closeDiameter + 6
+        return CGRect(x: spot.centerX + offset.width - d / 2, y: spot.centerY - offset.height - d / 2, width: d, height: d)
+    }
+
+    /// Takes the mouse-down when it starts a drag of the flame: not on the x, and only while a drag is allowed (S427, S428).
+    private func dragBegan() -> Bool {
+        guard let spot, dragAllowed(), model.presentation != .hidden else { return false }
+        let mouse = NSEvent.mouseLocation
+        let onClose = model.closeHovered && (closeButtonRect()?.contains(mouse) ?? false)
+        if onClose { return false }
+        drag = DesktopFlameDrag(pointer: Self.point(mouse), flame: DesktopPoint(x: spot.centerX, y: spot.centerY), onClose: false)
+        return true
+    }
+
+    private func dragMoved() {
+        guard var current = drag, let center = current.move(to: Self.point(NSEvent.mouseLocation)) else { return }
+        drag = current
+        flameCenter = Self.clamped(CGPoint(x: center.x, y: center.y))
+        place(near: lastPet)
+    }
+
+    private func dragEnded() {
+        guard let finished = drag else { return }
+        drag = nil
+        guard case .drag = finished.end(), let center = flameCenter else { return }
+        onDrop(center)
+    }
+
+    /// The pet's frame at the last `place`, for the window to follow the drag.
+    private var lastPet = CGRect.zero
+
+    /// A point kept inside the display it is on: 4 pt from the edges and room above the bottom for the label.
+    static func clamped(_ point: CGPoint) -> CGPoint {
+        let screens = NSScreen.screens.map { $0.visibleFrame }
+        let display = screens.first { $0.contains(point) } ?? screens.min { distance($0, point) < distance($1, point) } ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let clamped = DesktopFlamePosition.clamp(DesktopPoint(x: point.x, y: point.y),
+                                                 in: DesktopRect(x: display.minX, y: display.minY, width: display.width, height: display.height))
+        return CGPoint(x: clamped.x, y: clamped.y)
+    }
+
+    private static func distance(_ r: CGRect, _ p: CGPoint) -> CGFloat {
+        let dx = r.midX - p.x, dy = r.midY - p.y
+        return dx * dx + dy * dy
     }
 
     private static func rect(_ r: DesktopRect) -> CGRect { CGRect(x: r.x, y: r.y, width: r.width, height: r.height) }
@@ -279,6 +362,7 @@ final class DesktopAvatarPanel {
 
     /// Where the helper rests for a pet at `pet`: the side facing the middle of the pet's display, kept on that display.
     func restSpot(near pet: CGRect) -> DesktopHelperSpot {
+        if let home = homeCenter { return spotAt(home) }
         func rect(_ r: CGRect) -> DesktopRect { DesktopRect(x: r.minX, y: r.minY, width: r.width, height: r.height) }
         return DesktopHelperPlacement.place(pet: rect(pet), screens: NSScreen.screens.map { rect($0.visibleFrame) }, current: spot?.side)
     }
@@ -287,6 +371,11 @@ final class DesktopAvatarPanel {
     /// one facing the middle of its display.
     func spot(near pet: CGRect) -> DesktopHelperSpot {
         guard let center = flameCenter else { return restSpot(near: pet) }
+        return spotAt(center)
+    }
+
+    /// The spot of a flame centred at `center`: the card side faces the middle of its display.
+    private func spotAt(_ center: CGPoint) -> DesktopHelperSpot {
         let screens = NSScreen.screens.map { $0.visibleFrame }
         let display = screens.first { $0.contains(center) } ?? screens.first ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         let side = DesktopFlamePosition.cardSide(at: DesktopPoint(x: center.x, y: center.y),
@@ -310,6 +399,7 @@ final class DesktopAvatarPanel {
 
     /// Puts the window at the flame: beside the pet, or where it stayed. Called on each state change and while the pet moves.
     func place(near pet: CGRect, animated: Bool = false) {
+        lastPet = pet
         let spot = spot(near: pet)
         self.spot = spot
         model.side = spot.side

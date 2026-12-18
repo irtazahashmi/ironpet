@@ -78,6 +78,8 @@ enum PreviewRenderer {
                            "settings-status-label-\(name)" + suffix, scheme: scheme)
                     render(Form { Section { DesktopTaskTimeRow(isOn: .constant(on)) } }.formStyle(.grouped).frame(width: 560, height: 130).panel(), to: dir,
                            "settings-task-time-\(name)" + suffix, scheme: scheme)
+                    render(Form { Section { DesktopFlameResetRow(hasSavedSpot: on, reset: {}) } }.formStyle(.grouped).frame(width: 560, height: 130).panel(), to: dir,
+                           "settings-flame-reset-\(on ? "saved" : "none")" + suffix, scheme: scheme)
                     render(Form { Section { DesktopSpeakRepliesRow(isOn: .constant(on)) } }.formStyle(.grouped).frame(width: 560, height: 130).panel(), to: dir,
                            "settings-speak-replies-\(name)" + suffix, scheme: scheme)
                 }

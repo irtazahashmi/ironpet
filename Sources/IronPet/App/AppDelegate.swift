@@ -1328,11 +1328,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         dependencies.screenFeed = feed
         let screen = ServiceDesktopScreen(service: DesktopService(dependencies), launcher: LiveDesktopAppLauncher())
         screen.elementListOn = { ConfigStore.shared.config.desktopControl.elementList }
-        let controller = DesktopAgentController(screen: screen, keys: { BuiltinAgent.keys }, config: { ConfigStore.shared.config })
+        let controller = DesktopAgentController(screen: screen, keys: { BuiltinAgent.keys }, config: { ConfigStore.shared.config },
+                                                saveFlameHome: { home in ConfigStore.shared.update { $0.desktopControl.flameHome = home } })
         controller.agent.clearCaptures = { [files = dependencies.captureFiles] in files.deleteAll() }
         controller.screenFeed = feed
         controller.agent.taskStarted = { [weak feed] in feed?.taskStarted() }
         controller.agent.taskEnded = { [weak feed] in feed?.taskEnded() }
+        // A spot saved or reset in Settings moves the flame at once.
+        changeTokens.append(ConfigStore.shared.changes.observe { [weak controller] in
+            DispatchQueue.main.async { controller?.syncHome() }
+        })
         controller.voiceKey = voiceKey
         controller.agent.triggers = DesktopTriggerRules(file: Paths.root.appendingPathComponent("desktop-triggers.json"))
         controller.petFrame = { [weak self] in self?.pet.panel.frame ?? .zero }

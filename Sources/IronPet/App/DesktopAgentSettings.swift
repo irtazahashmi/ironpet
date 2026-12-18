@@ -94,6 +94,7 @@ struct DesktopAgentSettings: View {
             DesktopStatusLabelRow(isOn: Binding(get: { control.showStatusLabel }, set: { on in update { $0.showStatusLabel = on } }))
             DesktopSpeakRepliesRow(isOn: Binding(get: { control.speakReplies }, set: { on in update { $0.speakReplies = on } }))
             DesktopTaskTimeRow(isOn: Binding(get: { control.showTaskTime }, set: { on in update { $0.showTaskTime = on } }))
+            DesktopFlameResetRow(hasSavedSpot: control.flameHome != nil) { update { $0.flameHome = nil } }
             DesktopTaskLimitRow(limit: control.taskLimit) { next in update { $0.taskLimit = next } }
             Stepper(value: Binding(get: { control.agentEndPauseSeconds }, set: { value in update { $0.agentEndPauseSeconds = value } }),
                     in: Config.DesktopControl.agentEndPauseRange, step: 0.1) {
@@ -102,7 +103,7 @@ struct DesktopAgentSettings: View {
         } header: {
             Text("Desktop agent")
         } footer: {
-            Text("Press the shortcut, say what to do on screen, and the agent does it in the front window. With Act while I talk on, ironpet transcribes on this Mac as you speak and runs finished commands that are easy to undo before you stop. The end pause applies only when it is off or the speech model is still loading. The model is an Anthropic or OpenAI key from the API key list (with none selected it uses the built-in agent's key), or the ChatGPT plan through the Codex CLI. Leave the model name blank for the default. It asks in a pill before anything that sends, deletes, pays or types a password: say yes or click Yes, and anything else cancels. It never speaks; answers and questions show beside the pet. The companion beside the pet is a flame, star or heart, and flies to where the agent clicks and types. Moving the mouse or pressing a key pauses it, the shortcut resumes it, and the shortcut, Esc twice or the x on the helper stops it. It can press the Mac's own keys too: volume, brightness, media, Spotlight and Mission Control.")
+            Text("Press the shortcut, say what to do on screen, and the agent does it in the front window. With Act while I talk on, ironpet transcribes on this Mac as you speak and runs finished commands that are easy to undo before you stop. The end pause applies only when it is off or the speech model is still loading. The model is an Anthropic or OpenAI key from the API key list (with none selected it uses the built-in agent's key), or the ChatGPT plan through the Codex CLI. Leave the model name blank for the default. It asks in a pill before anything that sends, deletes, pays or types a password: say yes or click Yes, and anything else cancels. It never speaks; answers and questions show beside the pet. The companion beside the pet is a flame, star or heart, and flies to where the agent clicks and types. Drag the flame, when no task runs, to give it its own resting spot. Moving the mouse or pressing a key pauses it, the shortcut resumes it, and the shortcut, Esc twice or the x on the helper stops it. It can press the Mac's own keys too: volume, brightness, media, Spotlight and Mission Control.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -174,6 +175,21 @@ struct DesktopTaskTimeRow: View {
         Toggle("Show task time", isOn: $isOn)
         Text("Show how long the running task has taken on the task card by the flame.")
             .font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+/// Settings → Desktop agent: the button that sends the flame back beside the pet. It shows only while a dragged resting spot is saved,
+/// and one click does it: there is no double click, because the x on the flame is easy to hit twice by accident.
+struct DesktopFlameResetRow: View {
+    let hasSavedSpot: Bool
+    let reset: () -> Void
+
+    var body: some View {
+        if hasSavedSpot {
+            Button("Reset flame position", action: reset)
+            Text("You moved the flame to its own resting spot. Reset puts it back beside the pet.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
 

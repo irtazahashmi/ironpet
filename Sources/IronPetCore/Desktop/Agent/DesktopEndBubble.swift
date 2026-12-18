@@ -51,11 +51,12 @@ package struct DesktopEndBubble: Equatable {
     }
 
     /// The Helper log line for a flight back (S418).
-    package static func returnedLine(_ reason: Reason?) -> String {
+    package static func returnedLine(_ reason: Reason?, savedSpot: Bool = false) -> String {
+        let place = savedSpot ? "its resting spot" : "the pet"
         switch reason {
-        case .closed?: return "Flame returned to the pet: bubble closed"
-        case .timedOut?: return "Flame returned to the pet: bubble timed out"
-        default: return "Flame returned to the pet: no bubble"
+        case .closed?: return "Flame returned to \(place): bubble closed"
+        case .timedOut?: return "Flame returned to \(place): bubble timed out"
+        default: return "Flame returned to \(place): no bubble"
         }
     }
 }
