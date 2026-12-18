@@ -180,7 +180,7 @@ final class DesktopLongTaskTests: XCTestCase {
     func testTheSameActionStopsWithinFiveTurnsAndTheMessageNamesTheStepAndTheLastAction() async {
         provider.replace(stuckScript { _ in [self.press(11)] })
         let result = await run("press the thing")
-        XCTAssertEqual(provider.histories.count, 4, "the first turn also wrote the steps, so its calls differ from the next ones")
+        XCTAssertEqual(provider.histories.count, 3, "the same press three times ends it; the steps call of the first turn does not hide the repeat (S365)")
         XCTAssertEqual(result.kind, .failed)
         XCTAssertTrue(result.summary.hasPrefix("Stopped because nothing changed on screen"), result.summary)
         XCTAssertTrue(result.summary.contains("The last action was: Clicking"), result.summary)

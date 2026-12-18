@@ -97,7 +97,7 @@ package enum DesktopAgentTools {
                        properties: ["text": ["type": "string"], "submit": ["type": "boolean"], "needs_confirmation": confirm], required: ["text"]),
         DesktopToolDef(name: "key", description: "Press a key combination on the keyboard, for example \"cmd+t\", \"cmd+l\", \"return\", \"esc\", \"cmd+tab\", \"f11\". It goes to the front app first, as a real keyboard does, so system shortcuts work too. Volume, brightness, media keys and Mission Control use system_key.",
                        properties: ["combo": ["type": "string"], "needs_confirmation": confirm], required: ["combo"]),
-        DesktopToolDef(name: "system_key", description: "Press a key the Mac itself handles, not one app: volume_up, volume_down, mute, brightness_up, brightness_down, play_pause, next_track, previous_track, app_switcher (Cmd+Tab), spotlight, mission_control. count repeats volume and brightness keys, 1 to 16; one press is a sixteenth of the range, about 6%. After a volume key the result gives the real level: tell the user that number. Needs no front app.",
+        DesktopToolDef(name: "system_key", description: "Press a key the Mac itself handles, not one app: volume_up, volume_down, mute, brightness_up, brightness_down, play_pause, next_track, previous_track, app_switcher (Cmd+Tab), spotlight, mission_control. count repeats volume and brightness keys, 1 to 16; one press is a sixteenth of the range, about 6%. After a volume key the result gives the real level: tell the user that number. play_pause, next and previous act on what is playing now; check the screen first, and do not press play_pause to verify. play_pause toggles: never use it right after pressing a Play or Pause button. Needs no front app.",
                        properties: ["name": ["type": "string", "enum": DesktopSystemKeyAction.names], "count": ["type": "integer"]], required: ["name"]),
         DesktopToolDef(name: "scroll", description: "Scroll the page or a scroll area. amount is in pages (default 1).",
                        properties: ["direction": ["type": "string", "enum": ["up", "down", "left", "right"]],
@@ -194,6 +194,8 @@ package enum DesktopAgentPrompt {
     - Other windows and menu bar apps only when the request needs them: list_windows, then read_window or screenshot with window (ids belong to their own window), \
     and menu_bar for menu bar apps and menus. Ask the user when several items match.
     - Volume, brightness, music playback and Mission Control: system_key. Every other key, Cmd+Tab and Cmd+Space included: key. Say the level a volume key reports.
+    - Play, Pause and play_pause are toggles: a player's button shows the action it will do, so Pause means it is playing now. Before you press one, look at the current screen. Press it once per request; after it, check the screen, do not press it again to check.
+    - play_pause toggles. After pressing Pause or Play, do not press play_pause; look at the next screen first.
     - To bring a window to the front use focus_window with its handle from list_windows. "My other window" of an app with exactly two windows is the one not in front: \
     use focus_window with other_of, no question. Listed titles include the browser profile. open_app for a whole app. system_key app_switcher and key cmd+` only when asked for them.
     - When open_app or focus_window fails, say plainly in done that it did not open or switch, and why. Never report it as done.

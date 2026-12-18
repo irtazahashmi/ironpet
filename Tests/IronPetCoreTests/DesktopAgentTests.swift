@@ -30,7 +30,17 @@ final class FakeScreen: DesktopScreen {
     func userTookMouse() { mouseTaken += 1 }
     /// Replaces the tree, for a window the privacy rules refuse.
     var treeOverride: DesktopTree?
-    func readTree() async -> DesktopTree { reads += 1; return treeOverride ?? DesktopTree(text: tree, count: 3) }
+    /// Part AM: a hook that replaces a read, a settle, a screen block or a front state, so a test can make one never return.
+    var treeHook: (() async -> DesktopTree)?
+    var settleHook: (() async -> DesktopSettle.Result)?
+    var frontStateHook: (() async -> DesktopStepChange.State)?
+    var screenBlockHook: (() async -> DesktopScreenBlock)?
+    var performHook: ((DesktopToolCall) async -> Void)?
+    func readTree() async -> DesktopTree {
+        reads += 1
+        if let treeHook { return await treeHook() }
+        return treeOverride ?? DesktopTree(text: tree, count: 3)
+    }
     /// What a handed-over request carries, and what it asked for.
     var handover: DesktopHandoverContext?
     var handoverAsked: [DesktopHandoverWith] = []
@@ -56,14 +66,17 @@ final class FakeScreen: DesktopScreen {
     func settle(stopped: @escaping () -> Bool) async -> DesktopSettle.Result {
         settles += 1
         events?.list.append("settle")
+        if let settleHook { return await settleHook() }
         return settleResult
     }
     func screenBlock(after: DesktopSettle.Outcome?, tree: DesktopTree) async -> DesktopScreenBlock {
         screenBlocks.append(after)
         events?.list.append("screen")
+        if let screenBlockHook { return await screenBlockHook() }
         return DesktopScreenBlock(text: (after == nil ? "Screen:\n" : "New screen:\n") + tree.shown, picture: picture)
     }
     func frontState(tree: DesktopTree, print: DesktopPixelPrint?) async -> DesktopStepChange.State {
+        if let frontStateHook { return await frontStateHook() }
         var out = state
         out.lines = tree.shown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
         out.print = print
@@ -80,6 +93,7 @@ final class FakeScreen: DesktopScreen {
         events?.list.append("perform \(call.name)")
         performed.append(call)
         during?(call)
+        if let performHook { await performHook(call) }
         if let question = screenAsks, !(await ask(question)) {
             return DesktopToolResult(text: "error: the user declined", isError: true, declined: true)
         }

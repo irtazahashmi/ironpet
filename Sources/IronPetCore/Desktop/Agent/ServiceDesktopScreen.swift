@@ -94,7 +94,10 @@ package final class ServiceDesktopScreen: DesktopScreen {
     package func appExists(_ name: String) -> Bool { launcher.exists(name) }
     package func appNameContinues(_ name: String) -> Bool { launcher.nameContinues(name) }
 
+    package func actionFinished(at time: Date) { service.actionClock.mark(time) }
+
     package func reset() {
+        service.actionClock.reset()
         registry = DesktopIdRegistry()
         items = [:]
         window = nil
@@ -363,9 +366,13 @@ package final class ServiceDesktopScreen: DesktopScreen {
             let scrolled = await tool("desktop_scroll", request, done: "scrolled \(request["direction"] ?? "")")
             // With nothing to compare (no element under any probe point) the scroll is taken as it was posted.
             guard !scrolled.isError, let before else { return scrolled }
-            if await viewMoved(from: before, app: app, ref: probeRef, horizontal: !vertical) { return scrolled }
+            if await viewMoved(from: before, app: app, ref: probeRef, horizontal: !vertical) {
+                var moved = scrolled
+                moved.text += ", content moved"
+                return moved
+            }
             guard vertical else {
-                return fail("the view did not move. Scrolling \(direction) left it as it was.")
+                return fail("the view did not move: scrolled \(direction), no content change (already at the end?).")
             }
             let name = direction == "down" ? "Page Down" : "Page Up"
             for _ in 0..<max(1, Int(pages.rounded())) {
@@ -373,9 +380,9 @@ package final class ServiceDesktopScreen: DesktopScreen {
                 if key.isError { return key }
             }
             if await viewMoved(from: before, app: app, ref: probeRef, horizontal: false) {
-                return DesktopToolResult(text: "scrolled \(direction) (the wheel did nothing, \(name) worked)", how: "scroll + \(name)")
+                return DesktopToolResult(text: "scrolled \(direction), content moved (the wheel did nothing, \(name) worked)", how: "scroll + \(name)")
             }
-            return fail("the page did not scroll. The wheel and \(name) both left the view as it was. "
+            return fail("the page did not scroll. The wheel and \(name) both left the view as it was (no content change, already at the end?). "
                         + "Try scroll with the id of the page's scroll area, or click into the page first.")
         case "click_at":
             guard pictureMap != nil else { return fail(Self.noPicture) }
@@ -421,7 +428,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
             // Several processes of one app: the one in front is the one meant, and with none in front nothing opens.
             switch await service.processCheck(name) {
             case .ambiguous(let message): return DesktopToolResult(text: "error: \(message)", isError: true)
-            case .inFront(let opened): return DesktopToolResult(text: "\(opened) is already in front", how: "already in front")
+            case .inFront(let opened): return DesktopToolResult(text: "\(opened) is already in front, nothing changed", how: "already in front")
             case .chosen(let pid, let chosen):
                 // Two real processes and none in front: the one used last, never an automation's helper.
                 return await openResult(await launcher.bringToFront(pid: pid, name: chosen), requested: name)
@@ -580,6 +587,9 @@ package final class ServiceDesktopScreen: DesktopScreen {
             case .failure(let failure): return fail(failure.message)
             case .success(let result):
                 let shown = result.title.isEmpty ? result.app : "\(result.app) - \"\(result.title)\""
+                if result.alreadyInFront {
+                    return DesktopToolResult(text: "w\(window.handle) (\(shown)) is already in front, nothing changed.", how: "already in front")
+                }
                 return DesktopToolResult(text: "brought w\(window.handle) (\(shown)) to the front" + (result.restored ? ", restored from the Dock" : "")
                                          + ". It is the front window now: its tree comes next.", how: "focused window")
             }

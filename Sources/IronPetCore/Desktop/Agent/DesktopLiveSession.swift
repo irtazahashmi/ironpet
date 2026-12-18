@@ -15,7 +15,11 @@ package final class DesktopActionGate: @unchecked Sendable {
     private var isReleased = false
     private var isDropped = false
 
-    package init() {}
+    /// How long `wait` holds a tool call: a session that ends without a word to the gate must not leave the agent on it forever.
+    package static let defaultLimit: TimeInterval = 5
+    package let limit: TimeInterval
+
+    package init(limit: TimeInterval = DesktopActionGate.defaultLimit) { self.limit = limit }
 
     package var released: Bool { lock.withLock { isReleased } }
     package var dropped: Bool { lock.withLock { isDropped } }
@@ -23,13 +27,14 @@ package final class DesktopActionGate: @unchecked Sendable {
     package func release() { lock.withLock { isReleased = true } }
     package func drop() { lock.withLock { isDropped = true } }
 
-    /// Waits until the gate is released (true) or dropped (false).
+    /// Waits until the gate is released (true), or dropped, or the limit passed (false).
     package func wait() async -> Bool {
+        let began = Date()
         while true {
             let state = lock.withLock { (isReleased, isDropped) }
             if state.1 { return false }
             if state.0 { return true }
-            if Task.isCancelled { return false }
+            if Task.isCancelled || Date().timeIntervalSince(began) >= limit { return false }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
     }
@@ -493,6 +498,9 @@ package final class DesktopLiveSession {
             guard !ended else { return }
             timing.add("speech ended", since: timing.started, note: String(format: "%.1f s audio, %.1f s of it silence at the end", audioSeconds, min(level.silentFor, audioSeconds)))
             stopListening()
+            // A session that ends without confirming its early request gives that request no go-ahead: drop the gate here, in the one
+            // place every end passes, so the agent never waits on it.
+            if let guess, !guess.confirmed { drop(guess) }
         }
         onFinish(result)
     }

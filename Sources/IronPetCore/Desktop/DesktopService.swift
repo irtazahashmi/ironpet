@@ -108,6 +108,8 @@ package final class DesktopService: @unchecked Sendable {
     }
 
     let deps: Dependencies
+    /// When the task's last action finished: a picture taken for the model after it must be newer than this (part AM).
+    package let actionClock = DesktopActionClock()
     private let queue = DispatchQueue(label: "ironpet.desktop", qos: .userInitiated)
     var entries: [String: Entry] = [:]
     fileprivate var lastShotFrame: DesktopRect?
@@ -2113,6 +2115,8 @@ package struct DesktopFocusResult: Equatable {
     package var app: String
     package var title: String
     package var restored: Bool
+    /// The window was already the front window, so nothing was raised.
+    package var alreadyInFront = false
 }
 
 /// One line of the menu bar list.
@@ -2176,6 +2180,11 @@ extension DesktopService {
             return stop(app.name, title, .refused, "ironpet does not read or act on this window: \(skip).")
         }
         var restored = false
+        // A window that is already in front needs no raise: say so, so the model does not repeat the call.
+        if deps.ax.boolean("AXMinimized", of: window.element) != true, isInFront(window: window, of: app) {
+            record(app.name, title, .done, "already in front, nothing changed")
+            return .success(DesktopFocusResult(app: app.name, title: title, restored: false, alreadyInFront: true))
+        }
         if deps.ax.boolean("AXMinimized", of: window.element) == true {
             guard deps.ax.setBoolean("AXMinimized", to: false, on: window.element) else {
                 return stop(app.name, title, .failed, "\"\(title)\" is minimised and could not be restored.")

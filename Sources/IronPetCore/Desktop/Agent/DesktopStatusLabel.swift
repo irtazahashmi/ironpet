@@ -7,13 +7,17 @@ package enum DesktopStatusState: Equatable {
     case thinking
     /// A model request whose previous turn ran an acting call: the turn that checks the result on screen.
     case checking
+    /// The work after a turn: the settle and the picture. No model request is in flight.
+    case looking
+    /// The tree read of the front window after a turn.
+    case reading
     case acting(DesktopToolCall, label: String, secure: Bool)
     case waiting(until: Date?)
     case ended(DesktopEndReason, check: DesktopEndCheck.Result)
 
     package static func == (lhs: DesktopStatusState, rhs: DesktopStatusState) -> Bool {
         switch (lhs, rhs) {
-        case (.listening, .listening), (.thinking, .thinking), (.checking, .checking): return true
+        case (.listening, .listening), (.thinking, .thinking), (.checking, .checking), (.looking, .looking), (.reading, .reading): return true
         case let (.acting(a, la, sa), .acting(b, lb, sb)): return a.id == b.id && a.name == b.name && la == lb && sa == sb
         case let (.waiting(a), .waiting(b)): return a == b
         case let (.ended(a, ca), .ended(b, cb)): return a == b && ca == cb
@@ -32,6 +36,8 @@ package enum DesktopStatusLabel {
         case .listening: return "Listening"
         case .thinking: return "Thinking"
         case .checking: return "Checking"
+        case .looking: return "Looking at the screen"
+        case .reading: return "Reading the window"
         case .waiting(let until):
             guard let until else { return "Waiting for a change" }
             return "Waiting until " + clock(until, timeZone: timeZone)

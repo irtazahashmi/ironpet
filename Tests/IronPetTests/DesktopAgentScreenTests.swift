@@ -232,7 +232,7 @@ final class DesktopAgentScreenTests: XCTestCase {
         _ = await screen.readTree()
         let result = await run("scroll", ["direction": "down"])
         XCTAssertFalse(result.isError, result.text)
-        XCTAssertEqual(result.text, "scrolled down")
+        XCTAssertEqual(result.text, "scrolled down, content moved", "S367: the result says whether the content moved")
         XCTAssertEqual(ax.scrolls.count, 1)
         XCTAssertTrue(ax.posted.isEmpty)
     }

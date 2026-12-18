@@ -173,6 +173,8 @@ final class DesktopAgentController {
     private var stopEpoch = 0
     /// The sentences of the open microphone go through the voice gate one after another, so a slow model answer never reorders them.
     private var sentenceTask: Task<Void, Never>?
+    /// The commands shown as his words and how each ended (part AM).
+    private var commands = DesktopCommandLifecycle()
     /// Parakeet is loaded, so a press can listen live. False until the first warm-up ends, since the first load compiles the model.
     private var liveReady = false
     private var liveWarming = false
@@ -252,6 +254,12 @@ final class DesktopAgentController {
             self?.refresh()
         }
         agent.onState = { [weak self] state in self?.agentState(state) }
+        // Thinking is the number of model requests in flight, so it follows them, not the state the agent sets at the start of a task.
+        agent.onRequesting = { [weak self] _ in
+            guard let self else { return }
+            model.thinking = agent.showsThinking
+            refresh()
+        }
         agent.onWaiting = { [weak self] waiting in self?.model.waiting = waiting; self?.refresh() }
         model.onYes = { [weak self] in self?.resolve(true) }
         model.onNo = { [weak self] in self?.resolve(false) }
@@ -744,7 +752,10 @@ final class DesktopAgentController {
         }
         session.isAnswer = { [weak self] words in self?.agent.mainAnswer(for: words) != nil }
         session.onAnswer = { [weak self] words in self?.sentence(words, heardAt: Date()) }
-        session.onCaption = { [weak self] words in self?.model.detail = words }
+        session.onCaption = { [weak self] words in
+            self?.model.detail = words
+            self?.captionShown(words)
+        }
         session.onFirstWords = { [weak self] in self?.sharing.userWordsHeard(isEcho: false) }
         session.onPartial = { [weak self] text, echoLikely, chunkStart, decodeEnd in
             guard let self else { return }
@@ -759,17 +770,48 @@ final class DesktopAgentController {
         return session
     }
 
+    // MARK: Commands shown and what became of them (part AM)
+
+    /// A transcript is on the card as his command. It gets one end: sent, or "Not sent: <reason>".
+    private func captionShown(_ words: String) {
+        guard !words.isEmpty else { return }
+        commands.show(words, at: Date())
+    }
+
+    /// Gives the shown command its end, and says it on the card and in the Helper log.
+    private func commandEnded(_ outcome: DesktopCommandLifecycle.Outcome) {
+        guard let command = commands.resolve(outcome, at: Date()) else { return }
+        report(command)
+    }
+
+    private func report(_ command: DesktopCommandLifecycle.Command) {
+        agent.writeLog(DesktopCommandLifecycle.logLine(command))
+        if case .notSent(let reason)? = command.outcome {
+            model.detail = DesktopCommandLifecycle.notSentText(reason)
+            refresh()
+        }
+    }
+
     /// Starts the model request of a live session. A request the user cut short can still be winding down, so this waits for it.
     private func startHeldRequest(_ text: String, gate: DesktopActionGate) async -> DesktopAgentResult {
+        commands.finalised(at: Date())
         for _ in 0..<100 where agent.isRunning && !gate.dropped { try? await Task.sleep(nanoseconds: 20_000_000) }
-        guard !gate.dropped else { return DesktopAgentResult(kind: .ignored, path: "dropped", summary: "You kept talking.") }
+        guard !gate.dropped else {
+            commandEnded(.notSent(.keptTalking))
+            return DesktopAgentResult(kind: .ignored, path: "dropped", summary: "You kept talking.")
+        }
         // The first sentence of the session goes through the voice gate too. A noise is no request, and the session ends as it does for
         // any sentence the helper did not hear as one.
         guard await agent.gateRequest(text) else {
+            commandEnded(.notSent(gate.dropped ? .keptTalking : .noise))
             _ = await gate.wait()
             return DesktopAgentResult(kind: .ignored, path: gate.dropped ? "dropped" : "voice gate", summary: "Heard no request.")
         }
-        guard let task = begin(text, timing: timing, gate: gate) else { return DesktopAgentResult(kind: .failed, path: "error", summary: "The desktop agent is busy.") }
+        guard let task = begin(text, timing: timing, gate: gate) else {
+            commandEnded(.notSent(.busy))
+            return DesktopAgentResult(kind: .failed, path: "error", summary: "The desktop agent is busy.")
+        }
+        commandEnded(.sent)
         return await task.value
     }
 
@@ -966,6 +1008,20 @@ final class DesktopAgentController {
 
     /// The live request ended: with early actions only, with the model's result, or with nothing heard.
     private func liveFinished(_ result: DesktopAgentResult) {
+        // A command shown and not yet ended when its session ends: the session says why, or the net below closes it.
+        commands.finalised(at: Date())
+        if commands.hasOpen {
+            switch result.kind {
+            case .ignored:
+                switch result.path {
+                case "dropped": commandEnded(.notSent(.keptTalking))
+                case "voice gate", "ignored": commandEnded(.notSent(.noise))
+                default: commandEnded(.sent)
+                }
+            case .done, .failed, .stopped, .declined: commandEnded(.sent)
+            }
+        }
+        for command in commands.expire(at: Date()) { report(command) }
         let session = live
         live = nil
         if followUp == nil { stopLiveMic() }
@@ -1241,7 +1297,7 @@ final class DesktopAgentController {
 
     private func agentState(_ state: DesktopAgent.State) {
         if state == .idle { removeMonitor() } else { installMonitor() }
-        model.thinking = state == .thinking
+        model.thinking = agent.showsThinking
         switch state {
         case .paused: model.mode = .paused
         case .confirming: model.mode = .asking

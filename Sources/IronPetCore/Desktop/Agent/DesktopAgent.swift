@@ -179,6 +179,21 @@ package final class DesktopAgent {
     private var stopReason = ""
     private var turnsUsed = 0
     private var progress = DesktopProgress()
+    /// Part AM: the caps on every wait on the world, the watchdog behind them, the toggle guard and the number of model requests in flight.
+    package var deadlines = DesktopStepDeadline()
+    package var stepSilence = DesktopStepWatchdog.stepSilence
+    private var watchdog = DesktopStepWatchdog()
+    private var toggleGuard = DesktopToggleGuard()
+    private let toolPause = DesktopPauseFlag()
+    /// How many model requests are in flight now. The label and the avatar say Thinking only while it is above zero: a command that is
+    /// waiting for its go-ahead, or work after a turn, is not thinking.
+    package private(set) var requestsInFlight = 0 {
+        didSet { if (oldValue > 0) != (requestsInFlight > 0) { onRequesting(requestsInFlight > 0) } }
+    }
+    package var onRequesting: (Bool) -> Void = { _ in }
+    /// The thinking look: the state is thinking and a model request is in flight. `start` and `run` set the state at once, before any
+    /// request exists, so the state alone says nothing.
+    package var showsThinking: Bool { state == .thinking && requestsInFlight > 0 }
     /// The parts of the request that ran last, kept for "continue".
     package private(set) var steps = DesktopSteps()
     private var stepReminderGiven = false
@@ -369,7 +384,21 @@ package final class DesktopAgent {
         stoppedBy = .voice
         noPriceNoted = false
         onTask(currentTask)
-        var result = await execute(transcript)
+        toggleGuard = DesktopToggleGuard()
+        let dog = DesktopStepWatchdog(silence: stepSilence)
+        watchdog = dog
+        dog.pulse("starting")
+        var result: DesktopAgentResult
+        switch await dog.guarding({ await self.execute(transcript) }) {
+        case .value(let ended): result = ended
+        case .hung(let step):
+            // The call that hung may still hold the service queue, so the task is not retried.
+            let line = "Step hung: \(step) for \(Int(stepSilence)) s"
+            activity.action(line)
+            writeLog(line)
+            requestsInFlight = 0
+            result = ending(.stepHung(step), path: "step hung", lastText: "")
+        }
         if result.kind == .stopped, result.stopper == nil { result.stopper = stoppedBy }
         if result.kind == .stopped, case .moneyLimit(let limit) = stoppedBy {
             result.moneyLimit = limit
@@ -917,7 +946,7 @@ package final class DesktopAgent {
             var beforeLines: [String] = []
             if looksAtScreen {
                 let before = await readTree(label: "tree read")
-                let state = await screen.frontState(tree: before, print: nil)
+                let state = await frontStateCapped(tree: before, print: nil)
                 seen.beforeApp = state.app
                 seen.beforeWindow = state.window
                 beforeLines = state.lines
@@ -932,10 +961,10 @@ package final class DesktopAgent {
                 if looksAtScreen {
                     // One settle, then the screen is read once more. The check costs no model call.
                     let waited = now()
-                    let settled = await screen.settle(stopped: { [unowned self] in self.stopped })
+                    let settled = await settleCapped()
                     timing.add("settle", since: waited, note: Self.settleNote(settled.outcome))
                     let after = await readTree(label: "tree read")
-                    let state = await screen.frontState(tree: after, print: settled.last)
+                    let state = await frontStateCapped(tree: after, print: settled.last)
                     seen.afterApp = state.app
                     seen.afterWindow = state.window
                     seen.pictureChanged = settled.outcome == .noSource ? nil : settled.changed
@@ -993,9 +1022,9 @@ package final class DesktopAgent {
         lastTreeFailure = tree.failure
         var history = DesktopHistory(head: DesktopAgentPrompt.head(request: sent, now: now()))
         let firstScreen = now()
-        var block = withClock(await screen.screenBlock(after: nil, tree: tree))
+        var block = withClock(await screenBlockCapped(after: nil, tree: tree))
         timing.add("screen", since: firstScreen, note: block.picture.map { "\($0.data.count / 1024) KB" } ?? "no picture")
-        lastState = await screen.frontState(tree: tree, print: nil)
+        lastState = await frontStateCapped(tree: tree, print: nil)
         progress = DesktopProgress(tree: tree.shown)
         var lastText = ""
         var turn = 0
@@ -1011,8 +1040,6 @@ package final class DesktopAgent {
             actionSeconds = 0
             replyUnread = false
             setRunning(.thinking)
-            onStatus("Thinking")
-            onStatusState(lastActionTurn == turn - 1 && turn > 1 ? .checking : .thinking)
             // The count of the request before is of a history that no longer exists once it is folded: the estimate governs until the next report.
             if await compactIfNeeded(&history, provider: provider, reportedPrompt: lastPrompt, screenEstimate: lastScreenEstimate, turn: turn) { lastPrompt = nil }
             if stopped { return ending(.stopped, path: path, lastText: lastText) }
@@ -1021,14 +1048,26 @@ package final class DesktopAgent {
             lastScreenEstimate = DesktopCompaction.screenEstimate(block)
             let started = now()
             let outcome: DesktopTurn
+            // Thinking shows from here to the answer, and only then: it is computed from the requests in flight, never set by `start` or `run`.
+            requestsInFlight += 1
+            watchdog.requestStarted()
+            onStatus("Thinking")
+            onStatusState(lastActionTurn == turn - 1 && turn > 1 ? .checking : .thinking)
+            func requestEnded() {
+                requestsInFlight = max(0, requestsInFlight - 1)
+                watchdog.requestEnded()
+            }
             do {
                 outcome = try await provider.turn(history: messages, screen: block, system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all) { [weak self] call in
                     guard let self else { return DesktopToolResult(text: "stopped", isError: true) }
                     return await self.handle(call)
                 }
+                requestEnded()
             } catch is CancellationError {
+                requestEnded()
                 return ending(.stopped, path: path, lastText: lastText)
             } catch {
+                requestEnded()
                 if stopped { return ending(.stopped, path: path, lastText: lastText) }
                 if let failure = error as? DesktopProviderError, failure.isStall {
                     // Both tries stalled. The step still gets its record, so the Helper log shows what waited and for how long.
@@ -1131,7 +1170,7 @@ package final class DesktopAgent {
             if turnResults.contains(where: { !Self.readOnly.contains($0.call.name) }) {
                 setRunning(.acting)
                 let waited = now()
-                let result = await screen.settle(stopped: { [unowned self] in self.stopped })
+                let result = await settleCapped()
                 timing.add("settle", since: waited, note: Self.settleNote(result.outcome))
                 record.settle = now().timeIntervalSince(waited)
                 settled = result
@@ -1142,7 +1181,7 @@ package final class DesktopAgent {
             noteUnchanged(tree: next.shown, pictureChanged: pictureChanged)
             var before = lastState
             before.print = settled?.first
-            lastState = await screen.frontState(tree: next, print: settled?.last)
+            lastState = await frontStateCapped(tree: next, print: settled?.last)
             if let last = turnResults.last, last.call.name != "wait" {
                 turnResults[turnResults.count - 1].outcome.text += "\n" + DesktopStepChange.line(before: before, after: lastState)
             }
@@ -1151,7 +1190,11 @@ package final class DesktopAgent {
             // Nothing changing on screen is a loop, not progress. A sentence from the user is new information and starts the counts again.
             if said.isEmpty {
                 let held = turnResults.contains { $0.outcome.how == "held" }
-                switch progress.record(calls: outcome.calls, tree: next.shown + (verifiedEdits > 0 ? "\n(\(verifiedEdits) verified edits)" : ""), pictureChanged: pictureChanged ?? false, held: held) {
+                // A turn whose acting calls all said "already in front, nothing changed" changed nothing, whatever the tree shows now.
+                let acting = turnResults.filter(Self.isActing)
+                let noChange = !acting.isEmpty && acting.allSatisfy { $0.outcome.how == "already in front" }
+                switch progress.record(calls: outcome.calls, tree: next.shown + (verifiedEdits > 0 ? "\n(\(verifiedEdits) verified edits)" : ""), pictureChanged: pictureChanged ?? false, held: held,
+                                       noChangeByResult: noChange) {
                 case .fine: break
                 case .warn:
                     note += "\n(" + DesktopProgress.warning + ")"
@@ -1161,10 +1204,11 @@ package final class DesktopAgent {
                 }
             } else {
                 progress.reset(tree: next.shown)
+                toggleGuard.userSpoke()
             }
             // The screen goes to the next request and is never stored. A picture the model asked for is sent once, as an extra of it.
             let taking = now()
-            block = withClock(await screen.screenBlock(after: settled?.outcome, tree: next))
+            block = withClock(await screenBlockCapped(after: settled?.outcome, tree: next))
             block.extras = turnResults.compactMap { result in
                 result.outcome.image.map { DesktopPicture.sniffed($0, caption: result.outcome.text) }
             }
@@ -1220,6 +1264,7 @@ package final class DesktopAgent {
         case .stuck(let because): kind = .failed; why = because
         case .failure(let message): kind = .failed; why = message
         case .stalled: kind = .failed; why = "the model stopped answering"
+        case .stepHung(let step): kind = .failed; why = "the helper stopped responding at \(step)"
         }
         endReason = {
             switch reason {
@@ -1227,6 +1272,7 @@ package final class DesktopAgent {
             case .stuck(let because): return because
             case .failure: return "provider error"
             case .stalled: return "model stalled"
+            case .stepHung: return "step hung"
             }
         }()
         if made {
@@ -1239,6 +1285,7 @@ package final class DesktopAgent {
         case .stuck(let because): result.early = .noProgress(why: because)
         case .failure(let message): result.early = .error(message: message)
         case .stalled: result.early = .modelStalled
+        case .stepHung(let step): result.early = .error(message: "The helper stopped responding at \(step).")
         }
         return result
     }
@@ -1298,9 +1345,72 @@ package final class DesktopAgent {
 
     private func readTree(label: String) async -> DesktopTree {
         let started = now()
-        let tree = await screen.readTree()
+        watchdog.pulse(DesktopStepWatchdog.readingTheWindow)
+        onStatusState(.reading)
+        let cap = deadlines.tree
+        let read = await DesktopStepDeadline.race(cap: cap) { await self.screen.readTree() }
+        watchdog.pulse()
+        guard let tree = read else {
+            logCapped("Window read took over \(Self.seconds(cap)) s, sent without it")
+            timing.add(label, since: started, note: "took over \(Self.seconds(cap)) s")
+            return DesktopTree(text: "", count: 0, failure: "The window could not be read in time (it took over \(Self.seconds(cap)) s), so there is no tree this step. Work from the picture.")
+        }
         timing.add(label, since: started, note: tree.failure == nil ? "\(tree.count) elements" : "failed")
         return tree
+    }
+
+    // MARK: Capped waits (part AM)
+
+    /// A line for the Helper log and the request's activity: a wait that passed its cap names itself, so the next hang does too.
+    private func logCapped(_ line: String) {
+        activity.action(line)
+        writeLog(line)
+    }
+
+    private static func seconds(_ value: TimeInterval) -> String {
+        value == value.rounded() ? String(Int(value)) : String(format: "%.1f", value)
+    }
+
+    /// The settle, with a cap over the whole of it, its samples included. A settle that passes the cap ends as `.stillChanging`, and the
+    /// step goes on with the last picture or none.
+    private func settleCapped() async -> DesktopSettle.Result {
+        watchdog.pulse(DesktopStepWatchdog.takingTheScreen)
+        onStatusState(.looking)
+        let cap = deadlines.settle
+        let stop: () -> Bool = { [unowned self] in self.stopped }
+        let result = await DesktopStepDeadline.race(cap: cap + DesktopStepDeadline.settleGrace) { await self.screen.settle(stopped: stop) }
+        watchdog.pulse()
+        guard let result else {
+            logCapped("Screen still changing after \(Self.seconds(cap)) s")
+            return DesktopSettle.Result(outcome: .stillChanging, first: nil, last: nil, elapsed: cap)
+        }
+        return result
+    }
+
+    private func frontStateCapped(tree: DesktopTree, print: DesktopPixelPrint?) async -> DesktopStepChange.State {
+        watchdog.pulse(DesktopStepWatchdog.takingTheScreen)
+        let cap = deadlines.frontState
+        let state = await DesktopStepDeadline.race(cap: cap) { await self.screen.frontState(tree: tree, print: print) }
+        watchdog.pulse()
+        guard let state else {
+            logCapped("Front window state took over \(Self.seconds(cap)) s, sent without it")
+            return DesktopStepChange.State(app: "", window: "", lines: tree.shown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init), print: print)
+        }
+        return state
+    }
+
+    private func screenBlockCapped(after: DesktopSettle.Outcome?, tree: DesktopTree) async -> DesktopScreenBlock {
+        watchdog.pulse(DesktopStepWatchdog.takingTheScreen)
+        onStatusState(.looking)
+        let cap = deadlines.picture
+        let block = await DesktopStepDeadline.race(cap: cap) { await self.screen.screenBlock(after: after, tree: tree) }
+        watchdog.pulse()
+        guard let block else {
+            logCapped("Screen picture took over \(Self.seconds(cap)) s, sent without it")
+            return DesktopScreenBlock(text: (after == nil ? "Screen:\n" : "New screen:\n") + tree.shown
+                + "\n(No picture this step: taking it took over \(Self.seconds(cap)) s. Work from the elements, read_window and element_at.)")
+        }
+        return block
     }
 
     /// The shortfall a `done` outcome names, nil for done, failed or no outcome.
@@ -1410,7 +1520,12 @@ package final class DesktopAgent {
             return DesktopToolResult(text: "ok", finished: summary)
         }
         handoverTried.note(tool: call.name)
+        watchdog.pulse(DesktopStepWatchdog.running(call.name))
         let target = await screen.target(of: call)
+        if let refusal = toggleGuard.check(call, label: target.label, at: now()) {
+            logCapped("Refused \(call.name) \(target.label): it toggles again")
+            return DesktopToolResult(text: "error: " + refusal, isError: true, how: "refused")
+        }
         onStatusState(.acting(call, label: target.label, secure: target.secure))
         if let point = target.point, !DesktopPointerCompanion.movesPointer(call.name) { showMarker(point) }
         showTarget(DesktopHighlightPlan.plan(call: call, target: target, frame: target.frame, dropFrame: target.dropFrame, dropPoint: target.dropPoint))
@@ -1567,7 +1682,7 @@ package final class DesktopAgent {
         replyUnread = true
         memoryActions.append("waited")
         let woke = await readTree(label: "tree read after wait")
-        let after = await screen.frontState(tree: woke, print: nil)
+        let after = await frontStateCapped(tree: woke, print: nil)
         let text = Self.waitText(result, before: (before.app, before.window), after: (after.app, after.window))
         let length = DesktopWait.durationText(result.elapsed)
         let word: String
@@ -1628,10 +1743,31 @@ package final class DesktopAgent {
             onStatus(DesktopCaptureText.recordingStatus(seconds: recording))
         }
         defer { if recording != nil { waiting = false } }
-        let result = await screen.perform(call, approved: approved) { [weak self] question in
-            guard let self else { return false }
-            return await self.ask(question)
+        let work: () async -> DesktopToolResult = { [toolPause] in
+            await self.screen.perform(call, approved: approved) { [weak self] question in
+                guard let self else { return false }
+                toolPause.set(true)
+                defer { toolPause.set(false) }
+                return await self.ask(question)
+            }
         }
+        let result: DesktopToolResult
+        // `wait` and `ask_main_agent` have their own limits, a recording runs up to 30 s, and a question to the user stops the clock.
+        if call.name == "capture" || call.name == "wait" || call.name == "ask_main_agent" {
+            result = await work()
+        } else {
+            let cap = deadlines.tool
+            if let raced = await DesktopStepDeadline.race(cap: cap, paused: toolPause, work) {
+                result = raced
+            } else {
+                logCapped("\(call.name) took over \(Self.seconds(cap)) s, the helper stopped waiting for it")
+                result = DesktopToolResult(text: "error: \(call.name) did not finish within \(Self.seconds(cap)) s, so the helper stopped waiting for it. Look at the current screen before you try again.",
+                                           isError: true, how: "timed out")
+            }
+        }
+        watchdog.pulse()
+        if !Self.readOnly.contains(call.name) { screen.actionFinished(at: now()) }
+        if !result.isError { toggleGuard.noteRan(call, label: target?.label ?? "", at: now()) }
         // An error of a text tool may quote the document, so its note says only that it failed.
         timing.add(label, since: started, note: result.isError ? (DesktopTextTools.names.contains(call.name) ? "failed" : "failed: " + Self.reason(of: result)) : result.how)
         if !result.isError, call.name == "edit_text", (call.args["action"] as? String) != "select" { verifiedEdits += 1 }

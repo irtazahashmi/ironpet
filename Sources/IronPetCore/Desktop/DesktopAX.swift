@@ -263,6 +263,7 @@ package final class IdleDesktopOpener: DesktopOpener {
 }
 
 extension DesktopScreenFeed {
+    package func newestFrameTime(display: UInt32) -> Date? { nil }
     package func takeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], source: DesktopFrameSource) -> DesktopFrameShot? {
         take(display: display, width: width, height: height, blanking: blanking).map { DesktopFrameShot(picture: $0) }
     }
@@ -285,6 +286,9 @@ package protocol DesktopScreenFeed: AnyObject {
     func takeRegion(display: UInt32, rect: DesktopRect, longEdge: Int, blanking: [DesktopRect]) -> DesktopPicture?
     /// The newest grey print of the display, for the settle wait. Nil when there is no frame yet.
     func latestPrint(display: UInt32) -> DesktopPixelPrint?
+    /// When the newest stream frame of the display was captured. Nil when there is none, or when the feed cannot say: such a frame is
+    /// trusted, as a frame with no print is.
+    func newestFrameTime(display: UInt32) -> Date?
     /// A task starts or ends: the stream starts or stops.
     func taskStarted()
     func taskEnded()

@@ -23,6 +23,8 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
     private var streamDisplay: CGDirectDisplayID?
     private var frame: CVPixelBuffer?
     private var frameDisplay: CGDirectDisplayID?
+    /// The wall-clock time the newest frame arrived (part AM): a picture taken after an action must be newer than the action.
+    private var frameAt = Date.distantPast
     private var frameArrived = DispatchSemaphore(value: 0)
     private var starting = false
     private var loggedOneShot = false
@@ -147,6 +149,7 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
         locked {
             frame = owned
             frameDisplay = streamDisplay
+            frameAt = Date()
         }
         frameArrived.signal()
     }
@@ -229,6 +232,12 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
         }
         guard let data = Self.jpeg(of: part, width: width, height: height, blanking: rects) else { return nil }
         return DesktopPicture(data: data, mediaType: "image/jpeg", width: width, height: height)
+    }
+
+    /// When the newest frame of the display arrived from the stream, on the wall clock. The stream copies a frame out of its pool the
+    /// moment it is delivered, so the arrival is the capture time to within one frame interval (100 ms).
+    func newestFrameTime(display: UInt32) -> Date? {
+        locked { frameDisplay == CGDirectDisplayID(display) && frame != nil ? frameAt : nil }
     }
 
     func latestPrint(display: UInt32) -> DesktopPixelPrint? {

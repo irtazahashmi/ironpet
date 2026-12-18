@@ -3,8 +3,11 @@ import Foundation
 /// Tells whether the request is getting anywhere. It replaces the old "same calls three times" check, which a press that toggles
 /// between two screens, or five different actions on a page that does not react, got past.
 ///
-/// A turn counts as a turn without change when its actions left the screen in a state that was already seen in this request
-/// (the tree is compared exactly: a cart count that goes from "(3)" to "(4)" may be the only sign of progress). Turns that only read,
+/// A turn counts as a turn without change when its actions left the screen in a state that was already seen in this request (the tree
+/// is compared exactly there: a cart count that goes from "(3)" to "(4)" may be the only sign of progress). A call that comes again
+/// with nothing changing is a loop, and for that the tree is compared line by line with digits ignored: a playing page changes its
+/// clock and progress line every second, and that is not progress. A picture counts only through the settle's masked difference of
+/// fresh frames. Turns that only read,
 /// write steps, ask the main agent or wait for a reply, and turns that were held for speech, neither count nor reset that number.
 package struct DesktopProgress {
     package enum Verdict: Equatable {
@@ -28,9 +31,26 @@ package struct DesktopProgress {
     private var lastSignature = ""
     private var seen: Set<String> = []
     private var lastTree: String?
+    private var lastKeyedTree: String?
+    /// The calls of the last three turns, one signature per call, newest last. A call that comes again within them is a repeat, with
+    /// other calls between.
+    private var recentCalls: [Set<String>] = []
+    /// How many turns back a repeated call still counts.
+    static let repeatWindow = 3
+
+    /// The tree with the digits of clocks and progress ignored, line by line (`wait` ignores every digit, because it watches for the
+    /// screen to change by itself; here a count such as a cart's "(3)" stays, since it may be the only sign that a press worked).
+    /// A line that holds a time ("0:42 / 3:41"), a percent or a slider value is compared by its words.
+    package static func keyed(_ tree: String) -> String {
+        tree.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            let text = String(line)
+            guard text.range(of: #"\d+:\d+|\d\s*%|slider|progress|seek|elapsed|remaining"#, options: [.regularExpression, .caseInsensitive]) != nil else { return text }
+            return DesktopWaitWatch.key(text)
+        }.joined(separator: "\n")
+    }
 
     package init(tree: String? = nil) {
-        if let tree { seen = [tree]; lastTree = tree }
+        if let tree { seen = [tree]; lastTree = tree; lastKeyedTree = Self.keyed(tree) }
     }
 
     /// A sentence from the user is new information: every count starts again.
@@ -38,8 +58,10 @@ package struct DesktopProgress {
         unchanged = 0
         same = 0
         lastSignature = ""
+        recentCalls = []
         seen = tree.map { [$0] } ?? []
         lastTree = tree
+        lastKeyedTree = tree.map(Self.keyed)
     }
 
     /// The calls of a turn written as one string, equal for equal calls.
@@ -51,9 +73,14 @@ package struct DesktopProgress {
 
     /// Records one turn: its calls, the tree read after it, and whether the settle saw the picture change. `held` is a turn whose actions
     /// were held for speech.
-    package mutating func record(calls: [DesktopToolCall], tree: String, pictureChanged: Bool, held: Bool) -> Verdict {
+    ///
+    /// `noChangeByResult` is a turn whose acting calls all said "already in front, nothing changed": nothing happened, whatever the tree
+    /// shows now.
+    package mutating func record(calls: [DesktopToolCall], tree rawTree: String, pictureChanged: Bool, held: Bool, noChangeByResult: Bool = false) -> Verdict {
         let names = Set(calls.map(\.name))
-        defer { lastTree = tree }
+        let tree = rawTree
+        let keyed = Self.keyed(rawTree)
+        defer { lastTree = tree; lastKeyedTree = keyed }
         if held { return .fine }
         // A wait is waiting for something to happen, not a loop, and what it woke to is new information.
         if names.contains("wait") {
@@ -61,14 +88,22 @@ package struct DesktopProgress {
             lastSignature = ""
             return .fine
         }
-        let treeSame = tree == lastTree
-        let pictureMoved = treeSame && pictureChanged
-        let isNew = !seen.contains(tree) || pictureMoved
+        // Exact for "is this screen new", digits ignored for "is the same call looping on a page that only ticks".
+        let treeSame = noChangeByResult || tree == lastTree
+        let loopSame = noChangeByResult || keyed == lastKeyedTree
+        let pictureMoved = treeSame && pictureChanged && !noChangeByResult
+        let loopPictureMoved = loopSame && pictureChanged && !noChangeByResult
+        let isNew = !noChangeByResult && (!seen.contains(tree) || pictureMoved)
         seen.insert(tree)
         let acted = !names.isSubset(of: Self.quiet)
-        // The same calls again with nothing changing is a loop, whatever the calls are.
+        // The same calls again with nothing changing is a loop, whatever the calls are. A call that came within the last three turns
+        // counts, also with other calls between (focus_window, open_app, focus_window).
         let signature = Self.signature(calls)
-        if !signature.isEmpty, signature == lastSignature, treeSame, !pictureMoved { same += 1 } else { same = 0 }
+        let each = Set(calls.filter { !Self.quiet.contains($0.name) }.map { Self.signature([$0]) })
+        let repeated = !each.isEmpty && recentCalls.contains { !$0.isDisjoint(with: each) }
+        if acted { recentCalls.append(each); if recentCalls.count > Self.repeatWindow { recentCalls.removeFirst() } }
+        let identical = !signature.isEmpty && signature == lastSignature
+        if (identical || repeated), loopSame, !loopPictureMoved { same += 1 } else { same = 0 }
         lastSignature = signature
         if same >= Self.sameLimit - 1 { return .stop("the same actions ran \(same + 1) times and nothing changed on screen") }
         guard acted else { return .fine }

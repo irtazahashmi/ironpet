@@ -113,4 +113,56 @@ final class DesktopProgressTests: XCTestCase {
         for id in 1...5 { _ = progress.record(calls: press(id), tree: "canvas", pictureChanged: false, held: false) }
         XCTAssertEqual(progress.unchanged, 5)
     }
+
+    // MARK: Part AM, the 22:14 sequences (S365, S368)
+
+    /// A playing page: a clock and a progress line change every turn, nothing else does.
+    private func playing(_ second: Int) -> String {
+        "Chrome - YouTube Music\n[1] button \"Pause\"\n[2] text \"0:\(String(format: "%02d", second)) / 3:41\"\n[3] text \"\(second * 100 / 221)%\"\n[4] list \"Up next\""
+    }
+
+    func testThreeScrollDown12OnAPlayingPageStopAtTheThirdBecauseTheClockIsNotProgress() {
+        var progress = DesktopProgress(tree: playing(10))
+        let scroll = named("scroll", ["direction": "down", "amount": 12.0])
+        XCTAssertEqual(progress.record(calls: scroll, tree: playing(11), pictureChanged: false, held: false), .fine)
+        XCTAssertEqual(progress.record(calls: scroll, tree: playing(12), pictureChanged: false, held: false), .fine)
+        guard case .stop(let why) = progress.record(calls: scroll, tree: playing(13), pictureChanged: false, held: false) else {
+            return XCTFail("the third identical scroll on a page that only ticks must stop")
+        }
+        XCTAssertTrue(why.contains("3 times"), why)
+    }
+
+    func testFocusWindowWithOpenAppBetweenIsARepeatWithinThreeTurns() {
+        var progress = DesktopProgress(tree: playing(20))
+        let focus = named("focus_window", ["window": "w3"])
+        let open = named("open_app", ["name": "Chrome"])
+        var verdicts: [DesktopProgress.Verdict] = []
+        for (turn, calls) in [focus, open, focus, open, focus].enumerated() {
+            verdicts.append(progress.record(calls: calls, tree: playing(21 + turn), pictureChanged: false, held: false))
+        }
+        XCTAssertEqual(verdicts[0], .fine)
+        XCTAssertEqual(verdicts[1], .fine)
+        guard verdicts.contains(where: { if case .stop = $0 { return true } else { return false } }) else {
+            return XCTFail("three focus_window calls with open_app between them must end in a stop: \(verdicts)")
+        }
+    }
+
+    func testAnActionAnswerAlreadyInFrontCountsAsNoChangeWhateverTheTree() {
+        var progress = DesktopProgress(tree: "A")
+        for turn in 1...3 {
+            // The window list changed (a new tab title), but the result said "already in front, nothing changed".
+            let verdict = progress.record(calls: named("focus_window", ["window": "w\(turn)"]), tree: "A \(turn)x", pictureChanged: false, held: false,
+                                          noChangeByResult: true)
+            if turn == 3 { XCTAssertEqual(verdict, .warn) } else { XCTAssertEqual(verdict, .fine) }
+        }
+    }
+
+    func testAPictureThatMovedStillCountsAsProgressOnATickingPage() {
+        var progress = DesktopProgress(tree: playing(30))
+        let scroll = named("scroll", ["direction": "down"])
+        for second in 31...36 {
+            XCTAssertEqual(progress.record(calls: scroll, tree: playing(second), pictureChanged: true, held: false), .fine, "turn \(second)")
+        }
+    }
+
 }

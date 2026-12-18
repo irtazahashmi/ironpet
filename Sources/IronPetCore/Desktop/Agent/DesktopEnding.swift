@@ -11,6 +11,8 @@ package enum DesktopEnding {
         case failure(String)
         /// The model stream stalled on every try.
         case stalled
+        /// A step of the loop gave no sign of life for the watchdog's silence. `step` names it: "taking the screen".
+        case stepHung(String)
     }
 
     package struct Text: Equatable {
@@ -34,6 +36,9 @@ package enum DesktopEnding {
             let because = why.hasSuffix(".") ? why : why + "."
             lead = "Stopped because nothing changed on screen: \(because)"
             headline = place.isEmpty ? "Stuck" : "Stuck at \(place)"
+        case .stepHung(let step):
+            lead = "The helper stopped responding at \(step)."
+            headline = place.isEmpty ? "No response" : "Stopped at \(place)"
         case .stalled:
             lead = DesktopProviderError.stalledMessage.replacingOccurrences(of: " Say continue to try again.", with: "")
             headline = place.isEmpty ? "No answer" : "Stopped at \(place)"

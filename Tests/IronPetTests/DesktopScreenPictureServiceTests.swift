@@ -31,6 +31,14 @@ private final class FakeFeed: DesktopScreenFeed {
     }
     var print: DesktopPixelPrint?
     func latestPrint(display: UInt32) -> DesktopPixelPrint? { print }
+    /// When the newest stream frame was captured, by call: the last one repeats. Nil is a feed that cannot stamp.
+    var frameTimes: [Date?] = []
+    var frameTimeAsked = 0
+    func newestFrameTime(display: UInt32) -> Date? {
+        defer { frameTimeAsked += 1 }
+        guard !frameTimes.isEmpty else { return nil }
+        return frameTimes[min(frameTimeAsked, frameTimes.count - 1)]
+    }
     func taskStarted() { started += 1 }
     func taskEnded() { ended += 1 }
 }
@@ -359,6 +367,87 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
         let result = await screen.settle(stopped: { false })
         XCTAssertEqual(result.first, still)
         if case .settled = result.outcome {} else { XCTFail("\(result.outcome)") }
+    }
+
+    // MARK: Part AM, a picture older than the action (S358 to S360, S363)
+
+    private func freshService(sleeps: @escaping (TimeInterval) -> Void = { _ in }) -> (DesktopService, ServiceDesktopScreen) {
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.screenFeed = feed
+        deps.settle = sleeps
+        let service = DesktopService(deps)
+        return (service, ServiceDesktopScreen(service: service, launcher: FakeLauncher()))
+    }
+
+    private func goodShot(_ byte: UInt8) -> DesktopFrameShot {
+        var cells = [UInt8](repeating: 30, count: 1024)
+        for index in stride(from: 0, to: 1024, by: 5) { cells[index] = 220 }
+        return DesktopFrameShot(picture: DesktopPicture(data: Data([byte]), mediaType: "image/jpeg", width: 1280, height: 800),
+                                print: DesktopPixelPrint(width: 32, height: 32, cells: cells))
+    }
+
+    func testAStreamFrameOlderThanTheActionIsNotTheCurrentScreen() async throws {
+        let (service, screen) = freshService()
+        let action = Date()
+        screen.actionFinished(at: action)
+        // The stream's newest frame stays from before the action for the whole wait: the picture must come from a capture of its own.
+        feed.frameTimes = [action.addingTimeInterval(-0.4)]
+        feed.frames = [goodShot(7)]
+        let shot = try await service.screenPicture().get()
+        XCTAssertEqual(feed.frameSources.first, .oneShot, "an old stream frame is never shown as the current screen: \(feed.frameSources)")
+        XCTAssertEqual(shot.picture.data, Data([7]))
+        _ = screen
+    }
+
+    func testAStreamFrameThatArrivesWithinTheWaitIsUsedWithoutACapture() async throws {
+        var slept = 0.0
+        let (service, screen) = freshService { slept += $0 }
+        let action = Date()
+        screen.actionFinished(at: action)
+        // Stale at the first look, fresh at the second.
+        feed.frameTimes = [action.addingTimeInterval(-0.4), action.addingTimeInterval(0.1)]
+        feed.frames = [goodShot(8)]
+        _ = try await service.screenPicture().get()
+        XCTAssertEqual(feed.frameSources.first, .stream)
+        XCTAssertGreaterThan(slept, 0)
+        XCTAssertLessThanOrEqual(slept, DesktopFrameStamp.wait + 0.0001)
+    }
+
+    func testAFreshFrameOrNoActionTakesTheStreamAsBefore() async throws {
+        let (service, screen) = freshService()
+        feed.frames = [goodShot(1)]
+        feed.frameTimes = [Date().addingTimeInterval(-5)]
+        _ = try await service.screenPicture().get()
+        XCTAssertEqual(feed.frameSources.first, .stream, "no action ran, so nothing is older than it")
+        feed.frameSources = []
+        screen.actionFinished(at: Date().addingTimeInterval(-10))
+        _ = try await service.screenPicture().get()
+        XCTAssertEqual(feed.frameSources.first, .stream, "the frame is newer than the action")
+    }
+
+    func testWhenNoFreshCaptureCanBeMadeTheBlockSaysTheScreenHasNotRefreshedAndCarriesTheText() async throws {
+        let (service, screen) = freshService()
+        screen.actionFinished(at: Date())
+        feed.frameTimes = [Date().addingTimeInterval(-5)]
+        feed.frames = [nil]
+        let block = await screen.screenBlock(settle: .first, listOn: false, tree: DesktopTree(text: "Window Music\n  Pause", count: 2))
+        XCTAssertNil(block.picture)
+        XCTAssertTrue(block.text.contains(DesktopFrameStamp.notRefreshedText), block.text)
+        XCTAssertTrue(block.text.contains("Pause"), "the window's text goes with it: \(block.text)")
+        _ = service
+    }
+
+    func testTheSettleSamplesACaptureNotTheOldFrameAfterAnAction() async {
+        let (service, screen) = freshService()
+        screen.actionFinished(at: Date())
+        feed.frameTimes = [Date().addingTimeInterval(-3)]
+        feed.frames = [goodShot(2)]
+        feed.print = DesktopPixelPrint(width: 32, height: 32, cells: [UInt8](repeating: 1, count: 1024))
+        let print = await service.screenPrint()
+        XCTAssertEqual(print, goodShot(2).print, "a print from before the action cannot say the screen settled")
+        XCTAssertEqual(feed.frameSources.last, .oneShot)
     }
 }
 

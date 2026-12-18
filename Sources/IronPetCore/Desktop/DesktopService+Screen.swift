@@ -89,13 +89,17 @@ extension DesktopService {
                 }
             }
             let blanking = DesktopPictureBlanking.rects(windows: hidden, secure: secure, map: map)
+            // The picture after an action must be newer than the action. The stream keeps only its newest frame, so right after an
+            // action that frame can be from before it: wait for a newer one, then capture one ourselves. Never an old frame as current.
+            let stale = self.waitForFreshFrame(feed: feed, display: display.id, log: &log)
             let retake = DesktopFrameRetake(sleep: self.deps.settle)
             let outcome = retake.run(stats: DesktopFrameCheck.Stats(width: size.width, height: size.height), blanked: blanking) { source in
-                feed.takeFrame(display: display.id, width: size.width, height: size.height, blanking: blanking, source: source)
+                feed.takeFrame(display: display.id, width: size.width, height: size.height, blanking: blanking, source: stale ? .oneShot : source)
             }
             log.append(contentsOf: outcome.log)
             guard let picture = outcome.picture else {
-                return .failure(Failure(message: Self.noUsablePictureText, log: log))
+                if stale { log.append("The screen has not refreshed since the last action") }
+                return .failure(Failure(message: stale ? DesktopFrameStamp.notRefreshedText : Self.noUsablePictureText, log: log))
             }
             if let line = Self.hiddenByPrivacyLine(hiddenRefs, deps: self.deps) { notes.append(line) }
             var place = DesktopScreenBlock.PointerPlace.unknown
@@ -106,6 +110,22 @@ extension DesktopService {
                                               frontWindow: front.map { self.shownTitle($0.app, $0.window) } ?? "", pointer: place,
                                               notes: notes, log: log))
         }
+    }
+
+    /// Whether the stream's newest frame is still from before the last action after waiting up to `DesktopFrameStamp.wait` for a newer one.
+    /// True means the take must be a capture of its own.
+    private func waitForFreshFrame(feed: DesktopScreenFeed, display: UInt32, log: inout [String]) -> Bool {
+        guard let actionEnd = actionClock.lastActionEnd else { return false }
+        func fresh() -> Bool { DesktopFrameStamp.isFresh(capturedAt: feed.newestFrameTime(display: display), actionEnd: actionEnd) }
+        if fresh() { return false }
+        var waited = 0.0
+        while waited + 0.000_001 < DesktopFrameStamp.wait {
+            deps.settle(DesktopFrameStamp.step)
+            waited += DesktopFrameStamp.step
+            if fresh() { return false }
+        }
+        log.append("Screen frame older than the last action, took a capture of its own")
+        return true
     }
 
     /// "Parts of the screen are hidden by your privacy settings: Calendar." The app name is left out for a protected app (a password
@@ -237,7 +257,14 @@ extension DesktopService {
             guard !displays.isEmpty else { return nil }
             let front = self.frontWindowForScreen()
             let index = Self.displayIndex(displays: displays, window: front?.frame, pointer: self.deps.ax.pointerDriver?.location())
-            return feed.latestPrint(display: displays[index].id)
+            let id = displays[index].id
+            if let actionEnd = self.actionClock.lastActionEnd,
+               !DesktopFrameStamp.isFresh(capturedAt: feed.newestFrameTime(display: id), actionEnd: actionEnd) {
+                // A print of the old frame cannot say the screen settled: the sample is a capture taken now.
+                let size = DesktopPictureMap.pictureSize(display: displays[index].frame)
+                return feed.takeFrame(display: id, width: size.width, height: size.height, blanking: [], source: .oneShot)?.print
+            }
+            return feed.latestPrint(display: id)
         }
     }
 

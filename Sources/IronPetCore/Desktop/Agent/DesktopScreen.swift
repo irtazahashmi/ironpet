@@ -95,6 +95,8 @@ package protocol DesktopScreen: AnyObject {
     func screenBlock(after: DesktopSettle.Outcome?, tree: DesktopTree) async -> DesktopScreenBlock
     /// The front app, window and tree lines of now, for the line that says what a step changed. `print` is the settle's print.
     func frontState(tree: DesktopTree, print: DesktopPixelPrint?) async -> DesktopStepChange.State
+    /// An action of the task finished at `time`. A picture taken after it must be newer than this.
+    func actionFinished(at time: Date)
 }
 
 package enum DesktopFoundControl: Equatable {
@@ -127,6 +129,7 @@ extension DesktopScreen {
         DesktopStepChange.State(app: "", window: "", lines: tree.shown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init), print: print)
     }
     package func readChange() async -> DesktopChangeSnapshot? { nil }
+    package func actionFinished(at time: Date) {}
     /// The request ended. A screen that opened something (a menu) closes it.
     package func finish() async {}
     package func userTookMouse() {}
