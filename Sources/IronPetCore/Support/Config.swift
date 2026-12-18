@@ -417,7 +417,8 @@ package struct Config: Codable, Equatable {
     package struct DesktopControl: Codable, Equatable {
         package init(enabled: Bool = false, agentEndPauseSeconds: Double = DesktopControl.defaultAgentEndPauseSeconds,
                      agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "", actWhileTalking: Bool = true,
-                     companion: DesktopCompanion = .flame, elementList: Bool = true) {
+                     companion: DesktopCompanion = .flame, elementList: Bool = true, taskLimit: DesktopTaskLimit = DesktopTaskLimit()) {
+            self.taskLimit = taskLimit
             self.companion = companion
             self.elementList = elementList
             self.actWhileTalking = actWhileTalking
@@ -438,6 +439,7 @@ package struct Config: Codable, Equatable {
             speech = try? c.decodeIfPresent(DesktopSpeechChoice.self, forKey: .speech)
             companion = (try? c.decodeIfPresent(DesktopCompanion.self, forKey: .companion)) ?? companion
             elementList = try c.decodeIfPresent(Bool.self, forKey: .elementList) ?? elementList
+            taskLimit = (try? c.decodeIfPresent(DesktopTaskLimit.self, forKey: .taskLimit)) ?? taskLimit
         }
 
         /// The shape of the helper beside the pet. A missing or unknown value is `flame`.
@@ -459,6 +461,8 @@ package struct Config: Codable, Equatable {
         /// Each step sends the model a list of the front window's elements (id, role, label, centre in picture pixels) with the picture.
         /// Off, the picture goes alone and the elements stay available through `read_window` and `element_at`.
         package var elementList = true
+        /// A task stops when its estimated cost reaches this amount. On at $10.00 by default; an old config without the key keeps that.
+        package var taskLimit = DesktopTaskLimit()
         /// The model the next request uses: `agentModel`, or the provider's default when it is blank.
         package var effectiveAgentModel: String {
             let model = agentModel.trimmingCharacters(in: .whitespacesAndNewlines)

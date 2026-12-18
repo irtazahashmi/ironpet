@@ -91,6 +91,7 @@ struct DesktopAgentSettings: View {
             Toggle("Element list with the screen", isOn: Binding(get: { control.elementList }, set: { on in update { $0.elementList = on } }))
             Text("Each step sends the model a list of the front window's buttons, fields and texts with the picture. Turn it off to compare how the helper does with the picture alone.")
                 .font(.caption).foregroundStyle(.secondary)
+            DesktopTaskLimitRow(limit: control.taskLimit) { next in update { $0.taskLimit = next } }
             Stepper(value: Binding(get: { control.agentEndPauseSeconds }, set: { value in update { $0.agentEndPauseSeconds = value } }),
                     in: Config.DesktopControl.agentEndPauseRange, step: 0.1) {
                 Text("End the request after \(control.agentEndPauseSeconds, specifier: "%.1f") s of silence")
@@ -147,5 +148,49 @@ struct DesktopAgentSettings: View {
         case .failed(let message): return .failed(message)
         case .notDownloaded: return .missing
         }
+    }
+}
+
+
+/// Settings → Desktop agent: the money limit of one task. A toggle and a dollar field. The field takes "25", "25.50" or "$7"; anything
+/// else puts the last amount back. Off keeps the amount.
+struct DesktopTaskLimitRow: View {
+    let limit: DesktopTaskLimit
+    let onChange: (DesktopTaskLimit) -> Void
+    @State private var text: String
+
+    init(limit: DesktopTaskLimit, onChange: @escaping (DesktopTaskLimit) -> Void) {
+        self.limit = limit
+        self.onChange = onChange
+        _text = State(initialValue: String(format: "%.2f", limit.dollars))
+    }
+
+    private func commit() {
+        var next = limit
+        next.dollars = DesktopTaskLimit.accept(text, previous: limit.dollars)
+        text = String(format: "%.2f", next.dollars)
+        if next != limit { onChange(next) }
+    }
+
+    var body: some View {
+        Toggle("Money limit per task", isOn: Binding(get: { limit.enabled }, set: { on in
+            var next = limit
+            next.enabled = on
+            onChange(next)
+        }))
+        HStack {
+            Text("Stop a task at")
+            Text("$")
+            TextField("Dollars", text: $text)
+                .labelsHidden()
+                .multilineTextAlignment(.trailing)
+                .frame(width: 80)
+                .disabled(!limit.enabled)
+                .accessibilityLabel("Money limit per task in dollars")
+                .onSubmit(commit)
+        }
+        .foregroundStyle(limit.enabled ? .primary : .secondary)
+        Text("A task stops when its estimated cost reaches this amount. You get a notice at every dollar before that. The cost is an estimate from the price list.")
+            .font(.caption).foregroundStyle(.secondary)
     }
 }

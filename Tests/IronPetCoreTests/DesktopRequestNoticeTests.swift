@@ -45,12 +45,13 @@ final class DesktopRequestNoticeTests: XCTestCase {
             case .gaveUp: return "gaveUp"
             case .question: return "question"
             case .stopped: return "stopped"
+            case .moneyLimit: return "moneyLimit"
             case .declined: return "declined"
             case .handedOver: return "handedOver"
             case .modeOff: return "modeOff"
             }
         }
-        XCTAssertEqual(Set(DesktopRequestOutcome.examples.map(covered)).count, 11)
+        XCTAssertEqual(Set(DesktopRequestOutcome.examples.map(covered)).count, 12)
         for example in DesktopRequestOutcome.examples {
             let notice = DesktopRequestNotice.make(for: example)
             XCTAssertFalse(notice.text.isEmpty)

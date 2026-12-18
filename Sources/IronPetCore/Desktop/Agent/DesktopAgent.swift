@@ -22,6 +22,8 @@ package struct DesktopAgentResult: Equatable {
     package var startedByChat: Bool
     /// How `done` said it fell short: partly, a wrong result or nothing found. Such a result is `.failed` and can be continued.
     package var shortfall: Shortfall?
+    /// The money limit that stopped the task, in dollars. Nil for every other end.
+    package var moneyLimit: Double?
 
     package enum Shortfall: String, Equatable { case partial, wrongResult, notFound }
 
@@ -128,6 +130,10 @@ package final class DesktopAgent {
     package private(set) var currentTask: DesktopTask?
     /// Who stopped the request, set by `stop(reason:by:)`. The task's ending names it.
     private var stoppedBy: DesktopTask.Stopper = .voice
+    /// The Helper log said once that this task's model has no price, so the money limit does not apply.
+    private var noPriceNoted = false
+    /// The money limit of one task, read at every step.
+    package var taskLimit: () -> DesktopTaskLimit = { DesktopTaskLimit() }
     /// Called when the steps change, with the line for the pill's title ("3 of 8: butter"), or nil when there is none.
     package var onSteps: (String?) -> Void = { _ in }
     /// Called with what a `capture` took (a small picture and a line), with a "Not captured: <reason>" line when a privacy rule refused it,
@@ -325,8 +331,13 @@ package final class DesktopAgent {
         currentTask = DesktopTask(text: userWords, startedAt: now())
         lastWake = now()
         stoppedBy = .voice
+        noPriceNoted = false
         onTask(currentTask)
         var result = await execute(transcript)
+        if result.kind == .stopped, case .moneyLimit(let limit) = stoppedBy {
+            result.moneyLimit = limit
+            result.summary = DesktopTaskBudget.stopText(limit: limit)
+        }
         await screen.finish()
         endTask(with: result)
         taskEnded()
@@ -419,12 +430,38 @@ package final class DesktopAgent {
         return true
     }
 
+    /// Adds a step's cost to the task. With a price, one decision gives the $1.00 notice or the stop at the money limit, never both; the
+    /// limit is read now, so a change in Settings applies at the next step. The step that reaches it has finished, and nothing runs after it.
+    /// With no price only the token notice applies, and the money limit does not.
     private func noteTaskCost(cost: Double?, tokens: Int?) {
+        let before = currentTask?.cost ?? 0
         currentTask?.add(cost: cost, tokens: tokens)
         activity.addCost(cost: cost, tokens: tokens)
-        if let text = currentTask?.nextCostNotice() {
+        guard let task = currentTask else { return }
+        let limit = taskLimit()
+        guard task.costSeen else {
+            if limit.enabled, tokens != nil, !noPriceNoted {
+                noPriceNoted = true
+                activity.action("No price for this model, so the money limit does not apply")
+            }
+            if let text = currentTask?.nextCostNotice() {
+                timing.add("cost notice", ms: 0, note: text)
+                onCostNotice(text)
+            }
+            return
+        }
+        switch DesktopTaskBudget.check(cost: task.cost, previous: before, limit: limit.amount) {
+        case .none:
+            break
+        case .notice(let dollars):
+            let text = DesktopTaskBudget.noticeText(dollars: dollars)
             timing.add("cost notice", ms: 0, note: text)
             onCostNotice(text)
+        case .stop(let amount):
+            guard !stopped else { return }
+            activity.action("Stopped at the \(DesktopTaskLimit.format(amount)) money limit")
+            timing.add("money limit", ms: 0, note: DesktopTaskLimit.format(amount))
+            stop(reason: "the money limit", by: .moneyLimit(amount))
         }
     }
 

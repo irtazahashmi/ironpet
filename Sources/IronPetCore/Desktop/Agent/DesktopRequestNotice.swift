@@ -12,6 +12,8 @@ package enum DesktopRequestOutcome: Equatable {
     case gaveUp(String)
     case question(String)
     case stopped
+    /// The task's estimated cost reached the money limit of this amount.
+    case moneyLimit(Double)
     case declined
     case handedOver(String)
     /// Desktop mode turned off. Only a reason that `notifies` becomes a notice.
@@ -23,7 +25,7 @@ package enum DesktopRequestOutcome: Equatable {
         case .ignored:
             return nil
         case .stopped:
-            self = .stopped
+            if let limit = result.moneyLimit { self = .moneyLimit(limit) } else { self = .stopped }
         case .declined:
             self = .declined
         case .done:
@@ -44,7 +46,7 @@ package enum DesktopRequestOutcome: Equatable {
     package static let examples: [DesktopRequestOutcome] = [
         .success("Opened YouTube."), .partial("Opened YouTube in the default profile, not Work."), .wrongResult("It opened Maps, not Mail."),
         .notFound("There is no Merge button."), .failed("The key is missing."), .gaveUp("Stopped at 4 of 8: butter."),
-        .question("Which profile?"), .stopped, .declined, .handedOver("Ghost"), .modeOff(.call(apps: ["com.google.Chrome"])),
+        .question("Which profile?"), .stopped, .moneyLimit(10), .declined, .handedOver("Ghost"), .modeOff(.call(apps: ["com.google.Chrome"])),
     ]
 }
 
@@ -74,6 +76,9 @@ package struct DesktopRequestNotice: Equatable {
             return DesktopRequestNotice(text: text, spoken: text, kind: .question, closable: true)
         case .stopped:
             return DesktopRequestNotice(text: "Stopped.", spoken: nil, kind: .notice, closable: true)
+        case .moneyLimit(let limit):
+            let text = DesktopTaskBudget.stopText(limit: limit)
+            return DesktopRequestNotice(text: text, spoken: text, kind: .notice, closable: true)
         case .declined:
             return DesktopRequestNotice(text: "Cancelled: you said no.", spoken: nil, kind: .notice, closable: true)
         case .handedOver(let name):

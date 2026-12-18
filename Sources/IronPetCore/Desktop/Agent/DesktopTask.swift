@@ -15,6 +15,8 @@ package struct DesktopTask: Equatable {
 
     package enum Stopper: Equatable {
         case voice, esc, shortcut, helperX, taskX, mainAgent
+        /// The estimated cost reached the money limit of this amount.
+        case moneyLimit(Double)
         case modeOff(DesktopModeOffReason)
     }
 
@@ -109,5 +111,72 @@ package struct DesktopTask: Equatable {
     package func runningText(at now: Date) -> String {
         let minutes = max(0, Int(now.timeIntervalSince(startedAt) / 60))
         return minutes < 1 ? "Running" : "Running for \(minutes) min"
+    }
+}
+
+/// The money limit of one desktop task (`desktopControl.taskLimit`). Off keeps the amount, so turning it on again restores it.
+package struct DesktopTaskLimit: Codable, Equatable {
+    package var enabled = true
+    package var dollars = 10.0
+
+    package static let defaultDollars = 10.0
+    /// The largest amount the field takes.
+    package static let maxDollars = 1_000.0
+
+    package init(enabled: Bool = true, dollars: Double = DesktopTaskLimit.defaultDollars) {
+        self.enabled = enabled
+        self.dollars = dollars
+    }
+
+    // A config file without a key keeps that key's default.
+    package init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? enabled
+        let amount = try c.decodeIfPresent(Double.self, forKey: .dollars) ?? dollars
+        dollars = (amount > 0 && amount <= Self.maxDollars) ? amount : Self.defaultDollars
+    }
+
+    /// The amount to stop at, or nil while the limit is off.
+    package var amount: Double? { enabled ? dollars : nil }
+
+    /// What the dollar field means: "25", "25.50" and "$7" give that amount with two decimals. Empty text, words, zero, a negative number
+    /// and anything over `maxDollars` give `previous` back.
+    package static func accept(_ text: String, previous: Double) -> Double {
+        var trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.hasPrefix("$") { trimmed.removeFirst() }
+        guard let value = Double(trimmed.trimmingCharacters(in: .whitespaces)), value.isFinite else { return previous }
+        let rounded = (value * 100).rounded() / 100
+        return rounded > 0 && rounded <= maxDollars ? rounded : previous
+    }
+
+    /// "$10.00", as the card, the voice and the Helper log write an amount.
+    package static func format(_ dollars: Double) -> String { String(format: "$%.2f", dollars) }
+}
+
+/// What the cost of one step means for the task: nothing, the notice at a whole dollar, or the stop at the limit. One function decides
+/// both, so the notice and the stop never come together.
+package enum DesktopTaskBudget: Equatable {
+    case none
+    /// The task has passed this many whole dollars.
+    case notice(dollars: Int)
+    case stop(limit: Double)
+
+    /// `cost` is the task's estimated cost after the step, `previous` before it, `limit` the amount to stop at or nil when it is off.
+    /// A step that reaches the limit gives `.stop` and never a notice. A step that crosses several dollars gives one notice, for the last.
+    package static func check(cost: Double, previous: Double, limit: Double?) -> DesktopTaskBudget {
+        if let limit, cost >= limit { return .stop(limit: limit) }
+        let passed = Int(cost / DesktopTask.costStep)
+        guard passed > Int(previous / DesktopTask.costStep) else { return .none }
+        return .notice(dollars: passed)
+    }
+
+    /// The notice text for a whole dollar, as the task wrote it before the limit existed.
+    package static func noticeText(dollars: Int) -> String {
+        String(format: "This task has cost about $%.2f so far. Say stop to end it.", Double(dollars) * DesktopTask.costStep)
+    }
+
+    /// "Stopped at the $10.00 limit for one task. Change it in Settings."
+    package static func stopText(limit: Double) -> String {
+        "Stopped at the \(DesktopTaskLimit.format(limit)) limit for one task. Change it in Settings."
     }
 }

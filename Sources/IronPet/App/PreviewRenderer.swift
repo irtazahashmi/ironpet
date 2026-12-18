@@ -62,6 +62,15 @@ enum PreviewRenderer {
             renderMeetingBubble(to: dir)
             return
         }
+        // The Money limit per task row of Settings → Desktop agent, on and off.
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "task-limit" {
+            for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+                for (name, limit) in [("on", DesktopTaskLimit()), ("off", DesktopTaskLimit(enabled: false, dollars: 25))] {
+                    render(Form { Section { DesktopTaskLimitRow(limit: limit) { _ in } } }.formStyle(.grouped).frame(width: 560, height: 190).panel(), to: dir,
+                           "settings-task-limit-\(name)" + suffix, scheme: scheme)
+                }
+            }
+        }
         // The Keep recordings row of the meeting settings, at its default (30 days) with no change log behind it.
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "keep-recordings" {
             let meetings = MeetingsAPI(recorder: MeetingController(), library: MeetingLibrary(root: sampleMeetings()))
