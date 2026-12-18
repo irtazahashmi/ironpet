@@ -1317,9 +1317,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func setUpDesktopAgent(_ shared: DesktopService.Dependencies) {
         var dependencies = shared
         dependencies.approve = { _ in false }
+        // The helper's pictures come from one stream that runs only while a task runs. An automated run takes none.
+        let feed: LiveScreenFeed? = TestControl.isEnabled ? nil : LiveScreenFeed()
+        dependencies.screenFeed = feed
         let screen = ServiceDesktopScreen(service: DesktopService(dependencies), launcher: LiveDesktopAppLauncher())
         let controller = DesktopAgentController(screen: screen, keys: { BuiltinAgent.keys }, config: { ConfigStore.shared.config })
         controller.agent.clearCaptures = { [files = dependencies.captureFiles] in files.deleteAll() }
+        controller.screenFeed = feed
+        controller.agent.taskStarted = { [weak feed] in feed?.taskStarted() }
+        controller.agent.taskEnded = { [weak feed] in feed?.taskEnded() }
         controller.voiceKey = voiceKey
         controller.agent.triggers = DesktopTriggerRules(file: Paths.root.appendingPathComponent("desktop-triggers.json"))
         controller.petFrame = { [weak self] in self?.pet.panel.frame ?? .zero }

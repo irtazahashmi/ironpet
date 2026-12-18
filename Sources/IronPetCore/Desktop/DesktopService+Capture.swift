@@ -166,7 +166,7 @@ extension DesktopService {
     }
 
     /// The frames of the password fields in a read tree, or nil when one of them has no frame to paint over.
-    private func secureFrames(in tree: AXNode) -> [DesktopRect]? {
+    func secureFrames(in tree: AXNode) -> [DesktopRect]? {
         var frames: [DesktopRect] = []
         var missing = false
         func walk(_ node: AXNode) {

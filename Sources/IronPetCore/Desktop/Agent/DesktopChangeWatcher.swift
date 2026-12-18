@@ -211,6 +211,9 @@ package struct DesktopChangeTracker {
 
     package private(set) var maskedAny = false
 
+    /// When the last unmasked movement was seen (the time the tracker started when none was).
+    package var quietSince: TimeInterval { since }
+
     package init(baseline: DesktopChangeSnapshot, at: TimeInterval) {
         self.baseline = baseline
         self.baselineKeys = Self.counts(baseline.lines)

@@ -106,6 +106,8 @@ package protocol DesktopAX: AnyObject {
     func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool
     /// The element's frame in screen points, or a window's. Nil when it has no position or is gone.
     func frame(of element: DesktopElement) -> DesktopRect?
+    /// The frames of several elements at once, nil for one without a position or size.
+    func frames(of elements: [DesktopElement]) -> [DesktopRect?]
     /// The element of the app under a screen point (an accessibility hit test). Nil when there is none.
     func element(at point: DesktopPoint, in app: CaptureApp) -> DesktopElement?
     /// The whole text of the element, however long. Nil when it has none or cannot be read. A secure field is never read.
@@ -162,6 +164,7 @@ extension DesktopAX {
     }
 
     package func pixelPrint(of window: DesktopWindowInfo, app: CaptureApp) -> DesktopPixelPrint? { nil }
+    package func frames(of elements: [DesktopElement]) -> [DesktopRect?] { elements.map { frame(of: $0) } }
     package func textContent(of element: DesktopElement) -> String? { attributes(of: element)?.value }
     package func selectedRange(of element: DesktopElement) -> NSRange? { nil }
     package func setSelectedRange(_ range: NSRange, on element: DesktopElement) -> Bool { false }
@@ -251,4 +254,19 @@ package final class IdleDesktopOpener: DesktopOpener {
     package func processes(ofBundle bundleId: String) -> [Int32] { [] }
     package func navigate(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool { false }
     package func openTab(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool { false }
+}
+
+/// The live pictures of a display for the model: one stream that runs while a task runs, with a one-shot capture as the fallback. The
+/// Mac one is `LiveScreenFeed`.
+package protocol DesktopScreenFeed: AnyObject {
+    /// Screen Recording access is on.
+    var granted: Bool { get }
+    /// A JPEG of `display` at `width` x `height` pixels with the pointer, and `blanking` (pixel rects of that picture) painted black. Nil
+    /// when no picture could be taken.
+    func take(display: UInt32, width: Int, height: Int, blanking: [DesktopRect]) -> DesktopPicture?
+    /// The newest grey print of the display, for the settle wait. Nil when there is no frame yet.
+    func latestPrint(display: UInt32) -> DesktopPixelPrint?
+    /// A task starts or ends: the stream starts or stops.
+    func taskStarted()
+    func taskEnded()
 }

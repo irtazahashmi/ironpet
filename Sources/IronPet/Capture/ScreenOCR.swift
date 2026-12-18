@@ -110,10 +110,13 @@ enum ScreenOCR {
     }
 
     /// A screenshot of display `id`, taken without writing a file. Blocks the calling thread, so it must not be the main one.
-    static func screenshot(ofDisplay id: CGDirectDisplayID, timeout: TimeInterval = 4) -> CGImage? {
+    /// With `size`, the picture has that many pixels (the system scales it); `showsCursor` draws the pointer into it.
+    static func screenshot(ofDisplay id: CGDirectDisplayID, timeout: TimeInterval = 4, size: (width: Int, height: Int)? = nil,
+                           showsCursor: Bool = false) -> CGImage? {
         guard CGPreflightScreenCaptureAccess() else { return nil }
         let done = DispatchSemaphore(value: 0)
         let box = ImageBox()
+        let fixed = size
         Task.detached {
             defer { done.signal() }
             guard let content = try? await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true),
@@ -124,9 +127,9 @@ enum ScreenOCR {
             let rect = filter.contentRect.width > 1 && filter.contentRect.height > 1 ? filter.contentRect : CGRect(x: 0, y: 0, width: display.width, height: display.height)
             let size = DesktopShotFill.pixelSize(contentWidth: Double(rect.width), contentHeight: Double(rect.height),
                                                  pointPixelScale: Double(filter.pointPixelScale))
-            configuration.width = size.width
-            configuration.height = size.height
-            configuration.showsCursor = false
+            configuration.width = fixed?.width ?? size.width
+            configuration.height = fixed?.height ?? size.height
+            configuration.showsCursor = showsCursor
             box.image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
         }
         guard done.wait(timeout: .now() + timeout) == .success else { return nil }

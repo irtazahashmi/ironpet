@@ -38,7 +38,9 @@ extension DesktopAppLauncher {
 package final class ServiceDesktopScreen: DesktopScreen {
     let service: DesktopService
     private let launcher: DesktopAppLauncher
-    private var registry = DesktopIdRegistry()
+    var registry = DesktopIdRegistry()
+    /// How the pixels of the latest current-screen picture map to screen points (`DesktopPictureMap`). Nil before the first picture.
+    var pictureMap: DesktopPictureMap?
     var items: [Int: DesktopTreeText.Item] = [:]
     /// The ids of the latest read of the front window. `items` keeps older ones, so a search of the window must not use it whole.
     var lastRead: Set<Int> = []
@@ -258,6 +260,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         }
         // A system key goes to the whole system: no front app, no window check.
         if call.name == "system_key" { return await systemKeyTool(call) }
+        if call.name == "element_at" { return await elementAtTool(call) }
         if let problem = windowMismatch(call) { return fail(problem) }
         if call.name == "capture" { return await captureTool(call) }
         guard let front = service.frontApp() else {

@@ -74,6 +74,8 @@ package final class DesktopService: @unchecked Sendable {
         package var settleWait: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
         /// The screen rectangles of ironpet's own panels (the helper's card). A click or scroll inside one is refused.
         package var ownPanels: () -> [DesktopRect] = { [] }
+        /// The live pictures of the screen for the helper's loop. Nil: no pictures.
+        package var screenFeed: DesktopScreenFeed?
     }
 
     /// An element of the last read of a window.
@@ -1779,7 +1781,7 @@ extension DesktopService {
 
     /// The app a request works on: the one in front or remembered, and right after a launch, with an ironpet window in front and nothing
     /// remembered, the app of the topmost normal window behind it.
-    private func targetApp() -> CaptureApp? {
+    func targetApp() -> CaptureApp? {
         if let app = deps.ax.frontmostApp() { return app }
         guard deps.ax.ownAppInFront else { return nil }
         return DesktopTargetApp.topmost(of: deps.ax.allWindows()) { self.checkApp($0) == nil }

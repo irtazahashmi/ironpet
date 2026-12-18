@@ -123,6 +123,8 @@ package enum DesktopAgentTools {
         DesktopToolDef(name: "screenshot", description: "Look at the front window. Use only when the tree is not enough (canvas, unlabelled controls, checking a visual result). window (from list_windows) pictures another window and display pictures a whole display, both without bringing them to the front.",
                        properties: ["window": ["type": "string", "description": "a window from list_windows, such as w2"], "display": ["type": "integer"]], required: []),
         capture,
+        DesktopToolDef(name: "element_at", description: "Name the element at a pixel of the current screen picture: its role, label, id and frame in pixels. Use it to learn what a spot is before click_at, or to get an id for press. x and y are pixels of the picture.",
+                       properties: ["x": ["type": "number"], "y": ["type": "number"]], required: ["x", "y"]),
         DesktopToolDef(name: "list_windows", description: "List the open windows on all displays (app, title, display, front). Only when the request involves another window.",
                        properties: [:], required: []),
         DesktopToolDef(name: "read_window", description: "Read another window's elements, with ids, without bringing it to the front. Use ids only with that window.",

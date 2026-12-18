@@ -1,0 +1,213 @@
+import CoreGraphics
+import XCTest
+@testable import IronPet
+@testable import IronPetCore
+
+private final class FakeFeed: DesktopScreenFeed {
+    var granted = true
+    var takes: [(display: UInt32, width: Int, height: Int, blanking: [DesktopRect])] = []
+    var started = 0
+    var ended = 0
+    func take(display: UInt32, width: Int, height: Int, blanking: [DesktopRect]) -> DesktopPicture? {
+        takes.append((display, width, height, blanking))
+        return DesktopPicture(data: Data([0xFF, 0xD8]), mediaType: "image/jpeg", width: width, height: height)
+    }
+    func latestPrint(display: UInt32) -> DesktopPixelPrint? { nil }
+    func taskStarted() { started += 1 }
+    func taskEnded() { ended += 1 }
+}
+
+/// The current screen on the synthetic Mac: which display is pictured and what is painted over (S142), and `element_at` (S143).
+@MainActor
+final class DesktopScreenPictureServiceTests: XCTestCase {
+    private var ax: FakeAX!
+    private var feed: FakeFeed!
+    private var service: DesktopService!
+    private var screen: ServiceDesktopScreen!
+    private var privacy: CapturePrivacy!
+    private var enabled = true
+    private var search: FakeEl!
+    private var password: FakeEl!
+
+    private let safari = CaptureApp(bundleId: "com.example.player", name: "Safari", pid: 4242)
+    private let vault = CaptureApp(bundleId: "com.example.vault", name: "Vault", pid: 99)
+
+    override func setUp() async throws {
+        search = FakeEl(AXNode(role: "Button", title: "Search"), actions: ["AXPress"])
+        search.frame = DesktopRect(x: 700, y: 90, width: 40, height: 18)
+        password = FakeEl(AXNode(role: "SecureTextField", title: "Password", value: "hunter2"))
+        password.frame = DesktopRect(x: 100, y: 200, width: 300, height: 30)
+        let window = FakeEl(AXNode(role: "Window", title: "YouTube"), [search, password])
+        window.frame = DesktopRect(x: 0, y: 0, width: 1440, height: 900)
+        ax = FakeAX(window: window)
+        ax.app = safari
+        ax.windowTitle = "YouTube"
+        ax.displayList = [DesktopDisplay(id: 1, frame: DesktopRect(x: 0, y: 0, width: 1440, height: 900), scale: 2),
+                          DesktopDisplay(id: 2, frame: DesktopRect(x: -1920, y: -300, width: 1920, height: 1080), scale: 1)]
+        ax.otherApps = [(vault, [DesktopWindowInfo(title: "Vault", windowID: 30, focused: true, element: FakeEl(AXNode(role: "Window", title: "Vault")))])]
+        ax.windowRefs = [DesktopWindowRef(app: safari, title: "YouTube", windowID: 77, frame: DesktopRect(x: 0, y: 0, width: 1440, height: 900), displayID: 1, isFront: true),
+                         DesktopWindowRef(app: vault, title: "Vault", windowID: 30, frame: DesktopRect(x: 100, y: 100, width: 400, height: 300), displayID: 1, isFront: false)]
+        feed = FakeFeed()
+        privacy = CapturePrivacy()
+        enabled = true
+        service = makeService()
+        screen = ServiceDesktopScreen(service: service, launcher: FakeLauncher())
+    }
+
+    private func makeService() -> DesktopService {
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { [unowned self] in enabled }
+        deps.approve = { _ in false }
+        deps.screenFeed = feed
+        return DesktopService(deps)
+    }
+
+    // MARK: S142
+
+    func testThePictureIsOfTheDisplayThatHoldsTheFrontWindowAtThePictureSize() async throws {
+        let shot = try await service.screenPicture().get()
+        XCTAssertEqual(feed.takes.count, 1)
+        XCTAssertEqual(feed.takes[0].display, 1)
+        XCTAssertEqual(feed.takes[0].width, 1280)
+        XCTAssertEqual(feed.takes[0].height, 800)
+        XCTAssertEqual(shot.map.displayNumber, 1)
+        XCTAssertEqual(shot.map.displayCount, 2)
+        XCTAssertEqual(shot.frontApp, "Safari")
+        XCTAssertEqual(shot.frontWindow, "YouTube")
+    }
+
+    func testAFrontWindowOnTheSecondDisplayPicturesThatDisplay() async throws {
+        ax.windowRefs[0].frame = DesktopRect(x: -1900, y: -200, width: 1000, height: 700)
+        (ax.window as FakeEl).frame = DesktopRect(x: -1900, y: -200, width: 1000, height: 700)
+        let shot = try await service.screenPicture().get()
+        XCTAssertEqual(feed.takes[0].display, 2)
+        XCTAssertEqual(shot.map.displayNumber, 2)
+        XCTAssertEqual(feed.takes[0].height, 720)
+    }
+
+    func testWithNoFrontWindowThePointerDisplayIsUsedThenTheFirst() async throws {
+        ax.noWindows = true
+        ax.pointer.current = DesktopPoint(x: -500, y: 100)
+        _ = try await service.screenPicture().get()
+        XCTAssertEqual(feed.takes[0].display, 2)
+        ax.pointer.current = DesktopPoint(x: 99_999, y: 99_999)
+        _ = try await service.screenPicture().get()
+        XCTAssertEqual(feed.takes[1].display, 1)
+    }
+
+    func testRefusedWindowsAndPasswordFieldsAreBlankedAsPixelRects() async throws {
+        privacy.setExcluded(["com.example.vault"])
+        _ = try await service.screenPicture().get()
+        let blanking = feed.takes[0].blanking
+        XCTAssertTrue(blanking.contains(DesktopRect(x: 88, y: 88, width: 357, height: 268)), "the excluded app's window: \(blanking)")
+        XCTAssertTrue(blanking.contains(DesktopRect(x: 88, y: 177, width: 268, height: 28)), "the password field: \(blanking)")
+        XCTAssertEqual(blanking.count, 2)
+    }
+
+    func testWithoutScreenRecordingNothingIsTaken() async {
+        ax.recording = false
+        let result = await service.screenPicture()
+        guard case .failure(let failure) = result else { return XCTFail("a picture was taken") }
+        XCTAssertEqual(failure.message, "Screen Recording access is off")
+        XCTAssertTrue(feed.takes.isEmpty)
+    }
+
+    func testWithDesktopControlOffItFails() async {
+        enabled = false
+        let result = await service.screenPicture()
+        guard case .failure(let failure) = result else { return XCTFail("a picture was taken") }
+        XCTAssertTrue(failure.message.contains("Desktop control is off"))
+        XCTAssertTrue(feed.takes.isEmpty)
+    }
+
+    func testTheScreenBlockHasTheTextTheListAndThePicture() async throws {
+        ax.pointer.current = DesktopPoint(x: 576, y: 270)
+        let block = await screen.screenBlock(settle: .settled(after: 0.4), listOn: true)
+        XCTAssertNotNil(block.picture)
+        XCTAssertEqual(block.picture?.mediaType, "image/jpeg")
+        XCTAssertTrue(block.text.hasPrefix("Current screen after your last actions (settled after 0.4 s). Picture of display 1 of 2, 1280x800 pixels."), block.text)
+        XCTAssertTrue(block.text.contains("Front: Safari, window \"YouTube\". Pointer at 512,240."), block.text)
+        XCTAssertTrue(block.text.contains("button \"Search\" 640,"), block.text)
+        XCTAssertTrue(block.text.contains("textfield (password)"), block.text)
+        XCTAssertFalse(block.text.contains("hunter2"))
+    }
+
+    func testTheScreenBlockWithoutScreenRecordingWorksFromTheElements() async {
+        ax.recording = false
+        let block = await screen.screenBlock(settle: .first, listOn: true)
+        XCTAssertNil(block.picture)
+        XCTAssertTrue(block.text.contains("No picture: Screen Recording access is off."))
+    }
+
+    // MARK: S143
+
+    func testElementAtNamesTheElementAndGivesAnIdPressAccepts() async throws {
+        _ = await screen.screenBlock(settle: .first, listOn: true)
+        ax.topOwner = { _ in 4242 }
+        ax.hitTest = { [unowned self] _ in search }
+        // Pixel 640,88 of the 1280 x 800 picture of a 1440 x 900 display is the point 720,99.
+        var hit: DesktopPoint?
+        ax.hitTest = { [unowned self] point in hit = point; return search }
+        let result = await screen.run(DesktopToolCall(id: "1", name: "element_at", args: ["x": 640, "y": 88]))
+        XCTAssertEqual(hit, DesktopPoint(x: 720, y: 99))
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertTrue(result.text.hasPrefix("button \"Search\" ["), result.text)
+        XCTAssertTrue(result.text.contains("in Safari, from 622,80 to 658,96 in pixels"), result.text)
+        let id = try XCTUnwrap(Int(result.text.split(separator: "[")[1].split(separator: "]")[0]))
+        let pressed = await screen.run(DesktopToolCall(id: "2", name: "press", args: ["id": id]))
+        XCTAssertFalse(pressed.isError, pressed.text)
+        XCTAssertEqual(ax.performed.last?.0, "AXPress")
+    }
+
+    func testElementAtOnAnotherAppNamesThatApp() async throws {
+        _ = await screen.screenBlock(settle: .first, listOn: false)
+        let other = FakeEl(AXNode(role: "Button", title: "Lock"), actions: ["AXPress"])
+        other.frame = DesktopRect(x: 10, y: 10, width: 20, height: 20)
+        ax.otherApps[0].windows = [DesktopWindowInfo(title: "Vault", windowID: 30, focused: true, element: FakeEl(AXNode(role: "Window", title: "Vault"), [other]))]
+        ax.topOwner = { _ in 99 }
+        ax.hitTest = { _ in other }
+        let result = await screen.run(DesktopToolCall(id: "1", name: "element_at", args: ["x": 20, "y": 20]))
+        XCTAssertTrue(result.text.contains("in Vault"), result.text)
+        XCTAssertTrue(result.text.contains("["), "it has an id: \(result.text)")
+    }
+
+    func testElementAtOnAnExcludedAppIsRefusedWithoutAnId() async throws {
+        _ = await screen.screenBlock(settle: .first, listOn: false)
+        privacy.setExcluded(["com.example.vault"])
+        ax.topOwner = { _ in 99 }
+        ax.hitTest = { _ in FakeEl(AXNode(role: "Button", title: "Secret")) }
+        let result = await screen.run(DesktopToolCall(id: "1", name: "element_at", args: ["x": 20, "y": 20]))
+        XCTAssertTrue(result.isError)
+        XCTAssertTrue(result.text.contains("That part of the screen belongs to a window the helper may not read."), result.text)
+        XCTAssertFalse(result.text.contains("Secret"))
+        XCTAssertFalse(result.text.contains("["))
+    }
+
+    func testElementAtOutsideThePictureNamesThePictureSize() async throws {
+        _ = await screen.screenBlock(settle: .first, listOn: false)
+        let result = await screen.run(DesktopToolCall(id: "1", name: "element_at", args: ["x": 1_500, "y": 10]))
+        XCTAssertTrue(result.isError)
+        XCTAssertTrue(result.text.contains("1280 by 800"), result.text)
+    }
+}
+
+/// One smoke test of the real stream. It needs Screen Recording access for the test process, so it runs only on a Mac that has it.
+@MainActor
+final class LiveScreenFeedSmokeTests: XCTestCase {
+    func testTheStreamGivesAPictureOfThePictureSize() async throws {
+        try CISkip.unlessLocal()
+        let feed = LiveScreenFeed()
+        try XCTSkipUnless(feed.granted, "Screen Recording access is off for the test process")
+        let id = CGMainDisplayID()
+        let bounds = CGDisplayBounds(id)
+        let size = DesktopPictureMap.pictureSize(display: DesktopRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height))
+        feed.taskStarted()
+        defer { feed.taskEnded() }
+        let picture = try XCTUnwrap(feed.take(display: id, width: size.width, height: size.height, blanking: []))
+        XCTAssertEqual(picture.mediaType, "image/jpeg")
+        XCTAssertEqual(picture.width, size.width)
+        XCTAssertEqual(picture.height, size.height)
+        XCTAssertGreaterThan(picture.data.count, 1_000)
+    }
+}

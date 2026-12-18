@@ -162,6 +162,8 @@ final class DesktopAgentController {
     private var liveReady = false
     private var liveWarming = false
     private static let log = Log(subsystem: "com.ironpet", category: "desktop-agent")
+    /// The screen stream of the helper's model loop. It starts with a task and stops in `endRequest`, which every end reaches.
+    var screenFeed: LiveScreenFeed?
 
     static let escapeHotKeyID: UInt32 = 16
     static let hotKeyID: UInt32 = 15
@@ -327,6 +329,8 @@ final class DesktopAgentController {
     /// Only the shortcut, Esc twice or the Off control (or voice mode) turns it off. It closes the microphone and stops what runs.
     /// Every call logs the reason, and a reason the user did not cause shows a notice by the pet.
     func turnModeOff(_ reason: DesktopModeOffReason, detail: String = "", alreadyOff: Bool = false) {
+        screenFeed?.taskEnded()
+        screenFeed?.modeTurnedOff()
         // `DesktopMode.esc` ends the mode itself on the second Esc, and the controller still has to close what it holds.
         guard mode.isOn || alreadyOff else { return }
         Self.log.notice(reason.logLine(detail: detail))
@@ -417,6 +421,7 @@ final class DesktopAgentController {
     /// The microphone cannot be used, so the mode does not keep trying: it turns off and the failure card says why.
     /// `shows` is false when the caller shows its own failure card next.
     private func modeFailed(_ reason: DesktopModeOffReason, shows: Bool = true) {
+        screenFeed?.taskEnded()
         guard mode.isOn else { return }
         Self.log.notice(reason.logLine())
         mode.turnOff()
@@ -933,6 +938,7 @@ final class DesktopAgentController {
     /// the helper, also when its look is stuck. Returns whether anything was running or showing.
     @discardableResult
     func closeHelper(_ reason: DesktopModeOffReason) -> Bool {
+        screenFeed?.taskEnded()
         let wasActive = agent.isRunning || mode.isOn || recorder.isActive || live != nil || followUp != nil || avatar.isVisible
         if !agent.isRunning, !mode.isOn, live == nil, followUp == nil, avatar.isVisible {
             // Nothing ran, yet the helper shows: this is the stuck state. The line lets a later fix find its cause.
@@ -1091,6 +1097,7 @@ final class DesktopAgentController {
     /// never replaced. Returns how long the card stays.
     @discardableResult
     private func endRequest(_ outcome: DesktopRequestOutcome?, startedByChat: Bool = false) -> TimeInterval {
+        screenFeed?.taskEnded()
         guard let outcome else { return 0 }
         guard let notice = DesktopRequestNotice.notice(for: outcome) else { return 0 }
         let context = DesktopRequestNotice.SpeakContext(

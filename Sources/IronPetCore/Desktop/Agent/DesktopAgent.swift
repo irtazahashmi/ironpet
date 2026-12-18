@@ -50,6 +50,10 @@ package final class DesktopAgent {
 
     package var screen: DesktopScreen
     package var fastPath: DesktopFastPath
+    /// The model loop of a request starts (not for a fast-path command) and the request ends, whichever way it ends. The app starts and
+    /// stops the screen stream with them.
+    package var taskStarted: () -> Void = {}
+    package var taskEnded: () -> Void = {}
     /// The model, or nil when its key is missing.
     package var makeProvider: () -> DesktopModelProvider? = { nil }
     /// Said when `makeProvider` has none.
@@ -319,6 +323,7 @@ package final class DesktopAgent {
         if conversation.count(at: now()) == 0 { clearCaptures() }
         var result = await execute(transcript)
         await screen.finish()
+        taskEnded()
         result.actions = actionLog
         result.handedOver = handedOver && finished != nil && result.kind == .done
         // A rule made or removed by voice is told in the sentence the code wrote, never in the model's own words.
@@ -757,6 +762,7 @@ package final class DesktopAgent {
         currentRequest = request
         onSteps(steps.title)
         guard let provider = makeProvider() else { return DesktopAgentResult(kind: .failed, path: "error", summary: missingKey) }
+        taskStarted()
         let path = provider.name
         var sent = request + resumeNote
         // A question the main agent asked a moment ago may be what this sentence answers, so the model knows it.
@@ -978,7 +984,7 @@ package final class DesktopAgent {
     /// model is told, so it does not report the action as done. A turn with another action is left alone: that action may be what changed it.
     private func noteUnchanged(tree: String, shot: Data?) {
         let watched: Set<String> = ["press", "click", "click_at", "hover", "show_menu"]
-        let quiet: Set<String> = ["done", "wait", "screenshot", "capture", "list_windows", "read_window"]
+        let quiet: Set<String> = ["done", "wait", "screenshot", "capture", "list_windows", "read_window", "element_at"]
         let ran = turnResults.filter { !$0.outcome.isError }
         let actions = ran.filter { watched.contains($0.call.name) }
         guard !actions.isEmpty, ran.allSatisfy({ watched.contains($0.call.name) || quiet.contains($0.call.name) }) else { return }

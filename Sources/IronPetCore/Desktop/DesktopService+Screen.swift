@@ -1,0 +1,167 @@
+import Foundation
+
+/// What `screenPicture()` returns: the picture of one display, how pixels map to points, and what the screen block says about the front
+/// window and the pointer.
+package struct DesktopScreenShot {
+    package var picture: DesktopPicture
+    package var map: DesktopPictureMap
+    package var frontApp: String?
+    package var frontWindow: String
+    package var pointer: DesktopScreenBlock.PointerPlace
+}
+
+/// One element of the front window for the element list, before the loop gives it an id.
+package struct DesktopListedElement: Equatable {
+    package var ref: String
+    package var role: String
+    package var label: String
+    package var frame: DesktopRect
+    package var secure: Bool
+    package var actionable: Bool
+}
+
+/// What `element_at` found at a point.
+package struct DesktopElementHit: Equatable {
+    package var app: String
+    package var role: String
+    package var label: String
+    package var secure: Bool
+    /// The ref of the element in the latest read, when it is in one.
+    package var ref: String?
+    package var frame: DesktopRect?
+}
+
+extension DesktopService {
+    package static let privateAreaText = "That part of the screen belongs to a window the helper may not read."
+    static let screenRecordingOffText = "Screen Recording access is off"
+    static let maxListedFrames = 120
+
+    /// The picture of the display that holds the front window, as the model sees it. Windows the privacy rules refuse and the password
+    /// fields of the front window are painted over. Without Screen Recording access nothing is taken.
+    package func screenPicture() async -> Result<DesktopScreenShot, Failure> {
+        guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        return await onQueue {
+            if let failure = self.ready() { return .failure(failure) }
+            guard self.deps.ax.screenRecordingGranted, let feed = self.deps.screenFeed, feed.granted else {
+                return .failure(Failure(message: Self.screenRecordingOffText))
+            }
+            let displays = self.deps.ax.displays()
+            guard !displays.isEmpty else { return .failure(Failure(message: "there is no display to take a picture of.")) }
+            let front = self.frontWindowForScreen()
+            let pointer = self.deps.ax.pointerDriver?.location()
+            let index = Self.displayIndex(displays: displays, window: front?.frame, pointer: pointer)
+            let display = displays[index]
+            let size = DesktopPictureMap.pictureSize(display: display.frame)
+            let map = DesktopPictureMap(display: display.frame, displayNumber: index + 1, displayCount: displays.count, width: size.width, height: size.height)
+            let hidden = self.deps.ax.screenWindows().filter { $0.displayID == display.id && !self.windowAllowed($0) }.map(\.frame)
+            var secure: [DesktopRect] = []
+            if let front, case .success(let shot) = self.read(app: front.app, window: front.window, windows: []) {
+                guard let frames = self.secureFrames(in: shot.tree) else {
+                    return .failure(Failure(message: "a password field in the front window has no position, so it could not be hidden."))
+                }
+                secure = frames
+            }
+            let blanking = DesktopPictureBlanking.rects(windows: hidden, secure: secure, map: map)
+            guard let picture = feed.take(display: display.id, width: size.width, height: size.height, blanking: blanking) else {
+                return .failure(Failure(message: "could not take a picture of display \(index + 1)."))
+            }
+            var place = DesktopScreenBlock.PointerPlace.unknown
+            if let pointer {
+                if let pixel = map.pixel(of: pointer) { place = .at(x: pixel.x, y: pixel.y) } else { place = .otherDisplay }
+            }
+            return .success(DesktopScreenShot(picture: picture, map: map, frontApp: front?.app.name,
+                                              frontWindow: front.map { self.deps.clean($0.window.title ?? "") } ?? "", pointer: place))
+        }
+    }
+
+    /// The display that holds most of the window, else the one with the pointer, else the first.
+    static func displayIndex(displays: [DesktopDisplay], window: DesktopRect?, pointer: DesktopPoint?) -> Int {
+        if let window {
+            var best = -1, area = 0.0
+            for (index, display) in displays.enumerated() {
+                let width = min(window.x + window.width, display.frame.x + display.frame.width) - max(window.x, display.frame.x)
+                let height = min(window.y + window.height, display.frame.y + display.frame.height) - max(window.y, display.frame.y)
+                if width > 0, height > 0, width * height > area { best = index; area = width * height }
+            }
+            if best >= 0 { return best }
+        }
+        if let pointer, let index = displays.firstIndex(where: {
+            pointer.x >= $0.frame.x && pointer.x < $0.frame.x + $0.frame.width && pointer.y >= $0.frame.y && pointer.y < $0.frame.y + $0.frame.height
+        }) { return index }
+        return 0
+    }
+
+    private func frontWindowForScreen() -> (app: CaptureApp, window: DesktopWindowInfo, frame: DesktopRect?)? {
+        guard let app = targetApp(), checkApp(app) == nil else { return nil }
+        let windows = deps.ax.windows(of: app)
+        guard let window = windows.first(where: { $0.focused }) ?? windows.first else { return nil }
+        return (app, window, deps.ax.frame(of: window.element))
+    }
+
+    /// The elements of the front window for the list: the latest read, with frames for the ones the list may show.
+    package func screenElements() async -> Result<[DesktopListedElement], Failure> {
+        guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        return await onQueue {
+            if let failure = self.ready() { return .failure(failure) }
+            guard let front = self.frontWindowForScreen() else { return .success([]) }
+            switch self.read(app: front.app, window: front.window, windows: []) {
+            case .failure(let failure): return .failure(failure)
+            case .success(let shot):
+                var nodes: [AXNode] = []
+                func walk(_ node: AXNode) {
+                    if !node.hidden, self.entries[node.ref] != nil { nodes.append(node) }
+                    node.children.forEach(walk)
+                }
+                walk(shot.tree)
+                let wanted = nodes.filter { node in
+                    node.isSecure || DesktopTreeText.actionable.contains(node.role) || node.role == "Heading" || node.role == "StaticText"
+                }.prefix(Self.maxListedFrames)
+                let elements = wanted.compactMap { self.entries[$0.ref]?.element }
+                let frames = self.deps.ax.frames(of: elements)
+                var out: [DesktopListedElement] = []
+                for (node, frame) in zip(wanted, frames) {
+                    guard let frame else { continue }
+                    let text = node.role == "StaticText" || node.role == "Heading"
+                    let label = node.isSecure ? "" : (text ? (node.value ?? node.title ?? node.description ?? "") : (node.title ?? node.description ?? node.value ?? ""))
+                    out.append(DesktopListedElement(ref: node.ref, role: node.role, label: self.deps.clean(label), frame: frame, secure: node.isSecure,
+                                                    actionable: !text))
+                }
+                return .success(out)
+            }
+        }
+    }
+
+    /// What is at a screen point: the app, the element and its ref. A window the privacy rules refuse gives the same answer for every
+    /// kind of refusal, and no ref.
+    package func elementAt(_ point: DesktopPoint) async -> Result<DesktopElementHit, Failure> {
+        guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
+        return await onQueue {
+            if let failure = self.ready() { return .failure(failure) }
+            let privateArea = Failure(message: Self.privateAreaText, refusedByPrivacy: true)
+            guard let pid = self.deps.ax.topWindowOwner(at: point), let app = self.deps.ax.runningApps().first(where: { $0.pid == pid }) else {
+                return .failure(Failure(message: "nothing is at that point."))
+            }
+            if self.checkApp(app) != nil { return .failure(privateArea) }
+            if let covering = self.deps.ax.screenWindows().first(where: {
+                $0.app.pid == pid && point.x >= $0.frame.x && point.x <= $0.frame.x + $0.frame.width && point.y >= $0.frame.y && point.y <= $0.frame.y + $0.frame.height
+            }), !self.windowAllowed(covering) { return .failure(privateArea) }
+            guard let hit = self.deps.ax.element(at: point, in: app), let node = self.deps.ax.attributes(of: hit) else {
+                return .failure(Failure(message: "no element is at that point in \(app.name)."))
+            }
+            let frame = self.deps.ax.frame(of: hit)
+            func ref() -> String? {
+                self.entries.first(where: { self.deps.ax.sameElement($0.value.element, hit) })?.key
+            }
+            var found = ref()
+            if found == nil, !node.isSecure {
+                // The element is not in a read yet: read the window it belongs to once, then look again.
+                let windows = self.deps.ax.windows(of: app)
+                if let window = windows.first(where: { $0.focused }) ?? windows.first, case .success = self.read(app: app, window: window, windows: []) {
+                    found = ref()
+                }
+            }
+            let name = node.isSecure ? "" : self.deps.clean(node.name ?? node.value ?? "")
+            return .success(DesktopElementHit(app: app.name, role: node.role, label: name, secure: node.isSecure, ref: node.isSecure ? nil : found, frame: frame))
+        }
+    }
+}
