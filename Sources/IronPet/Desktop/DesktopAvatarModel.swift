@@ -41,6 +41,8 @@ final class DesktopAvatarModel: ObservableObject {
     /// first and orbits the second while it thinks.
     @Published var petCenter = CGPoint(x: 100, y: 100)
     @Published var petHead = CGPoint(x: 100, y: 40)
+    /// The side of the pet the helper rests on. The x sits on its outer top corner.
+    @Published var side: DesktopHelperSide = .right
 
     /// The pointer rests on the avatar, so its x shows and the avatar holds its resting pose.
     @Published var closeHovered = false

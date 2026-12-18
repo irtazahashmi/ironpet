@@ -107,7 +107,8 @@ package enum DesktopCardPlacement {
     package static let gap = 8.0
     package static let margin = 8.0
 
-    package static func frame(size: (width: Double, height: Double), anchor pet: DesktopRect, target: DesktopRect?, screens: [DesktopRect]) -> DesktopRect {
+    package static func frame(size: (width: Double, height: Double), anchor pet: DesktopRect, target: DesktopRect?, screens: [DesktopRect],
+                              side: DesktopHelperSide = .right, pet avatarPet: DesktopRect? = nil) -> DesktopRect {
         let screen = screens.max { overlap($0, pet) < overlap($1, pet) } ?? screens.first
             ?? DesktopRect(x: pet.x - 400, y: pet.y - 400, width: 1600, height: 1000)
         func clamped(_ x: Double, _ y: Double) -> DesktopRect {
@@ -116,15 +117,18 @@ package enum DesktopCardPlacement {
             return DesktopRect(x: min(max(x, screen.x + margin), max(maxX, screen.x + margin)),
                                y: min(max(y, screen.y + margin), max(maxY, screen.y + margin)), width: size.width, height: size.height)
         }
-        // Beside the avatar first (right, left), then above and below, each kept on screen.
+        let beside = pet.y + pet.height / 2 - size.height / 2
+        let right = clamped(pet.x + pet.width + gap, beside)
+        let left = clamped(pet.x - size.width - gap, beside)
+        // Beside the avatar first (its own side, then the other), then above and below, each kept on screen.
         let candidates = [
-            clamped(pet.x + pet.width + gap, pet.y + pet.height / 2 - size.height / 2),
-            clamped(pet.x - size.width - gap, pet.y + pet.height / 2 - size.height / 2),
+            side == .right ? right : left,
+            side == .right ? left : right,
             clamped(pet.x + pet.width / 2 - size.width / 2, pet.y + pet.height + gap),
             clamped(pet.x + pet.width / 2 - size.width / 2, pet.y - size.height - gap),
         ]
         func cost(_ rect: DesktopRect) -> Double {
-            overlap(rect, pet) * 4 + (target.map { overlap(rect, $0) } ?? 0) * 1000
+            overlap(rect, pet) * 4 + (avatarPet.map { overlap(rect, $0) } ?? 0) * 4 + (target.map { overlap(rect, $0) } ?? 0) * 1000
         }
         return candidates.min { cost($0) < cost($1) } ?? candidates[0]
     }

@@ -37,6 +37,8 @@ final class DesktopAgentController {
 
     /// The pet's frame, to place the avatar and its card next to it.
     var petFrame: () -> CGRect = { .zero }
+    /// The pet's frame at the last placement of the helper, so a drag is noticed.
+    private var lastPetFrame = CGRect.null
     /// Opens Settings on the page with the model key.
     var openSettings: () -> Void = {}
     /// Why the pet must not listen right now ("a call", "a meeting recording"), or nil.
@@ -1081,13 +1083,28 @@ final class DesktopAgentController {
         }
         let companion = config().desktopControl.companion
         model.companion = companion
-        marker.setCompanion(companion, home: DesktopAvatarPanel.restingPoint(near: petFrame()))
+        let pet = petFrame()
+        let spot = avatar.spot(near: pet)
+        lastPetFrame = pet
+        marker.setCompanion(companion, home: DesktopAvatarPanel.restingPoint(of: spot))
         if !avatarLeaving {
             if dismissal.showsAvatar(look: model.look) { avatar.show(near: petFrame(), popped: false) } else { leaveAvatar() }
         }
         if let card = model.card, !avatarLeaving {
-            cardPanel.present(card, near: DesktopAvatarPanel.restingFrame(near: petFrame()), avoid: targetFrame)
+            cardPanel.present(card, near: Self.cgRect(spot.frame), side: spot.side, pet: pet, avoid: targetFrame)
         }
+    }
+
+    private static func cgRect(_ r: DesktopRect) -> CGRect { CGRect(x: r.x, y: r.y, width: r.width, height: r.height) }
+
+    /// The pet moved (a drag): the helper and its card follow. It never shows or hides anything and does nothing while the pet stands still.
+    func followPet(_ frame: CGRect) {
+        guard frame != lastPetFrame, avatar.isVisible || cardPanel.isVisible else { return }
+        lastPetFrame = frame
+        let spot = avatar.spot(near: frame)
+        if avatar.isVisible { avatar.place(near: frame) }
+        if cardPanel.isVisible { cardPanel.move(nearHelper: Self.cgRect(spot.frame), side: spot.side, pet: frame) }
+        marker.setCompanion(model.companion, home: DesktopAvatarPanel.restingPoint(of: spot))
     }
 
     private func noteTarget(_ highlight: DesktopHighlight?) {

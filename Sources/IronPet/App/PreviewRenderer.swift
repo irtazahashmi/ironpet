@@ -912,6 +912,14 @@ enum PreviewRenderer {
                            to: dir, "desktop-avatar-\(companion.rawValue)-\(look.rawValue)-hovered" + suffix, scheme: scheme)
                 }
             }
+            // The helper rests on either side of the pet, and the x sits on its outer top corner.
+            for side in [DesktopHelperSide.left, .right] {
+                let model = avatarModel(look: .listening, companion: .flame)
+                model.closeHovered = true
+                model.side = side
+                render(DesktopAvatarView(model: model, time: 0.3).frame(width: 90, height: 90).clipped().background(Color.gray.opacity(0.25)),
+                       to: dir, "desktop-avatar-hovered-\(side.rawValue)" + suffix, scheme: scheme)
+            }
             let cards: [(String, DesktopCard)] = [("approval", .approval("Send this to Nora?")), ("question", .question("Which Nora do you mean?")),
                                                   ("failure", .failure("There is no Anthropic key. Add one in Settings, under the built-in agent.", offersSettings: true))]
             for (name, card) in cards {

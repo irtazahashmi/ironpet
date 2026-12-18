@@ -161,12 +161,14 @@ struct DesktopAvatarView: View {
         }
         .buttonStyle(.plain)
         .accessibilityLabel("Stop and hide the helper")
-        .position(x: DesktopAvatarPose.rest.x + Self.closeOffset.width, y: DesktopAvatarPose.rest.y + Self.closeOffset.height)
+        .position(x: DesktopAvatarPose.rest.x + Self.closeOffset(for: model.side).width, y: DesktopAvatarPose.rest.y + Self.closeOffset(for: model.side).height)
     }
 
     static let closeDiameter: CGFloat = 16
-    /// The x's center relative to the avatar's resting spot.
-    static let closeOffset = CGSize(width: 14, height: -14)
+    /// The x's center relative to the avatar's resting spot: on the outer top corner, so it never lies over the pet.
+    static func closeOffset(for side: DesktopHelperSide) -> CGSize {
+        CGSize(width: side == .right ? 14 : -14, height: -14)
+    }
 
     /// The ring around the avatar. Its size, brightness and pulse rate follow the smoothed level. The avatar inside keeps its size.
     private func ringView(_ ring: DesktopAvatarRing, look: DesktopAvatarLook, date: Date) -> some View {
@@ -230,20 +232,20 @@ private final class DesktopAvatarHostingView: NSHostingView<DesktopAvatarView> {
 }
 
 /// The avatar's window: a click-through panel around the pet's side, left out of screenshots, hidden while the avatar is inside the pet.
-/// It takes the pointer only while the pointer rests inside `closeArea(near:)`, so the x on the avatar can be clicked.
+/// It takes the pointer only while the pointer rests inside `closeArea(of:)`, so the x on the avatar can be clicked.
 @MainActor
 final class DesktopAvatarPanel {
     private let panel: NSPanel
     private let model: DesktopAvatarModel
     private let host: NSHostingView<DesktopAvatarView>
     private var hideTask: Task<Void, Never>?
-    /// The pet's frame at the last `place`, for the hover test.
-    private var lastPet = CGRect.zero
+    /// Where the helper rests after the last `place`, for the hover test.
+    private(set) var spot: DesktopHelperSpot?
     /// Takes the pointer and shows the x while the pointer is inside the close area.
     private lazy var pointer = DesktopPointerArea(
         area: { [weak self] in
             guard let self, self.panel.isVisible, self.model.presentation != .hidden else { return nil }
-            return Self.closeArea(near: self.lastPet)
+            return self.spot.map { Self.closeArea(of: Self.rect($0.frame)) }
         },
         onChange: { [weak self] inside in self?.setHovered(inside) })
 
@@ -265,24 +267,28 @@ final class DesktopAvatarPanel {
         panel.contentView = host
     }
 
-    /// Where the avatar rests, in screen coordinates (AppKit, origin at the bottom left).
-    static func restingPoint(near pet: CGRect) -> CGPoint { CGPoint(x: pet.maxX + 4, y: pet.minY + 18) }
+    private static func rect(_ r: DesktopRect) -> CGRect { CGRect(x: r.x, y: r.y, width: r.width, height: r.height) }
 
-    /// The avatar's own frame at rest, for placing the card.
-    static func restingFrame(near pet: CGRect) -> CGRect {
-        let point = restingPoint(near: pet)
-        return CGRect(x: point.x - 20, y: point.y - 20, width: 40, height: 40)
+    /// Where the helper rests for a pet at `pet`: the side facing the middle of the pet's display, kept on that display.
+    func spot(near pet: CGRect) -> DesktopHelperSpot {
+        func rect(_ r: CGRect) -> DesktopRect { DesktopRect(x: r.minX, y: r.minY, width: r.width, height: r.height) }
+        return DesktopHelperPlacement.place(pet: rect(pet), screens: NSScreen.screens.map { rect($0.visibleFrame) }, current: spot?.side)
     }
 
-    /// Where the pointer shows the x: the avatar's resting frame grown by 8 pt on each side, 56 × 56 pt.
-    static func closeArea(near pet: CGRect) -> CGRect { restingFrame(near: pet).insetBy(dx: -8, dy: -8) }
+    /// Where the avatar rests, in screen coordinates (AppKit, origin at the bottom left).
+    static func restingPoint(of spot: DesktopHelperSpot) -> CGPoint { CGPoint(x: spot.centerX, y: spot.centerY) }
 
-    /// Puts the window at the pet's side. Called on each state change, never on a timer.
+    /// Where the pointer shows the x: the avatar's resting frame grown by 8 pt on each side, 56 × 56 pt.
+    static func closeArea(of resting: CGRect) -> CGRect { resting.insetBy(dx: -8, dy: -8) }
+
+    /// Puts the window at the pet's side. Called on each state change and while the pet moves.
     func place(near pet: CGRect) {
-        lastPet = pet
+        let spot = spot(near: pet)
+        self.spot = spot
+        model.side = spot.side
         // The area moved with the pet: the hover is tested again against the new one.
         pointer.update()
-        let rest = Self.restingPoint(near: pet)
+        let rest = Self.restingPoint(of: spot)
         let size = DesktopAvatarPose.windowSize
         let origin = CGPoint(x: rest.x - DesktopAvatarPose.rest.x, y: rest.y - (size.height - DesktopAvatarPose.rest.y))
         panel.setFrameOrigin(origin)

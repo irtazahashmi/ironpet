@@ -503,6 +503,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 guard let self else { return }
                 self.pet.tick()
                 self.bubblePanel.follow(self.pet.panel.frame)
+                self.desktopAgent?.followPet(self.pet.panel.frame)
                 self.bubblePanel.isSuppressed = self.pet.suppressesBubbles
             }
         })

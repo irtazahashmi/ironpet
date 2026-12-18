@@ -274,6 +274,26 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertEqual(DesktopCardPlacement.overlap(moved, target), 0, "never covers the target")
     }
 
+    // S77
+    func testTheCardOpensOnTheHelpersSideAndNeverOverThePet() async {
+        let screen = DesktopRect(x: 0, y: 0, width: 1440, height: 900)
+        let pet = DesktopRect(x: 1100, y: 200, width: 120, height: 120)
+        let helper = DesktopRect(x: 1076, y: 198, width: 40, height: 40)
+        let size = (width: 340.0, height: 110.0)
+        let left = DesktopCardPlacement.frame(size: size, anchor: helper, target: nil, screens: [screen], side: .left, pet: pet)
+        XCTAssertEqual(left.x + left.width, helper.x - DesktopCardPlacement.gap, accuracy: 0.5, "left of the helper")
+        XCTAssertEqual(DesktopCardPlacement.overlap(left, pet), 0)
+        // With no room on the helper's side the card goes elsewhere, never over the pet.
+        let cramped = DesktopRect(x: 0, y: 0, width: 520, height: 900)
+        let tight = DesktopCardPlacement.frame(size: size, anchor: DesktopRect(x: 340, y: 198, width: 40, height: 40), target: nil,
+                                               screens: [cramped], side: .right, pet: DesktopRect(x: 220, y: 200, width: 120, height: 120))
+        XCTAssertEqual(DesktopCardPlacement.overlap(tight, DesktopRect(x: 220, y: 200, width: 120, height: 120)), 0)
+        // The defaults keep today's result.
+        let anchor = DesktopRect(x: 300, y: 300, width: 40, height: 40)
+        XCTAssertEqual(DesktopCardPlacement.frame(size: size, anchor: anchor, target: nil, screens: [screen]),
+                       DesktopCardPlacement.frame(size: size, anchor: anchor, target: nil, screens: [screen], side: .right, pet: nil))
+    }
+
     func testTheCardStaysOnTheSecondDisplayWithTheAvatar() async {
         let main = DesktopRect(x: 0, y: 0, width: 1440, height: 900), second = DesktopRect(x: 1440, y: 0, width: 1920, height: 1080)
         let pet = DesktopRect(x: 3200, y: 900, width: 120, height: 120)

@@ -92,6 +92,9 @@ final class DesktopCardPanel {
     /// The card on show, so the view can be built again when the hover changes, without the controller.
     private var current = DesktopCard.question("")
     private var closeHovered = false
+    /// What the last `present` placed the card by, so `move` can place it again without a new render.
+    private var lastSize = CGSize.zero
+    private var lastAvoid: CGRect?
     /// The card always takes clicks, so its area only shows the x.
     private lazy var pointer = DesktopPointerArea(
         area: { [weak self] in
@@ -125,20 +128,33 @@ final class DesktopCardPanel {
     }
 
     /// Shows `card` beside the avatar, never over `avoid` (the target's frame, Cocoa coordinates), on the avatar's display.
-    func present(_ card: DesktopCard, near avatar: CGRect, avoid: CGRect? = nil) {
+    func present(_ card: DesktopCard, near avatar: CGRect, side: DesktopHelperSide = .right, pet: CGRect? = nil, avoid: CGRect? = nil) {
         fading = false
         panel.animator().alphaValue = 1
         panel.alphaValue = 1
         current = card
         render()
         host.layoutSubtreeIfNeeded()
-        let size = host.fittingSize
-        func rect(_ r: CGRect) -> DesktopRect { DesktopRect(x: r.minX, y: r.minY, width: r.width, height: r.height) }
-        let frame = DesktopCardPlacement.frame(size: (size.width, size.height), anchor: rect(avatar), target: avoid.map(rect),
-                                               screens: NSScreen.screens.map { rect($0.visibleFrame) })
-        panel.setFrame(CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height), display: true)
+        lastSize = host.fittingSize
+        lastAvoid = avoid
+        panel.setFrame(frame(near: avatar, side: side, pet: pet), display: true)
         panel.orderFrontRegardless()
         pointer.start()
+    }
+
+    /// Moves the card with the helper, keeping its size. It renders nothing and never shows or hides the card.
+    func move(nearHelper avatar: CGRect, side: DesktopHelperSide, pet: CGRect) {
+        guard panel.isVisible, lastSize != .zero else { return }
+        let target = frame(near: avatar, side: side, pet: pet)
+        if target != panel.frame { panel.setFrame(target, display: true) }
+        pointer.update()
+    }
+
+    private func frame(near avatar: CGRect, side: DesktopHelperSide, pet: CGRect?) -> CGRect {
+        func rect(_ r: CGRect) -> DesktopRect { DesktopRect(x: r.minX, y: r.minY, width: r.width, height: r.height) }
+        let frame = DesktopCardPlacement.frame(size: (lastSize.width, lastSize.height), anchor: rect(avatar), target: lastAvoid.map(rect),
+                                               screens: NSScreen.screens.map { rect($0.visibleFrame) }, side: side, pet: pet.map(rect))
+        return CGRect(x: frame.x, y: frame.y, width: frame.width, height: frame.height)
     }
 
     /// The x: hides the card at once, with no fade, and tells the model. The controller only drops the card; nothing else stops.
