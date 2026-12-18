@@ -14,14 +14,14 @@
 
 A little assistant that lives on your device, with a pet that can run your agents. Ghost, a chibi direwolf in a Night's Watch cloak, floats above your windows, remembers what matters, keeps an inbox, reacts to what Cursor and Claude Code are doing, and opens a chat where you can type, dictate or show him your screen at your desk, or from the iPhone app when you're away from it.
 
-<p align="center"><a href="https://ironpet.ai/videos/intro.mp4"><img src="docs/readme/intro-video.jpg" width="720" alt="Play the ironpet intro video, 53 seconds with voiceover"></a></p>
+<p align="center"><a href="https://ironpet.ai/videos/intro.mp4"><img src="docs/readme/intro-video.jpg" width="720" alt="Play the ironpet preview video, 24 seconds"></a></p>
 
 <p align="center"><a href="https://ironpet.ai/docs/pets/"><img src="docs/readme/pets-and-dream-pet.png" width="760" alt="The six pets waving: Ghost the direwolf, Mochi the mint wolf, a hamster, a panda, a bunny and a cat, next to a question mark for your dream pet, which your pet can draw for you"></a></p>
 
 ## What it does
 
 - **Watches your agents.** Cursor, Claude Code, Codex, Gemini CLI, GitHub Copilot and Pi report to Ghost through hooks. He shows the most urgent state with a count badge, sums up what each agent did, and a click jumps to its terminal tab or editor. [Agents](https://ironpet.ai/docs/agents/)
-- **Chat.** <kbd>⌥⌘G</kbd> or a click on Ghost opens a chat with any coding agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com), in your current project. Edits and commands wait for **Allow / Deny**. No coding agent on your Mac? The built-in agent runs with your own model API key. [Chat](https://ironpet.ai/docs/chat/)
+- **Chat.** <kbd>⌥⌘G</kbd> or a click on Ghost opens a chat with any coding agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com), in your current project. Edits and commands wait for **Allow / Deny**. No coding agent on your Mac? Sign in with your Claude or ChatGPT account, or use the built-in agent with your own model API key. [Chat](https://ironpet.ai/docs/chat/)
 - **Writes for you.** Press <kbd>⌃⌥R</kbd> in any message field and Ghost writes the reply there, in the tone of the app, or rewrites what you selected. It learns your writing rules per app or website from what you send and how you edit its drafts. [Fill this field](https://ironpet.ai/docs/using-ironpet/#fill-this-field)
 - **Voice.** Dictate into the chat or any app, hear replies read aloud, or press <kbd>⌃⇧V</kbd> or say "Hey Ghost" and talk to the chat, all on models that run on your Mac or on a speech server you choose. [Voice](https://ironpet.ai/docs/voice/)
 - **Screen help.** Ask about the front window or a region you drag, and, if you turn it on, let agents search what was on your screen or operate other apps. [Screen help](https://ironpet.ai/docs/screen/), [Desktop control](https://ironpet.ai/docs/desktop/)
@@ -31,7 +31,7 @@ A little assistant that lives on your device, with a pet that can run your agent
 - **Inbox and dashboards.** Action items from meetings and what watchers find wait in the Inbox; ask Ghost for a small dashboard and it appears in the sidebar. [Inbox](https://ironpet.ai/docs/inbox/), [Dashboards](https://ironpet.ai/docs/dashboards/)
 - **Meetings.** Record calls, or a meeting in the room on your Mac or iPhone, and get a transcript and summary with speakers recognised on your Mac. [Meetings](https://ironpet.ai/docs/meetings/)
 - **Connections.** Sign in to Composio once and every agent can use Gmail, Calendar, Slack and your other apps. [Connections](https://ironpet.ai/docs/connections/)
-- **Several pets, iPhone and Telegram.** Add pets that each run a chat of their own, and reach your pet from the [iPhone app](https://apps.apple.com/us/app/ironpet/id6837698861) or a Telegram bot. [Pets](https://ironpet.ai/docs/pets/), [iPhone](https://ironpet.ai/docs/iphone/), [Telegram](https://ironpet.ai/docs/telegram/)
+- **Several pets, iPhone, Apple Watch, desktop and Telegram.** Add pets that each run a chat of their own, and reach your pet from the [iPhone](https://apps.apple.com/us/app/ironpet/id6837698861) and Apple Watch app, the [Windows](https://ironpet.ai/docs/windows/) and [Linux](https://ironpet.ai/docs/linux/) desktop apps, or a Telegram bot. [Pets](https://ironpet.ai/docs/pets/), [iPhone](https://ironpet.ai/docs/iphone/), [Telegram](https://ironpet.ai/docs/telegram/)
 
 Voice, screen capture, desktop control, meetings, connections, the iPhone API and Telegram stay off until you turn them on. See [Privacy](https://ironpet.ai/docs/privacy/) and [SECURITY.md](SECURITY.md).
 
@@ -66,13 +66,13 @@ cd ironpet
 ./scripts/install.sh
 ```
 
-ironpet needs macOS 14 or later, and an agent: one you already have signed in, such as Claude Code, Cursor, Codex or Gemini CLI, or the built-in agent with an Anthropic, OpenAI or OpenRouter API key. Building also needs the Xcode command line tools, Bun and npm. [Getting started](https://ironpet.ai/docs/getting-started/) has the full requirements, the permissions macOS asks for, and what the onboarding window sets up. [Uninstall](https://ironpet.ai/docs/uninstall/) explains how to remove it.
+ironpet needs macOS 14 or later, and an agent: one you already have signed in, such as Claude Code, Cursor, Codex or Gemini CLI, a Claude or ChatGPT account you sign in to in-app, or the built-in agent with an Anthropic, OpenAI or OpenRouter API key. Building also needs the Xcode command line tools, Bun and npm. [Getting started](https://ironpet.ai/docs/getting-started/) has the full requirements, the permissions macOS asks for, and what the onboarding window sets up. [Uninstall](https://ironpet.ai/docs/uninstall/) explains how to remove it. On Windows, grab the unsigned zip from [GitHub Releases](https://github.com/irtazahashmi/ironpet/releases) ([Windows](https://ironpet.ai/docs/windows/), [Linux](https://ironpet.ai/docs/linux/)).
 
-### On your iPhone
+### On your iPhone and Apple Watch
 
 <a href="https://apps.apple.com/us/app/ironpet/id6837698861"><img src="web/public/app-store-badge.svg" height="40" alt="Download ironpet on the App Store"></a>
 
-Approve agent commands, chat with your pet, use voice mode and clear your Inbox away from your desk. The app pairs with ironpet on your Mac in Settings → Devices and talks only to it, over your Wi-Fi or Tailscale, with no ironpet cloud or account. It needs iOS 17 or later; **Try the demo** shows every tab with sample data before you pair. [iPhone](https://ironpet.ai/docs/iphone/)
+Approve agent commands, chat with your pet, use voice mode, record meetings and clear your Inbox away from your desk. The app pairs with one or more Macs in Settings → Devices over your Wi-Fi or Tailscale to sync chats, Inbox, Memory, meetings and dashboards, or runs on its own with the built-in phone agent and your own API key, with no ironpet cloud or account. It also includes an Apple Watch companion for voice chat, tool approvals and a complication. It needs iOS 17 or later; **Try the demo** shows every tab with sample data before you pair. [iPhone](https://ironpet.ai/docs/iphone/)
 
 ## How it works
 
