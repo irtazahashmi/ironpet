@@ -893,4 +893,20 @@ final class SpokenMessageRecorderTests: XCTestCase {
         job.state = .running
         XCTAssertNil(SpokenMessageController.update(for: job))
     }
+
+    /// S102: a handed-over request is answered by the chat's spoken turn. The recorder is idle then, so the turn's end and the
+    /// reply being read cannot make `voiceModeActive()` true and turn desktop mode off.
+    func testAHandedOverSpokenTurnLeavesAnIdleRecorderIdle() async {
+        XCTAssertFalse(recorder.isActive)
+        recorder.speechEnded()
+        recorder.turnEnded(failed: false)
+        XCTAssertFalse(recorder.isActive, "the reply is read, the turn ends")
+        recorder.speechEnded()
+        recorder.turnEnded(failed: false)
+        await settle()
+        XCTAssertFalse(recorder.isActive)
+        XCTAssertFalse(mic.started, "no microphone was opened")
+        XCTAssertEqual(started, 0)
+        XCTAssertEqual(ended, 0)
+    }
 }

@@ -43,6 +43,20 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertEqual(mode.quiet("a locked screen"), .off("a locked screen"))
     }
 
+    /// S101, the proof of the cause: the app polls the microphone every 0.5 s and today's rule turns the mode off on the first poll
+    /// that names a call, so any app that holds the input for one poll ends desktop mode.
+    func testTodaysRuleTurnsTheModeOffOnTheFirstPollThatSeesACall() async {
+        var mode = DesktopMode()
+        mode.turnOn()
+        let polls: [String?] = [nil, nil, "a call", nil, nil]
+        var offAt: Int?
+        for (index, reason) in polls.enumerated() where offAt == nil {
+            if case .off = mode.quiet(reason) { offAt = index }
+        }
+        XCTAssertEqual(offAt, 2, "one poll that sees an app holding the microphone is enough, which is the bug")
+        XCTAssertFalse(mode.isOn)
+    }
+
     func testOneEscStopsTheTaskAndTwoTurnTheModeOff() async {
         var mode = DesktopMode()
         mode.turnOn()
