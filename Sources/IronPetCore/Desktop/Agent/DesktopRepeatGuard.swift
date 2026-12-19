@@ -10,7 +10,14 @@ package struct DesktopRepeatGuard {
     package static let dragRefusal = "The same drag already had no effect. Do not repeat it: try another way, such as opening the item and changing it in its editor, an element action or a menu, or tell the user you could not."
     package static let clickRefusal = "The same click already had no effect. Do not repeat it: try another way, such as opening the item and changing it in its editor, an element action or a menu, or tell the user you could not."
 
+    /// How many times the same key presses may change nothing before the next try is refused.
+    package static let keyTries = 2
+    package static let keyRefusal = "The same key presses already changed nothing on the screen. Do not repeat them: the focus may be elsewhere. Click the list or the area first, try another key, or scroll with the scroll tool, or tell the user you could not."
+    package static let scrollRefusal = "The same scroll already changed nothing on the screen. Do not repeat it: try another way, such as a key press after clicking the list, a scroll area id, or a search field, or tell the user you could not."
+
     private enum Spot: Equatable {
+        case keys(String)
+        case scroll(String)
         case drag(from: DesktopPoint, to: DesktopPoint, path: [DesktopPoint])
         case ids(from: Int, to: Int)
         case click(DesktopPoint)
@@ -31,6 +38,8 @@ package struct DesktopRepeatGuard {
             return close(f1, f2) && close(t1, t2) && p1.count == p2.count && zip(p1, p2).allSatisfy { close($0, $1) }
         case (.ids(let f1, let t1), .ids(let f2, let t2)): return f1 == f2 && t1 == t2
         case (.click(let p1), .click(let p2)): return close(p1, p2)
+        case (.keys(let k1), .keys(let k2)): return k1 == k2
+        case (.scroll(let s1), .scroll(let s2)): return s1 == s2
         default: return false
         }
     }
@@ -57,6 +66,15 @@ package struct DesktopRepeatGuard {
             return nil
         case "click_at":
             return point(call, "x", "y").map { .click($0) }
+        case "key":
+            let list = (call.args["sequence"] as? [Any])?.map { "\($0)".lowercased() } ?? []
+            let combo = (call.args["combo"] as? String)?.lowercased()
+            return .keys(list.isEmpty ? (combo ?? "") : list.joined(separator: ","))
+        case "scroll":
+            let direction = (call.args["direction"] as? String)?.lowercased() ?? ""
+            let amount = DesktopToolCall.number(call.args["amount"]) ?? 1
+            let area = DesktopToolCall.int(call.args["id"]).map(String.init) ?? "main"
+            return .scroll("\(direction) \(amount) \(area)")
         default:
             return nil
         }
@@ -64,8 +82,17 @@ package struct DesktopRepeatGuard {
 
     /// The refusal for this call, or nil when it may run.
     package func check(_ call: DesktopToolCall) -> String? {
-        guard let spot = Self.spot(of: call), failed.contains(where: { Self.matches($0, spot) }) else { return nil }
-        return call.name == "drag" ? Self.dragRefusal : Self.clickRefusal
+        guard let spot = Self.spot(of: call) else { return nil }
+        // A key sequence may be repeated on purpose (a game move), so it is refused only after it changed nothing twice (S579).
+        let needed: Int
+        if case .keys = spot { needed = Self.keyTries } else { needed = 1 }
+        guard failed.filter({ Self.matches($0, spot) }).count >= needed else { return nil }
+        switch call.name {
+        case "drag": return Self.dragRefusal
+        case "key": return Self.keyRefusal
+        case "scroll": return Self.scrollRefusal
+        default: return Self.clickRefusal
+        }
     }
 
     /// The Helper log line for a refusal.
@@ -76,15 +103,26 @@ package struct DesktopRepeatGuard {
         case .drag(let from, let to, _)?: route = "\(shown(from.x)),\(shown(from.y)) to \(shown(to.x)),\(shown(to.y))"
         case .ids(let from, let to)?: route = "element \(from) to element \(to)"
         case .click(let at)?: route = "\(shown(at.x)),\(shown(at.y))"
+        case .keys(let keys)?: route = keys.count > 40 ? String(keys.prefix(40)) + "..." : keys
+        case .scroll(let scroll)?: route = scroll
         case nil: route = ""
         }
-        return call.name == "drag" ? "Refused a repeat of a drag that had no effect (\(route))" : "Refused a repeat of a click that had no effect (\(route))"
+        switch call.name {
+        case "drag": return "Refused a repeat of a drag that had no effect (\(route))"
+        case "key": return "Refused a repeat of key presses that had no effect (\(route))"
+        case "scroll": return "Refused a repeat of a scroll that had no effect (\(route))"
+        default: return "Refused a repeat of a click that had no effect (\(route))"
+        }
     }
 
     /// The call ran and did nothing: a drag whose check said so, or a click after which the screen stayed the same.
     package mutating func noteNoEffect(_ call: DesktopToolCall) {
-        guard let spot = Self.spot(of: call), !failed.contains(where: { Self.matches($0, spot) }) else { return }
-        failed.append(spot)
+        guard let spot = Self.spot(of: call) else { return }
+        if case .keys = spot {
+            failed.append(spot)  // counted: the same keys are refused from the second miss on
+        } else if !failed.contains(where: { Self.matches($0, spot) }) {
+            failed.append(spot)
+        }
     }
 
     /// Another action changed the screen, so a repeat may now do something.

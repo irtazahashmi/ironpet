@@ -101,6 +101,29 @@ final class DesktopRepeatGuardTests: XCTestCase {
         XCTAssertNil(guardrail.check(drag(100, 200, 100, 200)), "a click does not refuse a drag")
     }
 
+    /// Found by the benchmark (test 4): fourteen steps in a row pressed page down twenty times, and the list never moved.
+    func testAKeyOrAScrollThatChangedNothingIsRefusedWhenRepeatedUnchanged() {
+        func keys(_ combos: [String]) -> DesktopToolCall { DesktopToolCall(name: "key", args: ["sequence": combos]) }
+        let pages = Array(repeating: "pagedown", count: 20)
+        var guardrail = DesktopRepeatGuard()
+        XCTAssertNil(guardrail.check(keys(pages)))
+        guardrail.noteNoEffect(keys(pages))
+        XCTAssertNil(guardrail.check(keys(pages)), "one miss is allowed: a game may repeat a move (S579)")
+        guardrail.noteNoEffect(keys(pages))
+        XCTAssertEqual(guardrail.check(keys(pages)), DesktopRepeatGuard.keyRefusal)
+        XCTAssertNil(guardrail.check(keys(["pageup"])), "another key is another call")
+        XCTAssertNil(guardrail.check(keys(Array(repeating: "pagedown", count: 10))), "another count is another call")
+        XCTAssertEqual(guardrail.check(DesktopToolCall(name: "key", args: ["combo": "pagedown", "sequence": pages])), DesktopRepeatGuard.keyRefusal)
+        let scroll = DesktopToolCall(name: "scroll", args: ["direction": "down", "amount": 20])
+        guardrail.noteNoEffect(scroll)
+        XCTAssertEqual(guardrail.check(DesktopToolCall(name: "scroll", args: ["direction": "down", "amount": 20])), DesktopRepeatGuard.scrollRefusal)
+        XCTAssertNil(guardrail.check(DesktopToolCall(name: "scroll", args: ["direction": "up", "amount": 20])))
+        XCTAssertNil(guardrail.check(DesktopToolCall(name: "scroll", args: ["direction": "down", "amount": 20, "id": 3])), "another scroll area")
+        guardrail.screenChanged()
+        XCTAssertNil(guardrail.check(keys(pages)))
+        XCTAssertNil(guardrail.check(scroll))
+    }
+
     func testTheUserSpeakingOrTheScreenChangingLiftsTheGuard() {
         var guardrail = DesktopRepeatGuard()
         guardrail.noteNoEffect(drag(1, 2, 3, 4))

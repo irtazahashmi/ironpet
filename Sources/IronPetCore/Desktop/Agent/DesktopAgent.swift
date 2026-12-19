@@ -1663,7 +1663,7 @@ package final class DesktopAgent {
         let acting = calls
         if !acting.isEmpty, pictureChanged == true || tree != lastTreeShown { endGuard.screenChanged() }
         if let pictureChanged, !pictureChanged, tree == lastTreeShown {
-            for call in acting where call.name == "click_at" { repeatGuard.noteNoEffect(call) }
+            for call in acting where ["click_at", "key", "scroll"].contains(call.name) { repeatGuard.noteNoEffect(call) }
         } else if pictureChanged == true, !acting.contains(where: { $0.name == "drag" }) {
             repeatGuard.screenChanged()
         }
