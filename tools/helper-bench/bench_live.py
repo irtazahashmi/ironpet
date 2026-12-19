@@ -58,6 +58,13 @@ def front_name(text):
     return first.partition("=")[2].strip().strip('"') or None
 
 
+def fixture_binary_path(data, here):
+    """The fixture's executable: inside its app bundle when `bundle_fixture.sh` made one (the helper only controls apps that have a bundle id),
+    else the bare release binary."""
+    bundled = os.path.join(data, "Bench Fixture.app", "Contents", "MacOS", "BenchFixture")
+    return bundled if os.path.exists(bundled) else os.path.join(here, "fixture", ".build", "release", "BenchFixture")
+
+
 def log_text(rows):
     """The newest Helper log row as plain lines: the words, each action, each step, the cost, the ending and the answer."""
     if not rows:
@@ -171,7 +178,7 @@ class Live:
             return {"locked": False, "onConsole": False}
 
     def fixture_binary(self):
-        return os.path.join(HERE, "fixture", ".build", "release", "BenchFixture")
+        return fixture_binary_path(DATA, HERE)
 
     def requirement_ok(self):
         app = self.facts.get("BENCH_APP_PATH", "")

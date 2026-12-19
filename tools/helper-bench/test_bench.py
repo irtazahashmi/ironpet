@@ -617,6 +617,16 @@ class LogTextTests(unittest.TestCase):
         self.assertEqual(bench_live.log_text([]), "")
 
 
+class FixtureBundleTests(unittest.TestCase):
+    def test_the_fixture_runs_from_its_app_bundle_when_there_is_one(self):  # S652
+        data = tmp()
+        self.assertTrue(bench_live.fixture_binary_path(data, "/repo").endswith("/repo/fixture/.build/release/BenchFixture"))
+        bundle = os.path.join(data, "Bench Fixture.app", "Contents", "MacOS")
+        os.makedirs(bundle)
+        open(os.path.join(bundle, "BenchFixture"), "w").close()
+        self.assertEqual(bench_live.fixture_binary_path(data, "/repo"), os.path.join(bundle, "BenchFixture"))
+
+
 class FrontAppTests(unittest.TestCase):
     def test_the_name_is_read_from_the_old_and_the_macos_27_lsappinfo_layouts(self):  # S654
         new = '"IronPet Bench" ASN:0x0-0x5f83f7e: (in front) \n    bundleID=[ NULL ] \n    bundle path=[ NULL ] \n'

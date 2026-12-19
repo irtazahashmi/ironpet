@@ -35,7 +35,11 @@ Without the Calendar grant the preflight prints a `[warn]` line that says so, an
 ```
 python3 tools/helper-bench/bench.py --setup-chrome
 python3 tools/helper-bench/bench.py --make-wavs
+buildslot -- swift build -c release --package-path tools/helper-bench/fixture
+tools/helper-bench/bundle_fixture.sh
 ```
+
+`bundle_fixture.sh` wraps the fixture's binary in `~/.local/share/ironpet-bench/Bench Fixture.app` with the bundle id `dev.ironpet.bench.fixture`. The helper treats an app without a bundle id as one it cannot control, so a bare binary shows as "Front: none" and `open_app` finds nothing. The runner starts the fixture from the bundle when it exists.
 
 `--setup-chrome` writes Chrome's bench data folder (`~/.local/share/ironpet-bench/chrome`) with two profiles, Bench A (Profile 1) and Bench B (Profile 2), and no sign-in. It can be run again and then changes nothing. Chrome is only ever started with `--user-data-dir` set to that folder and `--remote-debugging-port=9333`, never with your own data.
 
