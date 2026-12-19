@@ -17,6 +17,8 @@ struct BenchDesktopRoutes {
     /// Sets what the run needs per test: `taskLimitDollars`, `effort` and `effortMax`. Returns the values now in force.
     var configure: ([String: Any]) -> [String: Any] = { _ in [:] }
     var keyLoaded: () -> Bool = { false }
+    /// The Helper log's newest rows as plain text fields, for the runner's checks. Holds no key.
+    var log: () -> [[String: Any]] = { [] }
     /// Test 9 reads the Calendar event through EventKit in this app, which needs its own Calendar access, not Screen Recording.
     var calendarEvent: (String) -> [String: Any] = { BenchCalendar.event(titled: $0) }
     var permissions: () -> [String: Any] = { BenchPermissions.current() }
@@ -46,6 +48,8 @@ struct BenchDesktopRoutes {
             var result = state()
             result["ok"] = true
             return Self.encode(result)
+        case ("GET", "/test/desktop/log"):
+            return Self.encode(["ok": true, "rows": log()])
         case ("POST", "/test/desktop/answer"):
             answer(body["yes"] as? Bool ?? false)
             return Self.encode(["ok": true])

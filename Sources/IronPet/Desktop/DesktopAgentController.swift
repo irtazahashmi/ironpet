@@ -2237,6 +2237,7 @@ extension DesktopAgentController {
             "card": model.card.map { String(describing: $0.kind) } ?? "none",
             "chip": agent.currentTask != nil,
             "effort": agent.currentEffort.rawValue,
+            "cardText": model.card?.text ?? "",
         ]
     }
 }

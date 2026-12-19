@@ -58,6 +58,16 @@ def front_name(text):
     return first.partition("=")[2].strip().strip('"') or None
 
 
+def log_text(rows):
+    """The newest Helper log row as plain lines: the words, each action, each step, the cost, the ending and the answer."""
+    if not rows:
+        return ""
+    row = rows[0]
+    lines = [row.get("words", "")] + list(row.get("actions", [])) + list(row.get("steps", []))
+    lines += [row.get("cost", ""), row.get("ending", ""), row.get("answer", "")]
+    return "\n".join(line for line in lines if line)
+
+
 class LiveApp:
     """The bench copy of the app. Every call goes to 127.0.0.1 on the port the app wrote to its root."""
 
@@ -80,6 +90,7 @@ class LiveApp:
 
     def permissions(self): return self._call("GET", "/test/desktop/permissions")
     def state(self): return self._call("GET", "/test/desktop/state")
+    def log(self): return self._call("GET", "/test/desktop/log").get("rows", [])
     def hear(self, text): self._call("POST", "/test/desktop/hear", {"text": text})
     def hear_wav(self, path): self._call("POST", "/test/desktop/hear-wav", {"path": path})
     def answer(self, yes): self._call("POST", "/test/desktop/answer", {"yes": yes})
@@ -253,16 +264,11 @@ class Live:
             return {}
 
     def helper_log(self, start, end):
-        """The Helper log's rows for the test's window, from the bench root's activity table."""
-        import sqlite3
+        """The Helper log's newest row, from the app's own log route: the helper keeps its log in memory, not in the activity table."""
         try:
-            connection = sqlite3.connect(f"file:{os.path.join(self.root, 'ironpet.db')}?mode=ro", uri=True, timeout=2)
-            rows = connection.execute("SELECT title, detail FROM activity_events WHERE kind LIKE 'desktop%' AND at >= ? AND at <= ? ORDER BY at",
-                                      (start, end)).fetchall()
-            connection.close()
-        except sqlite3.Error:
+            return log_text(self.app.log())
+        except (OSError, ValueError, urllib.error.URLError):
             return ""
-        return "\n".join(f"{title} {detail}" for title, detail in rows)
 
     def page(self, needle):
         for target in cdp.pages(bench_chrome.DEBUG_PORT):

@@ -520,6 +520,17 @@ class RequirementTests(unittest.TestCase):
         self.assertFalse(self.live("designated => identifier \"other\"\n", "").requirement_ok())
 
 
+class LogTextTests(unittest.TestCase):
+    def test_the_newest_helper_log_row_becomes_the_text_the_checks_read(self):  # S657
+        rows = [{"words": "click Blue", "ending": "Done", "actions": ["click Blue"], "steps": ["effort high (set by the model)"],
+                 "cost": "Cost so far about $0.02 (estimate)", "answer": "done"}, {"words": "older", "ending": "Failed"}]
+        text = bench_live.log_text(rows)
+        self.assertIn("effort high (set by the model)", text)
+        self.assertIn("click Blue", text)
+        self.assertNotIn("older", text)
+        self.assertEqual(bench_live.log_text([]), "")
+
+
 class FrontAppTests(unittest.TestCase):
     def test_the_name_is_read_from_the_old_and_the_macos_27_lsappinfo_layouts(self):  # S654
         new = '"IronPet Bench" ASN:0x0-0x5f83f7e: (in front) \n    bundleID=[ NULL ] \n    bundle path=[ NULL ] \n'

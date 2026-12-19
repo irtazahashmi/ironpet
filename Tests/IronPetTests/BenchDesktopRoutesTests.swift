@@ -40,6 +40,17 @@ final class BenchDesktopRoutesTests: XCTestCase {
         XCTAssertTrue(["none", "failure", "notice", "task", "question", "approval"].contains(controller.benchState()["card"] as? String ?? ""))
     }
 
+    func testTheLogRouteReturnsTheHelperLogRowsAndTheStateNamesTheCardText() {
+        var routes = BenchDesktopRoutes(enabled: true)
+        routes.log = { [["words": "click Blue", "ending": "Done", "actions": ["click"], "steps": ["step 1"], "answer": "ok"]] }
+        let reply = json(routes.handle(method: "GET", path: "/test/desktop/log", body: [:]))
+        XCTAssertEqual(reply["ok"] as? Bool, true)
+        let rows = reply["rows"] as? [[String: Any]] ?? []
+        XCTAssertEqual(rows.first?["words"] as? String, "click Blue")
+        let controller = DesktopAgentController(screen: NullScreen(), keys: { BuiltinAgentKeys(store: UnsupportedSecretStore()) }, config: { Config() })
+        XCTAssertEqual(controller.benchState()["cardText"] as? String, "")
+    }
+
     func testHearWavReadsTheFileAndRefusesAWrongFormat() throws {
         var samples: [Float] = []
         var routes = BenchDesktopRoutes(enabled: true)

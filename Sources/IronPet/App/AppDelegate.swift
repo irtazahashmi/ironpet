@@ -1363,6 +1363,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         routes.answer = { [weak self] yes in self?.desktopAgent?.benchAnswer(yes) }
         routes.stop = { [weak self] in self?.desktopAgent?.stop("bench", by: .shortcut) }
         routes.keyLoaded = { [weak self] in self?.benchKeyLoaded ?? false }
+        routes.log = { [weak self] in
+            (self?.api?.desktop?.helperLog() ?? []).prefix(5).map { row in
+                ["words": row.words, "ending": row.ending, "actions": row.actions, "steps": row.steps, "cost": row.cost ?? "", "answer": row.answer ?? ""]
+            }
+        }
         routes.configure = { body in
             ConfigStore.shared.update { config in
                 if let dollars = (body["taskLimitDollars"] as? NSNumber)?.doubleValue {
