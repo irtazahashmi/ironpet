@@ -502,6 +502,13 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("idle_after_s", result["timings"])
         self.assertNotIn("request", json.dumps(result))
 
+    def test_a_failed_result_keeps_what_was_observed_for_the_report(self):
+        self.live.fixture = {"posts": 0, "renamedTo": None}
+        result = self.runner.run_test(BY_ID[14], 1)
+        self.assertNotEqual(result["score"], "pass")
+        self.assertIn("observed", result)
+        self.assertIn("posts", result["observed"])
+
     def test_test_25_sends_its_request_as_typed_text_and_only_the_esc_stops_it(self):
         # With a "wav" entry the runner sent the word "stop" as the request, and the 30-step task never started (round 1e).
         self.assertEqual(BY_ID[25]["wav"].get("as"), "stop", "the WAV is the spoken stop, never the request")
