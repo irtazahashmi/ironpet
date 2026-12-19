@@ -102,6 +102,16 @@ final class DesktopFastPathTests: XCTestCase {
         XCTAssertTrue(DesktopFastPath.isTypeCommand("Type hello"))
     }
 
+    func testATypeRequestThatNamesAFieldGoesToTheModelInsteadOfTypingTheWholeSentence() async {
+        // "type hello bench in the name field" must not type "hello bench in the name field": the model finds the field and types the text.
+        XCTAssertNil(parse("type hello bench in the name field"))
+        XCTAssertNil(parse("Type my address into the search box."))
+        XCTAssertNil(parse("type dark mode in the text field"))
+        // A sentence that only has "in" or "field" as part of the text still types as spoken.
+        XCTAssertEqual(parse("type meet me in the park")?.first?.args["text"] as? String, "meet me in the park")
+        XCTAssertEqual(parse("type the football field is wet")?.first?.args["text"] as? String, "the football field is wet")
+    }
+
     func testTheFillerSettingAppliesToTheTypedText() async {
         fast.removesFillers = { false }
         XCTAssertEqual(parse("type uh hello")?.first?.args["text"] as? String, "uh hello")

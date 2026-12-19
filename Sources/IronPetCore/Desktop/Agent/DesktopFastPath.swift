@@ -133,8 +133,14 @@ package struct DesktopFastPath {
         rest = rest.drop(while: { $0 == ":" || $0 == " " })
         let text = String(rest).trimmingCharacters(in: .whitespacesAndNewlines)
         guard TranscriptCleanup.hasWords(text), DesktopConfirmation.riskyWord(in: text) == nil, !text.lowercased().contains("password") else { return nil }
+        // "type hello in the name field" names where to type. The fast path types into whatever has focus, so it would type the whole
+        // sentence. The model finds the field and types only the text.
+        if text.range(of: Self.namesAField, options: [.regularExpression, .caseInsensitive]) != nil { return nil }
         return text
     }
+
+    /// A trailing "in the name field", "into my search box" or "in a text area".
+    private static let namesAField = #"\b(in|into)\s+(the|my|this|that|a|an)\s+(\w+\s+){0,3}(field|box|bar|input|area)\s*[.!?]?$"#
 
     private static let appSwitcherPhrases: Set<String> = [
         "switch apps", "switch app", "switch windows", "switch the windows", "app switcher", "the app switcher",
