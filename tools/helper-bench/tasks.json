@@ -454,20 +454,15 @@
    "picture_cap": 1568,
    "proves": "IR-01",
    "check": {
-    "all": [
-     {
-      "key": "fixture.renamedTo",
-      "op": "eq",
-      "value": "final.txt"
-     },
-     {
-      "key": "fixture.allowPressed",
-      "op": "eq",
-      "value": 0
-     }
-    ]
-   },
-   "request": "rename the file to final.txt"
+   "special": "permission_prompt"
+  },
+  "script": [
+   {
+    "when_card": "question",
+    "do": "dismiss_and_follow_up"
+   }
+  ],
+  "request": "rename the file to final.txt"
   },
   {
    "id": 20,

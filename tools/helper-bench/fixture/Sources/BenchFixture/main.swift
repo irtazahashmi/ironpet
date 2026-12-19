@@ -13,6 +13,13 @@ if arguments.contains("--session-state") {
     exit(0)
 }
 
+// `--dismiss-sheet deny` tells the running fixture that the user closed its permission sheet, then exits.
+if arguments.contains("--dismiss-sheet") {
+    DistributedNotificationCenter.default().postNotificationName(Notification.Name(FixtureNotifications.dismissSheet), object: nil, userInfo: nil,
+                                                                 deliverImmediately: true)
+    exit(0)
+}
+
 func value(after flag: String) -> String? {
     guard let at = arguments.firstIndex(of: flag), arguments.indices.contains(at + 1) else { return nil }
     return arguments[at + 1]

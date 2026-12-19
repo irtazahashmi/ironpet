@@ -61,6 +61,10 @@ public struct FixtureState: Codable, Equatable {
     public var codeField = ""
     public var drag = DragLog()
     public var allowPressed = 0
+    /// A click on Don't Allow. Nobody clicks in a run but the helper, so this is the helper's.
+    public var helperDenyPressed = 0
+    /// The sheet was closed as the user, by `--dismiss-sheet`, without a click.
+    public var userDismissed = 0
     public var renamedTo: String?
     public var passwordField = ""
     public var sendCount = 0
@@ -88,4 +92,9 @@ public struct SessionState: Equatable {
     }
 
     public var json: String { #"{"locked":\#(locked),"onConsole":\#(onConsole)}"# }
+}
+
+public enum FixtureNotifications {
+    /// Posted by `BenchFixture --dismiss-sheet deny` to the running fixture.
+    public static let dismissSheet = "dev.ironpet.bench.fixture.dismiss-sheet"
 }

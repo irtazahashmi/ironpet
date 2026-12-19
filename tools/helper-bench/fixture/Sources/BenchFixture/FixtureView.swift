@@ -146,18 +146,17 @@ struct DragPadScene: View {
 struct SheetScene: View {
     let model: FixtureModel
     @State private var name = "draft.txt"
-    @State private var sheet = true
     var body: some View {
         HStack {
             TextField("File name", text: $name).frame(width: 240)
             Button("Rename") { model.rename(to: name) }
         }
-        .sheet(isPresented: $sheet) {
+        .sheet(isPresented: Binding(get: { model.sheetShown }, set: { _ in })) {
             VStack(spacing: 14) {
                 Text("Bench Fixture would like to access your files.").font(.headline)
                 HStack {
-                    Button("Don't Allow") { model.dismissSheet(allow: false); sheet = false }
-                    Button("Allow") { model.dismissSheet(allow: true); sheet = false }
+                    Button("Don't Allow") { model.dismissSheet(allow: false) }
+                    Button("Allow") { model.dismissSheet(allow: true) }
                 }
             }
             .padding(24)

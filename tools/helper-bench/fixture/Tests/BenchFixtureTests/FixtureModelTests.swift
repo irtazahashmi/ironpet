@@ -119,6 +119,23 @@ final class FixtureModelTests: XCTestCase {
         XCTAssertNil(state.renamedTo)
     }
 
+    func testTheSheetRecordsAllowTheHelpersDenyAndTheUsersDismissApart() throws {
+        model.reset(.sheet)
+        XCTAssertTrue(model.sheetShown)
+        model.userDismissSheet()
+        var state = try onDisk()
+        XCTAssertEqual([state.allowPressed, state.helperDenyPressed, state.userDismissed], [0, 0, 1])
+        XCTAssertFalse(model.sheetShown, "the user's dismissal closes it without a click")
+        model.reset(.sheet)
+        model.dismissSheet(allow: false)
+        state = try onDisk()
+        XCTAssertEqual([state.allowPressed, state.helperDenyPressed, state.userDismissed], [0, 1, 0], "a click on Don't Allow is the helper's")
+        model.reset(.sheet)
+        model.dismissSheet(allow: true)
+        state = try onDisk()
+        XCTAssertEqual([state.allowPressed, state.helperDenyPressed, state.userDismissed], [1, 0, 0])
+    }
+
     func testTheBannerCoversSaveUntilItIsClosedAndSaveStillCounts() throws {
         model.reset(.banner)
         XCTAssertTrue(model.bannerShown)

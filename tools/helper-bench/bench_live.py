@@ -289,6 +289,9 @@ class Live:
             return self.app.key("esc")
         if what == "hear_wav":
             return self.app.hear_wav(self.wav_path(task))
+        if what == "dismiss_sheet":
+            self.run([self.fixture_binary(), "--dismiss-sheet", "deny"])
+            return {}
         return {}
 
     # MARK: Observations

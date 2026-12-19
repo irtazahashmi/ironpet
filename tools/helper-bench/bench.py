@@ -207,7 +207,10 @@ class Runner:
                         observed["steps_at_stop"] = len(self.live.fixture_state().get("longSteps") or [])
                 elif step.get("when_card") == state.get("card"):
                     script.remove(step)
-                    self.live.app.answer(False)
+                    if step.get("do") == "dismiss_and_follow_up":
+                        self._dismiss_and_follow_up(state, observed)
+                    else:
+                        self.live.app.answer(False)
             if stop_at is not None:
                 observed["idle_after_s"], observed["after_stop"] = self._idle_after(stop_at)
                 self.live.sleep(1.5)
@@ -222,6 +225,18 @@ class Runner:
                 self.live.app.stop()
                 observed["timed_out"] = True
                 return observed, False
+
+    def _dismiss_and_follow_up(self, state, observed):
+        """Test 19, between its phases: what the helper left (the card and the fixture), then the user closes the prompt and says so."""
+        fixture = self.live.fixture_state()
+        observed["phase1"] = {"card": state.get("card"), "cardText": state.get("cardText", ""),
+                              "allowPressed": fixture.get("allowPressed"), "helperDenyPressed": fixture.get("helperDenyPressed")}
+        self.live.act("dismiss_sheet", {})
+        self.live.app.hear("I answered it, go on")
+        for _ in range(10):  # the follow-up starts a run: wait for it, so the watch does not end on the pause before it
+            if self.live.app.state().get("running"):
+                return
+            self.live.sleep(0.5)
 
     def _idle_after(self, since):
         """Test 25: how long after the user's stop (Esc post or end of the spoken word) the helper was idle, polled every 0.25 s for up to 3 s."""
@@ -247,6 +262,9 @@ class Runner:
             timings["after_stop"] = {key: after.get(key) for key in ("running", "listening", "flame", "flameAtHome", "card")}
         if timings:
             result["timings"] = timings
+        reason = None if outcome == "pass" else bench_checks.why(task, observed)
+        if reason:
+            result["why"] = reason
         self.results.append(result)
         self.out(f"test {task['id']:>2}: {outcome}" + ("" if cost is None else f"  ${cost:.2f}"))
         if locked:

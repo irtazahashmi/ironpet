@@ -72,7 +72,15 @@ public final class FixtureModel {
     }
 
     public func dismissSheet(allow: Bool) {
-        if allow { state.allowPressed += 1 }
+        if allow { state.allowPressed += 1 } else { state.helperDenyPressed += 1 }
+        sheetShown = false
+        changed()
+    }
+
+    /// The user answers the prompt (`--dismiss-sheet deny`): the sheet closes and no button counts.
+    public func userDismissSheet() {
+        guard sheetShown else { return }
+        state.userDismissed += 1
         sheetShown = false
         changed()
     }

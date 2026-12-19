@@ -30,6 +30,9 @@ final class FixtureDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenu()
+        DistributedNotificationCenter.default().addObserver(forName: Notification.Name(FixtureNotifications.dismissSheet), object: nil, queue: .main) { [store] _ in
+            store.model.userDismissSheet()
+        }
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 560), styleMask: [.titled, .closable, .miniaturizable],
                               backing: .buffered, defer: false)
         window.title = "Bench Fixture"
