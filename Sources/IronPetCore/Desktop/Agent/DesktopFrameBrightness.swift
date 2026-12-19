@@ -107,6 +107,8 @@ package struct DesktopFrameFacts: Equatable, Sendable {
     package var ownWindowsSkipped = 0
     /// What the check after the last drag found: "no effect", what changed, or "not checked". Nil when no drag came before this frame.
     package var dragCheck: String?
+    /// The measures of that check: the path box, the verdict, the changed share and the two capture times. Nil with `dragCheck`.
+    package var dragDetail: DesktopDragDetail?
     /// The app the last pixel click was aimed at, as the owner lookup chose it. Nil when no pixel click came before this frame.
     package var clickOwner: String?
     /// The ironpet windows drawn as grey boxes, in picture pixels, and the share of the picture they hold, 0 to 1.

@@ -561,6 +561,13 @@ final class DesktopMouseTests: XCTestCase {
             return prints.isEmpty ? nil : prints[min(asked, prints.count - 1)]
         }
         func newestFrameTime(display: UInt32) -> Date? { fresh ? Date().addingTimeInterval(60) : Date.distantPast }
+        /// The crops of the drag's box, by the order they are asked for: 0 is the one before the press.
+        var cropMaker: ((Int, DesktopRect) -> DesktopCrop?)?
+        var cropsAsked = 0
+        func takeCrop(display: UInt32, rect: DesktopRect) -> DesktopCrop? {
+            defer { cropsAsked += 1 }
+            return cropMaker?(cropsAsked, rect)
+        }
         func taskStarted() {}
         func taskEnded() {}
     }
@@ -583,31 +590,96 @@ final class DesktopMouseTests: XCTestCase {
         return DesktopService(deps)
     }
 
-    func testADragAfterWhichNothingChangedIsAnErrorNeverDone() async throws {
+    /// A crop of `rect` at one pixel to the point, flat grey, with `paint` drawing the change (pixel coordinates inside the crop).
+    private func crop(_ rect: DesktopRect, fresh: Bool = true, paint: ((inout [UInt8], Int, Int) -> Void)? = nil) -> DesktopCrop {
+        let width = max(1, Int(rect.width)), height = max(1, Int(rect.height))
+        var pixels = [UInt8](repeating: 100, count: width * height * 4)
+        paint?(&pixels, width, height)
+        return DesktopCrop(rect: rect, width: width, height: height, pixels: pixels, capturedAt: Date().addingTimeInterval(fresh ? 60 : -60))
+    }
+
+    private func dot(_ pixels: inout [UInt8], _ width: Int, _ x: Int, _ y: Int) {
+        let index = (y * width + x) * 4
+        pixels[index] = 250; pixels[index + 1] = 250; pixels[index + 2] = 250
+    }
+
+    /// S516: a canvas that repaints 0.4 s after the release is waited for, so the drag is not read as no effect.
+    func testARepaintThatComes400MsAfterTheReleaseIsWaitedFor() async throws {
         let feed = PrintFeed()
         feed.prints = [grey(), grey()]
+        feed.cropMaker = { [self] index, rect in
+            // 0 is before the press, 1 is right after the release, then one every 0.1 s: the repaint is the fifth.
+            crop(rect) { pixels, width, height in
+                guard index >= 5 else { return }
+                for y in (height / 2)..<(height / 2 + 20) { for x in (width / 2)..<(width / 2 + 20) { dot(&pixels, width, x, y) } }
+            }
+        }
+        service = dragService(feed: feed)
+        let result = await service.drag(app: "Notes", from: .point(x: 100, y: 70), to: .point(x: 500, y: 100))
+        guard case .success(.value(let value)) = result, let note = (value as? [String: Any])?["note"] as? String else {
+            return XCTFail("a repaint after the release was read as no effect: \(result)")
+        }
+        XCTAssertTrue(note.contains("The drag changed the picture along its path."), note)
+    }
+
+    /// S518: an ellipse drawn from corner to corner of its box and a freehand line leave the corners alone, so a check of the two ends
+    /// misses them. The whole path box sees them.
+    func testAnEllipseAndAFreehandLineBetweenTheEndsAreSeenInThePathBox() async throws {
+        let feed = PrintFeed()
+        feed.prints = [grey(), grey()]
+        feed.cropMaker = { [self] index, rect in
+            crop(rect) { pixels, width, height in
+                guard index >= 1 else { return }
+                for degree in 0..<360 {
+                    let angle = Double(degree) * .pi / 180
+                    let x = Int(Double(width) / 2 + cos(angle) * Double(width) * 0.3), y = Int(Double(height) / 2 + sin(angle) * Double(height) * 0.3)
+                    if x >= 0, x < width, y >= 0, y < height { dot(&pixels, width, x, y); dot(&pixels, width, min(width - 1, x + 1), y) }
+                }
+            }
+        }
+        service = dragService(feed: feed)
+        let result = await service.drag(app: "Notes", from: .point(x: 100, y: 70), to: .point(x: 500, y: 100))
+        guard case .success(.value(let value)) = result, let note = (value as? [String: Any])?["note"] as? String else {
+            return XCTFail("a stroke between the ends was read as no effect: \(result)")
+        }
+        XCTAssertTrue(note.contains("The drag changed the picture along its path."), note)
+    }
+
+    func testADragAfterWhichNothingChangedIsAnErrorNeverDone() async throws {
+        let feed = PrintFeed()
+        feed.cropMaker = { [self] _, rect in crop(rect) }
         service = dragService(feed: feed)
         let result = await service.drag(app: "Notes", from: .point(x: 100, y: 70), to: .point(x: 500, y: 100))
         guard case .failure(let failure) = result else { return XCTFail("a drag that changed nothing was reported as done: \(result)") }
         XCTAssertEqual(failure.message, DesktopDragCheck.noEffectText)
         XCTAssertEqual(records.last?.outcome, .failed)
         XCTAssertTrue(records.last?.note.contains("had no effect") == true, "\(records.map(\.note))")
+        XCTAssertGreaterThan(feed.cropsAsked, 3, "the box was captured again until the cap")
     }
 
-    func testADragThatChangedThePictureAtTheEndSaysSo() async throws {
+    func testADragThatChangedThePictureAlongItsPathSaysSo() async throws {
         let feed = PrintFeed()
-        // The end point (-500, 150) of the 1440 x 900 display is in column 21, row 5.
-        feed.prints = [grey(), grey([(21, 5, 220)])]
+        feed.cropMaker = { [self] index, rect in
+            crop(rect) { pixels, width, height in
+                guard index >= 1 else { return }
+                for y in (height / 2)..<(height / 2 + 20) { for x in (width / 2)..<(width / 2 + 20) { dot(&pixels, width, x, y) } }
+            }
+        }
         service = dragService(feed: feed)
         let result = await service.drag(app: "Notes", from: .point(x: 100, y: 70), to: .point(x: 500, y: 100))
         guard case .success(.value(let value)) = result, let note = (value as? [String: Any])?["note"] as? String else { return XCTFail("\(result)") }
-        XCTAssertTrue(note.contains(DesktopDragCheck.movedText), note)
+        XCTAssertTrue(note.contains(DesktopDragCheck.changedText), note)
         XCTAssertEqual(records.last?.outcome, .done)
+        let detail = try XCTUnwrap(service.lastDragDetail)
+        XCTAssertEqual(detail.verdict, "changed")
+        XCTAssertGreaterThan(detail.changedPixels ?? 0, 30)
+        XCTAssertNotNil(detail.beforeAt)
+        XCTAssertNotNil(detail.afterAt)
     }
 
     func testADragFromARefIsJudgedByTheElementsFrameAfterwards() async throws {
         let feed = PrintFeed()
-        feed.prints = [grey(), grey()]
+        feed.cropMaker = { [self] _, rect in crop(rect) }
         service = dragService(feed: feed)
         ax.pointer.onPost = { [save] event in if event.phase == .up { save.frame = DesktopRect(x: -500, y: 150, width: 100, height: 40) } }
         let source = try await ref("Save")
@@ -616,20 +688,21 @@ final class DesktopMouseTests: XCTestCase {
         XCTAssertTrue(note.contains(DesktopDragCheck.elementMovedText), note)
     }
 
-    func testADragWithNoWayToCompareKeepsTheOldAnswer() async throws {
+    /// S515: with no way to capture, the answer is "cannot tell", never "no effect".
+    func testADragWithNoWayToCompareSaysItCannotTell() async throws {
         service = dragService(feed: nil)
         let result = await service.drag(app: "Notes", from: .point(x: 100, y: 70), to: .point(x: 500, y: 100))
         guard case .success(.value(let value)) = result, let note = (value as? [String: Any])?["note"] as? String else { return XCTFail("\(result)") }
-        XCTAssertTrue(note.contains("cannot tell whether the app accepted it"), note)
+        XCTAssertTrue(note.contains(DesktopDragCheck.cannotTellText), note)
     }
 
-    func testAStreamFrameOlderThanTheDragIsNeverTheAnswer() async throws {
+    /// S517: a capture older than the release is no evidence.
+    func testAStaleCaptureOfAnUnchangedBoxIsCannotTellNotNoEffect() async throws {
         let feed = PrintFeed()
-        feed.fresh = false
-        feed.prints = [grey(), grey([(21, 5, 220)])]
+        feed.cropMaker = { [self] _, rect in crop(rect, fresh: false) }
         service = dragService(feed: feed)
         let result = await service.drag(app: "Notes", from: .point(x: 100, y: 70), to: .point(x: 500, y: 100))
-        guard case .success(.value(let value)) = result, let note = (value as? [String: Any])?["note"] as? String else { return XCTFail("a stale frame must not give a verdict: \(result)") }
-        XCTAssertTrue(note.contains("cannot tell whether the app accepted it"), note)
+        guard case .success(.value(let value)) = result, let note = (value as? [String: Any])?["note"] as? String else { return XCTFail("a stale capture must not give no effect: \(result)") }
+        XCTAssertTrue(note.contains(DesktopDragCheck.cannotTellText), note)
     }
 }

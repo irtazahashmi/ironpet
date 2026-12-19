@@ -22,7 +22,7 @@ final class DesktopScreenLoopTests: XCTestCase {
 
     func testTheToolTextsAreTheOnesOfTheBrief() async {
         XCTAssertEqual(tool("click_at").description, "Real mouse click at pixel x,y of the current screen picture (the picture at the end of the last message). count 2 is a double click. It moves the real pointer, clicks, and puts the pointer back.")
-        XCTAssertEqual(tool("drag").description, "Real mouse drag. Start at element from_id or at pixel from_x,from_y of the current screen picture; end at to_id or at to_x,to_y.")
+        XCTAssertEqual(tool("drag").description, "Real mouse drag. Start at element from_id or at pixel from_x,from_y of the current screen picture; end at to_id or at to_x,to_y. path is a list of [x, y] points in picture pixels for a freehand line; the pointer goes through every point in order.")
         XCTAssertTrue(tool("hover").description.contains("pixel x,y of the current screen picture"))
         XCTAssertFalse(tool("hover").description.contains("latest screenshot"))
         XCTAssertEqual(tool("screenshot").description, "An extra picture: display (a number) or window (from list_windows) for another view, or region {x, y, width, height} in pixels of the current screen picture for a closer look. The current screen already ends every message, so never call this to check your work. Its pixels are for looking only.")

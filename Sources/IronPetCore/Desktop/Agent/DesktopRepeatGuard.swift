@@ -11,7 +11,7 @@ package struct DesktopRepeatGuard {
     package static let clickRefusal = "The same click already had no effect. Do not repeat it: try another way, such as opening the item and changing it in its editor, an element action or a menu, or tell the user you could not."
 
     private enum Spot: Equatable {
-        case drag(from: DesktopPoint, to: DesktopPoint)
+        case drag(from: DesktopPoint, to: DesktopPoint, path: [DesktopPoint])
         case ids(from: Int, to: Int)
         case click(DesktopPoint)
     }
@@ -26,7 +26,9 @@ package struct DesktopRepeatGuard {
 
     private static func matches(_ a: Spot, _ b: Spot) -> Bool {
         switch (a, b) {
-        case (.drag(let f1, let t1), .drag(let f2, let t2)): return close(f1, f2) && close(t1, t2)
+        case (.drag(let f1, let t1, let p1), .drag(let f2, let t2, let p2)):
+            // Two freehand paths are the same drag only when every point is within the slack.
+            return close(f1, f2) && close(t1, t2) && p1.count == p2.count && zip(p1, p2).allSatisfy { close($0, $1) }
         case (.ids(let f1, let t1), .ids(let f2, let t2)): return f1 == f2 && t1 == t2
         case (.click(let p1), .click(let p2)): return close(p1, p2)
         default: return false
@@ -38,10 +40,19 @@ package struct DesktopRepeatGuard {
         return DesktopPoint(x: px, y: py)
     }
 
+    /// The `path` of a drag as points; nothing for a straight drag.
+    private static func pathPoints(_ call: DesktopToolCall) -> [DesktopPoint] {
+        guard let list = call.args["path"] as? [Any] else { return [] }
+        return list.compactMap { item in
+            guard let pair = item as? [Any], pair.count == 2, let x = DesktopToolCall.number(pair[0]), let y = DesktopToolCall.number(pair[1]) else { return nil }
+            return DesktopPoint(x: x, y: y)
+        }
+    }
+
     private static func spot(of call: DesktopToolCall) -> Spot? {
         switch call.name {
         case "drag":
-            if let from = point(call, "from_x", "from_y"), let to = point(call, "to_x", "to_y") { return .drag(from: from, to: to) }
+            if let from = point(call, "from_x", "from_y"), let to = point(call, "to_x", "to_y") { return .drag(from: from, to: to, path: pathPoints(call)) }
             if let from = DesktopToolCall.int(call.args["from_id"]), let to = DesktopToolCall.int(call.args["to_id"]) { return .ids(from: from, to: to) }
             return nil
         case "click_at":
@@ -62,7 +73,7 @@ package struct DesktopRepeatGuard {
         func shown(_ value: Double) -> String { String(Int(value.rounded())) }
         let route: String
         switch spot(of: call) {
-        case .drag(let from, let to)?: route = "\(shown(from.x)),\(shown(from.y)) to \(shown(to.x)),\(shown(to.y))"
+        case .drag(let from, let to, _)?: route = "\(shown(from.x)),\(shown(from.y)) to \(shown(to.x)),\(shown(to.y))"
         case .ids(let from, let to)?: route = "element \(from) to element \(to)"
         case .click(let at)?: route = "\(shown(at.x)),\(shown(at.y))"
         case nil: route = ""

@@ -80,6 +80,19 @@ final class DesktopRepeatGuardTests: XCTestCase {
         XCTAssertNil(guardrail.check(drag(959, 320, 1300, 320)))
     }
 
+    /// S524: two freehand paths are the same drag only when every point is within 8 px.
+    func testTwoPathsAreTheSameDragOnlyWhenEveryPointIsClose() {
+        func path(_ points: [[Double]]) -> DesktopToolCall {
+            DesktopToolCall(name: "drag", args: ["from_x": 10, "from_y": 10, "to_x": 90, "to_y": 10, "path": points])
+        }
+        var guardrail = DesktopRepeatGuard()
+        guardrail.noteNoEffect(path([[30, 30], [50, 40], [70, 30]]))
+        XCTAssertEqual(guardrail.check(path([[33, 28], [50, 44], [66, 30]])), DesktopRepeatGuard.dragRefusal)
+        XCTAssertNil(guardrail.check(path([[30, 30], [50, 60], [70, 30]])), "one point 20 px away is another drag")
+        XCTAssertNil(guardrail.check(path([[30, 30], [70, 30]])), "another number of points is another drag")
+        XCTAssertNil(guardrail.check(DesktopToolCall(name: "drag", args: ["from_x": 10, "from_y": 10, "to_x": 90, "to_y": 10])), "a straight drag is another drag")
+    }
+
     func testAClickAtTheSamePointIsRefusedAfterAClickWithNoEffect() {
         var guardrail = DesktopRepeatGuard()
         guardrail.noteNoEffect(click(100, 200))

@@ -25,29 +25,33 @@ final class DesktopDragTests: XCTestCase {
     private let start = DesktopPoint(x: 100, y: 200)
     private let end = DesktopPoint(x: 300, y: 260)
 
-    /// S455
-    func testThePlanIsHumanLikeHoldFirstStepThenManySmallMovesWithDeltas() {
+    /// S532: the default straight drag is Freefall's: a press, 50 ms, a few points over at most 150 ms, 50 ms, the release.
+    func testTheDefaultDragIsUnder250MsFromDownToUp() {
+        let short = DesktopMouse.dragPlan(from: start, to: DesktopPoint(x: start.x + 20, y: start.y))
+        XCTAssertEqual(short.map(\.event.phase), [.move, .down] + Array(repeating: .drag, count: 8) + [.up], "8 points for a 20 point drag")
+        XCTAssertEqual(short[1].pause, 0.05, accuracy: 1e-9)
+        XCTAssertEqual(short[2].pause, 0.012, accuracy: 1e-9)
+        XCTAssertEqual(short[9].pause, 0.05, accuracy: 1e-9, "the last point is held 50 ms")
+        let long = DesktopMouse.dragPlan(from: start, to: DesktopPoint(x: start.x + 600, y: start.y))
+        XCTAssertEqual(long.filter { $0.event.phase == .drag }.count, 37)
+        XCTAssertEqual(long[2].pause, 0.150 / 37, accuracy: 1e-6, "about 4.05 ms apart")
+        let downToUp = long.dropFirst().reduce(0) { $0 + $1.pause }
+        XCTAssertLessThan(downToUp, 0.25)
+        XCTAssertEqual(long.map(\.event.phase).first, .move, "no hover: nothing waits between the move and the press")
+        XCTAssertEqual(long[0].pause, 0)
+        XCTAssertEqual(long.last?.event.point, DesktopPoint(x: start.x + 600, y: start.y))
+    }
+
+    /// S455 (replaced by S532): every drag event carries the step from the previous point, and the steps add up to the whole distance.
+    func testEveryDragEventCarriesItsDeltaAndTheStepsAddUp() {
         let plan = DesktopMouse.dragPlan(from: start, to: end)
-        XCTAssertEqual(plan.map(\.event.phase), [.move, .down] + Array(repeating: .drag, count: 33) + [.up])
-        XCTAssertEqual(plan[0].pause, 0.03, accuracy: 1e-9)
-        XCTAssertEqual(plan[1].pause, DesktopMouse.pressHold, accuracy: 1e-9)
-        XCTAssertEqual(DesktopMouse.pressHold, 0.30)
-        // The first move is 6 pt along the line, then 32 moves share the 0.6 s, and the last one waits the end hold.
-        let first = plan[2].event.point
-        XCTAssertEqual(hypot(first.x - start.x, first.y - start.y), 6, accuracy: 1e-9)
-        let moves = plan[3...34]
-        XCTAssertEqual(moves.count, 32)
-        XCTAssertEqual(moves.dropLast().reduce(0) { $0 + $1.pause } + (plan[2].pause), 0.6 - 0.6 / 32 + 0.6 / 32, accuracy: 1e-9)
-        XCTAssertEqual(plan[34].pause, DesktopMouse.endHold, accuracy: 1e-9)
-        XCTAssertEqual(DesktopMouse.endHold, 0.15)
-        XCTAssertEqual(plan[34].event.point, end)
+        let drags = plan.filter { $0.event.phase == .drag }
+        XCTAssertEqual(drags.count, 37)
         XCTAssertEqual(plan.last?.event.point, end)
-        let total = plan.reduce(0) { $0 + $1.pause }
-        XCTAssertEqual(total, 0.03 + 0.30 + 0.6 + 0.15, accuracy: 0.05, "about 1.1 s")
-        // Every drag event carries the step from the previous point, and the steps add up to the whole distance.
+        XCTAssertEqual(drags.last?.event.point, end)
         var previous = start
         var sumX = 0.0, sumY = 0.0
-        for step in plan[2...34] {
+        for step in drags {
             XCTAssertEqual(step.event.deltaX, step.event.point.x - previous.x, accuracy: 1e-9)
             XCTAssertEqual(step.event.deltaY, step.event.point.y - previous.y, accuracy: 1e-9)
             XCTAssertTrue(step.event.deltaX != 0 || step.event.deltaY != 0)
@@ -59,10 +63,35 @@ final class DesktopDragTests: XCTestCase {
         XCTAssertEqual(sumY, end.y - start.y, accuracy: 1e-9)
     }
 
-    func testADragShorterThanTheFirstStepGoesStraightToTheEnd() {
+    func testADragShorterThanTheMinimumStillHasEightPointsAndEndsAtTheEnd() {
         let plan = DesktopMouse.dragPlan(from: start, to: DesktopPoint(x: start.x + 3, y: start.y))
-        XCTAssertEqual(plan[2].event.point, DesktopPoint(x: start.x + 3, y: start.y))
+        XCTAssertEqual(plan.filter { $0.event.phase == .drag }.count, 8)
         XCTAssertEqual(plan.last?.event.point, DesktopPoint(x: start.x + 3, y: start.y))
+    }
+
+    /// S534: the user's points are joined every 4 points, 8 ms apart, with only the 50 ms holds.
+    func testAFreehandPathIsJoinedEvery4PointsAnd8MsApart() {
+        let route = (0...200).map { DesktopPoint(x: 100 + Double($0) * 4, y: 200) }
+        let plan = DesktopMouse.dragPlan(path: route)
+        let drags = plan.filter { $0.event.phase == .drag }
+        XCTAssertEqual(drags.count, 200, "one joined point per 4 point segment")
+        XCTAssertEqual(plan[1].pause, 0.05, accuracy: 1e-9)
+        XCTAssertEqual(drags.dropLast().allSatisfy { abs($0.pause - 0.008) < 1e-9 }, true)
+        XCTAssertEqual(drags.last?.pause ?? 0, 0.05, accuracy: 1e-9)
+        let total = plan.reduce(0) { $0 + $1.pause }
+        XCTAssertEqual(total, 1.6 + 0.1, accuracy: 0.1, "about 1.6 s of moves")
+        XCTAssertEqual(plan.last?.event.point, route.last)
+        // Every point of the route is passed through, in order, with no smoothing.
+        let seen = Set(drags.map { $0.event.point.x })
+        for point in route.dropFirst() { XCTAssertTrue(seen.contains(point.x), "\(point)") }
+    }
+
+    func testAPathLongerThan400PointsAfterJoiningIsSpreadToFourHundred() {
+        let route = [DesktopPoint(x: 0, y: 0), DesktopPoint(x: 4000, y: 0)]
+        let plan = DesktopMouse.dragPlan(path: route)
+        XCTAssertEqual(plan.filter { $0.event.phase == .drag }.count, 400)
+        XCTAssertEqual(plan.last?.event.point, DesktopPoint(x: 4000, y: 0))
+        XCTAssertEqual(plan.dropFirst().reduce(0) { $0 + $1.pause }, 399 * 0.008 + 0.1, accuracy: 0.01)
     }
 
     /// S458
@@ -81,7 +110,7 @@ final class DesktopDragTests: XCTestCase {
         let pointer = FakePointer()
         let outcome = DesktopDragRunner.run(DesktopMouse.dragPlan(from: start, to: end), driver: pointer, beforeDown: { true }, shouldContinue: { true }).outcome
         XCTAssertEqual(outcome, .done)
-        XCTAssertEqual(pointer.log, ["move", "down"] + Array(repeating: "drag", count: 33) + ["up", "warp 5.0,6.0"])
+        XCTAssertEqual(pointer.log, ["move", "down"] + Array(repeating: "drag", count: 37) + ["up", "warp 5.0,6.0"])
     }
 
     func testARefusalBeforeTheButtonGoesDownSendsNoButton() {

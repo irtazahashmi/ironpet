@@ -3,37 +3,43 @@ import XCTest
 @testable import IronPet
 @testable import IronPetCore
 
-/// A drag target like the ones in Calendar and Finder: it starts a drag only when the button has been down for 200 ms and the pointer
-/// then moved past 4 pt, and it records the deltas of the events it gets.
+/// A canvas like Calendar's or Excalidraw's: it starts a drag after the pointer moved 4 pt from the press, with no minimum time with
+/// the button down, and it samples the path, so it takes the drag only when no two points it gets are more than 8 pt apart.
 private final class DragProbeView: NSView {
     var downAt: Date?
     var upAt: Date?
     var downPoint = NSPoint.zero
     var started = false
-    /// The first drag event came before the hold ended or with no delta: the view takes it for a click and ignores the drag.
+    /// Two points of the drag were more than 8 pt apart: the canvas draws nothing for a jump.
     var rejected = false
-    var firstDrag = true
+    var last: NSPoint?
     var endPoint: NSPoint?
+    var points = 0
     var deltas: [(Double, Double)] = []
     var clickCounts: [Int] = []
+    /// A mouseMoved came before the press.
+    var movedBeforePress = false
+    var moves = 0
 
     override func mouseDown(with event: NSEvent) {
         downAt = Date()
         downPoint = event.locationInWindow
+        last = event.locationInWindow
+        movedBeforePress = moves > 0
         clickCounts.append(event.clickCount)
     }
 
+    override func mouseMoved(with event: NSEvent) { moves += 1 }
+
     override func mouseDragged(with event: NSEvent) {
         deltas.append((Double(event.deltaX), Double(event.deltaY)))
-        if firstDrag {
-            firstDrag = false
-            let held = downAt.map { Date().timeIntervalSince($0) >= 0.2 } ?? false
-            if !held || (event.deltaX == 0 && event.deltaY == 0) { rejected = true }
-        }
+        let here = event.locationInWindow
+        if let last, hypot(here.x - last.x, here.y - last.y) > 8 { rejected = true }
+        last = here
         guard !rejected else { return }
-        let moved = hypot(event.locationInWindow.x - downPoint.x, event.locationInWindow.y - downPoint.y)
-        if moved > 4 { started = true }
-        if started { endPoint = event.locationInWindow }
+        points += 1
+        if hypot(here.x - downPoint.x, here.y - downPoint.y) > 4 { started = true }
+        if started { endPoint = here }
     }
 
     override func mouseUp(with event: NSEvent) { upAt = Date() }
@@ -50,7 +56,7 @@ private final class ViewPointer: DesktopPointerDriver {
         case .down: view.mouseDown(with: ns)
         case .drag: view.mouseDragged(with: ns)
         case .up: view.mouseUp(with: ns)
-        case .move: break
+        case .move: view.mouseMoved(with: ns)
         }
         return true
     }
@@ -62,16 +68,26 @@ private final class ViewPointer: DesktopPointerDriver {
 
 @MainActor
 final class DesktopHumanDragTests: XCTestCase {
-    /// S457
-    func testAViewThatWantsAHeldPressAndRealDeltasSeesTheDragFromThePlan() {
+    /// S457, S523, S535: a canvas that samples the path takes the default plan of a drag, with no minimum time with the button down.
+    func testACanvasThatSamplesThePathSeesTheDefaultStraightDrag() {
         let view = DragProbeView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
-        let report = DesktopDragRunner.run(DesktopMouse.dragPlan(from: DesktopPoint(x: 100, y: 100), to: DesktopPoint(x: 300, y: 180)),
+        let report = DesktopDragRunner.run(DesktopMouse.dragPlan(from: DesktopPoint(x: 100, y: 100), to: DesktopPoint(x: 340, y: 160)),
                                            driver: ViewPointer(view), beforeDown: { true }, shouldContinue: { true })
         XCTAssertEqual(report.outcome, .done)
-        XCTAssertTrue(view.started, "the view never saw a drag: hold and deltas")
+        XCTAssertFalse(view.rejected, "two points of the drag were more than 8 pt apart")
+        XCTAssertTrue(view.started, "the view never saw a drag")
         XCTAssertNotNil(view.endPoint)
         XCTAssertTrue(view.deltas.contains { $0.0 != 0 || $0.1 != 0 }, "every drag event had a zero delta")
         XCTAssertNotNil(view.upAt)
+    }
+
+    /// S523: a long straight line is sampled by the canvas; today's 32 steps are too far apart for it.
+    func testALongStraightDragStaysWithinTheSamplingOfACanvas() {
+        let view = DragProbeView(frame: NSRect(x: 0, y: 0, width: 600, height: 400))
+        _ = DesktopDragRunner.run(DesktopMouse.dragPlan(from: DesktopPoint(x: 100, y: 100), to: DesktopPoint(x: 380, y: 100)),
+                                  driver: ViewPointer(view), beforeDown: { true }, shouldContinue: { true })
+        XCTAssertFalse(view.rejected, "a point of the drag was more than 8 pt from the one before")
+        XCTAssertTrue(view.started)
     }
 
     /// S458
@@ -93,5 +109,15 @@ final class DesktopHumanDragTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(LiveSystemPointer.cgEvent(for: move, source: nil)).getIntegerValueField(.mouseEventDeltaX), 1)
         let down = try XCTUnwrap(LiveSystemPointer.cgEvent(for: DesktopMouseEvent(phase: .down, button: .left, clickState: 1, flags: [], point: DesktopPoint(x: 1, y: 1)), source: nil))
         XCTAssertEqual(down.getIntegerValueField(.mouseEventClickState), 1)
+    }
+
+    /// S533: the drag's events come from a private source with no suppression interval, so the window server does not hold back the
+    /// real pointer after them.
+    func testTheDragEventsComeFromAPrivateSourceWithNoSuppression() throws {
+        let source = try XCTUnwrap(LiveSystemPointer.makeSource())
+        // A private source has a state of its own, so it is neither the combined session nor the HID system state.
+        XCTAssertNotEqual(source.sourceStateID, .combinedSessionState)
+        XCTAssertNotEqual(source.sourceStateID, .hidSystemState)
+        XCTAssertEqual(source.localEventsSuppressionInterval, 0)
     }
 }

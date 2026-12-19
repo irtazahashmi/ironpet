@@ -5,6 +5,39 @@ import Foundation
 /// wins). It works in any build, takes only an absolute path (a leading `~` counts), and never writes inside a git repository. The folder
 /// gets `<task>-<step>-<source>.png` (the picture as sent, after blanking) and a `.json` with the same name. At most 500 frames are kept,
 /// and frames older than 7 days are deleted, so the option cannot fill the disk.
+/// The facts of one drag check, saved with the frame that follows it.
+package struct DesktopDragDetail: Codable, Equatable {
+    package var boxX: Double
+    package var boxY: Double
+    package var boxWidth: Double
+    package var boxHeight: Double
+    /// "changed", "no effect" or "cannot tell".
+    package var verdict: String
+    package var changedShare: Double?
+    package var changedPixels: Int?
+    package var visibleShare: Double?
+    package var points: Int
+    package var beforeAt: Date?
+    package var afterAt: Date?
+    package var upAt: Date?
+
+    package init(box: DesktopRect, verdict: String, changedShare: Double?, changedPixels: Int?, visibleShare: Double?, points: Int,
+                 beforeAt: Date?, afterAt: Date?, upAt: Date?) {
+        self.boxX = box.x
+        self.boxY = box.y
+        self.boxWidth = box.width
+        self.boxHeight = box.height
+        self.verdict = verdict
+        self.changedShare = changedShare
+        self.changedPixels = changedPixels
+        self.visibleShare = visibleShare
+        self.points = points
+        self.beforeAt = beforeAt
+        self.afterAt = afterAt
+        self.upAt = upAt
+    }
+}
+
 package struct DesktopFrameRecord: Codable, Equatable {
     package var task: String
     package var step: Int
@@ -21,6 +54,8 @@ package struct DesktopFrameRecord: Codable, Equatable {
     package var ownWindowsSkipped: Int = 0
     /// What the check after the last drag found, for a frame taken after a drag.
     package var dragCheck: String?
+    /// What the check measured: the path box, the verdict, the changed share and the capture times.
+    package var dragDetail: DesktopDragDetail?
     /// The app the last pixel click was aimed at, for a frame taken after one.
     package var clickOwner: String?
     /// The ironpet windows drawn into the picture as grey boxes, in picture pixels.
@@ -115,7 +150,7 @@ package final class DesktopFrameSaver {
             try data.write(to: folder.appendingPathComponent(name + ".png"), options: .atomic)
             let record = DesktopFrameRecord(task: task, step: step, source: source, capturedAt: facts?.capturedAt, actionEnd: facts?.actionEnd,
                                             mean: facts?.mean, windowMean: facts?.windowMean, paintedShare: facts?.paintedShare ?? 0,
-                                            painted: facts?.painted.rawValue ?? "no", frontApp: facts?.app ?? "", blanks: facts?.blanks ?? [], ownWindowsSkipped: facts?.ownWindowsSkipped ?? 0, dragCheck: facts?.dragCheck, clickOwner: facts?.clickOwner,
+                                            painted: facts?.painted.rawValue ?? "no", frontApp: facts?.app ?? "", blanks: facts?.blanks ?? [], ownWindowsSkipped: facts?.ownWindowsSkipped ?? 0, dragCheck: facts?.dragCheck, dragDetail: facts?.dragDetail, clickOwner: facts?.clickOwner,
                                             covered: facts?.covered ?? [],
                                             screenBlock: screenBlock)
             let encoder = JSONEncoder()

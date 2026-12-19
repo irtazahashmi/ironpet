@@ -292,6 +292,9 @@ package protocol DesktopScreenFeed: AnyObject {
     /// A JPEG of `rect` (global points) of `display` at its full resolution, at most `longEdge` pixels on its long edge, with `blanking`
     /// (global points) painted black. Nil when no picture could be taken.
     func takeRegion(display: UInt32, rect: DesktopRect, longEdge: Int, blanking: [DesktopRect]) -> DesktopPicture?
+    /// The pixels of `rect` (global points) of `display` as they are now, at the display's own resolution, by a one-shot capture. Nil when
+    /// no capture could be taken. A feed that cannot do it returns nil, and the drag check then says it cannot tell.
+    func takeCrop(display: UInt32, rect: DesktopRect) -> DesktopCrop?
     /// The newest grey print of the display, for the settle wait. Nil when there is no frame yet.
     func latestPrint(display: UInt32) -> DesktopPixelPrint?
     /// When the newest stream frame of the display was captured. Nil when there is none, or when the feed cannot say: such a frame is
@@ -307,4 +310,5 @@ package protocol DesktopScreenFeed: AnyObject {
 
 extension DesktopScreenFeed {
     package func setCovered(_ boxes: [DesktopCoveredBox]) {}
+    package func takeCrop(display: UInt32, rect: DesktopRect) -> DesktopCrop? { nil }
 }

@@ -250,6 +250,32 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
         return DesktopPicture(data: data, mediaType: "image/jpeg", width: width, height: height)
     }
 
+    /// The pixels of `rect` (global points) as they are now, at the display's own resolution, by a one-shot capture. They are compared with
+    /// another crop and dropped: never shown, sent or saved.
+    func takeCrop(display: UInt32, rect: DesktopRect) -> DesktopCrop? {
+        guard granted else { return nil }
+        let id = CGDirectDisplayID(display)
+        let bounds = CGDisplayBounds(id)
+        guard let full = ScreenOCR.screenshot(ofDisplay: id), bounds.width > 0, bounds.height > 0 else { return nil }
+        let capturedAt = Date()
+        let scaleX = Double(full.width) / bounds.width, scaleY = Double(full.height) / bounds.height
+        let crop = CGRect(x: (rect.x - bounds.minX) * scaleX, y: (rect.y - bounds.minY) * scaleY, width: rect.width * scaleX, height: rect.height * scaleY)
+            .integral.intersection(CGRect(x: 0, y: 0, width: full.width, height: full.height))
+        guard crop.width >= 1, crop.height >= 1, let part = full.cropping(to: crop) else { return nil }
+        let width = part.width, height = part.height
+        var pixels = [UInt8](repeating: 0, count: width * height * 4)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            context.draw(part, in: CGRect(x: 0, y: 0, width: width, height: height))
+            return true
+        }
+        guard drawn else { return nil }
+        // The rect the pixels cover, in points, after the rounding to whole pixels.
+        let covered = DesktopRect(x: bounds.minX + crop.minX / scaleX, y: bounds.minY + crop.minY / scaleY, width: crop.width / scaleX, height: crop.height / scaleY)
+        return DesktopCrop(rect: covered, width: width, height: height, pixels: pixels, capturedAt: capturedAt)
+    }
+
     /// When the newest frame of the display arrived from the stream, on the wall clock. The stream copies a frame out of its pool the
     /// moment it is delivered, so the arrival is the capture time to within one frame interval (100 ms).
     func newestFrameTime(display: UInt32) -> Date? {

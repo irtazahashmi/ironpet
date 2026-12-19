@@ -423,7 +423,7 @@ final class DesktopAgentScreenTests: XCTestCase {
         let result = await run("drag", ["from_id": from, "to_id": to])
         XCTAssertFalse(result.isError, result.text)
         XCTAssertEqual(ax.pointer.events.map(\.phase).first, .move)
-        XCTAssertEqual(ax.pointer.events.filter { $0.phase == .drag }.count, 33)
+        XCTAssertEqual(ax.pointer.events.filter { $0.phase == .drag }.count, 37)
         XCTAssertEqual(ax.pointer.events.last?.phase, .up)
         XCTAssertEqual(ax.pointer.events.last?.point, DesktopPoint(x: -650, y: 120))
         XCTAssertEqual(ax.pointer.events.filter { $0.phase == .down }.first?.point, DesktopPoint(x: -850, y: 120))
@@ -448,6 +448,37 @@ final class DesktopAgentScreenTests: XCTestCase {
         XCTAssertEqual(ax.pointer.events.last?.point, DesktopPoint(x: -800, y: 350))
         XCTAssertTrue(result.text.contains("not confirmed"), result.text)
         XCTAssertEqual(ax.pointer.events.last?.phase, .up)
+    }
+
+    /// S524: a freehand path goes through every point, in order.
+    func testAFreehandPathGoesThroughEveryPointInOrder() async {
+        _ = await screen.readTree()
+        primePicture()
+        let result = await run("drag", ["from_x": 50, "from_y": 50, "to_x": 100, "to_y": 150, "path": [[60, 60], [80, 70], [90, 120]]])
+        XCTAssertFalse(result.isError, result.text)
+        // A pixel of this picture is two points: (60, 60) is (-880, 170).
+        let points = ax.pointer.events.filter { $0.phase == .drag }.map(\.point)
+        var from = 0
+        for target in [DesktopPoint(x: -880, y: 170), DesktopPoint(x: -840, y: 190), DesktopPoint(x: -820, y: 290), DesktopPoint(x: -800, y: 350)] {
+            guard let at = points[from...].firstIndex(of: target) else { return XCTFail("\(target) was not passed in order: \(points)") }
+            from = at
+        }
+        for index in 1..<points.count {
+            XCTAssertLessThanOrEqual(hypot(points[index].x - points[index - 1].x, points[index].y - points[index - 1].y), 8, "no jump over 8 points")
+        }
+    }
+
+    func testAPathOfMoreThan200PointsOrWithAPointOutsideThePictureIsRefused() async {
+        _ = await screen.readTree()
+        primePicture()
+        var many: [[Double]] = []
+        for index in 0..<201 { many.append([Double(50 + index % 40), Double(50 + index % 30)]) }
+        let tooMany = await run("drag", ["from_x": 50, "from_y": 50, "to_x": 100, "to_y": 150, "path": many])
+        XCTAssertTrue(tooMany.isError)
+        XCTAssertEqual(tooMany.text, "error: path takes at most 200 points.")
+        let outside = await run("drag", ["from_x": 50, "from_y": 50, "to_x": 100, "to_y": 150, "path": [[60, 60], [99_999, 60]]])
+        XCTAssertTrue(outside.isError, outside.text)
+        XCTAssertTrue(ax.pointer.events.isEmpty, "nothing was posted")
     }
 
     func testEveryDragLeavesOneLogEntryWithItsFacts() async throws {

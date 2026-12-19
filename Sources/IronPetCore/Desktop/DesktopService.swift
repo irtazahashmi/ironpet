@@ -120,6 +120,8 @@ package final class DesktopService: @unchecked Sendable {
     package let actionClock = DesktopActionClock()
     /// What the check after the last drag found, for the next saved frame. Touched only on the service queue.
     var lastDragCheck: String?
+    /// The measures of that check, for the same frame.
+    var lastDragDetail: DesktopDragDetail?
     /// The app a pixel click or hover was aimed at, as the owner lookup chose it, for the next saved frame. Touched only on the service queue.
     var lastClickOwner: String?
     private let queue = DispatchQueue(label: "ironpet.desktop", qos: .userInitiated)
@@ -1469,7 +1471,7 @@ private extension DesktopService {
     /// Plays the drag as real system mouse events. Time passed while the user decided and while the pointer moved to the start, so both
     /// ends are checked again with the same rules, right before the button goes down. The button always goes up again.
     func sendDrag(from: MouseTarget, to: MouseTarget, start: MouseAim, end: MouseAim, asked: Bool, driver: DesktopPointerDriver,
-                  cancelled: DesktopCancelFlag, pixels: (from: DesktopPoint, to: DesktopPoint)?) -> Result<DesktopOutput, Failure> {
+                  cancelled: DesktopCancelFlag, pixels: (from: DesktopPoint, to: DesktopPoint)?, path: [DesktopPoint] = []) -> Result<DesktopOutput, Failure> {
         let ax = deps.ax
         let app = start.app
         let kind = MouseKind.drag(to: end.point)
@@ -1497,19 +1499,25 @@ private extension DesktopService {
             mouseLog(start, kind, .refused, note: failure.message)
             return .failure(failure)
         }
-        // What the drag is judged by afterwards: the element it starts on, and the screen around its two ends, as they are before.
+        // What the drag is judged by afterwards: the element it starts on, and the box around every point of its path, as it is just before
+        // the press.
         let dragDisplay = ax.displays().first { $0.frame.contains(start.point) } ?? ax.displays().first
         let feed = deps.screenFeed.flatMap { $0.granted ? $0 : nil }
         let elementBefore = start.element.flatMap { ax.frame(of: $0) }
-        let printBefore = dragDisplay.flatMap { display in feed?.latestPrint(display: display.id) }
+        let route = [start.point] + path + [end.point]
+        let fullBox = DesktopDragCheck.box(of: route)
+        let box = fullBox.flatMap { raw in dragDisplay.map { Self.clip(raw, to: $0.frame) } }
         // The real pointer works on what is under it, so the window comes to the front first.
         ax.activate(app)
         _ = ax.focus(start.window.element)
         // Activation is asynchronous and a slow app (or another Space) can need longer than the fixed wait in `activate`.
         for _ in 0..<10 where !ax.isFrontmost(app) { driver.pause(0.1) }
-        let report = DesktopDragRunner.run(DesktopMouse.dragPlan(from: start.point, to: end.point), driver: driver, now: deps.now,
+        // A fresh capture of the box, taken after the window is in front and right before the button goes down.
+        let cropBefore = box.flatMap { box in dragDisplay.flatMap { display in feed?.takeCrop(display: display.id, rect: box) } }
+        let plan = path.isEmpty ? DesktopMouse.dragPlan(from: start.point, to: end.point) : DesktopMouse.dragPlan(path: route)
+        let report = DesktopDragRunner.run(plan, driver: driver, now: deps.now,
                                            beforeDown: endsHold, shouldContinue: { !cancelled.isSet }, stepMoved: deps.pointerMoved)
-        let route = "from (\(Self.shown(start.point.x)), \(Self.shown(start.point.y))) to (\(Self.shown(end.point.x)), \(Self.shown(end.point.y)))"
+        let routeText = "from (\(Self.shown(start.point.x)), \(Self.shown(start.point.y))) to (\(Self.shown(end.point.x)), \(Self.shown(end.point.y)))"
         let detail = Self.dragLog(start: start, end: end, pixels: pixels, display: driver.display(at: start.point), report: report)
         switch report.outcome {
         case .refused:
@@ -1523,45 +1531,77 @@ private extension DesktopService {
             mouseLog(start, kind, .failed, note: "stopped, the button was let go; " + detail)
             return .failure(Failure(message: "the drag was stopped."))
         case .done:
-            let verdict = dragVerdict(start: start, elementBefore: elementBefore, printBefore: printBefore, display: dragDisplay, feed: feed, upAt: report.upAt, end: end.point)
+            let judged = dragVerdict(start: start, elementBefore: elementBefore, cropBefore: cropBefore, display: dragDisplay, box: box, fullBox: fullBox, feed: feed,
+                                     upAt: report.upAt, points: route.count)
+            let verdict = judged.verdict
+            lastDragDetail = judged.detail
             if verdict == .noEffect {
                 lastDragCheck = "no effect"
                 mouseLog(start, kind, .failed, note: "sent, the pointer was put back, but the drag had no effect; " + detail)
                 return .failure(Failure(message: DesktopDragCheck.noEffectText))
             }
             mouseLog(start, kind, .done, note: "sent, the pointer was put back; " + detail)
-            var note = "The drag was sent \(route). ironpet cannot tell whether the app accepted it. Look at the screenshot to see what changed."
-            if case .changed(let text) = verdict {
-                lastDragCheck = text
-                note = "The drag was sent \(route). \(text) Look at the screenshot to see what changed."
-            } else {
-                lastDragCheck = "not checked"
+            var note: String
+            switch verdict {
+            case .changed(let text):
+                lastDragCheck = "changed"
+                note = "The drag was sent \(routeText). \(text)"
+            default:
+                lastDragCheck = "cannot tell"
+                note = "The drag was sent \(routeText). \(DesktopDragCheck.cannotTellText)"
             }
             if pixels != nil, let landing = DesktopLanding.note(role: start.role, name: start.name, found: start.found) { note += " At the start: " + landing }
             return .success(.value(["ok": true, "action": "drag", "app": app.name, "note": note]))
         }
     }
 
-    /// Whether anything changed after a drag. The screen is compared only with a frame taken after the button went up, waiting up to
-    /// `DesktopFrameStamp.wait` for one. A stream frame that stays older than the drag is no evidence, so nothing is compared with it.
-    func dragVerdict(start: MouseAim, elementBefore: DesktopRect?, printBefore: DesktopPixelPrint?, display: DesktopDisplay?, feed: DesktopScreenFeed?,
-                     upAt: Date?, end: DesktopPoint) -> DesktopDragCheck.Verdict {
-        var printAfter: DesktopPixelPrint?
-        if let feed, let display, printBefore != nil {
-            func fresh() -> Bool { DesktopFrameStamp.isFresh(capturedAt: feed.newestFrameTime(display: display.id), actionEnd: upAt) }
-            var waited = 0.0
-            var isFresh = fresh()
-            while !isFresh, waited + 0.000_001 < DesktopFrameStamp.wait {
-                deps.settle(DesktopFrameStamp.step)
-                waited += DesktopFrameStamp.step
-                isFresh = fresh()
-            }
-            if isFresh { printAfter = feed.latestPrint(display: display.id) }
-        }
-        let elementAfter = start.element.flatMap { deps.ax.frame(of: $0) }
+    /// `rect` cut to the display it is on.
+    static func clip(_ rect: DesktopRect, to frame: DesktopRect) -> DesktopRect {
+        let x = max(rect.x, frame.x), y = max(rect.y, frame.y)
+        let right = min(rect.x + rect.width, frame.x + frame.width), bottom = min(rect.y + rect.height, frame.y + frame.height)
+        return DesktopRect(x: x, y: y, width: max(0, right - x), height: max(0, bottom - y))
+    }
+
+    /// Whether anything changed along a drag. After the release the box is captured again every `settleStep` until it held still (the
+    /// same for two captures in a row after a change) or `settleCap` seconds passed, so a canvas that repaints late is waited for. An
+    /// "after" capture older than the release is no evidence, so the answer then is "cannot tell".
+    func dragVerdict(start: MouseAim, elementBefore: DesktopRect?, cropBefore: DesktopCrop?, display: DesktopDisplay?, box: DesktopRect?, fullBox: DesktopRect?, feed: DesktopScreenFeed?,
+                     upAt: Date?, points: Int) -> (verdict: DesktopDragCheck.Verdict, detail: DesktopDragDetail?) {
         let masked = deps.ax.screenWindows().filter { $0.app.bundleId != deps.ownBundleId && !windowAllowed($0) }.map(\.frame)
-        return DesktopDragCheck.judge(elementBefore: elementBefore, elementAfter: elementAfter, before: printBefore, after: printAfter,
-                                      display: display?.frame ?? DesktopRect(x: 0, y: 0, width: 0, height: 0), start: start.point, end: end, masked: masked)
+        let covered = deps.ownPanels()
+        var cropAfter: DesktopCrop?
+        if let feed, let display, let box, let cropBefore {
+            var waited = 0.0
+            var previous: DesktopCrop?
+            var steady = 0
+            while true {
+                if let crop = feed.takeCrop(display: display.id, rect: box) {
+                    if let previous, !DesktopDragCheck.differs(previous, crop, box: box, masked: masked, covered: covered) { steady += 1 } else { steady = 0 }
+                    previous = crop
+                    cropAfter = crop
+                    // Something changed and then held still for two captures: that is the settled picture.
+                    if steady >= 2, DesktopDragCheck.differs(cropBefore, crop, box: box, masked: masked, covered: covered) { break }
+                }
+                if waited + 0.000_001 >= DesktopDragCheck.settleCap { break }
+                deps.settle(DesktopDragCheck.settleStep)
+                waited += DesktopDragCheck.settleStep
+            }
+        }
+        let fresh = cropAfter.flatMap { after in upAt.map { after.capturedAt >= $0 } } ?? false
+        let elementAfter = start.element.flatMap { deps.ax.frame(of: $0) }
+        let (verdict, measure) = DesktopDragCheck.verdict(elementBefore: elementBefore, elementAfter: elementAfter, before: cropBefore, after: cropAfter,
+                                                        box: fullBox ?? box ?? DesktopRect(x: 0, y: 0, width: 0, height: 0), masked: masked, covered: covered, fresh: fresh)
+        let name: String
+        switch verdict {
+        case .changed: name = "changed"
+        case .noEffect: name = "no effect"
+        case .cannotTell: name = "cannot tell"
+        }
+        let detail = box.map { box in
+            DesktopDragDetail(box: box, verdict: name, changedShare: measure?.changedShare, changedPixels: measure?.changedPixels, visibleShare: measure?.visibleShare,
+                              points: points, beforeAt: cropBefore?.capturedAt, afterAt: cropAfter?.capturedAt, upAt: upAt)
+        }
+        return (verdict, detail)
     }
 
     /// The facts of one drag for the activity log: points, screenshot pixels, display, the role under the start (never its text), and
@@ -2142,7 +2182,8 @@ extension DesktopService {
 
     /// Presses the left button at one end, moves to the other with the button held and lets go. Both ends follow the rules of a click,
     /// and the user is asked once when either end is risky.
-    package func drag(app query: String, window: String? = nil, from: DesktopDragEnd, to: DesktopDragEnd, pixels: (from: DesktopPoint, to: DesktopPoint)? = nil) async -> Result<DesktopOutput, Failure> {
+    package func drag(app query: String, window: String? = nil, from: DesktopDragEnd, to: DesktopDragEnd, pixels: (from: DesktopPoint, to: DesktopPoint)? = nil,
+                         path: [DesktopPoint] = []) async -> Result<DesktopOutput, Failure> {
         guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
         if let failure = frontAfterSwitchFailure() { return .failure(failure) }
         checkHover()
@@ -2193,7 +2234,7 @@ extension DesktopService {
         }
         let cancelled = DesktopCancelFlag()
         return await withTaskCancellationHandler {
-            await onQueue { [asked] in self.sendDrag(from: target(from), to: target(to), start: start, end: end, asked: asked, driver: driver, cancelled: cancelled, pixels: pixels) }
+            await onQueue { [asked] in self.sendDrag(from: target(from), to: target(to), start: start, end: end, asked: asked, driver: driver, cancelled: cancelled, pixels: pixels, path: path) }
         } onCancel: { cancelled.set() }
     }
 }

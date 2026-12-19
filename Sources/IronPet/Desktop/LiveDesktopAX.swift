@@ -487,7 +487,15 @@ final class LiveDesktopAX: DesktopAX {
 final class LiveSystemPointer: DesktopPointerDriver {
     static let shared = LiveSystemPointer()
 
-    private let source = CGEventSource(stateID: .combinedSessionState)
+    /// A private state, so the events are the app's alone and do not merge with the user's buttons or keys, and no suppression interval,
+    /// so the window server does not hold back the local mouse after an event.
+    static func makeSource() -> CGEventSource? {
+        let source = CGEventSource(stateID: .privateState)
+        source?.localEventsSuppressionInterval = 0
+        return source
+    }
+
+    private let source = LiveSystemPointer.makeSource()
 
     func location() -> DesktopPoint? { CGEvent(source: nil).map { DesktopPoint(x: $0.location.x, y: $0.location.y) } }
 

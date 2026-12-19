@@ -172,44 +172,73 @@ package enum DesktopMouse {
         return list
     }
 
-    /// How long the button is held before the pointer moves. Apps start a drag only after a held press.
-    package static let pressHold = 0.30
-    /// The first move, in points. It is past the 3 to 5 pt threshold apps use to tell a drag from a click.
-    package static let firstStep = 6.0
-    /// The moves after the first one, and the time they share.
-    package static let dragSteps = 32
-    package static let travel = 0.60
-    /// How long the button stays down at the end point before it goes up.
-    package static let endHold = 0.15
+    /// How long the button is held after the press, before the first drag point, and again on the last point before the release.
+    package static let pressHold = 0.05
+    package static let endHold = 0.05
+    /// The distance between two drag points, in points.
+    package static let spacing = 4.0
+    /// A straight drag has at least this many points and at most `maxPoints`, shared over at most `moveBudget` seconds.
+    package static let minPoints = 8
+    package static let maxPoints = 37
+    package static let moveBudget = 0.150
+    package static let shortGap = 0.012
+    package static let minGap = 0.004
+    /// A freehand path joins its points every `spacing` points, `pathGap` seconds apart, up to `maxPathPoints` after joining.
+    package static let pathGap = 0.008
+    package static let maxPathPoints = 400
     /// The pause between a click's down and up, and between the two pairs of a double click (under the system double-click interval).
     package static let clickHold = 0.06
     package static let doubleClickGap = 0.12
 
-    /// The steps of one drag, as a hand makes it: the pointer moves to `start`, 30 ms, the button goes down and is held 0.3 s, the first
-    /// move is 6 pt along the line, then 32 moves share 0.6 s, the button is held 0.15 s at the end point, and goes up. Every drag event
-    /// carries the step from the previous point as its delta, because many apps track a drag by the deltas.
-    package static func dragPlan(from start: DesktopPoint, to end: DesktopPoint, steps: Int = dragSteps) -> [DesktopDragStep] {
-        func event(_ phase: DesktopMouseEvent.Phase, _ point: DesktopPoint, from previous: DesktopPoint? = nil) -> DesktopMouseEvent {
-            DesktopMouseEvent(phase: phase, button: .left, clickState: phase == .move ? 0 : 1, flags: [], point: point,
-                              deltaX: previous.map { point.x - $0.x } ?? 0, deltaY: previous.map { point.y - $0.y } ?? 0)
-        }
-        var list = [DesktopDragStep(event: event(.move, start), pause: 0.03), DesktopDragStep(event: event(.down, start), pause: pressHold)]
-        let count = max(1, steps)
-        let gap = travel / Double(count)
-        let dx = end.x - start.x, dy = end.y - start.y
-        let length = (dx * dx + dy * dy).squareRoot()
-        // A drag shorter than the first step goes straight to its end.
-        let first = length <= firstStep ? end : DesktopPoint(x: start.x + dx / length * firstStep, y: start.y + dy / length * firstStep)
-        var previous = start
-        list.append(DesktopDragStep(event: event(.drag, first, from: previous), pause: gap))
-        previous = first
+    private static func dragEvent(_ phase: DesktopMouseEvent.Phase, _ point: DesktopPoint, from previous: DesktopPoint? = nil) -> DesktopMouseEvent {
+        DesktopMouseEvent(phase: phase, button: .left, clickState: phase == .move ? 0 : 1, flags: [], point: point,
+                          deltaX: previous.map { point.x - $0.x } ?? 0, deltaY: previous.map { point.y - $0.y } ?? 0)
+    }
+
+    /// The steps of one straight drag: the pointer moves to `start`, the button goes down and is held 50 ms, then `n` points follow, with
+    /// `n = clamp(ceil(distance / 4), 8, 37)` and a gap of 150 ms shared between them (12 ms for a short drag, never under 4 ms), the last
+    /// point is held 50 ms, and the button goes up. The move takes at most 150 ms and the whole drag at most 250 ms. Every drag event carries
+    /// the step from the previous point as its delta, because many apps track a drag by the deltas.
+    package static func dragPlan(from start: DesktopPoint, to end: DesktopPoint) -> [DesktopDragStep] {
+        let length = ((end.x - start.x) * (end.x - start.x) + (end.y - start.y) * (end.y - start.y)).squareRoot()
+        let count = min(maxPoints, max(minPoints, Int((length / spacing).rounded(.up))))
+        let gap = max(minGap, min(shortGap, moveBudget / Double(count)))
+        var points: [DesktopPoint] = []
         for step in 1...count {
             let t = Double(step) / Double(count)
-            let point = step == count ? end : DesktopPoint(x: first.x + (end.x - first.x) * t, y: first.y + (end.y - first.y) * t)
-            list.append(DesktopDragStep(event: event(.drag, point, from: previous), pause: step == count ? endHold : gap))
+            points.append(step == count ? end : DesktopPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
+        }
+        return plan(start: start, points: points, gap: gap)
+    }
+
+    /// The steps of a freehand drag through `route` (the start, the points the model gave, the end). Each segment is joined every 4
+    /// points, 8 ms apart, with no smoothing and no hover. At most 400 points after joining: a longer route is spread to 400.
+    package static func dragPlan(path route: [DesktopPoint]) -> [DesktopDragStep] {
+        guard let start = route.first else { return [] }
+        var joined: [DesktopPoint] = []
+        for (a, b) in zip(route, route.dropFirst()) {
+            let length = ((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)).squareRoot()
+            let count = max(1, Int((length / spacing).rounded(.up)))
+            for step in 1...count {
+                let t = Double(step) / Double(count)
+                joined.append(step == count ? b : DesktopPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+            }
+        }
+        if joined.isEmpty { joined = [start] }
+        if joined.count > maxPathPoints {
+            joined = (1...maxPathPoints).map { joined[min(joined.count - 1, Int((Double($0) / Double(maxPathPoints) * Double(joined.count)).rounded(.up)) - 1)] }
+        }
+        return plan(start: start, points: joined, gap: pathGap)
+    }
+
+    private static func plan(start: DesktopPoint, points: [DesktopPoint], gap: TimeInterval) -> [DesktopDragStep] {
+        var list = [DesktopDragStep(event: dragEvent(.move, start), pause: 0), DesktopDragStep(event: dragEvent(.down, start), pause: pressHold)]
+        var previous = start
+        for (index, point) in points.enumerated() {
+            list.append(DesktopDragStep(event: dragEvent(.drag, point, from: previous), pause: index == points.count - 1 ? endHold : gap))
             previous = point
         }
-        list.append(DesktopDragStep(event: event(.up, end), pause: 0))
+        list.append(DesktopDragStep(event: dragEvent(.up, previous), pause: 0))
         return list
     }
 

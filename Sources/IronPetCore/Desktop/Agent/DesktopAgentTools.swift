@@ -115,10 +115,13 @@ package enum DesktopAgentTools {
                        properties: ["id": elementID, "needs_confirmation": confirm], required: ["id"]),
         DesktopToolDef(name: "click_at", description: "Real mouse click at pixel x,y of the current screen picture (the picture at the end of the last message). count 2 is a double click. It moves the real pointer, clicks, and puts the pointer back.",
                        properties: ["x": ["type": "number"], "y": ["type": "number"], "count": clickCount, "needs_confirmation": confirm], required: ["x", "y"]),
-        DesktopToolDef(name: "drag", description: "Real mouse drag. Start at element from_id or at pixel from_x,from_y of the current screen picture; end at to_id or at to_x,to_y.",
+        DesktopToolDef(name: "drag", description: "Real mouse drag. Start at element from_id or at pixel from_x,from_y of the current screen picture; end at to_id or at to_x,to_y. path is a list of [x, y] points in picture pixels for a freehand line; the pointer goes through every point in order.",
                        properties: ["from_id": ["type": "integer"], "to_id": ["type": "integer"],
                                     "from_x": ["type": "number"], "from_y": ["type": "number"],
-                                    "to_x": ["type": "number"], "to_y": ["type": "number"], "needs_confirmation": confirm],
+                                    "to_x": ["type": "number"], "to_y": ["type": "number"],
+                                    "path": ["type": "array", "description": "points [x, y] in picture pixels between the start and the end, at most 200; no smoothing",
+                                             "items": ["type": "array", "items": ["type": "number"]]],
+                                    "needs_confirmation": confirm],
                        required: []),
         DesktopToolDef(name: "screenshot", description: "An extra picture: display (a number) or window (from list_windows) for another view, or region {x, y, width, height} in pixels of the current screen picture for a closer look. The current screen already ends every message, so never call this to check your work. Its pixels are for looking only.",
                        properties: ["window": ["type": "string", "description": "a window from list_windows, such as w2"], "display": ["type": "integer"],
@@ -196,6 +199,7 @@ package enum DesktopAgentPrompt {
     - Volume, brightness, music playback and Mission Control: system_key. Every other key, Cmd+Tab and Cmd+Space included: key. Say the level a volume key reports.
     - Play, Pause and play_pause are toggles: a player's button shows the action it will do, so Pause means it is playing now. Before you press one, look at the current screen. Press it once per request; after it, check the screen, do not press it again to check.
     - play_pause toggles. After pressing Pause or Play, do not press play_pause; look at the next screen first.
+    - After a drag, read what the result says. If it says the picture changed or ironpet could not tell, look at the picture and decide whether it is what you meant. For a drawing, before done, compare every part the user asked for with the picture; draw what is missing.
     - When a drag has no effect, do not repeat it. Try another way: open the item (double-click it) and change it in its editor, for example a calendar event's date and time in its details, or use a menu or an element action. If none works, tell the user you could not move it.
     - To bring a window to the front use focus_window with its handle from list_windows. "My other window" of an app with exactly two windows is the one not in front: \
     use focus_window with other_of, no question. Listed titles include the browser profile. open_app for a whole app. system_key app_switcher and key cmd+` only when asked for them.

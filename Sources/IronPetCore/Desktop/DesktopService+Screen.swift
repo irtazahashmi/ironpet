@@ -194,6 +194,8 @@ extension DesktopService {
             facts.ownWindowsSkipped = ownWindows.count
             facts.dragCheck = self.lastDragCheck
             self.lastDragCheck = nil
+            facts.dragDetail = self.lastDragDetail
+            self.lastDragDetail = nil
             facts.clickOwner = self.lastClickOwner
             self.lastClickOwner = nil
             facts.covered = coveredBoxes

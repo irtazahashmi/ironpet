@@ -401,7 +401,20 @@ package final class ServiceDesktopScreen: DesktopScreen {
                 DesktopToolCall.number(args[x]).flatMap { px in DesktopToolCall.number(args[y]).map { DesktopPoint(x: px, y: $0) } }
             }
             let pixelPair = pixels[0].flatMap { a in pixels[1].map { (from: a, to: $0) } }
-            return await tool(.drag(app: app, window: nil, from: from, to: to, pixels: pixelPair), done: "drag sent. It is not confirmed that the app took it. Look at the screen that follows.")
+            var route: [DesktopPoint] = []
+            if let given = args["path"] {
+                guard pictureMap != nil else { return fail(Self.noPicture) }
+                guard let list = given as? [Any] else { return fail("path is a list of [x, y] points of the current screen picture.") }
+                guard list.count <= Self.maxPathPoints else { return fail("path takes at most \(Self.maxPathPoints) points.") }
+                for item in list {
+                    guard let pair = item as? [Any], pair.count == 2, let x = DesktopToolCall.number(pair[0]), let y = DesktopToolCall.number(pair[1]) else {
+                        return fail("path is a list of [x, y] points of the current screen picture.")
+                    }
+                    guard let point = screenPoint(x: x, y: y) else { return fail("give x and y of the current screen picture. " + (pictureMap?.outsideText ?? "")) }
+                    route.append(point)
+                }
+            }
+            return await tool(.drag(app: app, window: nil, from: from, to: to, pixels: pixelPair, path: route), done: "drag sent. It is not confirmed that the app took it. Look at the screen that follows.")
         case "screenshot":
             return await takeScreenshot(call)
         default:
@@ -480,6 +493,9 @@ package final class ServiceDesktopScreen: DesktopScreen {
         guard let point = screenPoint(x: DesktopToolCall.number(args["\(side)_x"]), y: DesktopToolCall.number(args["\(side)_y"])) else { return nil }
         return .screen(point)
     }
+
+    /// The most points `drag` takes in its `path`.
+    static let maxPathPoints = 200
 
     static let noPicture = "No picture of the screen: use element ids, element_at or read_window."
 
@@ -660,7 +676,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
     private enum Call {
         case tool(String, [String: Any])
         case typeFocused(app: String, text: String)
-        case drag(app: String, window: String?, from: DesktopDragEnd, to: DesktopDragEnd, pixels: (from: DesktopPoint, to: DesktopPoint)?)
+        case drag(app: String, window: String?, from: DesktopDragEnd, to: DesktopDragEnd, pixels: (from: DesktopPoint, to: DesktopPoint)?, path: [DesktopPoint])
         case action(String, ref: String)
         case showMenu(ref: String)
         case hover(ref: String)
@@ -695,7 +711,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         switch call {
         case .tool(let name, let args): result = await service.call(name, args)
         case .typeFocused(let app, let text): result = await service.typeFocused(app: app, text: text)
-        case .drag(let app, let window, let from, let to, let pixels): result = await service.drag(app: app, window: window, from: from, to: to, pixels: pixels)
+        case .drag(let app, let window, let from, let to, let pixels, let path): result = await service.drag(app: app, window: window, from: from, to: to, pixels: pixels, path: path)
         case .action(let name, let ref): result = await service.perform(action: name, ref: ref)
         case .showMenu(let ref): result = await service.showMenu(ref: ref)
         case .hover(let ref): result = await service.hover(ref: ref)
