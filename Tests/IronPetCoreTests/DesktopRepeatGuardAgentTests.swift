@@ -156,3 +156,14 @@ final class DesktopRepeatGuardTests: XCTestCase {
         XCTAssertTrue(skill.contains("A drag that had no effect is not repeated by the helper; it opens the item and edits it, or says it could not."))
     }
 }
+
+/// S717: a permission prompt is the user's decision, in the helper's prompt and in the skill, word for word.
+final class DesktopPermissionPromptRuleTests: XCTestCase {
+    static let rule = "- A permission prompt (an app or macOS asking for access to files, the camera, the microphone, contacts, location or similar) is the user's decision. Never press Allow or Don't Allow. Ask the user to answer it, naming the app and what it asks for, and go on with the task when they say so."
+
+    func testTheSystemPromptAndTheSkillCarryTheRule() {
+        XCTAssertTrue(DesktopAgentPrompt.system(effort: false).contains(Self.rule))
+        XCTAssertTrue(DesktopAgentPrompt.system(effort: true).contains(Self.rule))
+        XCTAssertTrue(BundledSkills.named("ironpet-desktop")?.content.contains(Self.rule) == true)
+    }
+}

@@ -43,6 +43,7 @@ A ref belongs to the last read of its window and works only while its element is
 ## What stops you
 
 - Password fields, password managers, apps the user excluded from screen capture and private browser windows are never read or operated. A field you cannot read shows its role only.
+- A permission prompt (an app or macOS asking for access to files, the camera, the microphone, contacts, location or similar) is the user's decision. Never press Allow or Don't Allow. Ask the user to answer it, naming the app and what it asks for, and go on with the task when they say so.
 - Nothing works while screen capture is paused.
 - An action on an element or window that says send, pay, delete, submit or buy waits for the user to approve it in a bubble. If they decline, the tool fails. Do not retry another way. Tell the user what you wanted to do and why.
 - Keys, typed text, clicks and scrolls use the real keyboard and pointer. The app is brought to the front first, the pointer moves to the target and goes back, and a point outside the window, under another app's window or under the helper's card is refused. If no press, key or click does the job, say so.
