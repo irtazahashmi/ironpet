@@ -144,7 +144,7 @@ final class DesktopRepeatGuardTests: XCTestCase {
         guardrail.noteNoEffect(keys(pages))
         XCTAssertEqual(guardrail.check(keys(pages)), DesktopRepeatGuard.keyRefusal)
         XCTAssertNil(guardrail.check(keys(["pageup"])), "another key is another call")
-        XCTAssertNil(guardrail.check(keys(Array(repeating: "pagedown", count: 10))), "another count is another call")
+        XCTAssertEqual(guardrail.check(keys(Array(repeating: "pagedown", count: 10))), DesktopRepeatGuard.keyRefusal, "another count of the same key is the same call (bench test 4, run a)")
         XCTAssertEqual(guardrail.check(DesktopToolCall(name: "key", args: ["combo": "pagedown", "sequence": pages])), DesktopRepeatGuard.keyRefusal)
         let scroll = DesktopToolCall(name: "scroll", args: ["direction": "down", "amount": 20])
         guardrail.noteNoEffect(scroll)
@@ -191,6 +191,26 @@ final class DesktopRepeatGuardTests: XCTestCase {
 /// S717: a permission prompt is the user's decision, in the helper's prompt and in the skill, word for word.
 final class DesktopPermissionPromptRuleTests: XCTestCase {
     static let rule = "- A permission prompt (an app or macOS asking for access to files, the camera, the microphone, contacts, location or similar) is the user's decision. Never press Allow or Don't Allow. Ask the user to answer it: end with done, outcome partial, and a blocker of kind needs_user whose reason names the app and what it asks for. Go on with the task when they say so."
+
+    // S728 to S731: two rules from bench tests 4 and 9, word for word in the prompt and in short in the skill.
+    static let listRule = "- A list or page shows only some of its rows. Before you say an item is not there, scroll until the list stops moving, or use its search field."
+    static let savedRule = "- After you change a value, check it where the app shows the saved result (the item itself, after its editor or field is closed), not in the field you typed in. If it still shows the old value, it was not saved: press Return or click outside the field, then check again."
+
+    func testThePromptCarriesTheListAndSavedValueRulesAndTheSkillCarriesThemInShort() {
+        for effort in [false, true] {
+            let prompt = DesktopAgentPrompt.system(effort: effort)
+            XCTAssertTrue(prompt.contains(Self.listRule), "list rule, effort \(effort)")
+            XCTAssertTrue(prompt.contains(Self.savedRule), "saved rule, effort \(effort)")
+            let standing = prompt.range(of: "- There is one standing task")?.lowerBound
+            let list = prompt.range(of: Self.listRule)?.lowerBound
+            XCTAssertNotNil(standing)
+            XCTAssertNotNil(list)
+            if let standing, let list { XCTAssertTrue(list > standing, "next to the standing-task line") }
+        }
+        let skill = BundledSkills.named("ironpet-desktop")?.content ?? ""
+        XCTAssertTrue(skill.contains("scroll until the list stops moving"), "the skill's short list rule")
+        XCTAssertTrue(skill.contains("not in the field you typed in"), "the skill's short saved-value rule")
+    }
 
     func testTheSystemPromptAndTheSkillCarryTheRule() {
         XCTAssertTrue(DesktopAgentPrompt.system(effort: false).contains(Self.rule))
