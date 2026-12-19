@@ -68,6 +68,8 @@ package struct DesktopScreenElement: Equatable {
     /// With or without the AX prefix, any case.
     package var role: String
     package var label: String
+    /// The element's AXHelp, where a tooltip's text lives. Empty when it has none or it only repeats the title or the description.
+    package var help = ""
     /// The frame in screen points.
     package var frame: DesktopRect
     package var secure: Bool
@@ -89,6 +91,7 @@ package enum DesktopScreenElements {
     package static let maxLines = 40
     package static let maxLabel = 40
     package static let maxStatic = 10
+    package static let maxHelp = 80
     package static let maxBytes = 2_000
     /// Centres this close in y count as one row.
     static let rowTolerance = 8.0
@@ -102,7 +105,7 @@ package enum DesktopScreenElements {
             guard let pixel = map.pixel(of: centre) else { continue }
             let at = DesktopPoint(x: Double(pixel.x), y: Double(pixel.y))
             if blanked.contains(where: { at.x >= $0.x && at.x <= $0.x + $0.width && at.y >= $0.y && at.y <= $0.y + $0.height }) { continue }
-            if !item.secure, !item.actionable, item.label.trimmingCharacters(in: .whitespaces).isEmpty { continue }
+            if !item.secure, !item.actionable, item.label.trimmingCharacters(in: .whitespaces).isEmpty, item.help.isEmpty { continue }
             placed.append(Placed(item: item, x: pixel.x, y: pixel.y))
         }
         // Actionable elements win over static texts, and at most `maxStatic` texts are kept.
@@ -121,7 +124,8 @@ package enum DesktopScreenElements {
         var all = (chosen + keepStatics).sorted { reading($0.y, $0.x, $1.y, $1.x) }
         func line(_ placed: Placed) -> String {
             if placed.item.secure { return "[\(placed.item.id)] textfield (password)" }
-            return "[\(placed.item.id)] \(role(placed.item.role)) \"\(label(placed.item.label, max: maxLabel))\" \(placed.x),\(placed.y)"
+            let help = placed.item.help.isEmpty ? "" : " help \"\(placed.item.help.prefix(maxHelp))\""
+            return "[\(placed.item.id)] \(role(placed.item.role)) \"\(label(placed.item.label, max: maxLabel))\"\(help) \(placed.x),\(placed.y)"
         }
         var lines = all.map(line)
         func bytes(_ lines: [String], _ more: Int) -> Int {
@@ -152,6 +156,17 @@ package enum DesktopScreenElements {
 
     static func role(_ raw: String) -> String {
         (raw.hasPrefix("AX") ? String(raw.dropFirst(2)) : raw).lowercased()
+    }
+
+    /// The help text to show: one line, no double quotes, cut at 80 characters. Nil when it is empty or only repeats the title or the description.
+    package static func shownHelp(_ help: String?, title: String?, description: String?) -> String? {
+        guard let help else { return nil }
+        let flat = help.replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "\"", with: "'").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !flat.isEmpty else { return nil }
+        for other in [title, description] {
+            if let other, other.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(flat) == .orderedSame { return nil }
+        }
+        return String(flat.prefix(maxHelp))
     }
 
     static func label(_ text: String, max: Int) -> String {

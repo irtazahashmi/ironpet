@@ -112,6 +112,28 @@ final class DesktopScreenPictureTests: XCTestCase {
         XCTAssertEqual(lines.count, 4, "the off-display and the blanked element are left out")
     }
 
+    /// S714: an element's AXHelp, which is where a tooltip's text lives, shows as `help "<text>"`.
+    func testAnElementsHelpShowsAfterItsLabelCutAtEightyCharacters() async {
+        let map = map(DesktopRect(x: 0, y: 0, width: 1280, height: 800))
+        var key = element(4, "AXImage", "Passwords", x: 100, y: 100, actionable: false)
+        key.help = "2314"
+        var long = element(5, "AXButton", "Info", x: 300, y: 100)
+        long.help = String(repeating: "x", count: 120)
+        let lines = DesktopScreenElements.list(items: [key, long, element(6, "AXButton", "Plain", x: 500, y: 100)], map: map, blanked: [])
+        XCTAssertEqual(lines[0], "[4] image \"Passwords\" help \"2314\" 120,110")
+        XCTAssertEqual(lines[1], "[5] button \"Info\" help \"\(String(repeating: "x", count: 80))\" 320,110")
+        XCTAssertEqual(lines[2], "[6] button \"Plain\" 520,110", "no help, no help part")
+    }
+
+    func testHelpIsShownOnlyWhenItIsNotEmptyAndDiffersFromTheTitleAndTheDescription() async {
+        XCTAssertEqual(DesktopScreenElements.shownHelp("2314", title: "Passwords", description: nil), "2314")
+        XCTAssertNil(DesktopScreenElements.shownHelp("  ", title: nil, description: nil))
+        XCTAssertNil(DesktopScreenElements.shownHelp(nil, title: nil, description: nil))
+        XCTAssertNil(DesktopScreenElements.shownHelp("Save", title: "save", description: nil), "same as the title, any case")
+        XCTAssertNil(DesktopScreenElements.shownHelp("Save the file", title: nil, description: "Save the file"))
+        XCTAssertEqual(DesktopScreenElements.shownHelp("a\n\"b\"", title: nil, description: nil), "a 'b'", "one line, no double quotes")
+    }
+
     func testMoreThanFortyElementsKeepTheActionableOnesAndSayHowManyAreLeft() async {
         let map = map(DesktopRect(x: 0, y: 0, width: 1280, height: 800))
         var items: [DesktopScreenElement] = []

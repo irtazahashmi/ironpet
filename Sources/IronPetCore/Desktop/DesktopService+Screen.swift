@@ -23,6 +23,8 @@ package struct DesktopListedElement: Equatable {
     package var ref: String
     package var role: String
     package var label: String
+    /// AXHelp as `DesktopScreenElements.shownHelp` leaves it, empty when there is none to show.
+    package var help = ""
     package var frame: DesktopRect
     package var secure: Bool
     package var actionable: Bool
@@ -351,18 +353,22 @@ extension DesktopService {
                     node.children.forEach(walk)
                 }
                 walk(shot.tree)
+                // An image has no list line of its own, unless its help holds a tooltip's text (checked below).
                 let wanted = nodes.filter { node in
-                    node.isSecure || DesktopTreeText.actionable.contains(node.role) || node.role == "Heading" || node.role == "StaticText"
+                    node.isSecure || DesktopTreeText.actionable.contains(node.role) || node.role == "Heading" || node.role == "StaticText" || node.role == "Image"
                 }.prefix(Self.maxListedFrames)
                 let elements = wanted.compactMap { self.entries[$0.ref]?.element }
                 let frames = self.deps.ax.frames(of: elements)
                 var out: [DesktopListedElement] = []
                 for (node, frame) in zip(wanted, frames) {
-                    guard let frame else { continue }
+                    guard let frame, let element = self.entries[node.ref]?.element else { continue }
                     let text = node.role == "StaticText" || node.role == "Heading"
                     let label = node.isSecure ? "" : (text ? (node.value ?? node.title ?? node.description ?? "") : (node.title ?? node.description ?? node.value ?? ""))
-                    out.append(DesktopListedElement(ref: node.ref, role: node.role, label: self.deps.clean(label), frame: frame, secure: node.isSecure,
-                                                    actionable: !text))
+                    let help = node.isSecure ? nil : DesktopScreenElements.shownHelp(self.deps.ax.help(of: element), title: node.title, description: node.description)
+                    // An image is listed only for its help.
+                    if node.role == "Image", help == nil { continue }
+                    out.append(DesktopListedElement(ref: node.ref, role: node.role, label: self.deps.clean(label), help: self.deps.clean(help ?? ""),
+                                                    frame: frame, secure: node.isSecure, actionable: !text && node.role != "Image"))
                 }
                 return .success(out)
             }

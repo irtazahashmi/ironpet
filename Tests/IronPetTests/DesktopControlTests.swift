@@ -9,6 +9,8 @@ final class FakeEl {
     var actions: [String]
     var settable: Set<String>
     var gone = false
+    /// The element's AXHelp, the text of its tooltip.
+    var help: String?
     /// Where the element is on screen, in points.
     var frame: DesktopRect?
     /// Boolean attributes such as AXSelected and AXDisclosing.
@@ -349,6 +351,7 @@ final class FakeAX: DesktopAX {
     var hasPointer = true
     var pointerDriver: DesktopPointerDriver? { hasPointer ? pointer : nil }
     func frame(of element: DesktopElement) -> DesktopRect? { el(element)?.frame }
+    func help(of element: DesktopElement) -> String? { el(element)?.help }
     func element(at point: DesktopPoint, in app: CaptureApp) -> DesktopElement? { hitTest(point) }
 }
 
@@ -470,6 +473,26 @@ final class DesktopControlTests: XCTestCase {
         XCTAssertTrue(outline.contains("statictext \"Welcome back\" #"), outline)
         XCTAssertEqual(out["app"] as? String, "Notes")
         XCTAssertEqual((out["windows"] as? [[String: Any]])?.first?["title"] as? String, "Draft")
+    }
+
+    // MARK: AXHelp in the element list (S714)
+
+    func testAnImageWithHelpIsListedWithItsHelpAndAnImageWithoutItIsNot() async throws {
+        let key = FakeEl(AXNode(role: "Image", description: "Passwords"))
+        key.help = "2314"
+        key.frame = DesktopRect(x: 10, y: 10, width: 20, height: 20)
+        let plain = FakeEl(AXNode(role: "Image", description: "Logo"))
+        plain.frame = DesktopRect(x: 40, y: 10, width: 20, height: 20)
+        let save = FakeEl(AXNode(role: "Button", title: "Save"))
+        save.help = "Save"
+        save.frame = DesktopRect(x: 70, y: 10, width: 20, height: 20)
+        ax.window.children.append(contentsOf: [key, plain, save])
+        guard case .success(let listed) = await service.screenElements() else { return XCTFail("the list failed") }
+        let image = try XCTUnwrap(listed.first { $0.role == "Image" })
+        XCTAssertEqual(image.label, "Passwords")
+        XCTAssertEqual(image.help, "2314")
+        XCTAssertEqual(listed.filter { $0.role == "Image" }.count, 1, "an image with no help has no line")
+        XCTAssertEqual(listed.first { $0.role == "Button" && $0.label == "Save" }?.help, "", "help that repeats the title is left out")
     }
 
     // MARK: full_text

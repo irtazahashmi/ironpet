@@ -164,6 +164,11 @@ final class LiveDesktopAX: DesktopAX {
         return node
     }
 
+    func help(of element: DesktopElement) -> String? {
+        guard let el = ax(element) else { return nil }
+        return AXCaptureSource.string(el, "AXHelp")
+    }
+
     func actions(of element: DesktopElement) -> [String] {
         guard let el = ax(element) else { return [] }
         var names: CFArray?

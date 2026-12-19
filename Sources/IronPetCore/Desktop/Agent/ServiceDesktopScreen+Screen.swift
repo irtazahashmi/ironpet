@@ -36,8 +36,10 @@ extension ServiceDesktopScreen {
             var elements: [DesktopScreenElement] = []
             for item in listed {
                 let id = elementID(ref: item.ref, role: item.role, label: item.label, secure: item.secure)
-                elements.append(DesktopScreenElement(id: id, role: item.role, label: item.label, frame: item.frame, secure: item.secure,
-                                                     actionable: item.actionable))
+                var element = DesktopScreenElement(id: id, role: item.role, label: item.label, frame: item.frame, secure: item.secure,
+                                                   actionable: item.actionable)
+                element.help = item.help
+                elements.append(element)
             }
             let lines = DesktopScreenElements.list(items: elements, map: shot.map, blanked: [])
             let front = shot.frontApp.map { (app: $0, window: shot.frontWindow) }

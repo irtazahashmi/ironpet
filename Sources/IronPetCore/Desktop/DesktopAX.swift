@@ -117,6 +117,8 @@ package protocol DesktopAX: AnyObject {
     func frame(of element: DesktopElement) -> DesktopRect?
     /// The frames of several elements at once, nil for one without a position or size.
     func frames(of elements: [DesktopElement]) -> [DesktopRect?]
+    /// The element's AXHelp, the text of its tooltip. Nil when it has none.
+    func help(of element: DesktopElement) -> String?
     /// The element of the app under a screen point (an accessibility hit test). Nil when there is none.
     func element(at point: DesktopPoint, in app: CaptureApp) -> DesktopElement?
     /// The whole text of the element, however long. Nil when it has none or cannot be read. A secure field is never read.
@@ -174,6 +176,7 @@ extension DesktopAX {
 
     package func pixelPrint(of window: DesktopWindowInfo, app: CaptureApp) -> DesktopPixelPrint? { nil }
     package func frames(of elements: [DesktopElement]) -> [DesktopRect?] { elements.map { frame(of: $0) } }
+    package func help(of element: DesktopElement) -> String? { nil }
     package func textContent(of element: DesktopElement) -> String? { attributes(of: element)?.value }
     package func selectedRange(of element: DesktopElement) -> NSRange? { nil }
     package func setSelectedRange(_ range: NSRange, on element: DesktopElement) -> Bool { false }
