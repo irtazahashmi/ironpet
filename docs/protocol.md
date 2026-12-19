@@ -148,7 +148,7 @@ Each connected client has a `ClientSession`, a plain value:
 | `client` | The program and version from `session.hello`, once sent. |
 
 The hosting Mac app is a session from launch, with kind `mac`. Its capabilities are one for each platform adapter that is real: `screen` for screen capture, `presence`
-for idle and lock, `secrets`, `processes`, `log`, `appInfo`, `clock`, `meetings`, `speech`, `petAssets`, `files`, `openURL` and `audio`, plus `desktop` once the desktop tools exist. An adapter
+for idle and lock, `secrets`, `processes`, `log`, `appInfo`, `clock`, `meetings`, `speech`, `petAssets`, `files`, `openURL`, `audio` and `permissions`, plus `desktop` once the desktop tools exist. An adapter
 that is `Unsupported` adds nothing. A paired iPhone is a session of kind `ios` with no capabilities, for as long as its event socket is open.
 
 The host sends its own requests to clients through `CapabilityRouter`, and only to a client that advertises the capability. With none connected it fails with
@@ -353,6 +353,10 @@ Ghost's notes and search over past chats, meetings and the screen.
 `memory.call` runs one `memory_*` tool. `params` is `{"name", "arguments", "caller"}` where `name` is `memory_remember`, `memory_forget`, `memory_merge`, `memory_page`, `memory_links`, `memory_search` or `memory_get`, and `arguments` is that tool's input object (`memory_remember` takes `text` and `scope`, plus optional `person`, `entity`, `project`, `replaces` — an array of `claim_` refs or exact texts to supersede on the same page — and `reason`). The result is the tool's JSON output. A failure of the tool is `invalid` with the tool's message. It fails with `unavailable` until the host attaches the memory services.
 
 The phone's Memory screen uses five REST routes that have no dispatcher method. `GET /v1/memory?filter=<all|people|projects|organizations|topics|tools>&q=<text>` answers `{pages, total, count_label, other_matches}` (current apps do not show `count_label`; older builds do), with the same chip and search rule as the Mac. `GET /v1/memory/pages/:ref` answers one page with its facts (pinned first), earlier facts and link groups, by the `page_` ref. `POST /v1/memory/facts/:ref/pin` takes `{"pinned": true|false}`. `DELETE /v1/memory/facts/:ref` and `DELETE /v1/memory/pages/:ref` forget a fact or every fact of a page. No route edits a fact, merges pages or starts the learning pass.
+
+### `permissions`
+
+The macOS permissions ironpet uses and whether each is allowed, for Settings → Permissions. `PermissionsAPI` lists a row for every permission that applies on this machine, runs the Allow button (asks macOS while a prompt is still possible, otherwise opens the System Settings pane) and reads every status again. The Mac app is its only client; no RPC method or REST route exists.
 
 ### `prompts`
 

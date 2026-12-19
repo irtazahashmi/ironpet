@@ -17,7 +17,8 @@ package struct Platform: @unchecked Sendable { // The main-actor adapters are us
         files: FileIntake,
         presence: PresenceSource,
         opener: URLOpener,
-        audio: AudioTranscoder
+        audio: AudioTranscoder,
+        permissions: PermissionProbe
     ) {
         self.secrets = secrets
         self.processes = processes
@@ -32,6 +33,7 @@ package struct Platform: @unchecked Sendable { // The main-actor adapters are us
         self.presence = presence
         self.opener = opener
         self.audio = audio
+        self.permissions = permissions
     }
 
     package var secrets: SecretStore
@@ -47,6 +49,7 @@ package struct Platform: @unchecked Sendable { // The main-actor adapters are us
     package var presence: PresenceSource
     package var opener: URLOpener
     package var audio: AudioTranscoder
+    package var permissions: PermissionProbe
 
     package struct Capability: Equatable, Sendable {
         package init(name: String, supported: Bool) {
@@ -74,6 +77,7 @@ package struct Platform: @unchecked Sendable { // The main-actor adapters are us
             Capability(name: "PresenceSource", supported: presence.isSupported),
             Capability(name: "URLOpener", supported: opener.isSupported),
             Capability(name: "AudioTranscoder", supported: audio.isSupported),
+            Capability(name: "PermissionProbe", supported: permissions.isSupported),
         ]
     }
 
@@ -84,6 +88,7 @@ package struct Platform: @unchecked Sendable { // The main-actor adapters are us
                  appInfo: UnsupportedAppInfo(), clock: UnsupportedClock(), meetings: UnsupportedMeetingRecorder(),
                  capture: UnsupportedCaptureControl(), speech: UnsupportedSpeechOutput(), pets: UnsupportedPetAssets(),
                  files: UnsupportedFileIntake(), presence: UnsupportedPresenceSource(),
-                 opener: UnsupportedURLOpener(), audio: UnsupportedAudioTranscoder())
+                 opener: UnsupportedURLOpener(), audio: UnsupportedAudioTranscoder(),
+                 permissions: UnsupportedPermissionProbe())
     }
 }

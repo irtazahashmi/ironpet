@@ -17,6 +17,7 @@ extension Platform {
         "FileIntake": "files",
         "URLOpener": "openURL",
         "AudioTranscoder": "audio",
+        "PermissionProbe": "permissions",
     ]
 
     /// What a client built on this platform advertises: one capability for each adapter that is real, none for an `Unsupported` one.

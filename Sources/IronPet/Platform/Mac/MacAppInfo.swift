@@ -84,6 +84,6 @@ extension Platform {
         Platform(secrets: CombinedSecretStore(backing: KeychainSecretStore(), legacy: KeychainSecretStore()), processes: POSIXProcessSpawner(), log: OSLogLog(),
                  appInfo: MacAppInfo(), clock: SystemClock(), meetings: meetings, capture: capture, speech: speech,
                  pets: MacPetAssets(), files: MacFileIntake(), presence: presence ?? MacPresenceSource(), opener: MacURLOpener(),
-                 audio: MacAudioTranscoder())
+                 audio: MacAudioTranscoder(), permissions: MacPermissionProbe())
     }
 }
