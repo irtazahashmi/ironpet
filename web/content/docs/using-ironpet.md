@@ -104,4 +104,4 @@ Ask your pet for a small personal app in plain English — *"build a board of wh
 
 ## Settings
 
-Press <kbd>⌘,</kbd> to open Settings in its own window: General, Memory, Inbox, Prompts, Writing style, Automations, Integrations, Voice, Meetings, Usage, Screen and Devices. Everything is stored locally in `~/.ironpet/config.json`; see [Configuration](/docs/configuration/).
+Press <kbd>⌘,</kbd> to open Settings in its own window: General, Permissions, Memory, Inbox, Prompts, Writing style, Automations, Integrations, Voice, Meetings, Usage, Screen and Devices. Everything is stored locally in `~/.ironpet/config.json`; see [Configuration](/docs/configuration/).

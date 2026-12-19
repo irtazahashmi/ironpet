@@ -443,3 +443,10 @@ struct FakeAudioTranscoder: AudioTranscoder {
     var result: Data?
     func wav(from file: URL, maxSeconds: Double) throws -> Data? { result }
 }
+
+/// Supported and granted everywhere. The status and Allow tests use their own scripted probe in IronPetCoreTests.
+struct FakePermissionProbe: PermissionProbe {
+    func isApplicable(_ permission: SystemPermission) -> Bool { true }
+    func status(_ permission: SystemPermission) async -> PermissionStatus { .granted }
+    func request(_ permission: SystemPermission) async {}
+}

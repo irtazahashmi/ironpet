@@ -2,12 +2,17 @@ import AppKit
 import IronPetCore
 import UserNotifications
 
+extension Bundle {
+    /// True when the process runs from a `.app`, the only place `UNUserNotificationCenter.current()` is safe to call.
+    var isApp: Bool { bundleURL.pathExtension == "app" && bundleIdentifier != nil }
+}
+
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     var onOpen: ((String) -> Void)?
 
-    /// UNUserNotificationCenter traps when the process is not inside an app bundle (e.g. `swift run`).
-    private let center: UNUserNotificationCenter? =
-        Bundle.main.bundleIdentifier == nil ? nil : UNUserNotificationCenter.current()
+    /// UNUserNotificationCenter traps when the process is not inside an app bundle (e.g. `swift run`, or the xctest tool, which
+    /// has a bundle id but is no `.app`).
+    private let center: UNUserNotificationCenter? = Bundle.main.isApp ? UNUserNotificationCenter.current() : nil
 
     func start() {
         guard let center else { return NSLog("ironpet: not running from an app bundle, notifications disabled") }

@@ -74,6 +74,12 @@ Both are off by default. Screen capture reads the text of the window you're usin
 
 When the desktop agent captures a picture of an element, a window or a region (`capture`), the picture goes on your clipboard and into a temporary file at `ironpet-captures/capture-<date>-<label>.png` in your Mac's temporary folder (the folder `NSTemporaryDirectory()` names). Your earlier clipboard contents come back when the request ends. The file stays after the request so the agent can attach it. It is deleted when you start a new desktop conversation, when the next request starts after the conversation expired (10 minutes), when desktop mode turns off, and when ironpet quits or launches. Password fields in the picture are painted black. A recording (`capture` with `seconds`) is a silent `.mp4` in the same folder with the same rules, and the clipboard holds its file instead of a picture. It stops and deletes its file when capture is paused, the screen locks, or a private or excluded window or a password field comes into view. A copy scaled to 800 pixels on the long edge goes to the model provider, like a screenshot. For a recording that copy is the first frame only; the video stays on your Mac. Nothing is captured while capture is paused, the screen is locked, or from an excluded app, a password manager or a private browser window.
 
+## Permissions
+
+Settings → Permissions lists every macOS permission ironpet can use, says what it is for, and shows whether it is allowed, not allowed, not asked yet, or blocked by an administrator. The permissions are Accessibility, Screen Recording, Microphone, Input Monitoring, Notifications, Calendars and, when iTerm2 is installed, Automation for iTerm2. ironpet does not ask for any of them until you press **Allow** or turn on a feature that needs one.
+
+Allow shows the macOS prompt when macOS will still show it. Once you have refused, or when macOS never says "refused" (Accessibility, Screen Recording and Input Monitoring), Allow opens the matching pane in System Settings. After you change a setting there and switch back to ironpet, the row updates without a restart. Automation shows "Checked when iTerm2 is open" while iTerm2 is not running, because macOS cannot answer for an app that is closed.
+
 ## Reporting a vulnerability
 
 Use GitHub's **Report a vulnerability** button on the repository's Security tab instead of a public issue.

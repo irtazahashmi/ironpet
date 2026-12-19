@@ -95,7 +95,7 @@ final class PlatformTests: XCTestCase {
         let capabilities = Self.macPlatform().capabilities
         XCTAssertEqual(capabilities.map(\.name), ["SecretStore", "ProcessSpawner", "LogSink", "AppInfo", "WallClock", "MeetingRecorder",
                                                   "CaptureControl", "SpeechOutput", "PetAssets", "FileIntake", "PresenceSource", "URLOpener",
-                                                  "AudioTranscoder"])
+                                                  "AudioTranscoder", "PermissionProbe"])
         XCTAssertTrue(capabilities.allSatisfy(\.supported))
     }
 
@@ -113,7 +113,8 @@ final class PlatformTests: XCTestCase {
         let platform = Platform(secrets: InMemorySecretStore(), processes: POSIXProcessSpawner(), log: StderrLogSink(),
                                 appInfo: FakeAppInfo(owners: [1: "x"]), clock: FixedClock(date: Date(timeIntervalSince1970: 5), zone: TimeZone(identifier: "UTC")!),
                                 meetings: FakeMeetingRecorder(), capture: FakeCaptureControl(), speech: FakeSpeechOutput(), pets: FakePetAssets(),
-                                files: FakeFileIntake(), presence: FakePresenceSource(), opener: FakeURLOpener(), audio: FakeAudioTranscoder())
+                                files: FakeFileIntake(), presence: FakePresenceSource(), opener: FakeURLOpener(), audio: FakeAudioTranscoder(),
+                                permissions: FakePermissionProbe())
         XCTAssertEqual(try platform.clock.now, Date(timeIntervalSince1970: 5))
         XCTAssertTrue(platform.capabilities.allSatisfy(\.supported))
     }
