@@ -90,6 +90,42 @@ final class DesktopCalendarReturnTests: XCTestCase {
         XCTAssertEqual(asked?.diagnosis, "field role TextField, class compose field, date field found: yes")
     }
 
+    /// The popover Calendar showed on the mini (bench root, calendar-editor-tree-dates.json) after the date button was pressed, node for node:
+    /// the "Edit Attendees" button is the invitee control of an event with no invitees, not a listed invitee.
+    private func recordedEditor() -> (root: AXNode, title: AXNode) {
+        var title = AXNode(role: "TextField", value: "Bench Meeting")
+        title.focused = true
+        var edit = AXNode(role: "Button")
+        edit.description = "Edit Attendees"
+        var notes = AXNode(role: "Button", value: "Add Notes, URL, or Attachments")
+        notes.description = "Add Notes, URL, or Attachments"
+        var alert = AXNode(role: "PopUpButton", title: "Alert", value: "None")
+        alert.description = nil
+        let popover = AXNode(role: "Popover", children: [
+            title, AXNode(role: "CheckBox", value: "0"), AXNode(role: "StaticText", value: "All-day:"),
+            AXNode(role: "DateTimeArea", value: "2026-12-19 11:00"), AXNode(role: "DateTimeArea", value: "2026-12-19 11:00"), AXNode(role: "StaticText", value: "Starts:"),
+            AXNode(role: "DateTimeArea", value: "2026-12-19 12:00"), AXNode(role: "DateTimeArea", value: "2026-12-19 12:00"), AXNode(role: "StaticText", value: "Ends:"),
+            AXNode(role: "PopUpButton", value: "Never"), AXNode(role: "StaticText", value: "Repeat:"), AXNode(role: "PopUpButton", value: "None"),
+            AXNode(role: "StaticText", value: "Travel Time:"), alert, AXNode(role: "StaticText", value: "Alert:"), AXNode(role: "TextField"),
+            edit, AXNode(role: "PopUpButton", value: "IronPet Bench"), notes, AXNode(role: "Button", title: "Delete")])
+        return (AXNode(role: "Window", title: "Calendar", children: [AXNode(role: "Toolbar"), popover]), title)
+    }
+
+    func testTheRecordedEventPopoverWithNoInviteesDoesNotAskOnReturn() {
+        let tree = recordedEditor()
+        XCTAssertNil(review(.returnKey, root: tree.root, target: tree.title), "Edit Attendees is the control, not an invitee")
+        let popover = tree.root.children[1]
+        XCTAssertNil(review(.returnKey, root: tree.root, target: popover), "the popover itself holding the focus")
+    }
+
+    func testAnAttendeeNamedInTheRecordedPopoverStillAsks() {
+        var tree = recordedEditor()
+        var popover = tree.root.children[1]
+        popover.children.append(AXNode(role: "StaticText", value: "Attendees: Nora"))
+        tree.root.children[1] = popover
+        XCTAssertNotNil(review(.returnKey, root: tree.root, target: tree.title))
+    }
+
     func testCommandReturnAndTheSendButtonAreUnchanged() {
         let send = AXNode(role: "Button", title: "Send")
         let tree = entry(extra: [send])

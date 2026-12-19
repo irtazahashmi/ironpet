@@ -160,7 +160,8 @@ package enum DesktopSendGuard {
             let label = [labelText(node), node.value ?? ""].joined(separator: " ")
             guard matches(invitees, label) else { return false }
             let emptyAdd = isInput(node, kind: .unknown) && (node.value ?? "").trimmingCharacters(in: .whitespaces).isEmpty
-            return !emptyAdd && !matches(words(#"^\W*(add|no|none)\b"#), label)
+            // "Add Invitees", "Edit Attendees" and "No invitees" name the control or the empty list, not a person on it (the recorded popover).
+            return !emptyAdd && !matches(words(#"^\W*(add|edit|show|hide|no|none)\b"#), label)
         }
         return !listed
     }
