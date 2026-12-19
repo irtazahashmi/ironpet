@@ -43,7 +43,10 @@ package enum DesktopFrameCheck {
     package static func accept(status: StreamStatus) -> Bool { status == .complete }
 
     /// `print` is the grey print of the frame as it will be sent, `blanked` the pixel rects of the picture that are painted on purpose.
-    package static func usable(print: DesktopPixelPrint, stats: Stats, blanked: [DesktopRect]) -> Judgement {
+    /// `onPurpose` says the front window was painted over for a privacy reason. Without it, a picture painted all over means the blank
+    /// rects are wrong (a window the stream does not even contain), not that everything is private, so it counts as blank and the
+    /// retake and the one-shot capture run.
+    package static func usable(print: DesktopPixelPrint, stats: Stats, blanked: [DesktopRect], onPurpose: Bool = true) -> Judgement {
         let width = print.width, height = print.height
         guard width > 0, height > 0, print.cells.count >= width * height, stats.width > 0, stats.height > 0 else {
             return Judgement(verdict: .blank, blankedShare: 0)
@@ -61,8 +64,8 @@ package enum DesktopFrameCheck {
             }
         }
         let share = Double(skippedCount) / Double(width * height)
-        // Nothing is left to judge: the whole picture is hidden on purpose.
-        guard skippedCount < width * height else { return Judgement(verdict: .usable, blankedShare: share) }
+        // Nothing is left to judge: the whole picture is painted. That is fine only when it was painted on purpose.
+        guard skippedCount < width * height else { return Judgement(verdict: onPurpose ? .usable : .blank, blankedShare: share) }
         var low = 255, high = 0, edge = false
         for row in 0..<height {
             for column in 0..<width where !skipped[row * width + column] {
@@ -119,12 +122,12 @@ package struct DesktopFrameRetake {
 
     /// `take` gives the next frame of the stream (nil when none is complete), `oneShot` the capture of the display. `blanked` and `stats`
     /// say what the frame check leaves out.
-    package func run(stats: DesktopFrameCheck.Stats, blanked: [DesktopRect], take: (DesktopFrameSource) -> DesktopFrameShot?) -> DesktopFrameOutcome {
+    package func run(stats: DesktopFrameCheck.Stats, blanked: [DesktopRect], onPurpose: Bool = true, take: (DesktopFrameSource) -> DesktopFrameShot?) -> DesktopFrameOutcome {
         var log: [String] = []
         func judged(_ shot: DesktopFrameShot?) -> (shot: DesktopFrameShot, share: Double)? {
             guard let shot else { return nil }
             guard let print = shot.print else { return (shot, 0) }
-            let judgement = DesktopFrameCheck.usable(print: print, stats: stats, blanked: blanked)
+            let judgement = DesktopFrameCheck.usable(print: print, stats: stats, blanked: blanked, onPurpose: onPurpose)
             return judgement.verdict == .usable ? (shot, judgement.blankedShare) : nil
         }
         var attempt = 0

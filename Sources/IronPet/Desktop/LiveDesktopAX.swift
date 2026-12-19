@@ -400,7 +400,8 @@ final class LiveDesktopAX: DesktopAX {
             var count: UInt32 = 0
             CGGetDisplaysWithPoint(CGPoint(x: x + width / 2, y: y + height / 2), 1, &display, &count)
             list.append(DesktopWindowRef(app: app, title: entry[kCGWindowName as String] as? String ?? "", windowID: number,
-                                         frame: DesktopRect(x: x, y: y, width: width, height: height), displayID: display, isFront: false))
+                                         frame: DesktopRect(x: x, y: y, width: width, height: height), displayID: display, isFront: false,
+                                         layer: entry[kCGWindowLayer as String] as? Int))
         }
         return list
     }

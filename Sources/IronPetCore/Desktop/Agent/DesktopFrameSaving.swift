@@ -17,6 +17,8 @@ package struct DesktopFrameRecord: Codable, Equatable {
     package var painted: String
     package var frontApp: String
     package var blanks: [DesktopFrameFacts.Blank]
+    /// Windows of ironpet itself that were left out of the blanks.
+    package var ownWindowsSkipped: Int = 0
     package var screenBlock: String
 }
 
@@ -107,7 +109,7 @@ package final class DesktopFrameSaver {
             try data.write(to: folder.appendingPathComponent(name + ".png"), options: .atomic)
             let record = DesktopFrameRecord(task: task, step: step, source: source, capturedAt: facts?.capturedAt, actionEnd: facts?.actionEnd,
                                             mean: facts?.mean, windowMean: facts?.windowMean, paintedShare: facts?.paintedShare ?? 0,
-                                            painted: facts?.painted.rawValue ?? "no", frontApp: facts?.app ?? "", blanks: facts?.blanks ?? [],
+                                            painted: facts?.painted.rawValue ?? "no", frontApp: facts?.app ?? "", blanks: facts?.blanks ?? [], ownWindowsSkipped: facts?.ownWindowsSkipped ?? 0,
                                             screenBlock: screenBlock)
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601

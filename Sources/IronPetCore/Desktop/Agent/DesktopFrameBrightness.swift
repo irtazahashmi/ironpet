@@ -103,6 +103,8 @@ package struct DesktopFrameFacts: Equatable, Sendable {
     package var actionEnd: Date?
     /// The parts of the picture painted over, in picture pixels, and why.
     package var blanks: [Blank] = []
+    /// Windows of ironpet itself left out of the blanks: the stream does not contain them, so painting them hid the real screen.
+    package var ownWindowsSkipped = 0
 
     package struct Blank: Equatable, Codable, Sendable {
         package var x: Double
@@ -110,7 +112,12 @@ package struct DesktopFrameFacts: Equatable, Sendable {
         package var width: Double
         package var height: Double
         package var reason: String
-        package init(x: Double, y: Double, width: Double, height: Double, reason: String) {
+        /// The owner of a blanked window and its layer, so a blank can be traced to the window that caused it.
+        package var bundleId: String?
+        package var layer: Int?
+        package init(x: Double, y: Double, width: Double, height: Double, reason: String, bundleId: String? = nil, layer: Int? = nil) {
+            self.bundleId = bundleId
+            self.layer = layer
             self.x = x
             self.y = y
             self.width = width

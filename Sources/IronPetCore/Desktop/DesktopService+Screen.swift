@@ -62,7 +62,12 @@ extension DesktopService {
             let display = displays[index]
             let size = DesktopPictureMap.pictureSize(display: display.frame)
             let map = DesktopPictureMap(display: display.frame, displayNumber: index + 1, displayCount: displays.count, width: size.width, height: size.height)
-            let hiddenRefs = self.deps.ax.screenWindows().filter { $0.displayID == display.id && !self.windowAllowed($0) }
+            // ironpet's own windows (the flame, its label, the cards, a click-through overlay as large as the display) are refused by
+            // `windowAllowed`, but the stream is filtered to leave them out (LiveScreenFeed.filter). Painting them over blanked the
+            // real screen, up to the whole display, so they are counted and left out of the blanks.
+            let onDisplay = self.deps.ax.screenWindows().filter { $0.displayID == display.id }
+            let ownWindows = onDisplay.filter { $0.app.bundleId == self.deps.ownBundleId }
+            let hiddenRefs = onDisplay.filter { $0.app.bundleId != self.deps.ownBundleId && !self.windowAllowed($0) }
             let hidden = hiddenRefs.map(\.frame)
             var secure: [DesktopRect] = []
             var notes: [String] = []
@@ -123,7 +128,7 @@ extension DesktopService {
             // action that frame can be from before it: wait for a newer one, then capture one ourselves. Never an old frame as current.
             let stale = self.waitForFreshFrame(feed: feed, display: display.id, log: &log)
             let retake = DesktopFrameRetake(sleep: self.deps.settle)
-            let outcome = retake.run(stats: DesktopFrameCheck.Stats(width: size.width, height: size.height), blanked: blanking) { source in
+            let outcome = retake.run(stats: DesktopFrameCheck.Stats(width: size.width, height: size.height), blanked: blanking, onPurpose: painted != .no) { source in
                 feed.takeFrame(display: display.id, width: size.width, height: size.height, blanking: blanking, source: stale ? .oneShot : source)
             }
             log.append(contentsOf: outcome.log)
@@ -167,11 +172,14 @@ extension DesktopService {
             var facts = DesktopFrameFacts(app: appName, origin: origin, brightness: brightness, painted: painted, paintedShare: outcome.blankedShare, treeRead: treeRead)
             facts.capturedAt = self.deps.now()
             facts.actionEnd = self.actionClock.lastActionEnd
-            let blank = { (rect: DesktopRect, reason: String) in DesktopFrameFacts.Blank(x: rect.x, y: rect.y, width: rect.width, height: rect.height, reason: reason) }
+            let blank = { (rect: DesktopRect, reason: String, ref: DesktopWindowRef?) in
+                DesktopFrameFacts.Blank(x: rect.x, y: rect.y, width: rect.width, height: rect.height, reason: reason, bundleId: ref?.app.bundleId, layer: ref?.layer)
+            }
             var blanks: [DesktopFrameFacts.Blank] = []
-            for rect in hidden { if let pixels = map.pixelRect(of: rect) { blanks.append(blank(pixels, "window hidden by privacy settings")) } }
-            for rect in secure { if let pixels = map.pixelRect(of: rect) { blanks.append(blank(pixels, frontPaintedReason)) } }
+            for ref in hiddenRefs { if let pixels = map.pixelRect(of: ref.frame) { blanks.append(blank(pixels, "window hidden by privacy settings", ref)) } }
+            for rect in secure { if let pixels = map.pixelRect(of: rect) { blanks.append(blank(pixels, frontPaintedReason, nil)) } }
             facts.blanks = blanks
+            facts.ownWindowsSkipped = ownWindows.count
             log.append(facts.logLine)
             if let line = Self.hiddenByPrivacyLine(hiddenRefs, deps: self.deps) { notes.append(line) }
             var place = DesktopScreenBlock.PointerPlace.unknown
@@ -352,7 +360,7 @@ extension DesktopService {
             let displays = self.deps.ax.displays()
             guard displays.indices.contains(number - 1) else { return .failure(Failure(message: "there is no display \(number).")) }
             let display = displays[number - 1]
-            let hidden = self.deps.ax.screenWindows().filter { $0.displayID == display.id && !self.windowAllowed($0) }.map(\.frame)
+            let hidden = self.deps.ax.screenWindows().filter { $0.displayID == display.id && $0.app.bundleId != self.deps.ownBundleId && !self.windowAllowed($0) }.map(\.frame)
             var secure: [DesktopRect] = []
             if let front = self.frontWindowForScreen() {
                 switch self.read(app: front.app, window: front.window, windows: []) {

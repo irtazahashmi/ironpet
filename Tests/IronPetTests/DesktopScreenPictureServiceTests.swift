@@ -139,6 +139,93 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
         XCTAssertEqual(blanking.count, 2)
     }
 
+    // MARK: ironpet's own windows
+
+    private var ownApp: CaptureApp { CaptureApp(bundleId: "com.ironpet.app", name: "ironpet", pid: 5) }
+
+    /// The sizes of the windows blanked in the frames saved on a real Mac: one covers the whole display.
+    private func addOwnWindows() {
+        let sizes: [(Double, Double)] = [(1440, 603), (600, 328), (401, 303), (123, 68), (94, 14), (76, 76), (44, 47)]
+        for (index, size) in sizes.enumerated() {
+            ax.windowRefs.append(DesktopWindowRef(app: ownApp, title: "", windowID: UInt32(500 + index), frame: DesktopRect(x: 10 * Double(index), y: 10, width: size.0, height: size.1),
+                                                  displayID: 1, isFront: false))
+        }
+    }
+
+    private func ownWindowService() -> DesktopService {
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.screenFeed = feed
+        deps.settle = { _ in }
+        deps.ownBundleId = "com.ironpet.app"
+        return DesktopService(deps)
+    }
+
+    func testIronpetsOwnWindowsAreNeverPaintedOverBecauseTheStreamLeavesThemOut() async throws {
+        addOwnWindows()
+        let shot = try await ownWindowService().screenPicture().get()
+        let blanking = feed.takes[0].blanking
+        XCTAssertEqual(blanking.count, 1, "only the password field: \(blanking)")
+        XCTAssertEqual(shot.frame?.blanks.map(\.reason), ["password field"])
+        XCTAssertFalse(shot.notes.contains { $0.contains("ironpet") }, "\(shot.notes)")
+        XCTAssertLessThan(shot.frame?.paintedShare ?? 1, 0.1)
+    }
+
+    func testADisplaySizedOwnWindowIsNoBlankAndIsCountedForTheSavedFrame() async throws {
+        addOwnWindows()
+        let shot = try await ownWindowService().screenPicture().get()
+        XCTAssertFalse(shot.frame?.blanks.contains { $0.reason == "window hidden by privacy settings" } ?? true, "\(shot.frame?.blanks ?? [])")
+        XCTAssertEqual(shot.frame?.ownWindowsSkipped, 7)
+        XCTAssertEqual(shot.frame?.painted, DesktopFramePainted.privacy, "only the password field is painted")
+    }
+
+    /// The real case: the dev build's own windows (a layer 1000 overlay as large as the display, the pet, its window) and a password
+    /// manager. Everything but the password manager shows, for the dev bundle id and for the installed one.
+    func testOnlyThePasswordManagerIsBlankedBesideALayer1000OwnOverlayForEitherBundleId() async throws {
+        for own in ["dev.ironpet.app", "com.ironpet.app"] {
+            ax.windowRefs = [ax.windowRefs[0]]
+            password.node = AXNode(role: "TextField", title: "Name")
+            let mine = CaptureApp(bundleId: own, name: "ironpet", pid: 5)
+            let sizes: [(Double, Double, Int)] = [(1440, 603, 1000), (449, 340, 0), (84, 84, 3), (49, 52, 3)]
+            for (index, size) in sizes.enumerated() {
+                ax.windowRefs.append(DesktopWindowRef(app: mine, title: "", windowID: UInt32(700 + index), frame: DesktopRect(x: 0, y: 0, width: size.0, height: size.1),
+                                                      displayID: 1, isFront: false, layer: size.2))
+            }
+            let manager = CaptureApp(bundleId: "com.bitwarden.desktop", name: "Bitwarden", pid: 8)
+            privacy.setExcluded(["com.bitwarden.desktop"])
+            ax.windowRefs.append(DesktopWindowRef(app: manager, title: "", windowID: 800, frame: DesktopRect(x: 100, y: 100, width: 700, height: 400), displayID: 1, isFront: false, layer: 0))
+            feed.takes = []
+            var deps = DesktopService.Dependencies(privacy: privacy)
+            deps.ax = ax
+            deps.enabled = { true }
+            deps.screenFeed = feed
+            deps.settle = { _ in }
+            deps.ownBundleId = own
+            let shot = try await DesktopService(deps).screenPicture().get()
+            let blanks = shot.frame?.blanks ?? []
+            XCTAssertEqual(blanks.map(\.bundleId), ["com.bitwarden.desktop"], "\(own): \(blanks)")
+            XCTAssertEqual(blanks.first?.layer, 0)
+            XCTAssertEqual(shot.frame?.ownWindowsSkipped, 4)
+            XCTAssertLessThan(shot.frame?.paintedShare ?? 1, 0.5)
+        }
+    }
+
+    func testAPictureAllPaintedByAWindowThatIsNotPrivateIsNotSentAsUsable() async throws {
+        // A hidden window of another app that covers the display, with the front window allowed: the stream frame is all painted,
+        // which is not a privacy hand-over, so the retake and the one-shot run and no black picture is sent.
+        let cover = CaptureApp(bundleId: "com.example.cover", name: "Cover", pid: 6)
+        privacy.setExcluded(["com.example.cover"])
+        password.node = AXNode(role: "TextField", title: "Name")
+        ax.windowRefs.append(DesktopWindowRef(app: cover, title: "", windowID: 600, frame: DesktopRect(x: 0, y: 0, width: 1440, height: 900), displayID: 1, isFront: false))
+        feed.frames = [frame(1, blankPrint())]
+        let result = await ownWindowService().screenPicture()
+        if case .success(let shot) = result {
+            XCTAssertEqual(shot.frame?.painted, DesktopFramePainted.no)
+        }
+        XCTAssertEqual(feed.frameSources.last, .oneShot, "the fallback ran: \(feed.frameSources)")
+    }
+
     // MARK: S264
 
     func testAFrontWindowWhoseReadFailsOnceIsReadAgainAndNotPainted() async throws {

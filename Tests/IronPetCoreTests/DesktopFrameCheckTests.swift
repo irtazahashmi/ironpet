@@ -24,6 +24,25 @@ final class DesktopFrameCheckTests: XCTestCase {
         XCTAssertEqual(DesktopFrameCheck.usable(print: print { _, _ in 128 }, stats: stats, blanked: []).verdict, .blank)
     }
 
+    func testAPictureAllPaintedOverIsUsableOnlyWhenItWasPaintedOnPurpose() {
+        let all = [DesktopRect(x: 0, y: 0, width: Double(stats.width), height: Double(stats.height))]
+        let black = print { _, _ in 0 }
+        XCTAssertEqual(DesktopFrameCheck.usable(print: black, stats: stats, blanked: all).verdict, .usable)
+        let wrong = DesktopFrameCheck.usable(print: black, stats: stats, blanked: all, onPurpose: false)
+        XCTAssertEqual(wrong.verdict, .blank)
+        XCTAssertEqual(wrong.blankedShare, 1)
+    }
+
+    func testAPictureAllPaintedByMistakeRunsTheRetakeAndTheOneShotThenGivesNoPicture() {
+        let all = [DesktopRect(x: 0, y: 0, width: Double(stats.width), height: Double(stats.height))]
+        let shot = DesktopFrameShot(picture: DesktopPicture(data: Data([1]), mediaType: "image/jpeg"), print: print { _, _ in 0 })
+        var sources: [DesktopFrameSource] = []
+        let outcome = DesktopFrameRetake(sleep: { _ in }).run(stats: stats, blanked: all, onPurpose: false) { source in sources.append(source); return shot }
+        XCTAssertNil(outcome.picture)
+        XCTAssertEqual(sources.last, .oneShot)
+        XCTAssertEqual(sources.count, DesktopFrameRetake.retakes + 2)
+    }
+
     func testAPrintWithASpreadUnderFourAndNoEdgeIsBlank() {
         XCTAssertEqual(DesktopFrameCheck.usable(print: print { column, _ in column < 16 ? 100 : 101 }, stats: stats, blanked: []).verdict, .blank)
     }
