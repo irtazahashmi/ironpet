@@ -5,6 +5,10 @@ import XCTest
 @MainActor
 final class FakeScreen: DesktopScreen {
     var unavailable: String?
+    /// The scroll areas of the front window and whether text went into a search field (CHANGE54).
+    var scrollAreas: [DesktopEndGuard.ScrollArea] = []
+    var typedIntoSearch = false
+    func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea] { scrollAreas }
     var apps: Set<String> = ["safari"]
     var tree = "Frontmost app: Chrome\n[1] button \"Submit review\"\n[2] button \"Cancel\"\n[3] passwordfield"
     var labels: [Int: String] = [1: "Submit review", 2: "Cancel"]

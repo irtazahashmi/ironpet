@@ -57,6 +57,10 @@ package final class ServiceDesktopScreen: DesktopScreen {
     /// Whether the screen block carries the element list (`desktopControl.elementList`). Read at every block, so a change applies at the next step.
     package var elementListOn: () -> Bool = { true }
     var items: [Int: DesktopTreeText.Item] = [:]
+    private var typedIntoSearchFlag = false
+    /// The last element a focus, click or press reached was a search field, so typed text goes into it.
+    private var searchFocused = false
+    package var typedIntoSearch: Bool { typedIntoSearchFlag }
     /// The ids of the latest read of the front window. `items` keeps older ones, so a search of the window must not use it whole.
     var lastRead: Set<Int> = []
     private var window: DesktopRect?
@@ -104,6 +108,8 @@ package final class ServiceDesktopScreen: DesktopScreen {
     package func actionFinished(at time: Date) { service.actionClock.mark(time) }
 
     package func reset() {
+        typedIntoSearchFlag = false
+        searchFocused = false
         service.actionClock.reset()
         registry = DesktopIdRegistry()
         items = [:]
@@ -146,6 +152,27 @@ package final class ServiceDesktopScreen: DesktopScreen {
             if let note = front.note { return DesktopTree(text: rendered.text + "\n" + note, count: 0) }
             return DesktopTree(text: rendered.text, count: rendered.lineCount)
         }
+    }
+
+    package func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea] {
+        guard case .success(let front) = await service.readFront(withActions: false) else { return [] }
+        var found: [DesktopEndGuard.ScrollArea] = []
+        func bar(in node: AXNode) -> Double? {
+            for child in node.children {
+                if child.role == "ScrollBar", let value = child.value.flatMap(Double.init) { return value }
+                if child.role != "ScrollArea", let inner = bar(in: child) { return inner }
+            }
+            return nil
+        }
+        func walk(_ node: AXNode) {
+            if node.role == "ScrollArea", let position = bar(in: node) {
+                let id = items.first { $0.value.ref == node.ref }?.key ?? 0
+                found.append(DesktopEndGuard.ScrollArea(id: id, name: node.title ?? node.description ?? "", position: position))
+            }
+            node.children.forEach(walk)
+        }
+        walk(front.tree)
+        return found
     }
 
     /// What the model reads for a window the privacy rules refuse. It names neither the app nor the window.
@@ -327,16 +354,19 @@ package final class ServiceDesktopScreen: DesktopScreen {
             return await tool(.hoverScreen(point), done: "pointer is over the pixel")
         case "click":
             guard let ref = ref() else { return unknown() }
+            searchFocused = call.elementID.flatMap { items[$0]?.search } == true
             var request: [String: Any] = ["ref": ref]
             let twice = DesktopToolCall.int(args["count"]) == 2
             if twice { request["count"] = 2 }
             return await tool("desktop_click", request, done: "\(twice ? "double clicked" : "clicked") [\(call.elementID ?? 0)]")
         case "focus":
             guard let ref = ref() else { return unknown() }
+            searchFocused = call.elementID.flatMap { items[$0]?.search } == true
             return await tool("desktop_focus", ["ref": ref], done: "focused [\(call.elementID ?? 0)]")
         case "set_value":
             guard let ref = ref() else { return unknown() }
             let outcome = await tool("desktop_set_value", ["ref": ref, "text": args["text"] as? String ?? ""], done: "set [\(call.elementID ?? 0)]")
+            if !outcome.isError, call.elementID.flatMap({ items[$0]?.search }) == true { typedIntoSearchFlag = true }
             guard !outcome.isError, args["submit"] as? Bool == true else { return outcome }
             return await tool("desktop_key", ["app": app, "key": "return"], done: outcome.text, how: outcome.how + " + return")
         case "read_text":
@@ -354,6 +384,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
             }
             return textResult(await service.editText(ref: ref(), mode: mode, find: find, text: args["text"] as? String ?? ""), id: call.elementID)
         case "type_text":
+            if searchFocused { typedIntoSearchFlag = true }
             let outcome = await tool(.typeFocused(app: app, text: args["text"] as? String ?? ""), done: "typed")
             guard !outcome.isError, args["submit"] as? Bool == true else { return outcome }
             return await tool("desktop_key", ["app": app, "key": "return"], done: outcome.text, how: outcome.how + " + return")
@@ -379,8 +410,11 @@ package final class ServiceDesktopScreen: DesktopScreen {
             let direction = (args["direction"] as? String ?? "down").lowercased()
             let vertical = direction == "up" || direction == "down"
             var request: [String: Any] = ["direction": args["direction"] as? String ?? "down", "amount": lines]
-            if let ref = ref() { request["ref"] = ref } else { request["app"] = app }
-            let probeRef = ref()
+            // No id: the wheel goes to the centre of the largest scroll area the last read listed, not to the middle of the window, which
+            // may be a toolbar or the gap between two panes (bench test 4).
+            let areas = await scrollAreas()
+            let probeRef = ref() ?? areas.max { $0.size < $1.size }?.ref
+            if let probeRef { request["ref"] = probeRef } else { request["app"] = app }
             let before = await service.viewProbe(app: app, ref: probeRef, horizontal: !vertical)
             let scrolled = await tool("desktop_scroll", request, done: "scrolled \(request["direction"] ?? "")")
             // With nothing to compare (no element under any probe point) the scroll is taken as it was posted.
@@ -402,7 +436,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
                 return DesktopToolResult(text: "scrolled \(direction), content moved (the wheel did nothing, \(name) worked)", how: "scroll + \(name)")
             }
             return fail("the page did not scroll. The wheel and \(name) both left the view as it was (no content change, already at the end?). "
-                        + "Try scroll with the id of the page's scroll area, or click into the page first.")
+                        + Self.scrollAreasAdvice(areas))
         case "click_at":
             guard pictureMap != nil else { return fail(Self.noPicture) }
             guard let point = screenPoint(x: DesktopToolCall.number(args["x"]), y: DesktopToolCall.number(args["y"])) else {
@@ -442,6 +476,23 @@ package final class ServiceDesktopScreen: DesktopScreen {
     }
 
     /// Polls the view probe until it differs from `before`, for about `moveWait` seconds.
+    /// The scroll areas of the last read of the front window with the room each takes, so a scroll can aim at the biggest and an error can list them.
+    private func scrollAreas() async -> [(id: Int, label: String, ref: String, size: Double)] {
+        var found: [(id: Int, label: String, ref: String, size: Double)] = []
+        for id in lastRead.sorted() {
+            guard let item = items[id], item.role == "ScrollArea", let frame = await service.frame(ofRef: item.ref) else { continue }
+            found.append((id, item.label, item.ref, frame.width * frame.height))
+        }
+        return found
+    }
+
+    static func scrollAreasAdvice(_ areas: [(id: Int, label: String, ref: String, size: Double)]) -> String {
+        guard !areas.isEmpty else { return "Click into the page first, or press End." }
+        let list = areas.map { "[\($0.id)] ScrollArea" + ($0.label.isEmpty ? "" : " \"\($0.label)\"") }.joined(separator: ", ")
+        let first = areas.max { $0.size < $1.size }?.id ?? areas[0].id
+        return "Scroll areas in this window: \(list). Scroll with id \(first), or press End after clicking that list, or type in its search field."
+    }
+
     private func viewMoved(from before: [String], app: String, ref: String?, horizontal: Bool) async -> Bool {
         var waited = 0.0
         while waited < Self.moveWait {

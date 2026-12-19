@@ -76,7 +76,7 @@ package struct DesktopEndGuard: Equatable {
 
     /// An action changed the screen: the count starts again.
     package mutating func screenChanged() { refusals = 0 }
-    package mutating func reset() { refusals = 0 }
+    package mutating func reset() { refusals = 0; listRefusals = 0 }
 
     package static func refusalText(end: String) -> String {
         "The user asked to keep going until \(end); the screen does not show it yet. Keep going."
@@ -113,5 +113,45 @@ package struct DesktopEndGuard: Equatable {
     private mutating func refuse(_ outcome: String, end: String, text: String) -> Verdict {
         refusals += 1
         return .refuse(text: text, log: "Refused done (\(outcome)): the end '\(end)' is not shown yet (\(refusals) of \(Self.attempts))")
+    }
+
+    // MARK: A "not found" while a list is short of its end (CHANGE54, bench test 4)
+
+    /// One scroll area of the front window and where its scroll bar sits (0 at the top, 1 at the end).
+    package struct ScrollArea: Equatable {
+        package var id: Int
+        package var name: String
+        package var position: Double
+
+        package init(id: Int, name: String, position: Double) {
+            self.id = id
+            self.name = name
+            self.position = position
+        }
+
+        package var percent: Int { Int((position * 100).rounded()) }
+    }
+
+    /// A scroll bar at or past this value is at the end. The check reads the bar, never the model's words.
+    package static let endValue = 0.99
+    /// A third `not_found` in a row with no screen change in between passes: the list may simply not scroll further.
+    package static let listAttempts = 3
+
+    /// The `not_found` refusals since the screen last changed.
+    package private(set) var listRefusals = 0
+
+    package mutating func listScreenChanged() { listRefusals = 0 }
+
+    /// A `done` with outcome not_found is refused while a scroll area of the front window is short of its end and nothing was typed into a
+    /// search field. The text names the list and where its bar is.
+    package mutating func checkNotFound(outcome: String?, areas: [ScrollArea], searched: Bool) -> Verdict {
+        let short = areas.filter { $0.position < Self.endValue }
+        guard outcome == "not_found", !searched, let area = short.min(by: { $0.position < $1.position }) else { return .allow(log: nil) }
+        if listRefusals >= Self.listAttempts - 1 { return .allow(log: "Done: not found, passed after \(listRefusals) refusals, the list is still at \(area.percent) percent") }
+        listRefusals += 1
+        let name = area.name.isEmpty ? "scroll area" : area.name
+        let text = "The list \(name) is not scrolled to its end (its scroll bar is at \(area.percent) percent). Press End or scroll it to the end, "
+            + "or use its search field, before you say the item is not there."
+        return .refuse(text: text, log: "Refused done (not found): \(name) is at \(area.percent) percent (\(listRefusals) of \(Self.listAttempts - 1))")
     }
 }

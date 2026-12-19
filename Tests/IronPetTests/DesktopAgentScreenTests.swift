@@ -205,7 +205,7 @@ final class DesktopAgentScreenTests: XCTestCase {
         XCTAssertFalse(result.isError, result.text)
         XCTAssertEqual(ax.scrolls.map(\.direction), [.down])
         XCTAssertEqual(ax.scrolls.map(\.lines), [12], "one page is 12 lines")
-        XCTAssertEqual(ax.scrolls.first?.point, DesktopPoint(x: -600, y: 350), "the window's centre")
+        XCTAssertEqual(ax.scrolls.first?.point, DesktopPoint(x: -600, y: 450), "the centre of the largest scroll area (the page), CHANGE54")
         _ = await run("scroll", ["direction": "up", "amount": 0.4])
         XCTAssertEqual(ax.scrolls.last?.lines, 5)
         _ = await run("scroll", ["direction": "down", "amount": 3])
@@ -213,6 +213,31 @@ final class DesktopAgentScreenTests: XCTestCase {
     }
 
     // MARK: Scroll that must move the view
+
+    /// CHANGE54, bench test 4: a scroll with no id aimed the wheel at the middle of the window, not at the list.
+    func testAScrollWithNoIdAimsAtTheCentreOfTheLargestScrollArea() async {
+        let sidebar = FakeEl(AXNode(role: "ScrollArea", description: "Sidebar"))
+        sidebar.frame = DesktopRect(x: -1000, y: 60, width: 100, height: 120)
+        let list = FakeEl(AXNode(role: "ScrollArea", description: "Items"))
+        list.frame = DesktopRect(x: -880, y: 250, width: 600, height: 380)
+        let window = FakeEl(AXNode(role: "Window", title: "Draft"), [sidebar, field, list])
+        window.frame = windowFrame
+        ax.window = window
+        ax.hitTest = { _ in nil }
+        _ = await screen.readTree()
+        _ = await run("scroll", ["direction": "down", "amount": 1.0])
+        XCTAssertEqual(ax.scrolls.first?.point, DesktopPoint(x: -580, y: 440), "the centre of the biggest area, not of the window")
+    }
+
+    func testTheScrollErrorListsTheScrollAreasAndWhatToTry() async {
+        _ = pageThat { _, _ in }
+        _ = await screen.readTree()
+        let result = await run("scroll", ["direction": "down"])
+        XCTAssertTrue(result.isError)
+        XCTAssertTrue(result.text.contains("Scroll areas in this window: ["), result.text)
+        XCTAssertTrue(result.text.contains("Page"), "the area is named: " + result.text)
+        XCTAssertTrue(result.text.contains("press End after clicking that list, or type in its search field"), result.text)
+    }
 
     /// A page whose content shifts by `offset` points: the hit test answers with an element placed at that offset.
     private func pageThat(shiftedBy trigger: @escaping (inout Double, String) -> Void) -> FakeEl {
@@ -670,7 +695,7 @@ final class DesktopAgentScreenTests: XCTestCase {
         _ = await screen.readTree()
         let result = await run("scroll", ["direction": "down", "amount": 1.0])
         XCTAssertFalse(result.isError, result.text)
-        XCTAssertEqual(moved.map(\.point), [DesktopPoint(x: -600, y: 350)])
+        XCTAssertEqual(moved.map(\.point), [DesktopPoint(x: -600, y: 450)], "the centre of the largest scroll area")
         XCTAssertEqual(moved.first?.events, 0, "told before the first pointer event")
     }
 }

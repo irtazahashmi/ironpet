@@ -90,6 +90,10 @@ package protocol DesktopScreen: AnyObject {
     func cancelRecording()
     /// Waits until the screen settles after a turn's actions (`DesktopSettle`), once per turn. A screen with no frames gives `.noSource`.
     func settle(stopped: @escaping () -> Bool) async -> DesktopSettle.Result
+    /// The scroll areas of the front window with where each scroll bar sits. Empty when the screen cannot tell.
+    func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea]
+    /// Whether text went into a search field since the request began.
+    var typedIntoSearch: Bool { get }
     /// The screen block of now: the text with the element list and the picture of the display that holds the front window. `after` is
     /// how the settle ended, nil for the first request of a task. `tree` is the fresh read of the front window.
     func screenBlock(after: DesktopSettle.Outcome?, tree: DesktopTree) async -> DesktopScreenBlock
@@ -104,6 +108,8 @@ package protocol DesktopScreen: AnyObject {
 }
 
 extension DesktopScreen {
+    package func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea] { [] }
+    package var typedIntoSearch: Bool { false }
     package func clearWorkingRegion() {}
     package func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool) {}
 }

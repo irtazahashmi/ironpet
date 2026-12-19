@@ -28,6 +28,8 @@ package enum DesktopTreeText {
         package var secure: Bool
         /// The element's other actions (see `extraActions`), such as "ShowMenu".
         package var actions: [String] = []
+        /// A search field (role or subrole SearchField).
+        package var search = false
     }
 
     package struct Rendered {
@@ -94,7 +96,8 @@ package enum DesktopTreeText {
                         if !extra.isEmpty { hints.append("actions: " + extra.joined(separator: ", ")) }
                         if !hints.isEmpty { line += " (" + hints.joined(separator: "; ") + ")" }
                         lines.append(line)
-                        items[id] = Item(id: id, ref: node.ref, role: secure ? "SecureTextField" : role, label: text, secure: secure, actions: extra)
+                        items[id] = Item(id: id, ref: node.ref, role: secure ? "SecureTextField" : role, label: text, secure: secure, actions: extra,
+                                         search: role == "SearchField" || subrole == "SearchField")
                         listed = true
                     }
                 }

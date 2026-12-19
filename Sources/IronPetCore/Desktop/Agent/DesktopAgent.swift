@@ -576,7 +576,14 @@ package final class DesktopAgent {
     }
 
     /// Part AY: the refusal text for the `done` that just came, or nil when it goes through. Logs the refusal and a blocker that passed.
-    private func endGuardRefusal(summary: String) -> String? {
+    private func endGuardRefusal(summary: String, areas: [DesktopEndGuard.ScrollArea]) -> String? {
+        switch endGuard.checkNotFound(outcome: finishedOutcome, areas: areas, searched: screen.typedIntoSearch) {
+        case .refuse(let text, let line):
+            logCapped(line)
+            return text
+        case .allow(let line):
+            if let line { logCapped(line) }
+        }
         var facts = DesktopEndGuard.Facts.read(treeText: lastTreeShown ?? "", app: lastState.app)
         facts.approvalWaiting = state == .confirming
         facts.modelAsksQuestion = summary.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?")
@@ -1313,7 +1320,8 @@ package final class DesktopAgent {
                             turnResults[index].outcome.isError = true
                         }
                         timing.add("done refused", ms: 0, note: "done came in the same message as an action")
-                    } else if !handedOver, let refusal = endGuardRefusal(summary: done) {
+                    } else if !handedOver, let refusal = endGuardRefusal(
+                        summary: done, areas: finishedOutcome == "not_found" ? await screen.scrollAreaStates() : []) {
                         // A stated end the screen does not show: partial and failed are refused, and the model goes on.
                         finished = nil
                         finishedOutcome = nil
@@ -1687,7 +1695,7 @@ package final class DesktopAgent {
         if !acting.isEmpty, acting.allSatisfy({ ["key", "scroll"].contains($0.name) }) {
             writeLog(Self.keyTurnLine(pictureChanged: pictureChanged, before: lastTreeShown, after: tree))
         }
-        if !acting.isEmpty, pictureChanged == true || tree != lastTreeShown { endGuard.screenChanged() }
+        if !acting.isEmpty, pictureChanged == true || tree != lastTreeShown { endGuard.screenChanged(); endGuard.listScreenChanged() }
         if let pictureChanged, !pictureChanged, tree == lastTreeShown {
             for call in acting where ["click_at", "key", "scroll"].contains(call.name) { repeatGuard.noteNoEffect(call) }
         } else if pictureChanged == true, tree == lastTreeShown, tree.split(separator: "\n").count >= Self.longTreeLines {

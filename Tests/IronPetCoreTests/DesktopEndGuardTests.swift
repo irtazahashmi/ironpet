@@ -367,3 +367,57 @@ final class DesktopEndGuardAgentTests: XCTestCase {
         XCTAssertTrue(logged.contains { $0.hasPrefix("Refused done (partial)") })
     }
 }
+
+/// CHANGE54, bench test 4: a "not found" while a list is short of its end. The guard reads the scroll bar, never the words.
+final class DesktopListEndGuardTests: XCTestCase {
+    private let items = DesktopEndGuard.ScrollArea(id: 12, name: "Items", position: 0.23)
+
+    func testANotFoundWithAListShortOfItsEndIsRefusedWithTheListAndItsPercent() {
+        var guardrail = DesktopEndGuard()
+        let verdict = guardrail.checkNotFound(outcome: "not_found", areas: [items], searched: false)
+        guard case .refuse(let text, _) = verdict else { return XCTFail("\(verdict)") }
+        XCTAssertEqual(text, "The list Items is not scrolled to its end (its scroll bar is at 23 percent). Press End or scroll it to the end, or use its search field, before you say the item is not there.")
+    }
+
+    func testAListAtItsEndASearchedFieldOrAnotherOutcomeLetsItThrough() {
+        var guardrail = DesktopEndGuard()
+        let atEnd = DesktopEndGuard.ScrollArea(id: 12, name: "Items", position: 0.995)
+        XCTAssertEqual(guardrail.checkNotFound(outcome: "not_found", areas: [atEnd], searched: false), .allow(log: nil))
+        XCTAssertEqual(guardrail.checkNotFound(outcome: "not_found", areas: [items], searched: true), .allow(log: nil))
+        XCTAssertEqual(guardrail.checkNotFound(outcome: "done", areas: [items], searched: false), .allow(log: nil))
+        XCTAssertEqual(guardrail.checkNotFound(outcome: "not_found", areas: [], searched: false), .allow(log: nil))
+    }
+
+    func testTheThirdNotFoundInARowWithNoScreenChangePassesAndAChangeStartsTheCountAgain() {
+        var guardrail = DesktopEndGuard()
+        for _ in 0..<2 {
+            guard case .refuse = guardrail.checkNotFound(outcome: "not_found", areas: [items], searched: false) else { return XCTFail("refused twice") }
+        }
+        guard case .allow(let log) = guardrail.checkNotFound(outcome: "not_found", areas: [items], searched: false) else { return XCTFail("the third passes") }
+        XCTAssertNotNil(log)
+        guardrail.listScreenChanged()
+        guard case .refuse = guardrail.checkNotFound(outcome: "not_found", areas: [items], searched: false) else { return XCTFail("a changed screen counts again") }
+    }
+}
+
+@MainActor
+final class DesktopListEndGuardAgentTests: XCTestCase {
+    func testTheAgentRefusesANotFoundWhileTheListIsShortAndLetsItGoOnceThereIsASearch() async {
+        let screen = FakeScreen()
+        screen.scrollAreas = [DesktopEndGuard.ScrollArea(id: 12, name: "Items", position: 0.23)]
+        let agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { screen.appExists($0) }))
+        let notFound = DesktopToolCall(name: "done", args: ["summary": "Item 87 is not there.", "outcome": "not_found", "check": "I looked."])
+        let provider = FakeProvider([[notFound], [DesktopToolCall(name: "key", args: ["combo": "end"])], [notFound]])
+        agent.makeProvider = { provider }
+        var logged: [String] = []
+        agent.writeLog = { logged.append($0) }
+        screen.result = { call in
+            if call.name == "key" { screen.scrollAreas = [DesktopEndGuard.ScrollArea(id: 12, name: "Items", position: 1.0)] }
+            return DesktopToolResult(text: "ok", how: "fake")
+        }
+        let result = await agent.run(transcript: "find item 87 in the list", timing: DesktopTiming())
+        XCTAssertEqual(provider.histories.count, 3, "the first not_found was refused, End was pressed, the second went through")
+        XCTAssertEqual(result.kind, .failed, "a not_found ends the task as not done")
+        XCTAssertTrue(logged.contains { $0.hasPrefix("Refused done (not found): Items is at 23 percent") }, "\(logged)")
+    }
+}
