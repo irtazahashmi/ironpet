@@ -67,6 +67,7 @@ Try `desktop_press` first. Some controls ignore it, such as the drop-downs and p
 - `desktop_click` with `ref` clicks the centre of that element. With `app`, optional `window`, `x` and `y` it clicks a point, in points from the window's top-left corner. Take the point from a screenshot of the window, scaled back to the window's size in points. `button` is `left` (default) or `right`. `count` 2 is a double click. `modifiers` is a list of `cmd`, `shift`, `opt`, `ctrl`.
 - `desktop_scroll` with `ref` scrolls over that element, or with `app` over the window's centre or at `x`, `y`. `direction` is `up`, `down`, `left` or `right`. `amount` is in lines, 3 by default, 20 at most. Use it for lists that draw their items only when they come into view. Take a new snapshot afterwards, because refs can be stale.
 - A click or scroll moves the real pointer to the point and back. The result gives the screen point and `cursor_moved`. It says "none found under the point" when no element is there, so check with a snapshot or screenshot that the click did what you wanted.
+- A drag that had no effect is not repeated by the helper; it opens the item and edits it, or says it could not.
 - Approval. A click on an element, point or window that says send, pay, delete, submit or buy waits for the user. A scroll never asks. Password fields are refused either way. If the user declines, do not click somewhere else to get the same result.
 
 ## Pictures

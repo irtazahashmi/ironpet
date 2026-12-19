@@ -196,6 +196,7 @@ package enum DesktopAgentPrompt {
     - Volume, brightness, music playback and Mission Control: system_key. Every other key, Cmd+Tab and Cmd+Space included: key. Say the level a volume key reports.
     - Play, Pause and play_pause are toggles: a player's button shows the action it will do, so Pause means it is playing now. Before you press one, look at the current screen. Press it once per request; after it, check the screen, do not press it again to check.
     - play_pause toggles. After pressing Pause or Play, do not press play_pause; look at the next screen first.
+    - When a drag has no effect, do not repeat it. Try another way: open the item (double-click it) and change it in its editor, for example a calendar event's date and time in its details, or use a menu or an element action. If none works, tell the user you could not move it.
     - To bring a window to the front use focus_window with its handle from list_windows. "My other window" of an app with exactly two windows is the one not in front: \
     use focus_window with other_of, no question. Listed titles include the browser profile. open_app for a whole app. system_key app_switcher and key cmd+` only when asked for them.
     - When open_app or focus_window fails, say plainly in done that it did not open or switch, and why. Never report it as done.

@@ -4,7 +4,9 @@ import Foundation
 /// service compares what it can see: the frame of the element the drag started on, and the grey prints of the screen before and after
 /// around the start and the end point. A drag after which nothing changed is an error, never "done".
 package enum DesktopDragCheck {
-    package static let noEffectText = "drag had no effect: nothing moved at the start or the end point."
+    package static let noEffectText = "drag had no effect: nothing moved at the start or the end point. Do not repeat this drag; try another way or tell the user it did not work."
+    /// What every no-effect text starts with, so the loop can tell it from the other drag errors.
+    package static let noEffectMarker = "drag had no effect"
     package static let movedText = "dragged; the picture changed at the end point."
     package static let movedStartText = "dragged; the picture changed at the start point."
     package static let elementMovedText = "dragged; the element moved."

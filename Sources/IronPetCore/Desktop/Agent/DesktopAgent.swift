@@ -197,6 +197,7 @@ package final class DesktopAgent {
     package var stepSilence = DesktopStepWatchdog.stepSilence
     private var watchdog = DesktopStepWatchdog()
     private var toggleGuard = DesktopToggleGuard()
+    private var repeatGuard = DesktopRepeatGuard()
     private let toolPause = DesktopPauseFlag()
     /// How many model requests are in flight now. The label and the avatar say Thinking only while it is above zero: a command that is
     /// waiting for its go-ahead, or work after a turn, is not thinking.
@@ -450,6 +451,7 @@ package final class DesktopAgent {
         noPriceNoted = false
         onTask(currentTask)
         toggleGuard = DesktopToggleGuard()
+        repeatGuard = DesktopRepeatGuard()
         let dog = DesktopStepWatchdog(silence: stepSilence)
         watchdog = dog
         dog.pulse("starting")
@@ -1285,6 +1287,7 @@ package final class DesktopAgent {
             if turnResults.contains(where: Self.isActing) { lastActionTurn = turn }
             let pictureChanged: Bool? = settled.flatMap { $0.outcome == .noSource ? nil : $0.changed }
             noteUnchanged(tree: next.shown, pictureChanged: pictureChanged)
+            noteRepeats(turnResults.filter(Self.isActing).map(\.call), pictureChanged: pictureChanged, tree: next.shown)
             var before = lastState
             before.print = settled?.first
             lastState = await frontStateCapped(tree: next, print: settled?.last)
@@ -1311,6 +1314,7 @@ package final class DesktopAgent {
             } else {
                 progress.reset(tree: next.shown)
                 toggleGuard.userSpoke()
+                repeatGuard.userSpoke()
             }
             // The screen goes to the next request and is never stored. A picture the model asked for is sent once, as an extra of it.
             let taking = now()
@@ -1481,6 +1485,17 @@ package final class DesktopAgent {
 
     /// A press, click or hover that returned success while the tree and the picture stayed the same did not visibly do anything. The
     /// model is told, so it does not report the action as done. A turn with another action is left alone: that action may be what changed it.
+    /// Feeds the repeat guard after a turn. A click_at after which the picture and the tree stayed the same had no effect. A turn with an
+    /// acting call other than those that failed to do anything, after which the picture changed, lifts the guard: a repeat may work now.
+    private func noteRepeats(_ calls: [DesktopToolCall], pictureChanged: Bool?, tree: String) {
+        let acting = calls
+        if let pictureChanged, !pictureChanged, tree == lastTreeShown {
+            for call in acting where call.name == "click_at" { repeatGuard.noteNoEffect(call) }
+        } else if pictureChanged == true, !acting.contains(where: { $0.name == "drag" }) {
+            repeatGuard.screenChanged()
+        }
+    }
+
     private func noteUnchanged(tree: String, pictureChanged: Bool?) {
         let watched: Set<String> = ["press", "click", "click_at", "hover", "show_menu"]
         let quiet: Set<String> = ["done", "wait", "screenshot", "capture", "list_windows", "read_window", "element_at"]
@@ -1695,6 +1710,10 @@ package final class DesktopAgent {
         let target = await screen.target(of: call)
         if let refusal = toggleGuard.check(call, label: target.label, at: now()) {
             logCapped("Refused \(call.name) \(target.label): it toggles again")
+            return DesktopToolResult(text: "error: " + refusal, isError: true, how: "refused")
+        }
+        if let refusal = repeatGuard.check(call) {
+            logCapped(DesktopRepeatGuard.logLine(for: call))
             return DesktopToolResult(text: "error: " + refusal, isError: true, how: "refused")
         }
         onStatusState(.acting(call, label: target.label, secure: target.secure))
@@ -1939,6 +1958,7 @@ package final class DesktopAgent {
         watchdog.pulse()
         if !Self.readOnly.contains(call.name) { screen.actionFinished(at: now()) }
         if !result.isError { toggleGuard.noteRan(call, label: target?.label ?? "", at: now()) }
+        if call.name == "drag", result.isError, result.text.contains(DesktopDragCheck.noEffectMarker) { repeatGuard.noteNoEffect(call) }
         // An error of a text tool may quote the document, so its note says only that it failed.
         timing.add(label, since: started, note: result.isError ? (DesktopTextTools.names.contains(call.name) ? "failed" : "failed: " + Self.reason(of: result)) : result.how)
         if !result.isError, call.name == "edit_text", (call.args["action"] as? String) != "select" { verifiedEdits += 1 }
