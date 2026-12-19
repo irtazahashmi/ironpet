@@ -65,6 +65,9 @@ final class FakeScreen: DesktopScreen {
     var settles = 0
     var screenBlocks: [DesktopSettle.Outcome?] = []
     var picture: DesktopPicture?
+    /// The image limit and the tiles setting the loop set before each screen (part AZ).
+    var pictureLimits: [(limit: DesktopImageLimit, tiles: Bool)] = []
+    func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool) { pictureLimits.append((limit, tiles)) }
     var state = DesktopStepChange.State(app: "Chrome", window: "Reviews", lines: [])
     func settle(stopped: @escaping () -> Bool) async -> DesktopSettle.Result {
         settles += 1

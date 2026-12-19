@@ -111,6 +111,12 @@ final class FakeAX: DesktopAX {
         displayShots.append((id, blanking))
         return picture
     }
+    /// The long edge every window and display screenshot was asked for.
+    var shotLongEdges: [Int] = []
+    func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect], longEdge: Int) -> Data? {
+        shotLongEdges.append(longEdge)
+        return screenshot(ofDisplay: id, blanking: blanking)
+    }
 
     /// Set when an ironpet window is in front: the app is then the one `targets` remembers, as `LiveDesktopAX` does.
     var ironpetInFront = false
@@ -222,6 +228,10 @@ final class FakeAX: DesktopAX {
     var shots = 0
     var onScreenshot: (() -> Void)?
     func screenshot(of window: DesktopWindowInfo, app: CaptureApp) -> Data? { shots += 1; onScreenshot?(); return picture }
+    func screenshot(of window: DesktopWindowInfo, app: CaptureApp, longEdge: Int) -> Data? {
+        shotLongEdges.append(longEdge)
+        return screenshot(of: window, app: app)
+    }
     var print: DesktopPixelPrint?
     var printCalls = 0
     func pixelPrint(of window: DesktopWindowInfo, app: CaptureApp) -> DesktopPixelPrint? { printCalls += 1; return print }

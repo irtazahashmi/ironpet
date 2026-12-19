@@ -25,6 +25,8 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
 
     package var name: String { "Anthropic \(model)" }
 
+    package var imageLimit: DesktopImageLimit { DesktopImageLimits.anthropic(model: model) }
+
     package var summaryWriter: DesktopSummaryWriter? {
         AnthropicSummaryWriter(key: key, transport: transport, reporter: reporter)
     }
@@ -65,8 +67,11 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
         }
     }
 
+    /// An image block. `oversized_image: "error"` makes the server refuse an image over its limit instead of scaling it down, which
+    /// would move every click.
     private static func image(_ picture: DesktopPicture) -> [String: Any] {
-        ["type": "image", "source": ["type": "base64", "media_type": picture.mediaType, "data": picture.data.base64EncodedString()]]
+        ["type": "image", "source": ["type": "base64", "media_type": picture.mediaType, "data": picture.data.base64EncodedString()],
+         "transformations": ["oversized_image": "error"]]
     }
 
     /// The screen as the last blocks of the last user message: its text, each extra picture with its caption, the current picture.
@@ -80,8 +85,8 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
             if let caption = extra.caption { blocks.append(["type": "text", "text": caption]) }
             blocks.append(image(extra))
         }
-        if let picture = screen.picture { blocks.append(image(picture)) }
-        if let region = screen.region { blocks.append(image(region)) }
+        // The tiles (or the one picture) first, then the working region: all after the cache breakpoint.
+        for picture in screen.sentPictures.dropFirst(screen.extras.count) { blocks.append(image(picture)) }
         last["content"] = blocks
     }
 

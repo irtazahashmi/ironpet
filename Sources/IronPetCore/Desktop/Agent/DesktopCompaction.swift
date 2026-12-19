@@ -53,9 +53,17 @@ package enum DesktopCompaction {
     }
 
     /// The estimated tokens of a screen block: its text and each picture.
-    package static func screenEstimate(_ block: DesktopScreenBlock) -> Int {
-        let pictures = (block.picture == nil ? 0 : 1) + block.extras.count + (block.region == nil ? 0 : 1)
-        return Int((Double(block.text.utf8.count) / DesktopHistory.bytesPerToken).rounded(.up)) + pictures * pictureTokens
+    package static func screenEstimate(_ block: DesktopScreenBlock, limit: DesktopImageLimit? = nil) -> Int {
+        let text = Int((Double(block.text.utf8.count) / DesktopHistory.bytesPerToken).rounded(.up))
+        guard let limit else {
+            let pictures = (block.picture == nil ? 0 : 1) + block.extras.count + (block.region == nil ? 0 : 1)
+            return text + pictures * pictureTokens
+        }
+        // The provider's own patch rule, for each picture as it is sent.
+        let sent = block.sentPictures.reduce(0) { total, picture in
+            total + (picture.width > 0 && picture.height > 0 ? limit.tokens(width: picture.width, height: picture.height) : pictureTokens)
+        }
+        return text + sent
     }
 
     /// Asks for a compaction when the history passed `threshold`. `reportedPrompt` is the last request's input plus cache read plus

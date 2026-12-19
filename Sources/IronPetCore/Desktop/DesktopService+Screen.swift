@@ -14,6 +14,8 @@ package struct DesktopScreenShot {
     package var log: [String] = []
     /// What was measured about the picture.
     package var frame: DesktopFrameFacts?
+    /// The tiles of `picture` as pictures of their own, in order. Empty when the screen is one picture.
+    package var tiles: [DesktopPicture] = []
 }
 
 /// One element of the front window for the element list, before the loop gives it an id.
@@ -60,8 +62,12 @@ extension DesktopService {
             let pointer = self.deps.ax.pointerDriver?.location()
             let index = Self.displayIndex(displays: displays, window: front?.frame, pointer: pointer)
             let display = displays[index]
-            let size = DesktopPictureMap.pictureSize(display: display.frame)
-            let map = DesktopPictureMap(display: display.frame, displayNumber: index + 1, displayCount: displays.count, width: size.width, height: size.height)
+            // The picture is sized by the image limit of the model that reads it, in tiles when its scale needs them.
+            let limit = self.imageLimit
+            feed.setPictureLimit(limit, tiles: self.tilesAllowed)
+            let plan = DesktopImageLimits.plan(display: display.frame, limit: limit, tiles: self.tilesAllowed)
+            let size = (width: plan.width, height: plan.height)
+            let map = DesktopPictureMap(display: display.frame, displayNumber: index + 1, displayCount: displays.count, width: size.width, height: size.height, plan: plan)
             // ironpet's own windows (the flame, its label, the cards, a click-through overlay as large as the display) are refused by
             // `windowAllowed`, but the stream is filtered to leave them out (LiveScreenFeed.filter). Painting them over blanked the
             // real screen, up to the whole display, so they are counted and left out of the blanks.
@@ -204,6 +210,21 @@ extension DesktopService {
             facts.covered = coveredBoxes
             facts.coveredShare = outcome.coveredShare
             for box in coveredBoxes { notes.append(DesktopOwnWindows.blockLine(box)) }
+            // Every check above ran on the whole picture. The tiles are cut from it last, so a box across the seam is one box and a
+            // blanked or covered rect shows in each tile that holds it.
+            let pictureFacts = DesktopPictureFacts(display: display.frame, plan: plan)
+            facts.picture = pictureFacts
+            log.append(pictureFacts.logLine)
+            if plan.capped { log.append("The screen needs more than \(DesktopImageLimits.maxTiles) tiles at \(limit.name); sent in \(DesktopImageLimits.maxTiles)") }
+            var tiles: [DesktopPicture] = []
+            if plan.isTiled {
+                guard let cut = feed.cut(picture, into: plan.tiles), cut.count == plan.tiles.count else {
+                    return .failure(Failure(message: Self.noUsablePictureText, log: log + ["The picture could not be cut into tiles"], frame: facts))
+                }
+                tiles = cut
+                if let line = pictureFacts.tileLine { notes.append(line) }
+            }
+            // The frame line stays the last line of the log: the Helper log's row looks for it there.
             log.append(facts.logLine)
             if let line = Self.hiddenByPrivacyLine(hiddenRefs, deps: self.deps) { notes.append(line) }
             var place = DesktopScreenBlock.PointerPlace.unknown
@@ -212,7 +233,7 @@ extension DesktopService {
             }
             return .success(DesktopScreenShot(picture: picture, map: map, frontApp: front?.app.name,
                                               frontWindow: front.map { self.shownTitle($0.app, $0.window) } ?? "", pointer: place,
-                                              notes: notes, log: log, frame: facts))
+                                              notes: notes, log: log, frame: facts, tiles: tiles))
         }
     }
 
@@ -404,7 +425,7 @@ extension DesktopService {
             if let actionEnd = self.actionClock.lastActionEnd,
                !DesktopFrameStamp.isFresh(capturedAt: feed.newestFrameTime(display: id), actionEnd: actionEnd) {
                 // A print of the old frame cannot say the screen settled: the sample is a capture taken now.
-                let size = DesktopPictureMap.pictureSize(display: displays[index].frame)
+                let size = DesktopPictureMap.pictureSize(display: displays[index].frame, limit: self.imageLimit, tiles: self.tilesAllowed)
                 return feed.takeFrame(display: id, width: size.width, height: size.height, blanking: [], source: .oneShot)?.print
             }
             return feed.latestPrint(display: id)
@@ -413,7 +434,7 @@ extension DesktopService {
 
     /// A closer look at part of the current screen: `rect` in global points, taken at full resolution with the same blanking as the
     /// picture of the whole display.
-    package func screenRegion(_ rect: DesktopRect, display number: Int, longEdge: Int = DesktopPictureMap.longEdge) async -> Result<DesktopPicture, Failure> {
+    package func screenRegion(_ rect: DesktopRect, display number: Int, longEdge: Int) async -> Result<DesktopPicture, Failure> {
         guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
         return await onQueue { self.screenRegionNow(rect, display: number, longEdge: longEdge) }
     }
@@ -424,7 +445,7 @@ extension DesktopService {
     }
 
     /// `screenRegion` on the service queue, for work that already runs there.
-    func screenRegionNow(_ rect: DesktopRect, display number: Int, longEdge: Int = DesktopPictureMap.longEdge) -> Result<DesktopPicture, Failure> {
+    func screenRegionNow(_ rect: DesktopRect, display number: Int, longEdge: Int) -> Result<DesktopPicture, Failure> {
         if let failure = self.ready() { return .failure(failure) }
         guard self.deps.ax.screenRecordingGranted, let feed = self.deps.screenFeed, feed.granted else {
             return .failure(Failure(message: Self.screenRecordingOffText))

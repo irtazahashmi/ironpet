@@ -99,10 +99,13 @@ package protocol DesktopScreen: AnyObject {
     func actionFinished(at time: Date)
     /// The working region goes: a redirect replaced the task (part AY).
     func clearWorkingRegion()
+    /// The image limit of the model that reads the next picture, and whether a very large display may be cut in tiles (part AZ).
+    func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool)
 }
 
 extension DesktopScreen {
     package func clearWorkingRegion() {}
+    package func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool) {}
 }
 
 package enum DesktopFoundControl: Equatable {

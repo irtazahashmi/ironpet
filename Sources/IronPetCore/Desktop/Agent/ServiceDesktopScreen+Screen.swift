@@ -44,9 +44,15 @@ extension ServiceDesktopScreen {
             let text = DesktopScreenBlock.text(map: shot.map, front: front, pointer: shot.pointer, settle: settle, elements: lines,
                                                failure: failure, listOn: listOn, pictureMissing: false, notes: shot.notes)
             var block = DesktopScreenBlock(text: text, picture: shot.picture, log: shot.log, frame: shot.frame)
+            block.tiles = shot.tiles
             await addWorkingRegion(to: &block, map: shot.map)
             return block
         }
+    }
+
+    package func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool) {
+        service.imageLimit = limit
+        service.tilesAllowed = tiles
     }
 
     package func settle(stopped: @escaping () -> Bool) async -> DesktopSettle.Result {

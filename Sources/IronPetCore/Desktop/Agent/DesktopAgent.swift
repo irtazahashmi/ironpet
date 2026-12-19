@@ -1156,6 +1156,8 @@ package final class DesktopAgent {
         currentRequest = request
         onSteps(steps.title)
         guard let provider = makeProvider() else { return Self.errorResult(path: "error", missingKey) }
+        imageLimit = provider.imageLimit
+        tilesAllowed = true
         fastMemory = nil
         taskStarted()
         let path = provider.name
@@ -1200,7 +1202,7 @@ package final class DesktopAgent {
             if stopped { return ending(.stopped, path: path, lastText: lastText) }
             let messages = history.messages
             largestRequest = max(largestRequest, DesktopHistory.estimate(messages, system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all))
-            lastScreenEstimate = DesktopCompaction.screenEstimate(block)
+            lastScreenEstimate = DesktopCompaction.screenEstimate(block, limit: imageLimit)
             let started = now()
             let outcome: DesktopTurn
             // Thinking shows from here to the answer, and only then: it is computed from the requests in flight, never set by `start` or `run`.
@@ -1215,7 +1217,7 @@ package final class DesktopAgent {
                 watchdog.requestEnded()
             }
             do {
-                outcome = try await requestTurn(provider: provider, messages: messages, block: &block)
+                outcome = try await requestWithFallback(provider: provider, messages: messages, block: &block)
                 requestEnded()
                 // The answer of a run a replace left behind changes nothing: no cost, no record, no history, no check turn.
                 guard isCurrentRun else { return DesktopAgentResult(kind: .stopped, path: path, summary: "Replaced.") }
@@ -1399,6 +1401,44 @@ package final class DesktopAgent {
         }
     }
 
+    /// The image limit of the model of this task, and whether a very large display may be cut in tiles. A refusal of a picture's size
+    /// steps them down for the rest of the task.
+    private var imageLimit = DesktopImageLimits.claudeStandard
+    private var tilesAllowed = true
+    private var lastScreenTree: DesktopTree?
+
+    /// Runs one request. When the server refuses a picture for its size, the request goes again one step smaller: the standard Claude
+    /// size, then the tiles merged into one picture, then without the working region. The main picture is never dropped.
+    private func requestWithFallback(provider: DesktopModelProvider, messages: [DesktopMessage], block: inout DesktopScreenBlock) async throws -> DesktopTurn {
+        var tries = 0
+        while true {
+            do {
+                return try await requestTurn(provider: provider, messages: messages, block: &block)
+            } catch {
+                guard !stopped, tries < 3, let refusal = DesktopPictureFallback.refusal(error),
+                      let step = DesktopPictureFallback.step(after: refusal, limit: imageLimit, tiled: block.tiles.count > 1, hasRegion: block.region != nil) else { throw error }
+                tries += 1
+                writeLog(step.logLine)
+                activity.action(step.logLine)
+                switch step {
+                case .standardTier:
+                    imageLimit = DesktopImageLimits.steppedDown(from: imageLimit) ?? imageLimit
+                case .mergeTiles:
+                    tilesAllowed = false
+                case .dropRegion:
+                    block.region = nil
+                    block.regionFacts = nil
+                    continue
+                }
+                if let tree = lastScreenTree {
+                    let extras = block.extras
+                    block = withClock(await screenBlockCapped(after: nil, tree: tree))
+                    block.extras = extras
+                }
+            }
+        }
+    }
+
     /// How long a request may run with no tool call before words heard meanwhile are sent with it (part AO).
     package var resendAfter: TimeInterval = 4
     /// A tool call came in the request that is in flight.
@@ -1471,7 +1511,7 @@ package final class DesktopAgent {
             frameStep += 1
             let stamp = DesktopTaskClock.fileStamp(currentTask?.startedAt ?? now(), timeZone: timeZone)
             if let name = saver.save(picture: picture, facts: block.frame, screenBlock: block.text, task: stamp, step: frameStep,
-                                     regionPicture: block.region, regionFacts: block.regionFacts),
+                                     regionPicture: block.region, regionFacts: block.regionFacts, tiles: block.tiles),
                let index = block.log.firstIndex(where: { $0.hasPrefix("Frame:") }) {
                 block.log[index] += " [file \(name)]"
             }
@@ -1661,6 +1701,8 @@ package final class DesktopAgent {
     private func screenBlockCapped(after: DesktopSettle.Outcome?, tree: DesktopTree) async -> DesktopScreenBlock {
         watchdog.pulse(DesktopStepWatchdog.takingTheScreen)
         onStatusState(.looking)
+        lastScreenTree = tree
+        screen.setPictureLimit(imageLimit, tiles: tilesAllowed)
         let cap = deadlines.picture
         let block = await DesktopStepDeadline.race(cap: cap) { await self.screen.screenBlock(after: after, tree: tree) }
         watchdog.pulse()

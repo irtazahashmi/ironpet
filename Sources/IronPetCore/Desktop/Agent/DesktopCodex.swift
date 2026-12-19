@@ -307,8 +307,10 @@ package struct CodexDesktopProvider: DesktopModelProvider {
 
     package var name: String { model.isEmpty ? "ChatGPT plan" : "ChatGPT plan \(model)" }
 
-    /// The pictures of a screen block in the order the other providers send them: extras, then the current one.
-    static func pictures(of screen: DesktopScreenBlock) -> [DesktopPicture] { screen.extras + (screen.picture.map { [$0] } ?? []) + (screen.region.map { [$0] } ?? []) }
+    package var imageLimit: DesktopImageLimit { DesktopImageLimits.chatGPTPlan }
+
+    /// The pictures of a screen block in the order the other providers send them: extras, then the tiles or the current one, then the region.
+    static func pictures(of screen: DesktopScreenBlock) -> [DesktopPicture] { screen.sentPictures }
 
     package func warm() async { try? await server.start() }
 

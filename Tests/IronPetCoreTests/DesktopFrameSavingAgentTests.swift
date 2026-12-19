@@ -84,6 +84,45 @@ final class DesktopFrameSavingAgentTests: XCTestCase {
         }
     }
 
+    /// S598, S599: in tiles mode every tile is written next to the whole picture, the JSON has the picture's fields, and a page that is not
+    /// storable saves none of them.
+    func testEachTileIsSavedNextToTheWholePictureAndNoneForANotStorablePage() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("agent-frames-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        let display = DesktopRect(x: 0, y: 0, width: 6016, height: 3384)
+        let plan = DesktopImageLimits.plan(display: display, limit: DesktopImageLimits.claudeHigh)
+        func block(storable: Bool) -> DesktopScreenBlock {
+            var facts = DesktopFrameFacts(app: "Chrome", origin: .stream, brightness: nil, painted: .no, paintedShare: 0)
+            facts.pageNotStorable = !storable
+            facts.picture = DesktopPictureFacts(display: display, plan: plan)
+            var block = DesktopScreenBlock(text: "Screen:\nChrome", picture: DesktopPicture(data: Data([0xFF, 0xD8]), mediaType: "image/jpeg", width: plan.width, height: plan.height),
+                                           log: [facts.logLine], frame: facts)
+            block.tiles = plan.tiles.map { DesktopPicture(data: Data([0xFF, 0xD8, UInt8($0.x % 100)]), mediaType: "image/jpeg", width: $0.width, height: $0.height) }
+            return block
+        }
+        for storable in [true, false] {
+            try? FileManager.default.removeItem(at: folder)
+            let screen = FakeScreen()
+            screen.screenBlockHook = { block(storable: storable) }
+            let agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { _ in false }))
+            let provider = FakeProvider([[DesktopToolCall(name: "done", args: ["summary": "ok", "check": "The board shows it.", "outcome": "done"])]])
+            agent.makeProvider = { provider }
+            agent.frameSaver = DesktopFrameSaver(folder: folder, png: { _ in Data([0x89, 0x50]) })
+            _ = await agent.run(transcript: "play", timing: DesktopTiming(), gate: nil)
+            let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()) ?? []
+            if storable {
+                XCTAssertEqual(files.count, 4, "\(files)")
+                XCTAssertTrue(files.contains { $0.hasSuffix("-001-stream-tile1.png") }, "\(files)")
+                XCTAssertTrue(files.contains { $0.hasSuffix("-001-stream-tile2.png") }, "\(files)")
+                let json = try XCTUnwrap(files.first { $0.hasSuffix(".json") })
+                let text = try String(contentsOf: folder.appendingPathComponent(json))
+                for key in ["\"picture\"", "\"mode\"", "\"tiles\"", "\"pointsPerPixel\"", "\"limit\""] { XCTAssertTrue(text.contains(key), key) }
+            } else {
+                XCTAssertTrue(files.isEmpty, "a page that is not storable saves no tile either: \(files)")
+            }
+        }
+    }
+
     func testWithoutASaverNothingIsWritten() async throws {
         let screen = FakeScreen()
         let agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { _ in false }))

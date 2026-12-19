@@ -62,6 +62,8 @@ package protocol DesktopAX: AnyObject {
     func focus(_ element: DesktopElement) -> Bool
     /// A PNG of the window, taken without writing a file. Nil when it cannot be captured.
     func screenshot(of window: DesktopWindowInfo, app: CaptureApp) -> Data?
+    /// The same, scaled to at most `longEdge` pixels on its long edge (the model's image limit).
+    func screenshot(of window: DesktopWindowInfo, app: CaptureApp, longEdge: Int) -> Data?
     /// A 32 x 32 grey print of the window, for watching it change. Nil when it cannot be captured.
     func pixelPrint(of window: DesktopWindowInfo, app: CaptureApp) -> DesktopPixelPrint?
     /// The element's children as the app lists them (AXChildren, or AXContents for a popup), live. Empty when it has none or is gone.
@@ -91,6 +93,8 @@ package protocol DesktopAX: AnyObject {
     func openMenuBarItem(_ item: DesktopMenuBarItem) -> DesktopElement?
     /// A PNG of one display, with these screen rectangles painted over. Nil when it cannot be captured.
     func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data?
+    /// The same, scaled to at most `longEdge` pixels on its long edge (the model's image limit).
+    func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect], longEdge: Int) -> Data?
     /// Brings the app to the front, showing it first when it is hidden.
     func activate(_ app: CaptureApp)
     /// Key events and typed text for the whole system (the HID stream). Every key goes through it, to whatever app is in front. Nil when the adapter cannot.
@@ -201,6 +205,8 @@ extension DesktopAX {
     }
     package func openMenuBarItem(_ item: DesktopMenuBarItem) -> DesktopElement? { nil }
     package func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data? { nil }
+    package func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect], longEdge: Int) -> Data? { screenshot(ofDisplay: id, blanking: blanking) }
+    package func screenshot(of window: DesktopWindowInfo, app: CaptureApp, longEdge: Int) -> Data? { screenshot(of: window, app: app) }
     package func secureFields(in window: DesktopWindowInfo, budget: CaptureReadBudget) -> [DesktopRect]? { nil }
 }
 
@@ -309,9 +315,15 @@ package protocol DesktopScreenFeed: AnyObject {
     /// The ironpet windows that cover part of the display, as boxes in picture pixels, painted into the pictures this feed takes from now
     /// on (a mid-grey box with the window's name). An empty list clears them.
     func setCovered(_ boxes: [DesktopCoveredBox])
+    /// The image limit the stream is sized for. The stream's own size follows it; a picture is always drawn at the size it is asked for.
+    func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool)
+    /// The tiles of one whole picture as pictures of their own: crops of its pixels. Nil when the feed cannot cut.
+    func cut(_ picture: DesktopPicture, into tiles: [DesktopPictureTile]) -> [DesktopPicture]?
 }
 
 extension DesktopScreenFeed {
     package func setCovered(_ boxes: [DesktopCoveredBox]) {}
+    package func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool) {}
+    package func cut(_ picture: DesktopPicture, into tiles: [DesktopPictureTile]) -> [DesktopPicture]? { nil }
     package func takeCrop(display: UInt32, rect: DesktopRect) -> DesktopCrop? { nil }
 }

@@ -135,6 +135,20 @@ package final class DesktopService: @unchecked Sendable {
     /// The app a pixel click or hover was aimed at, as the owner lookup chose it, for the next saved frame. Touched only on the service queue.
     var lastClickOwner: String?
     private let queue = DispatchQueue(label: "ironpet.desktop", qos: .userInitiated)
+    private let limitLock = NSLock()
+    private var limitValue = DesktopImageLimits.claudeStandard
+    private var tilesValue = true
+    /// The image limit of the model that gets the pictures (`DesktopImageLimits`). The agent sets it before every screen, so a model
+    /// switch changes the next picture. Safe to set from any thread.
+    package var imageLimit: DesktopImageLimit {
+        get { limitLock.lock(); defer { limitLock.unlock() }; return limitValue }
+        set { limitLock.lock(); limitValue = newValue; limitLock.unlock() }
+    }
+    /// Whether a very large display is cut in tiles. Off after a request the server found too large: one picture at the cap instead.
+    package var tilesAllowed: Bool {
+        get { limitLock.lock(); defer { limitLock.unlock() }; return tilesValue }
+        set { limitLock.lock(); tilesValue = newValue; limitLock.unlock() }
+    }
     var entries: [String: Entry] = [:]
     var unstorableWindows: Set<String> = []
     fileprivate var lastShotFrame: DesktopRect?
@@ -483,7 +497,7 @@ package final class DesktopService: @unchecked Sendable {
             guard deps.ax.screenRecordingGranted else {
                 return .failure(Failure(message: "ironpet has no Screen Recording access. The user allows it in System Settings > Privacy & Security > Screen Recording."))
             }
-            guard shot.window.windowID != nil, let png = deps.ax.screenshot(of: shot.window, app: shot.app) else {
+            guard shot.window.windowID != nil, let png = deps.ax.screenshot(of: shot.window, app: shot.app, longEdge: imageLimit.maxLongEdge) else {
                 return .failure(Failure(message: self.pictureFailure()))
             }
             lastShotFrame = deps.ax.frame(of: shot.window.element)
@@ -2542,7 +2556,7 @@ extension DesktopService {
                 return .failure(Failure(message: "ironpet has no Screen Recording access. The user allows it in System Settings > Privacy & Security > Screen Recording."))
             }
             let hidden = self.deps.ax.screenWindows().filter { $0.displayID == display.id && !self.windowAllowed($0) }.map(\.frame)
-            guard let png = self.deps.ax.screenshot(ofDisplay: display.id, blanking: hidden) else {
+            guard let png = self.deps.ax.screenshot(ofDisplay: display.id, blanking: hidden, longEdge: self.imageLimit.maxLongEdge) else {
                 return .failure(Failure(message: "could not take a picture of display \(number)."))
             }
             self.setShotFrame(display.frame)

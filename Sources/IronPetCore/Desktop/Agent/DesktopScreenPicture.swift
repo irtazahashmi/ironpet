@@ -5,29 +5,23 @@ import Foundation
 /// picture's own width and height, so a Retina and a non-Retina display behave the same: the backing scale changes the capture, never
 /// the mapping.
 package struct DesktopPictureMap: Equatable {
-    package static let longEdge = 1280
-
     package var display: DesktopRect
     /// 1 based, in the order of `DesktopAX.displays()`.
     package var displayNumber: Int
     package var displayCount: Int
+    /// The whole picture's width and height. In tiles mode the tiles are crops of this one picture, so pixels always mean its pixels.
     package var width: Int
     package var height: Int
+    /// How the picture was made (its table entry and tiles). Nil for a map built without one.
+    package var plan: DesktopPicturePlan?
 
-    package init(display: DesktopRect, displayNumber: Int = 1, displayCount: Int = 1, width: Int, height: Int) {
+    package init(display: DesktopRect, displayNumber: Int = 1, displayCount: Int = 1, width: Int, height: Int, plan: DesktopPicturePlan? = nil) {
         self.display = display
         self.displayNumber = displayNumber
         self.displayCount = displayCount
         self.width = width
         self.height = height
-    }
-
-    /// The size of the picture of a display: at most `longEdge` pixels on the long side, never larger than the display in points.
-    package static func pictureSize(display: DesktopRect, longEdge: Int = DesktopPictureMap.longEdge) -> (width: Int, height: Int) {
-        let long = max(display.width, display.height)
-        guard long > 0 else { return (1, 1) }
-        let factor = min(1, Double(longEdge) / long)
-        return (max(1, Int((display.width * factor).rounded())), max(1, Int((display.height * factor).rounded())))
+        self.plan = plan
     }
 
     /// The screen point of a pixel, or nil outside the picture.

@@ -72,7 +72,7 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
                 self.locked { self.policy.streamFailed(at: Date()) }
                 return
             }
-            let stream = SCStream(filter: Self.filter(display: display, content: content), configuration: Self.configuration(for: display), delegate: self)
+            let stream = SCStream(filter: Self.filter(display: display, content: content), configuration: self.configuration(for: display), delegate: self)
             do {
                 try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: self.queue)
                 try await stream.startCapture()
@@ -101,7 +101,7 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
                 self.frameDisplay = nil
                 self.streamDisplay = display.displayID
             }
-            try? await stream.updateConfiguration(Self.configuration(for: display))
+            try? await stream.updateConfiguration(self.configuration(for: display))
             try? await stream.updateContentFilter(Self.filter(display: display, content: content))
         }
     }
@@ -126,9 +126,23 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
         return SCContentFilter(display: display, excludingApplications: apps, exceptingWindows: [])
     }
 
-    private static func configuration(for display: SCDisplay) -> SCStreamConfiguration {
+    /// The image limit the stream is sized for, set by the service before it takes a picture.
+    private var pictureLimit = DesktopImageLimits.claudeStandard
+    private var pictureTiles = true
+
+    func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool) {
+        let changed: Bool = locked {
+            defer { pictureLimit = limit; pictureTiles = tiles }
+            return pictureLimit != limit || pictureTiles != tiles
+        }
+        // A running stream follows the new size; a frame is always drawn at the size a picture is asked for in any case.
+        if changed, let display = locked({ streamDisplay }), locked({ stream }) != nil { change(to: display) }
+    }
+
+    private func configuration(for display: SCDisplay) -> SCStreamConfiguration {
         let bounds = CGDisplayBounds(display.displayID)
-        let size = DesktopPictureMap.pictureSize(display: DesktopRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height))
+        let (limit, tiles) = locked { (pictureLimit, pictureTiles) }
+        let size = DesktopPictureMap.pictureSize(display: DesktopRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height), limit: limit, tiles: tiles)
         let configuration = SCStreamConfiguration()
         configuration.width = size.width
         configuration.height = size.height
@@ -248,6 +262,19 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
         }
         guard let data = Self.jpeg(of: part, width: width, height: height, blanking: rects) else { return nil }
         return DesktopPicture(data: data, mediaType: "image/jpeg", width: width, height: height)
+    }
+
+    /// The tiles of one whole picture, each a crop of its pixels, encoded like the picture.
+    func cut(_ picture: DesktopPicture, into tiles: [DesktopPictureTile]) -> [DesktopPicture]? {
+        guard let source = CGImageSourceCreateWithData(picture.data as CFData, nil), let whole = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        var out: [DesktopPicture] = []
+        for tile in tiles {
+            let rect = CGRect(x: tile.x, y: tile.y, width: tile.width, height: tile.height)
+            guard rect.maxX <= CGFloat(whole.width), rect.maxY <= CGFloat(whole.height), let part = whole.cropping(to: rect),
+                  let data = Self.encode(part) else { return nil }
+            out.append(DesktopPicture(data: data, mediaType: "image/jpeg", width: tile.width, height: tile.height))
+        }
+        return out
     }
 
     /// The pixels of `rect` (global points) as they are now, at the display's own resolution, by a one-shot capture. They are compared with

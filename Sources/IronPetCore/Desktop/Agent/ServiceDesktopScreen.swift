@@ -540,7 +540,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         }
         let rect = DesktopRect(x: corner.x, y: corner.y, width: far.x - corner.x, height: far.y - corner.y)
         if call.args["keep"] as? Bool == true { return await keepRegion(rect, map: map) }
-        switch await service.screenRegion(rect, display: map.displayNumber) {
+        switch await service.screenRegion(rect, display: map.displayNumber, longEdge: DesktopWorkingRegion.longEdge) {
         case .failure(let failure): return fail(failure.message)
         case .success(let picture):
             let box = "\(Int(x)),\(Int(y)) to \(Int(x + width)),\(Int(y + height))"

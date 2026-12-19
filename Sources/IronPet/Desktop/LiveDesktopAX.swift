@@ -213,8 +213,12 @@ final class LiveDesktopAX: DesktopAX {
     }
 
     func screenshot(of window: DesktopWindowInfo, app: CaptureApp) -> Data? {
+        screenshot(of: window, app: app, longEdge: DesktopImageLimits.claudeStandard.maxLongEdge)
+    }
+
+    func screenshot(of window: DesktopWindowInfo, app: CaptureApp, longEdge: Int) -> Data? {
         guard let id = window.windowID, let image = ScreenOCR.screenshot(ofWindow: id, ownedBy: app.pid) else { return nil }
-        return NSBitmapImageRep(cgImage: Self.scaled(image, longEdge: 1_600)).representation(using: .png, properties: [:])
+        return NSBitmapImageRep(cgImage: Self.scaled(image, longEdge: longEdge)).representation(using: .png, properties: [:])
     }
 
     func pixelPrint(of window: DesktopWindowInfo, app: CaptureApp) -> DesktopPixelPrint? {
@@ -467,6 +471,10 @@ final class LiveDesktopAX: DesktopAX {
     }
 
     func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data? {
+        screenshot(ofDisplay: id, blanking: blanking, longEdge: DesktopImageLimits.claudeStandard.maxLongEdge)
+    }
+
+    func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect], longEdge: Int) -> Data? {
         guard let image = ScreenOCR.screenshot(ofDisplay: id) else { return nil }
         let bounds = CGDisplayBounds(id)
         let scale = bounds.width > 0 ? Double(image.width) / bounds.width : 1
@@ -480,7 +488,7 @@ final class LiveDesktopAX: DesktopAX {
             context.fill(CGRect(x: x, y: Double(image.height) - top - rect.height * scale, width: rect.width * scale, height: rect.height * scale))
         }
         guard let blanked = context.makeImage() else { return nil }
-        return NSBitmapImageRep(cgImage: Self.scaled(blanked, longEdge: 1_600)).representation(using: .png, properties: [:])
+        return NSBitmapImageRep(cgImage: Self.scaled(blanked, longEdge: longEdge)).representation(using: .png, properties: [:])
     }
 
     func ax(_ element: DesktopElement) -> AXUIElement? { (element as? Box)?.element }

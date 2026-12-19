@@ -5,8 +5,11 @@ import XCTest
 /// (S140), the stream policy (S141) and the blanking (S144).
 @MainActor
 final class DesktopScreenPictureTests: XCTestCase {
+    /// An image limit with a 1,280 px long edge and no patch limit, so these tests pin the pixel map and not the table.
+    private static let fixedWidth = DesktopImageLimit(name: "test-1280", maxLongEdge: 1_280, maxPatches: 1_000_000, patch: 28, tokensPerPatch: 1)
+
     private func map(_ frame: DesktopRect, number: Int = 1, count: Int = 1) -> DesktopPictureMap {
-        let size = DesktopPictureMap.pictureSize(display: frame)
+        let size = DesktopPictureMap.pictureSize(display: frame, limit: Self.fixedWidth)
         return DesktopPictureMap(display: frame, displayNumber: number, displayCount: count, width: size.width, height: size.height)
     }
 
@@ -14,7 +17,7 @@ final class DesktopScreenPictureTests: XCTestCase {
 
     func testANonRetinaDisplayMapsPixelsAndPoints() async {
         let frame = DesktopRect(x: 0, y: 0, width: 1440, height: 900)
-        let size = DesktopPictureMap.pictureSize(display: frame)
+        let size = DesktopPictureMap.pictureSize(display: frame, limit: Self.fixedWidth)
         XCTAssertEqual(size.width, 1280)
         XCTAssertEqual(size.height, 800)
         let map = map(frame)
@@ -26,18 +29,18 @@ final class DesktopScreenPictureTests: XCTestCase {
 
     func testARetinaDisplayGivesTheSamePictureAndPointsAsTheSamePointSizeAtScaleOne() async {
         let frame = DesktopRect(x: 0, y: 0, width: 1512, height: 982)
-        let size = DesktopPictureMap.pictureSize(display: frame)
+        let size = DesktopPictureMap.pictureSize(display: frame, limit: Self.fixedWidth)
         XCTAssertEqual(size.width, 1280)
         XCTAssertEqual(size.height, 831)
         let map = map(frame)
         XCTAssertEqual(map.point(x: 1280, y: 831), DesktopPoint(x: 1512, y: 982))
         // The frame is in points whatever the backing scale: the map never sees the native pixel size.
-        XCTAssertEqual(DesktopPictureMap.pictureSize(display: frame).width, DesktopPictureMap.pictureSize(display: DesktopRect(x: 0, y: 0, width: 1512, height: 982)).width)
+        XCTAssertEqual(DesktopPictureMap.pictureSize(display: frame, limit: Self.fixedWidth).width, DesktopPictureMap.pictureSize(display: DesktopRect(x: 0, y: 0, width: 1512, height: 982), limit: Self.fixedWidth).width)
     }
 
     func testASecondDisplayLeftOfTheMainOne() async {
         let frame = DesktopRect(x: -1920, y: -300, width: 1920, height: 1080)
-        let size = DesktopPictureMap.pictureSize(display: frame)
+        let size = DesktopPictureMap.pictureSize(display: frame, limit: Self.fixedWidth)
         XCTAssertEqual(size.width, 1280)
         XCTAssertEqual(size.height, 720)
         let map = map(frame, number: 2, count: 2)
@@ -46,10 +49,10 @@ final class DesktopScreenPictureTests: XCTestCase {
     }
 
     func testASmallDisplayIsNeverUpscaledAndAPortraitOneIsScaled() async {
-        let small = DesktopPictureMap.pictureSize(display: DesktopRect(x: 0, y: 0, width: 1024, height: 768))
+        let small = DesktopPictureMap.pictureSize(display: DesktopRect(x: 0, y: 0, width: 1024, height: 768), limit: Self.fixedWidth)
         XCTAssertEqual(small.width, 1024)
         XCTAssertEqual(small.height, 768)
-        let portrait = DesktopPictureMap.pictureSize(display: DesktopRect(x: 0, y: 0, width: 1080, height: 1920))
+        let portrait = DesktopPictureMap.pictureSize(display: DesktopRect(x: 0, y: 0, width: 1080, height: 1920), limit: Self.fixedWidth)
         XCTAssertEqual(portrait.width, 720)
         XCTAssertEqual(portrait.height, 1280)
         let smallMap = map(DesktopRect(x: 100, y: 50, width: 1024, height: 768))

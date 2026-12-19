@@ -52,7 +52,7 @@ extension DesktopService {
                     if !notedUnsaved.logged { notedUnsaved.logged = true; log(DesktopPageRedaction.frameNotSaved) }
                     return
                 }
-                guard case .success(let picture) = self.screenRegionNow(around, display: number) else { return }
+                guard case .success(let picture) = self.screenRegionNow(around, display: number, longEdge: DesktopWorkingRegion.longEdge) else { return }
                 files.save(picture, as: name)
             },
             saveJSON: { name, data in files.saveJSON(data, as: name) },

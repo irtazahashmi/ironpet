@@ -40,6 +40,16 @@ private final class FakeFeed: DesktopScreenFeed {
     /// The covered boxes the service told the feed about, one entry per picture step.
     var coveredCalls: [[DesktopCoveredBox]] = []
     func setCovered(_ boxes: [DesktopCoveredBox]) { coveredCalls.append(boxes) }
+    /// The limit the service told the feed about, and the cuts it asked for.
+    var limits: [(limit: DesktopImageLimit, tiles: Bool)] = []
+    func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool) { limits.append((limit, tiles)) }
+    var cuts: [[DesktopPictureTile]] = []
+    var cutWorks = true
+    func cut(_ picture: DesktopPicture, into tiles: [DesktopPictureTile]) -> [DesktopPicture]? {
+        cuts.append(tiles)
+        guard cutWorks else { return nil }
+        return tiles.map { DesktopPicture(data: Data([0xFF, 0xD8, UInt8($0.x % 200)]), mediaType: "image/jpeg", width: $0.width, height: $0.height) }
+    }
     var print: DesktopPixelPrint?
     func latestPrint(display: UInt32) -> DesktopPixelPrint? { print }
     /// When the newest stream frame was captured, by call: the last one repeats. Nil is a feed that cannot stamp.
@@ -57,6 +67,14 @@ private final class FakeFeed: DesktopScreenFeed {
 /// The current screen on the synthetic Mac: which display is pictured and what is painted over (S142), and `element_at` (S143).
 @MainActor
 final class DesktopScreenPictureServiceTests: XCTestCase {
+    /// An image limit with a 1,280 px long edge and no patch limit: the tests below pin the picture service and not the table.
+    static let fixedWidth = DesktopImageLimit(name: "test-1280", maxLongEdge: 1_280, maxPatches: 1_000_000, patch: 28, tokensPerPatch: 1)
+
+    static func sized(_ service: DesktopService) -> DesktopService {
+        service.imageLimit = fixedWidth
+        return service
+    }
+
     private var ax: FakeAX!
     private var feed: FakeFeed!
     private var service: DesktopService!
@@ -97,7 +115,7 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
         deps.enabled = { [unowned self] in enabled }
         deps.approve = { _ in false }
         deps.screenFeed = feed
-        return DesktopService(deps)
+        return Self.sized(DesktopService(deps))
     }
 
     // MARK: S142
@@ -165,7 +183,7 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
         deps.screenFeed = feed
         deps.settle = { _ in }
         deps.ownBundleId = "com.ironpet.app"
-        return DesktopService(deps)
+        return Self.sized(DesktopService(deps))
     }
 
     func testIronpetsOwnWindowsAreNeverPaintedOverBecauseTheStreamLeavesThemOut() async throws {
@@ -245,7 +263,7 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
         deps.settle = { _ in }
         deps.ownBundleId = "dev.ironpet.app"
         deps.ownWindows = { registry }
-        return DesktopService(deps)
+        return Self.sized(DesktopService(deps))
     }
 
     func testTheChatWindowIsAGreyBoxInThePictureNotBehindItAndNotABlank() async throws {
@@ -298,7 +316,7 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
         deps.screenFeed = feed
         deps.settle = { _ in }
         deps.ownBundleId = "dev.ironpet.app"
-        return DesktopService(deps)
+        return Self.sized(DesktopService(deps))
     }
 
     /// Calendar in front, a password manager behind it that shows only on its left side (S462).
@@ -346,8 +364,8 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
         XCTAssertFalse(feed.takes[0].blanking.contains(DesktopRect(x: 0, y: 0, width: 1280, height: 800)),
                        "the front window was painted black after one failed read: \(feed.takes[0].blanking)")
         XCTAssertTrue(shot.notes.isEmpty)
-        XCTAssertEqual(shot.log.count, 1, "only the frame line: \(shot.log)")
-        XCTAssertTrue(shot.log[0].hasPrefix("Frame: source stream"), shot.log[0])
+        XCTAssertEqual(shot.log.filter { !$0.hasPrefix("Picture ") }.count, 1, "only the frame line: \(shot.log)")
+        XCTAssertTrue(shot.log.last?.hasPrefix("Frame: source stream") == true, shot.log.last ?? "")
     }
 
     /// S400: when the walk for password fields cannot finish either, the window is painted and the note says why.
@@ -571,7 +589,7 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
         let shot = try await DesktopService(deps).screenPicture().get()
         XCTAssertEqual(shot.picture.data, Data([9]))
         XCTAssertEqual(shot.log.first, "Dropped a blank screen frame (reason: blank), retake 1")
-        XCTAssertEqual(shot.log.count, 2, "\(shot.log)")
+        XCTAssertEqual(shot.log.filter { !$0.hasPrefix("Picture ") }.count, 2, "\(shot.log)")
         XCTAssertTrue(shot.log.last?.hasPrefix("Frame: source stream") == true, shot.log.last ?? "")
     }
 
@@ -822,6 +840,149 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
         XCTAssertEqual(print, goodShot(2).print, "a print from before the action cannot say the screen settled")
         XCTAssertEqual(feed.frameSources.last, .oneShot)
     }
+
+    // MARK: Part AZ, the picture sized by the model's image limit (S589 to S601)
+
+    private func bigDisplay(_ width: Double, _ height: Double, x: Double = 0) -> DesktopRect {
+        let frame = DesktopRect(x: x, y: 0, width: width, height: height)
+        ax.displayList = [DesktopDisplay(id: 1, frame: frame, scale: 1)]
+        useCalendar(frame: DesktopRect(x: x + 200, y: 100, width: 800, height: 500))
+        return frame
+    }
+
+    func testADisplayOnClaudeHighIsOnePictureAtItsLimitAndTheLogLineSaysSo() async throws {
+        let frame = bigDisplay(3440, 1440)
+        let high = Self.sized(service)
+        high.imageLimit = DesktopImageLimits.claudeHigh
+        let shot = try await high.screenPicture().get()
+        XCTAssertEqual(feed.takes[0].width, 2576)
+        XCTAssertEqual(feed.takes[0].height, 1078)
+        XCTAssertTrue(shot.tiles.isEmpty)
+        XCTAssertEqual(shot.map.width, 2576)
+        XCTAssertEqual(shot.frame?.picture?.mode, "single")
+        XCTAssertEqual(shot.frame?.picture?.displayWidth, frame.width)
+        XCTAssertTrue(shot.log.contains("Picture 2576×1078 of 3440×1440 points, 1.34 points per pixel, single"), "\(shot.log)")
+        XCTAssertTrue(feed.cuts.isEmpty)
+    }
+
+    func testAVeryLargeDisplayIsCutIntoTilesFromTheWholePictureWithTheChecksOnTheWhole() async throws {
+        _ = bigDisplay(6016, 3384, x: -6016)
+        service.imageLimit = DesktopImageLimits.claudeHigh
+        let plan = DesktopImageLimits.plan(display: DesktopRect(x: -6016, y: 0, width: 6016, height: 3384), limit: DesktopImageLimits.claudeHigh)
+        let shot = try await service.screenPicture().get()
+        // One take of the whole picture at the tile scale, then the cut.
+        XCTAssertEqual(feed.takes.count, 1)
+        XCTAssertEqual(feed.takes[0].width, plan.width)
+        XCTAssertEqual(feed.takes[0].height, plan.height)
+        XCTAssertEqual(feed.cuts, [plan.tiles])
+        XCTAssertEqual(shot.tiles.count, 2)
+        XCTAssertEqual(shot.tiles.map(\.width), plan.tiles.map(\.width))
+        // Clicks keep taking pixels of the whole picture.
+        XCTAssertEqual(shot.map.width, plan.width)
+        XCTAssertEqual(shot.map.point(x: 0, y: 0), DesktopPoint(x: -6016, y: 0))
+        XCTAssertEqual(shot.frame?.picture?.mode, "tiles")
+        XCTAssertEqual(shot.frame?.picture?.tiles.count, 2)
+        XCTAssertTrue(shot.notes.contains { $0.hasPrefix("The screen is sent as 2 tiles of one \(plan.width) × \(plan.height) picture") }, "\(shot.notes)")
+        XCTAssertTrue(shot.log.contains { $0.hasPrefix("Picture 2 tiles of \(plan.width)×\(plan.height) for 6016×3384 points") }, "\(shot.log)")
+    }
+
+    func testARefusedWindowAcrossTheSeamIsBlankedOnTheWholePictureSoBothTilesShowIt() async throws {
+        _ = bigDisplay(6016, 3384)
+        service.imageLimit = DesktopImageLimits.claudeHigh
+        privacy.setExcluded(["com.example.vault"])
+        ax.windowRefs.append(DesktopWindowRef(app: vault, title: "Vault", windowID: 30, frame: DesktopRect(x: 2800, y: 100, width: 400, height: 300), displayID: 1, isFront: false, layer: 0))
+        let plan = DesktopImageLimits.plan(display: DesktopRect(x: 0, y: 0, width: 6016, height: 3384), limit: DesktopImageLimits.claudeHigh)
+        _ = try await service.screenPicture().get()
+        let blank = try XCTUnwrap(feed.takes[0].blanking.first)
+        // One rect of the whole picture, drawn before the cut: it crosses the seam, so each tile that holds part of it shows it blanked.
+        for tile in plan.tiles {
+            XCTAssertTrue(blank.x < Double(tile.x + tile.width) && blank.x + blank.width > Double(tile.x), "tile \(tile) does not show \(blank)")
+        }
+    }
+
+    func testATileCutThatFailsGivesNoPictureInsteadOfAnOversizedOne() async throws {
+        _ = bigDisplay(6016, 3384)
+        service.imageLimit = DesktopImageLimits.claudeHigh
+        feed.cutWorks = false
+        let result = await service.screenPicture()
+        guard case .failure(let failure) = result else { return XCTFail("a picture the server would refuse was sent") }
+        XCTAssertEqual(failure.message, DesktopService.noUsablePictureText)
+        XCTAssertTrue(failure.log.contains("The picture could not be cut into tiles"), "\(failure.log)")
+    }
+
+    func testTilesOffKeepsOnePictureAtTheCap() async throws {
+        _ = bigDisplay(6016, 3384)
+        service.imageLimit = DesktopImageLimits.claudeHigh
+        service.tilesAllowed = false
+        let shot = try await service.screenPicture().get()
+        XCTAssertTrue(shot.tiles.isEmpty)
+        XCTAssertLessThanOrEqual(max(feed.takes[0].width, feed.takes[0].height), DesktopImageLimits.claudeHigh.maxLongEdge)
+    }
+
+    func testAModelSwitchUsesTheNewEntryOnTheNextPicture() async throws {
+        _ = bigDisplay(2560, 1440)
+        service.imageLimit = DesktopImageLimits.claudeHigh
+        _ = try await service.screenPicture().get()
+        service.imageLimit = DesktopImageLimits.chatGPTPlan
+        _ = try await service.screenPicture().get()
+        XCTAssertEqual(feed.takes[0].width, 2560)
+        XCTAssertLessThan(feed.takes[1].width, 2560)
+        XCTAssertLessThanOrEqual(DesktopImageLimits.chatGPTPlan.patches(width: feed.takes[1].width, height: feed.takes[1].height), DesktopImageLimits.chatGPTPlan.maxPatches)
+        XCTAssertEqual(feed.limits.map(\.limit.name), ["claude-high", "chatgpt-plan"])
+    }
+
+    func testTheWindowAndDisplayScreenshotsUseTheTableNotAFixedEdge() async throws {
+        _ = bigDisplay(3440, 1440)
+        service.imageLimit = DesktopImageLimits.claudeHigh
+        _ = await service.screenshotDisplay(1)
+        service.imageLimit = DesktopImageLimits.claudeStandard
+        _ = await service.screenshotDisplay(1)
+        XCTAssertEqual(ax.shotLongEdges, [2576, 1568])
+    }
+}
+
+/// The real cut of a picture into tiles: each tile is the pixels of the whole picture at its place.
+@MainActor
+final class LiveScreenFeedCutTests: XCTestCase {
+    /// A picture whose left half is red and right half is blue, as a JPEG.
+    private func twoColours(width: Int, height: Int) throws -> DesktopPicture {
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: width / 2, height: height))
+        context.setFillColor(CGColor(red: 0, green: 0, blue: 1, alpha: 1))
+        context.fill(CGRect(x: width / 2, y: 0, width: width - width / 2, height: height))
+        let data = try XCTUnwrap(LiveScreenFeed.encode(try XCTUnwrap(context.makeImage())))
+        return DesktopPicture(data: data, mediaType: "image/jpeg", width: width, height: height)
+    }
+
+    private func mean(of picture: DesktopPicture) throws -> (red: Double, blue: Double) {
+        let source = try XCTUnwrap(CGImageSourceCreateWithData(picture.data as CFData, nil))
+        let image = try XCTUnwrap(CGImageSourceCreateImageAtIndex(source, 0, nil))
+        var pixel = [UInt8](repeating: 0, count: 4)
+        let context = try XCTUnwrap(CGContext(data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                                              space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue))
+        context.interpolationQuality = .high
+        context.draw(image, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        return (Double(pixel[0]) / 255, Double(pixel[2]) / 255)
+    }
+
+    func testTheTilesAreCropsOfTheWholePictureAtTheirPlaceWithTheirOwnSize() throws {
+        let whole = try twoColours(width: 400, height: 100)
+        let tiles = [DesktopPictureTile(x: 0, y: 0, width: 232, height: 100), DesktopPictureTile(x: 168, y: 0, width: 232, height: 100)]
+        let cut = try XCTUnwrap(LiveScreenFeed().cut(whole, into: tiles))
+        XCTAssertEqual(cut.map(\.width), [232, 232])
+        XCTAssertEqual(cut.map(\.height), [100, 100])
+        let first = try mean(of: cut[0]), second = try mean(of: cut[1])
+        // The first tile is mostly the red half, the second mostly the blue half, and the overlap (x 168 to 232) is in both.
+        XCTAssertGreaterThan(first.red, first.blue)
+        XCTAssertGreaterThan(second.blue, second.red)
+    }
+
+    func testATileOutsideThePictureIsRefusedInsteadOfBeingPadded() throws {
+        let whole = try twoColours(width: 400, height: 100)
+        XCTAssertNil(LiveScreenFeed().cut(whole, into: [DesktopPictureTile(x: 300, y: 0, width: 232, height: 100)]))
+    }
 }
 
 /// One smoke test of the real stream. It needs Screen Recording access for the test process, so it runs only on a Mac that has it.
@@ -833,7 +994,7 @@ final class LiveScreenFeedSmokeTests: XCTestCase {
         try XCTSkipUnless(feed.granted, "Screen Recording access is off for the test process")
         let id = CGMainDisplayID()
         let bounds = CGDisplayBounds(id)
-        let size = DesktopPictureMap.pictureSize(display: DesktopRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height))
+        let size = DesktopPictureMap.pictureSize(display: DesktopRect(x: bounds.minX, y: bounds.minY, width: bounds.width, height: bounds.height), limit: DesktopImageLimits.claudeStandard)
         feed.taskStarted()
         defer { feed.taskEnded() }
         let picture = try XCTUnwrap(feed.take(display: id, width: size.width, height: size.height, blanking: []))
@@ -875,7 +1036,7 @@ final class DesktopWorkingRegionServiceTests: XCTestCase {
         deps.screenFeed = feed
         deps.settle = { _ in }
         deps.keyGap = { [unowned self] in gaps.append($0) }
-        screen = ServiceDesktopScreen(service: DesktopService(deps), launcher: FakeLauncher())
+        screen = ServiceDesktopScreen(service: DesktopScreenPictureServiceTests.sized(DesktopService(deps)), launcher: FakeLauncher())
     }
 
     private func run(_ name: String, _ args: [String: Any]) async -> DesktopToolResult {

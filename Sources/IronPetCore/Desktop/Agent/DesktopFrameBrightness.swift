@@ -116,6 +116,8 @@ package struct DesktopFrameFacts: Equatable, Sendable {
     package var coveredShare = 0.0
     /// The front window is one the capture rule would refuse (a local file, a browser page, an unreadable address): the picture is not saved.
     package var pageNotStorable = false
+    /// How the picture was made: its table entry, size, scale and tiles.
+    package var picture: DesktopPictureFacts?
 
     package struct Blank: Equatable, Codable, Sendable {
         package var x: Double

@@ -26,6 +26,8 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
 
     package var name: String { "OpenAI \(model)" }
 
+    package var imageLimit: DesktopImageLimit { DesktopImageLimits.openAI }
+
     package var summaryWriter: DesktopSummaryWriter? {
         OpenAISummaryWriter(key: key, transport: transport, reporter: reporter)
     }
@@ -62,8 +64,7 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
             if let caption = extra.caption { content.append(text(caption)) }
             content.append(picture(extra))
         }
-        if let current = screen.picture { content.append(picture(current)) }
-        if let region = screen.region { content.append(picture(region)) }
+        for current in screen.sentPictures.dropFirst(screen.extras.count) { content.append(picture(current)) }
         return ["role": "user", "content": content]
     }
 

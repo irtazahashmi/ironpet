@@ -53,6 +53,9 @@ package struct DesktopPicture: Sendable, Equatable {
 package struct DesktopScreenBlock: Sendable, Equatable {
     package var text: String
     package var picture: DesktopPicture?
+    /// The tiles of `picture`, in order, when the screen is sent in tiles (part AZ). The providers send these instead of `picture`.
+    /// Empty for a screen that is one picture.
+    package var tiles: [DesktopPicture] = []
     package var extras: [DesktopPicture]
     /// The working region at full resolution, sent after the main picture (part AY). Nil without a working region.
     package var region: DesktopPicture?
@@ -75,6 +78,11 @@ package struct DesktopScreenBlock: Sendable, Equatable {
 }
 
 extension DesktopScreenBlock {
+    /// The pictures of the screen as every provider sends them: the extras, then the tiles (or the one picture), then the working region.
+    package var sentPictures: [DesktopPicture] {
+        extras + (tiles.isEmpty ? (picture.map { [$0] } ?? []) : tiles) + (region.map { [$0] } ?? [])
+    }
+
     /// The window's text for a step with no picture, cut to the size of the element list.
     package static func cut(_ text: String, maxBytes: Int = DesktopScreenElements.maxBytes) -> String {
         guard text.utf8.count > maxBytes else { return text }
@@ -164,9 +172,12 @@ package protocol DesktopModelProvider: Sendable {
     func warm() async
     /// Writes the summary that replaces the older steps of a long task. Nil for a provider that keeps its own thread (Codex).
     var summaryWriter: DesktopSummaryWriter? { get }
+    /// What this model accepts as an image (`DesktopImageLimits`). The screen's picture is sized by it.
+    var imageLimit: DesktopImageLimit { get }
 }
 
 extension DesktopModelProvider {
+    package var imageLimit: DesktopImageLimit { DesktopImageLimits.claudeStandard }
     package func warm() async {}
     package var summaryWriter: DesktopSummaryWriter? { nil }
 }
