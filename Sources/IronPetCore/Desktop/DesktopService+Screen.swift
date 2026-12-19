@@ -70,8 +70,11 @@ extension DesktopService {
             // What each own window is comes from the app (OwnWindowRegistry), by window number. A covering one (the chat window,
             // Settings) is drawn as a grey box, as a person sees it; the ones that take no mouse stay out.
             let split = DesktopOwnWindows.classify(list: ownWindows, registry: self.deps.ownWindows(), ownBundleId: self.deps.ownBundleId)
-            let hiddenRefs = onDisplay.filter { $0.app.bundleId != self.deps.ownBundleId && !self.windowAllowed($0) }
-            let hidden = hiddenRefs.map(\.frame)
+            // A refused window is painted over only where it shows: its frame minus the windows in front of it, front to back as the
+            // list gives them. A window fully covered is not painted and not named.
+            let stacked = self.visibleHidden(onDisplay, ownCovering: split.covering.map(\.ref.windowID))
+            let hiddenRefs = stacked.map(\.ref)
+            let hidden = stacked.flatMap(\.rects)
             var secure: [DesktopRect] = []
             var notes: [String] = []
             var log: [String] = []
@@ -185,7 +188,7 @@ extension DesktopService {
                 DesktopFrameFacts.Blank(x: rect.x, y: rect.y, width: rect.width, height: rect.height, reason: reason, bundleId: ref?.app.bundleId, layer: ref?.layer)
             }
             var blanks: [DesktopFrameFacts.Blank] = []
-            for ref in hiddenRefs { if let pixels = map.pixelRect(of: ref.frame) { blanks.append(blank(pixels, "window hidden by privacy settings", ref)) } }
+            for item in stacked { for rect in item.rects { if let pixels = map.pixelRect(of: rect) { blanks.append(blank(pixels, "window hidden by privacy settings", item.ref)) } } }
             for rect in secure { if let pixels = map.pixelRect(of: rect) { blanks.append(blank(pixels, frontPaintedReason, nil)) } }
             facts.blanks = blanks
             facts.ownWindowsSkipped = ownWindows.count
@@ -211,6 +214,25 @@ extension DesktopService {
         unregisteredLock.lock()
         defer { unregisteredLock.unlock() }
         return unregisteredSeen.insert(number).inserted
+    }
+
+    /// The refused windows of one display with the rects of each that show, in the list's front to back order. A window counts as in
+    /// front when it is in the picture: another app's normal window, and an ironpet window that is drawn as a covered box. ironpet's
+    /// pass-through windows and windows on other layers do not count, so an overlay as large as the display never hides a blank.
+    func visibleHidden(_ windows: [DesktopWindowRef], ownCovering: [UInt32]) -> [(ref: DesktopWindowRef, rects: [DesktopRect])] {
+        var result: [(ref: DesktopWindowRef, rects: [DesktopRect])] = []
+        var inFront: [DesktopRect] = []
+        for window in windows {
+            let own = window.app.bundleId == deps.ownBundleId
+            if !own, !windowAllowed(window) {
+                let rects = DesktopVisibleArea.visible(of: window.frame, above: inFront)
+                if !rects.isEmpty { result.append((window, rects)) }
+            }
+            // A refused window that shows is painted, so it covers what is behind it like any other.
+            let counts = own ? ownCovering.contains(window.windowID) : DesktopVisibleArea.counts(layer: window.layer)
+            if counts { inFront.append(window.frame) }
+        }
+        return result
     }
 
     /// Whether the stream's newest frame is still from before the last action after waiting up to `DesktopFrameStamp.wait` for a newer one.
@@ -381,7 +403,9 @@ extension DesktopService {
             let displays = self.deps.ax.displays()
             guard displays.indices.contains(number - 1) else { return .failure(Failure(message: "there is no display \(number).")) }
             let display = displays[number - 1]
-            let hidden = self.deps.ax.screenWindows().filter { $0.displayID == display.id && $0.app.bundleId != self.deps.ownBundleId && !self.windowAllowed($0) }.map(\.frame)
+            let all = self.deps.ax.screenWindows().filter { $0.displayID == display.id }
+            let covering = DesktopOwnWindows.classify(list: all.filter { $0.app.bundleId == self.deps.ownBundleId }, registry: self.deps.ownWindows(), ownBundleId: self.deps.ownBundleId).covering
+            let hidden = self.visibleHidden(all, ownCovering: covering.map(\.ref.windowID)).flatMap(\.rects)
             var secure: [DesktopRect] = []
             if let front = self.frontWindowForScreen() {
                 switch self.read(app: front.app, window: front.window, windows: []) {

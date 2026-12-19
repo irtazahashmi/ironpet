@@ -135,6 +135,8 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
 
     func testRefusedWindowsAndPasswordFieldsAreBlankedAsPixelRects() async throws {
         privacy.setExcluded(["com.example.vault"])
+        // The password manager's window is in front of the page, as the window list gives them (front to back).
+        ax.windowRefs = [ax.windowRefs[1], ax.windowRefs[0]]
         _ = try await service.screenPicture().get()
         let blanking = feed.takes[0].blanking
         XCTAssertTrue(blanking.contains(DesktopRect(x: 88, y: 88, width: 357, height: 268)), "the excluded app's window: \(blanking)")
@@ -198,7 +200,8 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
             }
             let manager = CaptureApp(bundleId: "com.bitwarden.desktop", name: "Bitwarden", pid: 8)
             privacy.setExcluded(["com.bitwarden.desktop"])
-            ax.windowRefs.append(DesktopWindowRef(app: manager, title: "", windowID: 800, frame: DesktopRect(x: 100, y: 100, width: 700, height: 400), displayID: 1, isFront: false, layer: 0))
+            // In front of the page, between the overlay and the page, as on the real Mac.
+            ax.windowRefs.insert(DesktopWindowRef(app: manager, title: "", windowID: 800, frame: DesktopRect(x: 100, y: 100, width: 700, height: 400), displayID: 1, isFront: false, layer: 0), at: 0)
             feed.takes = []
             var deps = DesktopService.Dependencies(privacy: privacy)
             deps.ax = ax
@@ -284,6 +287,55 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
         let shot = try await service.screenPicture().get()
         XCTAssertEqual(feed.frameSources, [.stream], "a covered box is on purpose, so no retake: \(feed.frameSources)")
         XCTAssertGreaterThan(shot.frame?.coveredShare ?? 0, 0.2)
+    }
+
+    // MARK: AT2, blanks respect stacking
+
+    private func stackedService() -> DesktopService {
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.screenFeed = feed
+        deps.settle = { _ in }
+        deps.ownBundleId = "dev.ironpet.app"
+        return DesktopService(deps)
+    }
+
+    /// Calendar in front, a password manager behind it that shows only on its left side (S462).
+    func testAWindowBehindTheFrontWindowIsBlankedOnlyWhereItShows() async throws {
+        useCalendar(frame: DesktopRect(x: 200, y: 100, width: 800, height: 500))
+        privacy.setExcluded(["com.example.vault"])
+        ax.windowRefs.append(DesktopWindowRef(app: vault, title: "Vault", windowID: 30, frame: DesktopRect(x: 100, y: 100, width: 400, height: 300), displayID: 1, isFront: false, layer: 0))
+        let shot = try await stackedService().screenPicture().get()
+        let windowBlanks = (shot.frame?.blanks ?? []).filter { $0.reason == "window hidden by privacy settings" }
+        XCTAssertEqual(windowBlanks.count, 1, "\(windowBlanks)")
+        // Only the strip left of Calendar (x 100 to 200) shows: 100 x 300 points, 88 x 267 pixels at this picture size.
+        let blank = try XCTUnwrap(windowBlanks.first)
+        XCTAssertLessThan(blank.width, 100, "the blank reaches under Calendar: \(blank)")
+        XCTAssertEqual(blank.bundleId, "com.example.vault")
+        XCTAssertEqual(blank.layer, 0)
+    }
+
+    func testAWindowFullyCoveredByTheFrontWindowIsNotBlankedAndNotNamed() async throws {
+        useCalendar(frame: DesktopRect(x: 0, y: 0, width: 1440, height: 900))
+        privacy.setExcluded(["com.example.vault"])
+        ax.windowRefs.append(DesktopWindowRef(app: vault, title: "Vault", windowID: 30, frame: DesktopRect(x: 100, y: 100, width: 400, height: 300), displayID: 1, isFront: false, layer: 0))
+        let shot = try await stackedService().screenPicture().get()
+        XCTAssertFalse((shot.frame?.blanks ?? []).contains { $0.reason == "window hidden by privacy settings" }, "\(shot.frame?.blanks ?? [])")
+        XCTAssertFalse(shot.notes.contains { $0.contains("hidden by your privacy settings") }, "\(shot.notes)")
+    }
+
+    /// S463: a pass-through ironpet overlay and another app's click-through overlay in front do not hide a blank's real place.
+    func testAnOverlayInFrontDoesNotHideTheBlankOfAWindowThatShows() async throws {
+        useCalendar(frame: DesktopRect(x: 600, y: 100, width: 300, height: 300))
+        privacy.setExcluded(["com.example.vault"])
+        let own = CaptureApp(bundleId: "dev.ironpet.app", name: "ironpet", pid: 5)
+        let other = CaptureApp(bundleId: "com.example.overlay", name: "Overlay", pid: 6)
+        ax.windowRefs.insert(DesktopWindowRef(app: own, title: "", windowID: 700, frame: DesktopRect(x: 0, y: 0, width: 1440, height: 900), displayID: 1, isFront: false, layer: 1000), at: 0)
+        ax.windowRefs.insert(DesktopWindowRef(app: other, title: "", windowID: 701, frame: DesktopRect(x: 0, y: 0, width: 1440, height: 900), displayID: 1, isFront: false, layer: 25), at: 1)
+        ax.windowRefs.append(DesktopWindowRef(app: vault, title: "Vault", windowID: 30, frame: DesktopRect(x: 100, y: 100, width: 400, height: 300), displayID: 1, isFront: false, layer: 0))
+        let shot = try await stackedService().screenPicture().get()
+        XCTAssertTrue((shot.frame?.blanks ?? []).contains { $0.bundleId == "com.example.vault" }, "\(shot.frame?.blanks ?? [])")
     }
 
     // MARK: S264
@@ -482,6 +534,7 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
 
     func testTheBlockNamesWhatPrivacySettingsHide() async throws {
         privacy.setExcluded(["com.example.vault"])
+        ax.windowRefs = [ax.windowRefs[1], ax.windowRefs[0]]
         let shot = try await service.screenPicture().get()
         XCTAssertEqual(shot.notes, ["Parts of the screen are hidden by your privacy settings: Vault."])
     }
@@ -639,6 +692,7 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
     }
 
     func testAScreenshotRegionPaintsOverRefusedWindows() async throws {
+        ax.windowRefs = [ax.windowRefs[1], ax.windowRefs[0]]
         privacy.setExcluded(["com.example.vault"])
         _ = await screen.screenBlock(after: nil, tree: DesktopTree(text: "x", count: 1))
         _ = await screen.run(DesktopToolCall(name: "screenshot", args: ["region": ["x": 0, "y": 0, "width": 640, "height": 400]]))
