@@ -26,12 +26,50 @@ final class DesktopHeardRouteTests: XCTestCase {
         }
     }
 
-    func testStopAndWaitWordsActAtOnceInEveryStateWithNoVerdict() {
-        for state in DesktopHeardState.allCases {
+    func testStopAndWaitWordsActAtOnceInEveryRunningStateWithNoVerdict() {
+        for state in DesktopHeardState.allCases where state != .idle {
             XCTAssertEqual(DesktopHeardRoute.outcome(transcript: "stop", verdict: noise, state: state), .stop(rest: ""), "\(state)")
             XCTAssertEqual(DesktopHeardRoute.outcome(transcript: "wait", verdict: noise, state: state), .pause, "\(state)")
             XCTAssertEqual(DesktopHeardRoute.outcome(transcript: "stop, open Calendar instead", verdict: words, state: state), .stop(rest: "open Calendar instead"))
         }
+    }
+
+    // MARK: Part AU, S473 and S474
+
+    func testWithNothingRunningTheWholeSentenceStartsARequest() {
+        for text in ["pause it", "stop it", "stop the music", "pause the video", "stop", "pause", "halt"] {
+            for verdict in [words, noise] {
+                XCTAssertEqual(DesktopHeardRoute.outcome(transcript: text, verdict: verdict, state: .idle), .start, text)
+            }
+        }
+    }
+
+    func testALoneHoldOnWordWithNothingRunningIsIgnored() {
+        for text in ["wait", "Wait.", "hold on", "hang on", "one second", "never mind", "forget it", "cancel", "please wait"] {
+            XCTAssertEqual(DesktopHeardRoute.outcome(transcript: text, verdict: noise, state: .idle), .ignoredIdle, text)
+        }
+        XCTAssertEqual(DesktopHeardRoute.outcome(transcript: "wait, open Calendar", verdict: words, state: .idle), .start)
+    }
+
+    func testASpokenReplyWithNoTaskIsTheSameAsIdle() {
+        XCTAssertEqual(DesktopHeardRoute.outcome(transcript: "pause it", verdict: words, state: .speaking, taskRunning: false), .start)
+        XCTAssertEqual(DesktopHeardRoute.outcome(transcript: "wait", verdict: words, state: .speaking, taskRunning: false), .ignoredIdle)
+        XCTAssertEqual(DesktopHeardRoute.outcome(transcript: "pause it", verdict: words, state: .speaking, taskRunning: true), .pause)
+    }
+
+    func testEveryRunningStateKeepsTheInterrupt() {
+        let states: [DesktopHeardState] = [.requestInFlight, .acting, .waiting, .checkTurn, .speaking, .fastPath, .approvalPending]
+        for state in states {
+            XCTAssertEqual(DesktopHeardRoute.outcome(transcript: "pause it", verdict: words, state: state), .pause, "\(state)")
+            XCTAssertEqual(DesktopHeardRoute.outcome(transcript: "stop", verdict: words, state: state), .stop(rest: ""), "\(state)")
+            XCTAssertEqual(DesktopHeardRoute.outcome(transcript: "stop, open Calendar instead", verdict: words, state: state), .stop(rest: "open Calendar instead"), "\(state)")
+        }
+    }
+
+    func testTheRedirectTableStartsTheFullTranscriptWhenIdle() {
+        XCTAssertEqual(DesktopRedirectRoute.action(state: .idle, transcript: "stop the music", verdict: words, decision: nil), .newRequest("stop the music"))
+        XCTAssertEqual(DesktopRedirectRoute.action(state: .idle, transcript: "pause it", verdict: words, decision: nil), .newRequest("pause it"))
+        XCTAssertEqual(DesktopRedirectRoute.action(state: .idle, transcript: "wait", verdict: words, decision: nil), .nothingToWaitFor)
     }
 
     func testAnApprovalTakesOnlyYesOrNo() {

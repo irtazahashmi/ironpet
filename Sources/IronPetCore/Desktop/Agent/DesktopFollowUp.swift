@@ -33,6 +33,28 @@ package enum DesktopInterrupt {
         return .none
     }
 
+    /// Words that only hold the helper back. With nothing running there is nothing to hold, so a sentence made of one of them is ignored
+    /// and logged instead of starting a request. "pause", "stop" and "halt" are not here: with nothing running they usually mean the
+    /// music or an app, so they start a request. Moving "wait" out of this set makes a lone "wait" start a request too.
+    package static let idleIgnoredWords: Set<String> = ["wait", "hold on", "hang on", "hold up", "one second", "one sec",
+                                                         "never mind", "nevermind", "forget it", "cancel"]
+
+    /// True when the whole sentence is one of `idleIgnoredWords` (with politeness and pointer words dropped).
+    package static func isLoneHoldOn(_ text: String) -> Bool {
+        let words = text.split(whereSeparator: { $0 == " " || $0 == "\n" }).map { DesktopFastPath.normalize(String($0)) }.filter { !$0.isEmpty }
+        if idleIgnoredWords.contains(words.joined(separator: " ")) { return true }
+        let core = words.filter { !pointers.contains($0) && !connectors.contains($0) }
+        return idleIgnoredWords.contains(core.joined(separator: " "))
+    }
+
+    /// True when `classify` reads the sentence as a stop or wait word.
+    package static func isInterruptWord(_ text: String) -> Bool {
+        switch classify(text) {
+        case .stop, .wait: return true
+        case .none, .retry: return false
+        }
+    }
+
     private static let retryPhrases: Set<String> = ["try again", "retry", "try that again", "do it again", "please try again", "have another go", "give it another go"]
 
     /// The whole sentence, or its start ("try again please"), is a retry.
@@ -152,6 +174,8 @@ package final class DesktopFollowUpListener {
     package var onSentence: (String, Date) -> Void = { _, _ in }
     /// "stop" or "wait" caught at the start of a sentence that is still being said.
     package var onEarly: (DesktopInterrupt.Kind) -> Void = { _ in }
+    /// Whether a task runs. "stop" and "wait" are the helper's interrupt only then; with nothing running they are ordinary words.
+    package var taskRunning: () -> Bool = { true }
     /// New words are being said (true) or the sentence ended (false). Sound with no words never sets it.
     package var onSpeaking: (Bool) -> Void = { _ in }
     package var now: () -> Date = { Date() }
@@ -263,6 +287,7 @@ package final class DesktopFollowUpListener {
 
     /// "stop" or "wait" at the start of the sentence, seen in two decodes in a row, acts before the sentence is over.
     private func catchEarly() {
+        guard taskRunning() else { earlyKind = .none; earlyMatches = 0; return }
         let kind = DesktopInterrupt.classify(text)
         guard kind != .none else { earlyKind = .none; earlyMatches = 0; return }
         let same: Bool

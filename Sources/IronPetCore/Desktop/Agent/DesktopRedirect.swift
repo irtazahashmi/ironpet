@@ -27,15 +27,18 @@ package enum DesktopRedirectRoute {
         case answer(Bool)
         case notSent(String)
         case drop
+        /// A lone hold-on word with nothing running: nothing starts.
+        case nothingToWaitFor
     }
 
     /// The action for a sentence. `decision` is nil until the decider has answered: a state that needs it gives `askDecider` first.
-    package static func action(state: DesktopHeardState, transcript: String, verdict: VoiceGateVerdict, decision: Decision?) -> Action {
-        switch DesktopHeardRoute.outcome(transcript: transcript, verdict: verdict, state: state) {
+    package static func action(state: DesktopHeardState, transcript: String, verdict: VoiceGateVerdict, decision: Decision?, taskRunning: Bool = true) -> Action {
+        switch DesktopHeardRoute.outcome(transcript: transcript, verdict: verdict, state: state, taskRunning: taskRunning) {
         case .stop(let rest): return .stopNow(rest: rest)
         case .pause: return .pause
         case .drop: return .drop
-        case .start: return .newRequest(text(of: transcript))
+        case .ignoredIdle: return .nothingToWaitFor
+        case .start: return .newRequest(DesktopInterrupt.isInterruptWord(transcript) ? transcript : text(of: transcript))
         case .answer(let yes): return .answer(yes)
         case .queueNext: return .queueNext
         case .notSent(let reason):

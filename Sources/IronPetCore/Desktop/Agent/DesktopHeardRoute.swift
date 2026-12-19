@@ -41,11 +41,19 @@ package enum DesktopHeardRoute {
         case start
         /// Noise: dropped and marked.
         case drop
+        /// A lone hold-on word with nothing running: nothing to wait for, so no request starts. The Helper log says so.
+        case ignoredIdle
     }
 
     package static let waitingForAnswer = "I was waiting for yes or no."
 
-    package static func outcome(transcript: String, verdict: VoiceGateVerdict, state: DesktopHeardState) -> Outcome {
+    /// `taskRunning` matters for `.speaking`: the helper's voice can play with no task behind it.
+    package static func outcome(transcript: String, verdict: VoiceGateVerdict, state: DesktopHeardState, taskRunning: Bool = true) -> Outcome {
+        // Stop and wait words interrupt a running task only. With nothing running, the whole sentence is words ("pause it", "stop the
+        // music"), except a lone hold-on word, which has nothing to act on. These sentences skip the gate, as in every state.
+        if state == .idle || (state == .speaking && !taskRunning), DesktopInterrupt.isInterruptWord(transcript) {
+            return DesktopInterrupt.isLoneHoldOn(transcript) ? .ignoredIdle : .start
+        }
         switch DesktopInterrupt.classify(transcript) {
         case .stop(let rest): return .stop(rest: rest)
         case .wait(let rest) where rest.isEmpty: return .pause

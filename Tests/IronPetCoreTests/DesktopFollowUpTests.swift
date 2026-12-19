@@ -151,6 +151,23 @@ final class DesktopFollowUpTests: XCTestCase {
         XCTAssertEqual(sentences, ["stop that open Calendar instead"], "the whole sentence follows, so the rest can run")
     }
 
+    // S476: part AU, nothing running means "stop" and "wait" are ordinary words
+    func testNoEarlyCatchWhileNothingRuns() async {
+        makeListener { seconds in seconds < 0.3 ? "stop" : seconds < 0.6 ? "stop the" : "stop the music" }
+        listener.taskRunning = { false }
+        await feed(1.0, speech: true)
+        XCTAssertTrue(early.isEmpty, "idle: \(early)")
+        await feed(1.2, speech: false)
+        XCTAssertEqual(sentences, ["stop the music"])
+    }
+
+    func testTheEarlyCatchStillFiresWhileATaskRuns() async {
+        makeListener { seconds in seconds < 0.3 ? "wait" : seconds < 0.6 ? "wait a" : "wait a moment" }
+        listener.taskRunning = { true }
+        await feed(1.0, speech: true)
+        XCTAssertEqual(early.count, 1)
+    }
+
     func testTheOnlyRespondToMyVoiceHookCanRefuseASentence() async {
         makeListener { _ in "use the second one" }
         listener.accepts = { _ in false }
@@ -332,11 +349,13 @@ final class DesktopFollowUpTests: XCTestCase {
         _ = await task?.value
     }
 
-    func testWithNothingRunningASentenceIsANewRequestAndStopIsNothing() async {
+    /// Part AU: with nothing running, a stop word is not an interrupt. The whole sentence is a request, and only a lone "wait" is ignored.
+    func testWithNothingRunningASentenceIsANewRequestAndALoneWaitIsNothing() async {
         makeAgent([])
         XCTAssertEqual(agent.hear("open Calendar"), .request("open Calendar"))
-        XCTAssertEqual(agent.hear("stop"), .ignored)
-        XCTAssertEqual(agent.hear("stop, open Mail"), .request("open Mail"))
+        XCTAssertEqual(agent.hear("stop"), .request("stop"))
+        XCTAssertEqual(agent.hear("wait"), .ignored)
+        XCTAssertEqual(agent.hear("stop, open Mail"), .request("stop, open Mail"))
         XCTAssertEqual(agent.hear("Thank you."), .ignored)
     }
 

@@ -880,6 +880,7 @@ final class DesktopAgentController {
         listener.echo = agent.echo
         listener.onSentence = { [weak self] text, arrived in self?.sentence(text, heardAt: arrived) }
         listener.onEarly = { [weak self] kind in self?.early(kind) }
+        listener.taskRunning = { [weak self] in self?.agent.isRunning ?? false }
         listener.onSpeaking = { [weak self] speaking in self?.agent.speechInProgress = speaking }
         followUp = listener
         syncMic()

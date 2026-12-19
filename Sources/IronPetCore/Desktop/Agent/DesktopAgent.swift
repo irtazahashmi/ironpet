@@ -656,8 +656,16 @@ package final class DesktopAgent {
         switch state {
         case .idle:
             if kind == .retry { return .retry }
-            if case .stop(let rest) = kind { return rest.isEmpty ? .ignored : .request(rest) }
-            if case .wait(let rest) = kind { return rest.isEmpty ? .ignored : .request(rest) }
+            // Nothing runs, so a stop or wait word is not an interrupt: "pause it" and "stop the music" are requests with every word.
+            // Only a lone hold-on word has nothing to act on.
+            if DesktopInterrupt.isInterruptWord(text) {
+                let heard = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                if DesktopInterrupt.isLoneHoldOn(text) {
+                    writeLog("Heard \"\(heard)\" with nothing running; nothing to wait for.")
+                    return .ignored
+                }
+                writeLog("Heard \"\(heard)\" with nothing running; started a request.")
+            }
             return .request(text)
         case .confirming:
             if case .stop(let rest) = kind {
