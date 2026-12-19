@@ -255,7 +255,7 @@ package struct DesktopTextEditor {
             return ax.setSelectedRange(caret, on: element) && wait(0.2, until: { reads(plan) })
         }
         guard keyProblem() == nil, let key = key(plan.mode == .insertBefore ? "left" : "right") else { return false }
-        return ax.post(key, to: app)
+        return (ax.pressKey(key, in: app) == .posted)
     }
 
     private func key(_ name: String) -> DesktopKeyStroke? {
@@ -276,7 +276,7 @@ package struct DesktopTextEditor {
         func graphemes(_ range: NSRange) -> Int { range.length == 0 ? 0 : text.substring(with: text.rangeOfComposedCharacterSequences(for: range)).count }
         func press(_ stroke: DesktopKeyStroke, _ count: Int) -> Bool {
             for _ in 0..<count {
-                if !ax.post(stroke, to: app) { return false }
+                if !(ax.pressKey(stroke, in: app) == .posted) { return false }
             }
             return true
         }
@@ -340,9 +340,9 @@ package struct DesktopTextEditor {
         let posted: Bool
         if plan.replacement.isEmpty {
             guard let delete = key("delete") else { return .failure(Fault("the delete key is unknown.")) }
-            posted = ax.post(delete, to: app)
+            posted = (ax.pressKey(delete, in: app) == .posted)
         } else {
-            posted = ax.typeText(plan.replacement, to: app)
+            posted = (ax.typeKeys(plan.replacement, in: app) == .posted)
         }
         guard posted else { return .failure(Fault("the key events could not be posted, so the text did not change.", note: "the key events could not be posted")) }
         how += ", typed over the selection"

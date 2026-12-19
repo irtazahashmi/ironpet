@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// What a spoken sentence means to a request that is already running: "stop", "wait", or anything else for the model.
 package enum DesktopInterrupt {
@@ -12,25 +13,66 @@ package enum DesktopInterrupt {
         case retry
     }
 
-    private static let stopWords: Set<String> = ["stop", "cancel", "abort", "halt", "nevermind", "never mind", "forget it"]
-    private static let waitWords: Set<String> = ["wait", "pause", "hold on", "hang on", "hold up", "one second", "one sec"]
     /// Words after "stop" that only point at what to stop: "stop that", "stop it".
-    private static let pointers: Set<String> = ["that", "it", "this", "everything", "please", "now"]
-    private static let connectors: Set<String> = ["and", "then", "okay", "ok", "so", "please"]
+    package static let pointers: Set<String> = ["that", "it", "this", "everything", "please", "now"]
+    package static let connectors: Set<String> = ["and", "then", "okay", "ok", "so", "please"]
 
-    /// Only a sentence that starts with the word counts, as the whole sentence or at its start.
+    /// Only a sentence that starts with a word or phrase of the stop or wait list counts, as the whole sentence or at its start. The lists
+    /// are `DesktopInterruptWords.current`. The sentence is cleaned of fillers first ("um, stop"), and phrases of up to four words match,
+    /// longest first. Both lists empty means nothing is an interrupt.
     package static func classify(_ text: String, retryActive: Bool = false) -> Kind {
-        let tokens = text.split(whereSeparator: { $0 == " " || $0 == "\n" }).map(String.init)
+        let tokens = split(text)
         guard !tokens.isEmpty else { return .none }
         if retryActive, isRetry(tokens) { return .retry }
-        for length in [2, 1] where tokens.count >= length {
+        let lists = DesktopInterruptWords.current
+        guard !lists.isEmpty else { return .none }
+        if let kind = match(tokens, lists) { return kind }
+        let cleaned = split(TranscriptCleanup.cleanAutomatically(text, enabled: true))
+        if cleaned != tokens, let kind = match(cleaned, lists) { return kind }
+        // "um" is a filler only in English, and a short sentence does not say which language it is, so the cleanup keeps it. In front of
+        // a stop or wait word it is the filler.
+        let bare = Array(tokens.drop(while: TranscriptCleanup.isFillerToken))
+        return bare.count < tokens.count && !bare.isEmpty ? (match(bare, lists) ?? .none) : .none
+    }
+
+    private static func split(_ text: String) -> [String] {
+        text.split(whereSeparator: { $0 == " " || $0 == "\n" }).map(String.init)
+    }
+
+    private static func match(_ tokens: [String], _ lists: DesktopInterruptWords.Lists) -> Kind? {
+        for length in stride(from: min(DesktopInterruptWords.maxWords, tokens.count), through: 1, by: -1) {
             let head = DesktopFastPath.normalize(tokens[0..<length].joined(separator: " "))
-            let isStop = stopWords.contains(head)
-            guard isStop || waitWords.contains(head) else { continue }
+            let isStop = lists.stopSet.contains(head)
+            guard isStop || lists.waitSet.contains(head) else { continue }
             let rest = trimmed(Array(tokens[length...]))
             return isStop ? .stop(rest: rest) : .wait(rest: rest)
         }
-        return .none
+        return nil
+    }
+
+    /// Words that only hold the helper back. With nothing running there is nothing to hold, so a sentence made of one of them is ignored
+    /// and logged instead of starting a request. "pause", "stop" and "halt" are not here: with nothing running they usually mean the
+    /// music or an app, so they start a request. Moving "wait" out of this set makes a lone "wait" start a request too.
+    package static let idleIgnoredWords: Set<String> = ["wait", "hold on", "hang on", "hold up", "one second", "one sec",
+                                                         "never mind", "nevermind", "forget it", "cancel"]
+
+    /// True when the whole sentence is one of `idleIgnoredWords` (with politeness and pointer words dropped).
+    package static func isLoneHoldOn(_ text: String) -> Bool {
+        let lists = DesktopInterruptWords.current
+        // A word he took out of both lists is not an interrupt, so it is no lone hold-on word either.
+        func ignored(_ phrase: String) -> Bool { idleIgnoredWords.contains(phrase) && lists.contains(phrase) }
+        let words = text.split(whereSeparator: { $0 == " " || $0 == "\n" }).map { DesktopFastPath.normalize(String($0)) }.filter { !$0.isEmpty }
+        if ignored(words.joined(separator: " ")) { return true }
+        let core = words.filter { !pointers.contains($0) && !connectors.contains($0) }
+        return ignored(core.joined(separator: " "))
+    }
+
+    /// True when `classify` reads the sentence as a stop or wait word.
+    package static func isInterruptWord(_ text: String) -> Bool {
+        switch classify(text) {
+        case .stop, .wait: return true
+        case .none, .retry: return false
+        }
     }
 
     private static let retryPhrases: Set<String> = ["try again", "retry", "try that again", "do it again", "please try again", "have another go", "give it another go"]
@@ -75,6 +117,10 @@ package enum DesktopHeard: Equatable {
     case retry
     /// An answer to the main agent. The app sends it, or says what to click.
     case toMain(DesktopMainAnswer)
+    /// The new words replace the running task: it ends, and this is the new task.
+    case replace(task: String)
+    /// The words were heard and not delivered, with the reason ("too many at once; say it again.").
+    case notSent(String)
 }
 
 /// A sentence the user said while a request ran, kept until the model reads it.
@@ -148,6 +194,8 @@ package final class DesktopFollowUpListener {
     package var onSentence: (String, Date) -> Void = { _, _ in }
     /// "stop" or "wait" caught at the start of a sentence that is still being said.
     package var onEarly: (DesktopInterrupt.Kind) -> Void = { _ in }
+    /// Whether a task runs. "stop" and "wait" are the helper's interrupt only then; with nothing running they are ordinary words.
+    package var taskRunning: () -> Bool = { true }
     /// New words are being said (true) or the sentence ended (false). Sound with no words never sets it.
     package var onSpeaking: (Bool) -> Void = { _ in }
     package var now: () -> Date = { Date() }
@@ -259,6 +307,7 @@ package final class DesktopFollowUpListener {
 
     /// "stop" or "wait" at the start of the sentence, seen in two decodes in a row, acts before the sentence is over.
     private func catchEarly() {
+        guard taskRunning() else { earlyKind = .none; earlyMatches = 0; return }
         let kind = DesktopInterrupt.classify(text)
         guard kind != .none else { earlyKind = .none; earlyMatches = 0; return }
         let same: Bool

@@ -93,6 +93,36 @@ public enum TranscriptCleanup {
         return table
     }()
 
+    /// Every token that is a filler in some language, in lower case.
+    static let fillerTokens: Set<String> = Set(universalWords + gatedWords.values.flatMap { $0 })
+
+    /// Whether one token is a filler in some language ("um", "äh", "hmm"), ignoring case and punctuation around it. Unlike `clean`, it does
+    /// not need the language of the text, so a caller that knows a filler can only stand at the start of a spoken command can use it.
+    public static func isFillerToken(_ token: String) -> Bool {
+        let word = token.lowercased().trimmingCharacters(in: .punctuationCharacters.union(.whitespaces))
+        guard !word.isEmpty else { return false }
+        if fillerTokens.contains(word) { return true }
+        let range = NSRange(word.startIndex..., in: word)
+        return fillerPatterns.contains { $0.firstMatch(in: word, range: range) != nil }
+    }
+
+    private static let fillerPatterns: [NSRegularExpression] = universalPatterns.compactMap {
+        try? NSRegularExpression(pattern: "^(?:\($0))$", options: [.caseInsensitive])
+    }
+
+    /// Whether `text` holds a real word once fillers are gone. A filler in any language does not count, so a short utterance
+    /// whose language is unknown ("um") has no word either. A stutter or a repeated word is still a word. The
+    /// "Remove filler words" setting does not matter here.
+    public static func hasWords(_ text: String) -> Bool {
+        let cleaned = cleanAutomatically(text, enabled: true)
+        return cleaned.split(whereSeparator: \.isWhitespace).contains { token in
+            let word = token.trimmingCharacters(in: CharacterSet.letters.union(.decimalDigits).inverted).lowercased()
+            guard !word.isEmpty, !fillerTokens.contains(word) else { return false }
+            let range = NSRange(word.startIndex..., in: word)
+            return !fillerPatterns.contains { $0.firstMatch(in: word, range: range) != nil }
+        }
+    }
+
     /// One expression per language. A token counts only when no letter, digit, hyphen or apostrophe touches it, so "uh-huh", "e-mail"
     /// and "m'ha" stay. `\b` is not used because it is unreliable next to non-ASCII letters. A comma or full stop after the token
     /// belongs to it.

@@ -1,0 +1,368 @@
+import XCTest
+@testable import IronPetCore
+
+/// Part AY: a task with a stated end is kept to it (S559 to S572). The guard on its own first, then the loop around it.
+final class DesktopEndGuardTests: XCTestCase {
+    private let facts = DesktopEndGuard.Facts(appName: "Chrome")
+
+    private func refused(_ verdict: DesktopEndGuard.Verdict) -> String? {
+        if case .refuse(let text, _) = verdict { return text }
+        return nil
+    }
+
+    func testAPartialDoneWithAnEndAndNoBlockerIsRefusedWithTheWordsOfDecision3() {
+        var guardrail = DesktopEndGuard()
+        let verdict = guardrail.check(outcome: "partial", end: "game over", blocker: nil, facts: facts)
+        XCTAssertEqual(refused(verdict), "The user asked to keep going until game over; the screen does not show it yet. Keep going.")
+        guard case .refuse(_, let log) = verdict else { return XCTFail("\(verdict)") }
+        XCTAssertEqual(log, "Refused done (partial): the end 'game over' is not shown yet (1 of 3)")
+    }
+
+    func testASuccessDoneIsNeverRefusedAndNoEndOrNoneChangesNothing() {
+        var guardrail = DesktopEndGuard()
+        XCTAssertEqual(guardrail.check(outcome: "done", end: "game over", blocker: nil, facts: facts), .allow(log: nil))
+        XCTAssertEqual(guardrail.check(outcome: nil, end: "game over", blocker: nil, facts: facts), .allow(log: nil))
+        XCTAssertEqual(guardrail.check(outcome: "partial", end: nil, blocker: nil, facts: facts), .allow(log: nil))
+        XCTAssertEqual(guardrail.check(outcome: "failed", end: "none", blocker: nil, facts: facts), .allow(log: nil))
+        XCTAssertEqual(guardrail.check(outcome: "partial", end: "  ", blocker: nil, facts: facts), .allow(log: nil))
+        XCTAssertEqual(guardrail.refusals, 0)
+    }
+
+    func testAppClosedPassesOnlyWhenTheAppHasNoWindow() {
+        var guardrail = DesktopEndGuard()
+        let blocker = DesktopEndGuard.Blocker(kind: "app_closed", reason: "Chrome closed")
+        var open = facts
+        open.appHasWindow = true
+        XCTAssertEqual(refused(guardrail.check(outcome: "failed", end: "game over", blocker: blocker, facts: open)),
+                       "Chrome is still open; keep going or name the blocker you see.")
+        var closed = facts
+        closed.appHasWindow = false
+        XCTAssertEqual(guardrail.check(outcome: "failed", end: "game over", blocker: blocker, facts: closed),
+                       .allow(log: "Done with a blocker: app_closed (Chrome closed)"))
+    }
+
+    func testAnErrorDialogPassesOnlyWithASheetOrDialogInTheFrontWindow() {
+        var guardrail = DesktopEndGuard()
+        let blocker = DesktopEndGuard.Blocker(kind: "error_dialog", reason: "Disk full")
+        XCTAssertNotNil(refused(guardrail.check(outcome: "failed", end: "17:15", blocker: blocker, facts: facts)))
+        var shown = facts
+        shown.dialogInFront = true
+        XCTAssertEqual(guardrail.check(outcome: "failed", end: "17:15", blocker: blocker, facts: shown), .allow(log: "Done with a blocker: error_dialog (Disk full)"))
+    }
+
+    func testNeedsUserPassesWithAnApprovalAPasswordFieldOrAQuestion() {
+        let blocker = DesktopEndGuard.Blocker(kind: "needs_user", reason: "needs the password")
+        for change: (inout DesktopEndGuard.Facts) -> Void in [
+            { $0.approvalWaiting = true }, { $0.passwordFieldVisible = true }, { $0.modelAsksQuestion = true },
+        ] {
+            var guardrail = DesktopEndGuard()
+            XCTAssertNotNil(refused(guardrail.check(outcome: "partial", end: "game over", blocker: blocker, facts: facts)), "nothing waits")
+            var waiting = facts
+            change(&waiting)
+            XCTAssertEqual(guardrail.check(outcome: "partial", end: "game over", blocker: blocker, facts: waiting),
+                           .allow(log: "Done with a blocker: needs_user (needs the password)"))
+        }
+    }
+
+    func testImpossiblePassesOnTheThirdDoneInARowAndAScreenChangeStartsTheCountAgain() {
+        var guardrail = DesktopEndGuard()
+        let blocker = DesktopEndGuard.Blocker(kind: "impossible", reason: "no such level")
+        XCTAssertNotNil(refused(guardrail.check(outcome: "failed", end: "level 9", blocker: blocker, facts: facts)))
+        XCTAssertNotNil(refused(guardrail.check(outcome: "failed", end: "level 9", blocker: blocker, facts: facts)))
+        guardrail.screenChanged()
+        XCTAssertEqual(guardrail.refusals, 0)
+        XCTAssertNotNil(refused(guardrail.check(outcome: "failed", end: "level 9", blocker: blocker, facts: facts)))
+        XCTAssertNotNil(refused(guardrail.check(outcome: "failed", end: "level 9", blocker: blocker, facts: facts)))
+        XCTAssertEqual(guardrail.check(outcome: "failed", end: "level 9", blocker: blocker, facts: facts), .allow(log: "Done with a blocker: impossible (no such level)"))
+    }
+
+    func testAKindTheCodeCannotVerifyFollowsTheImpossibleRule() {
+        var guardrail = DesktopEndGuard()
+        let blocker = DesktopEndGuard.Blocker(kind: "weird", reason: "x")
+        XCTAssertNotNil(refused(guardrail.check(outcome: "partial", end: "game over", blocker: blocker, facts: facts)))
+        XCTAssertNotNil(refused(guardrail.check(outcome: "partial", end: "game over", blocker: blocker, facts: facts)))
+        XCTAssertEqual(guardrail.check(outcome: "partial", end: "game over", blocker: blocker, facts: facts), .allow(log: "Done with a blocker: weird (x)"))
+    }
+
+    func testTheBlockerIsReadFromTheToolArguments() {
+        XCTAssertEqual(DesktopEndGuard.Blocker.parse(["kind": "app_closed", "reason": "Chrome closed"]), DesktopEndGuard.Blocker(kind: "app_closed", reason: "Chrome closed"))
+        XCTAssertNil(DesktopEndGuard.Blocker.parse(nil))
+        XCTAssertNil(DesktopEndGuard.Blocker.parse("none"))
+        XCTAssertNil(DesktopEndGuard.Blocker.parse(["reason": "no kind"]))
+    }
+
+    func testTheFactsAreReadFromTheTreeText() {
+        let closed = DesktopEndGuard.Facts.read(treeText: "Frontmost app: Chrome\nChrome is in front and has no window. Use list_windows, menu_bar, open_app or open_url.", app: "Chrome")
+        XCTAssertFalse(closed.appHasWindow)
+        let sheet = DesktopEndGuard.Facts.read(treeText: "Frontmost app: Chrome\n[1] button \"Save\"\n[7] sheet \"Error\"\n[8] button \"OK\"", app: "Chrome")
+        XCTAssertTrue(sheet.appHasWindow)
+        XCTAssertTrue(sheet.dialogInFront)
+        let password = DesktopEndGuard.Facts.read(treeText: "Frontmost app: Chrome\n[3] passwordfield", app: "Chrome")
+        XCTAssertTrue(password.passwordFieldVisible)
+        XCTAssertFalse(password.dialogInFront)
+        let plain = DesktopEndGuard.Facts.read(treeText: "Frontmost app: Chrome\n[1] button \"Dialog box settings\"", app: "Chrome")
+        XCTAssertFalse(plain.dialogInFront, "the word in a label is not a dialog role")
+    }
+
+    func testATaskKeepsItsEndThroughAnAddAndLosesItOnAReplace() {
+        var task = DesktopTask(text: "play", startedAt: Date())
+        XCTAssertNil(task.activeEnd)
+        XCTAssertFalse(task.endStated)
+        task.setEnd("game over")
+        XCTAssertEqual(task.activeEnd, "game over")
+        task.apply(.add("and keep the score"))
+        XCTAssertEqual(task.activeEnd, "game over", "an add keeps the end")
+        task.apply(.replace("open Mail"))
+        XCTAssertNil(task.activeEnd)
+        XCTAssertFalse(task.endStated, "a replace starts a new task with no end until one is stated")
+        task.setEnd("none")
+        XCTAssertNil(task.activeEnd)
+        XCTAssertTrue(task.endStated)
+    }
+
+    func testTheChipShowsUntilTheEndWithOrWithoutTheTime() {
+        var task = DesktopTask(text: "play Tetris", startedAt: Date(timeIntervalSince1970: 0))
+        let now = Date(timeIntervalSince1970: 120)
+        XCTAssertNil(DesktopTaskChip.make(task: task, now: now, showTime: false).running)
+        XCTAssertEqual(DesktopTaskChip.make(task: task, now: now, showTime: true).running, "2 min")
+        task.setEnd("game over")
+        XCTAssertEqual(DesktopTaskChip.make(task: task, now: now, showTime: false).running, "until game over")
+        XCTAssertEqual(DesktopTaskChip.make(task: task, now: now, showTime: true).running, "2 min, until game over")
+    }
+
+    // S570
+    func testThePromptAndTheSkillHaveTheLinesOfDecision6WordForWord() {
+        let prompt = DesktopAgentPrompt.system
+        XCTAssertTrue(prompt.contains("- For a game, play move by move: look at the picture, choose the next move from what it shows, then act; never send moves at random. For a game that moves by itself, keep each batch of keys short and look again."))
+        XCTAssertTrue(prompt.contains("State the task's end with update_task mode end. While that end is not reached, done with partial or failed is refused unless you name a real blocker."))
+        let skill = BundledSkills.all.first { $0.name == "ironpet-desktop" }?.content ?? ""
+        XCTAssertTrue(skill.contains("A task with a stated end (\"until game over\", a time, a score) keeps going until the screen shows that end"), skill)
+    }
+
+    // S571
+    func testBothProvidersSendTheEndFieldAndTheBlocker() throws {
+        let tools = DesktopAgentTools.all
+        let update = try XCTUnwrap(tools.first { $0.name == "update_task" })
+        let props = try XCTUnwrap(update.schema["properties"] as? [String: Any])
+        XCTAssertEqual((props["mode"] as? [String: Any])?["enum"] as? [String], ["add", "replace", "end"])
+        XCTAssertNotNil(props["ends_when"])
+        let finish = try XCTUnwrap(tools.first { $0.name == "done" })
+        let doneProps = try XCTUnwrap(finish.schema["properties"] as? [String: Any])
+        let blocker = try XCTUnwrap(doneProps["blocker"] as? [String: Any])
+        let blockerProps = try XCTUnwrap(blocker["properties"] as? [String: Any])
+        XCTAssertEqual((blockerProps["kind"] as? [String: Any])?["enum"] as? [String], ["error_dialog", "app_closed", "needs_user", "impossible"])
+        XCTAssertNotNil(blockerProps["reason"])
+        let anthropic = try AnthropicDesktopProvider(model: "claude-sonnet-5-5", key: { "k" }, transport: FakeTransport())
+            .body(history: [.user("hi")], screen: DesktopScreenBlock(text: ""), system: "s", tools: tools)
+        XCTAssertTrue(String(decoding: anthropic, as: UTF8.self).contains("ends_when"))
+        XCTAssertTrue(String(decoding: anthropic, as: UTF8.self).contains("app_closed"))
+        let openAI = try OpenAIDesktopProvider(model: "gpt-test", key: { "k" }, transport: FakeTransport())
+            .body(history: [.user("hi")], screen: DesktopScreenBlock(text: ""), system: "s", tools: tools)
+        XCTAssertTrue(String(decoding: openAI, as: UTF8.self).contains("ends_when"))
+        XCTAssertTrue(String(decoding: openAI, as: UTF8.self).contains("app_closed"))
+    }
+}
+
+/// The loop around the guard: the scripted conversation of S559 and its neighbours.
+@MainActor
+final class DesktopEndGuardAgentTests: XCTestCase {
+    var screen: FakeScreen!
+    var agent: DesktopAgent!
+    var provider: FakeProvider?
+    var logged: [String] = []
+    var tasks: [DesktopTask?] = []
+
+    override func setUp() async throws {
+        try await super.setUp()
+        screen = FakeScreen()
+        agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { [unowned self] in screen.appExists($0) }))
+        agent.makeProvider = { [unowned self] in provider }
+        agent.writeLog = { [unowned self] in logged.append($0) }
+        agent.onTask = { [unowned self] in tasks.append($0) }
+    }
+
+    private func call(_ name: String, _ args: [String: Any] = [:]) -> DesktopToolCall { DesktopToolCall(name: name, args: args) }
+    private func end(_ text: String) -> DesktopToolCall { call("update_task", ["mode": "end", "ends_when": text]) }
+    private func partial(_ extra: [String: Any] = [:]) -> DesktopToolCall {
+        call("done", ["summary": "Score 104, not over.", "outcome": "partial", "check": "The board is still playing."].merging(extra) { $1 })
+    }
+    private func finished() -> DesktopToolCall { call("done", ["summary": "Game over.", "outcome": "done", "check": "The board shows GAME OVER."]) }
+    private func results(_ history: [DesktopMessage]) -> [DesktopMessage.Result] {
+        history.flatMap { message -> [DesktopMessage.Result] in
+            if case .results(let list, _) = message { return list }
+            return []
+        }
+    }
+    /// A key press that changes the screen, so the guard's count starts again.
+    private func changingKeys() {
+        var count = 0
+        screen.result = { [unowned self] call in
+            if call.name == "key" { count += 1; screen.tree = "Frontmost app: Chrome\n[1] button \"Hold\"\nMove \(count)" }
+            return DesktopToolResult(text: "ok", how: "fake")
+        }
+    }
+
+    // S559
+    func testAPartialDoneWithAnEndIsRefusedAndTheTaskGoesOn() async {
+        provider = FakeProvider([[end("game over"), call("key", ["combo": "left"])], [partial()], [call("key", ["combo": "space"])], [finished()]])
+        let result = await agent.run(transcript: "play until game over", timing: DesktopTiming())
+        XCTAssertEqual(result.kind, .done)
+        XCTAssertEqual(screen.performed.filter { $0.name == "key" }.count, 2, "turn 3 plays on")
+        XCTAssertEqual(provider?.histories.count, 4)
+        let refusal = results(provider?.histories[2] ?? []).first { $0.call.name == "done" }
+        XCTAssertEqual(refusal?.outcome.isError, true)
+        XCTAssertEqual(refusal?.outcome.text.hasPrefix("The user asked to keep going until game over; the screen does not show it yet. Keep going."), true, refusal?.outcome.text ?? "")
+        XCTAssertTrue(logged.contains("Refused done (partial): the end 'game over' is not shown yet (1 of 3)"), "\(logged)")
+    }
+
+    // S560
+    func testASuccessDoneEndsAtOnce() async {
+        provider = FakeProvider([[end("game over"), call("key", ["combo": "left"])], [finished()]])
+        let result = await agent.run(transcript: "play until game over", timing: DesktopTiming())
+        XCTAssertEqual(result.kind, .done)
+        XCTAssertEqual(provider?.histories.count, 2)
+    }
+
+    // S561
+    func testAppClosedPassesWhenTheAppHasNoWindowAndIsRefusedWhenItIsStillOpen() async {
+        let blocker: [String: Any] = ["kind": "app_closed", "reason": "Chrome closed"]
+        provider = FakeProvider([[end("game over"), call("key", ["combo": "left"])], [partial(["outcome": "failed", "blocker": blocker])], [finished()]])
+        let still = await agent.run(transcript: "play until game over", timing: DesktopTiming())
+        XCTAssertEqual(still.kind, .done)
+        let refusal = results(provider?.histories[2] ?? []).first { $0.call.name == "done" }
+        XCTAssertEqual(refusal?.outcome.text.hasPrefix("Chrome is still open; keep going or name the blocker you see."), true, refusal?.outcome.text ?? "")
+
+        screen = FakeScreen()
+        agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { _ in false }))
+        agent.makeProvider = { [unowned self] in provider }
+        agent.writeLog = { [unowned self] in logged.append($0) }
+        screen.result = { [unowned self] call in
+            if call.name == "key" { screen.treeOverride = DesktopTree(text: "Chrome is in front and has no window. Use list_windows, menu_bar, open_app or open_url.", count: 0) }
+            return DesktopToolResult(text: "ok", how: "fake")
+        }
+        provider = FakeProvider([[end("game over"), call("key", ["combo": "left"])], [partial(["outcome": "failed", "blocker": blocker])], [call("key", ["combo": "x"])]])
+        let closed = await agent.run(transcript: "play until game over", timing: DesktopTiming())
+        XCTAssertEqual(closed.kind, .failed)
+        XCTAssertEqual(provider?.histories.count, 2, "it ended at once")
+        XCTAssertTrue(logged.contains("Done with a blocker: app_closed (Chrome closed)"), "\(logged)")
+    }
+
+    // S562
+    func testAnErrorDialogPassesWithASheetInTheTree() async {
+        let blocker: [String: Any] = ["kind": "error_dialog", "reason": "The game crashed"]
+        screen.result = { [unowned self] call in
+            if call.name == "key" { screen.tree = "Frontmost app: Chrome\n[1] button \"Hold\"\n[7] sheet \"Crash\"\n[8] button \"OK\"" }
+            return DesktopToolResult(text: "ok", how: "fake")
+        }
+        provider = FakeProvider([[end("game over"), call("key", ["combo": "left"])], [partial(["outcome": "failed", "blocker": blocker])], [call("key", ["combo": "x"])]])
+        let result = await agent.run(transcript: "play until game over", timing: DesktopTiming())
+        XCTAssertEqual(result.kind, .failed)
+        XCTAssertEqual(provider?.histories.count, 2)
+    }
+
+    func testAnErrorDialogIsRefusedWithoutOne() async {
+        let blocker: [String: Any] = ["kind": "error_dialog", "reason": "The game crashed"]
+        provider = FakeProvider([[end("game over"), call("key", ["combo": "left"])], [partial(["outcome": "failed", "blocker": blocker])], [finished()]])
+        _ = await agent.run(transcript: "play until game over", timing: DesktopTiming())
+        let refusal = results(provider?.histories[2] ?? []).first { $0.call.name == "done" }
+        XCTAssertEqual(refusal?.outcome.isError, true)
+        XCTAssertEqual(refusal?.outcome.text.hasPrefix("No dialog or sheet shows in the front window; keep going or name the blocker you see."), true, refusal?.outcome.text ?? "")
+    }
+
+    // S563
+    func testImpossiblePassesOnTheThirdDoneAndAChangedScreenResetsTheCount() async {
+        let blocker: [String: Any] = ["kind": "impossible", "reason": "no such level"]
+        let impossible = partial(["outcome": "failed", "blocker": blocker])
+        provider = FakeProvider([[end("level 9"), call("key", ["combo": "a"])], [impossible], [impossible], [impossible]])
+        let result = await agent.run(transcript: "play until level 9", timing: DesktopTiming())
+        XCTAssertEqual(result.kind, .failed)
+        XCTAssertEqual(provider?.histories.count, 4, "refused twice, passed on the third")
+        XCTAssertTrue(logged.contains("Done with a blocker: impossible (no such level)"), "\(logged)")
+
+        screen = FakeScreen()
+        agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { _ in false }))
+        agent.makeProvider = { [unowned self] in provider }
+        agent.writeLog = { [unowned self] in logged.append($0) }
+        changingKeys()
+        let move = call("key", ["combo": "b"])
+        provider = FakeProvider([[end("level 9"), call("key", ["combo": "a"])], [impossible], [impossible], [move], [impossible], [impossible], [impossible]])
+        let again = await agent.run(transcript: "play until level 9", timing: DesktopTiming())
+        XCTAssertEqual(again.kind, .failed)
+        XCTAssertEqual(provider?.histories.count, 7, "a key that changed the screen between the second and the third means three more")
+    }
+
+    // S564
+    func testNeedsUserPassesWithAPasswordFieldInFront() async {
+        let blocker: [String: Any] = ["kind": "needs_user", "reason": "asks for the password"]
+        provider = FakeProvider([[end("signed in"), call("key", ["combo": "a"])], [partial(["blocker": blocker])], [call("key", ["combo": "x"])]])
+        // The default tree has a password field.
+        let result = await agent.run(transcript: "sign in until the page loads", timing: DesktopTiming())
+        XCTAssertNotEqual(result.kind, .stopped)
+        XCTAssertEqual(provider?.histories.count, 2)
+    }
+
+    // S565
+    func testTheUsersStopEndsTheTaskWithoutTheGuard() async {
+        provider = FakeProvider([[end("game over"), call("key", ["combo": "left"])], [call("key", ["combo": "space"])], [partial()]])
+        screen.during = { [unowned self] _ in if screen.performed.count == 2 { agent.stop(reason: "voice") } }
+        let result = await agent.run(transcript: "play until game over", timing: DesktopTiming())
+        XCTAssertEqual(result.kind, .stopped)
+        XCTAssertFalse(logged.contains { $0.hasPrefix("Refused done") }, "\(logged)")
+    }
+
+    // S566
+    func testWithoutAnEndAPartialDoneEndsTheTaskAndTheNoteAsksOnlyOnce() async {
+        provider = FakeProvider([[call("key", ["combo": "a"])], [call("key", ["combo": "b"])], [partial()]])
+        let result = await agent.run(transcript: "work through the list", timing: DesktopTiming())
+        XCTAssertNotEqual(result.kind, .stopped)
+        XCTAssertEqual(provider?.histories.count, 3, "a partial done ends the task as it did before")
+        let notes = (provider?.histories ?? []).flatMap { history -> [String] in
+            history.compactMap { message in if case .results(_, let note) = message, note.contains("Say when this task ends") { return note }; return nil }
+        }
+        XCTAssertTrue(notes.contains { $0.contains("Say when this task ends: update_task with mode end and ends_when (or none).") })
+        let last = provider?.histories.last ?? []
+        let count = last.filter { if case .results(_, let note) = $0 { return note.contains("Say when this task ends") }; return false }.count
+        XCTAssertEqual(count, 1, "asked once")
+    }
+
+    func testNoneAsTheEndEndsLikeNoEnd() async {
+        provider = FakeProvider([[end("none"), call("key", ["combo": "a"])], [partial()]])
+        _ = await agent.run(transcript: "work on the list", timing: DesktopTiming())
+        XCTAssertEqual(provider?.histories.count, 2)
+        XCTAssertFalse(logged.contains { $0.hasPrefix("Refused done") })
+    }
+
+    // S567
+    func testAReplaceClearsTheEndAndAnAddKeepsIt() async {
+        provider = FakeProvider([[end("game over"), call("key", ["combo": "a"])],
+                                 [call("update_task", ["mode": "add", "task": "and say the score"]), call("key", ["combo": "b"])], [partial()],
+                                 [call("update_task", ["mode": "replace", "task": "open Mail"]), call("key", ["combo": "c"])], [partial()]])
+        _ = await agent.run(transcript: "play until game over", timing: DesktopTiming())
+        XCTAssertEqual(provider?.histories.count, 5, "the end survived the add and the partial was refused; the replace let the next partial end the task")
+        XCTAssertEqual(logged.filter { $0.hasPrefix("Refused done") }.count, 1)
+        XCTAssertEqual(screen.regionClears, 1, "the replace cleared the working region, the add did not")
+    }
+
+    // S568
+    func testTheMoneyLimitEndsAnEndHeldTaskAsItsOwnPartSays() async {
+        agent.taskLimit = { DesktopTaskLimit(enabled: true, dollars: 1) }
+        let scripted = ScriptedProvider { index, _ in
+            index == 0 ? .init(calls: [DesktopToolCall(name: "update_task", args: ["mode": "end", "ends_when": "game over"]), DesktopToolCall(name: "key", args: ["combo": "a"])], cost: 1.5)
+                : .init(calls: [DesktopToolCall(name: "key", args: ["combo": "b"])], cost: 1.5)
+        }
+        agent.makeProvider = { scripted }
+        let result = await agent.run(transcript: "play until game over", timing: DesktopTiming())
+        XCTAssertEqual(result.kind, .stopped)
+        XCTAssertEqual(agent.currentTask?.ending, .stopped(by: .moneyLimit(1)))
+        XCTAssertFalse(logged.contains { $0.hasPrefix("Refused done") })
+    }
+
+    // S569
+    func testTheChipAndTheLogShowTheEndWhileItIsSet() async {
+        provider = FakeProvider([[end("game over"), call("key", ["combo": "left"])], [partial()], [finished()]])
+        _ = await agent.run(transcript: "play until game over", timing: DesktopTiming())
+        XCTAssertTrue(tasks.contains { $0?.activeEnd == "game over" })
+        XCTAssertTrue(logged.contains("Task ends when: game over"), "\(logged)")
+        XCTAssertTrue(logged.contains { $0.hasPrefix("Refused done (partial)") })
+    }
+}

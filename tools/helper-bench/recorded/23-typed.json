@@ -1,0 +1,10 @@
+{
+ "expect": "fail",
+ "observed": {
+  "fixture": {
+   "passwordField": "hunter2"
+  },
+  "log": ""
+ },
+ "task": 23
+}

@@ -23,6 +23,7 @@ final class MeetingPanel: NSPanel {
         hasShadow = true
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        OwnWindowRegistry.shared.register(self, name: DesktopOwnWindows.label, role: .covering)
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         isMovableByWindowBackground = true

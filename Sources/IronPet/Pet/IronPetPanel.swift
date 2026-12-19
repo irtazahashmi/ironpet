@@ -53,6 +53,7 @@ final class IronPetPanel: NSPanel {
         contentViewController = makeHost()
         setContentSize(Self.savedSize)
         centerWindowButtons()
+        OwnWindowRegistry.shared.register(self, name: DesktopOwnWindows.label, role: .covering, hide: { [weak self] in self?.autoHide() })
         let center = NotificationCenter.default
         observers = [
             // AppKit puts the title bar back to its normal height on resize and on becoming key.
@@ -96,7 +97,7 @@ final class IronPetPanel: NSPanel {
     }
 
     /// Hides the window like Esc does, keeping its section, chat, draft and frame, and remembers to bring it back.
-    private func autoHide() {
+    func autoHide() {
         close()
         autoHidden = true
     }

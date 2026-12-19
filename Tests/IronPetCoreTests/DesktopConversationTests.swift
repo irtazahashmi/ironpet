@@ -75,7 +75,7 @@ final class DesktopConversationAgentTests: XCTestCase {
         screen = FakeScreen()
         agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { [unowned self] in screen.appExists($0) }))
         agent.makeProvider = { [unowned self] in provider }
-        agent.writeLog = { [unowned self] in logged.append($0) }
+        agent.writeLog = { [unowned self] in if !$0.hasPrefix("Step ") { logged.append($0) } }
         agent.now = { [unowned self] in clock.time }
         agent.sleeper = { _ in }
     }
@@ -88,7 +88,7 @@ final class DesktopConversationAgentTests: XCTestCase {
     /// The first message of the last model request: the request, the earlier ones and the screen.
     private func lastRequestText() -> String {
         guard case .user(let text)? = provider.histories.last?.first else { return "" }
-        return text
+        return text + "\n" + (provider.screens.last?.text ?? "")
     }
 
     func testTheSecondRequestCarriesTheFirstOnesWordsActionsAndAnswerButNoScreen() async {
@@ -160,11 +160,11 @@ final class DesktopConversationAgentTests: XCTestCase {
     }
 
     func testARequestThatWaitedForAReplyIsRememberedWithTheAnswer() async {
-        provider = FakeProvider([[call("wait_for_reply")], [done("The build is green, 412 tests passed.")], [done("ok")]])
+        provider = FakeProvider([[call("wait")], [done("The build is green, 412 tests passed.")], [done("ok")]])
         _ = await run("ask the agent for the status")
         _ = await run("and the one before")
         let text = lastRequestText()
-        XCTAssertTrue(text.contains("you did: waited for the reply"), text)
+        XCTAssertTrue(text.contains("you did: waited"), text)
         XCTAssertTrue(text.contains("you answered: The build is green, 412 tests passed."), text)
     }
 

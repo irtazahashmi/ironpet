@@ -32,7 +32,7 @@ package final class DesktopTiming: @unchecked Sendable {
         add(step, ms: clock().timeIntervalSince(start) * 1000, note: note)
     }
 
-    /// The table for the log. `path` says how the request ran ("fast path, no model call", "Anthropic claude-haiku-5-5").
+    /// The table for the log. `path` says how the request ran ("fast path, no model call", "Anthropic claude-sonnet-5-5").
     package func table(path: String, result: String) -> String {
         let now = clock()
         var out = "Desktop agent request [\(path)]\n"

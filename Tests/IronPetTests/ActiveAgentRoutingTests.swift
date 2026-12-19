@@ -67,6 +67,22 @@ final class ActiveAgentRoutingTests: XCTestCase {
         XCTAssertTrue(one.model.input.isEmpty)
     }
 
+    func testASpokenMessageLosesItsFillersWhenTheSettingIsOn() async {
+        let message = "Can you check if um the the microphone now? is uh giving you"
+        var cleaning = VoiceTranscriptRouter(activeAgent: { AgentOwner.defaultID }, model: { [unowned self] _ in one.model })
+        cleaning.removesFillers = { true }
+        cleaning.routeSpoken(message)
+        await settle()
+        let sent = turns[AgentOwner.defaultID]?.first?.prompt ?? ""
+        XCTAssertFalse(sent.contains(" um "), sent)
+        XCTAssertFalse(sent.contains(" uh "), sent)
+        XCTAssertTrue(sent.contains("microphone now?"), sent)
+
+        XCTAssertEqual(cleaning.cleaned("um, uh."), "", "a message with nothing left is not sent")
+        cleaning.removesFillers = { false }
+        XCTAssertEqual(cleaning.cleaned(message), message, "with the setting off it arrives unchanged")
+    }
+
     func testWithOnlyAgentOneTheTranscriptGoesToAgentOne() async {
         XCTAssertEqual(router().target, AgentOwner.defaultID)
         router().route("hello")

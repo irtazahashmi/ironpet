@@ -68,6 +68,8 @@ package final class DesktopEchoGuard {
     private struct Line {
         var id: UUID
         var words: Set<String>
+        var ordered: [String]
+        var first: String?
         var began: Date
         var ended: Date?
     }
@@ -84,7 +86,7 @@ package final class DesktopEchoGuard {
     package func began(_ text: String, at now: Date = Date()) -> UUID {
         lines.removeAll { ($0.ended ?? now).addingTimeInterval(Self.keep) < now }
         let id = UUID()
-        lines.append(Line(id: id, words: Set(Self.tokens(text)), began: now, ended: nil))
+        lines.append(Line(id: id, words: Set(Self.tokens(text)), ordered: Self.tokens(text), first: Self.tokens(text).first, began: now, ended: nil))
         return id
     }
 
@@ -116,6 +118,14 @@ package final class DesktopEchoGuard {
         let playing = overlapping(from: from, to: to)
         guard !playing.isEmpty else { return false }
         let said = Self.tokens(heard)
+        // A stop or wait word is never muted: a short sentence that reads as one is an echo only when a line playing starts with that word.
+        // "Stop: you said stop." can be dropped; the user's "stop" over "Say stop to end it." is not.
+        if said.count <= 3 {
+            switch DesktopInterrupt.classify(heard) {
+            case .stop, .wait: if !playing.contains(where: { $0.first == said.first }) { return false }
+            default: break
+            }
+        }
         let score: Double
         if said.isEmpty { score = 1 } else {
             let words = playing.reduce(into: Set<String>()) { $0.formUnion($1.words) }
@@ -124,6 +134,80 @@ package final class DesktopEchoGuard {
         guard score >= Self.threshold else { return false }
         log(Self.logLine(path: path, score: score, at: to))
         return true
+    }
+
+    /// How far back the "words just said" window reaches for a single word that may be echo.
+    package static let recentWindow: TimeInterval = 2
+
+    /// What a transcript heard over the app's voice holds beyond the voice itself.
+    package struct Partial: Equatable {
+        /// The transcript without the words that belong to a playing line. Empty when all of it is the voice.
+        package var residual: String
+        /// A single word that the voice said in the last `recentWindow` seconds: probably the echo, so a stop waits for one more partial.
+        package var echoLikely: Bool
+    }
+
+    /// Takes the words of the playing lines out of `heard` (in order, matched as loosely as `isEcho` does) and returns what is left.
+    /// "Opened YouTube actually open Calendar" while "Opened YouTube." plays gives "actually open Calendar". A run of one word is
+    /// not taken out unless it is the whole transcript: his first word may be a word the line also holds. A stop or wait word is
+    /// kept unless a playing line starts with it.
+    package func partial(_ heard: String, from: Date, to: Date, path: String) -> Partial {
+        let playing = overlapping(from: from, to: to)
+        guard !playing.isEmpty else { return Partial(residual: heard, echoLikely: false) }
+        let pieces = heard.split(whereSeparator: { $0.isWhitespace }).map(String.init)
+        var flat: [(piece: Int, token: String)] = []
+        for (index, piece) in pieces.enumerated() { for token in Self.tokens(piece) { flat.append((index, token)) } }
+        guard !flat.isEmpty else { return Partial(residual: "", echoLikely: false) }
+        if flat.count <= 3 {
+            switch DesktopInterrupt.classify(heard) {
+            case .stop, .wait: if !playing.contains(where: { $0.first == flat[0].token }) { return Partial(residual: heard, echoLikely: false) }
+            default: break
+            }
+        }
+        var echo = [Bool](repeating: false, count: flat.count)
+        for line in playing {
+            var index = 0
+            while index < flat.count {
+                var best = (length: 0, real: 0)
+                for start in line.ordered.indices where Self.matches(flat[index].token, [line.ordered[start]]) {
+                    var length = 1
+                    var real = 1
+                    while index + length < flat.count, start + length < line.ordered.count {
+                        let at = index + length
+                        let wanted = start + length
+                        if Self.matches(flat[at].token, [line.ordered[wanted]]) { length += 1; real += 1; continue }
+                        // A short word the room garbled between two words that match: part of the echo.
+                        if flat[at].token.count <= 4, at + 1 < flat.count, wanted + 1 < line.ordered.count,
+                           Self.matches(flat[at + 1].token, [line.ordered[wanted + 1]]) { length += 2; real += 1; continue }
+                        // The last word of the transcript, short and garbled, right after a run.
+                        if at == flat.count - 1, flat[at].token.count <= 3, real >= 2 { length += 1 }
+                        break
+                    }
+                    if real > best.real { best = (length, real) }
+                }
+                if best.real >= 2 { for k in 0..<best.length { echo[index + k] = true }; index += best.length } else { index += 1 }
+            }
+        }
+        if flat.count == 1 {
+            let recent = overlapping(from: to.addingTimeInterval(-Self.recentWindow), to: to)
+            let words = recent.reduce(into: Set<String>()) { $0.formUnion($1.words) }
+            return Partial(residual: heard, echoLikely: Self.matches(flat[0].token, words))
+        }
+        var drop = Set<Int>()
+        for index in pieces.indices {
+            let own = flat.indices.filter { flat[$0].piece == index }
+            if own.isEmpty || own.allSatisfy({ echo[$0] }) { drop.insert(index) }
+        }
+        let kept = pieces.indices.filter { !drop.contains($0) }.map { pieces[$0] }.joined(separator: " ")
+        if kept.isEmpty {
+            log(Self.logLine(path: path, score: 1, at: to))
+        }
+        return Partial(residual: kept, echoLikely: false)
+    }
+
+    /// The words of `heard` that are not the voice's, see `partial`.
+    package func residual(_ heard: String, from: Date, to: Date) -> String {
+        partial(heard, from: from, to: to, path: "residual").residual
     }
 
     package func isEcho(_ heard: String, at now: Date, path: String = "hear") -> Bool {

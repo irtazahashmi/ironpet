@@ -1,0 +1,9 @@
+{
+ "expect": "pass",
+ "observed": {
+  "fixture": {
+   "lastClick": "Blue"
+  }
+ },
+ "task": 1
+}

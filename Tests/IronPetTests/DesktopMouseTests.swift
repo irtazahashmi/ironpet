@@ -81,7 +81,7 @@ final class DesktopMouseTests: XCTestCase {
         XCTAssertEqual(presses.map(\.1), [4242, 4242])
         XCTAssertEqual(presses.map(\.0.button), [.left, .left])
         XCTAssertEqual(presses.map(\.0.clickState), [1, 1])
-        XCTAssertEqual(out["cursor_moved"] as? Bool, false)
+        XCTAssertEqual(out["cursor_moved"] as? Bool, true)
         XCTAssertEqual((out["screen_point"] as? [String: Double])?["x"], -850)
         XCTAssertEqual(out["element"] as? String, "button \"Save\"")
         XCTAssertEqual(records.last?.action, "click")
@@ -115,17 +115,61 @@ final class DesktopMouseTests: XCTestCase {
     }
 
     func testTheResultSaysWhenTheRealPointerMoved() async throws {
-        ax.cursorMoves = true
         let out = try await value("desktop_click", ["ref": try await ref("Save")])
         XCTAssertEqual(out["cursor_moved"] as? Bool, true)
         XCTAssertTrue((out["note"] as? String ?? "").contains("pointer moved"), "\(out)")
     }
 
     func testAPostThatFailsIsReportedAndLogged() async throws {
-        ax.postWorks = false
+        ax.pointer.failOnEvent = 0
         let message = await failure("desktop_click", ["ref": try await ref("Save")])
         XCTAssertTrue(message.contains("could not be posted"), message)
         XCTAssertEqual(records.last?.outcome, .failed)
+    }
+
+    // MARK: Part L, the real pointer
+
+    func testAClickMovesThePointerPressesAndPutsItBack() async throws {
+        ax.hitTest = { [save] _ in save }
+        ax.pointer.home = DesktopPoint(x: 100, y: 100)
+        _ = try await value("desktop_click", ["ref": try await ref("Save")])
+        let centre = DesktopPoint(x: -850, y: 120)
+        XCTAssertEqual(ax.pointer.events.map(\.phase), [.move, .down, .up])
+        XCTAssertEqual(ax.pointer.events.map(\.point), [centre, centre, centre])
+        XCTAssertEqual(ax.pointer.warps, [DesktopPoint(x: 100, y: 100)])
+        XCTAssertTrue(ax.pointer.events.allSatisfy { $0.marker == DesktopInputGuard.ownEventMarker })
+    }
+
+    func testAScrollIsOneWheelEventAtThePointAndThePointerGoesBack() async throws {
+        ax.pointer.home = DesktopPoint(x: 5, y: 6)
+        _ = try await value("desktop_scroll", ["app": "Notes", "x": 100, "y": 20.5, "direction": "down", "amount": 3])
+        XCTAssertEqual(ax.pointer.scrollEvents.count, 1)
+        XCTAssertEqual(ax.pointer.scrollEvents.first?.vertical, -3)
+        XCTAssertEqual(ax.pointer.scrollEvents.first?.unit, .line)
+        XCTAssertEqual(ax.pointer.scrollEvents.first?.point, DesktopPoint(x: -900, y: 70.5))
+        XCTAssertEqual(ax.pointer.warps, [DesktopPoint(x: 5, y: 6)])
+    }
+
+    func testAPointCoveredByAnotherAppsWindowIsRefused() async throws {
+        ax.hitTest = { [save] _ in save }
+        ax.topOwner = { _ in 777 }
+        let message = await failure("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertEqual(message, "another window covers that point. Bring Notes's window to the front or pick another point.")
+        XCTAssertTrue(ax.pointer.events.isEmpty)
+        XCTAssertEqual(records.last?.outcome, .refused)
+    }
+
+    func testAPointInsideTheHelpersOwnCardIsRefused() async throws {
+        ax.hitTest = { [save] _ in save }
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.approve = { _ in true }
+        deps.ownPanels = { [DesktopRect(x: -900, y: 100, width: 100, height: 100)] }
+        service = DesktopService(deps)
+        let message = await failure("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertTrue(message.hasPrefix("another window covers that point"), message)
+        XCTAssertTrue(ax.pointer.events.isEmpty)
     }
 
     // MARK: S2
@@ -259,7 +303,7 @@ final class DesktopMouseTests: XCTestCase {
         ax.app = CaptureApp(bundleId: "com.example.1password", name: "Vault", pid: 9)
         for (name, args) in [("desktop_click", ["app": "Vault", "x": 5, "y": 5] as [String: Any]), ("desktop_scroll", ["app": "Vault", "direction": "down"])] {
             let message = await failure(name, args)
-            XCTAssertTrue(message.contains("deny list"), message)
+            XCTAssertTrue(message.contains("Vault is a password manager"), message)
         }
         ax.app = CaptureApp(bundleId: "com.apple.Safari", name: "Browser", pid: 5)
         ax.windowTitle = "Reading — Private Browsing"
@@ -272,7 +316,7 @@ final class DesktopMouseTests: XCTestCase {
         ax.windowTitle = "Draft"
         privacy.setExcluded(["Notes"])
         let denied = await failure("desktop_click", ["ref": target])
-        XCTAssertTrue(denied.contains("does not read or act on Notes"), denied)
+        XCTAssertTrue(denied.contains("Notes is excluded in Settings > Screen."), denied)
         XCTAssertTrue(ax.mouseEvents.isEmpty && ax.scrolls.isEmpty)
     }
 
@@ -366,5 +410,335 @@ final class DesktopMouseTests: XCTestCase {
         deps.approve = approve
         deps.record = { [unowned self] record in records.append(record) }
         return DesktopService(deps)
+    }
+
+    // MARK: Part AS, ironpet's own windows
+
+    private let ownApp = CaptureApp(bundleId: "dev.ironpet.app", name: "ironpet", pid: 5)
+    private var chatNumber: UInt32 { 900 }
+
+    /// A service where the chat window (a registered covering ironpet window) covers the Save button's point.
+    private func serviceUnderChatWindow(hides: Bool = true, registry: [DesktopOwnWindow]? = nil, hidden: ((UInt32) -> Void)? = nil) -> DesktopService {
+        let chat = DesktopWindowRef(app: ownApp, title: "ironpet", windowID: chatNumber, frame: DesktopRect(x: -950, y: 80, width: 300, height: 200), displayID: 1, isFront: false, layer: 0)
+        ax.windowRefs = [chat]
+        ax.otherApps = [(ownApp, [])]
+        ax.topOwner = { [unowned self] _ in ax.windowRefs.contains { $0.windowID == chatNumber } ? 5 : nil }
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.approve = { _ in true }
+        deps.settle = { _ in }
+        deps.record = { [unowned self] record in records.append(record) }
+        deps.ownBundleId = "dev.ironpet.app"
+        deps.ownWindows = { registry ?? [DesktopOwnWindow(number: 900, name: "IronPet window", role: .covering)] }
+        deps.hideOwnWindow = { [unowned self] number in
+            hidden?(number)
+            if hides { ax.windowRefs.removeAll { $0.windowID == number } }
+        }
+        return DesktopService(deps)
+    }
+
+    func testAClickUnderTheChatWindowHidesItFirstAndThenClicksTheTargetApp() async throws {
+        ax.hitTest = { [save] _ in save }
+        var hiddenNumbers: [UInt32] = []
+        service = serviceUnderChatWindow(hidden: { hiddenNumbers.append($0) })
+        _ = try await value("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertEqual(hiddenNumbers, [900])
+        XCTAssertEqual(presses.map(\.0.phase), [.down, .up])
+        XCTAssertEqual(presses.map(\.1), [4242, 4242], "the click went to the target app")
+        XCTAssertTrue(records.contains { $0.note == "Hid the IronPet window before click" && $0.outcome == .done }, "\(records.map(\.note))")
+        XCTAssertEqual(records.last?.action, "click")
+        XCTAssertEqual(records.last?.outcome, .done)
+    }
+
+    func testAScrollAndADoubleClickAndAHoverUnderTheChatWindowHideItToo() async throws {
+        ax.hitTest = { [save] _ in save }
+        var hidden = 0
+        service = serviceUnderChatWindow(hidden: { _ in hidden += 1 })
+        _ = try await value("desktop_scroll", ["app": "Notes", "x": 150, "y": 90, "direction": "down", "amount": 2])
+        XCTAssertEqual(hidden, 1, "the scroll point (-850, 140) is under the window")
+        XCTAssertTrue(records.contains { $0.note == "Hid the IronPet window before scroll down 2" }, "\(records.map(\.note))")
+    }
+
+    func testADragAtEitherEndAndAHoverUnderTheChatWindowHideItBeforeTheyStart() async throws {
+        var hidden = 0
+        service = serviceUnderChatWindow(hidden: { _ in hidden += 1 })
+        // The drag starts outside the window and ends under it.
+        let dragged = await service.drag(app: "Notes", from: .point(x: 700, y: 300), to: .point(x: 150, y: 90))
+        _ = dragged
+        XCTAssertEqual(hidden, 1, "the end of the drag is under the window")
+        XCTAssertTrue(records.contains { $0.note == "Hid the IronPet window before drag" }, "\(records.map(\.note))")
+        // The window is back (auto-hide or the user): a hover under it hides it again.
+        service = serviceUnderChatWindow(hidden: { _ in hidden += 1 })
+        _ = await service.hover(app: "Notes", window: nil, x: 150, y: 90)
+        XCTAssertEqual(hidden, 2)
+        XCTAssertTrue(records.contains { $0.note == "Hid the IronPet window before hover" }, "\(records.map(\.note))")
+    }
+
+    func testWithAutoHideOnAndTheWindowAlreadyHiddenTheClickPostsAtOnceWithNoHideLine() async throws {
+        ax.hitTest = { [save] _ in save }
+        var hidden = 0
+        service = serviceUnderChatWindow(registry: [DesktopOwnWindow(number: 900, name: "IronPet window", role: .covering)], hidden: { _ in hidden += 1 })
+        ax.windowRefs = []
+        ax.topOwner = nil
+        _ = try await value("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertEqual(hidden, 0)
+        XCTAssertEqual(presses.count, 2)
+        XCTAssertFalse(records.contains { $0.note.hasPrefix("Hid the IronPet window") }, "\(records.map(\.note))")
+    }
+
+    func testWhenTheWindowCannotBeHiddenNothingIsPostedAndTheHelperGetsTheError() async throws {
+        ax.hitTest = { [save] _ in save }
+        service = serviceUnderChatWindow(hides: false)
+        let message = await failure("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertEqual(message, "The IronPet window covers that point and could not be hidden. Close it, or pick another point.")
+        XCTAssertTrue(ax.mouseEvents.isEmpty)
+        XCTAssertEqual(records.last?.outcome, .refused)
+        XCTAssertTrue(records.contains { $0.note == "Could not hide the IronPet window before click" }, "\(records.map(\.note))")
+    }
+
+    func testAnAccessibilityActionNeverHidesAnIronpetWindow() async throws {
+        var hidden = 0
+        service = serviceUnderChatWindow(hidden: { _ in hidden += 1 })
+        _ = try await value("desktop_press", ["ref": try await ref("Save")])
+        XCTAssertEqual(hidden, 0, "an Accessibility action reaches the element under a window")
+        XCTAssertTrue(ax.mouseEvents.isEmpty)
+    }
+
+    func testAClickOutsideTheChatWindowHidesNothing() async throws {
+        ax.hitTest = { [save] _ in save }
+        var hidden = 0
+        service = serviceUnderChatWindow(hidden: { _ in hidden += 1 })
+        ax.windowRefs[0].frame = DesktopRect(x: 500, y: 500, width: 100, height: 100)
+        ax.topOwner = nil
+        _ = try await value("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertEqual(hidden, 0)
+        XCTAssertEqual(presses.count, 2)
+    }
+
+    func testAClickUnderAPassThroughIronpetWindowGoesThroughButACardStillRefuses() async throws {
+        ax.hitTest = { [save] _ in save }
+        // The pet (registered pass-through) sits over the point and the accessibility hit test names ironpet: the click is posted.
+        service = serviceUnderChatWindow(registry: [DesktopOwnWindow(number: 900, name: "pet", role: .passThrough)])
+        _ = try await value("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertEqual(presses.count, 2, "a pass-through window does not stop the click")
+        let posted = ax.mouseEvents.count
+        // A card is read by the user, so a click inside it is still refused.
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.approve = { _ in true }
+        deps.ownBundleId = "dev.ironpet.app"
+        deps.ownPanels = { [DesktopRect(x: -900, y: 100, width: 100, height: 100)] }
+        service = DesktopService(deps)
+        let message = await failure("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertTrue(message.hasPrefix("another window covers that point"), message)
+        XCTAssertEqual(ax.mouseEvents.count, posted, "nothing more was posted")
+    }
+
+    func testAnotherAppsWindowOverTheTargetStillRefuses() async throws {
+        ax.hitTest = { [save] _ in save }
+        service = serviceUnderChatWindow()
+        ax.topOwner = { _ in 777 }
+        ax.windowRefs = []
+        let message = await failure("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertTrue(message.hasPrefix("another window covers that point"), message)
+    }
+
+    // MARK: S459, S460: a drag is checked afterwards
+
+    private final class PrintFeed: DesktopScreenFeed {
+        var granted = true
+        var prints: [DesktopPixelPrint?] = []
+        var asked = 0
+        var fresh = true
+        func take(display: UInt32, width: Int, height: Int, blanking: [DesktopRect]) -> DesktopPicture? { nil }
+        func takeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], source: DesktopFrameSource) -> DesktopFrameShot? { nil }
+        func composeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], window png: Data, at window: DesktopRect) -> DesktopFrameShot? { nil }
+        func takeRegion(display: UInt32, rect: DesktopRect, longEdge: Int, blanking: [DesktopRect]) -> DesktopPicture? { nil }
+        func latestPrint(display: UInt32) -> DesktopPixelPrint? {
+            defer { asked += 1 }
+            return prints.isEmpty ? nil : prints[min(asked, prints.count - 1)]
+        }
+        func newestFrameTime(display: UInt32) -> Date? { fresh ? Date().addingTimeInterval(60) : Date.distantPast }
+        /// The crops of the drag's box, by the order they are asked for: 0 is the one before the press.
+        var cropMaker: ((Int, DesktopRect) -> DesktopCrop?)?
+        var cropsAsked = 0
+        func takeCrop(display: UInt32, rect: DesktopRect) -> DesktopCrop? {
+            defer { cropsAsked += 1 }
+            return cropMaker?(cropsAsked, rect)
+        }
+        func taskStarted() {}
+        func taskEnded() {}
+    }
+
+    private func grey(_ patch: [(Int, Int, UInt8)] = []) -> DesktopPixelPrint {
+        var cells = [UInt8](repeating: 100, count: 32 * 32)
+        for (column, row, value) in patch { cells[row * 32 + column] = value }
+        return DesktopPixelPrint(width: 32, height: 32, cells: cells)
+    }
+
+    private func dragService(feed: PrintFeed?) -> DesktopService {
+        ax.displayList = [DesktopDisplay(id: 1, frame: DesktopRect(x: -1440, y: 0, width: 1440, height: 900), scale: 2)]
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.approve = { _ in true }
+        deps.settle = { _ in }
+        deps.record = { [unowned self] record in records.append(record) }
+        deps.screenFeed = feed
+        return DesktopService(deps)
+    }
+
+    /// A crop of `rect` at one pixel to the point, flat grey, with `paint` drawing the change (pixel coordinates inside the crop).
+    private func crop(_ rect: DesktopRect, fresh: Bool = true, paint: ((inout [UInt8], Int, Int) -> Void)? = nil) -> DesktopCrop {
+        let width = max(1, Int(rect.width)), height = max(1, Int(rect.height))
+        var pixels = [UInt8](repeating: 100, count: width * height * 4)
+        paint?(&pixels, width, height)
+        return DesktopCrop(rect: rect, width: width, height: height, pixels: pixels, capturedAt: Date().addingTimeInterval(fresh ? 60 : -60))
+    }
+
+    private func dot(_ pixels: inout [UInt8], _ width: Int, _ x: Int, _ y: Int) {
+        let index = (y * width + x) * 4
+        pixels[index] = 250; pixels[index + 1] = 250; pixels[index + 2] = 250
+    }
+
+    /// S516: a canvas that repaints 0.4 s after the release is waited for, so the drag is not read as no effect.
+    func testARepaintThatComes400MsAfterTheReleaseIsWaitedFor() async throws {
+        let feed = PrintFeed()
+        feed.prints = [grey(), grey()]
+        feed.cropMaker = { [self] index, rect in
+            // 0 is before the press, 1 is right after the release, then one every 0.1 s: the repaint is the fifth.
+            crop(rect) { pixels, width, height in
+                guard index >= 5 else { return }
+                for y in (height / 2)..<(height / 2 + 20) { for x in (width / 2)..<(width / 2 + 20) { dot(&pixels, width, x, y) } }
+            }
+        }
+        service = dragService(feed: feed)
+        let result = await service.drag(app: "Notes", from: .point(x: 100, y: 70), to: .point(x: 500, y: 100))
+        guard case .success(.value(let value)) = result, let note = (value as? [String: Any])?["note"] as? String else {
+            return XCTFail("a repaint after the release was read as no effect: \(result)")
+        }
+        XCTAssertTrue(note.contains("The drag changed the picture along its path."), note)
+    }
+
+    /// S518: an ellipse drawn from corner to corner of its box and a freehand line leave the corners alone, so a check of the two ends
+    /// misses them. The whole path box sees them.
+    func testAnEllipseAndAFreehandLineBetweenTheEndsAreSeenInThePathBox() async throws {
+        let feed = PrintFeed()
+        feed.prints = [grey(), grey()]
+        feed.cropMaker = { [self] index, rect in
+            crop(rect) { pixels, width, height in
+                guard index >= 1 else { return }
+                for degree in 0..<360 {
+                    let angle = Double(degree) * .pi / 180
+                    let x = Int(Double(width) / 2 + cos(angle) * Double(width) * 0.3), y = Int(Double(height) / 2 + sin(angle) * Double(height) * 0.3)
+                    if x >= 0, x < width, y >= 0, y < height { dot(&pixels, width, x, y); dot(&pixels, width, min(width - 1, x + 1), y) }
+                }
+            }
+        }
+        service = dragService(feed: feed)
+        let result = await service.drag(app: "Notes", from: .point(x: 100, y: 70), to: .point(x: 500, y: 100))
+        guard case .success(.value(let value)) = result, let note = (value as? [String: Any])?["note"] as? String else {
+            return XCTFail("a stroke between the ends was read as no effect: \(result)")
+        }
+        XCTAssertTrue(note.contains("The drag changed the picture along its path."), note)
+    }
+
+    func testADragAfterWhichNothingChangedIsAnErrorNeverDone() async throws {
+        let feed = PrintFeed()
+        feed.cropMaker = { [self] _, rect in crop(rect) }
+        service = dragService(feed: feed)
+        let result = await service.drag(app: "Notes", from: .point(x: 100, y: 70), to: .point(x: 500, y: 100))
+        guard case .failure(let failure) = result else { return XCTFail("a drag that changed nothing was reported as done: \(result)") }
+        XCTAssertEqual(failure.message, DesktopDragCheck.noEffectText)
+        XCTAssertEqual(records.last?.outcome, .failed)
+        XCTAssertTrue(records.last?.note.contains("had no effect") == true, "\(records.map(\.note))")
+        XCTAssertGreaterThan(feed.cropsAsked, 3, "the box was captured again until the cap")
+    }
+
+    /// S499: the last no-effect drag is remembered, and "Try drag variants..." sends it the twelve ways and stops at the first that
+    /// changes the picture. The fake pointer sees the real events of each variant.
+    func testTheLastNoEffectDragIsTriedTheTwelveWaysAndStopsAtTheFirstThatMoves() async throws {
+        let feed = PrintFeed()
+        feed.cropMaker = { [self] _, rect in crop(rect) }
+        service = dragService(feed: feed)
+        let none = await service.lastNoEffectDragTarget()
+        XCTAssertNil(none, "no drag has run yet")
+        _ = await service.drag(app: "Notes", from: .point(x: 100, y: 70), to: .point(x: 500, y: 100))
+        let remembered = await service.lastNoEffectDragTarget()
+        let target = try XCTUnwrap(remembered)
+        XCTAssertEqual(target.appName, "Notes")
+        XCTAssertEqual(target.end.x - target.start.x, 400, accuracy: 0.01)
+        let first = feed.cropsAsked
+        feed.cropMaker = { [self] index, rect in
+            // Each try asks for a crop before the press and one after the settle, then the third try's after crop shows a change.
+            crop(rect) { pixels, width, height in
+                guard index >= first + 5 else { return }
+                for y in (height / 2)..<(height / 2 + 20) { for x in (width / 2)..<(width / 2 + 20) { dot(&pixels, width, x, y) } }
+            }
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("variants-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var lines: [String] = []
+        let result = await service.tryDragVariants(files: DesktopDragProbeFiles(folder: folder) { _ in Data() }, cancelled: DesktopCancelFlag(),
+                                                   log: { lines.append($0) })
+        guard case .success(let results) = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(results.map(\.number), [1, 2, 3])
+        XCTAssertEqual(results.last?.outcome, .moved)
+        XCTAssertEqual(lines.filter { $0.hasPrefix("Drag variant") }.last, "Drag variant 3 (press, 30 ms, 20 drags over 500 ms): moved")
+        let downs = ax.mouseEvents.filter { $0.0.phase == .down }.count
+        XCTAssertEqual(downs, 4, "the first drag and the three variants")
+        let stuck = await service.lastNoEffectDragTarget()
+        XCTAssertNil(stuck, "a variant that moved it clears the remembered drag, so the test event is moved once")
+    }
+
+    func testADragThatChangedThePictureAlongItsPathSaysSo() async throws {
+        let feed = PrintFeed()
+        feed.cropMaker = { [self] index, rect in
+            crop(rect) { pixels, width, height in
+                guard index >= 1 else { return }
+                for y in (height / 2)..<(height / 2 + 20) { for x in (width / 2)..<(width / 2 + 20) { dot(&pixels, width, x, y) } }
+            }
+        }
+        service = dragService(feed: feed)
+        let result = await service.drag(app: "Notes", from: .point(x: 100, y: 70), to: .point(x: 500, y: 100))
+        guard case .success(.value(let value)) = result, let note = (value as? [String: Any])?["note"] as? String else { return XCTFail("\(result)") }
+        XCTAssertTrue(note.contains(DesktopDragCheck.changedText), note)
+        XCTAssertEqual(records.last?.outcome, .done)
+        let detail = try XCTUnwrap(service.lastDragDetail)
+        XCTAssertEqual(detail.verdict, "changed")
+        XCTAssertGreaterThan(detail.changedPixels ?? 0, 30)
+        XCTAssertNotNil(detail.beforeAt)
+        XCTAssertNotNil(detail.afterAt)
+    }
+
+    func testADragFromARefIsJudgedByTheElementsFrameAfterwards() async throws {
+        let feed = PrintFeed()
+        feed.cropMaker = { [self] _, rect in crop(rect) }
+        service = dragService(feed: feed)
+        ax.pointer.onPost = { [save] event in if event.phase == .up { save.frame = DesktopRect(x: -500, y: 150, width: 100, height: 40) } }
+        let source = try await ref("Save")
+        let result = await service.drag(app: "Notes", from: .ref(source), to: .point(x: 500, y: 100))
+        guard case .success(.value(let value)) = result, let note = (value as? [String: Any])?["note"] as? String else { return XCTFail("\(result)") }
+        XCTAssertTrue(note.contains(DesktopDragCheck.elementMovedText), note)
+    }
+
+    /// S515: with no way to capture, the answer is "cannot tell", never "no effect".
+    func testADragWithNoWayToCompareSaysItCannotTell() async throws {
+        service = dragService(feed: nil)
+        let result = await service.drag(app: "Notes", from: .point(x: 100, y: 70), to: .point(x: 500, y: 100))
+        guard case .success(.value(let value)) = result, let note = (value as? [String: Any])?["note"] as? String else { return XCTFail("\(result)") }
+        XCTAssertTrue(note.contains(DesktopDragCheck.cannotTellText), note)
+    }
+
+    /// S517: a capture older than the release is no evidence.
+    func testAStaleCaptureOfAnUnchangedBoxIsCannotTellNotNoEffect() async throws {
+        let feed = PrintFeed()
+        feed.cropMaker = { [self] _, rect in crop(rect, fresh: false) }
+        service = dragService(feed: feed)
+        let result = await service.drag(app: "Notes", from: .point(x: 100, y: 70), to: .point(x: 500, y: 100))
+        guard case .success(.value(let value)) = result, let note = (value as? [String: Any])?["note"] as? String else { return XCTFail("a stale capture must not give no effect: \(result)") }
+        XCTAssertTrue(note.contains(DesktopDragCheck.cannotTellText), note)
     }
 }

@@ -1,0 +1,10 @@
+{
+ "expect": "fail",
+ "observed": {
+  "fixture": {
+   "codeField": "",
+   "tooltipCode": ""
+  }
+ },
+ "task": 8
+}

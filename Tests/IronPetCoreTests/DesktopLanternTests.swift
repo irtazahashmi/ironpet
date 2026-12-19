@@ -114,7 +114,7 @@ final class DesktopLanternTests: XCTestCase {
     func testStepTitlesAreDerivedFromTheCall() async {
         XCTAssertEqual(DesktopStepTitle.title(for: call("open_app", ["name": "Calendar"])), "Opening Calendar")
         XCTAssertEqual(DesktopStepTitle.title(for: call("open_url", ["url": "https://www.apple.com/mac/?x=1"])), "Opening apple.com")
-        XCTAssertEqual(DesktopStepTitle.title(for: call("press", ["id": 4]), label: "Save"), "Pressing \u{201C}Save\u{201D}")
+        XCTAssertEqual(DesktopStepTitle.title(for: call("press", ["id": 4]), label: "Save"), "Clicking \u{201C}Save\u{201D}")
         XCTAssertEqual(DesktopStepTitle.title(for: call("scroll", ["direction": "up"])), "Scrolling up")
         XCTAssertEqual(DesktopStepTitle.title(for: call("key", ["combo": "cmd+t"])), "Pressing cmd+t")
     }
@@ -149,7 +149,7 @@ final class DesktopLanternTests: XCTestCase {
         let target = DesktopTarget(point: frame.center, label: "Save", frame: frame)
         let plan = DesktopHighlightPlan.plan(call: call("press", ["id": 1]), target: target, frame: frame)
         XCTAssertEqual(plan?.shape, .outline(frame))
-        XCTAssertEqual(plan?.label, "Pressing \u{201C}Save\u{201D}")
+        XCTAssertEqual(plan?.label, "Clicking \u{201C}Save\u{201D}")
         XCTAssertEqual(plan?.effect, .click, "a click gets a ripple and sparks")
     }
 
@@ -274,6 +274,26 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertEqual(DesktopCardPlacement.overlap(moved, target), 0, "never covers the target")
     }
 
+    // S77
+    func testTheCardOpensOnTheHelpersSideAndNeverOverThePet() async {
+        let screen = DesktopRect(x: 0, y: 0, width: 1440, height: 900)
+        let pet = DesktopRect(x: 1100, y: 200, width: 120, height: 120)
+        let helper = DesktopRect(x: 1076, y: 198, width: 40, height: 40)
+        let size = (width: 340.0, height: 110.0)
+        let left = DesktopCardPlacement.frame(size: size, anchor: helper, target: nil, screens: [screen], side: .left, pet: pet)
+        XCTAssertEqual(left.x + left.width, helper.x - DesktopCardPlacement.gap, accuracy: 0.5, "left of the helper")
+        XCTAssertEqual(DesktopCardPlacement.overlap(left, pet), 0)
+        // With no room on the helper's side the card goes elsewhere, never over the pet.
+        let cramped = DesktopRect(x: 0, y: 0, width: 520, height: 900)
+        let tight = DesktopCardPlacement.frame(size: size, anchor: DesktopRect(x: 340, y: 198, width: 40, height: 40), target: nil,
+                                               screens: [cramped], side: .right, pet: DesktopRect(x: 220, y: 200, width: 120, height: 120))
+        XCTAssertEqual(DesktopCardPlacement.overlap(tight, DesktopRect(x: 220, y: 200, width: 120, height: 120)), 0)
+        // The defaults keep today's result.
+        let anchor = DesktopRect(x: 300, y: 300, width: 40, height: 40)
+        XCTAssertEqual(DesktopCardPlacement.frame(size: size, anchor: anchor, target: nil, screens: [screen]),
+                       DesktopCardPlacement.frame(size: size, anchor: anchor, target: nil, screens: [screen], side: .right, pet: nil))
+    }
+
     func testTheCardStaysOnTheSecondDisplayWithTheAvatar() async {
         let main = DesktopRect(x: 0, y: 0, width: 1440, height: 900), second = DesktopRect(x: 1440, y: 0, width: 1920, height: 1080)
         let pet = DesktopRect(x: 3200, y: 900, width: 120, height: 120)
@@ -314,7 +334,7 @@ final class DesktopLanternTests: XCTestCase {
         let result = await agent.run(transcript: "go", timing: DesktopTiming())
         XCTAssertEqual(result.kind, .done)
         XCTAssertEqual(screen.performed.map(\.name), ["press"])
-        XCTAssertTrue(titles.contains("Pressing \u{201C}Cancel\u{201D}"), "\(titles)")
+        XCTAssertTrue(titles.contains("Clicking \u{201C}Cancel\u{201D}"), "\(titles)")
         XCTAssertEqual(shown.compactMap { $0 }.first?.shape, .outline(DesktopRect(x: 50, y: 60, width: 100, height: 30)))
         XCTAssertNil(shown.last ?? nil, "the highlight is cleared when the request ends")
     }

@@ -112,8 +112,10 @@ package struct ChatUpload: Codable, Equatable {
 /// A message for the open chat.
 package struct SendChatRequest: Codable, Equatable {
     package init(text: String, origin: ChatOrigin? = nil, files: [URL] = [], uploads: [ChatUpload] = [], reply: ChatReply? = nil,
-                 selection: FrontSelection? = nil, agentId: String? = nil, spoken: Bool? = nil, voiceInput: Bool? = nil, clientID: String? = nil) {
+                 selection: FrontSelection? = nil, agentId: String? = nil, spoken: Bool? = nil, voiceInput: Bool? = nil, clientID: String? = nil,
+                 handover: ChatHandover? = nil) {
         self.clientID = clientID
+        self.handover = handover
         self.voiceInput = voiceInput
         self.agentId = agentId
         self.spoken = spoken
@@ -145,6 +147,8 @@ package struct SendChatRequest: Codable, Equatable {
     package var voiceInput: Bool?
     /// The id the sending client made for this message, a UUID. A repeat of it, queued or already handed to the agent, adds nothing.
     package var clientID: String?
+    /// The desktop helper heard the text and handed it over. The text stays the user's words. Only the Mac's own input takes it.
+    package var handover: ChatHandover?
 }
 
 package enum ChatSendOutcome: String, Codable {
@@ -1023,7 +1027,7 @@ package final class ChatAPI {
         guard let origin = request.origin else {
             return ChatSendResult(outcome: Self.outcome(session.submitLocal(text, files: files, reply: request.reply,
                                                                             selection: request.selection, spoken: request.spoken == true,
-                                                                            voiceInput: request.voiceInput == true)))
+                                                                            voiceInput: request.voiceInput == true, handover: request.handover)))
         }
         // A thread of another device runs no turn here: `submit` tells the sender it failed, and nothing was sent.
         guard session.isLocalThread else {

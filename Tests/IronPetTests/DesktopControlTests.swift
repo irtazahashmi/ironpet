@@ -54,6 +54,13 @@ final class FakePointer: DesktopPointerDriver {
         onPost?(event)
         return true
     }
+    var scrollEvents: [DesktopScrollEvent] = []
+    var onScroll: ((DesktopScrollEvent) -> Void)?
+    func scroll(_ event: DesktopScrollEvent) -> Bool {
+        scrollEvents.append(event)
+        onScroll?(event)
+        return true
+    }
     func warp(to point: DesktopPoint) { warps.append(point); current = point }
     func pause(_ seconds: TimeInterval) {}
     var displayInfo: DesktopDisplay? = DesktopDisplay(id: 2, frame: DesktopRect(x: -1440, y: 0, width: 1440, height: 900), scale: 2)
@@ -104,6 +111,12 @@ final class FakeAX: DesktopAX {
         displayShots.append((id, blanking))
         return picture
     }
+    /// The long edge every window and display screenshot was asked for.
+    var shotLongEdges: [Int] = []
+    func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect], longEdge: Int) -> Data? {
+        shotLongEdges.append(longEdge)
+        return screenshot(ofDisplay: id, blanking: blanking)
+    }
 
     /// Set when an ironpet window is in front: the app is then the one `targets` remembers, as `LiveDesktopAX` does.
     var ironpetInFront = false
@@ -131,10 +144,20 @@ final class FakeAX: DesktopAX {
 
     /// A window whose tree cannot be read (the app answers too slowly).
     var noRead = false
+    /// The next this many reads fail (the budget ran out), then reads work again.
+    var readFailures = 0
+
+    /// What the walk for password fields finds. Nil is a walk that ran out of time.
+    var secureScan: [DesktopRect]?
+    var secureScans = 0
+    var budgets: [CaptureReadBudget] = []
+    func secureFields(in window: DesktopWindowInfo, budget: CaptureReadBudget) -> [DesktopRect]? { secureScans += 1; return secureScan }
 
     func read(app: CaptureApp, window info: DesktopWindowInfo, budget: CaptureReadBudget) -> DesktopRead? {
         reads += 1
+        budgets.append(budget)
         if noRead { return nil }
+        if readFailures > 0 { readFailures -= 1; return nil }
         let root = (info.element as? FakeEl) ?? window
         return DesktopRead(app: app, window: info, root: root.tree(), elements: root.preorder())
     }
@@ -205,6 +228,13 @@ final class FakeAX: DesktopAX {
     var shots = 0
     var onScreenshot: (() -> Void)?
     func screenshot(of window: DesktopWindowInfo, app: CaptureApp) -> Data? { shots += 1; onScreenshot?(); return picture }
+    func screenshot(of window: DesktopWindowInfo, app: CaptureApp, longEdge: Int) -> Data? {
+        shotLongEdges.append(longEdge)
+        return screenshot(of: window, app: app)
+    }
+    var print: DesktopPixelPrint?
+    var printCalls = 0
+    func pixelPrint(of window: DesktopWindowInfo, app: CaptureApp) -> DesktopPixelPrint? { printCalls += 1; return print }
 
     /// The window `window(containing:)` names, when it is not the app's own window.
     var containingWindow: DesktopElement?
@@ -245,28 +275,34 @@ final class FakeAX: DesktopAX {
         frontmost = true
         if frontPid != nil { frontPid = app.pid }
     }
-    var systemKeyPoster: DesktopSystemKeyPoster?
+    var volumeReader: DesktopVolumeReader?
     var frontReads = 0
     var infos: [DesktopProcessInfo]?
     func processInfos() -> [DesktopProcessInfo] {
         infos ?? runningApps().map { DesktopProcessInfo(pid: $0.pid, frontmost: frontPid == $0.pid) }
     }
     func focusedElement(of app: CaptureApp) -> DesktopElement? { focusQueue.isEmpty ? focusedEl : focusQueue.removeFirst() }
-    func post(_ stroke: DesktopKeyStroke, to app: CaptureApp) -> Bool {
-        guard postWorks else { return false }
-        posted.append((stroke, app.pid))
-        onKey?(stroke)
-        // Esc closes the menu a test opened.
-        if stroke.label == "escape" { if let onPost { onPost() } else { menuTree?.gone = true } }
-        return true
-    }
+    /// Every key and typed text goes through one poster, as in the app. It reads the events back as the strokes the tests assert on.
+    lazy var keyPoster: DesktopKeyPoster? = StrokePoster(
+        stroke: { [unowned self] stroke in
+            guard postWorks else { return false }
+            posted.append((stroke, frontPid ?? app.pid))
+            onKey?(stroke)
+            // Esc closes the menu a test opened.
+            if stroke.label == "escape" { if let onPost { onPost() } else { menuTree?.gone = true } }
+            return true
+        },
+        text: { [unowned self] text in typeText(text) })
+    /// The process that owns the top window at a point. Nil means the target app's own window is there.
+    var topOwner: ((DesktopPoint) -> Int32?)?
+    func topWindowOwner(at point: DesktopPoint) -> Int32? { topOwner?(point) }
 
     /// A page that accepts an Accessibility write and keeps its own value.
     var ignoresSets = false
     var typed: [String] = []
     /// Where typed key events go: the focused element's value gets the text appended. Nil means the page ignores them.
     var typeLands = true
-    func typeText(_ text: String, to app: CaptureApp) -> Bool {
+    func typeText(_ text: String) -> Bool {
         guard postWorks else { return false }
         typed.append(text)
         if let typeHook, let e = focusedEl { typeHook(text, e) } else if typeLands, let e = focusedEl {
@@ -292,27 +328,28 @@ final class FakeAX: DesktopAX {
 
     /// What a hit test at a screen point finds. Nil means nothing is there.
     var hitTest: (DesktopPoint) -> FakeEl? = { _ in nil }
-    var mouseEvents: [(DesktopMouseEvent, Int32)] = []
-    var scrolls: [(direction: DesktopScrollDirection, lines: Int, point: DesktopPoint, pid: Int32)] = []
+    /// Every mouse event the real pointer got, with the process of the app a test targets.
+    var mouseEvents: [(DesktopMouseEvent, Int32)] { pointer.events.map { ($0, app.pid) } }
+    var scrolls: [(direction: DesktopScrollDirection, lines: Int, point: DesktopPoint, pid: Int32)] {
+        pointer.scrollEvents.map { event in
+            let direction: DesktopScrollDirection = event.vertical != 0 ? (event.vertical > 0 ? .up : .down) : (event.horizontal > 0 ? .left : .right)
+            return (direction, max(abs(event.vertical), abs(event.horizontal)), event.point, app.pid)
+        }
+    }
     var cursorMoves = false
-    let pointer = FakePointer()
+    lazy var pointer: FakePointer = {
+        let driver = FakePointer()
+        driver.onScroll = { [unowned self] event in
+            guard let onScroll else { return }
+            onScroll(event.vertical != 0 ? (event.vertical > 0 ? .up : .down) : (event.horizontal > 0 ? .left : .right))
+        }
+        return driver
+    }()
     /// False for a Mac whose pointer cannot be driven.
     var hasPointer = true
     var pointerDriver: DesktopPointerDriver? { hasPointer ? pointer : nil }
     func frame(of element: DesktopElement) -> DesktopRect? { el(element)?.frame }
     func element(at point: DesktopPoint, in app: CaptureApp) -> DesktopElement? { hitTest(point) }
-    func post(_ events: [DesktopMouseEvent], to app: CaptureApp) -> DesktopMouseOutcome {
-        guard postWorks else { return .failed }
-        mouseEvents += events.map { ($0, app.pid) }
-        return .posted(cursorMoved: cursorMoves)
-    }
-
-    func scroll(_ direction: DesktopScrollDirection, lines: Int, at point: DesktopPoint, to app: CaptureApp) -> DesktopMouseOutcome {
-        guard postWorks else { return .failed }
-        scrolls.append((direction, lines, point, app.pid))
-        onScroll?(direction)
-        return .posted(cursorMoved: cursorMoves)
-    }
 }
 
 final class FakeOpener: DesktopOpener {
@@ -329,6 +366,13 @@ final class FakeOpener: DesktopOpener {
     func open(_ url: URL, inBrowser bundleId: String?) -> Bool {
         guard works else { return false }
         opened.append((url, bundleId))
+        return true
+    }
+
+    var withArguments: [(url: URL, bundleId: String, arguments: [String])] = []
+    func open(_ url: URL, inBrowser bundleId: String, arguments: [String]) -> Bool {
+        guard works else { return false }
+        withArguments.append((url, bundleId, arguments))
         return true
     }
 
@@ -663,7 +707,7 @@ final class DesktopControlTests: XCTestCase {
     func testScreenshotFollowsThePrivacyRules() async throws {
         privacy.setExcluded(["com.example.notes"])
         let message = await failure("desktop_screenshot", ["app": "Notes"])
-        XCTAssertTrue(message.contains("does not read"), message)
+        XCTAssertTrue(message.contains("excluded in Settings"), message)
     }
 
     // MARK: S5
@@ -739,13 +783,13 @@ final class DesktopControlTests: XCTestCase {
         let ref = try refFor("button", in: out)
         privacy.setExcluded(["Notes"])
         var message = await failure("desktop_press", ["ref": ref])
-        XCTAssertTrue(message.contains("does not read or act on Notes"), message)
+        XCTAssertTrue(message.contains("Notes is excluded in Settings > Screen."), message)
         message = await failure("desktop_snapshot", ["app": "Notes"])
-        XCTAssertTrue(message.contains("does not read or act on Notes"), message)
+        XCTAssertTrue(message.contains("Notes is excluded in Settings > Screen."), message)
         privacy.setExcluded([])
         ax.app = CaptureApp(bundleId: "com.example.1password", name: "Vault", pid: 9)
         message = await failure("desktop_snapshot", ["app": "Vault"])
-        XCTAssertTrue(message.contains("deny list"), message)
+        XCTAssertTrue(message.contains("Vault is a password manager"), message)
         ax.app = CaptureApp(bundleId: "com.example.notes", name: "Notes", pid: 4242)
         privacy.pause(for: 60)
         message = await failure("desktop_snapshot", ["app": "Notes"])
@@ -816,11 +860,16 @@ final class DesktopControlTests: XCTestCase {
 
     func testToolsAreListedAndDescribed() async throws {
         XCTAssertEqual(DesktopMCP.names, ["desktop_snapshot", "desktop_find", "desktop_press", "desktop_set_value", "desktop_type", "desktop_focus", "desktop_screenshot",
-                                          "desktop_key", "desktop_open_url", "desktop_select", "desktop_check", "desktop_expand", "desktop_click", "desktop_scroll", "desktop_do", "desktop_activity"])
+                                          "desktop_key", "desktop_open_url", "desktop_select", "desktop_check", "desktop_expand", "desktop_click", "desktop_scroll", "desktop_do", "desktop_activity", "desktop_helper_stop"])
         for tool in DesktopMCP.tools {
             XCTAssertEqual((tool["inputSchema"] as? [String: Any])?["type"] as? String, "object")
             XCTAssertFalse((tool["description"] as? String ?? "").isEmpty)
         }
+        let stop = try XCTUnwrap(DesktopMCP.tools.first { $0["name"] as? String == "desktop_helper_stop" })
+        let description = try XCTUnwrap(stop["description"] as? String)
+        XCTAssertTrue(description.contains("stops") || description.contains("Stop"))
+        XCTAssertTrue(description.contains("turn desktop mode off") && description.contains("hide its helper"))
+        XCTAssertTrue(description.contains("changes nothing in other apps"))
     }
 
     @MainActor
@@ -863,10 +912,14 @@ final class DesktopControlTests: XCTestCase {
             try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasSuffix(".swift") }.map { directory.appendingPathComponent($0) }
         }
         XCTAssertGreaterThanOrEqual(files.count, 4)
-        for file in files {
+        // The one data file about browser profiles (the folders of the Chromium browsers) and the words that tell the model which
+        // browsers take `profile` are the only names allowed here.
+        let profileData = "DesktopBrowserProfiles.swift"
+        for file in files where file.lastPathComponent != profileData {
             let text = try String(contentsOf: file, encoding: .utf8)
             for (number, line) in text.split(separator: "\n", omittingEmptySubsequences: false).enumerated() {
                 let range = NSRange(line.startIndex..., in: line)
+                if line.contains("rofile") && !line.contains("com.") { continue }
                 if names.firstMatch(in: String(line), range: range) != nil
                     || (bundle.firstMatch(in: String(line), range: range) != nil && !line.contains("com.ironpet")) {
                     found.append("\(file.lastPathComponent):\(number + 1): \(line.trimmingCharacters(in: .whitespaces))")

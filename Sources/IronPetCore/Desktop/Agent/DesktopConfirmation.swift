@@ -28,8 +28,10 @@ package enum DesktopConfirmation {
         case "press", "click", "click_at", "set_value", "type_text", "edit_text", "drag":
             if let word = riskyWord(in: label) { return "the element says \"\(word)\"" }
         case "key":
-            let combo = (call.args["combo"] as? String ?? "").lowercased().replacingOccurrences(of: " ", with: "")
-            if riskyCombos.contains(combo) { return "the key \(combo) sends, deletes or quits in most apps" }
+            for raw in DesktopKeyList.combos(of: call) {
+                let combo = raw.lowercased().replacingOccurrences(of: " ", with: "")
+                if riskyCombos.contains(combo) { return "the key \(combo) sends, deletes or quits in most apps" }
+            }
         default:
             break
         }
@@ -51,7 +53,7 @@ package enum DesktopConfirmation {
         switch call.name {
         case "edit_text": return "Change the text in \(label.isEmpty ? "this field" : "\"\(clip(label, 40))\"")?"
         case "type_text", "set_value": return secure ? "Type into a password field?" : "Type \"\(clip(call.args["text"] as? String ?? "", 40))\"?"
-        case "key": return "Press \(call.args["combo"] as? String ?? "this key")?"
+        case "key": return "Press \(DesktopKeyList.combos(of: call).joined(separator: ", ").isEmpty ? "this key" : DesktopKeyList.combos(of: call).joined(separator: ", "))?"
         default: return label.isEmpty ? "Do this?" : "Press \"\(clip(label, 40))\"?"
         }
     }

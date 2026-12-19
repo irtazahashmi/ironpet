@@ -24,6 +24,8 @@ final class DesktopAgentScreenTests: XCTestCase {
     var launcher: FakeLauncher!
     var opener: FakeOpener!
     var records: [DesktopActionRecord] = []
+    /// Each point the flame was told about, and how many pointer events had been posted by then (S128).
+    var moved: [(point: DesktopPoint, events: Int)] = []
     var questions: [String] = []
     var answer = true
     var privacy: CapturePrivacy!
@@ -58,6 +60,8 @@ final class DesktopAgentScreenTests: XCTestCase {
         deps.enabled = { true }
         deps.approve = { _ in XCTFail("the screen's approver replaces this one"); return false }
         deps.record = { [unowned self] in records.append($0) }
+        moved = []
+        deps.pointerMoved = { [unowned self] point in moved.append((point, ax.pointer.events.count)) }
         screen = ServiceDesktopScreen(service: DesktopService(deps), launcher: launcher)
     }
 
@@ -228,7 +232,7 @@ final class DesktopAgentScreenTests: XCTestCase {
         _ = await screen.readTree()
         let result = await run("scroll", ["direction": "down"])
         XCTAssertFalse(result.isError, result.text)
-        XCTAssertEqual(result.text, "scrolled down")
+        XCTAssertEqual(result.text, "scrolled down, content moved", "S367: the result says whether the content moved")
         XCTAssertEqual(ax.scrolls.count, 1)
         XCTAssertTrue(ax.posted.isEmpty)
     }
@@ -356,26 +360,56 @@ final class DesktopAgentScreenTests: XCTestCase {
 
     // MARK: Pixels
 
-    func testAScreenshotComesBackAsAPicture() async {
-        ax.picture = png(width: 400, height: 300)
-        _ = await screen.readTree()
-        let result = await run("screenshot")
-        XCTAssertFalse(result.isError, result.text)
-        XCTAssertEqual(result.image, png(width: 400, height: 300))
-        XCTAssertTrue(result.text.contains("400x300"), result.text)
+    /// The current screen picture of the display the window is on: 400 x 300 pixels for a display at the window's frame, so a pixel
+    /// is two points.
+    private func primePicture() {
+        screen.pictureMap = DesktopPictureMap(display: windowFrame, width: 400, height: 300)
     }
 
-    func testClickAtConvertsScreenshotPixelsToTheWindowsPoints() async {
-        ax.picture = png(width: 400, height: 300)
+    func testAScreenshotWithNothingGivenSaysTheScreenIsAlreadyThere() async {
+        let result = await run("screenshot")
+        XCTAssertTrue(result.isError)
+        XCTAssertEqual(result.text, "error: The current screen is already at the end of every message. Use screenshot only with display, window or region.")
+    }
+
+    func testClickAtConvertsPicturePixelsToScreenPoints() async {
         _ = await screen.readTree()
         let before = await run("click_at", ["x": 200, "y": 150])
-        XCTAssertTrue(before.isError, "a screenshot comes first")
-        _ = await run("screenshot")
+        XCTAssertTrue(before.isError)
+        XCTAssertEqual(before.text, "error: " + ServiceDesktopScreen.noPicture, "a screen comes first")
+        primePicture()
         let aimed = await screen.target(of: DesktopToolCall(name: "click_at", args: ["x": 200, "y": 150]))
-        XCTAssertEqual(aimed.point, DesktopPoint(x: -600, y: 350), "the window is twice the screenshot, and starts at its frame")
+        XCTAssertEqual(aimed.point, DesktopPoint(x: -600, y: 350), "the picture is half the display, and the display starts at its frame")
         let result = await run("click_at", ["x": 200, "y": 150])
         XCTAssertFalse(result.isError, result.text)
         XCTAssertEqual(ax.mouseEvents.filter { $0.0.phase == .down }.first?.0.point, DesktopPoint(x: -600, y: 350))
+    }
+
+    // MARK: AT3, the owner at a point is never ironpet's own overlay
+
+    /// Activity 6536 and 6540: while the label shows, the system hit test answers ironpet at every point of the display. The click at a
+    /// pixel of Notes' window must still reach Notes.
+    func testAPixelClickReachesTheAppUnderAnIronpetOverlayThatTheHitTestReports() async {
+        let own = CaptureApp(bundleId: "dev.ironpet.app", name: "ironpet", pid: 5)
+        ax.otherApps = [(own, [])]
+        ax.topOwner = { _ in 5 }
+        ax.windowRefs = [
+            DesktopWindowRef(app: own, title: "", windowID: 700, frame: DesktopRect(x: -1440, y: 0, width: 1440, height: 900), displayID: 1, isFront: false, layer: 1000),
+            DesktopWindowRef(app: ax.app, title: "Draft", windowID: 77, frame: windowFrame, displayID: 1, isFront: true, layer: 0)]
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.settle = { _ in }
+        deps.ownBundleId = "dev.ironpet.app"
+        deps.record = { [unowned self] in records.append($0) }
+        screen = ServiceDesktopScreen(service: DesktopService(deps), launcher: launcher)
+        _ = await screen.readTree()
+        primePicture()
+        let result = await run("click_at", ["x": 200, "y": 150])
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertFalse(result.text.contains("does not operate its own windows"), result.text)
+        XCTAssertEqual(ax.mouseEvents.filter { $0.0.phase == .down }.first?.0.point, DesktopPoint(x: -600, y: 350))
+        XCTAssertEqual(ax.mouseEvents.filter { $0.0.phase == .down }.first?.1, 4242, "the click went to Notes")
     }
 
     func testDraggingByIdsMovesWithTheButtonHeldAndAsksWhenAnEndIsRisky() async throws {
@@ -389,12 +423,11 @@ final class DesktopAgentScreenTests: XCTestCase {
         let result = await run("drag", ["from_id": from, "to_id": to])
         XCTAssertFalse(result.isError, result.text)
         XCTAssertEqual(ax.pointer.events.map(\.phase).first, .move)
-        XCTAssertEqual(ax.pointer.events.filter { $0.phase == .drag }.count, 12)
+        XCTAssertEqual(ax.pointer.events.filter { $0.phase == .drag }.count, 37)
         XCTAssertEqual(ax.pointer.events.last?.phase, .up)
         XCTAssertEqual(ax.pointer.events.last?.point, DesktopPoint(x: -650, y: 120))
         XCTAssertEqual(ax.pointer.events.filter { $0.phase == .down }.first?.point, DesktopPoint(x: -850, y: 120))
         XCTAssertEqual(ax.pointer.warps, [ax.pointer.home], "the pointer went back")
-        XCTAssertTrue(ax.mouseEvents.isEmpty, "a drag sends no events to one process")
         XCTAssertTrue(result.text.hasPrefix("drag sent"), result.text)
         XCTAssertFalse(result.text.contains("dragged"))
     }
@@ -402,9 +435,8 @@ final class DesktopAgentScreenTests: XCTestCase {
     // MARK: Drags by pixels
 
     private func dragByPixels(beforeDrag: () -> Void = {}) async -> DesktopToolResult {
-        ax.picture = png(width: 400, height: 300)
         _ = await screen.readTree()
-        _ = await run("screenshot")
+        primePicture()
         beforeDrag()
         return await run("drag", ["from_x": 50, "from_y": 50, "to_x": 100, "to_y": 150])
     }
@@ -416,6 +448,37 @@ final class DesktopAgentScreenTests: XCTestCase {
         XCTAssertEqual(ax.pointer.events.last?.point, DesktopPoint(x: -800, y: 350))
         XCTAssertTrue(result.text.contains("not confirmed"), result.text)
         XCTAssertEqual(ax.pointer.events.last?.phase, .up)
+    }
+
+    /// S524: a freehand path goes through every point, in order.
+    func testAFreehandPathGoesThroughEveryPointInOrder() async {
+        _ = await screen.readTree()
+        primePicture()
+        let result = await run("drag", ["from_x": 50, "from_y": 50, "to_x": 100, "to_y": 150, "path": [[60, 60], [80, 70], [90, 120]]])
+        XCTAssertFalse(result.isError, result.text)
+        // A pixel of this picture is two points: (60, 60) is (-880, 170).
+        let points = ax.pointer.events.filter { $0.phase == .drag }.map(\.point)
+        var from = 0
+        for target in [DesktopPoint(x: -880, y: 170), DesktopPoint(x: -840, y: 190), DesktopPoint(x: -820, y: 290), DesktopPoint(x: -800, y: 350)] {
+            guard let at = points[from...].firstIndex(of: target) else { return XCTFail("\(target) was not passed in order: \(points)") }
+            from = at
+        }
+        for index in 1..<points.count {
+            XCTAssertLessThanOrEqual(hypot(points[index].x - points[index - 1].x, points[index].y - points[index - 1].y), 8, "no jump over 8 points")
+        }
+    }
+
+    func testAPathOfMoreThan200PointsOrWithAPointOutsideThePictureIsRefused() async {
+        _ = await screen.readTree()
+        primePicture()
+        var many: [[Double]] = []
+        for index in 0..<201 { many.append([Double(50 + index % 40), Double(50 + index % 30)]) }
+        let tooMany = await run("drag", ["from_x": 50, "from_y": 50, "to_x": 100, "to_y": 150, "path": many])
+        XCTAssertTrue(tooMany.isError)
+        XCTAssertEqual(tooMany.text, "error: path takes at most 200 points.")
+        let outside = await run("drag", ["from_x": 50, "from_y": 50, "to_x": 100, "to_y": 150, "path": [[60, 60], [99_999, 60]]])
+        XCTAssertTrue(outside.isError, outside.text)
+        XCTAssertTrue(ax.pointer.events.isEmpty, "nothing was posted")
     }
 
     func testEveryDragLeavesOneLogEntryWithItsFacts() async throws {
@@ -528,7 +591,7 @@ final class DesktopAgentScreenTests: XCTestCase {
         var script: [[DesktopToolCall]]
         private var turns = 0
         init(_ script: [[DesktopToolCall]]) { self.script = script }
-        func turn(history: [DesktopMessage], system: String, tools: [DesktopToolDef],
+        func turn(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef],
                   run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
             var calls = turns < script.count ? script[turns] : []
             turns += 1
@@ -587,5 +650,27 @@ final class DesktopAgentScreenTests: XCTestCase {
         let result = await agent.run(transcript: "scroll down", timing: DesktopTiming())
         XCTAssertEqual(result.kind, .failed)
         XCTAssertEqual(result.summary, "The page did not scroll.")
+    }
+
+    // MARK: S128 the flame follows the pointer
+
+    func testADragTellsTheFlameEveryStepBeforeItIsPostedAndNotTheMoveBack() async throws {
+        let tree = await screen.readTree().text
+        let result = await run("drag", ["from_id": try id("Save", in: tree), "to_id": try id("Delete", in: tree)])
+        XCTAssertFalse(result.isError, result.text)
+        let plan = DesktopMouse.dragPlan(from: DesktopPoint(x: -850, y: 120), to: DesktopPoint(x: -650, y: 120))
+        XCTAssertEqual(moved.map(\.point), plan.map(\.event.point), "one call per step, in order")
+        XCTAssertEqual(moved.map(\.events), Array(0..<plan.count), "each call came before its event was posted, so before the button went down")
+        XCTAssertEqual(ax.pointer.warps, [ax.pointer.home], "the pointer went back")
+        XCTAssertFalse(moved.contains { $0.point == ax.pointer.home }, "the move back is not a flame point")
+    }
+
+    func testAScrollTellsTheFlameTheTargetBeforeTheWheelTurns() async {
+        ax.hitTest = { _ in nil }
+        _ = await screen.readTree()
+        let result = await run("scroll", ["direction": "down", "amount": 1.0])
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertEqual(moved.map(\.point), [DesktopPoint(x: -600, y: 350)])
+        XCTAssertEqual(moved.first?.events, 0, "told before the first pointer event")
     }
 }

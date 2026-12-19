@@ -45,6 +45,9 @@ package protocol DesktopAX: AnyObject {
     var ownAppInFront: Bool { get }
     func windows(of app: CaptureApp) -> [DesktopWindowInfo]
     func read(app: CaptureApp, window: DesktopWindowInfo, budget: CaptureReadBudget) -> DesktopRead?
+    /// The frames of the password fields in the window, found by walking it for secure text fields without building the tree. Nil when
+    /// the walk did not finish within `budget`, or a field has no position: the window may hold one that was not found.
+    func secureFields(in window: DesktopWindowInfo, budget: CaptureReadBudget) -> [DesktopRect]?
     /// The element's own fields, without children. Nil when the element is gone.
     func attributes(of element: DesktopElement) -> AXNode?
     func actions(of element: DesktopElement) -> [String]
@@ -59,6 +62,10 @@ package protocol DesktopAX: AnyObject {
     func focus(_ element: DesktopElement) -> Bool
     /// A PNG of the window, taken without writing a file. Nil when it cannot be captured.
     func screenshot(of window: DesktopWindowInfo, app: CaptureApp) -> Data?
+    /// The same, scaled to at most `longEdge` pixels on its long edge (the model's image limit).
+    func screenshot(of window: DesktopWindowInfo, app: CaptureApp, longEdge: Int) -> Data?
+    /// A 32 x 32 grey print of the window, for watching it change. Nil when it cannot be captured.
+    func pixelPrint(of window: DesktopWindowInfo, app: CaptureApp) -> DesktopPixelPrint?
     /// The element's children as the app lists them (AXChildren, or AXContents for a popup), live. Empty when it has none or is gone.
     func children(of element: DesktopElement) -> [DesktopElement]
     /// A boolean attribute such as AXSelected, AXDisclosing or AXExpanded. Nil when the element lacks it.
@@ -67,6 +74,8 @@ package protocol DesktopAX: AnyObject {
     func isFrontmost(_ app: CaptureApp) -> Bool
     /// The real pointer, for drags. Nil when the adapter cannot drive it.
     var pointerDriver: DesktopPointerDriver? { get }
+    /// The real pointer with events from another source, for the drag experiment. The default is `pointerDriver`.
+    func pointerDriver(source: DesktopDragVariant.Source) -> DesktopPointerDriver?
     /// Every window on every display, front window of the front app flagged. Nothing is filtered: the service applies the privacy rules.
     func allWindows() -> [DesktopWindowRef]
     func displays() -> [DesktopDisplay]
@@ -84,10 +93,16 @@ package protocol DesktopAX: AnyObject {
     func openMenuBarItem(_ item: DesktopMenuBarItem) -> DesktopElement?
     /// A PNG of one display, with these screen rectangles painted over. Nil when it cannot be captured.
     func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data?
+    /// The same, scaled to at most `longEdge` pixels on its long edge (the model's image limit).
+    func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect], longEdge: Int) -> Data?
     /// Brings the app to the front, showing it first when it is hidden.
     func activate(_ app: CaptureApp)
-    /// Key events for the whole system, for the two shortcuts the system handles itself (`DesktopSystemKeys`). Nil when the adapter cannot.
-    var systemKeyPoster: DesktopSystemKeyPoster? { get }
+    /// Key events and typed text for the whole system (the HID stream). Every key goes through it, to whatever app is in front. Nil when the adapter cannot.
+    var keyPoster: DesktopKeyPoster? { get }
+    /// The process that owns the top window at a screen point, found with the system-wide element. Nil when it is not known.
+    func topWindowOwner(at point: DesktopPoint) -> Int32?
+    /// Reads the output volume, for the answer of a volume key. Nil when the adapter cannot.
+    var volumeReader: DesktopVolumeReader? { get }
     /// The running processes with what choosing among several of one app needs.
     func processInfos() -> [DesktopProcessInfo]
     /// Why the last picture of a window or display failed, in a few words, or nil when it is not known.
@@ -98,18 +113,12 @@ package protocol DesktopAX: AnyObject {
     func window(containing element: DesktopElement) -> DesktopElement?
     /// Whether two handles name the same element. A live adapter hands out a new handle on every read, so identity is not enough there.
     func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool
-    /// Posts the key down and key up to the app's process only, never to the system-wide event stream. False when it could not post.
-    func post(_ stroke: DesktopKeyStroke, to app: CaptureApp) -> Bool
-    /// Types the text into the app's focused element as key events, to the app's process only. False when it could not post.
-    func typeText(_ text: String, to app: CaptureApp) -> Bool
     /// The element's frame in screen points, or a window's. Nil when it has no position or is gone.
     func frame(of element: DesktopElement) -> DesktopRect?
+    /// The frames of several elements at once, nil for one without a position or size.
+    func frames(of elements: [DesktopElement]) -> [DesktopRect?]
     /// The element of the app under a screen point (an accessibility hit test). Nil when there is none.
     func element(at point: DesktopPoint, in app: CaptureApp) -> DesktopElement?
-    /// Posts the mouse events to the app's process. `failed` when they could not be posted.
-    func post(_ events: [DesktopMouseEvent], to app: CaptureApp) -> DesktopMouseOutcome
-    /// Posts scroll wheel events over a screen point to the app's process.
-    func scroll(_ direction: DesktopScrollDirection, lines: Int, at point: DesktopPoint, to app: CaptureApp) -> DesktopMouseOutcome
     /// The whole text of the element, however long. Nil when it has none or cannot be read. A secure field is never read.
     func textContent(of element: DesktopElement) -> String?
     /// The selection or caret in UTF-16 units of `textContent`. Nil when the element does not say.
@@ -122,7 +131,49 @@ package protocol DesktopAX: AnyObject {
     func selectedText(of element: DesktopElement) -> String?
 }
 
+/// What pressing a key or typing text did.
+package enum DesktopKeyPost: Equatable {
+    case posted
+    /// The app could not be brought to the front, so nothing was posted: a key goes to whatever is in front.
+    case notFront
+    /// The poster refused, or the Mac has none.
+    case failed
+}
+
 extension DesktopAX {
+    /// How long a key waits for the app to come to the front.
+    package static var frontWait: TimeInterval { 0.5 }
+
+    /// Brings the app to the front and waits up to `frontWait` for it to be there. A key or typed text goes to the app in front, so
+    /// this runs before every one. True when the app is in front.
+    package func bringToFront(_ app: CaptureApp) -> Bool {
+        if isFrontmost(app) { return true }
+        activate(app)
+        var waited = 0.0
+        while waited < Self.frontWait {
+            if isFrontmost(app) { return true }
+            Thread.sleep(forTimeInterval: 0.05)
+            waited += 0.05
+        }
+        return isFrontmost(app)
+    }
+
+    /// Presses a key like a keyboard does: the app first comes to the front, then the key events go to the system.
+    package func pressKey(_ stroke: DesktopKeyStroke, in app: CaptureApp) -> DesktopKeyPost {
+        guard let poster = keyPoster else { return .failed }
+        guard bringToFront(app) else { return .notFront }
+        return poster.post(DesktopKeySequence.events(for: stroke)) ? .posted : .failed
+    }
+
+    /// Types text into the app's focused element as key events, after the app has come to the front.
+    package func typeKeys(_ text: String, in app: CaptureApp) -> DesktopKeyPost {
+        guard let poster = keyPoster else { return .failed }
+        guard bringToFront(app) else { return .notFront }
+        return poster.type(text) ? .posted : .failed
+    }
+
+    package func pixelPrint(of window: DesktopWindowInfo, app: CaptureApp) -> DesktopPixelPrint? { nil }
+    package func frames(of elements: [DesktopElement]) -> [DesktopRect?] { elements.map { frame(of: $0) } }
     package func textContent(of element: DesktopElement) -> String? { attributes(of: element)?.value }
     package func selectedRange(of element: DesktopElement) -> NSRange? { nil }
     package func setSelectedRange(_ range: NSRange, on element: DesktopElement) -> Bool { false }
@@ -132,7 +183,9 @@ extension DesktopAX {
     package func dateValue(of element: DesktopElement) -> Date? { nil }
     package func setDate(_ date: Date, on element: DesktopElement) -> Bool { false }
     package func sameElement(_ a: DesktopElement?, _ b: DesktopElement?) -> Bool { a === b }
-    package var systemKeyPoster: DesktopSystemKeyPoster? { nil }
+    package var keyPoster: DesktopKeyPoster? { nil }
+    package func topWindowOwner(at point: DesktopPoint) -> Int32? { nil }
+    package var volumeReader: DesktopVolumeReader? { nil }
     package var lastScreenshotProblem: String? { nil }
     package func processInfos() -> [DesktopProcessInfo] {
         let front = frontmostApp()
@@ -141,6 +194,7 @@ extension DesktopAX {
     package func frontmostApp() -> CaptureApp? { nil }
     package var ownAppInFront: Bool { false }
     package var pointerDriver: DesktopPointerDriver? { nil }
+    package func pointerDriver(source: DesktopDragVariant.Source) -> DesktopPointerDriver? { pointerDriver }
     package func allWindows() -> [DesktopWindowRef] { [] }
     package func displays() -> [DesktopDisplay] { [] }
     package func screenWindows() -> [DesktopWindowRef] { allWindows() }
@@ -151,6 +205,9 @@ extension DesktopAX {
     }
     package func openMenuBarItem(_ item: DesktopMenuBarItem) -> DesktopElement? { nil }
     package func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect]) -> Data? { nil }
+    package func screenshot(ofDisplay id: UInt32, blanking: [DesktopRect], longEdge: Int) -> Data? { screenshot(ofDisplay: id, blanking: blanking) }
+    package func screenshot(of window: DesktopWindowInfo, app: CaptureApp, longEdge: Int) -> Data? { screenshot(of: window, app: app) }
+    package func secureFields(in window: DesktopWindowInfo, budget: CaptureReadBudget) -> [DesktopRect]? { nil }
 }
 
 /// Nothing is reachable. Test mode uses it, so an automated run never touches the real screen.
@@ -175,12 +232,8 @@ package final class IdleDesktopAX: DesktopAX {
     package func isFrontmost(_ app: CaptureApp) -> Bool { false }
     package func activate(_ app: CaptureApp) {}
     package func focusedElement(of app: CaptureApp) -> DesktopElement? { nil }
-    package func post(_ stroke: DesktopKeyStroke, to app: CaptureApp) -> Bool { false }
-    package func typeText(_ text: String, to app: CaptureApp) -> Bool { false }
     package func frame(of element: DesktopElement) -> DesktopRect? { nil }
     package func element(at point: DesktopPoint, in app: CaptureApp) -> DesktopElement? { nil }
-    package func post(_ events: [DesktopMouseEvent], to app: CaptureApp) -> DesktopMouseOutcome { .failed }
-    package func scroll(_ direction: DesktopScrollDirection, lines: Int, at point: DesktopPoint, to app: CaptureApp) -> DesktopMouseOutcome { .failed }
 }
 
 /// What opening an address needs from the system, behind a protocol so tests can drive the service without a browser.
@@ -202,6 +255,12 @@ package protocol DesktopOpener: AnyObject {
     /// Loads the address in the front tab of the front window of the process `pid`, without opening a tab. False when the address did
     /// not reach exactly that process (it cannot be addressed by pid, the browser refused, or it has no window).
     func navigate(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool
+    /// Starts the browser (or asks the running one) with the address and these command line arguments, such as `--profile-directory=Profile 1`.
+    func open(_ url: URL, inBrowser bundleId: String, arguments: [String]) -> Bool
+}
+
+extension DesktopOpener {
+    package func open(_ url: URL, inBrowser bundleId: String, arguments: [String]) -> Bool { false }
 }
 
 package final class IdleDesktopOpener: DesktopOpener {
@@ -214,4 +273,57 @@ package final class IdleDesktopOpener: DesktopOpener {
     package func processes(ofBundle bundleId: String) -> [Int32] { [] }
     package func navigate(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool { false }
     package func openTab(_ url: URL, inBrowser bundleId: String, pid: Int32) -> Bool { false }
+}
+
+extension DesktopScreenFeed {
+    package func composeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], window png: Data, at window: DesktopRect) -> DesktopFrameShot? { nil }
+    package func newestFrameTime(display: UInt32) -> Date? { nil }
+    package func takeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], source: DesktopFrameSource) -> DesktopFrameShot? {
+        take(display: display, width: width, height: height, blanking: blanking).map { DesktopFrameShot(picture: $0) }
+    }
+}
+
+/// The live pictures of a display for the model: one stream that runs while a task runs, with a one-shot capture as the fallback. The
+/// Mac one is `LiveScreenFeed`.
+package protocol DesktopScreenFeed: AnyObject {
+    /// Screen Recording access is on.
+    var granted: Bool { get }
+    /// A JPEG of `display` at `width` x `height` pixels with the pointer, and `blanking` (pixel rects of that picture) painted black. Nil
+    /// when no picture could be taken.
+    func take(display: UInt32, width: Int, height: Int, blanking: [DesktopRect]) -> DesktopPicture?
+    /// The same picture with the grey print of the frame as it was painted, taken from the stream (`.stream`) or by a one-shot capture of
+    /// the display (`.oneShot`). Nil when that path has no complete frame. A feed that cannot make a print returns none, and the frame
+    /// is then trusted.
+    func takeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], source: DesktopFrameSource) -> DesktopFrameShot?
+    /// A frame of `display` (a one-shot capture) with the PNG picture of one window drawn into `window` (a pixel rect of the picture)
+    /// before `blanking` is painted. Nil when the feed cannot do it.
+    func composeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], window png: Data, at window: DesktopRect) -> DesktopFrameShot?
+    /// A JPEG of `rect` (global points) of `display` at its full resolution, at most `longEdge` pixels on its long edge, with `blanking`
+    /// (global points) painted black. Nil when no picture could be taken.
+    func takeRegion(display: UInt32, rect: DesktopRect, longEdge: Int, blanking: [DesktopRect]) -> DesktopPicture?
+    /// The pixels of `rect` (global points) of `display` as they are now, at the display's own resolution, by a one-shot capture. Nil when
+    /// no capture could be taken. A feed that cannot do it returns nil, and the drag check then says it cannot tell.
+    func takeCrop(display: UInt32, rect: DesktopRect) -> DesktopCrop?
+    /// The newest grey print of the display, for the settle wait. Nil when there is no frame yet.
+    func latestPrint(display: UInt32) -> DesktopPixelPrint?
+    /// When the newest stream frame of the display was captured. Nil when there is none, or when the feed cannot say: such a frame is
+    /// trusted, as a frame with no print is.
+    func newestFrameTime(display: UInt32) -> Date?
+    /// A task starts or ends: the stream starts or stops.
+    func taskStarted()
+    func taskEnded()
+    /// The ironpet windows that cover part of the display, as boxes in picture pixels, painted into the pictures this feed takes from now
+    /// on (a mid-grey box with the window's name). An empty list clears them.
+    func setCovered(_ boxes: [DesktopCoveredBox])
+    /// The image limit the stream is sized for. The stream's own size follows it; a picture is always drawn at the size it is asked for.
+    func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool)
+    /// The tiles of one whole picture as pictures of their own: crops of its pixels. Nil when the feed cannot cut.
+    func cut(_ picture: DesktopPicture, into tiles: [DesktopPictureTile]) -> [DesktopPicture]?
+}
+
+extension DesktopScreenFeed {
+    package func setCovered(_ boxes: [DesktopCoveredBox]) {}
+    package func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool) {}
+    package func cut(_ picture: DesktopPicture, into tiles: [DesktopPictureTile]) -> [DesktopPicture]? { nil }
+    package func takeCrop(display: UInt32, rect: DesktopRect) -> DesktopCrop? { nil }
 }

@@ -65,9 +65,9 @@ package protocol DesktopScreen: AnyObject {
     func reset()
     /// Reads the front window. Element ids stay the same for the whole request.
     func readTree() async -> DesktopTree
-    /// The text lines of a window, for watching a reply. Reads `app` (a name from an earlier read), or the app in front for nil. Nil
-    /// when the window cannot be read.
-    func readLines(app: String?) async -> DesktopLines?
+    /// One sample of the whole screen for a wait: a small grey print of the display, or the front window's elements when no picture can be
+    /// taken. Nil when nothing can be read.
+    func readChange() async -> DesktopChangeSnapshot?
     /// What `call` would touch, read before it runs.
     func target(of call: DesktopToolCall) async -> DesktopTarget
     /// Runs `call`. `approved` says the user already said yes, so the screen must not ask again. `ask` is how the screen asks for
@@ -88,6 +88,24 @@ package protocol DesktopScreen: AnyObject {
     func performForRule(_ call: DesktopToolCall, consent: @escaping @Sendable (DesktopApproval) -> Bool) async -> DesktopToolResult
     /// The request was stopped: a recording under way ends and its file is deleted.
     func cancelRecording()
+    /// Waits until the screen settles after a turn's actions (`DesktopSettle`), once per turn. A screen with no frames gives `.noSource`.
+    func settle(stopped: @escaping () -> Bool) async -> DesktopSettle.Result
+    /// The screen block of now: the text with the element list and the picture of the display that holds the front window. `after` is
+    /// how the settle ended, nil for the first request of a task. `tree` is the fresh read of the front window.
+    func screenBlock(after: DesktopSettle.Outcome?, tree: DesktopTree) async -> DesktopScreenBlock
+    /// The front app, window and tree lines of now, for the line that says what a step changed. `print` is the settle's print.
+    func frontState(tree: DesktopTree, print: DesktopPixelPrint?) async -> DesktopStepChange.State
+    /// An action of the task finished at `time`. A picture taken after it must be newer than this.
+    func actionFinished(at time: Date)
+    /// The working region goes: a redirect replaced the task (part AY).
+    func clearWorkingRegion()
+    /// The image limit of the model that reads the next picture, and whether a very large display may be cut in tiles (part AZ).
+    func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool)
+}
+
+extension DesktopScreen {
+    package func clearWorkingRegion() {}
+    package func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool) {}
 }
 
 package enum DesktopFoundControl: Equatable {
@@ -110,6 +128,17 @@ package struct DesktopFrontProbe: Equatable {
 }
 
 extension DesktopScreen {
+    package func settle(stopped: @escaping () -> Bool) async -> DesktopSettle.Result {
+        DesktopSettle.Result(outcome: .noSource, first: nil, last: nil, elapsed: 0)
+    }
+    package func screenBlock(after: DesktopSettle.Outcome?, tree: DesktopTree) async -> DesktopScreenBlock {
+        DesktopScreenBlock(text: (after == nil ? "Screen:\n" : "New screen:\n") + tree.shown)
+    }
+    package func frontState(tree: DesktopTree, print: DesktopPixelPrint?) async -> DesktopStepChange.State {
+        DesktopStepChange.State(app: "", window: "", lines: tree.shown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init), print: print)
+    }
+    package func readChange() async -> DesktopChangeSnapshot? { nil }
+    package func actionFinished(at time: Date) {}
     /// The request ended. A screen that opened something (a menu) closes it.
     package func finish() async {}
     package func userTookMouse() {}

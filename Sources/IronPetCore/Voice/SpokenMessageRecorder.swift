@@ -5,8 +5,10 @@ import IronPetKit
 /// microphone cuts at short pauses are collected into one message, which ends after `endPauseSeconds` without speech or on a
 /// second press of the shortcut. The utterances are transcribed, joined and handed to `onMessage`, which sends them to the
 /// chat like typed text. The microphone stays open while the reply is written and read aloud, with echo cancellation on, so
-/// the user can talk over the pet: the reading stops, the rest of the reply is dropped and what the user says is the next
-/// message. The conversation goes on until Esc, the pill's button, a failed turn, or a call ends it. Silence never ends it.
+/// the user can talk over the pet: any sound pauses the reading, and it continues when the sound turns out to hold no real word
+/// (`VoiceGate`, which only reads a transcript that holds a real word, `TranscriptCleanup.hasWords`). A request stops the reading,
+/// drops the rest of the reply, and what the user says is the next message. A message with no real word, or one the gate calls
+/// noise, is not sent. The conversation goes on until Esc, the pill's button, a failed turn, or a call ends it. Silence never ends it.
 @MainActor
 package final class SpokenMessageRecorder: ObservableObject {
     package enum State: String { case idle, listening, transcribing, waiting }
@@ -23,8 +25,18 @@ package final class SpokenMessageRecorder: ObservableObject {
     package var quietReason: () -> String? = { nil }
     /// Whether the pet is reading a reply aloud.
     package var isSpeaking: () -> Bool = { false }
-    /// Stops the reading and drops every sentence still queued, so the user's speech cuts in. The Mac one is `SpeechPlayer.stop()`.
+    /// Stops the reading and drops every sentence still queued, so the user's words cut in. The Mac one is `SpeechPlayer.stop()`.
     package var stopSpeech: () -> Void = {}
+    /// Holds the reading while a sound is checked for words. The Mac one is `SpeechPlayer.pause()`.
+    package var pauseSpeech: () -> Void = {}
+    /// Continues a held reading. The Mac one is `SpeechPlayer.resume()`.
+    package var resumeSpeech: () -> Void = {}
+    /// The on-device classifier that tells a request from noise. Without a model, any real word counts as a request.
+    package var voiceGate = VoiceGate()
+    /// Called with every decision of the gate: a held reply that stopped or went on, a message that was sent or dropped. A clip that
+    /// a newer one replaced reports nothing.
+    package var onGateDecision: (VoiceGateDecision) -> Void = { _ in }
+    package var now: () -> Date = { Date() }
     /// Whether the microphone may be used. The Mac one asks the system.
     package var microphoneAllowed: () async -> Bool = { false }
     package var makeMic: () -> ConversationListening = { UnsupportedConversationMic() }
@@ -79,6 +91,15 @@ package final class SpokenMessageRecorder: ObservableObject {
     /// reaches the chat while the turn runs and is queued there like typed text.
     private var turnPending = false
     private var userSpeaking = false
+    /// The reply is paused until the sound heard is known to hold a word or not.
+    private var holding = false
+    /// Bumped whenever a hold ends, so a transcription of an older hold does not touch the reply.
+    private var holdToken = 0
+    /// Clips of the current hold whose transcript is still awaited.
+    private var pendingChecks = 0
+    /// How often the current reply paused itself for a sound with no words, capped by `DesktopVoiceCut.selfPauseLimit`.
+    private var replyPauses = 0
+    private var wasSpeaking = false
     private let idleLevels = LevelBuffer()
 
     package init() {}
@@ -218,14 +239,76 @@ package final class SpokenMessageRecorder: ObservableObject {
     }
 
     /// The pet started or stopped reading aloud. The microphone raises its bar for speech while the pet reads. If the user is
-    /// already talking when the pet starts, the pet stops: the user has the floor.
+    /// already talking when the pet starts, the reading pauses until the sound is known to hold a word or not.
     package func speechEnded() {
-        guard state == .listening else { return }
         let speaking = isSpeaking()
-        if speaking, userSpeaking { return stopSpeech() }
+        let newReply = speaking && !wasSpeaking
+        wasSpeaking = speaking
+        if newReply { replyPauses = 0 }
+        guard state == .listening else { return }
+        if speaking, userSpeaking { return holdSpeech() }
         mic?.playback = speaking
         // The idle limit counts quiet time, not the time the pet spends reading.
         if speaking { idleWatch?.cancel() } else { armIdle() }
+    }
+
+    /// Pauses the reading for the sound being heard, unless this reply already paused itself `selfPauseLimit` times for nothing.
+    private func holdSpeech() {
+        guard VoiceBargeIn.mayHold(pauses: replyPauses, holding: holding) else { return }
+        replyPauses += 1
+        holding = true
+        pendingChecks = 0
+        pauseSpeech()
+    }
+
+    /// Ends the hold. `resume` lets the reading go on. A stop or a finished conversation passes false or true as fits.
+    private func releaseHold(resume: Bool) {
+        guard holding else { return }
+        holding = false
+        holdToken += 1
+        pendingChecks = 0
+        if resume { resumeSpeech() }
+    }
+
+    /// The sound held the reading and had no word: the reading goes on and listening as before.
+    private func resumeAfterNoise() {
+        releaseHold(resume: true)
+        mic?.playback = isSpeaking()
+        let sendNow = sendOnUtterance
+        sendOnUtterance = false
+        if !utterances.isEmpty {
+            if sendNow { send() } else if !userSpeaking { armEndPause() }
+        } else if !userSpeaking {
+            armIdle()
+        }
+    }
+
+    /// Waits for what a clip said while the reading is held. A real word stops the reading, anything else lets it go on.
+    private func checkHeld(_ clip: StreamedClip) {
+        pendingChecks += 1
+        let token = holdToken
+        let current = generation
+        Task { [weak self] in
+            let text = try? await clip.text()
+            let stops: Bool
+            var verdict: VoiceGateVerdict?
+            if let self, let text { verdict = await voiceGate.verdict(text); stops = VoiceBargeIn.gatedStops(verdictStopsReply: verdict?.stopsReply ?? false) } else { stops = false }
+            guard let self, current == generation, token == holdToken, holding, state == .listening else { return }
+            pendingChecks -= 1
+            if let text, let verdict {
+                onGateDecision(VoiceGateDecision(at: now(), source: .voiceMode, text: text, verdict: verdict, outcome: stops ? .replyStopped : .replyResumed))
+            }
+            if stops {
+                releaseHold(resume: false)
+                stopSpeech()
+                mic?.playback = false
+                if sendOnUtterance { send() } else if !userSpeaking { armEndPause() }
+            } else {
+                clip.cancel()
+                utterances.removeAll { $0 === clip }
+                if pendingChecks == 0, !userSpeaking { resumeAfterNoise() }
+            }
+        }
     }
 
     private func resume() {
@@ -244,6 +327,7 @@ package final class SpokenMessageRecorder: ObservableObject {
         if starting { endRequested = true }
         guard state != .idle else { return }
         generation += 1
+        releaseHold(resume: true)
         work?.cancel()
         work = nil
         finish()
@@ -262,6 +346,7 @@ package final class SpokenMessageRecorder: ObservableObject {
     }
 
     private func finish() {
+        releaseHold(resume: true)
         endPause?.cancel()
         idleWatch?.cancel()
         idleLimit = nil
@@ -281,7 +366,7 @@ package final class SpokenMessageRecorder: ObservableObject {
         switch event {
         case .speechStarted:
             // The microphone only reports speech over the pet's voice when it is loud and long enough to be the user.
-            if isSpeaking() { stopSpeech() }
+            if isSpeaking() { holdSpeech() }
             mic?.playback = false
             userSpeaking = true
             endPause?.cancel()
@@ -293,7 +378,9 @@ package final class SpokenMessageRecorder: ObservableObject {
             userSpeaking = false
             // After a piece cut at the very end the rest can be empty: nothing to send to the server.
             if wav != WAV.encode([]) { currentClip().add(wav) }
+            let clip = openClip
             openClip = nil
+            if holding, let clip { return checkHeld(clip) }
             if sendOnUtterance { send() } else { armEndPause() }
         case .discarded:
             userSpeaking = false
@@ -301,6 +388,10 @@ package final class SpokenMessageRecorder: ObservableObject {
                 clip.cancel()
                 utterances.removeAll { $0 === clip }
                 openClip = nil
+            }
+            if holding {
+                if pendingChecks == 0 { resumeAfterNoise() }
+                return
             }
             let sendNow = sendOnUtterance
             sendOnUtterance = false
@@ -336,6 +427,9 @@ package final class SpokenMessageRecorder: ObservableObject {
         utterances = []
         openClip = nil
         sendOnUtterance = false
+        // A hold still open is decided by the whole message below.
+        let wasHolding = holding
+        releaseHold(resume: false)
         // The microphone closes now: the message is complete, and nothing more is heard while it is transcribed.
         mic?.stop()
         mic = nil
@@ -351,19 +445,39 @@ package final class SpokenMessageRecorder: ObservableObject {
                 }
             } catch is CancellationError {
                 clips.forEach { $0.cancel() }
+                if wasHolding { resumeSpeech() }
                 return
             } catch {
                 clips.forEach { $0.cancel() }
                 guard current == generation else { return }
+                if wasHolding { resumeSpeech() }
                 onFailure("Could not transcribe what you said: \(error.localizedDescription)")
                 return finish()
             }
             guard current == generation else { return }
             work = nil
             let text = parts.joined(separator: " ")
-            guard !text.isEmpty else {
-                onFailure("I didn't catch that.")
-                return finish()
+            // A held reply stops for a request and goes on otherwise. Without a held reply, only clear noise is dropped.
+            let sent: Bool
+            let verdict = await voiceGate.verdict(text)
+            if wasHolding { sent = verdict.stopsReply } else { sent = verdict.sends }
+            guard current == generation else {
+                if wasHolding { resumeSpeech() }
+                return
+            }
+            let outcome: VoiceGateDecision.Outcome = wasHolding ? (sent ? .replyStopped : .replyResumed) : (sent ? .sent : .dropped)
+            onGateDecision(VoiceGateDecision(at: now(), source: .voiceMode, text: text, verdict: verdict, outcome: outcome))
+            if wasHolding { if sent { stopSpeech() } else { resumeSpeech() } }
+            // The reply used its pauses before this speech began, so no hold was open: a request still stops the reading.
+            else if sent, verdict.stopsReply, isSpeaking() { stopSpeech() }
+            guard sent else {
+                // Noise, a cough or a filler: nothing to send and nothing to say. Listening goes on.
+                if endsAfterMessage {
+                    onFailure("I didn't catch that.")
+                    return finish()
+                }
+                state = .waiting
+                return resume()
             }
             heard = text
             state = .waiting

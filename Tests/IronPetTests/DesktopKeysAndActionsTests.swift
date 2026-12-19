@@ -172,6 +172,43 @@ final class DesktopKeysAndActionsTests: XCTestCase {
         XCTAssertEqual(records.map(\.outcome), [.failed])
     }
 
+    // MARK: Part L, keys through the system
+
+    func testAKeyThatCannotBringTheAppToTheFrontPostsNothing() async {
+        ax.frontmost = false
+        ax.activationWorks = false
+        let message = await failure("desktop_key", ["app": "Notes", "key": "cmd+t"])
+        XCTAssertEqual(message, "could not bring Notes to the front to press the key.")
+        XCTAssertTrue(ax.posted.isEmpty)
+        XCTAssertEqual(records.map(\.outcome), [.refused])
+    }
+
+    func testAKeyInTheFrontAppGoesToThePosterAsTheFullSequence() async throws {
+        let poster = FakePoster()
+        ax.keyPoster = poster
+        let out = try await value("desktop_key", ["app": "Notes", "key": "cmd+shift+t"])
+        XCTAssertEqual(out["app"] as? String, "Notes")
+        XCTAssertEqual(poster.sent.first?.map(\.keyCode), [55, 56, 17, 17, 56, 55])
+        XCTAssertTrue(poster.sent.first?.allSatisfy { $0.marker == DesktopInputGuard.ownEventMarker } ?? false)
+    }
+
+    func testCmdTabSetsTheSwitchPendingAndNamesTheSystem() async throws {
+        let poster = FakePoster()
+        ax.keyPoster = poster
+        let out = try await value("desktop_key", ["app": "Notes", "key": "cmd+tab"])
+        XCTAssertEqual(poster.sent.first?.map(\.keyCode), [55, 48, 48, 55])
+        XCTAssertEqual(out["note"] as? String, DesktopSystemKeys.afterNote)
+    }
+
+    func testTypedTextWaitsForTheAppToBeInFront() async {
+        ax.frontmost = false
+        ax.activationWorks = false
+        let result = await service.typeFocused(app: "Notes", text: "hello")
+        guard case .failure(let failure) = result else { return XCTFail("expected a failure") }
+        XCTAssertTrue(failure.message.contains("could not be typed"), failure.message)
+        XCTAssertTrue(ax.typed.isEmpty)
+    }
+
     // MARK: S2 approval by context
 
     func testReturnAsksWhenTheFocusedElementOrWindowSaysSend() async throws {
@@ -308,11 +345,11 @@ final class DesktopKeysAndActionsTests: XCTestCase {
     func testKeysAreRefusedInExcludedAppsPasswordManagersPausedCaptureAndPrivateWindows() async throws {
         privacy.setExcluded(["Notes"])
         var message = await failure("desktop_key", ["app": "Notes", "key": "tab"])
-        XCTAssertTrue(message.contains("does not read or act on Notes"), message)
+        XCTAssertTrue(message.contains("Notes is excluded in Settings > Screen."), message)
         privacy.setExcluded([])
         ax.app = CaptureApp(bundleId: "com.example.1password", name: "Vault", pid: 9)
         message = await failure("desktop_key", ["app": "Vault", "key": "tab"])
-        XCTAssertTrue(message.contains("deny list"), message)
+        XCTAssertTrue(message.contains("Vault is a password manager"), message)
         ax.app = CaptureApp(bundleId: "com.example.notes", name: "Notes", pid: 4242)
         privacy.pause(for: 60)
         message = await failure("desktop_key", ["app": "Notes", "key": "tab"])
@@ -384,6 +421,35 @@ final class DesktopKeysAndActionsTests: XCTestCase {
         XCTAssertEqual(records[0].name, "https://example.com/path?q=1")
     }
 
+    // S94
+    private func useLocalState(_ json: String?) {
+        var deps = service.deps
+        deps.readFile = { path in path == "Library/Application Support/Google/Chrome/Local State" ? json.map { Data($0.utf8) } : nil }
+        service = DesktopService(deps)
+    }
+
+    func testOpenURLWithAProfileStartsChromeWithThatProfileDirectory() async throws {
+        useLocalState(#"{"profile":{"info_cache":{"Default":{"name":"Aleksandar"},"Profile 1":{"name":"Work"}}}}"#)
+        let out = try await value("desktop_open_url", ["url": "https://youtube.com", "browser": "Google Chrome", "profile": "Work"])
+        XCTAssertEqual(opener.withArguments.count, 1)
+        XCTAssertEqual(opener.withArguments[0].bundleId, "com.google.Chrome")
+        XCTAssertEqual(opener.withArguments[0].arguments, ["--profile-directory=Profile 1", "https://youtube.com"])
+        XCTAssertEqual(out["message"] as? String, "Opened https://youtube.com/ in Google Chrome, profile Work.")
+        XCTAssertTrue(opener.opened.isEmpty)
+    }
+
+    func testAProfileNeedsReadableLocalStateAndAChromiumBrowser() async throws {
+        useLocalState(nil)
+        let unreadable = await failure("desktop_open_url", ["url": "https://youtube.com", "browser": "Google Chrome", "profile": "Work"])
+        XCTAssertTrue(unreadable.contains("profile button"), unreadable)
+        useLocalState(#"{"profile":{"info_cache":{"Default":{"name":"Aleksandar"}}}}"#)
+        let unknown = await failure("desktop_open_url", ["url": "https://youtube.com", "browser": "Google Chrome", "profile": "School"])
+        XCTAssertTrue(unknown.contains("Aleksandar"), unknown)
+        let safari = await failure("desktop_open_url", ["url": "https://youtube.com", "browser": "Safari", "profile": "Work"])
+        XCTAssertTrue(safari.contains("no profile argument"), safari)
+        XCTAssertTrue(opener.withArguments.isEmpty)
+    }
+
     func testTabCurrentNavigatesTheFrontTabWithoutOpeningANewOne() async throws {
         opener.front = "com.google.Chrome"
         let out = try await value("desktop_open_url", ["url": "https://example.com/next", "tab": "current"])
@@ -429,9 +495,9 @@ final class DesktopKeysAndActionsTests: XCTestCase {
         var message = await failure("desktop_open_url", ["url": "https://good.example.com@evil.example.net/"])
         XCTAssertTrue(message.contains("user name"), message)
         message = await failure("desktop_open_url", ["url": "https://my.1password.com/vaults"])
-        XCTAssertTrue(message.contains("deny list"), message)
+        XCTAssertTrue(message.contains("password manager site"), message)
         message = await failure("desktop_open_url", ["url": "https://pass.proton.me"])
-        XCTAssertTrue(message.contains("deny list"), message)
+        XCTAssertTrue(message.contains("password manager site"), message)
         XCTAssertTrue(opener.opened.isEmpty)
     }
 

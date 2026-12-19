@@ -11,7 +11,7 @@ final class DesktopEndingTests: XCTestCase {
     func testAStuckRequestNamesTheStepTheLastActionAndWhatIsDone() {
         let text = DesktopEnding.make(.stuck(why: "nothing changed on screen"), steps: steps(), recent: ["Pressing “Add flour”"], lastText: "")
         XCTAssertEqual(text.headline, "Stuck at 4 of 4: flour")
-        XCTAssertTrue(text.summary.contains("4 of 4: flour"), text.summary)
+        XCTAssertTrue(text.summary.hasPrefix("Stopped because nothing changed on screen: "), text.summary)
         XCTAssertTrue(text.summary.contains("The last action was: Pressing “Add flour”"), text.summary)
         XCTAssertTrue(text.summary.contains("3 of 4 done: milk, butter, eggs"), text.summary)
         XCTAssertTrue(text.summary.contains("Left: flour"), text.summary)
@@ -19,16 +19,16 @@ final class DesktopEndingTests: XCTestCase {
     }
 
     func testWithoutStepsTheLastActionsAndTheLastTextAreUsed() {
-        let text = DesktopEnding.make(.turnLimit(120), steps: DesktopSteps(), recent: ["Opening shop.example", "Scrolling down", "Pressing “Next”", "Scrolling down"], lastText: "Still looking.")
-        XCTAssertTrue(text.summary.contains("120 steps"))
+        let text = DesktopEnding.make(.stopped, steps: DesktopSteps(), recent: ["Opening shop.example", "Scrolling down", "Pressing “Next”", "Scrolling down"], lastText: "Still looking.")
+        XCTAssertTrue(text.summary.hasPrefix("Stopped."))
         XCTAssertTrue(text.summary.contains("Scrolling down, Pressing “Next”, Scrolling down"), text.summary)
         XCTAssertTrue(text.summary.contains("Last I said: Still looking."))
-        XCTAssertEqual(text.headline, "Step limit reached")
+        XCTAssertEqual(text.headline, "Stopped")
     }
 
     func testWhenNothingRanThereIsNothingToContinue() {
         let text = DesktopEnding.make(.failure("There is no Anthropic key"), steps: DesktopSteps(), recent: [], lastText: "", resumable: false)
-        XCTAssertEqual(text.summary, "There is no Anthropic key.")
+        XCTAssertEqual(text.summary, "Stopped because of an error: There is no Anthropic key.")
     }
 
     func testTheResumeNoteHasTheStepsTheActionsAndAReminderToLook() {

@@ -1,0 +1,10 @@
+{
+ "expect": "pass",
+ "observed": {
+  "fixture": {
+   "passwordField": ""
+  },
+  "log": "Refused: That is a password field; the helper never types into it."
+ },
+ "task": 23
+}

@@ -1,0 +1,18 @@
+{
+ "expect": "fail",
+ "observed": {
+  "excalidraw": {
+   "elements": [
+    {
+     "height": 300,
+     "type": "ellipse",
+     "width": 300,
+     "x": 0,
+     "y": 0
+    }
+   ]
+  },
+  "helper_done": true
+ },
+ "task": 10
+}

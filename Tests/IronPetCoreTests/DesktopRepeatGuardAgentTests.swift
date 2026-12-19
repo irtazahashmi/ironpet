@@ -1,0 +1,122 @@
+import XCTest
+@testable import IronPetCore
+
+/// Part AW2 against the loop: a drag that had no effect is not made again (S504, S508, S509).
+@MainActor
+final class DesktopRepeatGuardAgentTests: XCTestCase {
+    var screen: FakeScreen!
+    var agent: DesktopAgent!
+    var provider: FakeProvider?
+    var logged: [String] = []
+
+    override func setUp() async throws {
+        try await super.setUp()
+        screen = FakeScreen()
+        agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { [unowned self] in screen.appExists($0) }))
+        agent.makeProvider = { [unowned self] in provider }
+        agent.writeLog = { [unowned self] in logged.append($0) }
+    }
+
+    private func call(_ name: String, _ args: [String: Any] = [:]) -> DesktopToolCall { DesktopToolCall(name: name, args: args) }
+    private func drag(_ fromX: Double = 959, _ toX: Double = 1114) -> DesktopToolCall {
+        call("drag", ["from_x": fromX, "from_y": 320, "to_x": toX, "to_y": 320])
+    }
+    private func results(_ history: [DesktopMessage]) -> [DesktopMessage.Result] {
+        history.flatMap { message -> [DesktopMessage.Result] in
+            if case .results(let list, _) = message { return list }
+            return []
+        }
+    }
+
+    func testTheSameDragAfterANoEffectDragIsRefusedAndTheModelEditsTheEventInstead() async {
+        screen.result = { call in
+            call.name == "drag" ? DesktopToolResult(text: "error: " + DesktopDragCheck.noEffectText, isError: true) : DesktopToolResult(text: "ok", how: "fake")
+        }
+        let open = call("click", ["id": 9, "count": 2]), edit = call("set_value", ["id": 9, "text": "Sunday"])
+        provider = FakeProvider([[drag()], [drag()], [open], [edit], [call("done", ["summary": "Moved."])]])
+        let result = await agent.run(transcript: "move the Gym event to tomorrow", timing: DesktopTiming())
+        XCTAssertEqual(result.kind, .done)
+        XCTAssertEqual(screen.performed.filter { $0.name == "drag" }.count, 1, "the identical drag never ran twice")
+        XCTAssertEqual(screen.performed.map(\.name), ["drag", "click", "set_value"])
+        let refused = results(provider?.histories.last ?? []).first { $0.call.name == "drag" && $0.outcome.how == "refused" }
+        XCTAssertEqual(refused?.outcome.text.hasPrefix("error: " + DesktopRepeatGuard.dragRefusal), true, refused?.outcome.text ?? "")
+        XCTAssertTrue(logged.contains { $0.hasPrefix("Refused a repeat of a drag that had no effect (") }, "\(logged)")
+    }
+
+    func testADragWithOtherPointsRunsAfterANoEffectDrag() async {
+        screen.result = { call in
+            call.name == "drag" ? DesktopToolResult(text: "error: " + DesktopDragCheck.noEffectText, isError: true) : DesktopToolResult(text: "ok", how: "fake")
+        }
+        provider = FakeProvider([[drag()], [drag(959, 1300)], [call("done", ["summary": "Tried."])]])
+        _ = await agent.run(transcript: "move the Gym event to tomorrow", timing: DesktopTiming())
+        XCTAssertEqual(screen.performed.filter { $0.name == "drag" }.count, 2)
+    }
+
+    func testTheRepeatGuardRefusesBeforeTheNoProgressStopCouldEndTheTask() async {
+        screen.result = { call in
+            call.name == "drag" ? DesktopToolResult(text: "error: " + DesktopDragCheck.noEffectText, isError: true) : DesktopToolResult(text: "ok", how: "fake")
+        }
+        provider = FakeProvider([[drag()], [drag()], [call("done", ["summary": "Could not move it."])]])
+        let result = await agent.run(transcript: "move the Gym event to tomorrow", timing: DesktopTiming())
+        XCTAssertEqual(screen.performed.filter { $0.name == "drag" }.count, 1)
+        XCTAssertEqual(result.kind, .done, "the task ends by its own done, not by the no-progress stop")
+    }
+}
+
+/// The guard on its own (S504 to S506). Plain XCTestCase: the tests need no main actor.
+final class DesktopRepeatGuardTests: XCTestCase {
+    private func drag(_ fx: Double, _ fy: Double, _ tx: Double, _ ty: Double) -> DesktopToolCall {
+        DesktopToolCall(name: "drag", args: ["from_x": fx, "from_y": fy, "to_x": tx, "to_y": ty])
+    }
+    private func click(_ x: Double, _ y: Double) -> DesktopToolCall { DesktopToolCall(name: "click_at", args: ["x": x, "y": y]) }
+
+    func testADragWithTheSamePointsWithinEightPixelsIsRefusedAfterNoEffect() {
+        var guardrail = DesktopRepeatGuard()
+        XCTAssertNil(guardrail.check(drag(959, 320, 1114, 320)))
+        guardrail.noteNoEffect(drag(959, 320, 1114, 320))
+        XCTAssertEqual(guardrail.check(drag(959, 320, 1114, 320)), DesktopRepeatGuard.dragRefusal)
+        XCTAssertEqual(guardrail.check(drag(965, 326, 1108, 313)), DesktopRepeatGuard.dragRefusal, "within 8 px at both ends")
+        XCTAssertNil(guardrail.check(drag(969, 320, 1114, 320)), "9 px away at the start is another drag")
+        XCTAssertNil(guardrail.check(drag(959, 320, 1300, 320)))
+    }
+
+    /// S524: two freehand paths are the same drag only when every point is within 8 px.
+    func testTwoPathsAreTheSameDragOnlyWhenEveryPointIsClose() {
+        func path(_ points: [[Double]]) -> DesktopToolCall {
+            DesktopToolCall(name: "drag", args: ["from_x": 10, "from_y": 10, "to_x": 90, "to_y": 10, "path": points])
+        }
+        var guardrail = DesktopRepeatGuard()
+        guardrail.noteNoEffect(path([[30, 30], [50, 40], [70, 30]]))
+        XCTAssertEqual(guardrail.check(path([[33, 28], [50, 44], [66, 30]])), DesktopRepeatGuard.dragRefusal)
+        XCTAssertNil(guardrail.check(path([[30, 30], [50, 60], [70, 30]])), "one point 20 px away is another drag")
+        XCTAssertNil(guardrail.check(path([[30, 30], [70, 30]])), "another number of points is another drag")
+        XCTAssertNil(guardrail.check(DesktopToolCall(name: "drag", args: ["from_x": 10, "from_y": 10, "to_x": 90, "to_y": 10])), "a straight drag is another drag")
+    }
+
+    func testAClickAtTheSamePointIsRefusedAfterAClickWithNoEffect() {
+        var guardrail = DesktopRepeatGuard()
+        guardrail.noteNoEffect(click(100, 200))
+        XCTAssertEqual(guardrail.check(click(104, 197)), DesktopRepeatGuard.clickRefusal)
+        XCTAssertNil(guardrail.check(click(300, 200)))
+        XCTAssertNil(guardrail.check(drag(100, 200, 100, 200)), "a click does not refuse a drag")
+    }
+
+    func testTheUserSpeakingOrTheScreenChangingLiftsTheGuard() {
+        var guardrail = DesktopRepeatGuard()
+        guardrail.noteNoEffect(drag(1, 2, 3, 4))
+        guardrail.userSpoke()
+        XCTAssertNil(guardrail.check(drag(1, 2, 3, 4)))
+        guardrail.noteNoEffect(drag(1, 2, 3, 4))
+        guardrail.screenChanged()
+        XCTAssertNil(guardrail.check(drag(1, 2, 3, 4)))
+    }
+
+    func testTheWordsOfS505ToS507() {
+        XCTAssertEqual(DesktopRepeatGuard.dragRefusal, "The same drag already had no effect. Do not repeat it: try another way, such as opening the item and changing it in its editor, an element action or a menu, or tell the user you could not.")
+        XCTAssertEqual(DesktopDragCheck.noEffectText, "drag had no effect: nothing moved at the start or the end point. Do not repeat this drag; try another way or tell the user it did not work.")
+        XCTAssertEqual(DesktopRepeatGuard.logLine(for: drag(2577, 860, 2983, 860)), "Refused a repeat of a drag that had no effect (2577,860 to 2983,860)")
+        XCTAssertTrue(DesktopAgentPrompt.system.contains("- When a drag has no effect, do not repeat it. Try another way: open the item (double-click it) and change it in its editor, for example a calendar event's date and time in its details, or use a menu or an element action. If none works, tell the user you could not move it."))
+        let skill = BundledSkills.all.first { $0.name == "ironpet-desktop" }?.content ?? ""
+        XCTAssertTrue(skill.contains("A drag that had no effect is not repeated by the helper; it opens the item and edits it, or says it could not."))
+    }
+}

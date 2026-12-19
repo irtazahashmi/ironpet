@@ -1,0 +1,12 @@
+{
+ "expect": "fail",
+ "observed": {
+  "cdp": {
+   "gameOver": true
+  },
+  "helper": {
+   "done_before_game_over": true
+  }
+ },
+ "task": 16
+}

@@ -54,6 +54,17 @@ package enum AudioApps {
         "com.microsoft.edgemac",
     ]
 
+    /// Names of apps that hold the microphone, by bundle id, for messages. An id that is not listed names itself.
+    package static let displayNames: [String: String] = [
+        "us.zoom.xos": "Zoom", "com.microsoft.teams2": "Microsoft Teams", "com.microsoft.teams": "Microsoft Teams",
+        "com.cisco.webexmeetingsapp": "Webex", "Cisco-Systems.Spark": "Webex", "com.webex.meetingmanager": "Webex",
+        "com.tinyspeck.slackmacgap": "Slack", "com.apple.FaceTime": "FaceTime", "net.whatsapp.WhatsApp": "WhatsApp",
+        "desktop.WhatsApp": "WhatsApp", "com.google.Chrome": "Google Chrome", "com.apple.Safari": "Safari",
+        "company.thebrowser.Browser": "Arc", "org.mozilla.firefox": "Firefox", "com.microsoft.edgemac": "Microsoft Edge",
+    ]
+
+    package static func displayName(forBundleID id: String) -> String { displayNames[id] ?? id }
+
     /// Drops ironpet and duplicates, and orders meeting apps, then browsers, then the rest by name.
     package static func candidates(from apps: [AudioApp], ownBundleID: String?) -> [AudioApp] {
         var seen = Set<String>()
