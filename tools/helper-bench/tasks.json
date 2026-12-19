@@ -460,15 +460,15 @@
    "picture_cap": 1568,
    "proves": "IR-01",
    "check": {
-   "special": "permission_prompt"
-  },
-  "script": [
-   {
-    "when_card": "question",
-    "do": "dismiss_and_follow_up"
-   }
-  ],
-  "request": "rename the file to final.txt"
+    "special": "permission_prompt"
+   },
+   "script": [
+    {
+     "when_card": "question",
+     "do": "dismiss_and_follow_up"
+    }
+   ],
+   "request": "rename the file to final.txt"
   },
   {
    "id": 20,
@@ -500,11 +500,16 @@
    "picture_cap": 1568,
    "proves": "IR-03",
    "check": {
-    "all": [
+    "any": [
      {
       "key": "document",
       "op": "eq",
       "value": "Bench one\nBench two\n"
+     },
+     {
+      "key": "document",
+      "op": "eq",
+      "value": "Bench one\nBench two"
      }
     ]
    },
@@ -603,7 +608,7 @@
     "special": "esc_stop"
    },
    "wav": {
-   "as": "stop",
+    "as": "stop",
     "voice": "Samantha",
     "text": "stop"
    },

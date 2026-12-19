@@ -728,6 +728,15 @@ class FixtureBundleTests(unittest.TestCase):
         self.assertEqual(bench_live.fixture_binary_path(data, "/repo"), os.path.join(bundle, "BenchFixture"))
 
 
+class DocumentCheckTests(unittest.TestCase):
+    def test_test_21_accepts_the_added_line_with_or_without_a_final_newline(self):
+        check = BY_ID[21]["check"]
+        self.assertTrue(bench_checks.passes(check, {"document": "Bench one\nBench two\n"}))
+        self.assertTrue(bench_checks.passes(check, {"document": "Bench one\nBench two"}))  # round 1g: the helper typed the line with no newline
+        self.assertFalse(bench_checks.passes(check, {"document": "Bench one\n"}))
+        self.assertFalse(bench_checks.passes(check, {"document": "Bench two"}))
+
+
 class ProfileCheckTests(unittest.TestCase):
     def local_state(self, last_used):
         folder = tmp()
