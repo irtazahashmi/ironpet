@@ -141,6 +141,25 @@ final class DesktopStepHangTests: XCTestCase {
         _ = await task?.value
     }
 
+    // MARK: A stop reaches the model request in flight
+
+    /// Round 1f of the bench: a stop left the helper running for 1.6 to 2.2 s, the time of the model response in flight. The request ran in
+    /// a task of its own, so cancelling the run never reached it.
+    func testAStopEndsATaskWhoseModelRequestIsInFlightAtOnce() async {
+        let slow = SlowProvider()
+        provider = nil
+        agent.makeProvider = { slow }
+        let task = agent.start(transcript: "press cancel")
+        while !slow.began { try? await Task.sleep(nanoseconds: 10_000_000) }
+        let stopped = Date()
+        agent.stop(reason: "you said stop")
+        let result = await task?.value
+        XCTAssertLessThan(Date().timeIntervalSince(stopped), 0.5, "the run waited for the model request instead of cancelling it")
+        XCTAssertEqual(result?.kind, .stopped)
+        XCTAssertTrue(slow.cancelled, "the request in flight was cancelled")
+        XCTAssertEqual(agent.state, .idle)
+    }
+
     // MARK: S333, a gate nobody releases
 
     func testAGateThatIsNeverReleasedEndsTheTaskInsteadOfHangingIt() async {
@@ -179,5 +198,21 @@ final class DesktopStepHangTests: XCTestCase {
         let result = await run("focus chrome")
         XCTAssertEqual(result.kind, .failed, "the loop ends with the no-progress reason, not at the eighth turn")
         XCTAssertLessThanOrEqual(provider?.histories.count ?? 99, 6)
+    }
+}
+
+/// A model request that answers only when it is cancelled, as a response that is still streaming does.
+final class SlowProvider: DesktopModelProvider, @unchecked Sendable {
+    var name = "Slow model"
+    private(set) var began = false
+    private(set) var cancelled = false
+
+    func turn(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef],
+              run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
+        began = true
+        // Gives up after 3 s, so a request that is never cancelled fails the test instead of hanging it.
+        for _ in 0..<300 where !Task.isCancelled { try? await Task.sleep(nanoseconds: 10_000_000) }
+        cancelled = Task.isCancelled
+        throw CancellationError()
     }
 }

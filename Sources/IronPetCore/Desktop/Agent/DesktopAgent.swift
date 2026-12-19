@@ -1531,7 +1531,9 @@ package final class DesktopAgent {
                     }
                 }
             }
-            let result = await request.result
+            // A stop cancels this task, not the request: the request runs in a task of its own, so cancel it here and the run ends at once
+            // instead of after the model response in flight.
+            let result = await withTaskCancellationHandler { await request.result } onCancel: { request.cancel(); watcher.cancel() }
             watcher.cancel()
             if resendRequested, !stopped {
                 resendRequested = false

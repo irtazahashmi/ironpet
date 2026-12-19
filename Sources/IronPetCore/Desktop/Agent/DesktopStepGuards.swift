@@ -107,20 +107,40 @@ package final class DesktopStepWatchdog: @unchecked Sendable {
         !requestInFlight && time.timeIntervalSince(lastPulse) >= silence
     }
 
-    /// Runs `work` and gives its value, or `.hung` when the loop went quiet. The work keeps running when it hangs.
+    /// Runs `work` and gives its value, or `.hung` when the loop went quiet. The work keeps running when it hangs. A cancel of the caller
+    /// (a stop) cancels the work, which runs in a task of its own: without that, a stop waited for the model response in flight.
     package func guarding<T>(_ work: @escaping () async -> T) async -> Outcome<T> {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Outcome<T>, Never>) in
-            let once = Once<T>(continuation)
-            Task { once.finish(.value(await work())) }
-            Task { [self] in
-                while !once.isFinished {
-                    try? await Task.sleep(nanoseconds: UInt64(poll * 1_000_000_000))
-                    let state = lock.withLock { (last, step, pausedBy > 0) }
-                    if Self.isHung(lastPulse: state.0, now: now(), silence: silence, requestInFlight: state.2) {
-                        once.finish(.hung(step: state.1))
+        let running = Running()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { (continuation: CheckedContinuation<Outcome<T>, Never>) in
+                let once = Once<T>(continuation)
+                running.set(Task { once.finish(.value(await work())) })
+                // The poll is not cancelled with the work: a cancelled sleep returns at once, and the loop would spin.
+                Task { [self] in
+                    while !once.isFinished {
+                        try? await Task.sleep(nanoseconds: UInt64(poll * 1_000_000_000))
+                        let state = lock.withLock { (last, step, pausedBy > 0) }
+                        if Self.isHung(lastPulse: state.0, now: now(), silence: silence, requestInFlight: state.2) {
+                            once.finish(.hung(step: state.1))
+                        }
                     }
                 }
             }
+        } onCancel: { running.cancel() }
+    }
+
+    // @unchecked Sendable: `work` and `cancelled` are read and written only while holding `lock`.
+    private final class Running: @unchecked Sendable {
+        private let lock = NSLock()
+        private var work: Task<Void, Never>?
+        private var cancelled = false
+        func set(_ task: Task<Void, Never>) {
+            let late = lock.withLock { () -> Bool in work = task; return cancelled }
+            if late { task.cancel() }
+        }
+        func cancel() {
+            let task = lock.withLock { () -> Task<Void, Never>? in cancelled = true; return work }
+            task?.cancel()
         }
     }
 
