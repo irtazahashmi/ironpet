@@ -41,11 +41,59 @@ final class HelperLogWindow {
 final class HelperLogModel: ObservableObject {
     var api: DesktopAPI?
     @Published private(set) var rows: [DesktopHelperLog.Row] = []
+    /// The debug button "Try drag variants..." is offered only while Save the helper's pictures is on.
+    @Published private(set) var canTry = false
+    /// The last drag that had no effect, which the button tries again. Nil when there was none this session.
+    @Published private(set) var target: DesktopDragVariantTarget?
+    @Published private(set) var running = false
+    @Published private(set) var note: String?
     private var timer: Timer?
+    /// Asks the question before the real pointer moves. The window shows an alert; tests answer for it.
+    var confirm: (String) -> Bool = { question in
+        let alert = NSAlert()
+        alert.messageText = "Try drag variants?"
+        alert.informativeText = question
+        alert.addButton(withTitle: "Try")
+        alert.addButton(withTitle: "Cancel")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+    /// Makes the files the experiment saves into. Tests point it at a temporary folder.
+    var makeFiles: () -> DesktopDragProbeFiles = { DesktopDragProbeFiles(png: DesktopAgentController.png) }
 
     init(rows: [DesktopHelperLog.Row] = []) { self.rows = rows }
 
-    func reload() { rows = api?.helperLog() ?? rows }
+    func reload() {
+        rows = api?.helperLog() ?? rows
+        canTry = api?.canTryDragVariants() ?? false
+        guard canTry, let api else { target = nil; return }
+        Task { [weak self] in
+            let found = await api.lastNoEffectDrag()
+            self?.target = found
+        }
+    }
+
+    /// Asks, then sends the last no-effect drag the twelve ways and stops at the first that moves something.
+    func tryVariants() {
+        guard let api, let target, !running else { return }
+        guard confirm(DesktopDragVariant.question(app: target.appName, from: target.start, to: target.end)) else { return }
+        running = true
+        note = nil
+        let files = makeFiles()
+        Task { [weak self] in
+            let result = await api.tryDragVariants(files: files)
+            guard let self else { return }
+            running = false
+            if let problem = result.problem {
+                note = problem
+            } else if let last = result.results.last {
+                note = last.outcome == .moved ? "Variant \(last.number) moved the event. Pictures are in \(files.folder.path)."
+                    : "No variant moved the event. Pictures are in \(files.folder.path)."
+            }
+            reload()
+        }
+    }
+
+    func stopVariants() { api?.stopDragVariants() }
 
     func startReloading() {
         timer?.invalidate()
@@ -65,6 +113,7 @@ struct HelperLogView: View {
 
     var body: some View {
         VStack(spacing: 10) {
+            if model.canTry { debugBar }
             if model.rows.isEmpty {
                 Text("The helper has not run a request in the last hour.")
                     .foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -79,6 +128,23 @@ struct HelperLogView: View {
                 .font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(12)
+    }
+
+    /// The debug bar: shown only while Save the helper's pictures is on.
+    private var debugBar: some View {
+        HStack(spacing: 8) {
+            Button("Try drag variants\u{2026}") { model.tryVariants() }
+                .disabled(model.target == nil || model.running)
+                .accessibilityIdentifier("helperlog.tryDragVariants")
+            if model.running {
+                Button("Stop") { model.stopVariants() }
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityIdentifier("helperlog.stopDragVariants")
+            }
+            Text(model.note ?? (model.target == nil ? "Needs a drag that had no effect in this session." : "Sends the last drag that had no effect twelve ways."))
+                .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+            Spacer()
+        }
     }
 
     private struct RowCard: View {

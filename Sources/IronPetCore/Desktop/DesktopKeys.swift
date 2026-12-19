@@ -8,6 +8,8 @@ package struct DesktopKeyFlags: OptionSet, Hashable {
     package static let maskControl = DesktopKeyFlags(rawValue: 0x0004_0000)
     package static let maskAlternate = DesktopKeyFlags(rawValue: 0x0008_0000)
     package static let maskCommand = DesktopKeyFlags(rawValue: 0x0010_0000)
+    /// kCGEventFlagMaskNonCoalesced: the window server delivers the event as it is and does not merge it with the next one.
+    package static let nonCoalesced = DesktopKeyFlags(rawValue: 0x0000_0100)
 }
 
 /// One key press: a virtual key code and the modifiers held with it.

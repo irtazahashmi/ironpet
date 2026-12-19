@@ -657,6 +657,42 @@ final class DesktopMouseTests: XCTestCase {
         XCTAssertGreaterThan(feed.cropsAsked, 3, "the box was captured again until the cap")
     }
 
+    /// S499: the last no-effect drag is remembered, and "Try drag variants..." sends it the twelve ways and stops at the first that
+    /// changes the picture. The fake pointer sees the real events of each variant.
+    func testTheLastNoEffectDragIsTriedTheTwelveWaysAndStopsAtTheFirstThatMoves() async throws {
+        let feed = PrintFeed()
+        feed.cropMaker = { [self] _, rect in crop(rect) }
+        service = dragService(feed: feed)
+        let none = await service.lastNoEffectDragTarget()
+        XCTAssertNil(none, "no drag has run yet")
+        _ = await service.drag(app: "Notes", from: .point(x: 100, y: 70), to: .point(x: 500, y: 100))
+        let remembered = await service.lastNoEffectDragTarget()
+        let target = try XCTUnwrap(remembered)
+        XCTAssertEqual(target.appName, "Notes")
+        XCTAssertEqual(target.end.x - target.start.x, 400, accuracy: 0.01)
+        let first = feed.cropsAsked
+        feed.cropMaker = { [self] index, rect in
+            // Each try asks for a crop before the press and one after the settle, then the third try's after crop shows a change.
+            crop(rect) { pixels, width, height in
+                guard index >= first + 5 else { return }
+                for y in (height / 2)..<(height / 2 + 20) { for x in (width / 2)..<(width / 2 + 20) { dot(&pixels, width, x, y) } }
+            }
+        }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("variants-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var lines: [String] = []
+        let result = await service.tryDragVariants(files: DesktopDragProbeFiles(folder: folder) { _ in Data() }, cancelled: DesktopCancelFlag(),
+                                                   log: { lines.append($0) })
+        guard case .success(let results) = result else { return XCTFail("\(result)") }
+        XCTAssertEqual(results.map(\.number), [1, 2, 3])
+        XCTAssertEqual(results.last?.outcome, .moved)
+        XCTAssertEqual(lines.filter { $0.hasPrefix("Drag variant") }.last, "Drag variant 3 (press, 30 ms, 20 drags over 500 ms): moved")
+        let downs = ax.mouseEvents.filter { $0.0.phase == .down }.count
+        XCTAssertEqual(downs, 4, "the first drag and the three variants")
+        let stuck = await service.lastNoEffectDragTarget()
+        XCTAssertNil(stuck, "a variant that moved it clears the remembered drag, so the test event is moved once")
+    }
+
     func testADragThatChangedThePictureAlongItsPathSaysSo() async throws {
         let feed = PrintFeed()
         feed.cropMaker = { [self] index, rect in

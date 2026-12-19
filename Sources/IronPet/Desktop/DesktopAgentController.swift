@@ -226,10 +226,13 @@ final class DesktopAgentController {
     /// `desktopControl.saveFramesFolder`. Nil when both are empty or unusable. Any build saves, not only a dev build.
     static func frameSaver(setting: String, environment: [String: String] = ProcessInfo.processInfo.environment) -> DesktopFrameSaver? {
         guard let folder = DesktopFrameSaver.folder(setting: setting, environment: environment) else { return nil }
-        return DesktopFrameSaver(folder: folder, png: { picture in
-            guard let source = CGImageSourceCreateWithData(picture.data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-            return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
-        })
+        return DesktopFrameSaver(folder: folder, png: { png($0) })
+    }
+
+    /// A picture as PNG bytes. Nil when the bytes are not an image.
+    nonisolated static func png(_ picture: DesktopPicture) -> Data? {
+        guard let source = CGImageSourceCreateWithData(picture.data as CFData, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
     }
 
     private var cachedSaver: (key: String, saver: DesktopFrameSaver?)?

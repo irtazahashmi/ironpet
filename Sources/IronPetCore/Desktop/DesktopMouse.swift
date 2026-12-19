@@ -190,8 +190,9 @@ package enum DesktopMouse {
     package static let clickHold = 0.06
     package static let doubleClickGap = 0.12
 
-    private static func dragEvent(_ phase: DesktopMouseEvent.Phase, _ point: DesktopPoint, from previous: DesktopPoint? = nil) -> DesktopMouseEvent {
-        DesktopMouseEvent(phase: phase, button: .left, clickState: phase == .move ? 0 : 1, flags: [], point: point,
+    private static func dragEvent(_ phase: DesktopMouseEvent.Phase, _ point: DesktopPoint, from previous: DesktopPoint? = nil,
+                                  flags: DesktopKeyFlags = [], dragClickState: Int = 1) -> DesktopMouseEvent {
+        DesktopMouseEvent(phase: phase, button: .left, clickState: phase == .move ? 0 : (phase == .drag ? dragClickState : 1), flags: flags, point: point,
                           deltaX: previous.map { point.x - $0.x } ?? 0, deltaY: previous.map { point.y - $0.y } ?? 0)
     }
 
@@ -231,14 +232,21 @@ package enum DesktopMouse {
         return plan(start: start, points: joined, gap: pathGap)
     }
 
-    private static func plan(start: DesktopPoint, points: [DesktopPoint], gap: TimeInterval) -> [DesktopDragStep] {
-        var list = [DesktopDragStep(event: dragEvent(.move, start), pause: 0), DesktopDragStep(event: dragEvent(.down, start), pause: pressHold)]
+    /// The steps of a drag through `points`: the move to `start` (waiting `movePause` before the press), the press held `hold`, a point
+    /// every `gap`, the last held `lastHold`, the release. `flags` ride on every event and `dragClickState` is the click state of the
+    /// dragged events. The experiments of `DesktopDragVariant` vary these; a normal drag uses the defaults.
+    package static func plan(start: DesktopPoint, points: [DesktopPoint], gap: TimeInterval, hold: TimeInterval = pressHold,
+                             lastHold: TimeInterval = endHold, movePause: TimeInterval = 0, flags: DesktopKeyFlags = [],
+                             dragClickState: Int = 1) -> [DesktopDragStep] {
+        var list = [DesktopDragStep(event: dragEvent(.move, start, flags: flags), pause: movePause),
+                    DesktopDragStep(event: dragEvent(.down, start, flags: flags), pause: hold)]
         var previous = start
         for (index, point) in points.enumerated() {
-            list.append(DesktopDragStep(event: dragEvent(.drag, point, from: previous), pause: index == points.count - 1 ? endHold : gap))
+            list.append(DesktopDragStep(event: dragEvent(.drag, point, from: previous, flags: flags, dragClickState: dragClickState),
+                                        pause: index == points.count - 1 ? lastHold : gap))
             previous = point
         }
-        list.append(DesktopDragStep(event: dragEvent(.up, previous), pause: 0))
+        list.append(DesktopDragStep(event: dragEvent(.up, previous, flags: flags), pause: 0))
         return list
     }
 

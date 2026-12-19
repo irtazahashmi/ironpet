@@ -122,6 +122,8 @@ package final class DesktopService: @unchecked Sendable {
     var lastDragCheck: String?
     /// The measures of that check, for the same frame.
     var lastDragDetail: DesktopDragDetail?
+    /// The last drag that had no effect, and the app it was aimed at, for "Try drag variants...". Touched only on the service queue.
+    var lastNoEffectDrag: (target: DesktopDragVariantTarget, app: CaptureApp)?
     /// The app a pixel click or hover was aimed at, as the owner lookup chose it, for the next saved frame. Touched only on the service queue.
     var lastClickOwner: String?
     private let queue = DispatchQueue(label: "ironpet.desktop", qos: .userInitiated)
@@ -1537,6 +1539,7 @@ private extension DesktopService {
             lastDragDetail = judged.detail
             if verdict == .noEffect {
                 lastDragCheck = "no effect"
+                lastNoEffectDrag = (DesktopDragVariantTarget(appName: app.name, start: start.point, end: end.point, centre: elementBefore?.center), app)
                 mouseLog(start, kind, .failed, note: "sent, the pointer was put back, but the drag had no effect; " + detail)
                 return .failure(Failure(message: DesktopDragCheck.noEffectText))
             }
@@ -1556,7 +1559,7 @@ private extension DesktopService {
     }
 
     /// `rect` cut to the display it is on.
-    static func clip(_ rect: DesktopRect, to frame: DesktopRect) -> DesktopRect {
+    internal static func clip(_ rect: DesktopRect, to frame: DesktopRect) -> DesktopRect {
         let x = max(rect.x, frame.x), y = max(rect.y, frame.y)
         let right = min(rect.x + rect.width, frame.x + frame.width), bottom = min(rect.y + rect.height, frame.y + frame.height)
         return DesktopRect(x: x, y: y, width: max(0, right - x), height: max(0, bottom - y))
@@ -1708,7 +1711,7 @@ private extension DesktopService {
     /// Hides the ironpet window that covers `point`, as a person would move it aside before clicking under it. Nothing happens when no
     /// covering window holds the point (auto-hide usually hid it already). Waits up to `DesktopOwnWindows.hideWait` for the window to leave
     /// the screen. A failure to hide it means nothing may be posted.
-    func hideOwnWindows(at points: [DesktopPoint], action: String) -> Failure? {
+    internal func hideOwnWindows(at points: [DesktopPoint], action: String) -> Failure? {
         guard !points.isEmpty else { return nil }
         func covering() -> [DesktopOwnWindowSplit.Covering] {
             let split = DesktopOwnWindows.classify(list: deps.ax.screenWindows(), registry: deps.ownWindows(), ownBundleId: deps.ownBundleId)

@@ -79,10 +79,49 @@ package final class DesktopAPI {
     /// Desktop control is on, because the log only reads what already ran.
     package func helperLog() -> [DesktopHelperLog.Row] {
         let now = now()
-        guard let activity else { return DesktopHelperLog.rows(from: [], dropped: gateLog?.droppedHelperSentences(at: now) ?? [], now: now) }
-        return DesktopHelperLog.rows(from: activity.entries(limit: DesktopActivity.maxEntries, at: now),
-                                     dropped: gateLog?.droppedHelperSentences(at: now) ?? [], now: now)
+        let probe = dragProbe.row(now: now).map { [$0] } ?? []
+        guard let activity else { return probe + DesktopHelperLog.rows(from: [], dropped: gateLog?.droppedHelperSentences(at: now) ?? [], now: now) }
+        return probe + DesktopHelperLog.rows(from: activity.entries(limit: DesktopActivity.maxEntries, at: now),
+                                             dropped: gateLog?.droppedHelperSentences(at: now) ?? [], now: now)
     }
+
+    /// The card the drag experiment writes into the Helper log.
+    package let dragProbe = DesktopDragProbeLog()
+    private var dragVariantsCancel: DesktopCancelFlag?
+
+    /// Whether "Try drag variants..." is offered: only while Save the helper's pictures is on, because it saves pictures too.
+    package func canTryDragVariants(environment: [String: String] = ProcessInfo.processInfo.environment) -> Bool {
+        DesktopFrameSaver.folder(setting: settings.config.desktopControl.saveFramesFolder, environment: environment) != nil
+    }
+
+    /// The last drag that had no effect in this session, for the button's question. Nil when there is none.
+    package func lastNoEffectDrag() async -> DesktopDragVariantTarget? { await service.lastNoEffectDragTarget() }
+
+    /// Runs the drag experiment on the last no-effect drag, with the pointer of the installed app. One run at a time. The caller has
+    /// asked the user first (`DesktopDragVariant.question`).
+    package func tryDragVariants(files: DesktopDragProbeFiles) async -> (results: [DesktopDragVariantResult], problem: String?) {
+        guard enabled else { return ([], Self.offMessage) }
+        guard canTryDragVariants() else { return ([], "Turn on Save the helper's pictures first.") }
+        guard dragVariantsCancel == nil, !dragProbe.isRunning else { return ([], "The drag experiment is already running.") }
+        guard let target = await service.lastNoEffectDragTarget() else { return ([], "There is no drag that had no effect to try again.") }
+        let cancel = DesktopCancelFlag()
+        dragVariantsCancel = cancel
+        let probe = dragProbe
+        probe.begin(title: "Try drag variants in \(target.appName)", at: now())
+        let result = await service.tryDragVariants(files: files, cancelled: cancel, log: { probe.add($0) })
+        var problem: String?
+        var results: [DesktopDragVariantResult] = []
+        switch result {
+        case .failure(let failure): problem = failure.message; probe.add("Stopped: \(failure.message)")
+        case .success(let list): results = list
+        }
+        probe.end()
+        dragVariantsCancel = nil
+        return (results, problem)
+    }
+
+    /// Stops the experiment after the try that is under way (Esc in the Helper log).
+    package func stopDragVariants() { dragVariantsCancel?.set() }
 
     private static let offMessage = "Desktop control is off. The user turns it on in ironpet Settings under Screen."
 

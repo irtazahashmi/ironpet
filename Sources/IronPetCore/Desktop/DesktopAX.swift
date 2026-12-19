@@ -72,6 +72,8 @@ package protocol DesktopAX: AnyObject {
     func isFrontmost(_ app: CaptureApp) -> Bool
     /// The real pointer, for drags. Nil when the adapter cannot drive it.
     var pointerDriver: DesktopPointerDriver? { get }
+    /// The real pointer with events from another source, for the drag experiment. The default is `pointerDriver`.
+    func pointerDriver(source: DesktopDragVariant.Source) -> DesktopPointerDriver?
     /// Every window on every display, front window of the front app flagged. Nothing is filtered: the service applies the privacy rules.
     func allWindows() -> [DesktopWindowRef]
     func displays() -> [DesktopDisplay]
@@ -188,6 +190,7 @@ extension DesktopAX {
     package func frontmostApp() -> CaptureApp? { nil }
     package var ownAppInFront: Bool { false }
     package var pointerDriver: DesktopPointerDriver? { nil }
+    package func pointerDriver(source: DesktopDragVariant.Source) -> DesktopPointerDriver? { pointerDriver }
     package func allWindows() -> [DesktopWindowRef] { [] }
     package func displays() -> [DesktopDisplay] { [] }
     package func screenWindows() -> [DesktopWindowRef] { allWindows() }

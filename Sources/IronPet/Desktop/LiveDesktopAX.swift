@@ -340,6 +340,10 @@ final class LiveDesktopAX: DesktopAX {
 
     var pointerDriver: DesktopPointerDriver? { LiveSystemPointer.shared }
 
+    func pointerDriver(source: DesktopDragVariant.Source) -> DesktopPointerDriver? {
+        source == .combinedSession ? LiveSystemPointer.combined : LiveSystemPointer.shared
+    }
+
     func displays() -> [DesktopDisplay] {
         var ids = [CGDirectDisplayID](repeating: 0, count: 16)
         var count: UInt32 = 0
@@ -495,7 +499,20 @@ final class LiveSystemPointer: DesktopPointerDriver {
         return source
     }
 
-    private let source = LiveSystemPointer.makeSource()
+    /// The source of one drag variant: the private one above, or the combined session state with the system's own suppression interval.
+    static func makeSource(_ kind: DesktopDragVariant.Source) -> CGEventSource? {
+        switch kind {
+        case .privateState: return makeSource()
+        case .combinedSession: return CGEventSource(stateID: .combinedSessionState)
+        }
+    }
+
+    /// The same pointer with the events of the combined session, only for the drag experiment (variants 2, 11 and 12).
+    static let combined = LiveSystemPointer(source: .combinedSession)
+
+    private let source: CGEventSource?
+
+    init(source kind: DesktopDragVariant.Source = .privateState) { source = Self.makeSource(kind) }
 
     func location() -> DesktopPoint? { CGEvent(source: nil).map { DesktopPoint(x: $0.location.x, y: $0.location.y) } }
 

@@ -412,34 +412,37 @@ extension DesktopService {
     /// picture of the whole display.
     package func screenRegion(_ rect: DesktopRect, display number: Int) async -> Result<DesktopPicture, Failure> {
         guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
-        return await onQueue {
-            if let failure = self.ready() { return .failure(failure) }
-            guard self.deps.ax.screenRecordingGranted, let feed = self.deps.screenFeed, feed.granted else {
-                return .failure(Failure(message: Self.screenRecordingOffText))
-            }
-            let displays = self.deps.ax.displays()
-            guard displays.indices.contains(number - 1) else { return .failure(Failure(message: "there is no display \(number).")) }
-            let display = displays[number - 1]
-            let all = self.deps.ax.screenWindows().filter { $0.displayID == display.id }
-            let covering = DesktopOwnWindows.classify(list: all.filter { $0.app.bundleId == self.deps.ownBundleId }, registry: self.deps.ownWindows(), ownBundleId: self.deps.ownBundleId).covering
-            let hidden = self.visibleHidden(all, ownCovering: covering.map(\.ref.windowID)).flatMap(\.rects)
-            var secure: [DesktopRect] = []
-            if let front = self.frontWindowForScreen() {
-                switch self.read(app: front.app, window: front.window, windows: []) {
-                case .success(let shot):
-                    guard let frames = self.secureFrames(in: shot.tree) else {
-                        return .failure(Failure(message: "a password field in the front window has no position, so it could not be hidden."))
-                    }
-                    secure = frames
-                case .failure:
-                    guard let frame = front.frame else { return .failure(Failure(message: "the front window could not be read, so no picture was taken.")) }
-                    secure = [frame]
-                }
-            }
-            guard let picture = feed.takeRegion(display: display.id, rect: rect, longEdge: DesktopPictureMap.longEdge, blanking: hidden + secure) else {
-                return .failure(Failure(message: "could not take a closer look."))
-            }
-            return .success(picture)
+        return await onQueue { self.screenRegionNow(rect, display: number) }
+    }
+
+    /// `screenRegion` on the service queue, for work that already runs there.
+    func screenRegionNow(_ rect: DesktopRect, display number: Int) -> Result<DesktopPicture, Failure> {
+        if let failure = self.ready() { return .failure(failure) }
+        guard self.deps.ax.screenRecordingGranted, let feed = self.deps.screenFeed, feed.granted else {
+            return .failure(Failure(message: Self.screenRecordingOffText))
         }
+        let displays = self.deps.ax.displays()
+        guard displays.indices.contains(number - 1) else { return .failure(Failure(message: "there is no display \(number).")) }
+        let display = displays[number - 1]
+        let all = self.deps.ax.screenWindows().filter { $0.displayID == display.id }
+        let covering = DesktopOwnWindows.classify(list: all.filter { $0.app.bundleId == self.deps.ownBundleId }, registry: self.deps.ownWindows(), ownBundleId: self.deps.ownBundleId).covering
+        let hidden = self.visibleHidden(all, ownCovering: covering.map(\.ref.windowID)).flatMap(\.rects)
+        var secure: [DesktopRect] = []
+        if let front = self.frontWindowForScreen() {
+            switch self.read(app: front.app, window: front.window, windows: []) {
+            case .success(let shot):
+                guard let frames = self.secureFrames(in: shot.tree) else {
+                    return .failure(Failure(message: "a password field in the front window has no position, so it could not be hidden."))
+                }
+                secure = frames
+            case .failure:
+                guard let frame = front.frame else { return .failure(Failure(message: "the front window could not be read, so no picture was taken.")) }
+                secure = [frame]
+            }
+        }
+        guard let picture = feed.takeRegion(display: display.id, rect: rect, longEdge: DesktopPictureMap.longEdge, blanking: hidden + secure) else {
+            return .failure(Failure(message: "could not take a closer look."))
+        }
+        return .success(picture)
     }
 }
