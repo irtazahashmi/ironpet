@@ -69,7 +69,11 @@ package struct DesktopRepeatGuard {
         case "key":
             let list = (call.args["sequence"] as? [Any])?.map { "\($0)".lowercased() } ?? []
             let combo = (call.args["combo"] as? String)?.lowercased()
-            return .keys(list.isEmpty ? (combo ?? "") : list.joined(separator: ","))
+            // A key pressed again and again is that key: 15 page downs and 20 are the same move that moved nothing. Only the order of
+            // different keys makes another move.
+            var runs: [String] = []
+            for key in list.isEmpty ? [combo ?? ""] : list where runs.last != key { runs.append(key) }
+            return .keys(runs.joined(separator: ","))
         case "scroll":
             let direction = (call.args["direction"] as? String)?.lowercased() ?? ""
             let amount = DesktopToolCall.number(call.args["amount"]) ?? 1

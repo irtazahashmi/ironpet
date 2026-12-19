@@ -1385,7 +1385,12 @@ package final class DesktopAgent {
             if turnResults.contains(where: Self.isActing) { lastActionTurn = turn }
             let pictureChanged: Bool? = settled.flatMap { $0.outcome == .noSource ? nil : $0.changed }
             noteUnchanged(tree: next.shown, pictureChanged: pictureChanged)
-            noteRepeats(turnResults.filter(Self.isActing).map(\.call), pictureChanged: pictureChanged, tree: next.shown)
+            let actingCalls = turnResults.filter(Self.isActing).map(\.call)
+            // A list of this length that reads the same after only keys and scrolls did not move, whatever the whole-display picture says
+            // (a clock, the pointer the scroll moved). The no-progress stop reads it so, as the repeat guard does.
+            let listStill = !actingCalls.isEmpty && actingCalls.allSatisfy { ["key", "scroll"].contains($0.name) } && next.shown == lastTreeShown
+                && next.shown.split(separator: "\n").count >= Self.longTreeLines
+            noteRepeats(actingCalls, pictureChanged: pictureChanged, tree: next.shown)
             var before = lastState
             before.print = settled?.first
             lastState = await frontStateCapped(tree: next, print: settled?.last)
@@ -1401,7 +1406,7 @@ package final class DesktopAgent {
                 // A turn whose acting calls all said "already in front, nothing changed" changed nothing, whatever the tree shows now.
                 let acting = turnResults.filter(Self.isActing)
                 let noChange = !acting.isEmpty && acting.allSatisfy { $0.outcome.how == "already in front" }
-                switch progress.record(calls: outcome.calls, tree: next.shown + (verifiedEdits > 0 ? "\n(\(verifiedEdits) verified edits)" : ""), pictureChanged: pictureChanged ?? false, held: held,
+                switch progress.record(calls: outcome.calls, tree: next.shown + (verifiedEdits > 0 ? "\n(\(verifiedEdits) verified edits)" : ""), pictureChanged: (pictureChanged ?? false) && !listStill, held: held,
                                        noChangeByResult: noChange) {
                 case .fine: break
                 case .warn:

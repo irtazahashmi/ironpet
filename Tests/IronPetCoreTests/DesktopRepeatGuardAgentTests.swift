@@ -56,6 +56,25 @@ final class DesktopRepeatGuardAgentTests: XCTestCase {
         XCTAssertTrue(logged.contains { $0.hasPrefix("Refused a repeat of key presses that had no effect") }, "\(logged)")
     }
 
+    /// Benchmark test 4, round 2 (run a): the model varied the number of page downs (15, 20, 10, 30, 200...) and the scroll area it
+    /// pointed at, so no two calls were the same string, no repeat was ever refused and 400 key presses ran. The list stood at Items 20 to 32.
+    func testAListThatStaysPutEndsTheTaskWhateverTheCountOfKeysAndTheScrollAreaVary() async {
+        screen.treeOverride = DesktopTree(text: (1...30).map { "[\($0)] button \"Item \($0)\" 10,\($0)" }.joined(separator: "\n"), count: 30)
+        let a = DesktopPixelPrint(width: 1, height: 1, cells: [1]), b = DesktopPixelPrint(width: 1, height: 1, cells: [9])
+        screen.settleResult = DesktopSettle.Result(outcome: .settled(after: 0.5), first: a, last: b, elapsed: 0.5)
+        var turns: [[DesktopToolCall]] = []
+        for index in 0..<14 {
+            turns.append([call("scroll", ["direction": "down", "amount": 10 + index, "id": 1 + index % 2]),
+                          call("key", ["sequence": Array(repeating: "pagedown", count: [15, 20, 10, 30, 40, 5][index % 6])])])
+        }
+        turns.append([call("done", ["summary": "Could not find it."])])
+        provider = FakeProvider(turns)
+        let result = await agent.run(transcript: "click item 87", timing: DesktopTiming())
+        if case .noProgress? = result.early {} else { XCTFail("ended as \(result.kind) \(String(describing: result.early)) \(result.summary) \(logged.suffix(6))") }
+        XCTAssertLessThanOrEqual(provider?.histories.count ?? 99, 8, "the stop came within a few turns, not after fourteen")
+        XCTAssertLessThanOrEqual(screen.performed.filter { $0.name == "key" }.count, 3, "after two misses a page down is refused whatever its count")
+    }
+
     func testADragWithOtherPointsRunsAfterANoEffectDrag() async {
         screen.result = { call in
             call.name == "drag" ? DesktopToolResult(text: "error: " + DesktopDragCheck.noEffectText, isError: true) : DesktopToolResult(text: "ok", how: "fake")
@@ -135,6 +154,18 @@ final class DesktopRepeatGuardTests: XCTestCase {
         guardrail.screenChanged()
         XCTAssertNil(guardrail.check(keys(pages)))
         XCTAssertNil(guardrail.check(scroll))
+    }
+
+    func testTheSameKeyIsTheSameWhateverHowManyTimesItIsPressed() {
+        func key(_ args: [String: Any]) -> DesktopToolCall { DesktopToolCall(name: "key", args: args) }
+        var guardrail = DesktopRepeatGuard()
+        guardrail.noteNoEffect(key(["sequence": Array(repeating: "pagedown", count: 15)]))
+        guardrail.noteNoEffect(key(["sequence": Array(repeating: "PageDown", count: 20)]))
+        XCTAssertNotNil(guardrail.check(key(["combo": "pagedown"])))
+        XCTAssertNotNil(guardrail.check(key(["sequence": Array(repeating: "pagedown", count: 3)])))
+        // A different key, or the same keys in another order, is another move.
+        XCTAssertNil(guardrail.check(key(["sequence": ["pagedown", "up"]])))
+        XCTAssertNil(guardrail.check(key(["combo": "pageup"])))
     }
 
     func testTheUserSpeakingOrTheScreenChangingLiftsTheGuard() {
