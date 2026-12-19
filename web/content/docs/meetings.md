@@ -154,7 +154,7 @@ With **Suggest recording room meetings** on (Settings → Meetings), your pet re
 - A Zoom, Teams, Google Meet, Webex, Whereby, GoTo, BlueJeans, Chime, Jitsi, FaceTime, Skype or similar link in the location, the URL or the notes means the event is a call, so there is no room suggestion. The call offer for the microphone is unchanged.
 - An event with no location, and an all-day event, gets no suggestion.
 - Each event is suggested once. Dismissing or ignoring the bubble does not bring it back. No suggestion appears while a meeting is being set up, recorded or wrapped up.
-- macOS asks for calendar access when you turn the setting on, and the setting stays off if you refuse. ironpet reads titles, times, locations, URLs and notes, changes nothing in your calendar, and keeps none of it.
+- macOS asks for calendar access when you turn the setting on, and the setting stays off if you refuse, and Settings → Meetings shows "Calendars: not allowed" with a link to Settings → Permissions. The same page shows a line for Microphone, Screen & System Audio Recording or Accessibility while one is not allowed. ironpet reads titles, times, locations, URLs and notes, changes nothing in your calendar, and keeps none of it.
 
 ## Settings
 

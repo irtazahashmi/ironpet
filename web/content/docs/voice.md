@@ -101,7 +101,7 @@ macOS asks for Input Monitoring only when you choose Fn, and ironpet installs a 
 
 The text goes in through Accessibility. In a web editor inside a Chromium or Electron app, such as Discord or Gmail in Chrome, ironpet pastes instead, because an Accessibility write leaves the editor's cursor state stale. If the app ignores an Accessibility write, or has no Accessibility text field as in many terminals, ironpet pastes it with <kbd>⌘V</kbd> and puts your earlier clipboard back, unless you copied something else in the meantime. Password fields never get text. When the app does not read the paste, or Accessibility isn't allowed, the transcript stays on the clipboard and a notice says so.
 
-Dictation uses the same transcription server as voice notes and needs Microphone and Accessibility access. It doesn't touch the chat's own voice note.
+Dictation uses the same transcription server as voice notes and needs Microphone and Accessibility access. While either is not allowed, Settings → Voice shows a line such as "Microphone: not allowed" with a link to Settings → Permissions, where you allow it. It doesn't touch the chat's own voice note.
 
 ## Filler words
 

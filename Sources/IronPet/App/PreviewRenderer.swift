@@ -577,6 +577,12 @@ enum PreviewRenderer {
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
             render(PermissionsSettings(model: settingsModel).frame(width: 560, height: 760).panel(), to: dir, "settings-permissions" + suffix, scheme: scheme)
         }
+        // Voice with the microphone denied: the status line under the switches.
+        settingsModel.permissions = PermissionsAPI(probe: SamplePermissionProbe(microphone: .denied), opener: UnsupportedURLOpener(), appInfo: UnsupportedAppInfo())
+        settingsModel.permissionRows = [PermissionRow(permission: .microphone, status: .denied)]
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(VoiceSettings(model: settingsModel).frame(width: 560, height: 520).panel(), to: dir, "settings-voice-microphone-denied" + suffix, scheme: scheme)
+        }
         // The whole Settings window over the chat background.
         ConfigStore.shared.usePreview(patterned)
         for tab in ["general", "screen", "writing"] {
@@ -2312,12 +2318,13 @@ private struct PreviewSessionClient: RemoteSessionClient {
 
 /// Sample statuses for the Permissions preview: one in each state, and Automation with iTerm2 closed.
 private struct SamplePermissionProbe: PermissionProbe {
+    var microphone = PermissionStatus.notDetermined
     func isApplicable(_ permission: SystemPermission) -> Bool { true }
     func status(_ permission: SystemPermission) async -> PermissionStatus {
         switch permission {
         case .accessibility: .granted
         case .screenRecording: .denied
-        case .microphone: .notDetermined
+        case .microphone: microphone
         case .inputMonitoring: .restricted
         case .notifications: .granted
         case .calendars: .denied

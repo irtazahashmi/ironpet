@@ -156,3 +156,118 @@ final class PermissionsTests: XCTestCase {
         XCTAssertFalse(SystemPermission.allCases.map(\.rawValue).contains("speechRecognition"))
     }
 }
+
+/// The status lines the Settings pages show.
+@MainActor
+final class PermissionLinesTests: XCTestCase {
+    private func rows(_ denied: Set<SystemPermission> = [], others: PermissionStatus = .granted) -> [PermissionRow] {
+        SystemPermission.allCases.map { PermissionRow(permission: $0, status: denied.contains($0) ? .denied : others) }
+    }
+
+    private func lines(_ page: PermissionPage, _ config: Config = Config(), _ rows: [PermissionRow], notifications: Bool = false,
+                       alsoShow: Set<SystemPermission> = []) -> [SystemPermission] {
+        PermissionsAPI.lines(for: page, config: config, rows: rows, systemNotifications: notifications, alsoShow: alsoShow).map(\.permission)
+    }
+
+    // S1
+    func testVoiceShowsMicrophoneNotAllowedWithTheLineText() {
+        let result = PermissionsAPI.lines(for: .voice, config: Config(), rows: rows([.microphone]))
+        XCTAssertEqual(result.map(\.permission), [.microphone])
+        XCTAssertEqual(result.first?.lineText, "Microphone: not allowed")
+    }
+
+    func testLineTextUsesTheRowStatusWords() {
+        XCTAssertEqual(PermissionRow(permission: .calendars, status: .notDetermined).lineText, "Calendars: not asked yet")
+        XCTAssertEqual(PermissionRow(permission: .accessibility, status: .restricted).lineText, "Accessibility: blocked by your administrator")
+    }
+
+    func testVoiceListsInputMonitoringOnlyWhileDictationUsesFn() {
+        var config = Config()
+        XCTAssertEqual(lines(.voice, config, rows([.inputMonitoring])), [])
+        config.hotkeys.dictation = "fn"
+        XCTAssertEqual(lines(.voice, config, rows([.inputMonitoring])), [.inputMonitoring])
+    }
+
+    // S2
+    func testNoPageShowsALineWhenEverythingIsGranted() {
+        var config = Config()
+        config.hotkeys.dictation = "fn"
+        config.meetings.suggestRoomRecordings = true
+        config.screenCapture.ocr = true
+        config.desktopControl.enabled = true
+        for page in PermissionPage.allCases {
+            XCTAssertEqual(lines(page, config, rows(), notifications: true), [], "\(page)")
+        }
+    }
+
+    // S3
+    func testScreenRecordingLineOnScreenFollowsReadImages() {
+        var config = Config()
+        let denied = rows([.screenRecording])
+        XCTAssertEqual(lines(.screen, config, denied), [])
+        config.screenCapture.ocr = true
+        XCTAssertEqual(lines(.screen, config, denied), [.screenRecording])
+    }
+
+    // S4
+    func testScreenShowsAccessibilityAlways() {
+        XCTAssertEqual(lines(.screen, Config(), rows([.accessibility])), [.accessibility])
+    }
+
+    func testDesktopPagesListTheirPermissionsOnlyWhileDesktopControlIsOn() {
+        var config = Config()
+        let all = rows([.accessibility, .microphone, .screenRecording])
+        XCTAssertEqual(lines(.desktopControl, config, all), [])
+        XCTAssertEqual(lines(.desktopAgent, config, all), [])
+        config.desktopControl.enabled = true
+        XCTAssertEqual(lines(.desktopControl, config, all), [.accessibility])
+        XCTAssertEqual(lines(.desktopAgent, config, all), [.accessibility, .microphone, .screenRecording])
+    }
+
+    // S5
+    func testCalendarsLineShowsAfterARefusedSwitchWhileTheSettingStaysOff() {
+        let config = Config() // suggestRoomRecordings is still off
+        let denied = rows([.calendars])
+        XCTAssertEqual(lines(.meetings, config, denied), [])
+        XCTAssertEqual(lines(.meetings, config, denied, alsoShow: [.calendars]), [.calendars])
+    }
+
+    func testMeetingsListsCalendarsWhileRoomSuggestionsAreOn() {
+        var config = Config()
+        config.meetings.suggestRoomRecordings = true
+        XCTAssertEqual(lines(.meetings, config, rows([.calendars, .microphone])), [.microphone, .calendars])
+    }
+
+    func testGeneralListsNotificationsOnlyWhileSystemNotificationsAreOn() {
+        let denied = rows([.notifications])
+        XCTAssertEqual(lines(.general, Config(), denied), [])
+        XCTAssertEqual(lines(.general, Config(), denied, notifications: true), [.notifications])
+    }
+
+    func testAStatusThatCannotBeCheckedShowsNoLine() {
+        XCTAssertEqual(lines(.voice, Config(), rows(others: .unavailable)), [])
+    }
+
+    func testARefreshOfAPageReadsOnlyThatPagesPermissions() async {
+        let probe = CountingProbe()
+        let api = PermissionsAPI(probe: probe, opener: NoopOpener(), appInfo: NoBundle())
+        let wanted = PermissionsAPI.permissions(for: .voice, config: Config())
+        _ = await api.refresh(wanted)
+        XCTAssertEqual(probe.read, wanted)
+        XCTAssertFalse(probe.read.contains(.automationITerm))
+    }
+}
+
+private final class CountingProbe: PermissionProbe, @unchecked Sendable { // Used from one test at a time.
+    private(set) var read: [SystemPermission] = []
+    func isApplicable(_ permission: SystemPermission) -> Bool { true }
+    func status(_ permission: SystemPermission) async -> PermissionStatus { read.append(permission); return .granted }
+    func request(_ permission: SystemPermission) async {}
+}
+
+private struct NoopOpener: URLOpener { func open(_ url: URL) throws {} }
+
+private struct NoBundle: AppInfo {
+    func owningBundleID(pid: Int32) throws -> String? { nil }
+    func displayName(bundleID: String) throws -> String? { nil }
+}

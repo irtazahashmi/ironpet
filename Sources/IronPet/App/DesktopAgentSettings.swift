@@ -31,12 +31,16 @@ struct DesktopAgentSettings: View {
             speechSection
         }
         .formStyle(.grouped)
+        .permissionStatusRefresh(model, page: .desktopAgent)
         .onAppear { voiceModels.refresh() }
     }
 
     // MARK: Switches the agent needs
 
     @ViewBuilder private var notice: some View {
+        if control.enabled && !PermissionsAPI.lines(for: .desktopAgent, config: store.config, rows: model.permissionRows).isEmpty {
+            Section { PermissionStatusLines(model: model, page: .desktopAgent) }
+        }
         if !control.enabled || !store.config.voice.enabled {
             Section {
                 if !control.enabled {

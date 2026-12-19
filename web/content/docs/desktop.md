@@ -7,7 +7,7 @@ order: 8.5
 
 Desktop control lets the agents you run in ironpet read and operate other Mac apps: read a window, press a button, fill a field, pick an option, press a key, click and scroll. It works through Accessibility, so there's nothing to install and no separate permission. It uses the Accessibility access ironpet already has.
 
-It's off by default. Turn it on under **Settings → Screen → Desktop control**. macOS asks for Accessibility if ironpet doesn't have it yet.
+It's off by default. Turn it on under **Settings → Screen → Desktop control**. macOS asks for Accessibility if ironpet doesn't have it yet. While Accessibility is not allowed, Settings → Screen and Settings → Desktop agent show a line with a link to Settings → Permissions. The Desktop agent page also lists Microphone and Screen Recording there.
 
 | Setting | Key | Notes |
 | --- | --- | --- |

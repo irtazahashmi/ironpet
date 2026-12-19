@@ -69,11 +69,22 @@ final class SettingsModel: ObservableObject {
     var remote: RemoteController?
     /// Settings → Permissions, built with the platform. Nil in preview renders that set none.
     var permissions: PermissionsAPI?
+    /// The latest statuses the pages' permission lines read, merged from each page's own refresh.
+    @Published var permissionRows: [PermissionRow] = []
     /// The permission row the Permissions page scrolls to, then clears. Set it through `showPermission`.
     @Published var permissionFocus: SystemPermission?
     /// The selected page's tag, kept so the window reopens on it. Tests set it to screenshot a page.
     @Published var tab = UserDefaults.standard.string(forKey: "settingsTab").flatMap { SettingsView.page($0)?.tag } ?? "general" {
         didSet { UserDefaults.standard.set(tab, forKey: "settingsTab") }
+    }
+
+    /// Reads these statuses again and keeps them for the pages' status lines.
+    func refreshPermissionLines(_ wanted: [SystemPermission]) async {
+        guard let api = permissions, !wanted.isEmpty else { return }
+        let fresh = await api.refresh(wanted)
+        var rows = permissionRows.filter { old in !wanted.contains(old.permission) }
+        rows.append(contentsOf: fresh)
+        if rows != permissionRows { permissionRows = rows }
     }
 
     /// Opens the Permissions page on this permission's row.
@@ -433,6 +444,7 @@ private struct GeneralSettings: View {
                 Toggle("Launch at login", isOn: Binding(get: { model.launchAtLogin }, set: model.setLaunchAtLogin))
                 Toggle("Also show macOS notifications", isOn: Binding(get: { model.alsoSystemNotifications },
                                                                       set: { model.alsoSystemNotifications = $0 }))
+                PermissionStatusLines(model: model, page: .general)
                 Toggle("Auto-hide chat when not in focus", isOn: Binding(
                     get: { store.config.window.autoHide }, set: { on in store.update { $0.window.autoHide = on } }))
                 Toggle("Keep pet always on top", isOn: Binding(
@@ -476,6 +488,7 @@ private struct GeneralSettings: View {
             SkillsSettings()
         }
         .formStyle(.grouped)
+        .permissionStatusRefresh(model, page: .general)
     }
 
     /// Agents found on this Mac, plus any already watched, so a switch never disappears while it is on.
@@ -602,6 +615,7 @@ struct VoiceSettings: View {
                                                                 set: { on in store.update { $0.voice.removeFillerWords = on } }))
                 }
                 .disabled(!store.config.voice.enabled)
+                PermissionStatusLines(model: model, page: .voice)
             } header: {
                 Text("Talk to \(name)")
             } footer: {
@@ -646,6 +660,7 @@ struct VoiceSettings: View {
             }
         }
         .formStyle(.grouped)
+        .permissionStatusRefresh(model, page: .voice)
     }
 
     private func saveServer() {
@@ -841,7 +856,8 @@ private struct MeetingSettings: View {
     @ObservedObject private var store = SettingsAPI.live
     @State private var testing = false
     @State private var enableError: String?
-    @State private var roomError: String?
+    /// True after macOS refused calendar access when the user turned room suggestions on, so the Calendars line stays in view.
+    @State private var roomRefused = false
     @State private var installedAgents: [ACPAgent] = []
 
     private var meetings: Config.Meetings { store.config.meetings }
@@ -864,6 +880,7 @@ private struct MeetingSettings: View {
             Section {
                 Toggle("Meeting transcripts", isOn: Binding(get: { meetings.enabled }, set: setEnabled))
                     .disabled(testing)
+                PermissionStatusLines(model: model, page: .meetings, only: [.microphone, .screenRecording, .accessibility])
                 if testing {
                     HStack { ProgressView().controlSize(.small); Text("Testing the voice server…").font(.caption) }
                 }
@@ -885,9 +902,7 @@ private struct MeetingSettings: View {
             Section {
                 Toggle("Suggest recording room meetings", isOn: Binding(get: { meetings.suggestRoomRecordings }, set: setRoomSuggestions))
                     .disabled(!meetings.enabled)
-                if let roomError {
-                    Text(roomError).font(.caption).foregroundStyle(.red).textSelection(.enabled)
-                }
+                PermissionStatusLines(model: model, page: .meetings, alsoShow: roomRefused ? [.calendars] : [], only: [.calendars])
             } footer: {
                 Text("Off by default. Turning it on asks macOS for access to your calendar. About 5 minutes before an event that has a location and no Zoom, Teams, Meet or other call link, Ghost asks whether to record it in the room, and names the meeting after the event. IronPet reads event titles, locations, links and notes on this Mac only, and changes nothing in your calendar. Nothing is recorded until you click Record in the room.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -934,6 +949,7 @@ private struct MeetingSettings: View {
             }
         }
         .formStyle(.grouped)
+        .permissionStatusRefresh(model, page: .meetings, alsoShow: roomRefused ? [.calendars] : [])
         .task { installedAgents = await ACPProbe.installed(spawner: model.platform.processes) }
     }
 
@@ -954,7 +970,7 @@ private struct MeetingSettings: View {
 
     /// Turning room suggestions on asks for calendar access, and stays off when the user refuses.
     private func setRoomSuggestions(_ on: Bool) {
-        roomError = nil
+        roomRefused = false
         guard on else {
             store.update { $0.meetings.suggestRoomRecordings = false }
             return
@@ -963,7 +979,7 @@ private struct MeetingSettings: View {
             if await EventKitCalendar.requestAccess() {
                 store.update { $0.meetings.suggestRoomRecordings = true }
             } else {
-                roomError = "Not turned on. Allow ironpet under System Settings → Privacy & Security → Calendars, then try again."
+                roomRefused = true
             }
         }
     }
