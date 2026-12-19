@@ -32,14 +32,27 @@ package final class DesktopFrameSaver {
         let variableValue = environment[variable]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         let raw = variableValue.isEmpty ? setting.trimmingCharacters(in: .whitespacesAndNewlines) : variableValue
         let path = raw.hasPrefix("~") ? (raw as NSString).expandingTildeInPath : raw
-        guard path.hasPrefix("/") else { return nil }
+        guard isAbsolute(path) else { return nil }
         let url = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
         var probe = url
-        while probe.path != "/", !probe.path.isEmpty {
+        while !probe.path.isEmpty {
             if fileManager.fileExists(atPath: probe.appendingPathComponent(".git").path) { return nil }
-            probe.deleteLastPathComponent()
+            let parent = probe.deletingLastPathComponent()
+            if parent.path == probe.path { break }
+            probe = parent
         }
         return url
+    }
+
+    /// A path that starts at the root of a volume. On Windows that is a drive letter or a leading slash or backslash.
+    private static func isAbsolute(_ path: String) -> Bool {
+        if path.hasPrefix("/") { return true }
+        #if os(Windows)
+        if path.hasPrefix("\\") { return true }
+        let chars = Array(path)
+        if chars.count >= 3, chars[0].isLetter, chars[1] == ":", chars[2] == "/" || chars[2] == "\\" { return true }
+        #endif
+        return false
     }
 
     package let folder: URL

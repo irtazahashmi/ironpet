@@ -83,14 +83,16 @@ final class DesktopFrameBrightnessTests: XCTestCase {
         let root = try makeTemporaryFolder()
         let target = root.appendingPathComponent("frames").path
         let other = root.appendingPathComponent("other").path
-        XCTAssertEqual(DesktopFrameSaver.folder(setting: target, environment: [:])?.path, target, "the setting alone")
-        XCTAssertEqual(DesktopFrameSaver.folder(setting: "", environment: [DesktopFrameSaver.variable: target])?.path, target, "the variable alone")
-        XCTAssertEqual(DesktopFrameSaver.folder(setting: other, environment: [DesktopFrameSaver.variable: target])?.path, target, "the variable wins")
+        // Compare as URLs: Windows spells the same folder with slashes or backslashes.
+        let targetPath = URL(fileURLWithPath: target, isDirectory: true).standardizedFileURL.path
+        XCTAssertEqual(DesktopFrameSaver.folder(setting: target, environment: [:])?.path, targetPath, "the setting alone")
+        XCTAssertEqual(DesktopFrameSaver.folder(setting: "", environment: [DesktopFrameSaver.variable: target])?.path, targetPath, "the variable alone")
+        XCTAssertEqual(DesktopFrameSaver.folder(setting: other, environment: [DesktopFrameSaver.variable: target])?.path, targetPath, "the variable wins")
         XCTAssertNil(DesktopFrameSaver.folder(setting: "", environment: [:]), "both empty means off")
         XCTAssertNil(DesktopFrameSaver.folder(setting: other, environment: [DesktopFrameSaver.variable: "relative/frames"]), "an unusable variable still wins")
         XCTAssertNil(DesktopFrameSaver.folder(setting: "relative/frames", environment: [:]))
         XCTAssertEqual(DesktopFrameSaver.folder(setting: "~/.ironpet/helper-frames", environment: [:])?.path,
-                       (("~/.ironpet/helper-frames" as NSString).expandingTildeInPath as String))
+                       URL(fileURLWithPath: ("~/.ironpet/helper-frames" as NSString).expandingTildeInPath, isDirectory: true).standardizedFileURL.path)
         try FileManager.default.createDirectory(at: root.appendingPathComponent(".git"), withIntermediateDirectories: true)
         XCTAssertNil(DesktopFrameSaver.folder(setting: target, environment: [:]), "never inside a git repository")
         XCTAssertNil(DesktopFrameSaver.folder(setting: "", environment: [DesktopFrameSaver.variable: target]))
