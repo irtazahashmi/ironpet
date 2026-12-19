@@ -13,6 +13,7 @@ use ironpet_shell_core::client::Client;
 use ironpet_shell_core::data_actions::{ExportFile, Pending};
 use ironpet_shell_core::pages::PagesModel;
 use ironpet_shell_core::pairing::PairingStore;
+use ironpet_shell_core::permissions::{Kind, Permissions, Status, StatusSource, SystemStatus};
 use ironpet_shell_core::setup::{SettingsModel, SettingsTab};
 use ironpet_shell_core::theme::ThemeChoice;
 
@@ -172,6 +173,9 @@ pub struct SettingsView {
     local_error: Option<String>,
     /// Whether this system starts the app at login, read when the page opens and after each change.
     launch_at_login: bool,
+    /// What the system allows, read again when a page opens and when the window gets focus.
+    permissions: Permissions<Box<dyn StatusSource>>,
+    was_active: bool,
     /// The time the Devices tab counts "last seen" from. Previews fix it.
     now: Option<i64>,
 }
@@ -222,7 +226,39 @@ struct PageInputs {
     words: HashMap<String, (Synced, Synced)>,
 }
 
+/// Permission states that read nothing, for tests and previews.
+struct NoStatus;
+
+impl StatusSource for NoStatus {
+    fn microphone(&self) -> Status {
+        Status::Unknown
+    }
+    fn accessibility(&self) -> Status {
+        Status::Unknown
+    }
+}
+
+/// Previews only: fixed permission states on a chosen system.
+#[cfg(feature = "previews")]
+struct FixedStatus(Status);
+
+#[cfg(feature = "previews")]
+impl StatusSource for FixedStatus {
+    fn microphone(&self) -> Status {
+        self.0
+    }
+    fn accessibility(&self) -> Status {
+        self.0
+    }
+}
+
 impl SettingsView {
+    /// Previews only: shows Settings as on `kind` with the microphone and Accessibility in `status`.
+    #[cfg(feature = "previews")]
+    pub fn preview_permissions(&mut self, kind: Kind, status: Status) {
+        self.permissions = Permissions::new(kind, Box::new(FixedStatus(status)));
+    }
+
     pub fn new(state: Entity<AppState>, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |_, _, cx| cx.notify()).detach();
         let (host, hotkey) = match &state.read(cx).setup {
@@ -275,6 +311,8 @@ impl SettingsView {
             thumbs_busy: false,
             local_error: None,
             launch_at_login: Self::read_login(),
+            permissions: Self::read_permissions(),
+            was_active: false,
             now: None,
         };
         view.run(cx, |model, client| model.load(client));
@@ -337,6 +375,8 @@ impl SettingsView {
             thumbs_busy: false,
             local_error: None,
             launch_at_login: Self::read_login(),
+            permissions: Self::read_permissions(),
+            was_active: false,
             now: None,
         };
         view.sync_inputs(cx);
@@ -439,6 +479,17 @@ impl SettingsView {
         self.open_tab(SettingsTab::Integrations, cx);
     }
 
+    /// The system's permission states. Tests and previews do not read the computer's real ones.
+    fn read_permissions() -> Permissions<Box<dyn StatusSource>> {
+        let kind = Kind::current();
+        let source: Box<dyn StatusSource> = if cfg!(any(test, feature = "previews")) {
+            Box::new(NoStatus)
+        } else {
+            Box::new(SystemStatus { accessibility_probe: crate::paste::accessibility_probe() })
+        };
+        Permissions::new(kind, source)
+    }
+
     /// Opens a tab and reads what it shows from the host.
     /// Reads the entry this system starts apps from. Tests and previews do not touch the computer's real login items.
     fn read_login() -> bool {
@@ -456,6 +507,7 @@ impl SettingsView {
 
     pub fn open_tab(&mut self, tab: SettingsTab, cx: &mut Context<Self>) {
         self.launch_at_login = Self::read_login();
+        self.permissions.refresh();
         self.tab = tab;
         self.local_error = None;
         self.confirm_delete = None;
@@ -789,8 +841,14 @@ impl Focusable for SettingsView {
 }
 
 impl Render for SettingsView {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();
+        // Coming back from Windows Settings: read the permissions again before drawing them.
+        let active = window.is_window_active();
+        if active && !self.was_active {
+            self.permissions.refresh();
+        }
+        self.was_active = active;
         let message: SharedString = self
             .model
             .error()
