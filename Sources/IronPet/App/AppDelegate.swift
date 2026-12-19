@@ -1238,7 +1238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
         }
         dependencies.hideOwnWindow = { number in
-            let hide: () -> Void = { MainActor.assumeIsolated { OwnWindowRegistry.shared.hide(number: number) } }
+            let hide: () -> Void = { MainActor.assumeIsolated { _ = OwnWindowRegistry.shared.hide(number: number) } }
             if Thread.isMainThread { hide() } else { DispatchQueue.main.sync(execute: hide) }
         }
         // The service posts from its own queue. The flame follows each point in order on the main thread.
