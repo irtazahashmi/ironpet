@@ -24,7 +24,7 @@ final class ClientSessionTests: XCTestCase {
         XCTAssertEqual(session.kind, .mac)
         XCTAssertEqual(session.connection, .inProcess)
         XCTAssertEqual(Set(session.capabilities.map(\.rawValue)),
-                       Set(["screen", "presence", "secrets", "processes", "log", "appInfo", "clock", "meetings", "speech", "petAssets", "files", "openURL", "audio", "desktop"]))
+                       Set(["screen", "presence", "secrets", "processes", "log", "appInfo", "clock", "meetings", "speech", "petAssets", "files", "openURL", "audio", "permissions", "desktop"]))
     }
 
     func testAnUnsupportedAdapterIsNotAdvertised() {
