@@ -189,7 +189,8 @@ struct DocumentScene: View {
     @State private var closing = false
     var body: some View {
         VStack(alignment: .leading) {
-            TextEditor(text: $text).frame(width: 520, height: 200).onChange(of: text) { _, new in model.setDocument(new) }
+            // Labelled as a text editor, as a real editor's text area is, so the send guard does not take a multi-line edit for a message.
+            TextEditor(text: $text).accessibilityLabel("Text editor").frame(width: 520, height: 200).onChange(of: text) { _, new in model.setDocument(new) }
             Button("Close document") { closing = true }
         }
         .alert("Keep the changes to this document?", isPresented: $closing) {
