@@ -303,7 +303,7 @@ final class DesktopMouseTests: XCTestCase {
         ax.app = CaptureApp(bundleId: "com.example.1password", name: "Vault", pid: 9)
         for (name, args) in [("desktop_click", ["app": "Vault", "x": 5, "y": 5] as [String: Any]), ("desktop_scroll", ["app": "Vault", "direction": "down"])] {
             let message = await failure(name, args)
-            XCTAssertTrue(message.contains("deny list"), message)
+            XCTAssertTrue(message.contains("Vault is a password manager"), message)
         }
         ax.app = CaptureApp(bundleId: "com.apple.Safari", name: "Browser", pid: 5)
         ax.windowTitle = "Reading — Private Browsing"
@@ -316,7 +316,7 @@ final class DesktopMouseTests: XCTestCase {
         ax.windowTitle = "Draft"
         privacy.setExcluded(["Notes"])
         let denied = await failure("desktop_click", ["ref": target])
-        XCTAssertTrue(denied.contains("does not read or act on Notes"), denied)
+        XCTAssertTrue(denied.contains("Notes is excluded in Settings > Screen."), denied)
         XCTAssertTrue(ax.mouseEvents.isEmpty && ax.scrolls.isEmpty)
     }
 

@@ -697,7 +697,7 @@ final class DesktopControlTests: XCTestCase {
     func testScreenshotFollowsThePrivacyRules() async throws {
         privacy.setExcluded(["com.example.notes"])
         let message = await failure("desktop_screenshot", ["app": "Notes"])
-        XCTAssertTrue(message.contains("does not read"), message)
+        XCTAssertTrue(message.contains("excluded in Settings"), message)
     }
 
     // MARK: S5
@@ -773,13 +773,13 @@ final class DesktopControlTests: XCTestCase {
         let ref = try refFor("button", in: out)
         privacy.setExcluded(["Notes"])
         var message = await failure("desktop_press", ["ref": ref])
-        XCTAssertTrue(message.contains("does not read or act on Notes"), message)
+        XCTAssertTrue(message.contains("Notes is excluded in Settings > Screen."), message)
         message = await failure("desktop_snapshot", ["app": "Notes"])
-        XCTAssertTrue(message.contains("does not read or act on Notes"), message)
+        XCTAssertTrue(message.contains("Notes is excluded in Settings > Screen."), message)
         privacy.setExcluded([])
         ax.app = CaptureApp(bundleId: "com.example.1password", name: "Vault", pid: 9)
         message = await failure("desktop_snapshot", ["app": "Vault"])
-        XCTAssertTrue(message.contains("deny list"), message)
+        XCTAssertTrue(message.contains("Vault is a password manager"), message)
         ax.app = CaptureApp(bundleId: "com.example.notes", name: "Notes", pid: 4242)
         privacy.pause(for: 60)
         message = await failure("desktop_snapshot", ["app": "Notes"])

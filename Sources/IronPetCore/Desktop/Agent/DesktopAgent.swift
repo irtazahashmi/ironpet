@@ -128,7 +128,15 @@ package final class DesktopAgent {
     package var gateLog: VoiceGateLog?
     package var onState: (State) -> Void = { _ in }
     /// Where the timing table goes. The app writes it to ironpet's log.
-    package var writeLog: (String) -> Void = { _ in }
+    package var writeLog: (String) -> Void {
+        get { { [weak self] line in self?.logSink(self?.pageSafe(line) ?? line) } }
+        set { logSink = newValue }
+    }
+    private var logSink: (String) -> Void = { _ in }
+    /// A page the capture rule would refuse was in front during this request: from then on every stored line says "a browser page"
+    /// where it names an address or a local path (`DesktopPageRedaction`).
+    private var sawNotStorablePage = false
+    private func pageSafe(_ line: String) -> String { sawNotStorablePage ? DesktopPageRedaction.redact(line) : line }
     /// How long the summary call may take before the loop folds the step list instead.
     package var compactionTimeout: TimeInterval = DesktopCompaction.timeout
     package var now: () -> Date = { Date() }
@@ -435,6 +443,8 @@ package final class DesktopAgent {
         handoverRefused = false
         lastScreenHadNoPicture = false
         lastFrameFacts = nil
+        sawNotStorablePage = false
+        activity.redact = { $0 }
         frameStep = 0
         lastTreeFailure = nil
         heardWords = []
@@ -1396,7 +1406,14 @@ package final class DesktopAgent {
         lastScreenHadNoPicture = block.picture == nil
         lastFrameFacts = block.frame
         var block = block
-        if let saver = frameSaverProvider?() ?? frameSaver, let picture = block.picture {
+        if block.frame?.pageNotStorable == true, !sawNotStorablePage {
+            sawNotStorablePage = true
+            activity.redact = DesktopPageRedaction.redact
+        }
+        if block.frame?.pageNotStorable == true {
+            block.log = block.log.map(DesktopPageRedaction.redact)
+            if (frameSaverProvider?() ?? frameSaver) != nil, block.picture != nil { block.log.append(DesktopPageRedaction.frameNotSaved) }
+        } else if let saver = frameSaverProvider?() ?? frameSaver, let picture = block.picture {
             frameStep += 1
             let stamp = DesktopTaskClock.fileStamp(currentTask?.startedAt ?? now(), timeZone: timeZone)
             if let name = saver.save(picture: picture, facts: block.frame, screenBlock: block.text, task: stamp, step: frameStep),
@@ -1798,7 +1815,7 @@ package final class DesktopAgent {
         guard !words.isEmpty else { return DesktopToolResult(text: "error: there is nothing new to pass on", isError: true) }
         let conditions = DesktopHandoverPolicy.Conditions(
             nothingToLookAt: lastScreenHadNoPicture && lastTreeFailure != nil,
-            protectedApp: lastTreeFailure?.contains("does not read or act on") == true,
+            protectedApp: lastTreeFailure.map(DesktopLiveWindowCheck.isRefusal) == true,
             refusedBefore: handoverRefused, frame: lastFrameFacts)
         var triedLine: String?
         switch DesktopHandoverPolicy.check(call: call, triedSoFar: handoverTried, conditions: conditions) {

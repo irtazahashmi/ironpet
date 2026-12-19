@@ -345,11 +345,11 @@ final class DesktopKeysAndActionsTests: XCTestCase {
     func testKeysAreRefusedInExcludedAppsPasswordManagersPausedCaptureAndPrivateWindows() async throws {
         privacy.setExcluded(["Notes"])
         var message = await failure("desktop_key", ["app": "Notes", "key": "tab"])
-        XCTAssertTrue(message.contains("does not read or act on Notes"), message)
+        XCTAssertTrue(message.contains("Notes is excluded in Settings > Screen."), message)
         privacy.setExcluded([])
         ax.app = CaptureApp(bundleId: "com.example.1password", name: "Vault", pid: 9)
         message = await failure("desktop_key", ["app": "Vault", "key": "tab"])
-        XCTAssertTrue(message.contains("deny list"), message)
+        XCTAssertTrue(message.contains("Vault is a password manager"), message)
         ax.app = CaptureApp(bundleId: "com.example.notes", name: "Notes", pid: 4242)
         privacy.pause(for: 60)
         message = await failure("desktop_key", ["app": "Notes", "key": "tab"])
@@ -495,9 +495,9 @@ final class DesktopKeysAndActionsTests: XCTestCase {
         var message = await failure("desktop_open_url", ["url": "https://good.example.com@evil.example.net/"])
         XCTAssertTrue(message.contains("user name"), message)
         message = await failure("desktop_open_url", ["url": "https://my.1password.com/vaults"])
-        XCTAssertTrue(message.contains("deny list"), message)
+        XCTAssertTrue(message.contains("password manager site"), message)
         message = await failure("desktop_open_url", ["url": "https://pass.proton.me"])
-        XCTAssertTrue(message.contains("deny list"), message)
+        XCTAssertTrue(message.contains("password manager site"), message)
         XCTAssertTrue(opener.opened.isEmpty)
     }
 

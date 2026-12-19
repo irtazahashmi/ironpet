@@ -109,9 +109,9 @@ extension DesktopService {
                     if !frames.isEmpty { painted = .privacy }
                 case .failure(let failure):
                     treeRead = false
-                    if !failure.refusedByPrivacy, let scanned, !CaptureFloor.isBrowser(front.app.bundleId) {
-                        // The scan finished: only the password fields it found are painted. A browser window is not shown unread, because
-                        // its address, which the privacy rules check, is not known.
+                    if !failure.refusedByPrivacy, let scanned {
+                        // The scan finished: only the password fields it found are painted. A browser window whose address cannot be
+                        // read is shown like any other, since the helper no longer needs the address.
                         secure = scanned
                         if !scanned.isEmpty { painted = .privacy }
                         log.append("Front window not read, checked for password fields (\(scanned.count) found), shown: \(failure.message)")
@@ -122,13 +122,14 @@ extension DesktopService {
                         painted = failure.refusedByPrivacy ? .privacy : .unread
                         frontPaintedReason = failure.refusedByPrivacy ? "window the privacy rules refuse" : "unread window"
                         if !failure.refusedByPrivacy {
-                            let why = CaptureFloor.isBrowser(front.app.bundleId) ? "could not be read and its address is unknown" : "could not be checked for password fields in time"
-                            notes.append("\(front.app.name)'s window \(why), so it is hidden in the picture.")
+                            notes.append("\(front.app.name)'s window could not be checked for password fields in time, so it is hidden in the picture.")
                             log.append("Front window not read, hidden in the picture: \(failure.message)")
                         }
                     }
                 }
             }
+            // The page in front may be one the capture rule would refuse: the helper sees it, but its picture is never saved.
+            let pageNotStorable = front.map { self.isNotStorable(app: $0.app, title: $0.window.title) } ?? false
             let blanking = DesktopPictureBlanking.rects(windows: hidden, secure: secure, map: map)
             let coveredBoxes: [DesktopCoveredBox] = split.covering.compactMap { window in
                 map.pixelRect(of: window.ref.frame).map { DesktopCoveredBox(x: $0.x, y: $0.y, width: $0.width, height: $0.height, name: window.name) }
@@ -175,13 +176,15 @@ extension DesktopService {
                     log.append("Took the front window's region again from the \(origin.logName)")
                     notes.append("\(appName)'s window is in the picture (mean \(DesktopFrameFacts.level(brightness?.region?.mean))), taken again after the first capture of it came back black.")
                 } else {
-                    let facts = DesktopFrameFacts(app: appName, origin: origin, brightness: measured, painted: painted, paintedShare: outcome.blankedShare,
+                    var facts = DesktopFrameFacts(app: appName, origin: origin, brightness: measured, painted: painted, paintedShare: outcome.blankedShare,
                                                   blackAfterAllCaptures: true, treeRead: treeRead)
+                    facts.pageNotStorable = pageNotStorable
                     log.append(facts.logLine)
                     return .failure(Failure(message: facts.blackText, log: log, frame: facts))
                 }
             }
             var facts = DesktopFrameFacts(app: appName, origin: origin, brightness: brightness, painted: painted, paintedShare: outcome.blankedShare, treeRead: treeRead)
+            facts.pageNotStorable = pageNotStorable
             facts.capturedAt = self.deps.now()
             facts.actionEnd = self.actionClock.lastActionEnd
             let blank = { (rect: DesktopRect, reason: String, ref: DesktopWindowRef?) in

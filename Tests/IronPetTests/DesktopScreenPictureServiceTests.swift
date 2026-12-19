@@ -494,14 +494,17 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
         XCTAssertEqual(ax.budgets.first, CaptureReadBudget(maxNodes: 6_000, maxTime: 1.0))
     }
 
-    func testAnUnreadBrowserWindowIsPaintedEvenWhenTheScanFindsNothing() async throws {
+    /// Part AX: the helper no longer needs a browser window's address, so a window that could not be read is shown like any other
+    /// once the scan for password fields found none. Its page is not storable, so the picture is never saved.
+    func testAnUnreadBrowserWindowIsShownWhenTheScanFindsNoPasswordField() async throws {
         ax.app = CaptureApp(bundleId: "com.google.Chrome", name: "Google Chrome", pid: 4243)
         ax.windowRefs = []
         ax.noRead = true
         ax.secureScan = []
         let shot = try await service.screenPicture().get()
-        XCTAssertTrue(feed.takes[0].blanking.contains(DesktopRect(x: 0, y: 0, width: 1280, height: 800)), "\(feed.takes[0].blanking)")
-        XCTAssertEqual(shot.notes.first, "Google Chrome's window could not be read and its address is unknown, so it is hidden in the picture.")
+        XCTAssertFalse(feed.takes[0].blanking.contains(DesktopRect(x: 0, y: 0, width: 1280, height: 800)), "\(feed.takes[0].blanking)")
+        XCTAssertFalse(shot.notes.contains { $0.contains("address") }, "\(shot.notes)")
+        XCTAssertTrue(shot.frame?.pageNotStorable == true, "an unreadable browser address is not storable")
     }
 
     // MARK: S397, S398

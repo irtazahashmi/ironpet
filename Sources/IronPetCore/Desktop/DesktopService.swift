@@ -128,6 +128,7 @@ package final class DesktopService: @unchecked Sendable {
     var lastClickOwner: String?
     private let queue = DispatchQueue(label: "ironpet.desktop", qos: .userInitiated)
     var entries: [String: Entry] = [:]
+    var unstorableWindows: Set<String> = []
     fileprivate var lastShotFrame: DesktopRect?
     fileprivate var menuItems: [DesktopMenuBarItem] = []
     fileprivate var openMenu: CaptureApp?
@@ -216,9 +217,41 @@ package final class DesktopService: @unchecked Sendable {
     func checkApp(_ app: CaptureApp) -> Failure? {
         if app.bundleId == deps.ownBundleId { return Failure(message: "ironpet does not operate its own windows.") }
         if let skip = deps.privacy.checkApp(app, now: deps.now()) {
-            return Failure(message: "ironpet does not read or act on \(app.name): \(skip).", refusedByPrivacy: true)
+            return Failure(message: DesktopLiveWindowCheck.words(skip, app), refusedByPrivacy: true)
         }
         return nil
+    }
+
+    // MARK: Pages that may not be stored (part AX)
+
+    /// The windows the helper read whose page the capture rule would refuse, by app name and title (raw and cleaned). What the helper
+    /// stores about them (the action rows) says "a browser page". Kept for the life of the service.
+    private static let maxUnstorable = 400
+
+    func markPage(app: CaptureApp, title: String?, url: String?, readable: Bool = true) {
+        let notStorable = !readable ? CaptureFloor.isBrowser(app.bundleId)
+            : DesktopPageRedaction.notStorable(privacy: deps.privacy, app: app, title: title, url: url, now: deps.now())
+        let keys = Set([title ?? "", deps.clean(title ?? "")].map { "\(app.name)\u{1}\($0)" })
+        if notStorable {
+            if unstorableWindows.count > Self.maxUnstorable { unstorableWindows.removeAll() }
+            unstorableWindows.formUnion(keys)
+        } else {
+            unstorableWindows.subtract(keys)
+        }
+    }
+
+    func isNotStorable(app: CaptureApp, title: String?) -> Bool {
+        unstorableWindows.contains("\(app.name)\u{1}\(title ?? "")") || unstorableWindows.contains("\(app.name)\u{1}\(deps.clean(title ?? ""))")
+    }
+
+    /// The row for the activity store. A window the capture rule would refuse becomes "a browser page", with no element name and no address.
+    func emit(_ record: DesktopActionRecord) {
+        guard isNotStorable(app: CaptureApp(bundleId: "", name: record.app, pid: 0), title: record.window) else { return deps.record(record) }
+        var safe = record
+        safe.window = DesktopPageRedaction.phrase
+        safe.name = ""
+        safe.note = DesktopPageRedaction.redact(record.note)
+        deps.record(safe)
     }
 
     /// The running app a tool names. When several processes share the name or bundle id (two instances of one browser), the one in front is used
@@ -292,24 +325,21 @@ package final class DesktopService: @unchecked Sendable {
     /// is refused does not apply to it.
     func read(app: CaptureApp, window: DesktopWindowInfo, windows: [DesktopWindowInfo], page: Bool = true, budget: CaptureReadBudget? = nil) -> Result<Snapshot, Failure> {
         if deps.privacy.isPrivateWindow(app: app, title: window.title) {
-            return .failure(Failure(message: "ironpet does not read or act on a private browser window.", refusedByPrivacy: true))
+            markPage(app: app, title: window.title, url: nil)
+            return .failure(Failure(message: DesktopLiveWindowCheck.words(.privateWindow, app), refusedByPrivacy: true))
         }
         guard let live = deps.ax.read(app: app, window: window, budget: budget ?? deps.budget) else {
+            markPage(app: app, title: window.title, url: nil, readable: false)
             return .failure(Failure(message: "could not read \(app.name)'s window. It may have closed, or it answers too slowly."))
         }
         let prepared = CaptureTree.prepare(live.root, clean: deps.clean, cleanURL: CaptureURL.redact)
-        // The same address and host rules as capture, so a denied page is never read or operated.
+        // The helper's own rules: blocked apps, password managers, pause, lock, private windows and a blocked host when the address is
+        // readable. The address's scheme and an unreadable address do not stop it (`DesktopLiveWindowCheck`). What it stores about a
+        // page the capture rule would refuse says "a browser page" (`DesktopPageRedaction`).
         let url = CaptureText.pageURL(in: prepared.tree)
-        let probe = WindowRead(app: app, title: window.title, url: url, root: prepared.tree, windowID: window.windowID)
-        let skip = page ? deps.privacy.check(probe, now: deps.now())
-            : (deps.privacy.checkApp(app, now: deps.now()) ?? (deps.privacy.isPrivateWindow(app: app, title: window.title) ? CaptureSkip.privateWindow : nil)
-                ?? url.flatMap { CaptureFloor.checkURL(bundleId: app.bundleId, raw: $0) }) // a menu that shows a page address still obeys the address rules
-        if let skip {
-            if skip == .unsafeURL, url == nil {
-                // A browser window behind another has no page in its tree, so its address cannot be checked. That is refused on purpose.
-                return .failure(Failure(message: "ironpet does not read or act on this window: the address of this browser window cannot be read while it is behind another window. Bring it to the front with focus_window, then read it.", refusedByPrivacy: true))
-            }
-            return .failure(Failure(message: "ironpet does not read or act on this window: \(skip).", refusedByPrivacy: true))
+        markPage(app: app, title: window.title, url: url)
+        if let skip = DesktopLiveWindowCheck.check(privacy: deps.privacy, app: app, title: window.title, url: url, now: deps.now()) {
+            return .failure(Failure(message: DesktopLiveWindowCheck.words(skip, app), refusedByPrivacy: true))
         }
         let title = deps.clean(window.title ?? "")
         // The windows of this app that were read before are replaced, so the table holds one read of each.
@@ -560,10 +590,10 @@ package final class DesktopService: @unchecked Sendable {
         guard let entry = lookup(ref) else { return .stop(staleRef(ref)) }
         if let failure = checkApp(entry.app) { return .stop(failure) }
         if deps.privacy.isPrivateWindow(app: entry.app, title: entry.windowTitle) {
-            return .stop(Failure(message: "ironpet does not read or act on a private browser window."))
+            return .stop(Failure(message: DesktopLiveWindowCheck.words(.privateWindow, entry.app), refusedByPrivacy: true))
         }
         guard let live = deps.ax.attributes(of: entry.element) else { return .stop(staleRef(ref)) }
-        if live.isSecure || entry.role == "SecureTextField" { return .stop(Failure(message: "ironpet never acts on a password field.")) }
+        if live.isSecure || entry.role == "SecureTextField" { return .stop(Failure(message: DesktopLiveWindowCheck.passwordField)) }
         let cleaned = CaptureTree.prepare(live, clean: deps.clean).tree
         guard Self.key(cleaned) == entry.key else { return .stop(staleRef(ref)) }
         return .go(entry, reason: DesktopSafety.approvalReason(element: entry.shown, window: entry.windowTitle))
@@ -814,7 +844,7 @@ package final class DesktopService: @unchecked Sendable {
     }
 
     private func log(_ entry: Entry, _ action: Action, _ outcome: DesktopActionRecord.Outcome, note: String) {
-        deps.record(DesktopActionRecord(at: deps.now(), app: entry.app.name, window: entry.windowTitle, role: entry.role, name: entry.name,
+        emit(DesktopActionRecord(at: deps.now(), app: entry.app.name, window: entry.windowTitle, role: entry.role, name: entry.name,
                                         action: action.label, outcome: outcome, note: note))
     }
 
@@ -1097,7 +1127,7 @@ private extension DesktopService {
     }
 
     func keyLog(_ app: CaptureApp, _ window: String, _ stroke: DesktopKeyStroke, _ focus: Focus, _ outcome: DesktopActionRecord.Outcome, note: String) {
-        deps.record(DesktopActionRecord(at: deps.now(), app: app.name, window: window, role: focus.role, name: focus.name,
+        emit(DesktopActionRecord(at: deps.now(), app: app.name, window: window, role: focus.role, name: focus.name,
                                         action: "key \(stroke.label)", outcome: outcome, note: note))
     }
 
@@ -1123,7 +1153,7 @@ private extension DesktopService {
             _ = deps.ax.focus(shot.window.element)
         }
         let current = focus(of: app)
-        if current.secure { return refuse(Failure(message: "ironpet never acts on a password field."), window: title) }
+        if current.secure { return refuse(Failure(message: DesktopLiveWindowCheck.passwordField), window: title) }
         var reason = DesktopSafety.keyApprovalReason(stroke, element: current.shown, window: title)
         let send = Self.sendMove(stroke).flatMap { sendReview($0, app: app, window: shot.window, title: title, element: current.element) }
         if send != nil { reason = DesktopSendGuard.reason }
@@ -1167,14 +1197,14 @@ private extension DesktopService {
         // front, so the app comes to the front first and every check below reads it there.
         if let failure = ready() ?? checkApp(plan.app) { return stop(failure.message) }
         guard deps.ax.bringToFront(plan.app) else { return stop("could not bring \(plan.app.name) to the front to press the key.") }
-        if deps.privacy.isPrivateWindow(app: plan.app, title: plan.windowTitle) { return stop("ironpet does not read or act on a private browser window.") }
+        if deps.privacy.isPrivateWindow(app: plan.app, title: plan.windowTitle) { return stop(DesktopLiveWindowCheck.words(.privateWindow, plan.app)) }
         // The key lands in the app's focused window. If that is another window than the one checked, it is checked too.
         if let keyWindow = deps.ax.windows(of: plan.app).first(where: \.focused),
            deps.privacy.isPrivateWindow(app: plan.app, title: keyWindow.title) {
-            return stop("ironpet does not read or act on a private browser window.")
+            return stop(DesktopLiveWindowCheck.words(.privateWindow, plan.app))
         }
         let now = focus(of: plan.app)
-        if now.secure { return stop("ironpet never acts on a password field.") }
+        if now.secure { return stop(DesktopLiveWindowCheck.passwordField) }
         if plan.reason == nil, DesktopSafety.keyApprovalReason(plan.stroke, element: now.shown, window: plan.windowTitle) != nil {
             return stop("the focus changed while the key was prepared. Try again.")
         }
@@ -1352,7 +1382,7 @@ private extension DesktopService {
     }
 
     func mouseLog(_ aim: MouseAim, _ kind: MouseKind, _ outcome: DesktopActionRecord.Outcome, note: String) {
-        deps.record(DesktopActionRecord(at: deps.now(), app: aim.app.name, window: aim.windowTitle, role: aim.role, name: aim.name,
+        emit(DesktopActionRecord(at: deps.now(), app: aim.app.name, window: aim.windowTitle, role: aim.role, name: aim.name,
                                         action: kind.label, outcome: outcome, note: note))
     }
 
@@ -1362,7 +1392,7 @@ private extension DesktopService {
     func aim(_ target: MouseTarget, _ kind: MouseKind) -> Result<MouseAim, Failure> {
         let ax = deps.ax
         func refuse(_ failure: Failure, app: CaptureApp, window: String, role: String = "", name: String = "") -> Result<MouseAim, Failure> {
-            deps.record(DesktopActionRecord(at: deps.now(), app: app.name, window: window, role: role, name: name, action: kind.label,
+            emit(DesktopActionRecord(at: deps.now(), app: app.name, window: window, role: role, name: name, action: kind.label,
                                             outcome: .refused, note: failure.message))
             return .failure(failure)
         }
@@ -1429,7 +1459,7 @@ private extension DesktopService {
         // What is under the point decides too: a password field refuses, and a button that says send, pay or delete asks.
         let underElement = ax.element(at: point, in: app)
         let under = describe(underElement)
-        if under.secure { return refuse(Failure(message: "ironpet never acts on a password field."), app: app, window: title, role: role, name: name) }
+        if under.secure { return refuse(Failure(message: DesktopLiveWindowCheck.passwordField), app: app, window: title, role: role, name: name) }
         var found = !under.role.isEmpty
         if target.isPoint {
             role = under.role
@@ -1730,11 +1760,11 @@ private extension DesktopService {
         }
         let name = first.first?.name ?? DesktopOwnWindows.label
         if !left.isEmpty {
-            deps.record(DesktopActionRecord(at: deps.now(), app: "ironpet", window: name, role: "", name: "", action: action, outcome: .refused,
+            emit(DesktopActionRecord(at: deps.now(), app: "ironpet", window: name, role: "", name: "", action: action, outcome: .refused,
                                             note: "Could not hide the \(name) before \(action)"))
             return Failure(message: DesktopOwnWindows.hideFailure)
         }
-        deps.record(DesktopActionRecord(at: deps.now(), app: "ironpet", window: name, role: "", name: "", action: action, outcome: .done,
+        emit(DesktopActionRecord(at: deps.now(), app: "ironpet", window: name, role: "", name: "", action: action, outcome: .done,
                                         note: "Hid the IronPet window before \(action)"))
         return nil
     }
@@ -1757,12 +1787,17 @@ private extension DesktopService {
             return .failure(Failure(message: "that is not a web address. Give a full address such as https://example.com/path."))
         }
         guard scheme == "http" || scheme == "https" else {
-            return .failure(Failure(message: "ironpet opens only http and https addresses, not \(scheme):."))
+            return .failure(Failure(message: "The helper opens only web addresses (http and https)."))
         }
         guard components.user == nil, components.password == nil else {
             return .failure(Failure(message: "ironpet does not open addresses that carry a user name or password."))
         }
-        if let skip = CaptureFloor.checkURL(bundleId: "", raw: text) { return .failure(Failure(message: "ironpet does not open this address: \(skip).")) }
+        guard let host = components.host, !host.isEmpty else {
+            return .failure(Failure(message: "that is not a web address. Give a full address such as https://example.com/path."))
+        }
+        if let skip = DesktopLiveWindowCheck.hostSkip(text) {
+            return .failure(Failure(message: DesktopLiveWindowCheck.words(skip, CaptureApp(bundleId: "", name: host, pid: 0))))
+        }
         return .success(url)
     }
 
@@ -1809,7 +1844,7 @@ private extension DesktopService {
         }
         let name = target?.name ?? "default browser"
         func log(_ outcome: DesktopActionRecord.Outcome, _ note: String) {
-            deps.record(DesktopActionRecord(at: deps.now(), app: name, window: "", role: "Link", name: shownURL, action: "open_url", outcome: outcome, note: note))
+            emit(DesktopActionRecord(at: deps.now(), app: name, window: "", role: "Link", name: shownURL, action: "open_url", outcome: outcome, note: note))
         }
         // Pause, the screen lock and the app deny list apply to opening a page as to reading one.
         let probe = CaptureApp(bundleId: target?.bundleId ?? "", name: name, pid: 0)
@@ -2037,7 +2072,7 @@ extension DesktopService {
     }
 
     /// What a handed-over request carries from the front window. It goes through the same read as the agent's tree, which checks the app,
-    /// the private window, the page address and the host, so a window that read refuses gives nothing: no app name, title, text or
+    /// the private window and the host, and a page the capture rule would refuse gives nothing too, so a window that read refuses gives nothing: no app name, title, text or
     /// picture. Selected text comes only from a field that is not secure and is in the window that was read. The picture is of that
     /// window and nothing else, and the front window is checked again after it: a difference drops everything.
     package func handoverContext(selection: Bool, picture: Bool) async -> DesktopHandoverContext? {
@@ -2049,6 +2084,8 @@ extension DesktopService {
             case .failure: return nil
             case .success(let value): shot = value
             }
+            // The context goes to another chat, which keeps it: a page the capture rule would refuse gives nothing.
+            guard !self.isNotStorable(app: shot.app, title: shot.window.title) else { return nil }
             let title = self.deps.clean(shot.window.title ?? "")
             var context = DesktopHandoverContext(app: shot.app.name, title: title.isEmpty ? nil : title)
             if selection, let focused = self.deps.ax.focusedElement(of: shot.app),
@@ -2148,11 +2185,11 @@ extension DesktopService {
             }
             let current = self.focus(of: app)
             func refuse(_ message: String) -> Result<DesktopOutput, Failure> {
-                self.deps.record(DesktopActionRecord(at: self.deps.now(), app: app.name, window: title, role: current.role, name: current.name,
+                self.emit(DesktopActionRecord(at: self.deps.now(), app: app.name, window: title, role: current.role, name: current.name,
                                                      action: "type", outcome: .refused, note: message))
                 return .failure(Failure(message: message))
             }
-            if current.secure { return refuse("ironpet never acts on a password field.") }
+            if current.secure { return refuse(DesktopLiveWindowCheck.passwordField) }
             // A line break in typed text can act as Return. If that could send a message, the text goes in without it and the Return
             // goes through the key tool, which asks.
             if text.contains(where: \.isNewline), self.sendReview(.returnKey, app: app, window: shot.window, title: title, element: current.element, payload: text) != nil {
@@ -2162,7 +2199,7 @@ extension DesktopService {
             let dateField = current.role == "DateTimeArea" || current.role == "DateField"
             let before = dateField ? current.element.flatMap { self.deps.ax.attributes(of: $0)?.value } : nil
             guard self.deps.ax.typeKeys(text, in: app) == .posted else {
-                self.deps.record(DesktopActionRecord(at: self.deps.now(), app: app.name, window: title, role: current.role, name: current.name,
+                self.emit(DesktopActionRecord(at: self.deps.now(), app: app.name, window: title, role: current.role, name: current.name,
                                                      action: "type", outcome: .failed, note: "the key events could not be posted"))
                 return .failure(Failure(message: "the text could not be typed into \(app.name)."))
             }
@@ -2175,7 +2212,7 @@ extension DesktopService {
                 }
                 unverified = before == nil || after == nil
             }
-            self.deps.record(DesktopActionRecord(at: self.deps.now(), app: app.name, window: title, role: current.role, name: current.name,
+            self.emit(DesktopActionRecord(at: self.deps.now(), app: app.name, window: title, role: current.role, name: current.name,
                                                  action: "type", outcome: .done, note: "key events to \(app.name)"))
             var result: [String: Any] = ["ok": true, "action": "type key events", "app": app.name]
             if unverified { result["note"] = "The date or time field's value could not be read back, so ironpet cannot tell whether it changed. Check the next snapshot before saying it worked." }
@@ -2299,7 +2336,7 @@ extension DesktopService {
     private func focus(window listing: DesktopWindowListing) -> Result<DesktopFocusResult, Failure> {
         if let failure = ready() { return .failure(failure) }
         func record(_ app: String, _ title: String, _ outcome: DesktopActionRecord.Outcome, _ note: String) {
-            deps.record(DesktopActionRecord(at: deps.now(), app: app, window: title, role: "Window", name: "", action: "focus_window", outcome: outcome, note: note))
+            emit(DesktopActionRecord(at: deps.now(), app: app, window: title, role: "Window", name: "", action: "focus_window", outcome: outcome, note: note))
         }
         func stop(_ app: String, _ title: String, _ outcome: DesktopActionRecord.Outcome, _ message: String) -> Result<DesktopFocusResult, Failure> {
             record(app, title, outcome, message)
@@ -2314,14 +2351,15 @@ extension DesktopService {
         }
         let title = deps.clean(window.title ?? listing.title)
         if deps.privacy.isPrivateWindow(app: app, title: window.title) || deps.privacy.isPrivateWindow(app: app, title: listing.title) {
-            return stop(app.name, title, .refused, "ironpet does not read or act on a private browser window.")
+            markPage(app: app, title: window.title, url: nil)
+            return stop(app.name, title, .refused, DesktopLiveWindowCheck.words(.privateWindow, app))
         }
-        // A denied address stops the raise too. A window whose address cannot be read (behind another window, minimised) does not: raising
-        // reads nothing, and the read after it is the one that applies the rule for an unreadable address.
+        // A blocked host stops the raise too. A window whose address cannot be read does not: raising reads nothing, and the read after
+        // it applies the rules.
         if let live = deps.ax.read(app: app, window: window, budget: deps.budget),
-           let url = CaptureText.pageURL(in: CaptureTree.prepare(live.root, clean: deps.clean, cleanURL: CaptureURL.redact).tree),
-           let skip = CaptureFloor.checkURL(bundleId: app.bundleId, raw: url) {
-            return stop(app.name, title, .refused, "ironpet does not read or act on this window: \(skip).")
+           let url = CaptureText.pageURL(in: CaptureTree.prepare(live.root, clean: deps.clean, cleanURL: CaptureURL.redact).tree) {
+            markPage(app: app, title: window.title, url: url)
+            if let skip = DesktopLiveWindowCheck.hostSkip(url) { return stop(app.name, title, .refused, DesktopLiveWindowCheck.words(skip, app)) }
         }
         var restored = false
         // A window that is already in front needs no raise: say so, so the model does not repeat the call.
@@ -2475,7 +2513,7 @@ extension DesktopService {
             if let failure = self.ready() { return .failure(failure) }
             let items = self.allowedMenuItems()
             self.menuItems = items
-            func note(_ text: String) { self.deps.record(DesktopActionRecord(at: self.deps.now(), app: query, window: "", role: "MenuBarItem", name: "", action: "menu_bar", outcome: .refused, note: text)) }
+            func note(_ text: String) { self.emit(DesktopActionRecord(at: self.deps.now(), app: query, window: "", role: "MenuBarItem", name: "", action: "menu_bar", outcome: .refused, note: text)) }
             let names = items.map { [$0.title, $0.app.name, "\($0.app.name) \($0.title)"] }
             switch DesktopNameMatch.resolve(query, candidates: names) {
             case .none(let closest):
@@ -2488,7 +2526,7 @@ extension DesktopService {
                 return .failure(Failure(message: "several menu bar items match \"\(query)\": " + hint.joined(separator: ", ") + ". Ask the user which one."))
             case .match(let index):
                 let item = items[index]
-                self.deps.record(DesktopActionRecord(at: self.deps.now(), app: item.app.name, window: "", role: "MenuBarItem", name: "", action: "menu_bar",
+                self.emit(DesktopActionRecord(at: self.deps.now(), app: item.app.name, window: "", role: "MenuBarItem", name: "", action: "menu_bar",
                                                      outcome: .done, note: "asked for \"\(query)\", opened \(item.app.name) - \(item.title)"))
                 let menu = self.deps.ax.openMenuBarItem(item)
                 self.openMenu = menu == nil ? nil : item.app
@@ -2552,7 +2590,7 @@ extension DesktopService {
         func clear() { switchLock.lock(); switchPending = false; switchLock.unlock() }
         guard let front = deps.ax.frontmostApp() else { clear(); return nil }
         if let failure = checkApp(front) {
-            deps.record(DesktopActionRecord(at: deps.now(), app: front.name, window: "", role: "", name: "", action: "front app after switch", outcome: .refused, note: failure.message))
+            emit(DesktopActionRecord(at: deps.now(), app: front.name, window: "", role: "", name: "", action: "front app after switch", outcome: .refused, note: failure.message))
             return Failure(message: "\(failure.message) It is in front now, so nothing was done. Switch to another app first.")
         }
         clear()
@@ -2565,7 +2603,7 @@ extension DesktopService {
 
     /// Records what the user asked an app to open and how the name was matched.
     package func recordAppOpen(requested: String, outcome: DesktopActionRecord.Outcome, note: String) {
-        deps.record(DesktopActionRecord(at: deps.now(), app: requested, window: "", role: "", name: "", action: "open_app", outcome: outcome, note: note))
+        emit(DesktopActionRecord(at: deps.now(), app: requested, window: "", role: "", name: "", action: "open_app", outcome: outcome, note: note))
     }
 
     /// The front app has no window. A menu bar app shows its menu bar item, so the request goes on with that.
@@ -2724,7 +2762,7 @@ extension DesktopService {
         }
         hoverHold = nil
         hoverLock.unlock()
-        deps.record(DesktopActionRecord(at: deps.now(), app: "", window: "", role: "", name: "", action: "hover", outcome: .done,
+        emit(DesktopActionRecord(at: deps.now(), app: "", window: "", role: "", name: "", action: "hover", outcome: .done,
                                         note: "stopped holding: the pointer was moved"))
     }
 
@@ -2738,7 +2776,7 @@ extension DesktopService {
         hoverHold = nil
         hoverLock.unlock()
         if was {
-            deps.record(DesktopActionRecord(at: deps.now(), app: "", window: "", role: "", name: "", action: "hover", outcome: .done,
+            emit(DesktopActionRecord(at: deps.now(), app: "", window: "", role: "", name: "", action: "hover", outcome: .done,
                                             note: "stopped holding: the user moved the mouse"))
         }
     }
@@ -2819,7 +2857,7 @@ extension DesktopService {
     }
 
     private func logRead(_ entry: Entry, _ outcome: DesktopActionRecord.Outcome, note: String) {
-        deps.record(DesktopActionRecord(at: deps.now(), app: entry.app.name, window: entry.windowTitle, role: entry.role, name: entry.name,
+        emit(DesktopActionRecord(at: deps.now(), app: entry.app.name, window: entry.windowTitle, role: entry.role, name: entry.name,
                                         action: "read_text", outcome: outcome, note: note))
     }
 
@@ -2845,7 +2883,7 @@ extension DesktopService {
         guard let focused = deps.ax.focusedElement(of: app) else {
             return .failure(Failure(message: "nothing has the keyboard focus in \(app.name). Give the id of the text, or click it first."))
         }
-        if deps.ax.attributes(of: focused)?.isSecure == true { return .failure(Failure(message: "ironpet never acts on a password field.")) }
+        if deps.ax.attributes(of: focused)?.isSecure == true { return .failure(Failure(message: DesktopLiveWindowCheck.passwordField)) }
         let found = entries.first { $0.value.app.pid == app.pid && $0.value.window.windowID == shot.window.windowID && deps.ax.sameElement($0.value.element, focused) }
         guard let found else {
             return .failure(Failure(message: "the element with the keyboard focus is not in the tree of the window. Give the id of the text."))

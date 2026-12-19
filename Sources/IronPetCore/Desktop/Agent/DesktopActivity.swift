@@ -50,6 +50,9 @@ package final class DesktopActivity {
         }
     }
 
+    /// Applied to every action line and to the summary before they are kept. The agent sets it once a page that may not be stored was in front.
+    package var redact: (String) -> String = { $0 }
+
     private var finished: [Entry] = []
     private var current: Entry?
 
@@ -65,7 +68,7 @@ package final class DesktopActivity {
 
     /// An action ran, as a line from `DesktopConversation.describe`. Ignored when no request runs.
     package func action(_ line: String) {
-        current?.actions.append(line)
+        current?.actions.append(redact(line))
     }
 
     /// A model step ended. Ignored when no request runs. Only the newest `maxSteps` stay.
@@ -103,7 +106,7 @@ package final class DesktopActivity {
         case .declined: entry.outcome = .declined
         case .ignored: return
         }
-        entry.summary = Self.clip(summary, 400)
+        entry.summary = Self.clip(redact(summary), 400)
         entry.actions = Self.shorten(entry.actions)
         finished.append(entry)
         finished = Self.recent(finished, at: now)

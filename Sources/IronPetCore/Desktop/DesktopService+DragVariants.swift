@@ -37,6 +37,7 @@ extension DesktopService {
         let around = Self.clip(DesktopDragCheck.box(of: [target.start, target.end]).map {
             DesktopRect(x: $0.x - 120, y: $0.y - 120, width: $0.width + 240, height: $0.height + 240)
         } ?? display.frame, to: display.frame)
+        let notedUnsaved = UnsavedNote()
         let hooks = DesktopDragVariantHooks(
             pointer: { ax.pointerDriver(source: $0) },
             press: { point in
@@ -45,7 +46,13 @@ extension DesktopService {
             },
             crop: { rect in feed.takeCrop(display: display.id, rect: Self.clip(rect, to: display.frame)) },
             savePicture: { [weak self] name in
-                guard let self, case .success(let picture) = self.screenRegionNow(around, display: number) else { return }
+                guard let self else { return }
+                // A page the capture rule would refuse is never saved, as for the helper's own frames.
+                if self.unstorableWindows.contains(where: { $0.hasPrefix("\(app.name)\u{1}") }) {
+                    if !notedUnsaved.logged { notedUnsaved.logged = true; log(DesktopPageRedaction.frameNotSaved) }
+                    return
+                }
+                guard case .success(let picture) = self.screenRegionNow(around, display: number) else { return }
                 files.save(picture, as: name)
             },
             saveJSON: { name, data in files.saveJSON(data, as: name) },
@@ -61,3 +68,6 @@ extension DesktopService {
         return .success(results)
     }
 }
+
+/// Says once per run that the frames were not saved.
+private final class UnsavedNote { var logged = false }

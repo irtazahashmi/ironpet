@@ -130,7 +130,7 @@ final class DesktopHandoverContextTests: XCTestCase {
         assertNothingGoes(await context())
     }
 
-    func testABrowserWindowWhoseAddressCannotBeReadGivesNothing() async {
+    func testABrowserWindowWhoseAddressCannotBeReadGivesNothingToTheChat() async {
         useBrowser(title: "Inbox", address: nil)
         assertNothingGoes(await context())
     }

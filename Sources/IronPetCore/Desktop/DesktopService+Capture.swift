@@ -39,7 +39,7 @@ extension DesktopService {
 
     private func takeCapture(_ request: DesktopCaptureRequest) -> Result<DesktopCaptured, DesktopCaptureFailure> {
         func record(_ outcome: DesktopActionRecord.Outcome, app: String = "", window: String = "", note: String) {
-            deps.record(DesktopActionRecord(at: deps.now(), app: app, window: window, role: "", name: "", action: "capture", outcome: outcome, note: note))
+            emit(DesktopActionRecord(at: deps.now(), app: app, window: window, role: "", name: "", action: "capture", outcome: outcome, note: note))
         }
         if let failure = ready() { return .failure(DesktopCaptureFailure(failure.message)) }
         // Paused or locked ends it before any app is looked at: a region of a display has no single app to check.
@@ -230,6 +230,6 @@ extension DesktopService {
 
     /// A failure of a read or an app check. The ones that say ironpet does not read or act are the privacy rules.
     private static func captureFailure(_ failure: Failure) -> DesktopCaptureFailure {
-        DesktopCaptureFailure(failure.message, refused: failure.message.hasPrefix("ironpet does not"))
+        DesktopCaptureFailure(failure.message, refused: failure.refusedByPrivacy || failure.message.hasPrefix("ironpet does not") || DesktopLiveWindowCheck.isRefusal(failure.message))
     }
 }
