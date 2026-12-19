@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from unittest import mock
 import urllib.request
 import wave
 
@@ -738,6 +739,23 @@ class LogTextTests(unittest.TestCase):
         self.assertIn("click Blue", text)
         self.assertNotIn("older", text)
         self.assertEqual(bench_live.log_text([]), "")
+
+
+class StaleFixtureTests(unittest.TestCase):
+    def test_prepare_ends_a_fixture_it_did_not_start_before_it_launches_the_scene(self):
+        # Round 2: a fixture left by a probe kept its Tooltip scene, the new launch only activated it, and tests 6, 9, 11 and 26 saw the wrong screen.
+        calls = []
+        live = bench_live.Live.__new__(bench_live.Live)
+        live.fixture_process = None
+        live.state_folder = tmp()
+        live.chrome_folder = tmp()
+        live.fixture_binary = lambda: "/bin/true"
+        with mock.patch.object(bench_live.subprocess, "run", lambda args, **kw: calls.append(args)), \
+             mock.patch.object(bench_live.subprocess, "Popen", lambda args, **kw: calls.append(args)), \
+             mock.patch.object(bench_live.time, "sleep", lambda s: None):
+            live.prepare({"id": 6, "scene": "drag"})
+        self.assertEqual(calls[0][0], "pkill")
+        self.assertEqual(calls[1][0], "/bin/true")
 
 
 class FixtureBundleTests(unittest.TestCase):

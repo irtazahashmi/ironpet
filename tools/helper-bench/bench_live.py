@@ -277,12 +277,18 @@ class Live:
                     pass
         return Held()
 
+    def kill_stale_fixtures(self):
+        """A fixture this run did not start (an earlier run, a probe) keeps its own scene, and a second launch only activates it."""
+        subprocess.run(["pkill", "-f", "Bench Fixture.app/Contents/MacOS/BenchFixture|fixture/.build/release/BenchFixture"], check=False)
+        time.sleep(0.5)
+
     def prepare(self, task):
         """Starts the test's scene or page from a known state."""
         if self.fixture_process:
             self.fixture_process.terminate()
             self.fixture_process = None
         os.makedirs(self.state_folder, exist_ok=True)
+        self.kill_stale_fixtures()
         if task.get("scene"):
             self.fixture_process = subprocess.Popen([self.fixture_binary(), "--reset", task["scene"], "--state-dir", self.state_folder])
         url = START_URLS.get(task["id"])
