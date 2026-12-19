@@ -502,6 +502,13 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("idle_after_s", result["timings"])
         self.assertNotIn("request", json.dumps(result))
 
+    def test_test_25_sends_its_request_as_typed_text_and_only_the_esc_stops_it(self):
+        # With a "wav" entry the runner sent the word "stop" as the request, and the 30-step task never started (round 1e).
+        self.assertEqual(BY_ID[25]["wav"].get("as"), "stop", "the WAV is the spoken stop, never the request")
+        self.live.app.running_polls = 3
+        self.runner.run_test(BY_ID[25], 1)
+        self.assertEqual([c for c in self.live.app.calls if c[0] in ("hear", "hear_wav")][0][0], "hear")
+
     def test_test_25_does_not_pass_when_the_task_was_already_over_at_the_stop(self):  # S713
         self.live.fixture = {"longSteps": [1]}
         self.live.app.running_polls = 0  # never running: nothing was left to stop

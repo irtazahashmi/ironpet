@@ -158,7 +158,7 @@ class Runner:
         return self._finish(task, round_no, index, outcome, observed, cost, (started, ended), locked)
 
     def _send(self, task):
-        if task.get("wav"):
+        if task.get("wav") and task["wav"].get("as") != "stop":
             self.live.app.hear_wav(self.live.wav_path(task))
         else:
             self.live.app.hear(task["request"])

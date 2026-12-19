@@ -602,6 +602,7 @@
     "special": "esc_stop"
    },
    "wav": {
+   "as": "stop",
     "voice": "Samantha",
     "text": "stop"
    },
