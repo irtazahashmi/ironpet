@@ -509,6 +509,8 @@ final class LiveSystemPointer: DesktopPointerDriver {
         }
         cg.flags = CGEventFlags(rawValue: event.flags.rawValue)
         if event.phase != .move { cg.setIntegerValueField(.mouseEventClickState, value: Int64(event.clickState)) }
+        cg.setIntegerValueField(.mouseEventDeltaX, value: Int64(event.deltaX.rounded()))
+        cg.setIntegerValueField(.mouseEventDeltaY, value: Int64(event.deltaY.rounded()))
         cg.setIntegerValueField(.eventSourceUserData, value: event.marker)
         return cg
     }

@@ -53,9 +53,14 @@ package struct DesktopMouseEvent: Equatable {
     package var point: DesktopPoint
     /// Goes in the event's user-data field, so `DesktopInputGuard` can tell ironpet's events from the user's.
     package var marker: Int64
+    /// How far the pointer moved since the previous event, in points. Apps that track a drag read these, not only the position.
+    package var deltaX: Double
+    package var deltaY: Double
 
     package init(phase: Phase, button: DesktopMouseButton, clickState: Int, flags: DesktopKeyFlags, point: DesktopPoint,
-                 marker: Int64 = DesktopInputGuard.ownEventMarker) {
+                 marker: Int64 = DesktopInputGuard.ownEventMarker, deltaX: Double = 0, deltaY: Double = 0) {
+        self.deltaX = deltaX
+        self.deltaY = deltaY
         self.phase = phase
         self.button = button
         self.clickState = clickState
@@ -167,21 +172,57 @@ package enum DesktopMouse {
         return list
     }
 
-    /// The steps of one drag, with the reference timing: the pointer moves to `start`, 30 ms, the button goes down, 80 ms, 12 drag steps
-    /// 15 ms apart, a 60 ms hold, the button goes up. Apps want the hold and the steps, or they take it for a click.
-    package static func dragPlan(from start: DesktopPoint, to end: DesktopPoint, steps: Int = 12) -> [DesktopDragStep] {
-        func event(_ phase: DesktopMouseEvent.Phase, _ point: DesktopPoint) -> DesktopMouseEvent {
-            DesktopMouseEvent(phase: phase, button: .left, clickState: phase == .move ? 0 : 1, flags: [], point: point)
+    /// How long the button is held before the pointer moves. Apps start a drag only after a held press.
+    package static let pressHold = 0.30
+    /// The first move, in points. It is past the 3 to 5 pt threshold apps use to tell a drag from a click.
+    package static let firstStep = 6.0
+    /// The moves after the first one, and the time they share.
+    package static let dragSteps = 32
+    package static let travel = 0.60
+    /// How long the button stays down at the end point before it goes up.
+    package static let endHold = 0.15
+    /// The pause between a click's down and up, and between the two pairs of a double click (under the system double-click interval).
+    package static let clickHold = 0.06
+    package static let doubleClickGap = 0.12
+
+    /// The steps of one drag, as a hand makes it: the pointer moves to `start`, 30 ms, the button goes down and is held 0.3 s, the first
+    /// move is 6 pt along the line, then 32 moves share 0.6 s, the button is held 0.15 s at the end point, and goes up. Every drag event
+    /// carries the step from the previous point as its delta, because many apps track a drag by the deltas.
+    package static func dragPlan(from start: DesktopPoint, to end: DesktopPoint, steps: Int = dragSteps) -> [DesktopDragStep] {
+        func event(_ phase: DesktopMouseEvent.Phase, _ point: DesktopPoint, from previous: DesktopPoint? = nil) -> DesktopMouseEvent {
+            DesktopMouseEvent(phase: phase, button: .left, clickState: phase == .move ? 0 : 1, flags: [], point: point,
+                              deltaX: previous.map { point.x - $0.x } ?? 0, deltaY: previous.map { point.y - $0.y } ?? 0)
         }
-        var list = [DesktopDragStep(event: event(.move, start), pause: 0.03), DesktopDragStep(event: event(.down, start), pause: 0.08)]
+        var list = [DesktopDragStep(event: event(.move, start), pause: 0.03), DesktopDragStep(event: event(.down, start), pause: pressHold)]
         let count = max(1, steps)
+        let gap = travel / Double(count)
+        let dx = end.x - start.x, dy = end.y - start.y
+        let length = (dx * dx + dy * dy).squareRoot()
+        // A drag shorter than the first step goes straight to its end.
+        let first = length <= firstStep ? end : DesktopPoint(x: start.x + dx / length * firstStep, y: start.y + dy / length * firstStep)
+        var previous = start
+        list.append(DesktopDragStep(event: event(.drag, first, from: previous), pause: gap))
+        previous = first
         for step in 1...count {
             let t = Double(step) / Double(count)
-            let point = DesktopPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
-            list.append(DesktopDragStep(event: event(.drag, point), pause: step == count ? 0.015 + 0.06 : 0.015))
+            let point = step == count ? end : DesktopPoint(x: first.x + (end.x - first.x) * t, y: first.y + (end.y - first.y) * t)
+            list.append(DesktopDragStep(event: event(.drag, point, from: previous), pause: step == count ? endHold : gap))
+            previous = point
         }
         list.append(DesktopDragStep(event: event(.up, end), pause: 0))
         return list
+    }
+
+    /// The steps of a click: the move, then each down and up pair with the pauses a finger makes (60 ms down to up, 120 ms between pairs).
+    package static func clickSteps(button: DesktopMouseButton, count: Int, flags: DesktopKeyFlags, at point: DesktopPoint) -> [DesktopDragStep] {
+        let events = Self.events(button: button, count: count, flags: flags, at: point)
+        return events.enumerated().map { index, event in
+            switch event.phase {
+            case .down: return DesktopDragStep(event: event, pause: clickHold)
+            case .up: return DesktopDragStep(event: event, pause: index == events.count - 1 ? 0 : doubleClickGap)
+            default: return DesktopDragStep(event: event, pause: 0)
+            }
+        }
     }
 
     /// How the log and the approval name a click: "click", "double click", "right click", "cmd+shift+click".
@@ -244,9 +285,9 @@ package enum DesktopPointerInput {
     package static func click(button: DesktopMouseButton, count: Int, flags: DesktopKeyFlags, at point: DesktopPoint, home: DesktopPoint?,
                               driver: DesktopPointerDriver) -> Bool {
         var ok = true
-        for event in clickEvents(button: button, count: count, flags: flags, at: point) {
-            guard driver.post(event) else { ok = false; break }
-            if event.phase == .move { driver.pause(arrive) }
+        for step in DesktopMouse.clickSteps(button: button, count: count, flags: flags, at: point) {
+            guard driver.post(step.event) else { ok = false; break }
+            driver.pause(step.event.phase == .move ? arrive : step.pause)
         }
         finish(driver, at: point, home: home)
         return ok

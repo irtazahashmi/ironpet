@@ -189,6 +189,8 @@ extension DesktopService {
             for rect in secure { if let pixels = map.pixelRect(of: rect) { blanks.append(blank(pixels, frontPaintedReason, nil)) } }
             facts.blanks = blanks
             facts.ownWindowsSkipped = ownWindows.count
+            facts.dragCheck = self.lastDragCheck
+            self.lastDragCheck = nil
             facts.covered = coveredBoxes
             facts.coveredShare = outcome.coveredShare
             for box in coveredBoxes { notes.append(DesktopOwnWindows.blockLine(box)) }

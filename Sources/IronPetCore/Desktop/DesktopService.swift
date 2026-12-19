@@ -118,6 +118,8 @@ package final class DesktopService: @unchecked Sendable {
     let deps: Dependencies
     /// When the task's last action finished: a picture taken for the model after it must be newer than this (part AM).
     package let actionClock = DesktopActionClock()
+    /// What the check after the last drag found, for the next saved frame. Touched only on the service queue.
+    var lastDragCheck: String?
     private let queue = DispatchQueue(label: "ironpet.desktop", qos: .userInitiated)
     var entries: [String: Entry] = [:]
     fileprivate var lastShotFrame: DesktopRect?
@@ -1492,6 +1494,11 @@ private extension DesktopService {
             mouseLog(start, kind, .refused, note: failure.message)
             return .failure(failure)
         }
+        // What the drag is judged by afterwards: the element it starts on, and the screen around its two ends, as they are before.
+        let dragDisplay = ax.displays().first { $0.frame.contains(start.point) } ?? ax.displays().first
+        let feed = deps.screenFeed.flatMap { $0.granted ? $0 : nil }
+        let elementBefore = start.element.flatMap { ax.frame(of: $0) }
+        let printBefore = dragDisplay.flatMap { display in feed?.latestPrint(display: display.id) }
         // The real pointer works on what is under it, so the window comes to the front first.
         ax.activate(app)
         _ = ax.focus(start.window.element)
@@ -1513,11 +1520,45 @@ private extension DesktopService {
             mouseLog(start, kind, .failed, note: "stopped, the button was let go; " + detail)
             return .failure(Failure(message: "the drag was stopped."))
         case .done:
+            let verdict = dragVerdict(start: start, elementBefore: elementBefore, printBefore: printBefore, display: dragDisplay, feed: feed, upAt: report.upAt, end: end.point)
+            if verdict == .noEffect {
+                lastDragCheck = "no effect"
+                mouseLog(start, kind, .failed, note: "sent, the pointer was put back, but the drag had no effect; " + detail)
+                return .failure(Failure(message: DesktopDragCheck.noEffectText))
+            }
             mouseLog(start, kind, .done, note: "sent, the pointer was put back; " + detail)
             var note = "The drag was sent \(route). ironpet cannot tell whether the app accepted it. Look at the screenshot to see what changed."
+            if case .changed(let text) = verdict {
+                lastDragCheck = text
+                note = "The drag was sent \(route). \(text) Look at the screenshot to see what changed."
+            } else {
+                lastDragCheck = "not checked"
+            }
             if pixels != nil, let landing = DesktopLanding.note(role: start.role, name: start.name, found: start.found) { note += " At the start: " + landing }
             return .success(.value(["ok": true, "action": "drag", "app": app.name, "note": note]))
         }
+    }
+
+    /// Whether anything changed after a drag. The screen is compared only with a frame taken after the button went up, waiting up to
+    /// `DesktopFrameStamp.wait` for one. A stream frame that stays older than the drag is no evidence, so nothing is compared with it.
+    func dragVerdict(start: MouseAim, elementBefore: DesktopRect?, printBefore: DesktopPixelPrint?, display: DesktopDisplay?, feed: DesktopScreenFeed?,
+                     upAt: Date?, end: DesktopPoint) -> DesktopDragCheck.Verdict {
+        var printAfter: DesktopPixelPrint?
+        if let feed, let display, printBefore != nil {
+            func fresh() -> Bool { DesktopFrameStamp.isFresh(capturedAt: feed.newestFrameTime(display: display.id), actionEnd: upAt) }
+            var waited = 0.0
+            var isFresh = fresh()
+            while !isFresh, waited + 0.000_001 < DesktopFrameStamp.wait {
+                deps.settle(DesktopFrameStamp.step)
+                waited += DesktopFrameStamp.step
+                isFresh = fresh()
+            }
+            if isFresh { printAfter = feed.latestPrint(display: display.id) }
+        }
+        let elementAfter = start.element.flatMap { deps.ax.frame(of: $0) }
+        let masked = deps.ax.screenWindows().filter { $0.app.bundleId != deps.ownBundleId && !windowAllowed($0) }.map(\.frame)
+        return DesktopDragCheck.judge(elementBefore: elementBefore, elementAfter: elementAfter, before: printBefore, after: printAfter,
+                                      display: display?.frame ?? DesktopRect(x: 0, y: 0, width: 0, height: 0), start: start.point, end: end, masked: masked)
     }
 
     /// The facts of one drag for the activity log: points, screenshot pixels, display, the role under the start (never its text), and

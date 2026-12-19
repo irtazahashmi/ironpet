@@ -396,7 +396,7 @@ final class DesktopAgentScreenTests: XCTestCase {
         let result = await run("drag", ["from_id": from, "to_id": to])
         XCTAssertFalse(result.isError, result.text)
         XCTAssertEqual(ax.pointer.events.map(\.phase).first, .move)
-        XCTAssertEqual(ax.pointer.events.filter { $0.phase == .drag }.count, 12)
+        XCTAssertEqual(ax.pointer.events.filter { $0.phase == .drag }.count, 33)
         XCTAssertEqual(ax.pointer.events.last?.phase, .up)
         XCTAssertEqual(ax.pointer.events.last?.point, DesktopPoint(x: -650, y: 120))
         XCTAssertEqual(ax.pointer.events.filter { $0.phase == .down }.first?.point, DesktopPoint(x: -850, y: 120))

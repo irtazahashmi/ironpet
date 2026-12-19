@@ -544,4 +544,92 @@ final class DesktopMouseTests: XCTestCase {
         let message = await failure("desktop_click", ["ref": try await ref("Save")])
         XCTAssertTrue(message.hasPrefix("another window covers that point"), message)
     }
+
+    // MARK: S459, S460: a drag is checked afterwards
+
+    private final class PrintFeed: DesktopScreenFeed {
+        var granted = true
+        var prints: [DesktopPixelPrint?] = []
+        var asked = 0
+        var fresh = true
+        func take(display: UInt32, width: Int, height: Int, blanking: [DesktopRect]) -> DesktopPicture? { nil }
+        func takeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], source: DesktopFrameSource) -> DesktopFrameShot? { nil }
+        func composeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], window png: Data, at window: DesktopRect) -> DesktopFrameShot? { nil }
+        func takeRegion(display: UInt32, rect: DesktopRect, longEdge: Int, blanking: [DesktopRect]) -> DesktopPicture? { nil }
+        func latestPrint(display: UInt32) -> DesktopPixelPrint? {
+            defer { asked += 1 }
+            return prints.isEmpty ? nil : prints[min(asked, prints.count - 1)]
+        }
+        func newestFrameTime(display: UInt32) -> Date? { fresh ? Date().addingTimeInterval(60) : Date.distantPast }
+        func taskStarted() {}
+        func taskEnded() {}
+    }
+
+    private func grey(_ patch: [(Int, Int, UInt8)] = []) -> DesktopPixelPrint {
+        var cells = [UInt8](repeating: 100, count: 32 * 32)
+        for (column, row, value) in patch { cells[row * 32 + column] = value }
+        return DesktopPixelPrint(width: 32, height: 32, cells: cells)
+    }
+
+    private func dragService(feed: PrintFeed?) -> DesktopService {
+        ax.displayList = [DesktopDisplay(id: 1, frame: DesktopRect(x: -1440, y: 0, width: 1440, height: 900), scale: 2)]
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.approve = { _ in true }
+        deps.settle = { _ in }
+        deps.record = { [unowned self] record in records.append(record) }
+        deps.screenFeed = feed
+        return DesktopService(deps)
+    }
+
+    func testADragAfterWhichNothingChangedIsAnErrorNeverDone() async throws {
+        let feed = PrintFeed()
+        feed.prints = [grey(), grey()]
+        service = dragService(feed: feed)
+        let result = await service.drag(app: "Notes", from: .point(x: 100, y: 70), to: .point(x: 500, y: 100))
+        guard case .failure(let failure) = result else { return XCTFail("a drag that changed nothing was reported as done: \(result)") }
+        XCTAssertEqual(failure.message, DesktopDragCheck.noEffectText)
+        XCTAssertEqual(records.last?.outcome, .failed)
+        XCTAssertTrue(records.last?.note.contains("had no effect") == true, "\(records.map(\.note))")
+    }
+
+    func testADragThatChangedThePictureAtTheEndSaysSo() async throws {
+        let feed = PrintFeed()
+        // The end point (-500, 150) of the 1440 x 900 display is in column 21, row 5.
+        feed.prints = [grey(), grey([(21, 5, 220)])]
+        service = dragService(feed: feed)
+        let result = await service.drag(app: "Notes", from: .point(x: 100, y: 70), to: .point(x: 500, y: 100))
+        guard case .success(.value(let value)) = result, let note = (value as? [String: Any])?["note"] as? String else { return XCTFail("\(result)") }
+        XCTAssertTrue(note.contains(DesktopDragCheck.movedText), note)
+        XCTAssertEqual(records.last?.outcome, .done)
+    }
+
+    func testADragFromARefIsJudgedByTheElementsFrameAfterwards() async throws {
+        let feed = PrintFeed()
+        feed.prints = [grey(), grey()]
+        service = dragService(feed: feed)
+        ax.pointer.onPost = { [save] event in if event.phase == .up { save.frame = DesktopRect(x: -500, y: 150, width: 100, height: 40) } }
+        let source = try await ref("Save")
+        let result = await service.drag(app: "Notes", from: .ref(source), to: .point(x: 500, y: 100))
+        guard case .success(.value(let value)) = result, let note = (value as? [String: Any])?["note"] as? String else { return XCTFail("\(result)") }
+        XCTAssertTrue(note.contains(DesktopDragCheck.elementMovedText), note)
+    }
+
+    func testADragWithNoWayToCompareKeepsTheOldAnswer() async throws {
+        service = dragService(feed: nil)
+        let result = await service.drag(app: "Notes", from: .point(x: 100, y: 70), to: .point(x: 500, y: 100))
+        guard case .success(.value(let value)) = result, let note = (value as? [String: Any])?["note"] as? String else { return XCTFail("\(result)") }
+        XCTAssertTrue(note.contains("cannot tell whether the app accepted it"), note)
+    }
+
+    func testAStreamFrameOlderThanTheDragIsNeverTheAnswer() async throws {
+        let feed = PrintFeed()
+        feed.fresh = false
+        feed.prints = [grey(), grey([(21, 5, 220)])]
+        service = dragService(feed: feed)
+        let result = await service.drag(app: "Notes", from: .point(x: 100, y: 70), to: .point(x: 500, y: 100))
+        guard case .success(.value(let value)) = result, let note = (value as? [String: Any])?["note"] as? String else { return XCTFail("a stale frame must not give a verdict: \(result)") }
+        XCTAssertTrue(note.contains("cannot tell whether the app accepted it"), note)
+    }
 }

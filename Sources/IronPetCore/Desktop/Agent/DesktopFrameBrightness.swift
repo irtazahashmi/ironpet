@@ -105,6 +105,8 @@ package struct DesktopFrameFacts: Equatable, Sendable {
     package var blanks: [Blank] = []
     /// Windows of ironpet itself left out of the blanks: the stream does not contain them, so painting them hid the real screen.
     package var ownWindowsSkipped = 0
+    /// What the check after the last drag found: "no effect", what changed, or "not checked". Nil when no drag came before this frame.
+    package var dragCheck: String?
     /// The ironpet windows drawn as grey boxes, in picture pixels, and the share of the picture they hold, 0 to 1.
     package var covered: [DesktopCoveredBox] = []
     package var coveredShare = 0.0
