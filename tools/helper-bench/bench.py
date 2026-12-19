@@ -211,6 +211,8 @@ class Runner:
                         script.remove(step)
                     if step.get("do") == "dismiss_and_follow_up":
                         self._dismiss_and_follow_up(state, observed)
+                        # The state read before the follow-up says idle: read it again at the next poll, or the test ends as the run starts.
+                        state = dict(state, running=True)
                     else:
                         self.live.app.answer(step.get("do") == "answer_yes")
                         if step.get("do") == "answer_yes":
