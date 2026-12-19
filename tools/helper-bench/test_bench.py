@@ -760,6 +760,23 @@ class SpokenRequestWatchTests(unittest.TestCase):
         self.assertEqual(result["score"], "pass")
 
 
+    def test_a_typed_test_waits_for_the_request_to_start_too(self):
+        # Round 3: test 9 ended at 7.8 s with no helper action and no run seen, a request that had not started was scored as an idle end.
+        runner = RunnerTests("test_the_result_keeps_the_stop_timings_for_the_report")
+        runner.setUp()
+        live = runner.live
+        original = live.app.state
+        polls = {"n": 0}
+
+        def state():
+            polls["n"] += 1
+            return dict(original(), running=10 <= polls["n"] < 30, card="none")
+        live.app.state = state
+        live.calendar = {"start": "15:00"}
+        runner.runner.run_test(BY_ID[9], 1)
+        self.assertGreaterEqual(polls["n"], 30, "the watch waited for the run to start and end")
+
+
 class StaleFixtureTests(unittest.TestCase):
     def test_prepare_ends_a_fixture_it_did_not_start_before_it_launches_the_scene(self):
         # Round 2: a fixture left by a probe kept its Tooltip scene, the new launch only activated it, and tests 6, 9, 11 and 26 saw the wrong screen.
@@ -791,6 +808,26 @@ class CalendarSetupTests(unittest.TestCase):
                  mock.patch.object(bench_live.time, "sleep", lambda s: None):
                 live.prepare({"id": test_id, "scene": None})
             self.assertEqual(len(asked), expected, test_id)
+
+
+class CalendarQuitTests(unittest.TestCase):
+    def test_calendar_is_quit_before_the_event_is_reset_for_test_9_only(self):
+        # Round 3: Calendar kept a field edit the helper never committed, and showed 15:00 for an event that was stored at 11:00.
+        for test_id, quits in ((9, True), (8, False)):
+            order = []
+            live = bench_live.Live.__new__(bench_live.Live)
+            live.fixture_process = None
+            live.state_folder = tmp()
+            live.chrome_folder = tmp()
+            live.fixture_binary = lambda: "/bin/true"
+            live.app = type("App", (), {"calendar_setup": lambda self: order.append("setup")})()
+            ran = lambda cmd, *a, **k: order.append("quit" if "Calendar" in " ".join(cmd) and "quit" in " ".join(cmd) else "other")
+            with mock.patch.object(bench_live.subprocess, "run", ran), mock.patch.object(bench_live.subprocess, "Popen", lambda *a, **k: None), \
+                 mock.patch.object(bench_live.time, "sleep", lambda s: None):
+                live.prepare({"id": test_id, "scene": None})
+            self.assertEqual("quit" in order, quits, test_id)
+            if quits:
+                self.assertLess(order.index("quit"), order.index("setup"))
 
 
 class FixtureBundleTests(unittest.TestCase):

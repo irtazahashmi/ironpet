@@ -170,7 +170,8 @@ class Runner:
         stop_at = None
         last_priced = started
         first_action_at = None
-        spoken = bool(task.get("wav")) and task["wav"].get("as") != "stop"
+        # A request (spoken or typed) starts a moment after it is sent: idle before the helper ran is not its end.
+        spoken = (bool(task.get("wav")) and task["wav"].get("as") != "stop") or (not task.get("wav") and bool(task.get("request")))
         ran = False
         while True:
             self.live.sleep(0.5)

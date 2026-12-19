@@ -293,6 +293,9 @@ class Live:
         if task.get("scene"):
             self.fixture_process = subprocess.Popen([self.fixture_binary(), "--reset", task["scene"], "--state-dir", self.state_folder])
         if task["id"] == 9:
+            # A running Calendar keeps a field edit the helper never committed and shows it for the stored event, so it starts fresh.
+            subprocess.run(["osascript", "-e", 'tell application "Calendar" to quit'], check=False, timeout=15)
+            time.sleep(1.5)
             self.app.calendar_setup()  # the IronPet Bench calendar and its event, back at 11:00
         url = START_URLS.get(task["id"])
         if url:
