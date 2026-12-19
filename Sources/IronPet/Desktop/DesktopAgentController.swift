@@ -2198,12 +2198,16 @@ private final class ChatBargeAdapter: DesktopBargeChat {
 
 extension DesktopAgentController {
     /// A finished sentence, handed to the same path as one from the open microphone.
-    func benchHear(_ text: String) { sentence(text, heardAt: Date()) }
+    func benchHear(_ text: String) {
+        armEscape()
+        sentence(text, heardAt: Date())
+    }
 
     /// The samples of a WAV, fed to a live speech session in place of the microphone, in 100 ms chunks followed by 1.5 s of silence so the
     /// end of the sentence is found. No microphone is opened and no Microphone grant is needed.
     @discardableResult
     func benchHearSamples(_ samples: [Float]) -> Double {
+        armEscape()
         if live == nil {
             let session = makeLiveSession()
             micStart = DesktopMicStart()
@@ -2243,6 +2247,7 @@ extension DesktopAgentController {
             "listening": model.mode == .listening,
             "flame": flameState,
             "flameAtHome": flameState == "rest",
+            "escArmed": escape != nil,
             "heardAt": benchHeardAt,
             "stoppedAt": benchStoppedAt,
             "card": model.card.map { String(describing: $0.kind) } ?? "none",

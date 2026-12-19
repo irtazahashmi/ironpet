@@ -43,6 +43,14 @@ final class BenchDesktopRoutesTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(controller.benchState()["stoppedAt"] as? Double ?? 0, before)
     }
 
+    func testAnAutomatedSentenceHoldsEscLikeTheShortcutDoes() {
+        // Esc is held from the moment the shortcut starts the microphone. The bench has no shortcut, so a sentence it hands in holds it.
+        let controller = DesktopAgentController(screen: NullScreen(), keys: { BuiltinAgentKeys(store: UnsupportedSecretStore()) }, config: { Config() })
+        XCTAssertEqual(controller.benchState()["escArmed"] as? Bool, false)
+        controller.benchHear("click Blue")
+        XCTAssertEqual(controller.benchState()["escArmed"] as? Bool, true)
+    }
+
     func testTheKeyRoutePostsTheComboAndIsRefusedWithoutTestModeOrACombo() {
         var posted: [String] = []
         var routes = BenchDesktopRoutes(enabled: true)
