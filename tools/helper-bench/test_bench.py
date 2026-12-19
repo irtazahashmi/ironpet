@@ -486,6 +486,17 @@ class WavTests(unittest.TestCase):
         self.assertRegex(bench_wav.wav_name(5, "Samantha", "click Blue"), r"^5-Samantha-[0-9a-f]{8}\.wav$")
 
 
+class VoiceListTests(unittest.TestCase):
+    def test_the_list_of_this_macos_names_the_voice_before_its_language_in_brackets(self):  # S702
+        class Out:
+            stdout = ("Daniel (English (UK)) en_GB    # Hello! My name is Daniel.\n"
+                      "Eddy (German (Germany)) de_DE    # Hallo! Ich heisse Eddy.\n"
+                      "Samantha (English (US)) en_US    # Hello! My name is Samantha.\n"
+                      "Alex                en_US    # Most people recognize me by my voice.\n")
+        names = bench_wav.voices(lambda *a, **k: Out())
+        self.assertTrue({"Daniel", "Samantha", "Alex", "Eddy"} <= names)
+
+
 class CDPTests(unittest.TestCase):
     def test_a_client_frame_is_masked_and_decodes_back_to_its_text(self):
         frame = cdp.encode_frame("hello", mask_key=b"\x01\x02\x03\x04")

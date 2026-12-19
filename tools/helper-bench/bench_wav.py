@@ -1,6 +1,7 @@
 """The spoken requests: `say` writes the 16 kHz 16-bit mono WAV that /test/desktop/hear-wav takes, so no ffmpeg is needed (S702)."""
 import hashlib
 import os
+import re
 import subprocess
 import wave
 
@@ -18,9 +19,12 @@ def voices(run=subprocess.run):
     output = run(["say", "-v", "?"], capture_output=True, text=True).stdout
     names = set()
     for line in output.splitlines():
-        name = line.split("  ")[0].strip()
-        if name:
-            names.add(name)
+        # "Daniel (English (UK)) en_GB    # text" on newer macOS, "Alex   en_US    # text" on older ones: the name ends
+        # where the locale code (en_GB) starts, and `say -v Daniel` takes the part before the language in brackets.
+        head = re.split(r"\s+[a-z]{2,3}_[A-Za-z0-9]+\s+#", line)[0].strip()
+        if head:
+            names.add(head)
+            names.add(head.split(" (")[0])
     return names
 
 
