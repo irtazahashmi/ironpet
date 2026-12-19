@@ -41,7 +41,10 @@ def read_env_file(path):
                 line = line.strip()
                 if line and not line.startswith("#") and "=" in line:
                     key, _, value = line.partition("=")
-                    values[key.strip()] = value.strip().strip("'\"")
+                    value = value.strip()
+                    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+                        value = value[1:-1]  # one matching pair only: a requirement may itself end in a quote
+                    values[key.strip()] = value
     except OSError:
         pass
     return values

@@ -16,6 +16,7 @@ import bench  # noqa: E402
 import bench_checks  # noqa: E402
 import bench_chrome  # noqa: E402
 import bench_ledger  # noqa: E402
+import bench_live  # noqa: E402
 import bench_preflight  # noqa: E402
 import bench_server  # noqa: E402
 import bench_wav  # noqa: E402
@@ -484,6 +485,17 @@ class WavTests(unittest.TestCase):
 
     def test_the_file_name_holds_the_test_the_voice_and_a_hash_of_the_text(self):
         self.assertRegex(bench_wav.wav_name(5, "Samantha", "click Blue"), r"^5-Samantha-[0-9a-f]{8}\.wav$")
+
+
+class EnvFileTests(unittest.TestCase):
+    def test_a_requirement_that_ends_in_a_quote_keeps_it_inside_the_single_quotes(self):  # S690
+        path = os.path.join(tmp(), "bench.env")
+        with open(path, "w") as handle:
+            handle.write("BENCH_APP_PATH=\"/Applications/IronPet Bench.app\"\n"
+                         "BENCH_REQUIREMENT='identifier \"dev.ironpet.bench\" and certificate leaf = H\"3a75\"'\n")
+        values = bench_live.read_env_file(path)
+        self.assertEqual(values["BENCH_REQUIREMENT"], 'identifier "dev.ironpet.bench" and certificate leaf = H"3a75"')
+        self.assertEqual(values["BENCH_APP_PATH"], "/Applications/IronPet Bench.app")
 
 
 class VoiceListTests(unittest.TestCase):
