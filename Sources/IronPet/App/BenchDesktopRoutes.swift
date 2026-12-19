@@ -14,6 +14,8 @@ struct BenchDesktopRoutes {
     var hearSamples: ([Float]) -> Double = { _ in 0 }
     /// Posts one key combo through the HID tap as a person would press it. False for a combo it cannot press.
     var postKey: (String) -> Bool = { _ in false }
+    /// Moves the pointer to a point in display coordinates through the HID tap, as a hand would. For the tooltip experiment (S716).
+    var movePointer: (CGPoint) -> Bool = { _ in false }
     var state: () -> [String: Any] = { [:] }
     var answer: (Bool) -> Void = { _ in }
     var stop: () -> Void = {}
@@ -56,6 +58,12 @@ struct BenchDesktopRoutes {
             guard let combo = body["combo"] as? String, !combo.isEmpty else { return Self.encode(["ok": false, "error": "combo is required"]) }
             guard postKey(combo) else { return Self.encode(["ok": false, "error": "that key combo could not be pressed"]) }
             return Self.encode(["ok": true, "postedAt": Date().timeIntervalSince1970])
+        case ("POST", "/test/desktop/pointer"):
+            guard let x = (body["x"] as? NSNumber)?.doubleValue, let y = (body["y"] as? NSNumber)?.doubleValue else {
+                return Self.encode(["ok": false, "error": "x and y are required"])
+            }
+            guard movePointer(CGPoint(x: x, y: y)) else { return Self.encode(["ok": false, "error": "the pointer could not be moved"]) }
+            return Self.encode(["ok": true, "movedAt": Date().timeIntervalSince1970])
         case ("GET", "/test/desktop/state"):
             var result = state()
             result["ok"] = true
@@ -152,6 +160,19 @@ enum BenchCalendar {
 
 /// A key pressed the way a person presses it: a down and an up event at the HID tap, with no own-input mark. The helper's Esc handler
 /// skips keys that `DesktopOwnInput` or the own-event marker claim, so a bench Esc must carry neither. Test mode only.
+enum BenchPointerMove {
+    /// Two small moves that end on the point, so the app under it gets a mouse-moved event, not a jump.
+    static func move(to point: CGPoint) -> Bool {
+        let source = CGEventSource(stateID: .hidSystemState)
+        for step in [CGPoint(x: point.x - 6, y: point.y - 6), point] {
+            guard let event = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: step, mouseButton: .left) else { return false }
+            event.post(tap: .cghidEventTap)
+            Thread.sleep(forTimeInterval: 0.05)
+        }
+        return true
+    }
+}
+
 enum BenchKeyPress {
     static func post(_ combo: String) -> Bool {
         guard case .success(let stroke) = DesktopKeys.parse(combo) else { return false }

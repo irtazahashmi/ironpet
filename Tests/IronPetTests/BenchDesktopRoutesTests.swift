@@ -66,6 +66,19 @@ final class BenchDesktopRoutesTests: XCTestCase {
         XCTAssertEqual(posted, ["esc"], "nothing is posted without test mode")
     }
 
+    func testThePointerRouteMovesThePointerAndIsRefusedWithoutTestModeOrACoordinate() {
+        var moved: [CGPoint] = []
+        var routes = BenchDesktopRoutes(enabled: true)
+        routes.movePointer = { moved.append($0); return true }
+        XCTAssertEqual(json(routes.handle(method: "POST", path: "/test/desktop/pointer", body: ["x": 120.0, "y": 80]))["ok"] as? Bool, true)
+        XCTAssertEqual(moved, [CGPoint(x: 120, y: 80)])
+        XCTAssertEqual(json(routes.handle(method: "POST", path: "/test/desktop/pointer", body: ["x": 1]))["ok"] as? Bool, false)
+        var off = BenchDesktopRoutes(enabled: false)
+        off.movePointer = { moved.append($0); return true }
+        XCTAssertEqual(json(off.handle(method: "POST", path: "/test/desktop/pointer", body: ["x": 1, "y": 2]))["ok"] as? Bool, false)
+        XCTAssertEqual(moved.count, 1, "nothing moves without test mode")
+    }
+
     func testTheVoiceModelsRouteStartsTheDownloadOnPostAndOnlyReportsOnGet() {
         var starts = 0
         var routes = BenchDesktopRoutes(enabled: true)

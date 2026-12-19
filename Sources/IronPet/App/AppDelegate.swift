@@ -1360,6 +1360,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         routes.hear = { [weak self] text in self?.desktopAgent?.benchHear(text) }
         routes.hearSamples = { [weak self] samples in self?.desktopAgent?.benchHearSamples(samples) ?? 0 }
         routes.postKey = { combo in BenchKeyPress.post(combo) }
+        routes.movePointer = { BenchPointerMove.move(to: $0) }
         routes.state = { [weak self] in self?.desktopAgent?.benchState() ?? [:] }
         routes.answer = { [weak self] yes in self?.desktopAgent?.benchAnswer(yes) }
         routes.stop = { [weak self] in self?.desktopAgent?.stop("bench", by: .shortcut) }
