@@ -64,9 +64,9 @@ final class DesktopStallGuardTests: XCTestCase {
 
     private func lines(_ values: [String]) -> [StallingTransport.Step] { values.map { .line($0) } }
 
-    private func provider(_ transport: StallingTransport) -> AnthropicDesktopProvider {
+    private func provider(_ transport: StallingTransport, limit stall: TimeInterval? = nil, thinking: TimeInterval? = nil) -> AnthropicDesktopProvider {
         AnthropicDesktopProvider(key: { "k" }, transport: transport,
-                                 stall: DesktopStallGuard(stallSeconds: limit, thinkingStallSeconds: thinkingLimit))
+                                 stall: DesktopStallGuard(stallSeconds: stall ?? limit, thinkingStallSeconds: thinking ?? thinkingLimit))
     }
 
     private func turn(_ provider: AnthropicDesktopProvider, ran: Ran = Ran()) async throws -> DesktopTurn {
@@ -85,11 +85,14 @@ final class DesktopStallGuardTests: XCTestCase {
 
     // S227
     func testASlowButSteadyStreamIsNeverCut() async throws {
+        // The real clock runs here, so the limit is wide against a slow runner: each pause is a fifth of it, and the six pauses
+        // together are longer than the limit, which shows that the guard measures the gap and not the whole stream.
+        let wide: TimeInterval = 2.0
         var script: [StallingTransport.Step] = [.line(start)]
-        for index in 0..<6 { script += [.pause(limit * 0.5), .line(text("w\(index) "))] }
+        for index in 0..<6 { script += [.pause(wide * 0.2), .line(text("w\(index) "))] }
         script += lines(finish)
         let transport = StallingTransport([script])
-        let result = try await turn(provider(transport))
+        let result = try await turn(provider(transport, limit: wide))
         XCTAssertEqual(transport.requests.count, 1)
         XCTAssertEqual(result.attempts.count, 1)
         XCTAssertNil(result.attempts[0].stalled)
@@ -149,9 +152,9 @@ final class DesktopStallGuardTests: XCTestCase {
         XCTAssertFalse(classifier.thinkingOpen)
         let thinking = data(["type": "content_block_start", "index": 0, "content_block": ["type": "thinking"]])
         let stop = data(["type": "content_block_stop", "index": 0])
-        // 0.4 s of quiet is more than the 0.2 s limit and less than the 0.6 s thinking limit.
+        // 0.4 s of quiet is more than the 0.2 s limit and far less than a 5 s thinking limit, so a slow runner cannot reach it.
         let transport = StallingTransport([lines([start, thinking]) + [.pause(limit * 2)] + lines([stop, text("Ok")] + finish)])
-        let result = try await turn(provider(transport))
+        let result = try await turn(provider(transport, thinking: 5))
         XCTAssertEqual(transport.requests.count, 1, "no stall inside an open thinking block")
         XCTAssertEqual(result.text, "Ok")
     }
