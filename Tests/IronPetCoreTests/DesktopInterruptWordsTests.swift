@@ -105,6 +105,11 @@ final class DesktopInterruptWordsTests: XCTestCase {
     func testAFillerBeforeTheWordStillMatchesAndALaterWordNeverDoes() async {
         XCTAssertEqual(DesktopInterrupt.classify("uh, stop"), .stop(rest: ""))
         XCTAssertEqual(DesktopInterrupt.classify("umm wait"), .wait(rest: ""))
+        // "um" is a filler only where the language is English, and a short sentence does not say which language it is.
+        // In front of a stop or wait word it is read as the filler.
+        XCTAssertEqual(DesktopInterrupt.classify("um, stop"), .stop(rest: ""))
+        XCTAssertEqual(DesktopInterrupt.classify("Um, wait a second"), .wait(rest: "a second"))
+        XCTAssertEqual(DesktopInterrupt.classify("um, open Mail"), .none)
         XCTAssertEqual(DesktopInterrupt.classify("I can't stop now"), .none)
         set(stop: ["that is enough"])
         XCTAssertEqual(DesktopInterrupt.classify("that is enough, thanks"), .stop(rest: "thanks"))

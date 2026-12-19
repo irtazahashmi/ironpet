@@ -28,7 +28,11 @@ package enum DesktopInterrupt {
         guard !lists.isEmpty else { return .none }
         if let kind = match(tokens, lists) { return kind }
         let cleaned = split(TranscriptCleanup.cleanAutomatically(text, enabled: true))
-        return cleaned == tokens ? .none : (match(cleaned, lists) ?? .none)
+        if cleaned != tokens, let kind = match(cleaned, lists) { return kind }
+        // "um" is a filler only in English, and a short sentence does not say which language it is, so the cleanup keeps it. In front of
+        // a stop or wait word it is the filler.
+        let bare = Array(tokens.drop(while: TranscriptCleanup.isFillerToken))
+        return bare.count < tokens.count && !bare.isEmpty ? (match(bare, lists) ?? .none) : .none
     }
 
     private static func split(_ text: String) -> [String] {
