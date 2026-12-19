@@ -95,4 +95,13 @@ final class BenchWavTests: XCTestCase {
         data.insert(contentsOf: list, at: 36)
         XCTAssertEqual(try BenchWav.samples(data).first ?? 0, 0.25, accuracy: 0.0001)
     }
+
+    func testTheEndOfSpeechIsTheLastSampleAboveTheNoiseFloorNotTheEndOfTheFile() {
+        var samples = [Float](repeating: 0, count: 16_000)           // 1 s of silence
+        samples += [Float](repeating: 0.3, count: 8_000)             // 0.5 s of voice, ends at 1.5 s
+        samples += [Float](repeating: 0.001, count: 16_000)          // 1 s of hiss below the floor
+        XCTAssertEqual(BenchWav.speechEnd(samples), 1.5, accuracy: 0.001)
+        XCTAssertEqual(BenchWav.speechEnd([Float](repeating: 0, count: 100)), 0)
+        XCTAssertEqual(BenchWav.speechEnd([]), 0)
+    }
 }

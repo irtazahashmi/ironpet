@@ -173,6 +173,9 @@ final class DesktopAgentController {
     private var stopEpoch = 0
     /// The sentences of the open microphone go through the voice gate one after another, so a slow model answer never reorders them.
     private var sentenceTask: Task<Void, Never>?
+    /// When the bench last saw a sentence and a stop, in seconds since 1970. For the stop timing of test 25.
+    private var benchHeardAt = 0.0
+    private var benchStoppedAt = 0.0
     /// The commands shown as his words and how each ended (part AM).
     private var commands = DesktopCommandLifecycle()
     /// Parakeet is loaded, so a press can listen live. False until the first warm-up ends, since the first load compiles the model.
@@ -971,6 +974,7 @@ final class DesktopAgentController {
 
     /// A finished sentence from the open microphone.
     private func sentence(_ text: String, heardAt: Date) {
+        benchHeardAt = Date().timeIntervalSince1970
         let previous = sentenceTask
         sentenceTask = Task { [weak self] in
             await previous?.value
@@ -1102,6 +1106,7 @@ final class DesktopAgentController {
 
     /// Stops listening or acting. Nothing more runs, and a question that waits is answered no.
     func stop(_ reason: String, by: DesktopTask.Stopper = .voice) {
+        benchStoppedAt = Date().timeIntervalSince1970
         clearDrawing(reason)
         stopEpoch += 1
         voice.stop()
@@ -2197,23 +2202,27 @@ extension DesktopAgentController {
 
     /// The samples of a WAV, fed to a live speech session in place of the microphone, in 100 ms chunks followed by 1.5 s of silence so the
     /// end of the sentence is found. No microphone is opened and no Microphone grant is needed.
-    func benchHearSamples(_ samples: [Float]) {
+    @discardableResult
+    func benchHearSamples(_ samples: [Float]) -> Double {
         if live == nil {
             let session = makeLiveSession()
             micStart = DesktopMicStart()
             session.start()
         }
+        // Real time, as a microphone delivers it: 0.1 s every 0.1 s, then 3 s of silence so the end of the sentence is found.
         let chunk = 1_600
-        let padded = samples + [Float](repeating: 0, count: 24_000)
+        let padded = samples + [Float](repeating: 0, count: 48_000)
+        let begun = Date().timeIntervalSince1970
         Task { [weak self] in
             var at = 0
             while at < padded.count {
                 guard let session = self?.live else { return }
                 session.feed(Array(padded[at..<min(at + chunk, padded.count)]))
                 at += chunk
-                try? await Task.sleep(nanoseconds: 25_000_000)
+                try? await Task.sleep(nanoseconds: 100_000_000)
             }
         }
+        return begun + BenchWav.speechEnd(samples)
     }
 
     func benchAnswer(_ yes: Bool) { resolve(yes) }
@@ -2234,6 +2243,8 @@ extension DesktopAgentController {
             "listening": model.mode == .listening,
             "flame": flameState,
             "flameAtHome": flameState == "rest",
+            "heardAt": benchHeardAt,
+            "stoppedAt": benchStoppedAt,
             "card": model.card.map { String(describing: $0.kind) } ?? "none",
             "chip": agent.currentTask != nil,
             "effort": agent.currentEffort.rawValue,

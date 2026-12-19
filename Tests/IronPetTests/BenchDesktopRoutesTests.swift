@@ -32,6 +32,32 @@ final class BenchDesktopRoutesTests: XCTestCase {
         XCTAssertEqual(heard.count, 1)
     }
 
+    func testTheStateRecordsWhenASentenceWasRecognisedAndWhenTheHelperWasStopped() async {
+        let controller = DesktopAgentController(screen: NullScreen(), keys: { BuiltinAgentKeys(store: UnsupportedSecretStore()) }, config: { Config() })
+        XCTAssertEqual(controller.benchState()["heardAt"] as? Double, 0)
+        XCTAssertEqual(controller.benchState()["stoppedAt"] as? Double, 0)
+        let before = Date().timeIntervalSince1970
+        controller.benchHear("stop")
+        XCTAssertGreaterThanOrEqual(controller.benchState()["heardAt"] as? Double ?? 0, before)
+        controller.stop("test")
+        XCTAssertGreaterThanOrEqual(controller.benchState()["stoppedAt"] as? Double ?? 0, before)
+    }
+
+    func testTheKeyRoutePostsTheComboAndIsRefusedWithoutTestModeOrACombo() {
+        var posted: [String] = []
+        var routes = BenchDesktopRoutes(enabled: true)
+        routes.postKey = { posted.append($0); return true }
+        XCTAssertEqual(json(routes.handle(method: "POST", path: "/test/desktop/key", body: ["combo": "esc"]))["ok"] as? Bool, true)
+        XCTAssertEqual(posted, ["esc"])
+        XCTAssertEqual(json(routes.handle(method: "POST", path: "/test/desktop/key", body: [:]))["ok"] as? Bool, false)
+        routes.postKey = { _ in false }
+        XCTAssertEqual(json(routes.handle(method: "POST", path: "/test/desktop/key", body: ["combo": "nonsense"]))["ok"] as? Bool, false)
+        var off = BenchDesktopRoutes(enabled: false)
+        off.postKey = { posted.append($0); return true }
+        XCTAssertEqual(json(off.handle(method: "POST", path: "/test/desktop/key", body: ["combo": "esc"]))["ok"] as? Bool, false)
+        XCTAssertEqual(posted, ["esc"], "nothing is posted without test mode")
+    }
+
     func testTheVoiceModelsRouteStartsTheDownloadOnPostAndOnlyReportsOnGet() {
         var starts = 0
         var routes = BenchDesktopRoutes(enabled: true)
@@ -80,7 +106,7 @@ final class BenchDesktopRoutesTests: XCTestCase {
     func testHearWavReadsTheFileAndRefusesAWrongFormat() throws {
         var samples: [Float] = []
         var routes = BenchDesktopRoutes(enabled: true)
-        routes.hearSamples = { samples = $0 }
+        routes.hearSamples = { samples = $0; return 1_800_000_000.25 }
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("benchwav-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
@@ -105,7 +131,9 @@ final class BenchDesktopRoutesTests: XCTestCase {
         let good = folder.appendingPathComponent("good.wav"), bad = folder.appendingPathComponent("bad.wav")
         try wav(rate: 16_000).write(to: good)
         try wav(rate: 44_100).write(to: bad)
-        XCTAssertEqual(json(routes.handle(method: "POST", path: "/test/desktop/hear-wav", body: ["path": good.path]))["ok"] as? Bool, true)
+        let heard = json(routes.handle(method: "POST", path: "/test/desktop/hear-wav", body: ["path": good.path]))
+        XCTAssertEqual(heard["ok"] as? Bool, true)
+        XCTAssertEqual(heard["speechEndAt"] as? Double, 1_800_000_000.25, "the time the last voiced sample is fed, for the 1 s stop check")
         XCTAssertEqual(samples.count, 2)
         XCTAssertEqual(samples[0], 0.5, accuracy: 0.0001)
         XCTAssertEqual(samples[1], -0.5, accuracy: 0.0001)

@@ -54,6 +54,12 @@ package enum BenchWav {
         case format(String)
     }
 
+    /// Seconds from the start of 16 kHz `samples` to the last one louder than the noise floor: when the speech ends, whatever silence follows.
+    package static func speechEnd(_ samples: [Float], floor: Float = 0.01) -> Double {
+        guard let last = samples.lastIndex(where: { abs($0) > floor }) else { return 0 }
+        return Double(last + 1) / 16_000
+    }
+
     package static func samples(_ data: Data) throws -> [Float] {
         let bytes = [UInt8](data)
         func u16(_ at: Int) -> Int { Int(bytes[at]) | Int(bytes[at + 1]) << 8 }

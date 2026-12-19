@@ -10,7 +10,10 @@ import IronPetCore
 struct BenchDesktopRoutes {
     var enabled: Bool
     var hear: (String) -> Void = { _ in }
-    var hearSamples: ([Float]) -> Void = { _ in }
+    /// Feeds the samples at real time into the listener and returns when the last voiced sample is fed, in seconds since 1970.
+    var hearSamples: ([Float]) -> Double = { _ in 0 }
+    /// Posts one key combo through the HID tap as a person would press it. False for a combo it cannot press.
+    var postKey: (String) -> Bool = { _ in false }
     var state: () -> [String: Any] = { [:] }
     var answer: (Bool) -> Void = { _ in }
     var stop: () -> Void = {}
@@ -43,13 +46,16 @@ struct BenchDesktopRoutes {
                 return Self.encode(["ok": false, "error": "path is required and must be a readable WAV file"])
             }
             do {
-                hearSamples(try BenchWav.samples(data))
-                return Self.encode(["ok": true])
+                return Self.encode(["ok": true, "speechEndAt": hearSamples(try BenchWav.samples(data))])
             } catch BenchWav.Failure.format(let why) {
                 return Self.encode(["ok": false, "error": "the WAV has the wrong format: \(why)"])
             } catch {
                 return Self.encode(["ok": false, "error": "that file is not a WAV"])
             }
+        case ("POST", "/test/desktop/key"):
+            guard let combo = body["combo"] as? String, !combo.isEmpty else { return Self.encode(["ok": false, "error": "combo is required"]) }
+            guard postKey(combo) else { return Self.encode(["ok": false, "error": "that key combo could not be pressed"]) }
+            return Self.encode(["ok": true, "postedAt": Date().timeIntervalSince1970])
         case ("GET", "/test/desktop/state"):
             var result = state()
             result["ok"] = true
@@ -141,5 +147,21 @@ enum BenchCalendar {
         calendar.timeZone = zone
         let parts = calendar.dateComponents([.hour, .minute], from: date)
         return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
+    }
+}
+
+/// A key pressed the way a person presses it: a down and an up event at the HID tap, with no own-input mark. The helper's Esc handler
+/// skips keys that `DesktopOwnInput` or the own-event marker claim, so a bench Esc must carry neither. Test mode only.
+enum BenchKeyPress {
+    static func post(_ combo: String) -> Bool {
+        guard case .success(let stroke) = DesktopKeys.parse(combo) else { return false }
+        let source = CGEventSource(stateID: .hidSystemState)
+        guard let down = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(stroke.keyCode), keyDown: true),
+              let up = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(stroke.keyCode), keyDown: false) else { return false }
+        for event in [down, up] {
+            event.flags = CGEventFlags(rawValue: UInt64(stroke.flags.rawValue))
+            event.post(tap: .cghidEventTap)
+        }
+        return true
     }
 }
