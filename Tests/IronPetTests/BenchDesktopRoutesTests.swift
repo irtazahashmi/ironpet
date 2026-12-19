@@ -66,6 +66,20 @@ final class BenchDesktopRoutesTests: XCTestCase {
         XCTAssertEqual(posted, ["esc"], "nothing is posted without test mode")
     }
 
+    func testTheCalendarAccessRouteAsksOnceOnPostAndOnlyReportsOnGet() {
+        var asks = 0
+        var routes = BenchDesktopRoutes(enabled: true)
+        routes.calendarAccess = { ask in if ask { asks += 1 }; return "notDetermined" }
+        XCTAssertEqual(json(routes.handle(method: "GET", path: "/test/desktop/calendar-access", body: [:]))["status"] as? String, "notDetermined")
+        XCTAssertEqual(asks, 0)
+        XCTAssertEqual(json(routes.handle(method: "POST", path: "/test/desktop/calendar-access", body: [:]))["ok"] as? Bool, true)
+        XCTAssertEqual(asks, 1)
+        var off = BenchDesktopRoutes(enabled: false)
+        off.calendarAccess = { _ in asks += 1; return "x" }
+        XCTAssertEqual(json(off.handle(method: "POST", path: "/test/desktop/calendar-access", body: [:]))["ok"] as? Bool, false)
+        XCTAssertEqual(asks, 1, "nothing is asked without test mode")
+    }
+
     func testThePointerRouteMovesThePointerAndIsRefusedWithoutTestModeOrACoordinate() {
         var moved: [CGPoint] = []
         var routes = BenchDesktopRoutes(enabled: true)

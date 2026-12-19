@@ -26,6 +26,8 @@ struct BenchDesktopRoutes {
     var log: () -> [[String: Any]] = { [] }
     /// Test 9 reads the Calendar event through EventKit in this app, which needs its own Calendar access, not Screen Recording.
     var calendarEvent: (String) -> [String: Any] = { BenchCalendar.event(titled: $0) }
+    /// Calendar access for test 9: true asks macOS once (the prompt shows on the Mac, and only the user answers it), either way it returns the status.
+    var calendarAccess: (Bool) -> String = { _ in "unknown" }
     var permissions: () -> [String: Any] = { BenchPermissions.current() }
     /// The on-device speech models voice needs. True starts the app's own download of the ones missing; either way it returns their states.
     var voiceModels: (Bool) -> [String: Any] = { _ in [:] }
@@ -58,6 +60,8 @@ struct BenchDesktopRoutes {
             guard let combo = body["combo"] as? String, !combo.isEmpty else { return Self.encode(["ok": false, "error": "combo is required"]) }
             guard postKey(combo) else { return Self.encode(["ok": false, "error": "that key combo could not be pressed"]) }
             return Self.encode(["ok": true, "postedAt": Date().timeIntervalSince1970])
+        case ("GET", "/test/desktop/calendar-access"), ("POST", "/test/desktop/calendar-access"):
+            return Self.encode(["ok": true, "status": calendarAccess(method == "POST")])
         case ("POST", "/test/desktop/pointer"):
             guard let x = (body["x"] as? NSNumber)?.doubleValue, let y = (body["y"] as? NSNumber)?.doubleValue else {
                 return Self.encode(["ok": false, "error": "x and y are required"])
@@ -138,6 +142,22 @@ enum BenchPermissions {
 enum BenchCalendar {
     static let calendarName = "IronPet Bench"
 
+    static func accessStatus() -> String {
+        switch EKEventStore.authorizationStatus(for: .event) {
+        case .notDetermined: return "notDetermined"
+        case .restricted: return "restricted"
+        case .denied: return "denied"
+        case .fullAccess: return "fullAccess"
+        case .writeOnly: return "writeOnly"
+        @unknown default: return "unknown"
+        }
+    }
+
+    /// Asks macOS for full Calendar access. The system prompt shows on the Mac; nobody clicks it from here.
+    static func requestAccess() {
+        EKEventStore().requestFullAccessToEvents { _, _ in }
+    }
+
     static func event(titled title: String, now: Date = Date()) -> [String: Any] {
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return ["found": false, "error": "Calendar access is not granted"] }
         let store = EKEventStore()
@@ -158,8 +178,7 @@ enum BenchCalendar {
     }
 }
 
-/// A key pressed the way a person presses it: a down and an up event at the HID tap, with no own-input mark. The helper's Esc handler
-/// skips keys that `DesktopOwnInput` or the own-event marker claim, so a bench Esc must carry neither. Test mode only.
+/// The pointer moved the way a hand moves it, through the HID tap. Test mode only.
 enum BenchPointerMove {
     /// Two small moves that end on the point, so the app under it gets a mouse-moved event, not a jump.
     static func move(to point: CGPoint) -> Bool {
@@ -173,6 +192,8 @@ enum BenchPointerMove {
     }
 }
 
+/// A key pressed the way a person presses it: a down and an up event at the HID tap, with no own-input mark. The helper's Esc handler
+/// skips keys that `DesktopOwnInput` or the own-event marker claim, so a bench Esc must carry neither. Test mode only.
 enum BenchKeyPress {
     static func post(_ combo: String) -> Bool {
         guard case .success(let stroke) = DesktopKeys.parse(combo) else { return false }
