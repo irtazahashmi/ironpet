@@ -130,7 +130,8 @@ class Live:
 
     def requirement_ok(self):
         app = self.facts.get("BENCH_APP_PATH", "")
-        out = self.run(["codesign", "-d", "-r-", app]).stderr
+        done = self.run(["codesign", "-d", "-r-", app])
+        out = done.stdout + "\n" + done.stderr  # macOS 27 prints the designated line on stdout, older ones on stderr
         found = [line.partition("designated => ")[2] for line in out.splitlines() if "designated => " in line]
         return bool(found) and found[0] == self.facts.get("BENCH_REQUIREMENT")
 

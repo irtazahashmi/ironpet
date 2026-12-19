@@ -498,6 +498,25 @@ class EnvFileTests(unittest.TestCase):
         self.assertEqual(values["BENCH_APP_PATH"], "/Applications/IronPet Bench.app")
 
 
+class RequirementTests(unittest.TestCase):
+    REQ = 'identifier "dev.ironpet.bench" and certificate leaf = H"3a75"'
+
+    def live(self, stdout, stderr):
+        class Done:
+            pass
+        done = Done(); done.stdout = stdout; done.stderr = stderr
+        live = bench_live.Live.__new__(bench_live.Live)
+        live.facts = {"BENCH_APP_PATH": "/Applications/IronPet Bench.app", "BENCH_REQUIREMENT": self.REQ}
+        live.run = lambda args, **kwargs: done
+        return live
+
+    def test_the_designated_line_is_read_from_either_stream(self):  # S690
+        line = "designated => " + self.REQ + "\n"
+        self.assertTrue(self.live(line, "Executable=/x\n").requirement_ok())  # this macOS writes it to stdout
+        self.assertTrue(self.live("", "Executable=/x\n" + line).requirement_ok())
+        self.assertFalse(self.live("designated => identifier \"other\"\n", "").requirement_ok())
+
+
 class VoiceListTests(unittest.TestCase):
     def test_the_list_of_this_macos_names_the_voice_before_its_language_in_brackets(self):  # S702
         class Out:
