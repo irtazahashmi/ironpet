@@ -184,7 +184,8 @@ final class DesktopHeardRouteTests: XCTestCase {
 
     func testTheReplacedEndingHasItsOwnWordAndNotice() {
         XCTAssertEqual(DesktopStatusLabel.endingWord(.stopped(by: .replaced("open Calendar")), check: .notRun), "Replaced")
-        let notice = DesktopEndNotice.notice(for: DesktopRequestOutcome(reason: .stopped(by: .replaced("open Calendar")), check: .notRun, summary: ""))
-        XCTAssertEqual(notice?.text, "Replaced by your new request: open Calendar.")
+        let replaced = DesktopRequestOutcome(reason: .stopped(by: .replaced("open Calendar")), check: .notRun, summary: "")
+        XCTAssertEqual(DesktopEndNotice.make(for: replaced).text, "Replaced by your new request: open Calendar.", "the Helper log keeps the words")
+        XCTAssertNil(DesktopEndNotice.notice(for: replaced), "part BB: a redirect shows no card")
     }
 }

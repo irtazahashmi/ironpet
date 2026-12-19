@@ -1111,7 +1111,7 @@ enum PreviewRenderer {
             // The notice at the end of a request, with the x showing.
             let opened = "Opened YouTube."
             let notices: [(String, DesktopRequestOutcome)] = [
-                ("done", DesktopRequestOutcome(reason: .done(.done), check: .passed, summary: opened)),
+                ("answer", DesktopRequestOutcome(reason: .done(.done), check: .passed, summary: "Read the calendar.", answer: "Your next gym session is Tuesday at 18:00.")),
                 ("partial", DesktopRequestOutcome(reason: .done(.partial), check: .passed,
                                                   summary: "Opened YouTube in the default profile, not Work. Only one Chrome profile is signed in.")),
                 ("not-checked", DesktopRequestOutcome(reason: .done(.done), check: .notRun, summary: opened)),
@@ -1127,9 +1127,10 @@ enum PreviewRenderer {
                 ("fast-failed", DesktopRequestOutcome(reason: .fastCommand, check: .failed, summary: "the page did not move.")),
             ]
             for (name, outcome) in notices {
-                let notice = DesktopEndNotice.make(for: outcome)
+                // Part BB: an end with nothing to say has no card, so there is no picture of it.
+                guard let notice = DesktopEndNotice.notice(for: outcome) else { continue }
                 let card: DesktopCard = notice.kind == .failure ? .failure(notice.text, offersSettings: false) : .notice(notice.text)
-                let file = ["done", "partial"].contains(name) ? "desktop-card-notice-\(name)" : "desktop-card-end-\(name)"
+                let file = ["answer", "partial"].contains(name) ? "desktop-card-\(name == "answer" ? "answer" : "notice-\(name)")" : "desktop-card-end-\(name)"
                 render(DesktopCardView(card: card, closeHovered: notice.closable).padding(16), to: dir, file + suffix, scheme: scheme)
             }
             // The chip of the running task, which shows by the helper on either side and always has its x.

@@ -146,6 +146,10 @@ package struct DesktopFlamePosition: Equatable {
             guard !taskRunning else { return false }
             if case .stayed = state { return flyBack(rest: rest) }
             return false
+        case .ended:
+            // The ended task's flame goes home at once, wherever it stands (part BB). A stop reaches here while the task unwinds, so a
+            // running task does not hold it back.
+            return flyBack(rest: rest)
         }
     }
 

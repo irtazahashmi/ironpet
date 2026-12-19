@@ -116,7 +116,13 @@ final class DesktopEndBubbleFlameTests: XCTestCase {
         return controller
     }
 
-    private func done() -> DesktopAgentResult { DesktopAgentResult(kind: .done, path: "model", summary: "Opened the note.", actions: ["open_app"]) }
+    /// An answer he asked for: the one kind of success that shows a bubble (part BB).
+    private func done() -> DesktopAgentResult {
+        var result = DesktopAgentResult(kind: .done, path: "model", summary: "Read the note.", actions: ["open_app"])
+        result.answer = "The note says to buy milk."
+        result.check = .passed
+        return result
+    }
 
     func testTheCardsXFliesTheFlameBackBesideThePet() {
         let controller = controller()

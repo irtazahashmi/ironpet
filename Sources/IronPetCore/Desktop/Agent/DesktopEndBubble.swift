@@ -12,6 +12,8 @@ package struct DesktopEndBubble: Equatable {
         case replaced
         /// The mode went off or the helper was closed.
         case cleared
+        /// The task ended with no message to show: any card of that task goes and the flame flies home at once (part BB).
+        case ended
     }
 
     package private(set) var isShown = false
@@ -51,11 +53,13 @@ package struct DesktopEndBubble: Equatable {
     }
 
     /// The Helper log line for a flight back (S418).
-    package static func returnedLine(_ reason: Reason?, savedSpot: Bool = false) -> String {
+    package static func returnedLine(_ reason: Reason?, savedSpot: Bool = false, because word: String? = nil) -> String {
         let place = savedSpot ? "its resting spot" : "the pet"
+        if let word { return "Flame returned to \(place): \(word)" }
         switch reason {
         case .closed?: return "Flame returned to \(place): bubble closed"
         case .timedOut?: return "Flame returned to \(place): bubble timed out"
+        case .ended?: return "Flame returned to \(place): no message"
         default: return "Flame returned to \(place): no bubble"
         }
     }

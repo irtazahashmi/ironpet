@@ -273,7 +273,7 @@ final class DesktopAgentController {
 
         agent.makeProvider = { [weak self] in self?.makeProvider() }
         agent.confirm = { [weak self] question in await self?.ask(question) ?? false }
-        agent.dismissConfirmation = { [weak self] in self?.resolve(false) }
+        agent.dismissConfirmation = { [weak self] in self?.resolve(false, ended: true) }
         agent.showMarker = { [weak self] point in if let point { self?.flameFlies(toTopLeft: point) } }
         agent.showTarget = { [weak self] highlight in
             self?.marker.show(highlight)
@@ -1108,10 +1108,11 @@ final class DesktopAgentController {
         closeFollowUp()
         if recorder.isActive { recorder.cancel() }
         if live != nil, !mode.listens { endLive() }
-        agent.stop(reason: reason, by: by)
-        resolve(false)
-        if !agent.isRunning { settle() }
+        // The flame stops where it is first, so the flight home that clearing an approval starts is not undone.
         flame.finished()
+        agent.stop(reason: reason, by: by)
+        resolve(false, ended: true)
+        if !agent.isRunning { settle() }
     }
 
     /// The helper's x and the main agent's `desktop_helper_stop`. Stops what runs, turns desktop mode off, closes the microphones and hides
@@ -1323,7 +1324,7 @@ final class DesktopAgentController {
             speakReplies: config().desktopControl.speakReplies)
         let speaks = DesktopEndNotice.speaks(notice, context: context)
         let spokenSeconds = speaks ? DesktopEndNotice.estimatedSeconds(of: notice.spoken) : 0
-        let hold = DesktopEndNotice.holdSeconds(kind: notice.kind, text: notice.text, spokenSeconds: spokenSeconds)
+        let hold = notice.hold(spokenSeconds: spokenSeconds)
         if model.card?.kind != .approval {
             switch notice.kind {
             case .failure:
@@ -1433,19 +1434,29 @@ final class DesktopAgentController {
         model.title = result.headline ?? result.summary
         model.detail = result.headline == nil ? "" : result.summary
         model.canResume = result.resumable && result.kind == .failed
-        model.result = ended
+        // Part BB: only an answer, his input or a failure shows a message. Every other end shows nothing and listens at once, with no
+        // Done or Stopped look to hold.
+        let outcome = DesktopRequestOutcome(result: result, targetName: (agent.handoverAgentName ?? agent.mainAgentName)())
+        var silent = false
+        if case .modeOff? = result.stopper {} else if let outcome { silent = DesktopEndPresentation.decide(outcome).isNone }
+        model.result = silent ? nil : ended
+        if silent { playingDone = false }
         // `turnModeOff` already showed and said the mode-off notice, which names the task it stopped. A second one would repeat it.
         var hold: TimeInterval = 0
         if case .modeOff? = result.stopper {
             screenFeed?.taskEnded()
         } else {
-            hold = endRequest(DesktopRequestOutcome(result: result, targetName: (agent.handoverAgentName ?? agent.mainAgentName)()),
-                              startedByChat: result.startedByChat)
+            hold = endRequest(outcome, startedByChat: result.startedByChat)
+        }
+        if let outcome, let line = DesktopEndPresentation.reasonLine(for: outcome.reason) { Self.log.notice("\(line)") }
+        if silent, let outcome {
+            // Nothing to show: the ended task's card goes and the flame flies home now (S627, S630).
+            clearCard(.ended, because: DesktopEndPresentation.returnWord(for: outcome.reason))
         }
         // With no bubble to wait for, the flame flies back at once. With one, it waits there until the bubble ends (S414).
-        if !bubble.isShown { returnFlame(reason: nil) }
+        if !silent, !bubble.isShown { returnFlame(reason: nil) }
         refresh()
-        settle(after: DesktopAvatarHold.seconds(ended), cardHold: hold)
+        settle(after: silent ? 0 : DesktopAvatarHold.seconds(ended), cardHold: hold)
     }
 
     func refresh() {
@@ -1576,8 +1587,14 @@ final class DesktopAgentController {
     }
 
     /// Fades the card out in 0.2 s. Whatever takes the card away reports to the end bubble, which tells the flame (S413).
-    func clearCard(_ reason: DesktopEndBubble.Reason = .cleared) {
-        endBubble(reason)
+    func clearCard(_ reason: DesktopEndBubble.Reason = .cleared, because word: String? = nil) {
+        if reason == .ended {
+            // The task ended with no message: whatever card it left goes, and the flame flies home at once, bubble or not (part BB).
+            _ = bubble.end(.ended)
+            returnFlame(reason: .ended, because: word)
+        } else {
+            endBubble(reason)
+        }
         guard model.card != nil || cardPanel.isVisible else { return }
         model.card = nil
         cardPanel.fadeOut()
@@ -1806,7 +1823,7 @@ final class DesktopAgentController {
 
     /// The flame that stayed flies back beside the pet: the bubble ended, or the task ended with no bubble (`reason` nil). A new request
     /// cancels it: the bubble ends as replaced, and the new task flies from where the flame is.
-    private func returnFlame(reason: DesktopEndBubble.Reason?) {
+    private func returnFlame(reason: DesktopEndBubble.Reason?, because word: String? = nil) {
         let rest = restCenter()
         let flew: Bool
         if let reason {
@@ -1816,7 +1833,7 @@ final class DesktopAgentController {
             flew = flame.finishedWithoutBubble(rest: rest)
         }
         guard flew else { return }
-        Self.log.notice("\(DesktopEndBubble.returnedLine(reason, savedSpot: flame.home != nil))")
+        Self.log.notice("\(DesktopEndBubble.returnedLine(reason, savedSpot: flame.home != nil, because: word))")
         applyFlame(animated: true)
         repositionAroundFlame()
         DispatchQueue.main.asyncAfter(deadline: .now() + DesktopAvatarPanel.flyDuration) { [weak self] in
@@ -2043,7 +2060,7 @@ final class DesktopAgentController {
         }
     }
 
-    private func resolve(_ yes: Bool) {
+    private func resolve(_ yes: Bool, ended: Bool = false) {
         guard let continuation = pending else { return }
         pending = nil
         sharing.questionResolved()
@@ -2051,7 +2068,8 @@ final class DesktopAgentController {
         pendingTimeout = nil
         answer.cancel()
         model.mode = .working
-        if model.card?.kind == .approval { clearCard(.replaced) }
+        // A stop clears the approval as the task's end, so the flame goes home. Any other answer keeps the flame for the next step.
+        if model.card?.kind == .approval { ended ? clearCard(.ended, because: "stop") : clearCard(.replaced) }
         continuation.resume(returning: yes)
     }
 

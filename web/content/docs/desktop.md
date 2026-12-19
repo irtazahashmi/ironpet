@@ -321,7 +321,7 @@ The avatar has 11 looks:
 | Hearing sound | The microphone is open and you speak. |
 | Got it | The request was heard. |
 | Thinking | The model thinks and no tool runs. The avatar pulses gently in place, from full to 80 % opacity every 1.6 seconds. It does not move, so the x stays under the pointer. The pulse is the same with Reduce Motion on, because a change of opacity is not motion. There is no setting for it. While a `wait` runs, the avatar shows the Listening look instead. |
-| Acting: click | A tool runs. The one flame flies to the element, or sits beside the pointer when the helper moves the pointer. When the task ends it waits at its last target while the reply card shows, then flies back to its spot beside the pet when the card closes or times out. With no card it flies back at once. A new request while the card shows starts from where the flame waited. |
+| Acting: click | A tool runs. The one flame flies to the element, or sits beside the pointer when the helper moves the pointer. When the task ends with an answer, a question or a failure, it waits at its last target while the card shows, then flies back to its spot beside the pet when the card closes or times out. With no card, which is every other end, it flies back at once and the label says Listening. A new request while the card shows starts from where the flame waited. |
 | Acting: typing | The agent types. |
 | Task chip | A task is running. A small chip below any card, by the helper, shows the task in one line (cut at 48 characters). With Show task time on, it also shows how long the task has run, such as "12 min". Its x stops the task and leaves desktop mode on. The chip stays where the helper rests, so it never covers the target the flame points at. |
 | Waiting for your answer | A step needs your yes or no. A card shows the question, and a spoken yes or no answers it. |
@@ -359,26 +359,32 @@ To remove one, say "forget ship it". Settings → Desktop agent → Triggers lis
 
 ### Messages at the end of a request
 
-Every request that was asked ends with a card by the flame, and the line is said aloud when Speak replies is on and it can be. A request that was only noise leaves nothing.
+The helper shows a message at the end of a request only when it has an answer you asked for, needs your input, or did not finish. Every other end shows no card and says nothing: the flame flies back to its spot at once and listens. A request that was only noise leaves nothing.
+
+The model puts what you asked to know in the optional `answer` field of `done`, such as the time of an event or what a text says. A task that only did something leaves `answer` out, so a success with no answer shows nothing, even when its summary reads like a report. The summary goes to the Helper log either way, and for a task that touched a page ironpet does not store, the log keeps only "summary not stored (page not storable)".
 
 | End | Card | Said aloud |
 |---|---|---|
-| Done and checked on screen | The model's summary, held 4 seconds | Its first sentence, or "Done." when it is over 20 words |
+| Done with an answer | The answer, held while you read it (6 seconds or more) | The answer |
+| Done and checked on screen, no answer | None. The flame flies back and listens | Nothing |
+| A fast-path command that checked out | None | Nothing |
 | Done but not checked | "Finished, but I could not check the result on screen." and the summary | The same line |
 | The check shows it is not done | "Not done: " and the reason | The same line |
 | Partly done, wrong result, not found, failed | "Partly done: ", "Wrong result: ", "Not found: " or "Failed: " and the summary | The same line |
 | Stopped because nothing changed on screen | "Stopped because nothing changed on screen: " and why | The same line |
 | An error | "Stopped because of an error: " and the message | The same line |
 | The money limit | "Stopped at the $10.00 limit for one task. Change it in Settings." | The same line |
-| A question | The question | The question |
-| You stopped it (voice, Esc, shortcut, the x, desktop mode off) | "Stopped: you said stop.", "Stopped with Esc.", "Stopped with the shortcut.", "Stopped with the x." or "Stopped: desktop mode turned off." | Nothing |
+| A question, an approval, a password to type, or a blocker only you can clear | The question or the reason, until you answer | The question |
+| You stopped it (voice, Esc, shortcut, the x, the task chip's x), said no to an approval, or sent a new request | None. A stop during an approval answers it no and clears it | Nothing |
+| Desktop mode turned off by you | None | Nothing |
 | Stopped by the main assistant | "Stopped by the main assistant." | The same line |
-| You said no | "Cancelled: you said no." | Nothing |
-| Passed to the main assistant | "Passed to the assistant's name." | Nothing, its answer is read aloud |
+| Passed to the main assistant | None. Its reply is an answer: a card by the flame, or read aloud with Speak replies on | Its answer, with Speak replies on |
 | The model stopped answering twice | "The model stopped answering. Say continue to try again." | The same line |
 | Desktop mode turned off by a call, a meeting or the locked screen | Why it turned off | The same line |
 
-A fast-path command checks itself too. A scroll or a shortcut must change the screen, "open" must bring the app or folder to the front, and "type" must show the text in the focused field. A command that cannot be seen, such as copy or a media key, ends with "Copied, but I could not check it on screen." and a failed check ends with "Not done: " and what is wrong. A request never ends with a bare "Done." unless it was checked. The Helper log shows the same text as the card.
+When the helper has no message, the Helper log still says why: "Stopped by the user (voice)", "Stopped by the user (Esc)", "Stopped by the user (shortcut)", "Stopped by the user (the x)", "Stopped by the user (the task chip's x)", "Stopped: money limit", "Stopped: no progress", "Stopped: the model stalled" or "Stopped: replaced by a new request", then "Flame returned to the pet: stop", "...: done" or "...: no message" ("its resting spot" in place of "the pet" when you saved one).
+
+A fast-path command checks itself too. A scroll or a shortcut must change the screen, "open" must bring the app or folder to the front, and "type" must show the text in the focused field. A command that cannot be seen, such as copy or a media key, ends with "Copied, but I could not check it on screen." and a failed check ends with "Not done: " and what is wrong. A request never ends with a bare "Done." unless it was checked. The Helper log shows the same text as the card, and the summary of an end that shows no card.
 
 The model says how it went with the outcome of `done`: done, partial, wrong_result, not_found or failed. The last four end as a failed request that you can continue. The Helper log and `desktop_activity` show them as "partly done", "wrong result" and "not found".
 
@@ -386,7 +392,7 @@ The line is said only when speech is on, no call, meeting or locked screen holds
 
 ### Silent helper
 
-With Speak replies on, the desktop agent says only these end messages and its questions. After a failure saying "try again" or "continue" works while the Failed look and its card show. A result that ends with a question shows that question on the card, with no buttons, until you say the next sentence or the microphone closes. The card's x hides it and the microphone stays open. The microphone uses voice processing only when the chat can read replies aloud, so those replies are not heard as requests. When the Mac is locked, a request gets the answer "The Mac is locked, so I cannot see or use the screen." on a failure card. Older config files with `desktopControl.speakReplies` still load, and the key is ignored.
+With Speak replies on, the desktop agent says only the end messages that show a card, and its questions. After a failure saying "try again" or "continue" works while the Failed look and its card show. A result that ends with a question shows that question on the card, with no buttons, until you say the next sentence or the microphone closes. The card's x hides it and the microphone stays open. The microphone uses voice processing only when the chat can read replies aloud, so those replies are not heard as requests. When the Mac is locked, a request gets the answer "The Mac is locked, so I cannot see or use the screen." on a failure card. Older config files with `desktopControl.speakReplies` still load, and the key is ignored.
 
 ### Acting while you talk
 

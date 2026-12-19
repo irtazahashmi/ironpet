@@ -31,16 +31,25 @@ package struct DesktopRequestOutcome: Equatable {
     package var reason: DesktopEndReason
     package var check: DesktopEndCheck.Result
     package var summary: String
+    /// The information he asked for, from `done`'s `answer` (part BB). Empty when the model only did something.
+    package var answer: String
 
-    package init(reason: DesktopEndReason, check: DesktopEndCheck.Result = .notRun, summary: String = "") {
+    package init(reason: DesktopEndReason, check: DesktopEndCheck.Result = .notRun, summary: String = "", answer: String = "") {
         self.reason = reason
         self.check = check
         self.summary = summary
+        self.answer = answer
     }
 
     /// `targetName` is the agent a hand over went to. Nil for `.ignored`: nothing was asked, so nothing is said.
     package init?(result: DesktopAgentResult, targetName: String) {
         let summary = result.summary
+        // A blocker that only the user can clear ends as a question to him (part BB): the card stays until he answers.
+        if let blocker = result.blocker, blocker.kind == "needs_user", result.kind != .stopped, result.kind != .ignored {
+            let ask = blocker.reason.isEmpty ? summary : blocker.reason
+            self.init(reason: .question(ask), check: result.check, summary: summary)
+            return
+        }
         switch result.kind {
         case .ignored:
             return nil
@@ -56,7 +65,7 @@ package struct DesktopRequestOutcome: Equatable {
         case .done:
             if result.handedOver { self.init(reason: .handedOver(targetName), check: result.check, summary: summary) }
             else if DesktopCard.asksBack(summary) { self.init(reason: .question(summary), check: result.check, summary: summary) }
-            else { self.init(reason: .done(.done), check: result.check, summary: summary) }
+            else { self.init(reason: .done(.done), check: result.check, summary: summary, answer: result.answer ?? "") }
         case .failed:
             switch (result.early, result.shortfall) {
             case (.noProgress(let why)?, _): self.init(reason: .noProgress(why: why), check: result.check, summary: summary)
@@ -125,12 +134,15 @@ package struct DesktopEndNotice: Equatable {
     package var kind: DesktopCard.Kind
     /// Every notice has the x.
     package var closable: Bool
+    /// The card carries the answer he asked for. It stays as long as a failure's text, so he can read it (part BB).
+    package var isAnswer = false
 
-    package init(text: String, spoken: String?, kind: DesktopCard.Kind, closable: Bool) {
+    package init(text: String, spoken: String?, kind: DesktopCard.Kind, closable: Bool, isAnswer: Bool = false) {
         self.text = text
         self.spoken = spoken
         self.kind = kind
         self.closable = closable
+        self.isAnswer = isAnswer
     }
 
     /// The one builder of an end card and its line. The check says whether the result was seen on screen. Every pair other than a
@@ -203,10 +215,19 @@ package struct DesktopEndNotice: Equatable {
         make(reason: outcome.reason, check: outcome.check, summary: outcome.summary)
     }
 
-    /// The notice to show, or nil for the one end that shows nothing: an off the user caused with no task running.
+    /// The notice to show, or nil for an end that shows nothing (part BB): a success with no answer, a passed fast command, his own
+    /// stops, a declined approval, a redirect, a hand-over and an off he caused.
     package static func notice(for outcome: DesktopRequestOutcome) -> DesktopEndNotice? {
-        if case .modeOff(let reason, let running) = outcome.reason, !reason.notifies, !running { return nil }
-        return make(for: outcome)
+        switch DesktopEndPresentation.decide(outcome) {
+        case .none: return nil
+        case .answer(let text): return DesktopEndNotice(text: text, spoken: text, kind: .notice, closable: true, isAnswer: true)
+        case .input, .failure: return make(for: outcome)
+        }
+    }
+
+    /// Seconds this notice stays. An answer holds like a failure's text, since he has to read it.
+    package func hold(spokenSeconds: TimeInterval) -> TimeInterval {
+        Self.holdSeconds(kind: isAnswer ? .failure : kind, text: text, spokenSeconds: spokenSeconds)
     }
 
     /// The first sentence of a summary, or "Done." when it is over 20 words.

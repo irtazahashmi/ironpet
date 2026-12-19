@@ -30,6 +30,10 @@ package struct DesktopAgentResult: Equatable {
     package var early: Early?
     /// Who ended a stopped task.
     package var stopper: DesktopTask.Stopper?
+    /// The information the user asked for, from `done`'s `answer` (part BB). Nil when the model only did something.
+    package var answer: String?
+    /// The blocker the model gave with `done` that the end guard accepted (part AY). A needs_user blocker ends as a question.
+    package var blocker: DesktopEndGuard.Blocker?
 
     package enum Early: Equatable {
         case noProgress(why: String)
@@ -214,6 +218,8 @@ package final class DesktopAgent {
     private var endGuard = DesktopEndGuard()
     private var endNoteGiven = false
     private var finishedBlocker: DesktopEndGuard.Blocker?
+    /// The `answer` of the `done` that just came: the information the user asked for (part BB).
+    private var finishedAnswer: String?
     private let toolPause = DesktopPauseFlag()
     /// How many model requests are in flight now. The label and the avatar say Thinking only while it is above zero: a command that is
     /// waiting for its go-ahead, or work after a turn, is not thinking.
@@ -426,6 +432,7 @@ package final class DesktopAgent {
         screenSeen = true
         finishedCheck = ""
         finishedOutcome = nil
+        finishedAnswer = nil
         progress = DesktopProgress()
         rememberAs = nil
         runLines = []
@@ -1005,7 +1012,10 @@ package final class DesktopAgent {
         }
         // The Helper log row shows the text of the card, so the log and the card say the same thing.
         let outcome = DesktopRequestOutcome(result: result, targetName: (handoverAgentName ?? mainAgentName)())
-        let written = outcome.map { DesktopEndNotice.make(for: $0).text } ?? result.summary
+        var written = outcome.map { DesktopEndNotice.make(for: $0).text } ?? result.summary
+        // Part BB: the log keeps the model's summary for every end. A task that touched a page the capture rule would refuse keeps only
+        // the fact that there was a summary (part AX, S645).
+        if sawNotStorablePage, !result.summary.isEmpty { written = "summary not stored (page not storable)" }
         var checked: DesktopEndCheck.Result?
         switch outcome?.reason {
         case .done?, .fastCommand?: checked = result.check
@@ -1335,6 +1345,10 @@ package final class DesktopAgent {
                             ended = DesktopAgentResult(kind: .done, path: path, summary: summary)
                         }
                         ended.check = checked
+                        if !handedOver {
+                            ended.answer = ended.kind == .done ? finishedAnswer : nil
+                            ended.blocker = finishedBlocker
+                        }
                         return ended
                     }
                 }
@@ -1867,6 +1881,7 @@ package final class DesktopAgent {
             finishedOutcome = call.args["outcome"] as? String
             finishedCheck = (call.args["check"] as? String) ?? ""
             finishedBlocker = DesktopEndGuard.Blocker.parse(call.args["blocker"])
+            finishedAnswer = (call.args["answer"] as? String).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
             return DesktopToolResult(text: "ok", finished: summary)
         }
         handoverTried.note(tool: call.name)
