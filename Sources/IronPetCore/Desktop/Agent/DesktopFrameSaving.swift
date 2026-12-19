@@ -35,10 +35,12 @@ package final class DesktopFrameSaver {
         guard isAbsolute(path) else { return nil }
         let url = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
         var probe = url
-        while !probe.path.isEmpty {
+        // Stop at the volume root. Some Foundation versions give "/.." as the parent of "/", so a parent that is
+        // not strictly shorter ends the walk, and the count bounds it in any case.
+        for _ in 0..<256 {
             if fileManager.fileExists(atPath: probe.appendingPathComponent(".git").path) { return nil }
             let parent = probe.deletingLastPathComponent()
-            if parent.path == probe.path { break }
+            if probe.path == "/" || parent.path.count >= probe.path.count { break }
             probe = parent
         }
         return url
