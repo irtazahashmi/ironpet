@@ -21,6 +21,8 @@ final class DesktopEndPresentationTests: XCTestCase {
         let controller = DesktopAgentController(screen: QuietScreen(), keys: { BuiltinAgentKeys(store: UnsupportedSecretStore()) }, config: { config })
         controller.petFrame = { CGRect(x: 300, y: 300, width: 120, height: 120) }
         controller.avatar.show(near: controller.petFrame(), popped: false)
+        // The flame animates while it shows; a controller left up burns CPU for every later test in the run.
+        addTeardownBlock { @MainActor in controller.avatar.hide(animated: false); controller.marker.hide() }
         return controller
     }
 

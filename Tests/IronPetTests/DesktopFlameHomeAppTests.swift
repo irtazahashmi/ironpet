@@ -21,6 +21,8 @@ final class DesktopFlameHomeAppTests: XCTestCase {
         let controller = DesktopAgentController(screen: QuietScreen(), keys: { BuiltinAgentKeys(store: UnsupportedSecretStore()) }, config: { box.config },
                                                 saveFlameHome: { home in box.saved.append(home); box.config.desktopControl.flameHome = home })
         controller.petFrame = { CGRect(x: 300, y: 300, width: 120, height: 120) }
+        // The flame animates while it shows; a controller left up burns CPU for every later test in the run.
+        addTeardownBlock { @MainActor in controller.avatar.hide(animated: false); controller.marker.hide() }
         return controller
     }
 
