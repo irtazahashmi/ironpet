@@ -82,6 +82,11 @@ enum PreviewRenderer {
                            "settings-save-frames-\(name)" + suffix, scheme: scheme)
                     render(Form { Section { DesktopFlameResetRow(hasSavedSpot: on, reset: {}) } }.formStyle(.grouped).frame(width: 560, height: 130).panel(), to: dir,
                            "settings-flame-reset-\(on ? "saved" : "none")" + suffix, scheme: scheme)
+                    render(Form { Section { DesktopInterruptWordsRow(stop: on ? DesktopInterruptWords.defaults.stop : DesktopInterruptWords.defaults.stop + ["enough"],
+                                                                   wait: DesktopInterruptWords.defaults.wait,
+                                                                   notes: on ? [] : ["\u{2018}pause\u{2019} is in both lists; it counts as a stop word."]) { _, _ in } } }
+                        .formStyle(.grouped).frame(width: 560, height: 330).panel(), to: dir,
+                           "settings-interrupt-words-\(on ? "defaults" : "note")" + suffix, scheme: scheme)
                     render(Form { Section { DesktopSpeakRepliesRow(isOn: .constant(on)) } }.formStyle(.grouped).frame(width: 560, height: 130).panel(), to: dir,
                            "settings-speak-replies-\(name)" + suffix, scheme: scheme)
                 }

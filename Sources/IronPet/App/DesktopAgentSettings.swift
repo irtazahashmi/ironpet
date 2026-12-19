@@ -96,6 +96,9 @@ struct DesktopAgentSettings: View {
             DesktopTaskTimeRow(isOn: Binding(get: { control.showTaskTime }, set: { on in update { $0.showTaskTime = on } }))
             DesktopFrameSavingRow(folder: control.saveFramesFolder) { next in update { $0.saveFramesFolder = next } }
             DesktopFlameResetRow(hasSavedSpot: control.flameHome != nil) { update { $0.flameHome = nil } }
+            DesktopInterruptWordsRow(stop: control.stopWords, wait: control.waitWords) { stop, wait in
+                update { $0.stopWords = stop; $0.waitWords = wait }
+            }
             DesktopTaskLimitRow(limit: control.taskLimit) { next in update { $0.taskLimit = next } }
             Stepper(value: Binding(get: { control.agentEndPauseSeconds }, set: { value in update { $0.agentEndPauseSeconds = value } }),
                     in: Config.DesktopControl.agentEndPauseRange, step: 0.1) {
@@ -214,6 +217,58 @@ struct DesktopFrameSavingRow: View {
     private func commit() {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty, trimmed != folder { onChange(trimmed) }
+    }
+}
+
+/// Settings → Desktop agent → "Talking to the helper": the words that stop and pause a running task, as two comma-separated fields and a
+/// reset button. A field commits on return or when it loses focus, through `DesktopInterruptWords.resolve`; what it refused or moved shows
+/// under the fields. An empty field turns that interrupt off.
+struct DesktopInterruptWordsRow: View {
+    let stop: [String]
+    let wait: [String]
+    let onChange: ([String], [String]) -> Void
+    @State private var stopText: String
+    @State private var waitText: String
+    @State private var notes: [String] = []
+    @FocusState private var focus: Field?
+    private enum Field { case stop, wait }
+
+    init(stop: [String], wait: [String], notes: [String] = [], onChange: @escaping ([String], [String]) -> Void) {
+        self.stop = stop
+        self.wait = wait
+        self.onChange = onChange
+        _stopText = State(initialValue: stop.joined(separator: ", "))
+        _waitText = State(initialValue: wait.joined(separator: ", "))
+        _notes = State(initialValue: notes)
+    }
+
+    var body: some View {
+        Text("Talking to the helper").font(.headline)
+        TextField("Stop words", text: $stopText, prompt: Text(DesktopInterruptWords.defaults.stop.joined(separator: ", ")))
+            .focused($focus, equals: .stop)
+            .onSubmit { commit() }
+        TextField("Wait words", text: $waitText, prompt: Text(DesktopInterruptWords.defaults.wait.joined(separator: ", ")))
+            .focused($focus, equals: .wait)
+            .onSubmit { commit() }
+            .onChange(of: focus) { old, now in if old != nil, now != old { commit() } }
+        ForEach(notes, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
+        Button("Reset to defaults") {
+            stopText = DesktopInterruptWords.defaults.stop.joined(separator: ", ")
+            waitText = DesktopInterruptWords.defaults.wait.joined(separator: ", ")
+            notes = []
+            onChange(DesktopInterruptWords.defaults.stop, DesktopInterruptWords.defaults.wait)
+        }
+        .disabled(stop == DesktopInterruptWords.defaults.stop && wait == DesktopInterruptWords.defaults.wait)
+        Text("While a task runs, a sentence that starts with a stop word stops it, and one that starts with a wait word pauses it. Separate words with commas; a phrase can have up to four words. An empty list turns that interrupt off. Esc, the shortcut and the x on the helper always work.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
+    private func commit() {
+        let result = DesktopInterruptWords.resolve(stopText: stopText, waitText: waitText)
+        notes = result.notes
+        stopText = result.lists.stop.joined(separator: ", ")
+        waitText = result.lists.wait.joined(separator: ", ")
+        if result.lists.stop != stop || result.lists.wait != wait { onChange(result.lists.stop, result.lists.wait) }
     }
 }
 

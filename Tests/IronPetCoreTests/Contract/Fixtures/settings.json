@@ -52,10 +52,28 @@
             "showStatusLabel" : true,
             "showTaskTime" : false,
             "speakReplies" : false,
+            "stopWords" : [
+              "stop",
+              "cancel",
+              "abort",
+              "halt",
+              "nevermind",
+              "never mind",
+              "forget it"
+            ],
             "taskLimit" : {
               "dollars" : 10,
               "enabled" : true
-            }
+            },
+            "waitWords" : [
+              "wait",
+              "pause",
+              "hold on",
+              "hang on",
+              "hold up",
+              "one second",
+              "one sec"
+            ]
           },
           "editors" : [
 
@@ -297,10 +315,28 @@
             "showStatusLabel" : true,
             "showTaskTime" : false,
             "speakReplies" : false,
+            "stopWords" : [
+              "stop",
+              "cancel",
+              "abort",
+              "halt",
+              "nevermind",
+              "never mind",
+              "forget it"
+            ],
             "taskLimit" : {
               "dollars" : 10,
               "enabled" : true
-            }
+            },
+            "waitWords" : [
+              "wait",
+              "pause",
+              "hold on",
+              "hang on",
+              "hold up",
+              "one second",
+              "one sec"
+            ]
           },
           "editors" : [
 
@@ -539,10 +575,28 @@
             "showStatusLabel" : true,
             "showTaskTime" : false,
             "speakReplies" : false,
+            "stopWords" : [
+              "stop",
+              "cancel",
+              "abort",
+              "halt",
+              "nevermind",
+              "never mind",
+              "forget it"
+            ],
             "taskLimit" : {
               "dollars" : 10,
               "enabled" : true
-            }
+            },
+            "waitWords" : [
+              "wait",
+              "pause",
+              "hold on",
+              "hang on",
+              "hold up",
+              "one second",
+              "one sec"
+            ]
           },
           "editors" : [
 

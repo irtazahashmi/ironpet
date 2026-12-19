@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// What a spoken sentence means to a request that is already running: "stop", "wait", or anything else for the model.
 package enum DesktopInterrupt {
@@ -12,25 +13,37 @@ package enum DesktopInterrupt {
         case retry
     }
 
-    private static let stopWords: Set<String> = ["stop", "cancel", "abort", "halt", "nevermind", "never mind", "forget it"]
-    private static let waitWords: Set<String> = ["wait", "pause", "hold on", "hang on", "hold up", "one second", "one sec"]
     /// Words after "stop" that only point at what to stop: "stop that", "stop it".
-    private static let pointers: Set<String> = ["that", "it", "this", "everything", "please", "now"]
-    private static let connectors: Set<String> = ["and", "then", "okay", "ok", "so", "please"]
+    package static let pointers: Set<String> = ["that", "it", "this", "everything", "please", "now"]
+    package static let connectors: Set<String> = ["and", "then", "okay", "ok", "so", "please"]
 
-    /// Only a sentence that starts with the word counts, as the whole sentence or at its start.
+    /// Only a sentence that starts with a word or phrase of the stop or wait list counts, as the whole sentence or at its start. The lists
+    /// are `DesktopInterruptWords.current`. The sentence is cleaned of fillers first ("um, stop"), and phrases of up to four words match,
+    /// longest first. Both lists empty means nothing is an interrupt.
     package static func classify(_ text: String, retryActive: Bool = false) -> Kind {
-        let tokens = text.split(whereSeparator: { $0 == " " || $0 == "\n" }).map(String.init)
+        let tokens = split(text)
         guard !tokens.isEmpty else { return .none }
         if retryActive, isRetry(tokens) { return .retry }
-        for length in [2, 1] where tokens.count >= length {
+        let lists = DesktopInterruptWords.current
+        guard !lists.isEmpty else { return .none }
+        if let kind = match(tokens, lists) { return kind }
+        let cleaned = split(TranscriptCleanup.cleanAutomatically(text, enabled: true))
+        return cleaned == tokens ? .none : (match(cleaned, lists) ?? .none)
+    }
+
+    private static func split(_ text: String) -> [String] {
+        text.split(whereSeparator: { $0 == " " || $0 == "\n" }).map(String.init)
+    }
+
+    private static func match(_ tokens: [String], _ lists: DesktopInterruptWords.Lists) -> Kind? {
+        for length in stride(from: min(DesktopInterruptWords.maxWords, tokens.count), through: 1, by: -1) {
             let head = DesktopFastPath.normalize(tokens[0..<length].joined(separator: " "))
-            let isStop = stopWords.contains(head)
-            guard isStop || waitWords.contains(head) else { continue }
+            let isStop = lists.stopSet.contains(head)
+            guard isStop || lists.waitSet.contains(head) else { continue }
             let rest = trimmed(Array(tokens[length...]))
             return isStop ? .stop(rest: rest) : .wait(rest: rest)
         }
-        return .none
+        return nil
     }
 
     /// Words that only hold the helper back. With nothing running there is nothing to hold, so a sentence made of one of them is ignored
@@ -41,10 +54,13 @@ package enum DesktopInterrupt {
 
     /// True when the whole sentence is one of `idleIgnoredWords` (with politeness and pointer words dropped).
     package static func isLoneHoldOn(_ text: String) -> Bool {
+        let lists = DesktopInterruptWords.current
+        // A word he took out of both lists is not an interrupt, so it is no lone hold-on word either.
+        func ignored(_ phrase: String) -> Bool { idleIgnoredWords.contains(phrase) && lists.contains(phrase) }
         let words = text.split(whereSeparator: { $0 == " " || $0 == "\n" }).map { DesktopFastPath.normalize(String($0)) }.filter { !$0.isEmpty }
-        if idleIgnoredWords.contains(words.joined(separator: " ")) { return true }
+        if ignored(words.joined(separator: " ")) { return true }
         let core = words.filter { !pointers.contains($0) && !connectors.contains($0) }
-        return idleIgnoredWords.contains(core.joined(separator: " "))
+        return ignored(core.joined(separator: " "))
     }
 
     /// True when `classify` reads the sentence as a stop or wait word.

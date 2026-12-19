@@ -449,6 +449,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             .sink { [weak self] _ in self?.pet.refreshMood() }
             .store(in: &cancellables)
         appliedConfig = config.config
+        DesktopInterruptWords.current = Self.interruptWords(in: config.config)
         changeTokens.append(config.changes.observe { [weak self] in
             DispatchQueue.main.async {
                 guard let self, self.config.config != self.appliedConfig else { return }
@@ -1538,8 +1539,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     /// Applies settings that need more than being read at the point of use.
+    /// The stop and wait lists of a config, cleaned the way the Settings field cleans them.
+    private static func interruptWords(in config: Config) -> DesktopInterruptWords.Lists {
+        DesktopInterruptWords.resolve(stopEntries: config.desktopControl.stopWords, waitEntries: config.desktopControl.waitWords).lists
+    }
+
     private func apply(config new: Config, previous old: Config) {
         updates.apply(new.updates)
+        let words = Self.interruptWords(in: new)
+        if let line = DesktopInterruptWords.changeLine(from: DesktopInterruptWords.current, to: words) { desktopAgent?.writeHelperLog(line) }
+        DesktopInterruptWords.current = words
         let (newAgents, oldAgents) = (hookAgents(in: new), hookAgents(in: old))
         setHooks(installed: newAgents.filter { !oldAgents.contains($0) })
         setHooks(removed: oldAgents.filter { !newAgents.contains($0) })

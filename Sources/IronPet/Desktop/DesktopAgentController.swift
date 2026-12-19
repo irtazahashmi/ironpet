@@ -1498,6 +1498,9 @@ final class DesktopAgentController {
 
     private var showsTaskTime: Bool { config().desktopControl.showTaskTime }
 
+    /// One line in the Helper log, for a change that is not part of a task ("Interrupt words changed: ...").
+    func writeHelperLog(_ line: String) { agent.writeLog(line) }
+
     /// Shows the chip by the helper, away from the card above it and from the pointer's target. Nothing shows while the helper is leaving.
     private func placeChip() {
         guard let task = chipTask, task.isRunning, !avatarLeaving, avatar.isVisible else { chipPanel.hide(); return }

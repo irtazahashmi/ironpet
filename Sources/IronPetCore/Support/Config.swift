@@ -419,7 +419,10 @@ package struct Config: Codable, Equatable {
                      agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "", actWhileTalking: Bool = true,
                      companion: DesktopCompanion = .flame, elementList: Bool = true, taskLimit: DesktopTaskLimit = DesktopTaskLimit(),
                      showStatusLabel: Bool = true, speakReplies: Bool = false, showTaskTime: Bool = false,
-                     flameHome: DesktopFlameHome? = nil, saveFramesFolder: String = "") {
+                     flameHome: DesktopFlameHome? = nil, saveFramesFolder: String = "",
+                     stopWords: [String] = DesktopInterruptWords.defaults.stop, waitWords: [String] = DesktopInterruptWords.defaults.wait) {
+            self.stopWords = stopWords
+            self.waitWords = waitWords
             self.saveFramesFolder = saveFramesFolder
             self.flameHome = flameHome
             self.showTaskTime = showTaskTime
@@ -452,6 +455,8 @@ package struct Config: Codable, Equatable {
             showTaskTime = try c.decodeIfPresent(Bool.self, forKey: .showTaskTime) ?? showTaskTime
             flameHome = try? c.decodeIfPresent(DesktopFlameHome.self, forKey: .flameHome)
             saveFramesFolder = try c.decodeIfPresent(String.self, forKey: .saveFramesFolder) ?? saveFramesFolder
+            stopWords = try c.decodeIfPresent([String].self, forKey: .stopWords) ?? stopWords
+            waitWords = try c.decodeIfPresent([String].self, forKey: .waitWords) ?? waitWords
         }
 
         /// The shape of the helper beside the pet. A missing or unknown value is `flame`.
@@ -489,6 +494,10 @@ package struct Config: Codable, Equatable {
         /// is off. The environment variable `IRONPET_SAVE_FRAMES` wins when it is set. The pictures show the screen, with private windows and
         /// password fields already hidden.
         package var saveFramesFolder = ""
+        /// The words that stop a running request, and the words that pause it, when he says them first in a sentence. An empty list turns
+        /// that interrupt off. A missing key keeps the defaults; the lists are cleaned by `sanitized()` (`DesktopInterruptWords.parse`).
+        package var stopWords = DesktopInterruptWords.defaults.stop
+        package var waitWords = DesktopInterruptWords.defaults.wait
         /// The model the next request uses: `agentModel`, or the provider's default when it is blank.
         package var effectiveAgentModel: String {
             let model = agentModel.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1269,6 +1278,9 @@ package struct Config: Codable, Equatable {
             ? min(DesktopControl.agentEndPauseRange.upperBound, max(DesktopControl.agentEndPauseRange.lowerBound, c.desktopControl.agentEndPauseSeconds))
             : DesktopControl.defaultAgentEndPauseSeconds
         c.desktopControl.agentModel = c.desktopControl.agentModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let interrupts = DesktopInterruptWords.resolve(stopEntries: c.desktopControl.stopWords, waitEntries: c.desktopControl.waitWords).lists
+        c.desktopControl.stopWords = interrupts.stop
+        c.desktopControl.waitWords = interrupts.wait
         if c.meetings.summaryModel?.trimmingCharacters(in: .whitespaces).isEmpty == true { c.meetings.summaryModel = nil }
         c.meetings.ignoredMicApps = MicIgnoreList.normalized(c.meetings.ignoredMicApps)
         c.screenCapture.retentionDays = min(365, max(1, c.screenCapture.retentionDays))
