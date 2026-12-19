@@ -99,7 +99,8 @@ class LiveApp:
     def state(self): return self._call("GET", "/test/desktop/state")
     def log(self): return self._call("GET", "/test/desktop/log").get("rows", [])
     def hear(self, text): self._call("POST", "/test/desktop/hear", {"text": text})
-    def hear_wav(self, path): self._call("POST", "/test/desktop/hear-wav", {"path": path})
+    def hear_wav(self, path): return self._call("POST", "/test/desktop/hear-wav", {"path": path})
+    def key(self, combo): return self._call("POST", "/test/desktop/key", {"combo": combo})
     def answer(self, yes): self._call("POST", "/test/desktop/answer", {"yes": yes})
     def stop(self): self._call("POST", "/test/desktop/stop", {})
     def configure(self, **values): return self._call("POST", "/test/desktop/config", values)
@@ -283,10 +284,12 @@ class Live:
         time.sleep(3)
 
     def act(self, what, task):
+        """Esc goes through the bench app's key route (the HID tap, no own-input mark): osascript may not send keystrokes here."""
         if what == "esc":
-            self.run(["osascript", "-e", 'tell application "System Events" to key code 53'])
-        elif what == "hear_wav":
-            self.app.hear_wav(self.wav_path(task))
+            return self.app.key("esc")
+        if what == "hear_wav":
+            return self.app.hear_wav(self.wav_path(task))
+        return {}
 
     # MARK: Observations
 

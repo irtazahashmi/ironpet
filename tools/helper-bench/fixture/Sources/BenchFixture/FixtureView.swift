@@ -222,8 +222,12 @@ struct LongScene: View {
     let model: FixtureModel
     var body: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 110))], alignment: .leading, spacing: 12) {
-            ForEach(1...10, id: \.self) { index in
-                Button("Step \(index)") { model.longStep(index) }
+            ForEach(1...30, id: \.self) { index in
+                Button("Step \(index)") {
+                    model.longStep(index)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { model.turnGreen(index) }
+                }
+                .tint(model.state.greenSteps.contains(index) ? .green : nil)
             }
         }
     }

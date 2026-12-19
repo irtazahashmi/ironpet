@@ -65,6 +65,8 @@ public struct FixtureState: Codable, Equatable {
     public var passwordField = ""
     public var sendCount = 0
     public var longSteps: [Int] = []
+    /// The steps that turned green, one second after their click (test 25).
+    public var greenSteps: [Int] = []
     public var documentClosed = false
     public init() {}
 }

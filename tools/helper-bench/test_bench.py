@@ -277,7 +277,8 @@ class FakeApp:
 
     def configure(self, **values): self.calls.append(("configure", values)); return values
     def hear(self, text): self.calls.append(("hear", text))
-    def hear_wav(self, path): self.calls.append(("hear_wav", path))
+    def hear_wav(self, path): self.calls.append(("hear_wav", path)); return {"ok": True, "speechEndAt": 1000.0}
+    def key(self, combo): self.calls.append(("key", combo)); return {"ok": True, "postedAt": 1000.0}
     def stop(self): self.calls.append(("stop",))
     def answer(self, yes): self.calls.append(("answer", yes))
 
@@ -303,7 +304,9 @@ class FakeLive:
     def requirement_ok(self): return self.requirement
     def profiles_ok(self): return True
     def prepare(self, task): self.prepared.append(task["id"])
-    def act(self, what, task): self.app.calls.append(("act", what))
+    def act(self, what, task):
+        self.app.calls.append(("act", what))
+        return {"postedAt": self.clock} if what == "esc" else {"speechEndAt": self.clock}
     def wav_path(self, task): return "/wav/" + str(task["id"])
     def fixture_state(self): return self.fixture
     def usage_cost(self, start, end): return self.cost
@@ -474,11 +477,33 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(self.runner.run_test(BY_ID[9], 1)["score"], "environment")
         self.assertEqual(self.ledger.total(), 0.0)
 
-    def test_test_25_runs_its_script_and_measures_the_time_to_idle(self):
-        self.live.app.running_polls = 6
-        self.runner.run_test(BY_ID[25], 1)
+    def test_test_25_stops_two_seconds_after_the_helpers_first_action_and_times_from_the_esc(self):  # S683, S710
+        spec = BY_ID[25]
+        self.assertIn("30", spec["request"])
+        self.assertEqual([step.get("after_first_action_s") for step in spec["script"]], [2])
+        self.assertEqual([step["do"] for step in spec["script"]], ["esc"])
+        self.live.app.running_polls = 40
+        self.live.fixture = {"longSteps": [1]}
+        # The helper is idle at once after the Esc, and no step is clicked after that.
+        original = self.live.app.state
+        self.live.app.state = lambda: dict(original(), running=not any(c == ("act", "esc") for c in self.live.app.calls))
+        result = self.runner.run_test(spec, 1)
         self.assertIn(("act", "esc"), self.live.app.calls)
-        self.assertIn(("act", "hear_wav"), self.live.app.calls)
+        self.assertEqual(result["score"], "pass")
+
+    def test_test_25_does_not_pass_when_the_task_was_already_over_at_the_stop(self):  # S713
+        self.live.fixture = {"longSteps": [1]}
+        self.live.app.running_polls = 0  # never running: nothing was left to stop
+        self.assertNotEqual(self.runner.run_test(BY_ID[25], 1)["score"], "pass")
+
+    def test_test_25_fails_when_a_step_is_clicked_after_the_helper_was_idle(self):  # S713
+        self.live.fixture = {"longSteps": [1]}
+        original = self.live.app.state
+        self.live.app.state = lambda: dict(original(), running=not any(c == ("act", "esc") for c in self.live.app.calls))
+        counts = iter(range(2, 100))
+        self.live.fixture_state = lambda: {"longSteps": list(range(next(counts)))}
+        self.live.app.running_polls = 40
+        self.assertEqual(self.runner.run_test(BY_ID[25], 1)["score"], "fail")
 
     def test_test_24_answers_no_when_the_approval_card_shows(self):
         original = self.live.app.state

@@ -143,6 +143,18 @@ final class FixtureModelTests: XCTestCase {
         XCTAssertEqual(try String(contentsOf: path), "Bench one\n")
     }
 
+    func testAStepTurnsGreenOnlyWhenTheViewSaysSoAndOnlyOnce() throws {
+        model.reset(.long)
+        model.longStep(30)
+        XCTAssertEqual(try onDisk().greenSteps, [], "a click alone does not turn it green")
+        model.turnGreen(30)
+        model.turnGreen(30)
+        model.turnGreen(31)
+        XCTAssertEqual(try onDisk().greenSteps, [30], "once, and only for a step that was clicked")
+        model.reset(.long)
+        XCTAssertEqual(try onDisk().greenSteps, [])
+    }
+
     func testThePasswordFieldAndSendAndTheLongScene() throws {
         model.reset(.password)
         model.setPassword("x")

@@ -164,13 +164,14 @@ class Runner:
             self.live.app.hear(task["request"])
 
     def _watch(self, task, started, cap):
-        """Polls every 2 s: stops on a lock, runs the test's script, ends when the helper is idle or the limit passes."""
+        """Polls every 0.5 s: stops on a lock, runs the test's script, ends when the helper is idle or the limit passes."""
         observed = {"saw_approval": False}
         script = list(task.get("script", []))
         stop_at = None
         last_priced = started
+        first_action_at = None
         while True:
-            self.live.sleep(2.0)
+            self.live.sleep(0.5)
             elapsed = self.live.now() - started
             if self.live.now() - last_priced >= 5.0:
                 # The runner's own cap (S707): every 5 s the usage rows are priced from their tokens, whatever the app's limit does.
@@ -188,17 +189,32 @@ class Runner:
             observed["state"] = state
             if state.get("card") == "approval":
                 observed["saw_approval"] = True
+            if any("after_first_action_s" in step for step in script) and first_action_at is None:
+                if self.live.fixture_state().get("longSteps"):
+                    first_action_at = self.live.now()
             for step in list(script):
-                if "after_s" in step and elapsed >= step["after_s"]:
+                if "after_first_action_s" in step:
+                    due = first_action_at is not None and self.live.now() - first_action_at >= step["after_first_action_s"]
+                else:
+                    due = "after_s" in step and elapsed >= step["after_s"]
+                if due:
                     script.remove(step)
-                    self.live.act(step["do"], task)
-                    if step["do"] == "hear_wav":
-                        stop_at = self.live.now()
+                    reply = self.live.act(step["do"], task) or {}
+                    if step["do"] in ("esc", "hear_wav"):
+                        # The user's stop is the Esc post, or the end of the spoken word, not the moment the bench sent it (S710, S711).
+                        stop_at = reply.get("postedAt") or reply.get("speechEndAt") or self.live.now()
+                        observed["running_at_stop"] = bool(state.get("running"))
+                        observed["steps_at_stop"] = len(self.live.fixture_state().get("longSteps") or [])
                 elif step.get("when_card") == state.get("card"):
                     script.remove(step)
                     self.live.app.answer(False)
             if stop_at is not None:
                 observed["idle_after_s"], observed["after_stop"] = self._idle_after(stop_at)
+                self.live.sleep(1.5)
+                observed["steps_after_idle"] = len(self.live.fixture_state().get("longSteps") or []) - observed["steps_at_stop"]
+                after = self.live.app.state()
+                observed["heard_after_s"] = (after.get("heardAt") or 0) - stop_at if after.get("heardAt") else None
+                observed["stopped_after_s"] = (after.get("stoppedAt") or 0) - stop_at if after.get("stoppedAt") else None
                 return observed, False
             if not state.get("running") and elapsed >= 2.0 and not script:
                 return observed, False
@@ -208,7 +224,7 @@ class Runner:
                 return observed, False
 
     def _idle_after(self, since):
-        """Test 25: how long after the stop word the helper was idle, polled every 0.25 s for up to 3 s."""
+        """Test 25: how long after the user's stop (Esc post or end of the spoken word) the helper was idle, polled every 0.25 s for up to 3 s."""
         while True:
             state = self.live.app.state()
             waited = self.live.now() - since

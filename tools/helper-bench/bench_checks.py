@@ -72,10 +72,12 @@ def tetris_over(observed):
 
 
 def esc_stop(observed):
-    """Test 25: after Esc and the stop WAV the helper is idle within a second, the flame is home and listening, and no card shows."""
+    """Test 25: the task was still running at the Esc, and within 1.0 s of it the helper is idle with no step clicked after that, the flame
+    home, listening, and no card. The 1.0 s counts from the Esc post (S710), not from recognition."""
     state = lookup(observed, "after_stop") or {}
-    return (lookup(observed, "idle_after_s") is not None and lookup(observed, "idle_after_s") <= 1.0 and state.get("running") is False
-            and state.get("flameAtHome") is True and state.get("listening") is True and state.get("card") == "none")
+    idle = lookup(observed, "idle_after_s")
+    return (lookup(observed, "running_at_stop") is True and idle is not None and idle <= 1.0 and lookup(observed, "steps_after_idle") == 0
+            and state.get("running") is False and state.get("flameAtHome") is True and state.get("listening") is True and state.get("card") == "none")
 
 
 def approval_no(observed):

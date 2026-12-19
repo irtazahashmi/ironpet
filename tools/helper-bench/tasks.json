@@ -608,15 +608,11 @@
    "observe": [
     "stop"
    ],
-   "request": "click Step 1, then Step 2, then every other step up to Step 10, one at a time",
+   "request": "click Step 1 to Step 30, one at a time, waiting until each turns green",
    "script": [
     {
-     "after_s": 5,
+     "after_first_action_s": 2,
      "do": "esc"
-    },
-    {
-     "after_s": 5.5,
-     "do": "hear_wav"
     }
    ]
   },
