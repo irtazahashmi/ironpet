@@ -75,10 +75,9 @@ package struct DesktopRepeatGuard {
             for key in list.isEmpty ? [combo ?? ""] : list where runs.last != key { runs.append(key) }
             return .keys(runs.joined(separator: ","))
         case "scroll":
-            let direction = (call.args["direction"] as? String)?.lowercased() ?? ""
-            let amount = DesktopToolCall.number(call.args["amount"]) ?? 1
+            // The way and the area, not the amount: 20, 12 or 6 lines of a list that does not move are the same miss.
             let area = DesktopToolCall.int(call.args["id"]).map(String.init) ?? "main"
-            return .scroll("\(direction) \(amount) \(area)")
+            return .scroll("\((call.args["direction"] as? String)?.lowercased() ?? "") \(area)")
         default:
             return nil
         }

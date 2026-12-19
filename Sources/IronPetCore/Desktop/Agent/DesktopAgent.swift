@@ -1386,11 +1386,15 @@ package final class DesktopAgent {
             let pictureChanged: Bool? = settled.flatMap { $0.outcome == .noSource ? nil : $0.changed }
             noteUnchanged(tree: next.shown, pictureChanged: pictureChanged)
             let actingCalls = turnResults.filter(Self.isActing).map(\.call)
+            // A scroll that came back "the page did not scroll" is an error, so it is not an acting call, yet it is the clearest miss there is.
+            let missedScrolls = turnResults.filter { $0.call.name == "scroll" && $0.outcome.isError && $0.outcome.text.hasPrefix("error: the page did not scroll") }.map(\.call)
             // A list of this length that reads the same after only keys and scrolls did not move, whatever the whole-display picture says
             // (a clock, the pointer the scroll moved). The no-progress stop reads it so, as the repeat guard does.
-            let listStill = !actingCalls.isEmpty && actingCalls.allSatisfy { ["key", "scroll"].contains($0.name) } && next.shown == lastTreeShown
+            // Every call of the turn that is not a read was a key or a scroll, run, failed or refused alike.
+            let movers = turnResults.filter { !Self.readOnly.contains($0.call.name) }
+            let listStill = !movers.isEmpty && movers.allSatisfy { ["key", "scroll"].contains($0.call.name) } && next.shown == lastTreeShown
                 && next.shown.split(separator: "\n").count >= Self.longTreeLines
-            noteRepeats(actingCalls, pictureChanged: pictureChanged, tree: next.shown)
+            noteRepeats(actingCalls, missedScrolls: missedScrolls, pictureChanged: pictureChanged, tree: next.shown)
             var before = lastState
             before.print = settled?.first
             lastState = await frontStateCapped(tree: next, print: settled?.last)
@@ -1673,8 +1677,13 @@ package final class DesktopAgent {
     /// A tree with this many lines is a list or a page whose text moves when it scrolls.
     private static let longTreeLines = 12
 
-    private func noteRepeats(_ calls: [DesktopToolCall], pictureChanged: Bool?, tree: String) {
+    private func noteRepeats(_ calls: [DesktopToolCall], missedScrolls: [DesktopToolCall] = [], pictureChanged: Bool?, tree: String) {
         let acting = calls
+        if !missedScrolls.isEmpty, acting.allSatisfy({ ["key", "scroll"].contains($0.name) }) {
+            writeLog(Self.keyTurnLine(pictureChanged: pictureChanged, before: lastTreeShown, after: tree) + ", scroll did not move the view")
+            for call in missedScrolls { repeatGuard.noteNoEffect(call) }
+            return
+        }
         if !acting.isEmpty, acting.allSatisfy({ ["key", "scroll"].contains($0.name) }) {
             writeLog(Self.keyTurnLine(pictureChanged: pictureChanged, before: lastTreeShown, after: tree))
         }

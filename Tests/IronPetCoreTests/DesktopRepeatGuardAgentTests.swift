@@ -64,7 +64,7 @@ final class DesktopRepeatGuardAgentTests: XCTestCase {
         screen.settleResult = DesktopSettle.Result(outcome: .settled(after: 0.5), first: a, last: b, elapsed: 0.5)
         var turns: [[DesktopToolCall]] = []
         for index in 0..<14 {
-            turns.append([call("scroll", ["direction": "down", "amount": 10 + index, "id": 1 + index % 2]),
+            turns.append([call("scroll", ["direction": "down", "amount": 10 + index]),
                           call("key", ["sequence": Array(repeating: "pagedown", count: [15, 20, 10, 30, 40, 5][index % 6])])])
         }
         turns.append([call("done", ["summary": "Could not find it."])])
@@ -83,6 +83,25 @@ final class DesktopRepeatGuardAgentTests: XCTestCase {
         _ = await agent.run(transcript: "click item 87", timing: DesktopTiming())
         XCTAssertTrue(logged.contains { $0.hasPrefix("Keys and scrolls: picture changed, tree same (30 lines)") }, "\(logged.map { $0.prefix(80) })")
         XCTAssertEqual(DesktopAgent.keyTurnLine(pictureChanged: nil, before: "a\nb", after: "a\nc"), "Keys and scrolls: no picture compared, tree differs at line 2 of 2: \"b\" became \"c\"")
+    }
+
+    /// Benchmark test 4, round 4 (log lines of 6667cfe0): every `scroll` the model sent came back as an error, "the page did not scroll. The
+    /// wheel and Page Down both left the view as it was" (the 364 `key pagedown` rows are the tool's own fallback). An error is not an acting
+    /// call, so neither the repeat guard nor the no-progress stop ever saw a miss, and the model varied the amount and the area.
+    func testAScrollThatFailedBecauseTheViewDidNotMoveIsAMissWhateverItsAmountAndArea() async {
+        screen.treeOverride = DesktopTree(text: (1...30).map { "[\($0)] button \"Item \($0)\" 10,\($0)" }.joined(separator: "\n"), count: 30)
+        let a = DesktopPixelPrint(width: 1, height: 1, cells: [1]), b = DesktopPixelPrint(width: 1, height: 1, cells: [9])
+        screen.settleResult = DesktopSettle.Result(outcome: .settled(after: 0.5), first: a, last: b, elapsed: 0.5)
+        screen.result = { call in
+            call.name == "scroll" ? DesktopToolResult(text: "error: the page did not scroll. The wheel and Page Down both left the view as it was (no content change, already at the end?).", isError: true) : DesktopToolResult(text: "ok", how: "fake")
+        }
+        var turns: [[DesktopToolCall]] = (0..<12).map { index in [call("scroll", ["direction": "down", "amount": 10 + index])] }
+        turns.append([call("done", ["summary": "Could not find it."])])
+        provider = FakeProvider(turns)
+        let result = await agent.run(transcript: "click item 87", timing: DesktopTiming())
+        XCTAssertLessThanOrEqual(screen.performed.filter { $0.name == "scroll" }.count, 2, "the second scroll down is refused whatever its amount: \(result.kind) \(String(describing: result.early)) turns \(provider?.histories.count ?? 0)")
+        if case .noProgress? = result.early {} else { XCTAssertLessThanOrEqual(provider?.histories.count ?? 99, 8, "stopped early: \(result.kind) \(logged.suffix(3))") }
+        XCTAssertTrue(logged.contains { $0.hasPrefix("Refused a repeat of a scroll") }, "\(logged.map { $0.prefix(90) })")
     }
 
     func testADragWithOtherPointsRunsAfterANoEffectDrag() async {
@@ -161,6 +180,7 @@ final class DesktopRepeatGuardTests: XCTestCase {
         XCTAssertEqual(guardrail.check(DesktopToolCall(name: "scroll", args: ["direction": "down", "amount": 20])), DesktopRepeatGuard.scrollRefusal)
         XCTAssertNil(guardrail.check(DesktopToolCall(name: "scroll", args: ["direction": "up", "amount": 20])))
         XCTAssertNil(guardrail.check(DesktopToolCall(name: "scroll", args: ["direction": "down", "amount": 20, "id": 3])), "another scroll area")
+        XCTAssertEqual(guardrail.check(DesktopToolCall(name: "scroll", args: ["direction": "down", "amount": 6])), DesktopRepeatGuard.scrollRefusal, "another amount is the same miss")
         guardrail.screenChanged()
         XCTAssertNil(guardrail.check(keys(pages)))
         XCTAssertNil(guardrail.check(scroll))
