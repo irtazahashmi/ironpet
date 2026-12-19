@@ -17,6 +17,8 @@ struct BenchDesktopRoutes {
     /// Sets what the run needs per test: `taskLimitDollars`, `effort` and `effortMax`. Returns the values now in force.
     var configure: ([String: Any]) -> [String: Any] = { _ in [:] }
     var keyLoaded: () -> Bool = { false }
+    /// Test 9 reads the Calendar event through EventKit in this app, which needs its own Calendar access, not Screen Recording.
+    var calendarEvent: (String) -> [String: Any] = { BenchCalendar.event(titled: $0) }
     var permissions: () -> [String: Any] = { BenchPermissions.current() }
 
     func handle(method: String, path: String, body: [String: Any]) -> Data {
@@ -52,6 +54,11 @@ struct BenchDesktopRoutes {
             return Self.encode(["ok": true])
         case ("POST", "/test/desktop/config"):
             var result = configure(body)
+            result["ok"] = true
+            return Self.encode(result)
+        case ("POST", "/test/desktop/calendar-event"):
+            guard let title = body["title"] as? String, !title.isEmpty else { return Self.encode(["ok": false, "error": "title is required"]) }
+            var result = calendarEvent(title)
             result["ok"] = true
             return Self.encode(result)
         case ("GET", "/test/desktop/permissions"):
@@ -92,5 +99,30 @@ enum BenchPermissions {
         case .writeOnly: return "writeOnly"
         @unknown default: return "unknown"
         }
+    }
+}
+
+/// The one Calendar read of the benchmark: the start time of an event by its title, in the local "IronPet Bench" calendar.
+@MainActor
+enum BenchCalendar {
+    static let calendarName = "IronPet Bench"
+
+    static func event(titled title: String, now: Date = Date()) -> [String: Any] {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return ["found": false, "error": "Calendar access is not granted"] }
+        let store = EKEventStore()
+        guard let calendar = store.calendars(for: .event).first(where: { $0.title == calendarName }) else {
+            return ["found": false, "error": "the \(calendarName) calendar does not exist"]
+        }
+        let predicate = store.predicateForEvents(withStart: now.addingTimeInterval(-7 * 86_400), end: now.addingTimeInterval(30 * 86_400), calendars: [calendar])
+        guard let event = store.events(matching: predicate).first(where: { $0.title == title }) else { return ["found": false, "error": "no such event"] }
+        return ["found": true, "start": clock(event.startDate)]
+    }
+
+    /// "15:00": the hour and minute in the local time zone.
+    static func clock(_ date: Date, in zone: TimeZone = .current) -> String {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = zone
+        let parts = calendar.dateComponents([.hour, .minute], from: date)
+        return String(format: "%02d:%02d", parts.hour ?? 0, parts.minute ?? 0)
     }
 }

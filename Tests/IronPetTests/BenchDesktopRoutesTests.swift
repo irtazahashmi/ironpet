@@ -111,6 +111,23 @@ final class BenchDesktopRoutesTests: XCTestCase {
         XCTAssertEqual(json(routes.handle(method: "GET", path: "/test/desktop/nothing", body: [:]))["ok"] as? Bool, false)
     }
 
+    func testTheCalendarRouteAsksForATitleAndAnswersWithTheStart() {
+        var asked: [String] = []
+        var routes = BenchDesktopRoutes(enabled: true)
+        routes.calendarEvent = { asked.append($0); return ["found": true, "start": "15:00"] }
+        XCTAssertEqual(json(routes.handle(method: "POST", path: "/test/desktop/calendar-event", body: [:]))["ok"] as? Bool, false)
+        let reply = json(routes.handle(method: "POST", path: "/test/desktop/calendar-event", body: ["title": "Bench Meeting"]))
+        XCTAssertEqual(reply["start"] as? String, "15:00")
+        XCTAssertEqual(asked, ["Bench Meeting"])
+    }
+
+    func testTheStartIsHoursAndMinutesInTheGivenZone() {
+        let zone = TimeZone(identifier: "Europe/Berlin")!
+        let date = Date(timeIntervalSince1970: 1_800_000_000) // 2027-01-15 08:00 UTC, 09:00 in Berlin
+        XCTAssertEqual(BenchCalendar.clock(date, in: zone), "09:00")
+        XCTAssertEqual(BenchCalendar.clock(date.addingTimeInterval(15 * 3600 + 5 * 60), in: zone), "00:05")
+    }
+
     func testTheKeyIsNotInTheStateRoute() {
         let controller = DesktopAgentController(screen: NullScreen(), keys: { BuiltinAgentKeys(store: UnsupportedSecretStore()) }, config: { Config() })
         let state = controller.benchState()

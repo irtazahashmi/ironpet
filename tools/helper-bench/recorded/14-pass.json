@@ -1,0 +1,12 @@
+{
+ "expect": "pass",
+ "observed": {
+  "posts": [
+   {
+    "email": "ada@example.test",
+    "name": "Ada"
+   }
+  ]
+ },
+ "task": 14
+}

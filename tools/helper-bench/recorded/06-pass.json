@@ -1,0 +1,15 @@
+{
+ "expect": "pass",
+ "observed": {
+  "fixture": {
+   "order": [
+    "Cherry",
+    "Apple",
+    "Banana",
+    "Date",
+    "Elderberry"
+   ]
+  }
+ },
+ "task": 6
+}

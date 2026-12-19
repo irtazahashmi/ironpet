@@ -124,6 +124,7 @@ jobs:
           python3 -m py_compile scripts/e2e.py scripts/gen_agent_catalog.py scripts/ios_revoke_certificates.py
           scripts/test_bundle_vars.sh
           tools/helper-bench/test_build_bench_app.sh
+          python3 -m unittest discover -s tools/helper-bench -p 'test_bench.py'
 
   # Script syntax only, when scripts/ changed without a Mac rebuild (e.g. e2e.py).
   scripts:

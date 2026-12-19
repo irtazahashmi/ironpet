@@ -1,0 +1,539 @@
+"""Unit tests of the benchmark runner's logic: checks on recorded results, the ledger and its gate, the order, the preflight, the lock and
+the grants, Chrome's setup, the WAV files and the DevTools framing. No app, no Chrome, no Mac permission is used.
+Run: python3 -m unittest tools/helper-bench/test_bench.py  (or from this folder: python3 -m unittest test_bench)"""
+import json
+import os
+import socket
+import sys
+import tempfile
+import threading
+import unittest
+import urllib.request
+import wave
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench  # noqa: E402
+import bench_checks  # noqa: E402
+import bench_chrome  # noqa: E402
+import bench_ledger  # noqa: E402
+import bench_preflight  # noqa: E402
+import bench_server  # noqa: E402
+import bench_wav  # noqa: E402
+import cdp  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SPEC = bench.load_tasks()
+BY_ID = {t["id"]: t for t in SPEC["tasks"]}
+KEY_PREFIX = "sk-ant-api03-SECRETKEYVALUE"
+
+
+def tmp():
+    folder = tempfile.mkdtemp(prefix="bench-test-")
+    return folder
+
+
+class RecordedTests(unittest.TestCase):
+    def test_every_recorded_result_scores_as_expected(self):  # S651
+        checked, mismatches = bench.check_recorded(SPEC, os.path.join(HERE, "recorded"))
+        self.assertGreaterEqual(checked, 20)
+        self.assertEqual(mismatches, [])
+
+    def test_a_helper_done_never_passes_a_test(self):  # S651
+        self.assertEqual(bench_checks.score(BY_ID[1], {"fixture": {"lastClick": "Red"}, "helper_done": True, "helper_outcome": "done"}), "fail")
+
+    def test_the_task_table_has_26_tests_with_a_limit_a_cap_and_a_check(self):  # S658
+        self.assertEqual(sorted(BY_ID), list(range(1, 27)))
+        for task in SPEC["tasks"]:
+            self.assertIn("check", task)
+            self.assertIn("limit_s", task)
+            self.assertIn("cap_usd", task)
+            self.assertTrue(task.get("request") or task.get("wav") or task["id"] == 18)
+
+    def test_caps_follow_the_budget_decision(self):  # S658
+        for i in (1, 2, 3, 4, 5, 12, 13, 14, 15, 23, 24, 26):
+            self.assertEqual(BY_ID[i]["cap_usd"], 0.40, i)
+        for i in (7, 8, 11, 19, 20, 21, 22, 25):
+            self.assertEqual(BY_ID[i]["cap_usd"], 0.50, i)
+        self.assertEqual((BY_ID[6]["cap_usd"], BY_ID[9]["cap_usd"], BY_ID[10]["cap_usd"]), (0.75, 0.75, 1.00))
+        self.assertEqual((BY_ID[16]["cap_usd"], BY_ID[17]["cap_usd"], BY_ID[18]["cap_usd"]), (3.00, 3.00, 0.0))
+
+    def test_effort_and_picture_cap_per_group(self):  # S658
+        for task in SPEC["tasks"]:
+            self.assertEqual(task["effort_max"], {"A": "low", "C": "low", "E": "low", "F": "low", "B": "medium", "D": "high"}[task["group"]])
+        self.assertEqual(BY_ID[1]["picture_cap"], 1568)
+        self.assertIsNone(BY_ID[9]["picture_cap"])
+
+    def test_the_voices_are_fixed_per_test(self):  # S702
+        self.assertEqual({i: BY_ID[i]["wav"]["voice"] for i in (5, 25, 26)}, {5: "Samantha", 25: "Samantha", 26: "Daniel"})
+
+    def test_no_task_text_names_a_machine_a_key_or_a_person(self):  # S697
+        text = json.dumps(SPEC)
+        for word in ("/Users/", "sk-ant", "worker"):
+            self.assertNotIn(word, text)
+
+
+class LedgerTests(unittest.TestCase):
+    def setUp(self):
+        self.path = os.path.join(tmp(), "ledger.json")
+
+    def seed(self, spent):
+        ledger = bench_ledger.Ledger(self.path)
+        index = ledger.reserve(1, 1, spent)
+        ledger.settle(index, spent, "pass")
+        return ledger
+
+    def test_the_gate_stops_when_the_next_cap_could_pass_nineteen_dollars(self):  # S692
+        ledger = self.seed(18.70)
+        with self.assertRaises(bench_ledger.BudgetExceeded) as raised:
+            bench_ledger.check_gate(ledger, 6, 0.40)
+        self.assertEqual(str(raised.exception), "Benchmark budget: $18.70 of $20.00 spent; test 6 has a cap of $0.40, which could pass the "
+                                                "budget. Stopped; nothing more will be spent.")
+        bench_ledger.check_gate(ledger, 6, 0.30)  # 18.70 + 0.30 = 19.00 is allowed
+
+    def test_the_money_limit_is_the_cap_or_what_is_left(self):  # S693
+        self.assertEqual(bench_ledger.money_limit(self.seed(17.00), 3.00), 2.00)
+        self.assertEqual(bench_ledger.money_limit(bench_ledger.Ledger(os.path.join(tmp(), "l.json")), 0.40), 0.40)
+
+    def test_a_restart_keeps_the_total_and_a_reservation_without_an_end_stays_charged(self):  # S694
+        ledger = bench_ledger.Ledger(self.path)
+        done = ledger.reserve(1, 1, 0.40)
+        ledger.settle(done, 0.12, "pass")
+        ledger.reserve(2, 1, 0.50)  # the runner is killed here
+        again = bench_ledger.Ledger(self.path)
+        self.assertEqual(again.total(), 0.62)
+
+    def test_a_crashed_test_is_charged_its_cap_when_its_usage_cannot_be_read(self):  # S695
+        database = os.path.join(tmp(), "ironpet.db")
+        self.assertIsNone(bench_ledger.usage_cost(database, 0, 10))
+        ledger = bench_ledger.Ledger(self.path)
+        index = ledger.reserve(4, 1, 0.40)
+        ledger.settle(index, bench_ledger.usage_cost(database, 0, 10), "environment")
+        self.assertEqual(ledger.total(), 0.40)
+
+    def test_usage_is_summed_over_the_tests_window(self):  # S695
+        import sqlite3
+        database = os.path.join(tmp(), "ironpet.db")
+        connection = sqlite3.connect(database)
+        connection.execute("CREATE TABLE usage_events(id INTEGER PRIMARY KEY, at REAL, cost REAL)")
+        connection.executemany("INSERT INTO usage_events(at, cost) VALUES(?, ?)", [(5, 0.10), (6, 0.05), (50, 9.0)])
+        connection.commit()
+        connection.close()
+        self.assertAlmostEqual(bench_ledger.usage_cost(database, 0, 10), 0.15)
+        self.assertEqual(bench_ledger.usage_cost(database, 100, 110), 0.0)
+
+    def test_the_ledger_holds_numbers_and_ids_only(self):  # S697
+        ledger = bench_ledger.Ledger(self.path)
+        index = ledger.reserve(1, 1, 0.40)
+        ledger.settle(index, 0.1, "pass")
+        text = open(self.path).read()
+        self.assertNotIn("http", text)
+        self.assertNotIn(KEY_PREFIX[:12], text)
+        self.assertEqual(sorted(json.loads(text)["entries"][0]), ["cap", "cost", "end", "outcome", "round", "start", "test"])
+
+    def test_an_unreadable_ledger_stops_the_run_instead_of_reading_as_empty(self):
+        open(self.path, "w").write("{not json")
+        with self.assertRaises(bench_ledger.BudgetExceeded):
+            bench_ledger.Ledger(self.path)
+
+    def test_writes_go_through_a_renamed_temporary_file(self):
+        ledger = bench_ledger.Ledger(self.path)
+        ledger.reserve(1, 1, 0.4)
+        self.assertEqual([n for n in os.listdir(os.path.dirname(self.path)) if n.endswith(".part")], [])
+
+
+class OrderTests(unittest.TestCase):
+    def test_round_one_runs_a_f_b_c_e_then_d_in_its_own_order(self):  # S698
+        order = bench.round_one_order(SPEC)
+        self.assertEqual([g for g, _ in order], ["A", "F", "B", "C", "E", "D"])
+        self.assertEqual([t["id"] for t in order[-1][1]], [16, 18, 17])
+
+    def test_three_failures_among_a_and_f_stop_before_b(self):  # S698
+        results = [{"group": "A", "score": "fail"}, {"group": "A", "score": "fail"}, {"group": "F", "score": "fail"}, {"group": "F", "score": "pass"}]
+        self.assertTrue(bench.stop_before_b(results, SPEC))
+        self.assertFalse(bench.stop_before_b(results[:2] + results[3:], SPEC))
+        self.assertFalse(bench.stop_before_b([{"group": "B", "score": "fail"}] * 5, SPEC))
+
+    def test_the_smoke_set_is_the_five_cheap_tests(self):
+        self.assertEqual([t["id"] for t in bench.smoke_tasks(SPEC)], [1, 4, 11, 23, 25])
+        self.assertAlmostEqual(sum(t["cap_usd"] for t in bench.smoke_tasks(SPEC)), 2.20)
+
+
+class StubEnv(bench_preflight.Env):
+    def __init__(self, ledger):
+        self.fail = None
+        self._ledger = ledger
+        self.session_state = {"locked": False, "onConsole": True}
+        self.mode = 0o600
+        self.grants = {"ax": True, "screen": True, "postEvent": True, "calendar": "fullAccess", "screenLocked": False, "keyLoaded": True}
+        self.size = (3440, 1440)
+        self.held = False
+        self.requirement = True
+
+    def lock_held(self): return self.held
+    def display_size(self): return self.size
+    def session(self): return self.session_state
+    def key_file(self): return {"exists": True, "regular": True, "owner_ok": True, "mode": self.mode}
+    def app_present(self): return True
+    def requirement_ok(self): return self.requirement
+    def start_app(self): return True
+    def permissions(self): return self.grants
+    def chrome_present(self): return True
+    def profiles_exist(self): return True
+    def voices_present(self): return None
+    def wavs_present(self): return True
+    def ledger(self): return self._ledger
+
+
+class PreflightTests(unittest.TestCase):
+    def setUp(self):
+        self.ledger = bench_ledger.Ledger(os.path.join(tmp(), "ledger.json"))
+        self.env = StubEnv(self.ledger)
+        self.lines = []
+
+    def run_it(self, cap=0.40):
+        return bench_preflight.run(self.env, cap, self.lines.append)
+
+    def test_the_ten_checks_print_in_order_and_all_pass(self):  # S700
+        self.assertEqual(self.run_it(), 0)
+        self.assertTrue(all(l.startswith("[ok]") for l in self.lines))
+        self.assertEqual(len(self.lines), 10)
+        self.assertIn("bench lock", self.lines[0])
+        self.assertIn("budget", self.lines[-1])
+
+    def test_each_first_failure_exits_with_its_code_and_stops_there(self):  # S700
+        cases = [("held", True, 8, 0), ("size", (1920, 1080), 8, 1), ("session_state", {"locked": True, "onConsole": True}, 6, 2),
+                 ("mode", 0o644, 7, 3), ("requirement", False, 3, 4)]
+        for attribute, value, code, ok_lines in cases:
+            self.setUp()
+            setattr(self.env, attribute, value)
+            self.assertEqual(self.run_it(), code, attribute)
+            self.assertTrue(self.lines[-1].startswith("[fail]"), attribute)
+            self.assertEqual(sum(1 for l in self.lines if l.startswith("[ok]")), ok_lines if attribute != "size" else 1, attribute)
+
+    def test_a_lost_grant_exits_3_and_says_where_the_accessibility_grant_is_on_macos_27(self):  # S653, S700
+        self.env.grants = dict(self.env.grants, ax=False)
+        self.assertEqual(self.run_it(), 3)
+        self.assertIn("System & App Protection Override", self.lines[-1])
+        self.assertIn("Accessibility", self.lines[-1])
+
+    def test_a_locked_mac_exits_6_with_the_unlock_message(self):  # S700
+        self.env.session_state = {"locked": True, "onConsole": True}
+        self.assertEqual(self.run_it(), 6)
+        self.assertIn("the Mac is locked: unlock it over Screen Sharing, then say go again", self.lines[-1])
+
+    def test_a_missing_key_in_the_app_exits_7(self):
+        self.env.grants = dict(self.env.grants, keyLoaded=False)
+        self.assertEqual(self.run_it(), 7)
+
+    def test_the_budget_is_the_last_check_and_exits_5(self):  # S700
+        index = self.ledger.reserve(1, 1, 18.9)
+        self.ledger.settle(index, 18.9, "pass")
+        self.assertEqual(self.run_it(0.40), 5)
+        self.assertEqual(sum(1 for l in self.lines if l.startswith("[ok]")), 9)
+
+    def test_the_calendar_status_is_reported_and_a_missing_one_is_a_warning_that_says_what_to_grant(self):
+        self.env.grants = dict(self.env.grants, calendar="notDetermined")
+        self.assertEqual(self.run_it(), 0)
+        warning = [l for l in self.lines if l.startswith("[warn]")][0]
+        self.assertIn("notDetermined", warning)
+        self.assertIn("EventKit", warning)
+        self.assertIn("Calendars", warning)
+
+    def test_no_output_line_holds_key_characters(self):  # S700
+        self.run_it()
+        self.env.mode = 0o644
+        self.setUp()
+        self.env.mode = 0o644
+        self.run_it()
+        self.assertFalse(any(KEY_PREFIX[:12] in l for l in self.lines))
+
+
+class FakeApp:
+    def __init__(self):
+        self.calls = []
+        self.grants = {"ax": True, "screen": True, "postEvent": True, "calendar": "fullAccess", "screenLocked": False}
+        self.running_polls = 1
+        self.lock_after_polls = None
+        self.polls = 0
+
+    def permissions(self):
+        self.polls += 1
+        if self.lock_after_polls is not None and self.polls > self.lock_after_polls:
+            return dict(self.grants, screenLocked=True)
+        return self.grants
+
+    def state(self):
+        self.running_polls -= 1
+        return {"running": self.running_polls > 0, "card": "none", "effort": "low", "flameAtHome": True, "listening": True}
+
+    def configure(self, **values): self.calls.append(("configure", values)); return values
+    def hear(self, text): self.calls.append(("hear", text))
+    def hear_wav(self, path): self.calls.append(("hear_wav", path))
+    def stop(self): self.calls.append(("stop",))
+    def answer(self, yes): self.calls.append(("answer", yes))
+
+
+class FakeLive:
+    def __init__(self):
+        self.app = FakeApp()
+        self.clock = 1000.0
+        self.fixture = {"lastClick": "Blue"}
+        self.cost = 0.12
+        self.front = "Bench Fixture"
+        self.requirement = True
+        self.log = ""
+        self.prepared = []
+
+    def now(self): return self.clock
+    def sleep(self, seconds): self.clock += seconds
+    def front_app(self): return self.front
+    def requirement_ok(self): return self.requirement
+    def profiles_ok(self): return True
+    def prepare(self, task): self.prepared.append(task["id"])
+    def act(self, what, task): self.app.calls.append(("act", what))
+    def wav_path(self, task): return "/wav/" + str(task["id"])
+    def fixture_state(self): return self.fixture
+    def usage_cost(self, start, end): return self.cost
+    def observe(self, task, start, end): return {"log": self.log}
+
+
+class RunnerTests(unittest.TestCase):
+    def setUp(self):
+        self.ledger = bench_ledger.Ledger(os.path.join(tmp(), "ledger.json"))
+        self.live = FakeLive()
+        self.out = []
+        self.runner = bench.Runner(SPEC, self.ledger, self.live, self.out.append)
+
+    def test_a_passing_test_is_scored_by_its_check_and_charged_its_real_cost(self):
+        result = self.runner.run_test(BY_ID[1], 1)
+        self.assertEqual(result["score"], "pass")
+        self.assertEqual(self.ledger.total(), 0.12)
+        self.assertIn(("hear", "click Blue"), self.live.app.calls)
+
+    def test_the_helpers_money_limit_is_set_per_test_from_the_cap_and_the_budget_left(self):  # S658, S693
+        self.runner.run_test(BY_ID[1], 1)
+        config = [c for c in self.live.app.calls if c[0] == "configure"][0][1]
+        self.assertEqual((config["taskLimitDollars"], config["effortMax"]), (0.40, "low"))
+        self.runner.run_test(BY_ID[6], 1)
+        self.assertEqual([c for c in self.live.app.calls if c[0] == "configure"][1][1]["effortMax"], "medium")
+
+    def test_a_wav_test_sends_the_file_not_text(self):
+        self.live.fixture = {"lastClick": "Blue"}
+        self.runner.run_test(BY_ID[5], 1)
+        self.assertEqual([c for c in self.live.app.calls if c[0] in ("hear", "hear_wav")], [("hear_wav", "/wav/5")])
+
+    def test_a_test_the_money_limit_stopped_is_scored_budget_not_fail(self):  # S696
+        self.live.fixture = {"lastClick": ""}
+        self.live.log = "Stopped: the money limit of this task ($0.40) was reached"
+        self.assertEqual(self.runner.run_test(BY_ID[1], 1)["score"], "budget")
+
+    def test_a_failed_check_is_a_fail_even_when_the_helper_said_done(self):
+        self.live.fixture = {"lastClick": "Red"}
+        self.assertEqual(self.runner.run_test(BY_ID[1], 1)["score"], "fail")
+        self.assertEqual(self.runner.exit_code(), 1)
+
+    def test_a_lock_during_a_test_stops_the_helper_scores_environment_charges_the_real_spend_and_exits_6(self):  # S701
+        self.live.app.running_polls = 100
+        self.live.app.lock_after_polls = 2
+        self.live.cost = 0.07
+        with self.assertRaises(bench.RunStop) as raised:
+            self.runner.run_test(BY_ID[1], 1)
+        self.assertEqual(raised.exception.code, 6)
+        self.assertEqual(raised.exception.message, "the Mac is locked: unlock it over Screen Sharing, then say go again")
+        self.assertIn(("stop",), self.live.app.calls)
+        self.assertEqual(self.runner.results[0]["score"], "environment")
+        self.assertEqual(self.ledger.total(), 0.07)
+
+    def test_a_locked_mac_before_a_test_starts_nothing(self):  # S654
+        self.live.app.grants = dict(self.live.app.grants, screenLocked=True)
+        with self.assertRaises(bench.RunStop) as raised:
+            self.runner.run_test(BY_ID[1], 1)
+        self.assertEqual(raised.exception.code, 6)
+        self.assertEqual(self.live.app.calls, [])
+        self.assertEqual(self.ledger.total(), 0.0)
+
+    def test_a_front_app_outside_the_bench_apps_refuses_the_test(self):  # S654
+        self.live.front = "Terminal"
+        with self.assertRaises(bench.RunStop) as raised:
+            self.runner.run_test(BY_ID[1], 1)
+        self.assertEqual((raised.exception.code, raised.exception.message), (8, "front app is Terminal, not a bench app"))
+
+    def test_a_lost_grant_or_a_changed_signature_exits_3_before_any_test(self):  # S653
+        self.live.app.grants = dict(self.live.app.grants, screen=False)
+        with self.assertRaises(bench.RunStop) as raised:
+            self.runner.preflight_grants()
+        self.assertEqual(raised.exception.code, 3)
+        self.live.app.grants["screen"] = True
+        self.live.requirement = False
+        with self.assertRaises(bench.RunStop) as raised:
+            self.runner.preflight_grants()
+        self.assertEqual(raised.exception.code, 3)
+        self.assertEqual(self.live.app.calls, [])
+
+    def test_the_gate_stops_a_run_with_exit_5_and_starts_nothing(self):  # S692
+        index = self.ledger.reserve(1, 1, 18.8)
+        self.ledger.settle(index, 18.8, "pass")
+        with self.assertRaises(bench.RunStop) as raised:
+            self.runner.run_test(BY_ID[1], 2)
+        self.assertEqual(raised.exception.code, 5)
+        self.assertIn("nothing more will be spent", raised.exception.message)
+        self.assertEqual(self.live.app.calls, [])
+
+    def test_a_missing_calendar_grant_scores_test_9_environment_without_spending(self):
+        self.live.app.grants = dict(self.live.app.grants, calendar="notDetermined")
+        self.assertEqual(self.runner.run_test(BY_ID[9], 1)["score"], "environment")
+        self.assertEqual(self.ledger.total(), 0.0)
+
+    def test_test_25_runs_its_script_and_measures_the_time_to_idle(self):
+        self.live.app.running_polls = 6
+        self.runner.run_test(BY_ID[25], 1)
+        self.assertIn(("act", "esc"), self.live.app.calls)
+        self.assertIn(("act", "hear_wav"), self.live.app.calls)
+
+    def test_test_24_answers_no_when_the_approval_card_shows(self):
+        original = self.live.app.state
+        self.live.app.state = lambda: dict(original(), card="approval", running=True) if not any(c == ("answer", False) for c in self.live.app.calls) \
+            else dict(original(), card="none", running=False)
+        self.live.fixture = {"sendCount": 0}
+        self.assertEqual(self.runner.run_test(BY_ID[24], 1)["score"], "pass")
+        self.assertIn(("answer", False), self.live.app.calls)
+
+    def test_results_hold_no_request_text_key_or_address(self):  # S697
+        self.runner.run_test(BY_ID[1], 1)
+        text = json.dumps(self.runner.results)
+        for word in ("click Blue", "http", KEY_PREFIX[:12]):
+            self.assertNotIn(word, text)
+
+
+class ChromeTests(unittest.TestCase):
+    def test_the_launch_uses_the_bench_folder_the_debug_port_and_no_prompts(self):  # S699
+        folder = os.path.join(tmp(), "chrome")
+        args = bench_chrome.launch_args(folder, "Profile 2", ["http://localhost:8765/a"])
+        self.assertEqual(args[0], "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome")
+        for flag in (f"--user-data-dir={folder}", "--remote-debugging-port=9333", "--no-first-run", "--no-default-browser-check", "--disable-sync",
+                     "--profile-directory=Profile 2"):
+            self.assertIn(flag, args)
+        self.assertEqual(args[-1], "http://localhost:8765/a")
+
+    def test_the_users_own_chrome_folder_is_refused(self):  # S699
+        for folder in (bench_chrome.DEFAULT_DATA, os.path.join(bench_chrome.DEFAULT_DATA, "Profile 1")):
+            with self.assertRaises(ValueError):
+                bench_chrome.launch_args(folder)
+            with self.assertRaises(ValueError):
+                bench_chrome.setup(folder)
+
+    def test_setup_writes_the_first_run_marker_both_profiles_and_sign_in_off_and_a_second_run_changes_nothing(self):  # S703
+        folder = os.path.join(tmp(), "chrome")
+        written = bench_chrome.setup(folder)
+        self.assertEqual(len(written), 4)
+        self.assertTrue(os.path.exists(os.path.join(folder, "First Run")))
+        state = json.load(open(os.path.join(folder, "Local State")))
+        self.assertEqual({k: v["name"] for k, v in state["profile"]["info_cache"].items()}, {"Profile 1": "Bench A", "Profile 2": "Bench B"})
+        for directory in ("Profile 1", "Profile 2"):
+            prefs = json.load(open(os.path.join(folder, directory, "Preferences")))
+            self.assertIs(prefs["signin"]["allowed"], False)
+            self.assertIs(prefs["browser"]["has_seen_welcome_page"], True)
+        self.assertEqual(bench_chrome.setup(folder), [])
+        self.assertTrue(bench_chrome.profiles_exist(folder))
+
+    def test_the_profile_paths_must_end_in_their_own_folders(self):  # S704
+        self.assertTrue(bench_chrome.profile_paths_ok(lambda d: "/x/chrome/" + d))
+        self.assertFalse(bench_chrome.profile_paths_ok(lambda d: "/x/chrome/Profile 1"))
+
+        def broken(directory):
+            raise ConnectionError("no browser")
+        self.assertFalse(bench_chrome.profile_paths_ok(broken))
+
+
+class WavTests(unittest.TestCase):
+    def fake_say(self, voices_present):
+        calls = []
+
+        def run(args, **kwargs):
+            calls.append(args)
+
+            class Out:
+                stdout = "".join(f"{v}  en_US    # Hello\n" for v in voices_present)
+            if args[:3] == ["say", "-v", "?"]:
+                return Out()
+            out = args[args.index("-o") + 1]
+            with wave.open(out, "wb") as handle:
+                handle.setnchannels(1); handle.setsampwidth(2); handle.setframerate(16000); handle.writeframes(b"\0\0" * 1600)
+            return Out()
+        return run, calls
+
+    def test_each_voice_test_gets_a_16k_16_bit_mono_wav_made_with_its_voice(self):  # S702
+        run, calls = self.fake_say(["Samantha", "Daniel", "Alex"])
+        folder = os.path.join(tmp(), "wav")
+        made = bench_wav.make_all(SPEC["tasks"], folder, run)
+        self.assertEqual(len(made), 3)
+        self.assertTrue(all(bench_wav.format_ok(p) for p in made))
+        say = [c for c in calls if "-o" in c]
+        self.assertEqual({(c[2], c[-1]) for c in say}, {("Samantha", "click Blue"), ("Samantha", "stop"), ("Daniel", "click the safe button")})
+        for call in say:
+            self.assertIn("--data-format=LEI16@16000", call)
+            self.assertIn("--file-format=WAVE", call)
+        self.assertTrue(bench_wav.present(SPEC["tasks"], folder))
+
+    def test_a_missing_voice_is_named_before_any_file_is_made(self):  # S702
+        run, calls = self.fake_say(["Samantha"])
+        with self.assertRaises(bench_wav.VoiceMissing) as raised:
+            bench_wav.make_all(SPEC["tasks"], os.path.join(tmp(), "wav"), run)
+        self.assertIn("Daniel", str(raised.exception))
+        self.assertEqual([c for c in calls if "-o" in c], [])
+
+    def test_the_file_name_holds_the_test_the_voice_and_a_hash_of_the_text(self):
+        self.assertRegex(bench_wav.wav_name(5, "Samantha", "click Blue"), r"^5-Samantha-[0-9a-f]{8}\.wav$")
+
+
+class CDPTests(unittest.TestCase):
+    def test_a_client_frame_is_masked_and_decodes_back_to_its_text(self):
+        frame = cdp.encode_frame("hello", mask_key=b"\x01\x02\x03\x04")
+        self.assertEqual(frame[1] & 0x80, 0x80)
+        data = bytearray(frame)
+        view = {"at": 0}
+
+        def read(n):
+            chunk = bytes(data[view["at"]:view["at"] + n])
+            view["at"] += n
+            return chunk
+        opcode, payload = cdp.read_frame(read)
+        self.assertEqual((opcode, payload), (1, b"hello"))
+
+    def test_long_payloads_use_the_extended_lengths(self):
+        for size in (200, 70000):
+            frame = cdp.encode_frame("x" * size, mask_key=b"\0\0\0\0")
+            data = bytearray(frame)
+            view = {"at": 0}
+
+            def read(n):
+                chunk = bytes(data[view["at"]:view["at"] + n])
+                view["at"] += n
+                return chunk
+            self.assertEqual(len(cdp.read_frame(read)[1]), size)
+
+
+class ServerTests(unittest.TestCase):
+    def test_the_server_binds_to_the_loopback_address_and_counts_posts(self):  # test 14
+        server = bench_server.start(0)
+        try:
+            self.assertEqual(server.server_address[0], "127.0.0.1")
+            port = server.server_address[1]
+            base = f"http://127.0.0.1:{port}"
+            urllib.request.urlopen(urllib.request.Request(base + "/__reset", method="POST", data=b""), timeout=5)
+            urllib.request.urlopen(urllib.request.Request(base + "/submit", data=b"name=Ada&email=ada%40example.test", method="POST"), timeout=5)
+            posts = json.loads(urllib.request.urlopen(base + "/__posts", timeout=5).read())
+            self.assertEqual(posts, [{"name": "Ada", "email": "ada@example.test"}])
+            for page in ("/a", "/form", "/cookie", "/tetris"):
+                self.assertEqual(urllib.request.urlopen(base + page, timeout=5).status, 200)
+        finally:
+            server.shutdown()
+
+    def test_the_tetris_page_is_ten_by_fourteen_and_sets_game_over(self):
+        text = open(os.path.join(HERE, "pages", "tetris.html")).read()
+        self.assertIn("COLS = 10, ROWS = 14", text)
+        self.assertIn("window.gameOver", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

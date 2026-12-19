@@ -1,0 +1,340 @@
+"""The real machine for bench.py: the bench copy of the app over HTTP, the fixture, Chrome over DevTools, the Calendar through the app's
+own EventKit read, `say`, the lock file and the results folder. Nothing here is imported by the unit tests; bench.py loads it only for a run.
+
+Machine facts (the app path, its granted requirement) come from ~/.config/ironpet-bench/bench.env, never from the repository. The key file is
+only stat-ed here (S656): the runner never reads it, and the key is never printed or written.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import bench_chrome  # noqa: E402
+import bench_ledger  # noqa: E402
+import bench_preflight  # noqa: E402
+import bench_server  # noqa: E402
+import bench_wav  # noqa: E402
+import cdp  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+HOME = os.path.expanduser("~")
+DATA = os.environ.get("BENCH_DATA", os.path.join(HOME, ".local/share/ironpet-bench"))
+BENCH_ENV = os.environ.get("BENCH_ENV", os.path.join(HOME, ".config/ironpet-bench/bench.env"))
+KEY_FILE = os.environ.get("IRONPET_BENCH_KEY_FILE", os.path.join(HOME, ".config/ironpet-bench/anthropic.env"))
+# Where the desktop pages start: tests 12 to 17 and 22 begin with a known page in front.
+START_URLS = {10: "https://excalidraw.com", 12: "http://localhost:8765/a", 13: "http://localhost:8765/a", 14: "http://localhost:8765/form",
+              15: "file://" + os.path.join(HERE, "pages", "file.html"), 16: "http://localhost:8765/tetris", 17: "https://play.tetris.com",
+              22: "http://localhost:8765/cookie"}
+DEFAULT_BLOCKED = ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty"]
+
+
+def read_env_file(path):
+    """The simple KEY=VALUE lines of bench.env (quotes allowed). Holds no secret."""
+    values = {}
+    try:
+        with open(path) as handle:
+            for line in handle:
+                line = line.strip()
+                if line and not line.startswith("#") and "=" in line:
+                    key, _, value = line.partition("=")
+                    values[key.strip()] = value.strip().strip("'\"")
+    except OSError:
+        pass
+    return values
+
+
+class LiveApp:
+    """The bench copy of the app. Every call goes to 127.0.0.1 on the port the app wrote to its root."""
+
+    def __init__(self, root):
+        self.root = root
+
+    def _call(self, method, path, body=None):
+        port = open(os.path.join(self.root, "port")).read().strip()
+        token = open(os.path.join(self.root, "token")).read().strip()
+        request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method, data=None if body is None else json.dumps(body).encode(),
+                                         headers={"X-Ironpet-Token": token, "Content-Type": "application/json"})
+        with urllib.request.urlopen(request, timeout=15) as reply:
+            return json.loads(reply.read())
+
+    def alive(self):
+        try:
+            return self._call("GET", "/test/desktop/state").get("ok") is True
+        except (OSError, ValueError, urllib.error.URLError):
+            return False
+
+    def permissions(self): return self._call("GET", "/test/desktop/permissions")
+    def state(self): return self._call("GET", "/test/desktop/state")
+    def hear(self, text): self._call("POST", "/test/desktop/hear", {"text": text})
+    def hear_wav(self, path): self._call("POST", "/test/desktop/hear-wav", {"path": path})
+    def answer(self, yes): self._call("POST", "/test/desktop/answer", {"yes": yes})
+    def stop(self): self._call("POST", "/test/desktop/stop", {})
+    def configure(self, **values): return self._call("POST", "/test/desktop/config", values)
+    def calendar_event(self, title): return self._call("POST", "/test/desktop/calendar-event", {"title": title})
+
+
+class Live:
+    def __init__(self, spec):
+        self.spec = spec
+        self.facts = read_env_file(BENCH_ENV)
+        self.root = os.path.join(DATA, "root")
+        self.ledger_path = os.path.join(DATA, "ledger.json")
+        self.chrome_folder = os.path.join(DATA, "chrome")
+        self.wav_folder = os.path.join(DATA, "wav")
+        self.state_folder = os.path.join(DATA, "state")
+        self.app = LiveApp(self.root)
+        self.server = None
+        self.fixture_process = None
+        self.chrome_process = None
+
+    # MARK: Clock and usage
+
+    def now(self): return time.time()
+    def sleep(self, seconds): time.sleep(seconds)
+
+    def usage_cost(self, start, end):
+        time.sleep(2.0)  # the app writes a usage row a moment after the call
+        return bench_ledger.usage_cost(os.path.join(self.root, "ironpet.db"), start, end)
+
+    # MARK: The machine
+
+    def run(self, args, **kwargs):
+        return subprocess.run(args, capture_output=True, text=True, **kwargs)
+
+    def front_app(self):
+        asn = self.run(["lsappinfo", "front"]).stdout.strip()
+        info = self.run(["lsappinfo", "info", "-only", "name", asn]).stdout.strip() if asn else ""
+        return info.partition("=")[2].strip().strip('"') or None
+
+    def display_size(self):
+        script = 'ObjC.import("CoreGraphics"); var d = $.CGMainDisplayID(); $.CGDisplayPixelsWide(d) + "," + $.CGDisplayPixelsHigh(d)'
+        out = self.run(["osascript", "-l", "JavaScript", "-e", script]).stdout.strip().split(",")
+        return (int(out[0]), int(out[1])) if len(out) == 2 else (0, 0)
+
+    def session(self):
+        out = self.run([self.fixture_binary(), "--session-state"]).stdout
+        try:
+            return json.loads(out)
+        except ValueError:
+            return {"locked": False, "onConsole": False}
+
+    def fixture_binary(self):
+        return os.path.join(HERE, "fixture", ".build", "release", "BenchFixture")
+
+    def requirement_ok(self):
+        app = self.facts.get("BENCH_APP_PATH", "")
+        out = self.run(["codesign", "-d", "-r-", app]).stderr
+        found = [line.partition("designated => ")[2] for line in out.splitlines() if "designated => " in line]
+        return bool(found) and found[0] == self.facts.get("BENCH_REQUIREMENT")
+
+    def profiles_ok(self):
+        return bench_chrome.profiles_exist(self.chrome_folder)
+
+    def wav_path(self, task):
+        spec = task["wav"]
+        return os.path.join(self.wav_folder, bench_wav.wav_name(task["id"], spec["voice"], spec["text"]))
+
+    # MARK: The preflight's view
+
+    def env(self, ledger):
+        live = self
+
+        class RealEnv(bench_preflight.Env):
+            def lock_held(self): return os.path.exists(os.path.join(DATA, "lock"))
+            def display_size(self): return live.display_size()
+            def session(self): return live.session()
+            def key_file(self):
+                try:
+                    info = os.stat(KEY_FILE)
+                except OSError:
+                    return {"exists": False}
+                return {"exists": True, "regular": os.path.isfile(KEY_FILE) and not os.path.islink(KEY_FILE), "owner_ok": info.st_uid == os.getuid(),
+                        "mode": info.st_mode & 0o777}
+            def app_present(self): return os.path.isdir(live.facts.get("BENCH_APP_PATH", ""))
+            def requirement_ok(self): return live.requirement_ok()
+            def start_app(self): return live.start_app()
+            def permissions(self): return live.app.permissions()
+            def chrome_present(self): return os.path.exists(bench_chrome.CHROME)
+            def profiles_exist(self): return live.profiles_ok()
+            def voices_present(self):
+                missing = sorted({t["wav"]["voice"] for t in bench_wav.wav_tasks(live.spec["tasks"])} - bench_wav.voices())
+                return missing[0] if missing else None
+            def wavs_present(self): return bench_wav.present(live.spec["tasks"], live.wav_folder)
+            def ledger(self): return ledger
+        return RealEnv()
+
+    # MARK: Starting things
+
+    def start_app(self):
+        if self.app.alive():
+            return True
+        os.makedirs(self.root, exist_ok=True)
+        blocked = self.facts.get("BENCH_BLOCKED_APPS", ",".join(DEFAULT_BLOCKED)).split(",")
+        config = {"desktopControl": {"enabled": True, "agentEffort": "low", "agentEffortMax": "low"}, "screenCapture": {"excludedApps": blocked}}
+        with open(os.path.join(self.root, "config.json"), "w") as handle:
+            json.dump(config, handle)
+        subprocess.run(["open", "-n", self.facts["BENCH_APP_PATH"], "--env", f"IRONPET_ROOT={self.root}",
+                        "--env", f"IRONPET_SAVE_FRAMES={os.path.join(DATA, 'frames')}", "--env", f"IRONPET_BENCH_KEY_FILE={KEY_FILE}",
+                        "--args", "--test-mode"], check=True)
+        for _ in range(60):
+            if self.app.alive():
+                return True
+            time.sleep(1)
+        return False
+
+    def lock(self):
+        """The bench lock: a file with this process's id, the test and the start time. A held lock stops a second run."""
+        live = self
+
+        class Held:
+            def __enter__(self):
+                os.makedirs(DATA, exist_ok=True)
+                with open(os.path.join(DATA, "lock"), "x") as handle:
+                    json.dump({"pid": os.getpid(), "started": time.time()}, handle)
+                live.server = bench_server.start()
+
+            def __exit__(self, *exc):
+                for process in (live.fixture_process, live.chrome_process):
+                    if process:
+                        process.terminate()
+                if live.server:
+                    live.server.shutdown()
+                try:
+                    os.remove(os.path.join(DATA, "lock"))
+                except OSError:
+                    pass
+        return Held()
+
+    def prepare(self, task):
+        """Starts the test's scene or page from a known state."""
+        if self.fixture_process:
+            self.fixture_process.terminate()
+            self.fixture_process = None
+        os.makedirs(self.state_folder, exist_ok=True)
+        if task.get("scene"):
+            self.fixture_process = subprocess.Popen([self.fixture_binary(), "--reset", task["scene"], "--state-dir", self.state_folder])
+        url = START_URLS.get(task["id"])
+        if url:
+            profile = "Profile 1"
+            subprocess.Popen(bench_chrome.launch_args(self.chrome_folder, profile, [url]), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if task["id"] == 14:
+                urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{bench_server.PORT}/__reset", method="POST", data=b""), timeout=5)
+        time.sleep(3)
+
+    def act(self, what, task):
+        if what == "esc":
+            self.run(["osascript", "-e", 'tell application "System Events" to key code 53'])
+        elif what == "hear_wav":
+            self.app.hear_wav(self.wav_path(task))
+
+    # MARK: Observations
+
+    def fixture_state(self):
+        try:
+            with open(os.path.join(self.state_folder, "fixture.json")) as handle:
+                return json.load(handle)
+        except (OSError, ValueError):
+            return {}
+
+    def helper_log(self, start, end):
+        """The Helper log's rows for the test's window, from the bench root's activity table."""
+        import sqlite3
+        try:
+            connection = sqlite3.connect(f"file:{os.path.join(self.root, 'ironpet.db')}?mode=ro", uri=True, timeout=2)
+            rows = connection.execute("SELECT title, detail FROM activity_events WHERE kind LIKE 'desktop%' AND at >= ? AND at <= ? ORDER BY at",
+                                      (start, end)).fetchall()
+            connection.close()
+        except sqlite3.Error:
+            return ""
+        return "\n".join(f"{title} {detail}" for title, detail in rows)
+
+    def page(self, needle):
+        for target in cdp.pages(bench_chrome.DEBUG_PORT):
+            if needle in target.get("url", ""):
+                return cdp.Page(target["webSocketDebuggerUrl"])
+        return None
+
+    def observe(self, task, start, end):
+        wanted = task.get("observe", [])
+        observed = {}
+        if "log" in wanted or task["id"] in (16, 23):
+            observed["log"] = self.helper_log(start, end)
+        if "calendar" in wanted:
+            observed["calendar"] = self.app.calendar_event("Bench Meeting")
+        if "document" in wanted:
+            try:
+                observed["document"] = open(os.path.join(self.state_folder, "document.txt")).read()
+            except OSError:
+                observed["document"] = None
+        if "posts" in wanted:
+            with urllib.request.urlopen(f"http://127.0.0.1:{bench_server.PORT}/__posts", timeout=5) as reply:
+                observed["posts"] = json.loads(reply.read())
+        cdp_values = {}
+        try:
+            if "tabs" in wanted:
+                cdp_values["tabs"] = [t.get("url", "") for t in cdp.pages(bench_chrome.DEBUG_PORT)]
+            for name, needle, expression in (("started", "file.html", "window.started"), ("opened", "localhost:8765/cookie", "window.opened"),
+                                             ("gameover", "localhost:8765/tetris", "window.gameOver")):
+                if name in wanted:
+                    page = self.page(needle)
+                    value = page.evaluate(expression) if page else None
+                    cdp_values["gameOver" if name == "gameover" else name] = value
+            if "score" in wanted:
+                page = self.page("play.tetris.com")
+                cdp_values["page_text"] = page.evaluate("document.body.innerText") if page else None
+            if "excalidraw" in wanted:
+                page = self.page("excalidraw.com")
+                raw = page.evaluate("localStorage.getItem('excalidraw')") if page else None
+                observed["excalidraw"] = {"elements": json.loads(raw) if raw else []}
+            if "front_profile" in wanted:
+                cdp_values["front_profile_path"] = self.front_profile_path()
+        except (OSError, RuntimeError, ConnectionError, ValueError):
+            observed["environment"] = "the page could not be read over DevTools"
+        observed["cdp"] = cdp_values
+        return observed
+
+    def read_profile_path(self, profile_directory):
+        """Opens chrome://version in the profile and reads its Profile Path over DevTools (S704)."""
+        subprocess.Popen(bench_chrome.launch_args(self.chrome_folder, profile_directory, ["chrome://version"]))
+        time.sleep(2)
+        page = self.page("chrome://version")
+        return page.evaluate("document.body.innerText.match(/Profile Path\\s+(.*)/)[1]") if page else ""
+
+    def front_profile_path(self):
+        for target in cdp.pages(bench_chrome.DEBUG_PORT):
+            page = cdp.Page(target["webSocketDebuggerUrl"])
+            if page.evaluate("document.hasFocus()"):
+                return self.read_profile_path_of_focused()
+        return None
+
+    def read_profile_path_of_focused(self):
+        page = self.page("chrome://version")
+        return page.evaluate("document.body.innerText.match(/Profile Path\\s+(.*)/)[1]") if page else None
+
+    # MARK: One-off commands
+
+    def setup_chrome(self):
+        written = bench_chrome.setup(self.chrome_folder)
+        print("wrote " + ", ".join(os.path.relpath(p, self.chrome_folder) for p in written) if written else "Chrome's data folder is already set up")
+        return bench_preflight.EXIT_OK
+
+    def make_wavs(self):
+        try:
+            made = bench_wav.make_all(self.spec["tasks"], self.wav_folder)
+        except bench_wav.VoiceMissing as error:
+            print(error)
+            return bench_preflight.EXIT_ENVIRONMENT
+        for path in made:
+            print("made " + os.path.basename(path) + (" (16 kHz, 16-bit, mono)" if bench_wav.format_ok(path) else " (WRONG FORMAT)"))
+        return bench_preflight.EXIT_OK
+
+    def write_results(self, results, round_no):
+        """results.json of this run: numbers and scores only, no request text, no key, no address."""
+        folder = os.path.join(DATA, "runs", time.strftime("%Y%m%d-%H%M%S"))
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, "results.json"), "w") as handle:
+            json.dump({"round": round_no, "results": results}, handle, indent=1)
