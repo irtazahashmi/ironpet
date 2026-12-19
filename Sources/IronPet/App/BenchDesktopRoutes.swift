@@ -176,8 +176,13 @@ enum BenchCalendar {
         }
         guard let calendar else { return ["ok": false, "error": "no calendar"] }
         let start = Calendar.current.date(bySettingHour: 11, minute: 0, second: 0, of: now) ?? now
-        let predicate = store.predicateForEvents(withStart: now.addingTimeInterval(-7 * 86_400), end: now.addingTimeInterval(30 * 86_400), calendars: [calendar])
-        let event = store.events(matching: predicate).first { $0.title == title } ?? EKEvent(eventStore: store)
+        // Every calendar with this name counts: Calendar shows them all, and a second one kept an event at 15:00 after the first was reset.
+        let named = store.calendars(for: .event).filter { $0.title == calendarName }
+        let predicate = store.predicateForEvents(withStart: now.addingTimeInterval(-7 * 86_400), end: now.addingTimeInterval(30 * 86_400), calendars: named)
+        let existing = store.events(matching: predicate).filter { $0.title == title }
+        // A fresh event every time: Calendar kept showing the 15:00 an earlier helper run had set on the old one while EventKit read 11:00.
+        for old in existing { try? store.remove(old, span: .futureEvents, commit: true) }
+        let event = EKEvent(eventStore: store)
         event.title = title
         event.calendar = calendar
         event.startDate = start
@@ -187,7 +192,7 @@ enum BenchCalendar {
         event.isAllDay = false
         for alarm in event.alarms ?? [] { event.removeAlarm(alarm) }
         do { try store.save(event, span: .thisEvent, commit: true) } catch { return ["ok": false, "error": "the event could not be saved: \(error.localizedDescription)"] }
-        return ["ok": true, "start": clock(start)]
+        return ["ok": true, "start": clock(start), "calendars": named.count, "events": existing.count]
     }
 
     /// Asks macOS for full Calendar access. The system prompt shows on the Mac; nobody clicks it from here.
@@ -198,14 +203,15 @@ enum BenchCalendar {
     static func event(titled title: String, now: Date = Date()) -> [String: Any] {
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return ["found": false, "error": "Calendar access is not granted"] }
         let store = EKEventStore()
-        guard let calendar = store.calendars(for: .event).first(where: { $0.title == calendarName }) else {
-            return ["found": false, "error": "the \(calendarName) calendar does not exist"]
-        }
-        let predicate = store.predicateForEvents(withStart: now.addingTimeInterval(-7 * 86_400), end: now.addingTimeInterval(30 * 86_400), calendars: [calendar])
-        guard let event = store.events(matching: predicate).first(where: { $0.title == title }) else { return ["found": false, "error": "no such event"] }
+        let named = store.calendars(for: .event).filter { $0.title == calendarName }
+        guard !named.isEmpty else { return ["found": false, "error": "the \(calendarName) calendar does not exist"] }
+        let predicate = store.predicateForEvents(withStart: now.addingTimeInterval(-7 * 86_400), end: now.addingTimeInterval(30 * 86_400), calendars: named)
+        let matching = store.events(matching: predicate).filter { $0.title == title }
+        guard let event = matching.first else { return ["found": false, "error": "no such event", "calendars": named.count] }
         var calendarDay = Calendar.current
         calendarDay.timeZone = .current
-        return ["found": true, "start": clock(event.startDate), "end": clock(event.endDate), "title": event.title ?? "",
+        return ["found": true, "calendars": named.count, "events": matching.count, "starts": matching.map { clock($0.startDate) },
+                "start": clock(event.startDate), "end": clock(event.endDate), "title": event.title ?? "",
                 "calendar": event.calendar?.title ?? "", "notes": event.notes ?? "", "alarms": event.alarms?.count ?? 0,
                 "location": event.location ?? "", "allDay": event.isAllDay,
                 "startsToday": calendarDay.isDate(event.startDate, inSameDayAs: now),
