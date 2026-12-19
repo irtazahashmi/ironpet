@@ -757,6 +757,9 @@ class DocumentCheckTests(unittest.TestCase):
         self.assertTrue(bench_checks.passes(check, {"document": "Bench one\nBench two"}))  # round 1g: the helper typed the line with no newline
         self.assertFalse(bench_checks.passes(check, {"document": "Bench one\n"}))
         self.assertFalse(bench_checks.passes(check, {"document": "Bench two"}))
+        # S725: one optional final newline and nothing else.
+        for wrong in ["Bench one\nBench two\n\n", "Bench one\n\nBench two", "Bench one\nBench two ", "Bench one \nBench two", "Bench two\nBench one\n", "Bench one\nBench two\nBench three"]:
+            self.assertFalse(bench_checks.passes(check, {"document": wrong}), repr(wrong))
 
 
 class ProfileCheckTests(unittest.TestCase):
