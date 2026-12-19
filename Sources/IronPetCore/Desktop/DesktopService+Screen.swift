@@ -194,6 +194,8 @@ extension DesktopService {
             facts.ownWindowsSkipped = ownWindows.count
             facts.dragCheck = self.lastDragCheck
             self.lastDragCheck = nil
+            facts.clickOwner = self.lastClickOwner
+            self.lastClickOwner = nil
             facts.covered = coveredBoxes
             facts.coveredShare = outcome.coveredShare
             for box in coveredBoxes { notes.append(DesktopOwnWindows.blockLine(box)) }
@@ -214,6 +216,19 @@ extension DesktopService {
         unregisteredLock.lock()
         defer { unregisteredLock.unlock() }
         return unregisteredSeen.insert(number).inserted
+    }
+
+    /// The process of the window on top at a point, as the system's hit test says. When it answers ironpet (the overlay's accessibility
+    /// element, the pet, a card, a covering window that is about to be hidden), ironpet's own windows are looked through: the owner is
+    /// the first window of another app at the point in the list's front to back order. Nothing there gives nil.
+    func topOwner(at point: DesktopPoint) -> Int32? {
+        guard let pid = deps.ax.topWindowOwner(at: point) else { return nil }
+        guard deps.ax.runningApps().first(where: { $0.pid == pid })?.bundleId == deps.ownBundleId else { return pid }
+        for window in deps.ax.screenWindows() where window.frame.contains(point) {
+            if window.app.bundleId == deps.ownBundleId || !DesktopVisibleArea.counts(layer: window.layer) { continue }
+            return window.app.pid
+        }
+        return nil
     }
 
     /// The refused windows of one display with the rects of each that show, in the list's front to back order. A window counts as in
@@ -335,7 +350,7 @@ extension DesktopService {
         return await onQueue {
             if let failure = self.ready() { return .failure(failure) }
             let privateArea = Failure(message: Self.privateAreaText, refusedByPrivacy: true)
-            guard let pid = self.deps.ax.topWindowOwner(at: point), let app = self.deps.ax.runningApps().first(where: { $0.pid == pid }) else {
+            guard let pid = self.topOwner(at: point), let app = self.deps.ax.runningApps().first(where: { $0.pid == pid }) else {
                 return .failure(Failure(message: "nothing is at that point."))
             }
             if self.checkApp(app) != nil { return .failure(privateArea) }

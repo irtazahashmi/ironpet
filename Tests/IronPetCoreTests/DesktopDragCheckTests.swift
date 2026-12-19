@@ -65,8 +65,10 @@ final class DesktopDragCheckTests: XCTestCase {
         let saver = DesktopFrameSaver(folder: folder, png: { _ in Data([0x89]) })
         var facts = DesktopFrameFacts(app: "Calendar", origin: .stream, brightness: nil, painted: .no, paintedShare: 0)
         facts.dragCheck = "no effect"
+        facts.clickOwner = "Calendar (com.apple.iCal)"
         let name = try XCTUnwrap(saver.save(picture: DesktopPicture(data: Data([1]), mediaType: "image/jpeg"), facts: facts, screenBlock: "", task: "20261219-003000", step: 1))
         let object = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: folder.appendingPathComponent(name + ".json"))) as? [String: Any])
         XCTAssertEqual(object["dragCheck"] as? String, "no effect")
+        XCTAssertEqual(object["clickOwner"] as? String, "Calendar (com.apple.iCal)")
     }
 }

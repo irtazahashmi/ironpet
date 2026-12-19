@@ -255,7 +255,7 @@ final class DesktopOverlayCanvas: NSView {
         defer { CATransaction.commit() }
         guard let text, let frame else {
             labelBack.opacity = 0
-            setAccessibilityElement(false)
+            labelElement = nil
             return
         }
         applyScale()
@@ -264,10 +264,29 @@ final class DesktopOverlayCanvas: NSView {
         labelBack.bounds = CGRect(x: 0, y: 0, width: frame.width, height: frame.height)
         labelBack.position = CGPoint(x: frame.midX, y: frame.midY)
         labelBack.opacity = 1
-        setAccessibilityElement(true)
-        setAccessibilityRole(.staticText)
-        setAccessibilityLabel("Desktop helper status")
-        setAccessibilityValue(text)
+        // The canvas is as large as the display. If it were the element, the system's hit test would answer ironpet at every point of
+        // the display while the label shows, and a click on another app would be refused as "in ironpet". The label is a child element
+        // with its own frame, and the canvas is never an element.
+        let element = NSAccessibilityElement()
+        element.setAccessibilityRole(.staticText)
+        element.setAccessibilityLabel("Desktop helper status")
+        element.setAccessibilityValue(text)
+        element.setAccessibilityParent(self)
+        element.setAccessibilityFrame(NSAccessibility.screenRect(fromView: self, rect: frame))
+        labelElement = element
+    }
+
+    /// The label's own Accessibility element, or nil while no label shows.
+    private(set) var labelElement: NSAccessibilityElement?
+
+    override func isAccessibilityElement() -> Bool { false }
+
+    override func accessibilityChildren() -> [Any]? { labelElement.map { [$0] } ?? [] }
+
+    /// Only the label answers a hit test, so no other point of the display lands on the canvas.
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        guard let labelElement, labelElement.accessibilityFrame().contains(point) else { return nil }
+        return labelElement
     }
 
     private func ripple(at point: CGPoint, calm: Bool) {

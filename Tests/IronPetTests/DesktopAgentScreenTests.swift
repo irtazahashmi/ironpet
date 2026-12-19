@@ -385,6 +385,33 @@ final class DesktopAgentScreenTests: XCTestCase {
         XCTAssertEqual(ax.mouseEvents.filter { $0.0.phase == .down }.first?.0.point, DesktopPoint(x: -600, y: 350))
     }
 
+    // MARK: AT3, the owner at a point is never ironpet's own overlay
+
+    /// Activity 6536 and 6540: while the label shows, the system hit test answers ironpet at every point of the display. The click at a
+    /// pixel of Notes' window must still reach Notes.
+    func testAPixelClickReachesTheAppUnderAnIronpetOverlayThatTheHitTestReports() async {
+        let own = CaptureApp(bundleId: "dev.ironpet.app", name: "ironpet", pid: 5)
+        ax.otherApps = [(own, [])]
+        ax.topOwner = { _ in 5 }
+        ax.windowRefs = [
+            DesktopWindowRef(app: own, title: "", windowID: 700, frame: DesktopRect(x: -1440, y: 0, width: 1440, height: 900), displayID: 1, isFront: false, layer: 1000),
+            DesktopWindowRef(app: ax.app, title: "Draft", windowID: 77, frame: windowFrame, displayID: 1, isFront: true, layer: 0)]
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.settle = { _ in }
+        deps.ownBundleId = "dev.ironpet.app"
+        deps.record = { [unowned self] in records.append($0) }
+        screen = ServiceDesktopScreen(service: DesktopService(deps), launcher: launcher)
+        _ = await screen.readTree()
+        primePicture()
+        let result = await run("click_at", ["x": 200, "y": 150])
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertFalse(result.text.contains("does not operate its own windows"), result.text)
+        XCTAssertEqual(ax.mouseEvents.filter { $0.0.phase == .down }.first?.0.point, DesktopPoint(x: -600, y: 350))
+        XCTAssertEqual(ax.mouseEvents.filter { $0.0.phase == .down }.first?.1, 4242, "the click went to Notes")
+    }
+
     func testDraggingByIdsMovesWithTheButtonHeldAndAsksWhenAnEndIsRisky() async throws {
         let tree = await screen.readTree().text
         let from = try id("Save", in: tree), to = try id("Delete", in: tree)

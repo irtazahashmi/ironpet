@@ -25,7 +25,7 @@ final class DesktopModeOffVisibilityTests: XCTestCase {
         return controller
     }
 
-    private func labelShows(_ controller: DesktopAgentController) -> Bool { controller.marker.canvas.isAccessibilityElement() }
+    private func labelShows(_ controller: DesktopAgentController) -> Bool { controller.marker.canvas.labelElement != nil }
 
     func testTheLabelIsGoneTheMomentTheModeTurnsOffByEveryReason() async {
         for reason in [DesktopModeOffReason.shortcut, .escTwice, .settings, .closeButton, .mainAgent, .meeting] {

@@ -120,6 +120,8 @@ package final class DesktopService: @unchecked Sendable {
     package let actionClock = DesktopActionClock()
     /// What the check after the last drag found, for the next saved frame. Touched only on the service queue.
     var lastDragCheck: String?
+    /// The app a pixel click or hover was aimed at, as the owner lookup chose it, for the next saved frame. Touched only on the service queue.
+    var lastClickOwner: String?
     private let queue = DispatchQueue(label: "ironpet.desktop", qos: .userInitiated)
     var entries: [String: Entry] = [:]
     fileprivate var lastShotFrame: DesktopRect?
@@ -1382,9 +1384,10 @@ private extension DesktopService {
         case .screen(let global):
             if let failure = ready() { return .failure(failure) }
             // The app whose window is on top at the point, else the app in front.
-            guard let owner = ax.topWindowOwner(at: global).flatMap({ pid in ax.runningApps().first(where: { $0.pid == pid }) }) ?? targetApp() else {
+            guard let owner = topOwner(at: global).flatMap({ pid in ax.runningApps().first(where: { $0.pid == pid }) }) ?? targetApp() else {
                 return .failure(Failure(message: "nothing is at that point."))
             }
+            lastClickOwner = "\(owner.name) (\(owner.bundleId))"
             switch capture(app: owner.name, window: nil) {
             case .failure(let failure): return refuse(failure, app: owner, window: "")
             case .success(let shot):

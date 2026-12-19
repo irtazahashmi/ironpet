@@ -7,13 +7,27 @@ import XCTest
 final class DesktopStatusLabelCanvasTests: XCTestCase {
     func testTheLabelIsOneStaticTextElementWithItsValueAndHidesWithNil() async {
         let canvas = DesktopOverlayCanvas(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
-        canvas.setStatus("Thinking", frame: CGRect(x: 100, y: 100, width: 80, height: 24))
-        XCTAssertTrue(canvas.isAccessibilityElement())
-        XCTAssertEqual(canvas.accessibilityRole(), .staticText)
-        XCTAssertEqual(canvas.accessibilityLabel(), "Desktop helper status")
-        XCTAssertEqual(canvas.accessibilityValue() as? String, "Thinking")
+        let rect = CGRect(x: 100, y: 100, width: 80, height: 24)
+        canvas.setStatus("Thinking", frame: rect)
+        // S465: the canvas is never an element, so a hit test anywhere on the display cannot land on it. The label is a child with
+        // the label's own frame.
+        XCTAssertFalse(canvas.isAccessibilityElement(), "the canvas is as large as the display")
+        let child = try? XCTUnwrap((canvas.accessibilityChildren() as? [NSAccessibilityElement])?.first)
+        XCTAssertEqual(canvas.accessibilityChildren()?.count, 1)
+        XCTAssertEqual(child?.accessibilityRole(), .staticText)
+        XCTAssertEqual(child?.accessibilityLabel(), "Desktop helper status")
+        XCTAssertEqual(child?.accessibilityValue() as? String, "Thinking")
+        XCTAssertEqual(child?.accessibilityFrame(), NSAccessibility.screenRect(fromView: canvas, rect: rect), "the label's own frame only")
         canvas.setStatus(nil, frame: nil)
         XCTAssertFalse(canvas.isAccessibilityElement())
+        XCTAssertTrue(canvas.accessibilityChildren()?.isEmpty ?? true)
+    }
+
+    func testAHitTestOutsideTheLabelNeverReturnsTheCanvas() async {
+        let canvas = DesktopOverlayCanvas(frame: CGRect(x: 0, y: 0, width: 400, height: 200))
+        canvas.setStatus("Thinking", frame: CGRect(x: 100, y: 100, width: 80, height: 24))
+        let far = NSAccessibility.screenRect(fromView: canvas, rect: CGRect(x: 300, y: 20, width: 1, height: 1)).origin
+        XCTAssertFalse(canvas.accessibilityHitTest(far) as AnyObject? === canvas, "a point far from the label landed on the canvas")
     }
 
     func testAnOutlineNoLongerDrawsALabelBesideTheTarget() async {

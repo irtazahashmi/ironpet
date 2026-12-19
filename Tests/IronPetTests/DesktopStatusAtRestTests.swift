@@ -16,8 +16,8 @@ final class DesktopStatusAtRestTests: XCTestCase {
         var drawn: [String?] = []
         marker.onStatusDrawn = { drawn.append($0) }
         marker.setStatus("Listening")
-        XCTAssertTrue(marker.canvas.isAccessibilityElement(), "the label is drawn")
-        XCTAssertEqual(marker.canvas.accessibilityValue() as? String, "Listening")
+        XCTAssertTrue((marker.canvas.labelElement != nil), "the label is drawn")
+        XCTAssertEqual(marker.canvas.labelElement?.accessibilityValue() as? String, "Listening")
         XCTAssertEqual(drawn, ["Listening"])
         XCTAssertEqual(marker.panel?.isVisible, true)
         XCTAssertEqual(marker.panel?.hidesOnDeactivate, false, "an app deactivation must not hide the label")
@@ -28,11 +28,11 @@ final class DesktopStatusAtRestTests: XCTestCase {
         var drawn: [String?] = []
         marker.onStatusDrawn = { drawn.append($0) }
         marker.setStatus("Listening")
-        XCTAssertFalse(marker.canvas.isAccessibilityElement(), "nowhere to hang from yet")
+        XCTAssertFalse((marker.canvas.labelElement != nil), "nowhere to hang from yet")
         XCTAssertTrue(drawn.isEmpty, "an undrawn text is not reported as drawn")
         marker.setFlame(at: CGPoint(x: 400, y: 400))
         XCTAssertEqual(drawn, ["Listening"])
-        XCTAssertTrue(marker.canvas.isAccessibilityElement())
+        XCTAssertTrue((marker.canvas.labelElement != nil))
     }
 
     func testThePanelStaysInWhileALabelShowsAfterHideAndAClear() async {
@@ -40,9 +40,9 @@ final class DesktopStatusAtRestTests: XCTestCase {
         marker.setStatus("Listening")
         marker.hide()
         XCTAssertEqual(marker.panel?.isVisible, true)
-        XCTAssertTrue(marker.canvas.isAccessibilityElement())
+        XCTAssertTrue((marker.canvas.labelElement != nil))
         marker.setStatus(nil)
-        XCTAssertFalse(marker.canvas.isAccessibilityElement())
+        XCTAssertFalse((marker.canvas.labelElement != nil))
     }
 
     func testTheLabelFrameIsInsideADisplayAndNonEmpty() async {
@@ -65,7 +65,7 @@ final class DesktopStatusFirstDrawTests: XCTestCase {
         marker.setFlame(at: CGPoint(x: 400, y: 400))
         marker.setStatus("Listening")
         XCTAssertNotNil(marker.panel)
-        XCTAssertEqual(marker.canvas.accessibilityValue() as? String, "Listening")
+        XCTAssertEqual(marker.canvas.labelElement?.accessibilityValue() as? String, "Listening")
     }
 
     func testADisplayChangeMovesTheLabelWithTheFlame() async {
@@ -85,7 +85,7 @@ final class DesktopStatusFirstDrawTests: XCTestCase {
         marker.setStatus(nil)
         marker.hide()
         marker.setStatus("Listening")
-        XCTAssertEqual(marker.canvas.accessibilityValue() as? String, "Listening")
+        XCTAssertEqual(marker.canvas.labelElement?.accessibilityValue() as? String, "Listening")
         XCTAssertEqual(marker.panel?.isVisible, true)
     }
 }
