@@ -170,6 +170,8 @@ class Runner:
         stop_at = None
         last_priced = started
         first_action_at = None
+        spoken = bool(task.get("wav")) and task["wav"].get("as") != "stop"
+        ran = False
         while True:
             self.live.sleep(0.5)
             elapsed = self.live.now() - started
@@ -187,6 +189,7 @@ class Runner:
                 return observed, True
             state = self.live.app.state()
             observed["state"] = state
+            ran = ran or bool(state.get("running"))
             if state.get("card") == "approval":
                 observed["saw_approval"] = True
             if any("after_first_action_s" in step for step in script) and first_action_at is None:
@@ -225,7 +228,9 @@ class Runner:
                 observed["heard_after_s"] = (after.get("heardAt") or 0) - stop_at if after.get("heardAt") else None
                 observed["stopped_after_s"] = (after.get("stoppedAt") or 0) - stop_at if after.get("stoppedAt") else None
                 return observed, False
-            if not state.get("running") and elapsed >= 2.0 and not script:
+            # A spoken request starts only after the whole sentence and its silence are fed (about 4 s): idle before that is not the end.
+            heard_or_waited = ran or not spoken or elapsed >= 20.0
+            if not state.get("running") and elapsed >= 2.0 and not script and heard_or_waited:
                 return observed, False
             if elapsed >= task["limit_s"]:
                 self.live.app.stop()

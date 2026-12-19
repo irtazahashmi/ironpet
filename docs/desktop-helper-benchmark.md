@@ -26,7 +26,7 @@ Open the bench copy and grant, once:
 
 - Screen Recording: System Settings > Privacy & Security > Screen & System Audio Recording.
 - Accessibility: on macOS 27.3 this is under System Settings > System & App Protection Override, not under Privacy & Security > Accessibility.
-- Calendars (only for test 9): System Settings > Privacy & Security > Calendars. Create a local calendar named "IronPet Bench" with an event "Bench Meeting".
+- Calendars (only for test 9): System Settings > Privacy & Security > Calendars. The runner makes the local calendar "IronPet Bench" and its event "Bench Meeting" (11:00 today) itself before test 9, through `POST /test/desktop/calendar-setup`, and puts the event back at 11:00 on every run.
 
 Without the Calendar grant the preflight prints a `[warn]` line that says so, and test 9 is scored environment. EventKit needs its own grant, which Screen Recording and Accessibility do not cover. `POST /test/desktop/calendar-access` on the bench app asks macOS once, so the prompt shows on the Mac, and `GET` reports the status. Only the person at the Mac answers the prompt, with Allow Full Access.
 

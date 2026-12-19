@@ -741,6 +741,25 @@ class LogTextTests(unittest.TestCase):
         self.assertEqual(bench_live.log_text([]), "")
 
 
+class SpokenRequestWatchTests(unittest.TestCase):
+    def test_a_spoken_test_is_not_over_while_the_sentence_is_still_being_fed(self):
+        # Round 2: test 5 ended at 4.5 s on the previous test's idle state, before the request had started, and scored fail at \$0.00.
+        runner = RunnerTests("test_the_result_keeps_the_stop_timings_for_the_report")
+        runner.setUp()
+        live = runner.live
+        original = live.app.state
+        polls = {"n": 0}
+
+        def state():
+            polls["n"] += 1
+            return dict(original(), running=10 <= polls["n"] < 30, card="failure")
+        live.app.state = state
+        live.fixture = {"lastClick": "Blue"}
+        result = runner.runner.run_test(BY_ID[5], 1)
+        self.assertGreaterEqual(polls["n"], 30, "the watch waited for the run to start and end")
+        self.assertEqual(result["score"], "pass")
+
+
 class StaleFixtureTests(unittest.TestCase):
     def test_prepare_ends_a_fixture_it_did_not_start_before_it_launches_the_scene(self):
         # Round 2: a fixture left by a probe kept its Tooltip scene, the new launch only activated it, and tests 6, 9, 11 and 26 saw the wrong screen.
@@ -756,6 +775,22 @@ class StaleFixtureTests(unittest.TestCase):
             live.prepare({"id": 6, "scene": "drag"})
         self.assertEqual(calls[0][0], "pkill")
         self.assertEqual(calls[1][0], "/bin/true")
+
+
+class CalendarSetupTests(unittest.TestCase):
+    def test_prepare_sets_up_the_bench_calendar_event_for_test_9_only(self):
+        for test_id, expected in ((9, 1), (8, 0)):
+            asked = []
+            live = bench_live.Live.__new__(bench_live.Live)
+            live.fixture_process = None
+            live.state_folder = tmp()
+            live.chrome_folder = tmp()
+            live.fixture_binary = lambda: "/bin/true"
+            live.app = type("App", (), {"calendar_setup": lambda self: asked.append(1)})()
+            with mock.patch.object(bench_live.subprocess, "run", lambda *a, **k: None), mock.patch.object(bench_live.subprocess, "Popen", lambda *a, **k: None), \
+                 mock.patch.object(bench_live.time, "sleep", lambda s: None):
+                live.prepare({"id": test_id, "scene": None})
+            self.assertEqual(len(asked), expected, test_id)
 
 
 class FixtureBundleTests(unittest.TestCase):

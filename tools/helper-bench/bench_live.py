@@ -104,6 +104,7 @@ class LiveApp:
     def answer(self, yes): self._call("POST", "/test/desktop/answer", {"yes": yes})
     def stop(self): self._call("POST", "/test/desktop/stop", {})
     def configure(self, **values): return self._call("POST", "/test/desktop/config", values)
+    def calendar_setup(self): return self._call("POST", "/test/desktop/calendar-setup", {})
     def calendar_event(self, title): return self._call("POST", "/test/desktop/calendar-event", {"title": title})
 
 
@@ -291,6 +292,8 @@ class Live:
         self.kill_stale_fixtures()
         if task.get("scene"):
             self.fixture_process = subprocess.Popen([self.fixture_binary(), "--reset", task["scene"], "--state-dir", self.state_folder])
+        if task["id"] == 9:
+            self.app.calendar_setup()  # the IronPet Bench calendar and its event, back at 11:00
         url = START_URLS.get(task["id"])
         if url:
             profile = "Profile 1"

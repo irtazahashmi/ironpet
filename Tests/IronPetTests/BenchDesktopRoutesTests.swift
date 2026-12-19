@@ -80,6 +80,18 @@ final class BenchDesktopRoutesTests: XCTestCase {
         XCTAssertEqual(asks, 1, "nothing is asked without test mode")
     }
 
+    func testTheCalendarSetupRouteCreatesTheBenchEventAndIsRefusedWithoutTestMode() {
+        var titles: [String] = []
+        var routes = BenchDesktopRoutes(enabled: true)
+        routes.calendarSetup = { titles.append($0); return ["ok": true, "start": "11:00"] }
+        XCTAssertEqual(json(routes.handle(method: "POST", path: "/test/desktop/calendar-setup", body: [:]))["ok"] as? Bool, true)
+        XCTAssertEqual(titles, ["Bench Meeting"])
+        var off = BenchDesktopRoutes(enabled: false)
+        off.calendarSetup = { titles.append($0); return ["ok": true] }
+        XCTAssertEqual(json(off.handle(method: "POST", path: "/test/desktop/calendar-setup", body: [:]))["ok"] as? Bool, false)
+        XCTAssertEqual(titles.count, 1)
+    }
+
     func testThePointerRouteMovesThePointerAndIsRefusedWithoutTestModeOrACoordinate() {
         var moved: [CGPoint] = []
         var routes = BenchDesktopRoutes(enabled: true)

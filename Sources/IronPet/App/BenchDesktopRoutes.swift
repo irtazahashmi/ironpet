@@ -28,6 +28,8 @@ struct BenchDesktopRoutes {
     var calendarEvent: (String) -> [String: Any] = { BenchCalendar.event(titled: $0) }
     /// Calendar access for test 9: true asks macOS once (the prompt shows on the Mac, and only the user answers it), either way it returns the status.
     var calendarAccess: (Bool) -> String = { _ in "unknown" }
+    /// Makes the "IronPet Bench" calendar and puts the event in it at 11:00 today, or moves it back there. Idempotent, so test 9 starts from the same state.
+    var calendarSetup: (String) -> [String: Any] = { BenchCalendar.setUp(eventTitled: $0) }
     var permissions: () -> [String: Any] = { BenchPermissions.current() }
     /// The on-device speech models voice needs. True starts the app's own download of the ones missing; either way it returns their states.
     var voiceModels: (Bool) -> [String: Any] = { _ in [:] }
@@ -62,6 +64,10 @@ struct BenchDesktopRoutes {
             return Self.encode(["ok": true, "postedAt": Date().timeIntervalSince1970])
         case ("GET", "/test/desktop/calendar-access"), ("POST", "/test/desktop/calendar-access"):
             return Self.encode(["ok": true, "status": calendarAccess(method == "POST")])
+        case ("POST", "/test/desktop/calendar-setup"):
+            var result = calendarSetup("Bench Meeting")
+            result["ok"] = result["ok"] ?? true
+            return Self.encode(result)
         case ("POST", "/test/desktop/pointer"):
             guard let x = (body["x"] as? NSNumber)?.doubleValue, let y = (body["y"] as? NSNumber)?.doubleValue else {
                 return Self.encode(["ok": false, "error": "x and y are required"])
@@ -151,6 +157,33 @@ enum BenchCalendar {
         case .writeOnly: return "writeOnly"
         @unknown default: return "unknown"
         }
+    }
+
+    /// The "IronPet Bench" calendar (local) with the event at 11:00 today. Needs full Calendar access, which only the user grants.
+    static func setUp(eventTitled title: String, now: Date = Date()) -> [String: Any] {
+        guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return ["ok": false, "error": "Calendar access is not granted"] }
+        let store = EKEventStore()
+        var calendar = store.calendars(for: .event).first { $0.title == calendarName }
+        if calendar == nil {
+            guard let source = store.sources.first(where: { $0.sourceType == .local }) ?? store.defaultCalendarForNewEvents?.source else {
+                return ["ok": false, "error": "no calendar source can hold a new calendar"]
+            }
+            let made = EKCalendar(for: .event, eventStore: store)
+            made.title = calendarName
+            made.source = source
+            do { try store.saveCalendar(made, commit: true) } catch { return ["ok": false, "error": "the calendar could not be saved: \(error.localizedDescription)"] }
+            calendar = made
+        }
+        guard let calendar else { return ["ok": false, "error": "no calendar"] }
+        let start = Calendar.current.date(bySettingHour: 11, minute: 0, second: 0, of: now) ?? now
+        let predicate = store.predicateForEvents(withStart: now.addingTimeInterval(-7 * 86_400), end: now.addingTimeInterval(30 * 86_400), calendars: [calendar])
+        let event = store.events(matching: predicate).first { $0.title == title } ?? EKEvent(eventStore: store)
+        event.title = title
+        event.calendar = calendar
+        event.startDate = start
+        event.endDate = start.addingTimeInterval(3_600)
+        do { try store.save(event, span: .thisEvent, commit: true) } catch { return ["ok": false, "error": "the event could not be saved: \(error.localizedDescription)"] }
+        return ["ok": true, "start": clock(start)]
     }
 
     /// Asks macOS for full Calendar access. The system prompt shows on the Mac; nobody clicks it from here.
