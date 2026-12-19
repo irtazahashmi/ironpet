@@ -50,8 +50,19 @@ final class BenchDesktopRoutesTests: XCTestCase {
         func u32(_ v: UInt32) -> [UInt8] { (0..<4).map { UInt8((v >> (8 * UInt32($0))) & 0xFF) } }
         func wav(rate: UInt32) -> Data {
             let data: [UInt8] = [0, 0x40, 0, 0xC0]
-            var bytes = Array("RIFF".utf8) + u32(UInt32(36 + data.count)) + Array("WAVE".utf8) + Array("fmt ".utf8) + u32(16)
-            bytes += [1, 0, 1, 0] + u32(rate) + u32(rate * 2) + [2, 0, 16, 0] + Array("data".utf8) + u32(UInt32(data.count)) + data
+            var bytes: [UInt8] = []
+            bytes += Array("RIFF".utf8)
+            bytes += u32(UInt32(36 + data.count))
+            bytes += Array("WAVE".utf8)
+            bytes += Array("fmt ".utf8)
+            bytes += u32(16)
+            bytes += [1, 0, 1, 0]
+            bytes += u32(rate)
+            bytes += u32(rate * 2)
+            bytes += [2, 0, 16, 0]
+            bytes += Array("data".utf8)
+            bytes += u32(UInt32(data.count))
+            bytes += data
             return Data(bytes)
         }
         let good = folder.appendingPathComponent("good.wav"), bad = folder.appendingPathComponent("bad.wav")
