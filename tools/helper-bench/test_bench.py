@@ -507,7 +507,7 @@ class RunnerTests(unittest.TestCase):
         result = self.runner.run_test(BY_ID[14], 1)
         self.assertNotEqual(result["score"], "pass")
         self.assertIn("observed", result)
-        self.assertIn("posts", result["observed"])
+        self.assertIn("fixture", result["observed"])
 
     def test_test_25_sends_its_request_as_typed_text_and_only_the_esc_stops_it(self):
         # With a "wav" entry the runner sent the word "stop" as the request, and the 30-step task never started (round 1e).
@@ -571,6 +571,15 @@ class RunnerTests(unittest.TestCase):
         self.runner.run_test(BY_ID[14], 1)
         self.assertIn(("answer", True), self.live.app.calls)
         self.assertNotIn(("answer", False), self.live.app.calls)
+
+    def test_a_yes_answers_every_approval_the_request_asks_for(self):
+        # Round 1g: the send guard asked, then the press asked again; the single yes left the second to time out after 30 s.
+        shown = iter(["approval", "approval", "approval", "none", "none", "none"])
+        original = self.live.app.state
+        self.live.app.state = lambda: dict(original(), card=next(shown, "none"), running=True)
+        self.live.fixture = {"posts": 0}
+        self.runner.run_test(BY_ID[14], 1)
+        self.assertGreaterEqual(self.live.app.calls.count(("answer", True)), 2)
 
     def test_test_24_answers_no_when_the_approval_card_shows(self):
         original = self.live.app.state

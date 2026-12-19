@@ -206,11 +206,15 @@ class Runner:
                         observed["running_at_stop"] = bool(state.get("running"))
                         observed["steps_at_stop"] = len(self.live.fixture_state().get("longSteps") or [])
                 elif step.get("when_card") == state.get("card"):
-                    script.remove(step)
+                    # A yes stays in the script: one request can ask twice (the send guard, then the press), and the user said yes to the whole request.
+                    if step.get("do") != "answer_yes":
+                        script.remove(step)
                     if step.get("do") == "dismiss_and_follow_up":
                         self._dismiss_and_follow_up(state, observed)
                     else:
                         self.live.app.answer(step.get("do") == "answer_yes")
+                        if step.get("do") == "answer_yes":
+                            self.live.sleep(1.0)  # the next question, if any, is a new card
             if stop_at is not None:
                 observed["idle_after_s"], observed["after_stop"] = self._idle_after(stop_at)
                 self.live.sleep(1.5)
