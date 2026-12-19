@@ -196,6 +196,21 @@ final class DesktopPermissionPromptRuleTests: XCTestCase {
     static let listRule = "- A list or page shows only some of its rows. Before you say an item is not there, scroll until the list stops moving, or use its search field."
     static let savedRule = "- After you change a value, check it where the app shows the saved result (the item itself, after its editor or field is closed), not in the field you typed in. If it still shows the old value, it was not saved: press Return or click outside the field, then check again."
 
+    // S732: slowness on a long list is a product problem, so the prompt names the fast routes.
+    static let farRowRule = "- To reach a row far down a long list, use its search field if it has one; else press End or Home, or send many page keys in one key call with sequence, then read the rows. Do not page one screen per turn."
+
+    func testThePromptCarriesTheFarRowRuleAfterTheListRuleAndTheSkillInShort() {
+        for effort in [false, true] {
+            let prompt = DesktopAgentPrompt.system(effort: effort)
+            XCTAssertTrue(prompt.contains(Self.farRowRule), "far row rule, effort \(effort)")
+            if let list = prompt.range(of: Self.listRule)?.upperBound, let far = prompt.range(of: Self.farRowRule)?.lowerBound {
+                XCTAssertTrue(far >= list, "next to the list rule")
+            }
+        }
+        let skill = BundledSkills.named("ironpet-desktop")?.content ?? ""
+        XCTAssertTrue(skill.contains("press End or Home"), "the skill's short rule")
+    }
+
     func testThePromptCarriesTheListAndSavedValueRulesAndTheSkillCarriesThemInShort() {
         for effort in [false, true] {
             let prompt = DesktopAgentPrompt.system(effort: effort)

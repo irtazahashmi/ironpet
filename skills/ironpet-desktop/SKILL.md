@@ -39,6 +39,7 @@ For a task of several steps in the window that is in front ("click Merge in the 
 ## Check before you say so
 
 - A list or page shows only some of its rows. Before you say an item is not there, scroll until the list stops moving, or use its search field.
+- To reach a row far down a long list, use its search field if it has one; else press End or Home, or send many page keys in one key call with sequence, then read the rows. Do not page one screen per turn.
 - After you change a value, check it where the app shows the saved result, not in the field you typed in. If it still shows the old value, it was not saved: press Return or click outside the field, then check again.
 
 ## Refs go stale
