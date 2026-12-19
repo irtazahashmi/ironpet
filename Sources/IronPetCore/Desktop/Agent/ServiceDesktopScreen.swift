@@ -67,6 +67,11 @@ package final class ServiceDesktopScreen: DesktopScreen {
     package var drawAvoid: () -> [DesktopRect] = { [] }
     /// The last screenshot's size in pixels, to turn click_at's pixels into points.
     var shot: DesktopShotMap?
+    /// The part of the screen the model keeps at full resolution (part AY). It is cleared by `reset`, a redirect, and the checks of
+    /// `workingRegionBlock` when its window or display changed.
+    var workingRegion: DesktopWorkingRegion?
+    /// Whether the Helper log line of the region was written since it was set.
+    var regionAnnounced = false
     /// The app of the last window screenshot, so click_at and drag land in the window the picture shows, not the front one. Nil for a
     /// picture of a display, which cannot be clicked.
     var shotApp: String?
@@ -91,6 +96,8 @@ package final class ServiceDesktopScreen: DesktopScreen {
 
     package var unavailable: String? { service.accessibilityProblem }
 
+    package func clearWorkingRegion() { workingRegion = nil }
+
     package func appExists(_ name: String) -> Bool { launcher.exists(name) }
     package func appNameContinues(_ name: String) -> Bool { launcher.nameContinues(name) }
 
@@ -104,6 +111,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
         shot = nil
         shotApp = nil
         shotWindow = nil
+        workingRegion = nil
         itemTag = [:]
         listing = [:]
         Task { [service] in
@@ -350,7 +358,18 @@ package final class ServiceDesktopScreen: DesktopScreen {
             guard !outcome.isError, args["submit"] as? Bool == true else { return outcome }
             return await tool("desktop_key", ["app": app, "key": "return"], done: outcome.text, how: outcome.how + " + return")
         case "key":
-            let combo = args["combo"] as? String ?? ""
+            let parsed: DesktopKeyList.Parsed
+            switch DesktopKeyList.parse(args) {
+            case .failure(let problem): return fail(problem.message)
+            case .success(let value): parsed = value
+            }
+            if args["sequence"] != nil {
+                var request: [String: Any] = ["app": app, "keys": parsed.combos, "gap_ms": parsed.gapMs]
+                if let window = args["window"] as? String { request["window"] = window }
+                let result = await tool("desktop_key", request, done: "pressed \(parsed.combos.count) key\(parsed.combos.count == 1 ? "" : "s")")
+                return result.isError ? result : DesktopToolResult(text: result.text, how: "keys \(parsed.combos.count)")
+            }
+            let combo = parsed.combos[0]
             var done = "pressed \(combo)"
             if case .success(let stroke) = DesktopKeys.parse(combo), DesktopSystemKeys.switchesFront(stroke) { done += ". " + DesktopSystemKeys.afterNote }
             return await tool("desktop_key", ["app": app, "key": combo], done: done)
@@ -503,6 +522,11 @@ package final class ServiceDesktopScreen: DesktopScreen {
     /// told that the screen already comes with every message.
     private func takeScreenshot(_ call: DesktopToolCall) async -> DesktopToolResult {
         func fail(_ message: String) -> DesktopToolResult { DesktopToolResult(text: "error: \(message)", isError: true) }
+        if call.args["region"] is NSNull, call.args["window"] == nil, call.args["display"] == nil {
+            let had = workingRegion != nil
+            workingRegion = nil
+            return DesktopToolResult(text: had ? "The working region is cleared." : "There was no working region.", how: "region cleared")
+        }
         guard let region = call.args["region"] as? [String: Any] else {
             return fail("The current screen is already at the end of every message. Use screenshot only with display, window or region.")
         }
@@ -515,6 +539,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
             return fail(map.outsideText)
         }
         let rect = DesktopRect(x: corner.x, y: corner.y, width: far.x - corner.x, height: far.y - corner.y)
+        if call.args["keep"] as? Bool == true { return await keepRegion(rect, map: map) }
         switch await service.screenRegion(rect, display: map.displayNumber) {
         case .failure(let failure): return fail(failure.message)
         case .success(let picture):

@@ -169,7 +169,7 @@ package struct DesktopHistory {
         switch call.name {
         case "open_app": return "open_app " + (call.args["name"] as? String ?? "")
         case "open_url": return "open_url " + DesktopStepTitle.host(of: call.args["url"] as? String ?? "")
-        case "key": return "key " + (call.args["combo"] as? String ?? "")
+        case "key": return "key " + DesktopKeyList.combos(of: call).joined(separator: " ")
         case "system_key": return "system_key " + (call.args["name"] as? String ?? "") + (DesktopToolCall.int(call.args["count"]).map { " x\($0)" } ?? "")
         case "scroll": return "scroll " + (call.args["direction"] as? String ?? "")
         case "steps", "update_task", "done", "wait", "screenshot", "capture": return call.name

@@ -844,3 +844,146 @@ final class LiveScreenFeedSmokeTests: XCTestCase {
     }
 
 }
+
+/// Part AY: the working region and the key sequence against the synthetic Mac (S575 to S581).
+@MainActor
+final class DesktopWorkingRegionServiceTests: XCTestCase {
+    private var ax: FakeAX!
+    private var feed: FakeFeed!
+    private var screen: ServiceDesktopScreen!
+    private var gaps: [TimeInterval] = []
+    private var window: FakeEl!
+    private var treeRead = false
+
+    override func setUp() async throws {
+        treeRead = false
+        let button = FakeEl(AXNode(role: "Button", title: "Start"), actions: ["AXPress"])
+        button.frame = DesktopRect(x: 700, y: 90, width: 40, height: 18)
+        window = FakeEl(AXNode(role: "Window", title: "Game"), [button])
+        window.frame = DesktopRect(x: 0, y: 0, width: 1440, height: 900)
+        ax = FakeAX(window: window)
+        ax.app = CaptureApp(bundleId: "com.example.game", name: "Game", pid: 4242)
+        ax.windowTitle = "Game"
+        ax.displayList = [DesktopDisplay(id: 1, frame: DesktopRect(x: 0, y: 0, width: 1440, height: 900), scale: 2)]
+        ax.windowRefs = [DesktopWindowRef(app: ax.app, title: "Game", windowID: 77, frame: DesktopRect(x: 0, y: 0, width: 1440, height: 900), displayID: 1, isFront: true)]
+        feed = FakeFeed()
+        gaps = []
+        var deps = DesktopService.Dependencies(privacy: CapturePrivacy())
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.approve = { _ in false }
+        deps.screenFeed = feed
+        deps.settle = { _ in }
+        deps.keyGap = { [unowned self] in gaps.append($0) }
+        screen = ServiceDesktopScreen(service: DesktopService(deps), launcher: FakeLauncher())
+    }
+
+    private func run(_ name: String, _ args: [String: Any]) async -> DesktopToolResult {
+        if name == "key", !treeRead { _ = await screen.readTree(); treeRead = true }
+        return await screen.perform(DesktopToolCall(name: name, args: args), approved: false) { _ in false }
+    }
+
+    private func block() async -> DesktopScreenBlock {
+        let tree = await screen.readTree()
+        return await screen.screenBlock(after: nil, tree: tree)
+    }
+
+    private var board: [String: Any] { ["region": ["x": 96.0, "y": 96.0, "width": 128.0, "height": 256.0], "keep": true] }
+
+    func testAKeptRegionComesWithEveryScreenAtTheDisplaysOwnResolution() async {
+        _ = await block()
+        let set = await run("screenshot", board)
+        XCTAssertFalse(set.isError, set.text)
+        for _ in 0..<2 {
+            let next = await block()
+            XCTAssertNotNil(next.region, "the region picture comes with the screen")
+            XCTAssertTrue(next.text.contains("Working region: "), next.text)
+            XCTAssertEqual(next.regionFacts?.sourceScale, 2)
+            XCTAssertEqual(next.regionFacts?.pixelWidth, Int((next.regionFacts?.width ?? 0) * 2))
+        }
+        XCTAssertEqual(feed.regions.count, 2, "taken at each step")
+        XCTAssertEqual(feed.regions.last?.display, 1)
+    }
+
+    func testRegionNullAndAResetClearIt() async {
+        _ = await block()
+        _ = await run("screenshot", board)
+        _ = await run("screenshot", ["region": NSNull()])
+        let cleared = await block()
+        XCTAssertNil(cleared.region)
+        _ = await run("screenshot", board)
+        screen.reset()
+        _ = await block()
+        let afterReset = await block()
+        XCTAssertNil(afterReset.region, "a new task starts without one")
+        _ = await run("screenshot", board)
+        screen.clearWorkingRegion()
+        let afterRedirect = await block()
+        XCTAssertNil(afterRedirect.region, "a redirect clears it")
+    }
+
+    func testAMovedOrClosedWindowClearsTheRegionAndLogsIt() async {
+        _ = await block()
+        _ = await run("screenshot", board)
+        let kept = await block()
+        XCTAssertNotNil(kept.region)
+        window.frame = DesktopRect(x: 40, y: 0, width: 1440, height: 900)
+        ax.windowRefs[0].frame = DesktopRect(x: 40, y: 0, width: 1440, height: 900)
+        let moved = await block()
+        XCTAssertNil(moved.region)
+        XCTAssertTrue(moved.log.contains { $0.hasPrefix("Working region cleared") }, "\(moved.log)")
+        let later = await block()
+        XCTAssertNil(later.region, "and it stays cleared")
+    }
+
+    func testTheHelperLogLineIsWrittenOnceWhenTheRegionIsSet() async {
+        _ = await block()
+        _ = await run("screenshot", board)
+        let first = await block()
+        XCTAssertTrue(first.log.contains("Working region 144×288 points at (108, 108), native 2.0×"), "\(first.log)")
+        let second = await block()
+        XCTAssertFalse(second.log.contains { $0.hasPrefix("Working region ") }, "not repeated every step")
+    }
+
+    // S578
+    func testAKeySequenceChecksTheFrontOnceAndPressesEachKeyWithTheGap() async {
+        _ = await screen.readTree()
+        treeRead = true
+        ax.frontPid = 1
+        let result = await run("key", ["sequence": ["up", "left", "left", "space"], "gap_ms": 30])
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertEqual(result.text, "pressed 4 keys")
+        XCTAssertEqual(ax.posted.map(\.0.label), ["up", "left", "left", "space"])
+        XCTAssertEqual(ax.activated.count, 1, "the front check ran once, before the first key")
+        XCTAssertEqual(gaps, [0.03, 0.03, 0.03])
+    }
+
+    func testTheGapDefaultsToThirtyMilliseconds() async {
+        _ = await run("key", ["sequence": ["a", "b"]])
+        XCTAssertEqual(gaps, [0.03])
+    }
+
+    func testASequenceOverTwentyKeysOrWithAGapOutOfRangeIsAnError() async {
+        let long = await run("key", ["sequence": Array(repeating: "a", count: 21)])
+        XCTAssertTrue(long.isError)
+        XCTAssertTrue(long.text.contains("at most 20 keys"), long.text)
+        let fast = await run("key", ["sequence": ["a"], "gap_ms": 5])
+        XCTAssertTrue(fast.isError)
+        XCTAssertTrue(fast.text.contains("gap_ms is between 20 and 500"), fast.text)
+        XCTAssertTrue(ax.posted.isEmpty, "nothing was pressed")
+    }
+
+    func testAnUnknownKeyInASequenceNamesItsPlaceAndPressesNothing() async {
+        let result = await run("key", ["sequence": ["up", "bogus"]])
+        XCTAssertTrue(result.isError)
+        XCTAssertTrue(result.text.contains("key 2 (bogus)"), result.text)
+        XCTAssertTrue(ax.posted.isEmpty)
+    }
+
+    func testAKeyThatNeedsApprovalIsRefusedInsideASequence() async {
+        let result = await run("key", ["sequence": ["left", "cmd+return"]])
+        XCTAssertTrue(result.isError)
+        XCTAssertTrue(result.text.contains("cannot be part of a sequence"), result.text)
+        XCTAssertTrue(ax.posted.isEmpty)
+    }
+}

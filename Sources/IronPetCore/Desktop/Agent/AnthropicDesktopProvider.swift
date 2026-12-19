@@ -81,6 +81,7 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
             blocks.append(image(extra))
         }
         if let picture = screen.picture { blocks.append(image(picture)) }
+        if let region = screen.region { blocks.append(image(region)) }
         last["content"] = blocks
     }
 

@@ -308,7 +308,7 @@ package struct CodexDesktopProvider: DesktopModelProvider {
     package var name: String { model.isEmpty ? "ChatGPT plan" : "ChatGPT plan \(model)" }
 
     /// The pictures of a screen block in the order the other providers send them: extras, then the current one.
-    static func pictures(of screen: DesktopScreenBlock) -> [DesktopPicture] { screen.extras + (screen.picture.map { [$0] } ?? []) }
+    static func pictures(of screen: DesktopScreenBlock) -> [DesktopPicture] { screen.extras + (screen.picture.map { [$0] } ?? []) + (screen.region.map { [$0] } ?? []) }
 
     package func warm() async { try? await server.start() }
 

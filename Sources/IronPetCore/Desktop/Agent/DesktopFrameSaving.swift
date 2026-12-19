@@ -60,6 +60,8 @@ package struct DesktopFrameRecord: Codable, Equatable {
     package var clickOwner: String?
     /// The ironpet windows drawn into the picture as grey boxes, in picture pixels.
     package var covered: [DesktopCoveredBox] = []
+    /// The working region of this step (part AY), when the model kept one.
+    package var region: DesktopRegionFacts?
     package var screenBlock: String
 }
 
@@ -126,7 +128,9 @@ package final class DesktopFrameSaver {
         var frames: [String: Date] = [:]
         for url in urls where ["png", "json"].contains(url.pathExtension) {
             let stamp = (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
-            let name = url.deletingPathExtension().lastPathComponent
+            var name = url.deletingPathExtension().lastPathComponent
+            // The region picture belongs to its frame and goes with it.
+            if name.hasSuffix("-region") { name = String(name.dropLast("-region".count)) }
             // Only files this saver names are touched, so a folder with other files in it keeps them.
             guard name.range(of: #"^\d{8}-\d{6}-\d{3}-[a-z-]+$"#, options: .regularExpression) != nil else { continue }
             frames[name] = max(frames[name] ?? .distantPast, stamp)
@@ -136,22 +140,28 @@ package final class DesktopFrameSaver {
         let kept = frames.filter { !doomed.contains($0.key) }.sorted { $0.value < $1.value }
         if kept.count > limit { doomed.formUnion(kept.prefix(kept.count - limit).map(\.key)) }
         for name in doomed {
-            for ext in ["png", "json"] { try? fileManager.removeItem(at: folder.appendingPathComponent(name + "." + ext)) }
+            for suffix in ["", "-region"] {
+                for ext in ["png", "json"] { try? fileManager.removeItem(at: folder.appendingPathComponent(name + suffix + "." + ext)) }
+            }
         }
     }
 
     /// Writes the frame and its facts. Returns the file name (without the extension), or nil when nothing could be written.
-    package func save(picture: DesktopPicture, facts: DesktopFrameFacts?, screenBlock: String, task: String, step: Int) -> String? {
+    package func save(picture: DesktopPicture, facts: DesktopFrameFacts?, screenBlock: String, task: String, step: Int,
+                      regionPicture: DesktopPicture? = nil, regionFacts: DesktopRegionFacts? = nil) -> String? {
         let source = facts?.sourceFileName ?? "stream"
         let name = "\(task)-\(String(format: "%03d", step))-\(source)"
         guard let data = png(picture) else { return nil }
         do {
             try fileManager.createDirectory(at: folder, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             try data.write(to: folder.appendingPathComponent(name + ".png"), options: .atomic)
+            if let regionPicture, let regionData = png(regionPicture) {
+                try regionData.write(to: folder.appendingPathComponent(name + "-region.png"), options: .atomic)
+            }
             let record = DesktopFrameRecord(task: task, step: step, source: source, capturedAt: facts?.capturedAt, actionEnd: facts?.actionEnd,
                                             mean: facts?.mean, windowMean: facts?.windowMean, paintedShare: facts?.paintedShare ?? 0,
                                             painted: facts?.painted.rawValue ?? "no", frontApp: facts?.app ?? "", blanks: facts?.blanks ?? [], ownWindowsSkipped: facts?.ownWindowsSkipped ?? 0, dragCheck: facts?.dragCheck, dragDetail: facts?.dragDetail, clickOwner: facts?.clickOwner,
-                                            covered: facts?.covered ?? [],
+                                            covered: facts?.covered ?? [], region: regionFacts,
                                             screenBlock: screenBlock)
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601

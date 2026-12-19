@@ -54,7 +54,7 @@ package enum DesktopCompaction {
 
     /// The estimated tokens of a screen block: its text and each picture.
     package static func screenEstimate(_ block: DesktopScreenBlock) -> Int {
-        let pictures = (block.picture == nil ? 0 : 1) + block.extras.count
+        let pictures = (block.picture == nil ? 0 : 1) + block.extras.count + (block.region == nil ? 0 : 1)
         return Int((Double(block.text.utf8.count) / DesktopHistory.bytesPerToken).rounded(.up)) + pictures * pictureTokens
     }
 

@@ -42,6 +42,8 @@ package struct DesktopTask: Equatable {
     package private(set) var costSeen = false
     package private(set) var tokens = 0
     package private(set) var ending: Ending?
+    /// What the model said ends the task ("game over", "17:15", "none"), or nil while it said nothing (part AY).
+    package private(set) var endsWhen: String?
     private var noticesGiven = 0
 
     package init(text: String, startedAt: Date) {
@@ -50,6 +52,23 @@ package struct DesktopTask: Equatable {
     }
 
     package var isRunning: Bool { ending == nil }
+
+    /// The end the model stated, or nil when it said none or nothing yet.
+    package var activeEnd: String? {
+        guard let end = endsWhen, end.lowercased() != "none" else { return nil }
+        return end
+    }
+
+    /// Whether the model stated an end, even "none".
+    package var endStated: Bool { endsWhen != nil }
+
+    /// The model's `update_task` with mode end. Ignored once the task ended; empty text is no statement.
+    package mutating func setEnd(_ text: String) {
+        guard isRunning else { return }
+        let clean = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !clean.isEmpty else { return }
+        endsWhen = String(clean.prefix(Self.maxTaskCharacters))
+    }
 
     /// Applies the model's change. Ignored once the task ended. A replace clears the step list; an add keeps it.
     package mutating func apply(_ change: Change, at now: Date = Date()) {
@@ -64,6 +83,7 @@ package struct DesktopTask: Equatable {
             guard !new.isEmpty else { return }
             text = new
             steps = DesktopSteps()
+            endsWhen = nil
         }
         revisions.append(Revision(change: change, at: now))
     }

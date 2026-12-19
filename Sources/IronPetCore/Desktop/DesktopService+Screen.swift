@@ -413,13 +413,18 @@ extension DesktopService {
 
     /// A closer look at part of the current screen: `rect` in global points, taken at full resolution with the same blanking as the
     /// picture of the whole display.
-    package func screenRegion(_ rect: DesktopRect, display number: Int) async -> Result<DesktopPicture, Failure> {
+    package func screenRegion(_ rect: DesktopRect, display number: Int, longEdge: Int = DesktopPictureMap.longEdge) async -> Result<DesktopPicture, Failure> {
         guard deps.enabled() else { return .failure(Failure(message: "Desktop control is off. Turn it on in ironpet Settings under Screen.")) }
-        return await onQueue { self.screenRegionNow(rect, display: number) }
+        return await onQueue { self.screenRegionNow(rect, display: number, longEdge: longEdge) }
+    }
+
+    /// The backing scale of display `number` (1 based): pixels per point. 1 when the display is unknown.
+    package func displayScale(_ number: Int) async -> Double {
+        await onQueue { self.deps.ax.displays().indices.contains(number - 1) ? self.deps.ax.displays()[number - 1].scale : 1 }
     }
 
     /// `screenRegion` on the service queue, for work that already runs there.
-    func screenRegionNow(_ rect: DesktopRect, display number: Int) -> Result<DesktopPicture, Failure> {
+    func screenRegionNow(_ rect: DesktopRect, display number: Int, longEdge: Int = DesktopPictureMap.longEdge) -> Result<DesktopPicture, Failure> {
         if let failure = self.ready() { return .failure(failure) }
         guard self.deps.ax.screenRecordingGranted, let feed = self.deps.screenFeed, feed.granted else {
             return .failure(Failure(message: Self.screenRecordingOffText))
@@ -443,7 +448,7 @@ extension DesktopService {
                 secure = [frame]
             }
         }
-        guard let picture = feed.takeRegion(display: display.id, rect: rect, longEdge: DesktopPictureMap.longEdge, blanking: hidden + secure) else {
+        guard let picture = feed.takeRegion(display: display.id, rect: rect, longEdge: longEdge, blanking: hidden + secure) else {
             return .failure(Failure(message: "could not take a closer look."))
         }
         return .success(picture)

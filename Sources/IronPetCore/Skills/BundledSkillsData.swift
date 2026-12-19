@@ -267,6 +267,9 @@ Try `desktop_press` first. Some controls ignore it, such as the drop-downs and p
 - `desktop_scroll` with `ref` scrolls over that element, or with `app` over the window's centre or at `x`, `y`. `direction` is `up`, `down`, `left` or `right`. `amount` is in lines, 3 by default, 20 at most. Use it for lists that draw their items only when they come into view. Take a new snapshot afterwards, because refs can be stale.
 - A click or scroll moves the real pointer to the point and back. The result gives the screen point and `cursor_moved`. It says "none found under the point" when no element is there, so check with a snapshot or screenshot that the click did what you wanted.
 - A drag that had no effect is not repeated by the helper; it opens the item and edits it, or says it could not.
+- A task with a stated end ("until game over", a time, a score) keeps going until the screen shows that end or a real blocker stops it. The helper states the end itself, and a done with partial or failed is refused until then unless it names the blocker (an error dialog, the app closed, the user needed, or impossible).
+- When what you act on is small in the picture, call screenshot with region and keep true once, and work from that region's picture; clear it with region null when you move on.
+- For a game, send every key for one piece in one key call with sequence, and choose each move from the picture. Pause only with a pause key the picture shows.
 - After a drag, read what the result says. If it says the picture changed or ironpet could not tell, look at the picture and decide whether it is what you meant. For a drawing, before done, compare every part the user asked for with the picture; draw what is missing.
 - Approval. A click on an element, point or window that says send, pay, delete, submit or buy waits for the user. A scroll never asks. Password fields are refused either way. If the user declines, do not click somewhere else to get the same result.
 

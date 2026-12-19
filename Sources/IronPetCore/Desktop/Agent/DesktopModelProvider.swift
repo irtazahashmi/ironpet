@@ -54,13 +54,19 @@ package struct DesktopScreenBlock: Sendable, Equatable {
     package var text: String
     package var picture: DesktopPicture?
     package var extras: [DesktopPicture]
+    /// The working region at full resolution, sent after the main picture (part AY). Nil without a working region.
+    package var region: DesktopPicture?
+    /// What the frame JSON says about that picture.
+    package var regionFacts: DesktopRegionFacts?
     /// Helper log lines for how this block came about (frames dropped, a window not read). Never sent to the model.
     package var log: [String]
     /// What was measured about the picture of this step. Never sent to the model as such: the text carries what it needs.
     package var frame: DesktopFrameFacts?
 
-    package init(text: String, picture: DesktopPicture? = nil, extras: [DesktopPicture] = [], log: [String] = [], frame: DesktopFrameFacts? = nil) {
+    package init(text: String, picture: DesktopPicture? = nil, extras: [DesktopPicture] = [], region: DesktopPicture? = nil, regionFacts: DesktopRegionFacts? = nil, log: [String] = [], frame: DesktopFrameFacts? = nil) {
         self.frame = frame
+        self.region = region
+        self.regionFacts = regionFacts
         self.text = text
         self.picture = picture
         self.extras = extras

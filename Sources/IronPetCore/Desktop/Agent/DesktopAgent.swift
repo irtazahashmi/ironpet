@@ -206,6 +206,10 @@ package final class DesktopAgent {
     private var watchdog = DesktopStepWatchdog()
     private var toggleGuard = DesktopToggleGuard()
     private var repeatGuard = DesktopRepeatGuard()
+    /// Part AY: a `done` with partial or failed is refused while the task has a stated end that the screen does not show.
+    private var endGuard = DesktopEndGuard()
+    private var endNoteGiven = false
+    private var finishedBlocker: DesktopEndGuard.Blocker?
     private let toolPause = DesktopPauseFlag()
     /// How many model requests are in flight now. The label and the avatar say Thinking only while it is above zero: a command that is
     /// waiting for its go-ahead, or work after a turn, is not thinking.
@@ -462,6 +466,9 @@ package final class DesktopAgent {
         onTask(currentTask)
         toggleGuard = DesktopToggleGuard()
         repeatGuard = DesktopRepeatGuard()
+        endGuard = DesktopEndGuard()
+        endNoteGiven = false
+        finishedBlocker = nil
         let dog = DesktopStepWatchdog(silence: stepSilence)
         watchdog = dog
         dog.pulse("starting")
@@ -517,8 +524,19 @@ package final class DesktopAgent {
 
     /// The model's `update_task`. It changes the task and the chip, never decides by words which mode applies.
     private func updateTask(_ call: DesktopToolCall) -> DesktopToolResult {
-        guard let mode = call.args["mode"] as? String, mode == "add" || mode == "replace" else {
-            return DesktopToolResult(text: "update_task needs mode add or replace.", isError: true, how: "task")
+        guard let mode = call.args["mode"] as? String, mode == "add" || mode == "replace" || mode == "end" else {
+            return DesktopToolResult(text: "update_task needs mode add, replace or end.", isError: true, how: "task")
+        }
+        if mode == "end" {
+            let end = ((call.args["ends_when"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !end.isEmpty else { return DesktopToolResult(text: "update_task with mode end needs ends_when: what ends the task, or none.", isError: true, how: "task") }
+            guard currentTask?.isRunning == true else { return DesktopToolResult(text: "No task is running.", isError: true, how: "task") }
+            currentTask?.setEnd(end)
+            endGuard.reset()
+            activity.action("Task ends when: \(currentTask?.endsWhen ?? end)")
+            writeLog("Task ends when: \(currentTask?.endsWhen ?? end)")
+            onTask(currentTask)
+            return DesktopToolResult(text: currentTask?.activeEnd.map { "Task ends when: \($0)" } ?? "Task has no stated end.", how: "task")
         }
         let words = ((call.args["task"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return DesktopToolResult(text: "update_task needs the task as one sentence.", isError: true, how: "task") }
@@ -529,6 +547,8 @@ package final class DesktopAgent {
             activity.action("Task changed: added \(kept)")
         } else {
             currentTask?.apply(.replace(kept), at: now())
+            endGuard.reset()
+            clearWorkingRegion()
             steps = DesktopSteps()
             onSteps(nil)
             activity.action("Task replaced: \(kept)")
@@ -536,6 +556,24 @@ package final class DesktopAgent {
         onTask(currentTask)
         return DesktopToolResult(text: "Task now: \(currentTask?.text ?? kept)", how: "task")
     }
+
+    /// Part AY: the refusal text for the `done` that just came, or nil when it goes through. Logs the refusal and a blocker that passed.
+    private func endGuardRefusal(summary: String) -> String? {
+        var facts = DesktopEndGuard.Facts.read(treeText: lastTreeShown ?? "", app: lastState.app)
+        facts.approvalWaiting = state == .confirming
+        facts.modelAsksQuestion = summary.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?")
+        switch endGuard.check(outcome: finishedOutcome, end: currentTask?.activeEnd, blocker: finishedBlocker, facts: facts) {
+        case .allow(let line):
+            if let line { logCapped(line) }
+            return nil
+        case .refuse(let text, let line):
+            logCapped(line)
+            return text
+        }
+    }
+
+    /// The working region goes with the task it was set for (part AY).
+    private func clearWorkingRegion() { screen.clearWorkingRegion() }
 
     /// The one place the task ends: every result of a request, whichever way it ended, passes here once.
     private func endTask(with result: DesktopAgentResult) {
@@ -1244,6 +1282,17 @@ package final class DesktopAgent {
                             turnResults[index].outcome.isError = true
                         }
                         timing.add("done refused", ms: 0, note: "done came in the same message as an action")
+                    } else if !handedOver, let refusal = endGuardRefusal(summary: done) {
+                        // A stated end the screen does not show: partial and failed are refused, and the model goes on.
+                        finished = nil
+                        finishedOutcome = nil
+                        finishedCheck = ""
+                        finishedBlocker = nil
+                        if let index = turnResults.firstIndex(where: { $0.call.name == "done" }) {
+                            turnResults[index].outcome.text = refusal
+                            turnResults[index].outcome.isError = true
+                        }
+                        timing.add("done refused", ms: 0, note: "the stated end is not shown")
                     } else if !handedOver, !steps.openItems.isEmpty, !stepReminderGiven {
                         // A handed-over request is over for the desktop agent, whatever steps it listed.
                         // done with parts left gets one reminder. A second done ends the request, and the code names what is left.
@@ -1325,6 +1374,11 @@ package final class DesktopAgent {
                 progress.reset(tree: next.shown)
                 toggleGuard.userSpoke()
                 repeatGuard.userSpoke()
+            }
+            // A task the model has stated no end for gets one question, in the next request.
+            if !endNoteGiven, currentTask?.endStated == false {
+                endNoteGiven = true
+                note += "\n(" + DesktopEndGuard.askNote + ")"
             }
             // The screen goes to the next request and is never stored. A picture the model asked for is sent once, as an extra of it.
             let taking = now()
@@ -1416,7 +1470,8 @@ package final class DesktopAgent {
         } else if let saver = frameSaverProvider?() ?? frameSaver, let picture = block.picture {
             frameStep += 1
             let stamp = DesktopTaskClock.fileStamp(currentTask?.startedAt ?? now(), timeZone: timeZone)
-            if let name = saver.save(picture: picture, facts: block.frame, screenBlock: block.text, task: stamp, step: frameStep),
+            if let name = saver.save(picture: picture, facts: block.frame, screenBlock: block.text, task: stamp, step: frameStep,
+                                     regionPicture: block.region, regionFacts: block.regionFacts),
                let index = block.log.firstIndex(where: { $0.hasPrefix("Frame:") }) {
                 block.log[index] += " [file \(name)]"
             }
@@ -1506,6 +1561,7 @@ package final class DesktopAgent {
     /// acting call other than those that failed to do anything, after which the picture changed, lifts the guard: a repeat may work now.
     private func noteRepeats(_ calls: [DesktopToolCall], pictureChanged: Bool?, tree: String) {
         let acting = calls
+        if !acting.isEmpty, pictureChanged == true || tree != lastTreeShown { endGuard.screenChanged() }
         if let pictureChanged, !pictureChanged, tree == lastTreeShown {
             for call in acting where call.name == "click_at" { repeatGuard.noteNoEffect(call) }
         } else if pictureChanged == true, !acting.contains(where: { $0.name == "drag" }) {
@@ -1720,6 +1776,7 @@ package final class DesktopAgent {
             finished = summary
             finishedOutcome = call.args["outcome"] as? String
             finishedCheck = (call.args["check"] as? String) ?? ""
+            finishedBlocker = DesktopEndGuard.Blocker.parse(call.args["blocker"])
             return DesktopToolResult(text: "ok", finished: summary)
         }
         handoverTried.note(tool: call.name)

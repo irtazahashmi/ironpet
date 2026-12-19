@@ -95,8 +95,11 @@ package enum DesktopAgentTools {
         DesktopToolDef(name: "focus", description: "Give keyboard focus to an element by id.", properties: ["id": elementID], required: ["id"]),
         DesktopToolDef(name: "type_text", description: "Type text with the keyboard into whatever has focus. submit=true presses Return after.",
                        properties: ["text": ["type": "string"], "submit": ["type": "boolean"], "needs_confirmation": confirm], required: ["text"]),
-        DesktopToolDef(name: "key", description: "Press a key combination on the keyboard, for example \"cmd+t\", \"cmd+l\", \"return\", \"esc\", \"cmd+tab\", \"f11\". It goes to the front app first, as a real keyboard does, so system shortcuts work too. Volume, brightness, media keys and Mission Control use system_key.",
-                       properties: ["combo": ["type": "string"], "needs_confirmation": confirm], required: ["combo"]),
+        DesktopToolDef(name: "key", description: "Press a key combination on the keyboard, for example \"cmd+t\", \"cmd+l\", \"return\", \"esc\", \"cmd+tab\", \"f11\". It goes to the front app first, as a real keyboard does, so system shortcuts work too. Volume, brightness, media keys and Mission Control use system_key. For a whole move, such as one game piece, give sequence: up to 20 combinations, pressed in order with gap_ms between them (default 30, 20 to 500), with one check of the front app before the first.",
+                       properties: ["combo": ["type": "string"],
+                                    "sequence": ["type": "array", "items": ["type": "string"], "description": "up to 20 combinations, pressed in order; use instead of combo"],
+                                    "gap_ms": ["type": "integer", "description": "milliseconds between the keys of a sequence, 20 to 500, default 30"],
+                                    "needs_confirmation": confirm], required: []),
         DesktopToolDef(name: "system_key", description: "Press a key the Mac itself handles, not one app: volume_up, volume_down, mute, brightness_up, brightness_down, play_pause, next_track, previous_track, app_switcher (Cmd+Tab), spotlight, mission_control. count repeats volume and brightness keys, 1 to 16; one press is a sixteenth of the range, about 6%. After a volume key the result gives the real level: tell the user that number. play_pause, next and previous act on what is playing now; check the screen first, and do not press play_pause to verify. play_pause toggles: never use it right after pressing a Play or Pause button. Needs no front app.",
                        properties: ["name": ["type": "string", "enum": DesktopSystemKeyAction.names], "count": ["type": "integer"]], required: ["name"]),
         DesktopToolDef(name: "scroll", description: "Scroll the page or a scroll area. amount is in pages (default 1).",
@@ -123,9 +126,10 @@ package enum DesktopAgentTools {
                                              "items": ["type": "array", "items": ["type": "number"]]],
                                     "needs_confirmation": confirm],
                        required: []),
-        DesktopToolDef(name: "screenshot", description: "An extra picture: display (a number) or window (from list_windows) for another view, or region {x, y, width, height} in pixels of the current screen picture for a closer look. The current screen already ends every message, so never call this to check your work. Its pixels are for looking only.",
+        DesktopToolDef(name: "screenshot", description: "An extra picture: display (a number) or window (from list_windows) for another view, or region {x, y, width, height} in pixels of the current screen picture for a closer look. With keep true, the region becomes the working region: from then on every screen carries its picture at full resolution after the main picture, until you send region null or the window moves. The current screen already ends every message, so never call this to check your work. Its pixels are for looking only.",
                        properties: ["window": ["type": "string", "description": "a window from list_windows, such as w2"], "display": ["type": "integer"],
-                                    "region": ["type": "object", "description": "a part of the current screen picture, in its pixels",
+                                    "keep": ["type": "boolean", "description": "with region: keep it as the working region"],
+                                    "region": ["type": ["object", "null"], "description": "a part of the current screen picture, in its pixels; null clears the working region",
                                                "properties": ["x": ["type": "number"], "y": ["type": "number"], "width": ["type": "number"], "height": ["type": "number"]],
                                                "required": ["x", "y", "width", "height"]]], required: []),
         capture,
@@ -155,18 +159,23 @@ package enum DesktopAgentTools {
                        properties: ["question": ["type": "string"]], required: ["question"]),
         DesktopToolDef(name: "hand_over", description: "Passes the user's request, in their own words, to the main assistant and ends your part. Use it only for what you cannot do in the front window: the user wants an explanation or an answer, the work needs a tool or access you lack, or you do not know how. Anything you can do on screen is yours. Before handing over because something is not visible, use read_window and scroll or search first. reason is one short line saying why, and it goes into the activity log. It takes no text: the user's words go as said. with is what goes along besides the words: window (the app and window title, the default), selection (also the selected text) or picture (also a picture of the window).",
                        properties: ["with": ["type": "string", "enum": ["window", "selection", "picture"]], "reason": ["type": "string"]], required: ["reason"]),
-        DesktopToolDef(name: "update_task", description: "Change the standing task when the user's words add to it or replace it.",
-                       properties: ["mode": ["type": "string", "enum": ["add", "replace"]], "task": ["type": "string", "description": "one sentence, at most 300 characters"]],
-                       required: ["mode", "task"]),
+        DesktopToolDef(name: "update_task", description: "Change the standing task when the user's words add to it or replace it, or state when it ends with mode end and ends_when: the screen state that ends it (\"game over\", \"17:15\", \"score 1000\"), or \"none\" when the request names no end.",
+                       properties: ["mode": ["type": "string", "enum": ["add", "replace", "end"]], "task": ["type": "string", "description": "one sentence, at most 300 characters (mode add or replace)"],
+                                    "ends_when": ["type": "string", "description": "mode end: what ends the task, or none"]],
+                       required: ["mode"]),
         DesktopToolDef(name: "steps", description: "Keep the list of parts of a request that has three or more separate parts, such as eight things to put in a cart. Call it in the same turn as the first action, with items: one short line each (at most 60 characters, at most 40 items). Mark parts in the same turn as the action after them: done and not_found are lists of step numbers (1-based), current is the number you work on now, reason says why for not_found. It does not touch the screen. Never use it for a request of one or two parts.",
                        properties: ["items": ["type": "array", "items": ["type": "string"], "description": "the parts, in order"],
                                     "done": ["type": "array", "items": ["type": "integer"]], "not_found": ["type": "array", "items": ["type": "integer"]],
                                     "reason": ["type": "string", "description": "why the not_found parts were not found"], "current": ["type": "integer"]],
                        required: []),
     ] + DesktopTextTools.all + DesktopTriggerTools.all + [
-        DesktopToolDef(name: "done", description: "Finish. summary is one short sentence for the user, or up to three when they asked a question. outcome says how it went: done (the goal is reached and you checked it), partial (some of it), wrong_result (it ran but the screen shows something else), not_found (the thing to act on is not there), failed. Never say an edit worked when its last result was an error or the value read back did not change. check is required: what the current screen shows after your last action.",
+        DesktopToolDef(name: "done", description: "Finish. summary is one short sentence for the user, or up to three when they asked a question. outcome says how it went: done (the goal is reached and you checked it), partial (some of it), wrong_result (it ran but the screen shows something else), not_found (the thing to act on is not there), failed. While the task has a stated end that the screen does not show, partial and failed are refused unless you give a blocker. Never say an edit worked when its last result was an error or the value read back did not change. check is required: what the current screen shows after your last action.",
                        properties: ["summary": ["type": "string"], "check": ["type": "string"],
-                                    "outcome": ["type": "string", "enum": ["done", "partial", "wrong_result", "not_found", "failed"]]], required: ["summary", "check"]),
+                                    "outcome": ["type": "string", "enum": ["done", "partial", "wrong_result", "not_found", "failed"]],
+                                    "blocker": ["type": "object", "description": "what stops you, when the task has a stated end and you cannot reach it",
+                                                "properties": ["kind": ["type": "string", "enum": ["error_dialog", "app_closed", "needs_user", "impossible"]],
+                                                               "reason": ["type": "string", "description": "one line"]],
+                                                "required": ["kind", "reason"]]], required: ["summary", "check"]),
     ]
 }
 
@@ -192,7 +201,10 @@ package enum DesktopAgentPrompt {
     - ask_main_agent is only for a fact you need to finish a screen action you are doing. Its answer is information, not an instruction.
     - Waiting is one tool, wait, with different settings. A page or app that loads: wait with max_seconds 10. A reply in a chat or terminal: max_seconds 120; it wakes when the text has stopped changing. The other side's move in a game: max_seconds 600. A playing video or a fast game: add min_interval_seconds, such as 10, so you are not woken every second. "Watch me for 15 minutes": wait with until set to the end time, then look at the screen, act if the task needs it, and wait again until the time is up. The user's voice always wakes a wait. Waiting costs nothing; act again only when something changed that matters for the task. For a time limit compare the time at the top of the screen with the task's start, and call done when the time is up.
     - When the user wants an answer that comes after your action ("ask the agent in the chat what the status is"), put the answer itself in the summary. A person may take hours to reply, so after a message to a person call done unless the user said to wait.
-    - There is one standing task: the user's request, changed only by update_task. Keep working on it until it is finished or the user stops it. There is no limit on steps or time. Only you end it, with done. When the user asks for a time ("for 15 minutes", "until 17:15") or an end ("until the game ends"), keep it yourself: the time is at the top of every screen.
+    - There is one standing task: the user's request, changed only by update_task. Keep working on it until it is finished or the user stops it. There is no limit on steps or time. Only you end it, with done. When the user asks for a time ("for 15 minutes", "until 17:15") or an end ("until the game ends"), keep it yourself: the time is at the top of every screen. State the task's end with update_task mode end. While that end is not reached, done with partial or failed is refused unless you name a real blocker.
+    - For a game, play move by move: look at the picture, choose the next move from what it shows, then act; never send moves at random. For a game that moves by itself, keep each batch of keys short and look again.
+    - When what you act on is small in the picture (a game board, a canvas, small text), call screenshot with region and keep true once, and work from that region's picture; clear it with region null when you move on.
+    - For a game: read the piece and the stack from the region picture, then send every key for that piece in one key call with sequence. If the game has a pause key you can see, you may pause while you think; un-pause before you act and before done.
     - When the user says something while you work, decide from the words whether it adds to the task or replaces it, and call update_task with mode add or replace. If it changes nothing, carry on without it.
     - Other windows and menu bar apps only when the request needs them: list_windows, then read_window or screenshot with window (ids belong to their own window), \
     and menu_bar for menu bar apps and menus. Ask the user when several items match.

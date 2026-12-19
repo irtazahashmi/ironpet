@@ -26,6 +26,9 @@ final class FakeScreen: DesktopScreen {
 
     func appExists(_ name: String) -> Bool { apps.contains(name.lowercased()) }
     func reset() { resets += 1 }
+    /// How often a redirect asked for the working region to go (part AY).
+    var regionClears = 0
+    func clearWorkingRegion() { regionClears += 1 }
     var mouseTaken = 0
     func userTookMouse() { mouseTaken += 1 }
     /// Replaces the tree, for a window the privacy rules refuse.

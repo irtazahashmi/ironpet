@@ -69,7 +69,7 @@ package struct DesktopConversation {
             let url = (call.args["url"] as? String)?.split(whereSeparator: { $0 == "?" || $0 == "#" }).first.map(String.init)
             return describing(call.name, url)
         case "key":
-            return describing(call.name, call.args["combo"] as? String)
+            return describing(call.name, DesktopKeyList.combos(of: call).joined(separator: " "))
         case "system_key":
             // The key and the count, never the level.
             let count = DesktopToolCall.int(call.args["count"]).map { " x\($0)" } ?? ""

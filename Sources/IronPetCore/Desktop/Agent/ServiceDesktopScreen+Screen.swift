@@ -43,7 +43,9 @@ extension ServiceDesktopScreen {
             let front = shot.frontApp.map { (app: $0, window: shot.frontWindow) }
             let text = DesktopScreenBlock.text(map: shot.map, front: front, pointer: shot.pointer, settle: settle, elements: lines,
                                                failure: failure, listOn: listOn, pictureMissing: false, notes: shot.notes)
-            return DesktopScreenBlock(text: text, picture: shot.picture, log: shot.log, frame: shot.frame)
+            var block = DesktopScreenBlock(text: text, picture: shot.picture, log: shot.log, frame: shot.frame)
+            await addWorkingRegion(to: &block, map: shot.map)
+            return block
         }
     }
 

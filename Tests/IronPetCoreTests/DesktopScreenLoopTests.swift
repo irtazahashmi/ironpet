@@ -25,7 +25,7 @@ final class DesktopScreenLoopTests: XCTestCase {
         XCTAssertEqual(tool("drag").description, "Real mouse drag. Start at element from_id or at pixel from_x,from_y of the current screen picture; end at to_id or at to_x,to_y. path is a list of [x, y] points in picture pixels for a freehand line; the pointer goes through every point in order.")
         XCTAssertTrue(tool("hover").description.contains("pixel x,y of the current screen picture"))
         XCTAssertFalse(tool("hover").description.contains("latest screenshot"))
-        XCTAssertEqual(tool("screenshot").description, "An extra picture: display (a number) or window (from list_windows) for another view, or region {x, y, width, height} in pixels of the current screen picture for a closer look. The current screen already ends every message, so never call this to check your work. Its pixels are for looking only.")
+        XCTAssertEqual(tool("screenshot").description, "An extra picture: display (a number) or window (from list_windows) for another view, or region {x, y, width, height} in pixels of the current screen picture for a closer look. With keep true, the region becomes the working region: from then on every screen carries its picture at full resolution after the main picture, until you send region null or the window moves. The current screen already ends every message, so never call this to check your work. Its pixels are for looking only.")
         XCTAssertEqual(tool("element_at").description, "What is at pixel x,y of the current screen picture: its role, label, id and frame. Use it when the picture shows something the element list does not name.")
         XCTAssertNotNil(tool("screenshot").properties["region"])
     }

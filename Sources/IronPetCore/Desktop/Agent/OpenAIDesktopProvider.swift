@@ -63,6 +63,7 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
             content.append(picture(extra))
         }
         if let current = screen.picture { content.append(picture(current)) }
+        if let region = screen.region { content.append(picture(region)) }
         return ["role": "user", "content": content]
     }
 

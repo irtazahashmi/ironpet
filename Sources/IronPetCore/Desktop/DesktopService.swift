@@ -4,6 +4,12 @@ import Foundation
 package enum DesktopOutput {
     case value(Any)
     case image(Data, caption: String)
+
+    /// The value as a dictionary, or nil.
+    var valueDictionary: [String: Any]? {
+        if case .value(let value) = self { return value as? [String: Any] }
+        return nil
+    }
 }
 
 /// The desktop tools: read any Mac app through Accessibility and operate it with AX actions. Reads use the capture code's live tree
@@ -63,6 +69,8 @@ package final class DesktopService: @unchecked Sendable {
         package var clean: (String) -> String = { CaptureRedactor.redact($0).text }
         /// Waits this many seconds, between the polls that check a window really came to the front. Tests make it instant.
         package var settle: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+        /// Waits between the keys of a key sequence (part AY). Tests record the gaps instead of waiting.
+        package var keyGap: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
         /// Seconds. An agent asked for this read, so it may take longer than the background capture, which uses 0.2.
         package var budget = CaptureReadBudget(maxNodes: 6_000, maxTime: 1.0)
         /// The second try at a window that ran past `budget` (a Calendar week view): more nodes, more time.
@@ -171,6 +179,9 @@ package final class DesktopService: @unchecked Sendable {
             return await onQueue { self.screenshot(app: text("app"), window: text("window")) }
         case "desktop_key":
             guard let app = text("app") else { return .failure(Failure(message: "app is required")) }
+            if let keys = args["keys"] as? [String] {
+                return await pressKeys(app: app, window: text("window"), keys: keys, gapMs: DesktopToolCall.int(args["gap_ms"]) ?? DesktopKeyList.defaultGap)
+            }
             guard let key = text("key") else { return .failure(Failure(message: "key is required, such as \"return\" or \"cmd+l\".")) }
             return await pressKey(app: app, window: text("window"), key: key)
         case "desktop_click", "desktop_scroll":
@@ -1172,6 +1183,12 @@ private extension DesktopService {
         case .failure(let failure): return .failure(failure)
         case .success(let value): plan = value
         }
+        if let failure = await askKeyApproval(plan, stroke: stroke) { return .failure(failure) }
+        return await onQueue { self.sendKey(plan) }
+    }
+
+    /// The question a key's plan raises, asked once. Nil when it needs none or the user said yes; the failure when the user said no.
+    func askKeyApproval(_ plan: KeyPlan, stroke: DesktopKeyStroke) async -> Failure? {
         if let reason = plan.reason {
             // Return on a focused button that pays asks with the total and the shop, read from the window now.
             let pays = plan.send == nil && plan.focus.shown.contains(where: DesktopPayment.isPayControl)
@@ -1182,10 +1199,70 @@ private extension DesktopService {
                                            sendsMessage: plan.send != nil, paysMoney: pays)
             guard await ask(approval) else {
                 keyLog(plan.app, plan.windowTitle, stroke, plan.focus, .declined, note: reason)
-                return .failure(Failure(message: "the user declined this action."))
+                return Failure(message: "the user declined this action.")
             }
         }
-        return await onQueue { self.sendKey(plan) }
+        return nil
+    }
+
+    /// Part AY: several keys for one move. The first key goes through everything a single key does (the app, the window, the focus, the
+    /// approval, the front check). The others follow through the same tap with `gapMs` between them, and any that would need the user's
+    /// yes or switch the front app is refused up front, so a sequence never asks halfway.
+    func pressKeys(app query: String, window: String?, keys: [String], gapMs: Int) async -> Result<DesktopOutput, Failure> {
+        guard DesktopKeyList.gapRange.contains(gapMs) else { return .failure(Failure(message: "gap_ms is between 20 and 500.")) }
+        guard !keys.isEmpty else { return .failure(Failure(message: "sequence needs at least one key.")) }
+        guard keys.count <= DesktopKeyList.maxKeys else { return .failure(Failure(message: "sequence takes at most \(DesktopKeyList.maxKeys) keys.")) }
+        var strokes: [DesktopKeyStroke] = []
+        for (index, key) in keys.enumerated() {
+            switch DesktopKeys.parse(key) {
+            case .failure(let error): return .failure(Failure(message: "key \(index + 1) (\(key)): \(error.message)"))
+            case .success(let value): strokes.append(value)
+            }
+        }
+        let prepared = await onQueue { self.prepareKey(query, window: window, strokes[0]) }
+        let plan: KeyPlan
+        switch prepared {
+        case .failure(let failure): return .failure(failure)
+        case .success(let value): plan = value
+        }
+        let later = Array(strokes.enumerated().dropFirst())
+        let refused: (index: Int, label: String)? = await onQueue {
+            for (index, stroke) in later {
+                let send = Self.sendMove(stroke).flatMap { self.sendReview($0, app: plan.app, window: plan.window, title: plan.windowTitle, element: plan.focus.element) }
+                if DesktopSafety.keyApprovalReason(stroke, element: plan.focus.shown, window: plan.windowTitle) != nil || send != nil
+                    || DesktopSystemKeys.switchesFront(stroke) {
+                    return (index, stroke.label)
+                }
+            }
+            return nil
+        }
+        if let refused {
+            return .failure(Failure(message: "key \(refused.index + 1) (\(refused.label)) needs the user's yes or changes the front app, so it cannot be part of a sequence. Send it on its own."))
+        }
+        if let failure = await askKeyApproval(plan, stroke: strokes[0]) { return .failure(failure) }
+        let rest = Array(strokes.dropFirst())
+        return await onQueue { self.sendKeys(plan, rest: rest, gap: Double(gapMs) / 1000) }
+    }
+
+    func sendKeys(_ plan: KeyPlan, rest: [DesktopKeyStroke], gap: TimeInterval) -> Result<DesktopOutput, Failure> {
+        let first = sendKey(plan)
+        guard case .success(let output) = first else { return first }
+        var info = (output.valueDictionary) ?? [:]
+        var pressed = 1
+        for stroke in rest {
+            deps.keyGap(gap)
+            switch deps.ax.pressKey(stroke, in: plan.app) {
+            case .posted:
+                pressed += 1
+                keyLog(plan.app, plan.windowTitle, stroke, plan.focus, .done, note: "posted to \(plan.app.name)")
+            case .notFront, .failed:
+                keyLog(plan.app, plan.windowTitle, stroke, plan.focus, .failed, note: "the key could not be posted")
+                return .failure(Failure(message: "pressed \(pressed) of \(rest.count + 1) keys; key \(pressed + 1) (\(stroke.label)) could not be posted to \(plan.app.name)."))
+            }
+        }
+        info["action"] = "keys \(pressed)"
+        info["keys"] = pressed
+        return .success(.value(info))
     }
 
     func sendKey(_ plan: KeyPlan) -> Result<DesktopOutput, Failure> {

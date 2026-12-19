@@ -32,7 +32,9 @@ package enum DesktopStepTitle {
             case .failure: return "Pressing a key"
             }
         case "key":
-            let combo = clean(call.args["combo"] as? String ?? "")
+            let combos = DesktopKeyList.combos(of: call)
+            if combos.count > 1 { return "Pressing \(combos.count) keys" }
+            let combo = clean(combos.first ?? "")
             return combo.isEmpty ? "Pressing a key" : "Pressing \(combo)"
         case "scroll":
             let direction = (call.args["direction"] as? String) ?? "down"

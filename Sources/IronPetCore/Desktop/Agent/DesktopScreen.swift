@@ -97,6 +97,12 @@ package protocol DesktopScreen: AnyObject {
     func frontState(tree: DesktopTree, print: DesktopPixelPrint?) async -> DesktopStepChange.State
     /// An action of the task finished at `time`. A picture taken after it must be newer than this.
     func actionFinished(at time: Date)
+    /// The working region goes: a redirect replaced the task (part AY).
+    func clearWorkingRegion()
+}
+
+extension DesktopScreen {
+    package func clearWorkingRegion() {}
 }
 
 package enum DesktopFoundControl: Equatable {

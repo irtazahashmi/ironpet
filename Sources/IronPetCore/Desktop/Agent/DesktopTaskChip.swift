@@ -13,7 +13,11 @@ package struct DesktopTaskChip: Equatable {
     package let closable = true
 
     package static func make(task: DesktopTask, now: Date, showTime: Bool) -> DesktopTaskChip {
-        DesktopTaskChip(task: clip(task.text), running: showTime ? runningText(seconds: now.timeIntervalSince(task.startedAt)) : nil)
+        let time = showTime ? runningText(seconds: now.timeIntervalSince(task.startedAt)) : nil
+        // An end the model stated shows on the second line, with the time when that is on (part AY).
+        let until = task.activeEnd.map { "until " + clipEnd($0) }
+        let line = [time, until].compactMap { $0 }.joined(separator: ", ")
+        return DesktopTaskChip(task: clip(task.text), running: line.isEmpty ? nil : line)
     }
 
     /// "12 min", "1 h 5 min", or "under 1 min".
@@ -22,6 +26,11 @@ package struct DesktopTaskChip: Equatable {
         if minutes < 1 { return "under 1 min" }
         if minutes < 60 { return "\(minutes) min" }
         return minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
+    }
+
+    static func clipEnd(_ text: String) -> String {
+        let flat = text.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
+        return flat.count > 32 ? String(flat.prefix(31)).trimmingCharacters(in: .whitespaces) + "…" : flat
     }
 
     static func clip(_ text: String) -> String {
