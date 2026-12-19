@@ -9,6 +9,13 @@ import XCTest
 final class BenchDesktopRoutesTests: XCTestCase {
     private func json(_ data: Data) -> [String: Any] { (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:] }
 
+    /// A controller whose flame, marker and recorder are closed when the test ends, so later tests in one run do not share their animation.
+    private func makeController() -> DesktopAgentController {
+        let controller = DesktopAgentController(screen: NullScreen(), keys: { BuiltinAgentKeys(store: UnsupportedSecretStore()) }, config: { Config() })
+        addTeardownBlock { @MainActor in controller.shutdown(); controller.avatar.hide(animated: false); controller.marker.hide() }
+        return controller
+    }
+
     func testNothingAnswersWithoutTestMode() {
         var heard: [String] = []
         var routes = BenchDesktopRoutes(enabled: false)
@@ -33,7 +40,7 @@ final class BenchDesktopRoutesTests: XCTestCase {
     }
 
     func testTheStateRecordsWhenASentenceWasRecognisedAndWhenTheHelperWasStopped() async {
-        let controller = DesktopAgentController(screen: NullScreen(), keys: { BuiltinAgentKeys(store: UnsupportedSecretStore()) }, config: { Config() })
+        let controller = makeController()
         XCTAssertEqual(controller.benchState()["heardAt"] as? Double, 0)
         XCTAssertEqual(controller.benchState()["stoppedAt"] as? Double, 0)
         let before = Date().timeIntervalSince1970
@@ -45,7 +52,7 @@ final class BenchDesktopRoutesTests: XCTestCase {
 
     func testAnAutomatedSentenceHoldsEscLikeTheShortcutDoes() {
         // Esc is held from the moment the shortcut starts the microphone. The bench has no shortcut, so a sentence it hands in holds it.
-        let controller = DesktopAgentController(screen: NullScreen(), keys: { BuiltinAgentKeys(store: UnsupportedSecretStore()) }, config: { Config() })
+        let controller = makeController()
         XCTAssertEqual(controller.benchState()["escArmed"] as? Bool, false)
         controller.benchHear("click Blue")
         XCTAssertEqual(controller.benchState()["escArmed"] as? Bool, true)
@@ -127,7 +134,7 @@ final class BenchDesktopRoutesTests: XCTestCase {
 
     func testHearControllerSentenceReachesTheAgentPath() async {
         // The controller's entry is the one the open microphone uses: a sentence with nothing running is heard, not dropped.
-        let controller = DesktopAgentController(screen: NullScreen(), keys: { BuiltinAgentKeys(store: UnsupportedSecretStore()) }, config: { Config() })
+        let controller = makeController()
         controller.benchHear("click Blue")
         try? await Task.sleep(nanoseconds: 200_000_000)
         XCTAssertTrue(["none", "failure", "notice", "task", "question", "approval"].contains(controller.benchState()["card"] as? String ?? ""))
@@ -140,7 +147,7 @@ final class BenchDesktopRoutesTests: XCTestCase {
         XCTAssertEqual(reply["ok"] as? Bool, true)
         let rows = reply["rows"] as? [[String: Any]] ?? []
         XCTAssertEqual(rows.first?["words"] as? String, "click Blue")
-        let controller = DesktopAgentController(screen: NullScreen(), keys: { BuiltinAgentKeys(store: UnsupportedSecretStore()) }, config: { Config() })
+        let controller = makeController()
         XCTAssertEqual(controller.benchState()["cardText"] as? String, "")
     }
 
@@ -253,7 +260,7 @@ final class BenchDesktopRoutesTests: XCTestCase {
     }
 
     func testTheKeyIsNotInTheStateRoute() {
-        let controller = DesktopAgentController(screen: NullScreen(), keys: { BuiltinAgentKeys(store: UnsupportedSecretStore()) }, config: { Config() })
+        let controller = makeController()
         let state = controller.benchState()
         for key in ["modeOn", "running", "listening", "flame", "flameAtHome", "card", "chip", "effort"] { XCTAssertNotNil(state[key], key) }
         XCTAssertFalse(String(describing: state).contains("sk-ant"))
