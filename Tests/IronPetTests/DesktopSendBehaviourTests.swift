@@ -131,12 +131,12 @@ final class DesktopSendBehaviourTests: XCTestCase {
         XCTAssertEqual(returns, 1)
     }
 
-    func testTheQuestionLeavesARowWithTheFieldItsClassAndWhetherADateFieldWasFound() async {
+    func testOnlyACalendarQuestionLeavesTheDiagnosisRow() async {
         draft("see you at six")
         _ = await screen.readTree()
         _ = await run("key", ["combo": "return"])
-        let row = rows.first { $0.action == "send guard asked" }
-        XCTAssertEqual(row?.note, "field role TextField, class compose field, date field found: no")
+        XCTAssertNil(rows.first { $0.action == "send guard asked" }, "a chat asks as before and adds no row")
+        XCTAssertEqual(rows.map(\.action), ["key return"])
     }
 
     func testADeclinedQuestionSendsNothing() async {

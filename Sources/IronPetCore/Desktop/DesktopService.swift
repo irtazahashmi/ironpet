@@ -890,7 +890,7 @@ package final class DesktopService: @unchecked Sendable {
         }
         if target == nil, let element { target = deps.ax.attributes(of: element) }
         let review = DesktopSendGuard.review(move: move, app: app, ownBundleId: deps.ownBundleId, windowTitle: title, root: root, target: target, payload: payload)
-        if let review, !review.diagnosis.isEmpty {
+        if let review, !review.diagnosis.isEmpty, CaptureAppKinds.isCalendar(app.bundleId) {
             // The question goes to the user; this row tells the Helper log what the guard saw (bench test 9: Return in a Calendar field asked).
             emit(DesktopActionRecord(at: deps.now(), app: app.name, window: title, role: target?.role ?? "", name: "", action: "send guard asked",
                                      outcome: .declined, note: review.diagnosis))
