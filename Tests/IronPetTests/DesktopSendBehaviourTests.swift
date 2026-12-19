@@ -16,6 +16,7 @@ final class DesktopSendBehaviourTests: XCTestCase {
     var answer = true
     /// Runs while the question is open, so a test can change the screen the way the user's moments of thinking would.
     var answerHook: (() -> Void)?
+    var rows: [DesktopActionRecord] = []
 
     let compose = FakeEl(AXNode(role: "TextField", title: "Type a message", value: ""), settable: ["AXValue"])
     let sendButton = FakeEl(AXNode(role: "Button", title: "Send"), actions: ["AXPress"])
@@ -34,6 +35,8 @@ final class DesktopSendBehaviourTests: XCTestCase {
         var deps = DesktopService.Dependencies(privacy: CapturePrivacy())
         deps.ax = ax
         deps.enabled = { true }
+        rows = []
+        deps.record = { [unowned self] row in rows.append(row) }
         deps.approve = { [unowned self] approval in
             questions.append(approval.title)
             return answer
@@ -126,6 +129,14 @@ final class DesktopSendBehaviourTests: XCTestCase {
         XCTAssertFalse(result.isError, result.text)
         XCTAssertEqual(questions, ["Send \"see you at six\" to Dana?"])
         XCTAssertEqual(returns, 1)
+    }
+
+    func testTheQuestionLeavesARowWithTheFieldItsClassAndWhetherADateFieldWasFound() async {
+        draft("see you at six")
+        _ = await screen.readTree()
+        _ = await run("key", ["combo": "return"])
+        let row = rows.first { $0.action == "send guard asked" }
+        XCTAssertEqual(row?.note, "field role TextField, class compose field, date field found: no")
     }
 
     func testADeclinedQuestionSendsNothing() async {

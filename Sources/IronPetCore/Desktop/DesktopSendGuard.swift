@@ -32,6 +32,9 @@ package enum DesktopSendGuard {
         package var question: String
         /// Why it asks, for the approval's detail line. It holds no message text, so the activity log can keep it.
         package var reason: String
+        /// For the Helper log: the focused field's role and class and whether the window held a date field, so a refusal in the calendar
+        /// can be told from the tree it saw. It holds no text of the user's.
+        package var diagnosis = ""
     }
 
     static let reason = "it sends a message to a person"
@@ -73,12 +76,15 @@ package enum DesktopSendGuard {
         switch move {
         case .returnKey:
             switch found {
-            case .field(.unknown): asks = !(CaptureAppKinds.isCalendar(app.bundleId) && isEventWithoutInvitees(root))
+            case .field(.unknown): asks = !(CaptureAppKinds.isCalendar(app.bundleId) && isEventWithoutInvitees(editor(in: root, holding: target)))
             case .field(.compose), .control: asks = true
             case .field(.form): asks = false
             // Nothing placed, or a focus the rule cannot read as a field: it may still send, so it asks. Only a plain control that
-            // names nothing about sending is left alone.
-            case .other: asks = target == nil || !quietRoles.contains(target?.role ?? "")
+            // names nothing about sending is left alone. In the calendar, a focus inside an event editor that has date fields and no
+            // invitees saves the event whatever the focus is.
+            case .other:
+                let calendarEditor = CaptureAppKinds.isCalendar(app.bundleId) && isEventWithoutInvitees(editor(in: root, holding: target))
+                asks = !calendarEditor && (target == nil || !quietRoles.contains(target?.role ?? ""))
             }
         case .mailSend:
             asks = kind == .mail
@@ -109,7 +115,36 @@ package enum DesktopSendGuard {
             text = drafted
         }
         let who = recipient(root: root, target: target, kind: kind, windowTitle: windowTitle, appName: app.name)
-        return Review(question: question(text: text, recipient: who, reaction: reaction), reason: reason)
+        var asked = Review(question: question(text: text, recipient: who, reaction: reaction), reason: reason)
+        asked.diagnosis = diagnosis(found: found, target: target, root: editor(in: root, holding: target))
+        return asked
+    }
+
+    private static func diagnosis(found: Class, target: AXNode?, root: AXNode?) -> String {
+        let named: String
+        switch found {
+        case .control(.send): named = "send control"
+        case .control(.reaction): named = "reaction control"
+        case .field(.compose): named = "compose field"
+        case .field(.form): named = "form field"
+        case .field(.unknown): named = "unplaced field"
+        case .other: named = "not a field"
+        }
+        let dates = root.map { nodes($0).contains { $0.role == "DateTimeArea" } } ?? false
+        return "field role \(target?.role ?? "none"), class \(named), date field found: \(dates ? "yes" : "no")"
+    }
+
+    /// The part of the window that holds `target` and has date fields: the popover, sheet or window of an event editor. The whole root
+    /// when the target is unknown or no part around it has date fields.
+    static func editor(in root: AXNode?, holding target: AXNode?) -> AXNode? {
+        guard let root, let target else { return root }
+        func path(_ node: AXNode) -> [AXNode]? {
+            if node == target { return [node] }
+            for child in node.children { if let found = path(child) { return [node] + found } }
+            return nil
+        }
+        guard let chain = path(root) else { return root }
+        return chain.reversed().first { nodes($0).contains { $0.role == "DateTimeArea" } } ?? root
     }
 
     /// In the system calendar, a window that holds date or time fields and no invitees is an entry, a form: Return in its unnamed title field

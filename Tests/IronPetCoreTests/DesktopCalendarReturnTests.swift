@@ -58,6 +58,38 @@ final class DesktopCalendarReturnTests: XCTestCase {
         XCTAssertNotNil(review(.returnKey, in: tree, app: calendarApp))
     }
 
+    // CHANGE53: bench test 9, round 3b: Return in a Calendar field the rule could not place held the save.
+    private func review(_ move: DesktopSendGuard.Move, root: AXNode, target: AXNode) -> DesktopSendGuard.Review? {
+        DesktopSendGuard.review(move: move, app: calendarApp, ownBundleId: "com.ironpet.app", windowTitle: root.title ?? "", root: root, target: target)
+    }
+
+    func testReturnOnAFocusTheRuleCannotPlaceInACalendarEditorDoesNotAsk() {
+        var focus = AXNode(role: "StaticText", value: "Lunch")
+        focus.focused = true
+        let editor = AXNode(role: "Window", title: "Event", children: [focus, AXNode(role: "DateTimeArea", value: "11:00"), AXNode(role: "DateTimeArea", value: "12:00")])
+        XCTAssertNil(review(.returnKey, root: editor, target: focus))
+    }
+
+    func testTheEditorIsTheOnePopoverOrSheetThatHoldsTheFieldNotTheWholeWindow() {
+        var field = AXNode(role: "TextField", title: "Location", value: "Room 4")
+        field.focused = true
+        let popover = AXNode(role: "Popover", children: [field, AXNode(role: "DateTimeArea", value: "11:00")])
+        let sidebar = AXNode(role: "Group", children: [AXNode(role: "StaticText", value: "Invitees: Nora")])
+        let window = AXNode(role: "Window", title: "Calendar", children: [sidebar, popover])
+        XCTAssertNil(review(.returnKey, root: window, target: field), "an invitee elsewhere in the window is not in this editor")
+        var inside = popover
+        inside.children.append(AXNode(role: "StaticText", value: "Invitees: Nora"))
+        XCTAssertNotNil(review(.returnKey, root: AXNode(role: "Window", title: "Calendar", children: [inside]), target: field), "an invitee in this editor asks")
+    }
+
+    func testTheSendGuardNamesTheFieldItsClassAndTheDateFieldInItsDiagnosis() {
+        var focus = AXNode(role: "TextField", title: "Compose message", value: "hi")
+        focus.focused = true
+        let tree = AXNode(role: "Window", title: "Event", children: [focus, AXNode(role: "DateTimeArea", value: "11:00")])
+        let asked = review(.returnKey, root: tree, target: focus)
+        XCTAssertEqual(asked?.diagnosis, "field role TextField, class compose field, date field found: yes")
+    }
+
     func testCommandReturnAndTheSendButtonAreUnchanged() {
         let send = AXNode(role: "Button", title: "Send")
         let tree = entry(extra: [send])
