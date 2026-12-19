@@ -71,6 +71,8 @@ bundle_strict_probe() {
   while kill -0 "$pid" 2>/dev/null; do
     if [ "$waited" -ge "$limit" ]; then
       kill "$pid" 2>/dev/null || true
+      # Reap it here, with the shell's own notice ("Terminated: 15" on some bash versions) sent away, so the message below is the only line.
+      { wait "$pid"; } 2>/dev/null || true
       rm -rf "$dir"
       echo "$KEYCHAIN_LOCKED_MESSAGE" >&2
       return 4
