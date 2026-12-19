@@ -1008,6 +1008,7 @@ impl OnboardingModel {
 pub enum SettingsTab {
     #[default]
     General,
+    Permissions,
     Memory,
     Inbox,
     Prompts,
@@ -1023,8 +1024,9 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 13] = [
+    pub const ALL: [SettingsTab; 14] = [
         Self::General,
+        Self::Permissions,
         Self::Memory,
         Self::Inbox,
         Self::Prompts,
@@ -1042,6 +1044,7 @@ impl SettingsTab {
     pub fn label(self) -> &'static str {
         match self {
             Self::General => "General",
+            Self::Permissions => "Permissions",
             Self::Memory => "Memory",
             Self::Inbox => "Inbox",
             Self::Prompts => "Prompts",
@@ -1061,6 +1064,7 @@ impl SettingsTab {
     pub fn icon(self) -> &'static str {
         match self {
             Self::General => "icons/settings.svg",
+            Self::Permissions => "icons/shield-check.svg",
             Self::Memory => "icons/memory.svg",
             Self::Inbox => "icons/tray.svg",
             Self::Prompts => "icons/bubble.svg",
@@ -1610,7 +1614,7 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "General", "Memory", "Inbox", "Prompts", "Writing style", "Automations", "Integrations", "Connections",
+                "General", "Permissions", "Memory", "Inbox", "Prompts", "Writing style", "Automations", "Integrations", "Connections",
                 "Voice", "Meetings", "Usage", "Screen", "Devices"
             ]
         );

@@ -643,6 +643,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         api.voice.transcoder = platform.audio
         // The settings model needs the API (through the Telegram bridge), so it is wired here and not in `wirePlatform`.
         settingsModel.platform = platform
+        api.attach(permissionsFrom: platform)
+        settingsModel.permissions = api.permissions
         settingsModel.composio = composio
         pet.chatModel = chatModel
         pet.meetingsAPI = api.meetings

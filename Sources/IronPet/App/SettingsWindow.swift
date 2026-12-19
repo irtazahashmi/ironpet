@@ -69,9 +69,19 @@ final class SettingsModel: ObservableObject {
     let telegram: TelegramBridge
     /// The remote API, set once the app has built it.
     var remote: RemoteController?
+    /// Settings → Permissions, built with the platform. Nil in preview renders that set none.
+    var permissions: PermissionsAPI?
+    /// The permission row the Permissions page scrolls to, then clears. Set it through `showPermission`.
+    @Published var permissionFocus: SystemPermission?
     /// The selected page's tag, kept so the window reopens on it. Tests set it to screenshot a page.
     @Published var tab = UserDefaults.standard.string(forKey: "settingsTab").flatMap { SettingsView.page($0)?.tag } ?? "general" {
         didSet { UserDefaults.standard.set(tab, forKey: "settingsTab") }
+    }
+
+    /// Opens the Permissions page on this permission's row.
+    func showPermission(_ permission: SystemPermission) {
+        tab = "permissions"
+        permissionFocus = permission
     }
 
     init(actions: Actions, announcer: Announcer, telegram: TelegramBridge) {
@@ -198,6 +208,7 @@ struct SettingsView: View {
 
     static let pages = [
         Page(tag: "general", title: "General", symbol: SharedSymbols.settings),
+        Page(tag: "permissions", title: "Permissions", symbol: "lock.shield"),
         Page(tag: "memory", title: "Memory", symbol: SharedSymbols.memory),
         Page(tag: "inbox", title: "Inbox", symbol: "tray"),
         Page(tag: "prompts", title: "Prompts", symbol: "text.bubble"),
@@ -264,6 +275,7 @@ struct SettingsView: View {
 
     @ViewBuilder private var content: some View {
         switch model.tab {
+        case "permissions": PermissionsSettings(model: model)
         case "memory": MemorySettings(model: model)
         case "inbox": InboxSettings(model: model)
         case "prompts": PromptsSettings(model: model)

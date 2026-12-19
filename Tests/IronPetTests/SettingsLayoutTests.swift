@@ -28,4 +28,22 @@ final class SettingsLayoutTests: XCTestCase {
         XCTAssertTrue(window.styleMask.contains(NSWindow.StyleMask.fullSizeContentView))
         XCTAssertEqual(window.title, "Settings")
     }
+
+    func testPermissionsIsTheSecondPage() {
+        XCTAssertEqual(SettingsView.pages.prefix(2).map(\.tag), ["general", "permissions"])
+        XCTAssertEqual(SettingsView.page("permissions")?.title, "Permissions")
+    }
+
+    @MainActor func testShowPermissionSelectsThePermissionsPageAndTheRow() {
+        let saved = UserDefaults.standard.string(forKey: "settingsTab")
+        defer { UserDefaults.standard.set(saved, forKey: "settingsTab") }
+        let telegram = TelegramBridge(
+            client: TelegramAPI(token: { nil }), host: ChatAPI(session: ChatSession(restore: false)), tokens: MemoryTokenStore(),
+            storage: .init(users: { [] }, add: { _ in }, remove: { _ in }, offset: { 0 }, setOffset: { _ in }))
+        let model = SettingsModel(actions: .init(suspendHotKeys: { _ in }, buildPet: { _ in }),
+                                  announcer: Announcer(notifier: Notifier()), telegram: telegram)
+        model.showPermission(.microphone)
+        XCTAssertEqual(model.tab, "permissions")
+        XCTAssertEqual(model.permissionFocus, .microphone)
+    }
 }

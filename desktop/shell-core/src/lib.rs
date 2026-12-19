@@ -33,6 +33,7 @@ pub mod onboarding_steps;
 pub mod pages;
 pub mod pet_records;
 pub mod pairing;
+pub mod permissions;
 pub mod prompts;
 pub mod qr;
 pub mod screen;

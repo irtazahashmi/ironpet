@@ -640,6 +640,11 @@ enum PreviewRenderer {
             render(HelperLogView(model: HelperLogModel(rows: logRows)).frame(width: 640, height: 520).panel(), to: dir, "helper-log" + suffix, scheme: scheme)
             render(HelperLogView(model: HelperLogModel()).frame(width: 640, height: 240).panel(), to: dir, "helper-log-empty" + suffix, scheme: scheme)
         }
+        // Settings → Permissions with one permission in each state.
+        settingsModel.permissions = PermissionsAPI(probe: SamplePermissionProbe(), opener: UnsupportedURLOpener(), appInfo: UnsupportedAppInfo())
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(PermissionsSettings(model: settingsModel).frame(width: 560, height: 760).panel(), to: dir, "settings-permissions" + suffix, scheme: scheme)
+        }
         // The whole Settings window over the chat background.
         ConfigStore.shared.usePreview(patterned)
         for tab in ["general", "screen", "writing", "desktop"] {
@@ -2568,4 +2573,21 @@ private struct PreviewSessionClient: RemoteSessionClient {
     func openChat(etag: String?, agentId: String?) async throws -> ChatRead { .notModified }
     func stop(agentId: String?) async throws {}
     func image(_ image: SyncedImage) async throws -> Data { throw ClientError.timedOut }
+}
+
+/// Sample statuses for the Permissions preview: one in each state, and Automation with iTerm2 closed.
+private struct SamplePermissionProbe: PermissionProbe {
+    func isApplicable(_ permission: SystemPermission) -> Bool { true }
+    func status(_ permission: SystemPermission) async -> PermissionStatus {
+        switch permission {
+        case .accessibility: .granted
+        case .screenRecording: .denied
+        case .microphone: .notDetermined
+        case .inputMonitoring: .restricted
+        case .notifications: .granted
+        case .calendars: .denied
+        case .automationITerm: .unavailable
+        }
+    }
+    func request(_ permission: SystemPermission) async {}
 }
