@@ -9,6 +9,10 @@ The Linux app is the same desktop shell as the [Windows app](/docs/windows/), bu
 
 Nobody has run the Linux app on a real desktop yet. KDE, GNOME with the AppIndicator extension, and X11 and Wayland sessions are all untested. The app builds and its tests pass on a Linux server in CI, and that is all that has been checked.
 
+## Permissions
+
+Settings > Permissions says that Linux asks ironpet for no permissions. On Wayland it adds that dictated text cannot be pasted into other apps and stays on the clipboard.
+
 ## Tray
 
 The app shows a tray icon through StatusNotifierItem, the protocol that AppIndicator also uses. The icon is a blue circle. Its menu has the same entries as on Windows:

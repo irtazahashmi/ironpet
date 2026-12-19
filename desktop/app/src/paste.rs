@@ -107,6 +107,39 @@ fn send_paste() -> bool {
     false
 }
 
+/// Reads whether this program may post keys, for the Permissions page. Only a Mac asks for that.
+pub fn accessibility_probe() -> Option<fn() -> bool> {
+    #[cfg(target_os = "macos")]
+    {
+        #[link(name = "ApplicationServices", kind = "framework")]
+        extern "C" {
+            fn AXIsProcessTrusted() -> bool;
+        }
+        fn trusted() -> bool {
+            // SAFETY: a documented ApplicationServices call with no arguments.
+            unsafe { AXIsProcessTrusted() }
+        }
+        Some(trusted)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
+}
+
+/// Opens a system Settings page by its address: `ms-settings:` on Windows, the System Settings pane on a Mac.
+pub fn open_system_settings(url: &str) {
+    #[cfg(windows)]
+    // Not `cmd /C start`, as in `open_in_browser`: cmd would read `&` and `%VAR%` in an address as commands.
+    let _ = std::process::Command::new("rundll32")
+        .args(["url.dll,FileProtocolHandler", url])
+        .spawn();
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let _ = url;
+}
+
 /// What the Dictation row of Settings says about pasting on this system, or `None` where it needs no remark.
 pub fn row_note() -> Option<&'static str> {
     #[cfg(windows)]
