@@ -209,6 +209,15 @@ final class DesktopPermissionPromptRuleTests: XCTestCase {
     // S732: slowness on a long list is a product problem, so the prompt names the fast routes.
     static let farRowRule = "- To reach a row far down a long list, use its search field if it has one; else press End or Home, or send many page keys in one key call with sequence, then read the rows. Do not page one screen per turn."
 
+    // S733 to S737: a move of an event changed its end time in bench test 9.
+    static let onlyAskedRule = "- Change only what the user asked for. When you move an event or item to a new time, keep its length unless the user says otherwise."
+
+    func testThePromptCarriesTheChangeOnlyWhatWasAskedRuleAndTheSkillInShort() {
+        for effort in [false, true] { XCTAssertTrue(DesktopAgentPrompt.system(effort: effort).contains(Self.onlyAskedRule), "effort \(effort)") }
+        let skill = BundledSkills.named("ironpet-desktop")?.content ?? ""
+        XCTAssertTrue(skill.contains("keep its length unless the user says otherwise"))
+    }
+
     func testThePromptCarriesTheFarRowRuleAfterTheListRuleAndTheSkillInShort() {
         for effort in [false, true] {
             let prompt = DesktopAgentPrompt.system(effort: effort)
