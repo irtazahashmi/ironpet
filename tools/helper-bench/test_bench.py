@@ -359,6 +359,9 @@ class RunnerTests(unittest.TestCase):
             self.runner.run_test(BY_ID[1], 1)
         self.assertEqual((raised.exception.code, raised.exception.message), (8, "front app is Terminal, not a bench app"))
 
+    def test_the_bench_copy_of_the_app_in_front_is_a_bench_app(self):  # S654
+        self.assertIn("IronPet Bench", bench.BENCH_APPS)
+
     def test_a_lost_grant_or_a_changed_signature_exits_3_before_any_test(self):  # S653
         self.live.app.grants = dict(self.live.app.grants, screen=False)
         with self.assertRaises(bench.RunStop) as raised:
@@ -515,6 +518,15 @@ class RequirementTests(unittest.TestCase):
         self.assertTrue(self.live(line, "Executable=/x\n").requirement_ok())  # this macOS writes it to stdout
         self.assertTrue(self.live("", "Executable=/x\n" + line).requirement_ok())
         self.assertFalse(self.live("designated => identifier \"other\"\n", "").requirement_ok())
+
+
+class FrontAppTests(unittest.TestCase):
+    def test_the_name_is_read_from_the_old_and_the_macos_27_lsappinfo_layouts(self):  # S654
+        new = '"IronPet Bench" ASN:0x0-0x5f83f7e: (in front) \n    bundleID=[ NULL ] \n    bundle path=[ NULL ] \n'
+        old = '"LSDisplayName"="Google Chrome" \n'
+        self.assertEqual(bench_live.front_name(new), "IronPet Bench")
+        self.assertEqual(bench_live.front_name(old), "Google Chrome")
+        self.assertIsNone(bench_live.front_name(""))
 
 
 class VoiceListTests(unittest.TestCase):

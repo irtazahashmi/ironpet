@@ -50,6 +50,14 @@ def read_env_file(path):
     return values
 
 
+def front_name(text):
+    """The app name in `lsappinfo info -only name <asn>`: `"LSDisplayName"="Name"` before macOS 27, `"Name" ASN:... (in front)` on it."""
+    first = text.strip().splitlines()[0] if text.strip() else ""
+    if first.startswith('"') and " ASN:" in first:
+        return first[1:first.index('" ASN:')] or None
+    return first.partition("=")[2].strip().strip('"') or None
+
+
 class LiveApp:
     """The bench copy of the app. Every call goes to 127.0.0.1 on the port the app wrote to its root."""
 
@@ -110,8 +118,8 @@ class Live:
 
     def front_app(self):
         asn = self.run(["lsappinfo", "front"]).stdout.strip()
-        info = self.run(["lsappinfo", "info", "-only", "name", asn]).stdout.strip() if asn else ""
-        return info.partition("=")[2].strip().strip('"') or None
+        info = self.run(["lsappinfo", "info", "-only", "name", asn]).stdout if asn else ""
+        return front_name(info)
 
     def display_size(self):
         script = 'ObjC.import("CoreGraphics"); var d = $.CGMainDisplayID(); $.CGDisplayPixelsWide(d) + "," + $.CGDisplayPixelsHigh(d)'

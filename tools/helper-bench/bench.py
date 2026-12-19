@@ -28,7 +28,7 @@ from bench_preflight import (EXIT_ENVIRONMENT, EXIT_FAILED, EXIT_GRANT, EXIT_LOC
                              LOCK_MESSAGE, GRANT_MESSAGE)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-BENCH_APPS = ("Bench Fixture", "BenchFixture", "Google Chrome", "Calendar")
+BENCH_APPS = ("Bench Fixture", "BenchFixture", "IronPet Bench", "Google Chrome", "Calendar")
 
 
 class RunStop(Exception):
