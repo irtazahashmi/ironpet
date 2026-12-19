@@ -491,6 +491,17 @@ class RunnerTests(unittest.TestCase):
         self.assertIn(("act", "esc"), self.live.app.calls)
         self.assertEqual(result["score"], "pass")
 
+    def test_the_result_keeps_the_stop_timings_for_the_report(self):
+        self.live.app.running_polls = 40
+        self.live.fixture = {"longSteps": [1]}
+        original = self.live.app.state
+        self.live.app.state = lambda: dict(original(), running=not any(c == ("act", "esc") for c in self.live.app.calls))
+        result = self.runner.run_test(BY_ID[25], 1)
+        self.assertEqual(result["timings"]["running_at_stop"], True)
+        self.assertEqual(result["timings"]["steps_after_idle"], 0)
+        self.assertIn("idle_after_s", result["timings"])
+        self.assertNotIn("request", json.dumps(result))
+
     def test_test_25_does_not_pass_when_the_task_was_already_over_at_the_stop(self):  # S713
         self.live.fixture = {"longSteps": [1]}
         self.live.app.running_polls = 0  # never running: nothing was left to stop

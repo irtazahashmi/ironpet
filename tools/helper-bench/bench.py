@@ -240,6 +240,13 @@ class Runner:
             self.ledger.settle(index, cost, outcome, now=self.live.now())
         result = {"test": task["id"], "group": task["group"], "score": outcome, "round": round_no, "cost": cost,
                   "seconds": None if window is None else round(window[1] - window[0], 1), "effort": (observed.get("state") or {}).get("effort")}
+        timings = {key: observed[key] for key in ("idle_after_s", "running_at_stop", "steps_after_idle", "steps_at_stop", "heard_after_s",
+                                                  "stopped_after_s", "timed_out", "over_cap") if key in observed}
+        if "after_stop" in observed:
+            after = observed["after_stop"] or {}
+            timings["after_stop"] = {key: after.get(key) for key in ("running", "listening", "flame", "flameAtHome", "card")}
+        if timings:
+            result["timings"] = timings
         self.results.append(result)
         self.out(f"test {task['id']:>2}: {outcome}" + ("" if cost is None else f"  ${cost:.2f}"))
         if locked:
