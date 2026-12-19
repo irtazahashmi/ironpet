@@ -1659,11 +1659,18 @@ package final class DesktopAgent {
     /// model is told, so it does not report the action as done. A turn with another action is left alone: that action may be what changed it.
     /// Feeds the repeat guard after a turn. A click_at after which the picture and the tree stayed the same had no effect. A turn with an
     /// acting call other than those that failed to do anything, after which the picture changed, lifts the guard: a repeat may work now.
+    /// A tree with this many lines is a list or a page whose text moves when it scrolls.
+    private static let longTreeLines = 12
+
     private func noteRepeats(_ calls: [DesktopToolCall], pictureChanged: Bool?, tree: String) {
         let acting = calls
         if !acting.isEmpty, pictureChanged == true || tree != lastTreeShown { endGuard.screenChanged() }
         if let pictureChanged, !pictureChanged, tree == lastTreeShown {
             for call in acting where ["click_at", "key", "scroll"].contains(call.name) { repeatGuard.noteNoEffect(call) }
+        } else if pictureChanged == true, tree == lastTreeShown, tree.split(separator: "\n").count >= Self.longTreeLines {
+            // The picture is the whole display, so a clock or another window changes it on its own. A list of this length that reads the
+            // same after a scroll or a key did not move, whatever the picture says.
+            for call in acting where ["key", "scroll"].contains(call.name) { repeatGuard.noteNoEffect(call) }
         } else if pictureChanged == true, !acting.contains(where: { $0.name == "drag" }) {
             repeatGuard.screenChanged()
         }

@@ -43,6 +43,19 @@ final class DesktopRepeatGuardAgentTests: XCTestCase {
         XCTAssertTrue(logged.contains { $0.hasPrefix("Refused a repeat of a drag that had no effect (") }, "\(logged)")
     }
 
+    /// Benchmark test 4: the whole-display picture never held still (a clock, other windows), so the repeat of a page down that left a
+    /// 30-line list as it was never counted as a miss. A long tree that did not change is enough.
+    func testKeysThatLeftALongTreeUnchangedAreRefusedEvenWhenTheDisplayPictureKeptChanging() async {
+        screen.treeOverride = DesktopTree(text: (1...30).map { "[\($0)] button \"Item \($0)\" 10,\($0)" }.joined(separator: "\n"), count: 30)
+        let a = DesktopPixelPrint(width: 1, height: 1, cells: [1]), b = DesktopPixelPrint(width: 1, height: 1, cells: [9])
+        screen.settleResult = DesktopSettle.Result(outcome: .settled(after: 0.5), first: a, last: b, elapsed: 0.5)
+        let pages = call("key", ["sequence": Array(repeating: "pagedown", count: 20)])
+        provider = FakeProvider([[pages], [pages], [pages], [call("done", ["summary": "Could not scroll."])]])
+        _ = await agent.run(transcript: "click item 87", timing: DesktopTiming())
+        XCTAssertEqual(screen.performed.filter { $0.name == "key" }.count, 2, "the third identical sequence never ran")
+        XCTAssertTrue(logged.contains { $0.hasPrefix("Refused a repeat of key presses that had no effect") }, "\(logged)")
+    }
+
     func testADragWithOtherPointsRunsAfterANoEffectDrag() async {
         screen.result = { call in
             call.name == "drag" ? DesktopToolResult(text: "error: " + DesktopDragCheck.noEffectText, isError: true) : DesktopToolResult(text: "ok", how: "fake")
