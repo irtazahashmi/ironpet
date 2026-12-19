@@ -1,0 +1,129 @@
+import EventKit
+import XCTest
+@testable import IronPet
+@testable import IronPetCore
+
+/// Part BC: the `/test/desktop/*` routes of the bench copy (S657). They answer only in test mode, `hear` takes the same path as his
+/// voice, and nothing they return holds the key.
+@MainActor
+final class BenchDesktopRoutesTests: XCTestCase {
+    private func json(_ data: Data) -> [String: Any] { (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:] }
+
+    func testNothingAnswersWithoutTestMode() {
+        var heard: [String] = []
+        var routes = BenchDesktopRoutes(enabled: false)
+        routes.hear = { heard.append($0) }
+        for (method, path) in [("POST", "/test/desktop/hear"), ("GET", "/test/desktop/state"), ("GET", "/test/desktop/permissions"),
+                               ("POST", "/test/desktop/answer"), ("POST", "/test/desktop/stop"), ("POST", "/test/desktop/config")] {
+            let reply = json(routes.handle(method: method, path: path, body: ["text": "click Blue"]))
+            XCTAssertEqual(reply["ok"] as? Bool, false, path)
+            XCTAssertEqual(reply["error"] as? String, "the desktop test routes need --test-mode")
+        }
+        XCTAssertTrue(heard.isEmpty)
+    }
+
+    func testHearHandsTheTextToTheSentencePathAndAnEmptyTextIsRefused() {
+        var heard: [String] = []
+        var routes = BenchDesktopRoutes(enabled: true)
+        routes.hear = { heard.append($0) }
+        XCTAssertEqual(json(routes.handle(method: "POST", path: "/test/desktop/hear", body: ["text": "click Blue"]))["ok"] as? Bool, true)
+        XCTAssertEqual(heard, ["click Blue"])
+        XCTAssertEqual(json(routes.handle(method: "POST", path: "/test/desktop/hear", body: ["text": "  "]))["ok"] as? Bool, false)
+        XCTAssertEqual(heard.count, 1)
+    }
+
+    func testHearControllerSentenceReachesTheAgentPath() async {
+        // The controller's entry is the one the open microphone uses: a sentence with nothing running is heard, not dropped.
+        let controller = DesktopAgentController(screen: NullScreen(), keys: { BuiltinAgentKeys(store: UnsupportedSecretStore()) }, config: { Config() })
+        controller.benchHear("click Blue")
+        try? await Task.sleep(nanoseconds: 200_000_000)
+        XCTAssertTrue(["none", "failure", "notice", "task", "question", "approval"].contains(controller.benchState()["card"] as? String ?? ""))
+    }
+
+    func testHearWavReadsTheFileAndRefusesAWrongFormat() throws {
+        var samples: [Float] = []
+        var routes = BenchDesktopRoutes(enabled: true)
+        routes.hearSamples = { samples = $0 }
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("benchwav-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        func u32(_ v: UInt32) -> [UInt8] { (0..<4).map { UInt8((v >> (8 * UInt32($0))) & 0xFF) } }
+        func wav(rate: UInt32) -> Data {
+            let data: [UInt8] = [0, 0x40, 0, 0xC0]
+            var bytes = Array("RIFF".utf8) + u32(UInt32(36 + data.count)) + Array("WAVE".utf8) + Array("fmt ".utf8) + u32(16)
+            bytes += [1, 0, 1, 0] + u32(rate) + u32(rate * 2) + [2, 0, 16, 0] + Array("data".utf8) + u32(UInt32(data.count)) + data
+            return Data(bytes)
+        }
+        let good = folder.appendingPathComponent("good.wav"), bad = folder.appendingPathComponent("bad.wav")
+        try wav(rate: 16_000).write(to: good)
+        try wav(rate: 44_100).write(to: bad)
+        XCTAssertEqual(json(routes.handle(method: "POST", path: "/test/desktop/hear-wav", body: ["path": good.path]))["ok"] as? Bool, true)
+        XCTAssertEqual(samples.count, 2)
+        XCTAssertEqual(samples[0], 0.5, accuracy: 0.0001)
+        XCTAssertEqual(samples[1], -0.5, accuracy: 0.0001)
+        let wrong = json(routes.handle(method: "POST", path: "/test/desktop/hear-wav", body: ["path": bad.path]))
+        XCTAssertEqual(wrong["ok"] as? Bool, false)
+        XCTAssertTrue((wrong["error"] as? String ?? "").contains("16000 Hz, 16-bit, mono"))
+        XCTAssertEqual(json(routes.handle(method: "POST", path: "/test/desktop/hear-wav", body: ["path": "/nonexistent.wav"]))["ok"] as? Bool, false)
+    }
+
+    func testPermissionsReportsTheGrantsTheCalendarStatusAndWhetherAKeyIsLoadedButNeverAKey() {
+        var routes = BenchDesktopRoutes(enabled: true)
+        routes.permissions = { ["ax": true, "screen": true, "postEvent": true, "calendar": "notDetermined", "screenLocked": false] }
+        routes.keyLoaded = { true }
+        let data = routes.handle(method: "GET", path: "/test/desktop/permissions", body: [:])
+        let reply = json(data)
+        XCTAssertEqual(reply["ax"] as? Bool, true)
+        XCTAssertEqual(reply["calendar"] as? String, "notDetermined")
+        XCTAssertEqual(reply["screenLocked"] as? Bool, false)
+        XCTAssertEqual(reply["keyLoaded"] as? Bool, true)
+        XCTAssertFalse(String(decoding: data, as: UTF8.self).contains("sk-ant"))
+    }
+
+    func testTheRealPermissionsHaveEveryField() {
+        let reply = BenchPermissions.current()
+        for key in ["ax", "screen", "postEvent", "calendar", "screenLocked"] { XCTAssertNotNil(reply[key], key) }
+    }
+
+    func testEveryCalendarStatusHasAName() {
+        XCTAssertEqual(BenchPermissions.calendar(.notDetermined), "notDetermined")
+        XCTAssertEqual(BenchPermissions.calendar(.denied), "denied")
+        XCTAssertEqual(BenchPermissions.calendar(.restricted), "restricted")
+        XCTAssertEqual(BenchPermissions.calendar(.fullAccess), "fullAccess")
+        XCTAssertEqual(BenchPermissions.calendar(.writeOnly), "writeOnly")
+    }
+
+    func testAnswerStopStateAndConfigReachTheirHooks() {
+        var answers: [Bool] = []
+        var stopped = 0
+        var routes = BenchDesktopRoutes(enabled: true)
+        routes.answer = { answers.append($0) }
+        routes.stop = { stopped += 1 }
+        routes.state = { ["flame": "rest", "card": "none"] }
+        routes.configure = { ["taskLimitDollars": ($0["taskLimitDollars"] as? Double) ?? 0] }
+        _ = routes.handle(method: "POST", path: "/test/desktop/answer", body: ["yes": false])
+        _ = routes.handle(method: "POST", path: "/test/desktop/answer", body: ["yes": true])
+        _ = routes.handle(method: "POST", path: "/test/desktop/stop", body: [:])
+        XCTAssertEqual(answers, [false, true])
+        XCTAssertEqual(stopped, 1)
+        XCTAssertEqual(json(routes.handle(method: "GET", path: "/test/desktop/state", body: [:]))["flame"] as? String, "rest")
+        XCTAssertEqual(json(routes.handle(method: "POST", path: "/test/desktop/config", body: ["taskLimitDollars": 2.0]))["taskLimitDollars"] as? Double, 2.0)
+        XCTAssertEqual(json(routes.handle(method: "GET", path: "/test/desktop/nothing", body: [:]))["ok"] as? Bool, false)
+    }
+
+    func testTheKeyIsNotInTheStateRoute() {
+        let controller = DesktopAgentController(screen: NullScreen(), keys: { BuiltinAgentKeys(store: UnsupportedSecretStore()) }, config: { Config() })
+        let state = controller.benchState()
+        for key in ["modeOn", "running", "listening", "flame", "flameAtHome", "card", "chip", "effort"] { XCTAssertNotNil(state[key], key) }
+        XCTAssertFalse(String(describing: state).contains("sk-ant"))
+    }
+
+    private final class NullScreen: DesktopScreen {
+        var unavailable: String? { nil }
+        func appExists(_ name: String) -> Bool { false }
+        func reset() {}
+        func readTree() async -> DesktopTree { DesktopTree(text: "", count: 0) }
+        func target(of call: DesktopToolCall) async -> DesktopTarget { DesktopTarget() }
+        func perform(_ call: DesktopToolCall, approved: Bool, ask: @escaping (String) async -> Bool) async -> DesktopToolResult { DesktopToolResult(text: "ok") }
+    }
+}

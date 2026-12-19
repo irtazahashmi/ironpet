@@ -162,6 +162,8 @@ package final class DesktopAgent {
     package var effortSettings: () -> (start: DesktopEffortLevel, max: DesktopEffortLevel) = { (.low, .high) }
     /// The effort of the request that runs: the level in force, what was sent and why it is what it is.
     private var effort = DesktopEffort(start: .low, max: .high, support: .none)
+    /// The level in force now, for the bench's state route.
+    package var currentEffort: DesktopEffortLevel { effort.current }
     /// Called when the steps change, with the line for the pill's title ("3 of 8: butter"), or nil when there is none.
     package var onSteps: (String?) -> Void = { _ in }
     /// Called with what a `capture` took (a small picture and a line), with a "Not captured: <reason>" line when a privacy rule refused it,

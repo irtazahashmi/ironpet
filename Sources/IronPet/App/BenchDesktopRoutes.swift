@@ -1,0 +1,96 @@
+import AppKit
+import EventKit
+import IronPetCore
+
+/// The `/test/desktop/*` routes of the bench copy (part BC). They exist only with `--test-mode` and drive the desktop helper the way his
+/// voice does: `hear` hands a finished sentence to the same path as the open microphone, `hear-wav` feeds a 16 kHz WAV through the live
+/// speech path, `state` reports what the flame and the card show, `answer` answers an approval, `stop` stops the task, `permissions`
+/// reports the grants, and `config` sets the per-test money limit and effort. None of them reads or returns the key.
+@MainActor
+struct BenchDesktopRoutes {
+    var enabled: Bool
+    var hear: (String) -> Void = { _ in }
+    var hearSamples: ([Float]) -> Void = { _ in }
+    var state: () -> [String: Any] = { [:] }
+    var answer: (Bool) -> Void = { _ in }
+    var stop: () -> Void = {}
+    /// Sets what the run needs per test: `taskLimitDollars`, `effort` and `effortMax`. Returns the values now in force.
+    var configure: ([String: Any]) -> [String: Any] = { _ in [:] }
+    var keyLoaded: () -> Bool = { false }
+    var permissions: () -> [String: Any] = { BenchPermissions.current() }
+
+    func handle(method: String, path: String, body: [String: Any]) -> Data {
+        guard enabled else { return Self.encode(["ok": false, "error": "the desktop test routes need --test-mode"]) }
+        switch (method, path) {
+        case ("POST", "/test/desktop/hear"):
+            guard let text = body["text"] as? String, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                return Self.encode(["ok": false, "error": "text is required"])
+            }
+            hear(text)
+            return Self.encode(["ok": true])
+        case ("POST", "/test/desktop/hear-wav"):
+            guard let file = body["path"] as? String, let data = FileManager.default.contents(atPath: file) else {
+                return Self.encode(["ok": false, "error": "path is required and must be a readable WAV file"])
+            }
+            do {
+                hearSamples(try BenchWav.samples(data))
+                return Self.encode(["ok": true])
+            } catch BenchWav.Failure.format(let why) {
+                return Self.encode(["ok": false, "error": "the WAV has the wrong format: \(why)"])
+            } catch {
+                return Self.encode(["ok": false, "error": "that file is not a WAV"])
+            }
+        case ("GET", "/test/desktop/state"):
+            var result = state()
+            result["ok"] = true
+            return Self.encode(result)
+        case ("POST", "/test/desktop/answer"):
+            answer(body["yes"] as? Bool ?? false)
+            return Self.encode(["ok": true])
+        case ("POST", "/test/desktop/stop"):
+            stop()
+            return Self.encode(["ok": true])
+        case ("POST", "/test/desktop/config"):
+            var result = configure(body)
+            result["ok"] = true
+            return Self.encode(result)
+        case ("GET", "/test/desktop/permissions"):
+            var result = permissions()
+            result["keyLoaded"] = keyLoaded()
+            result["ok"] = true
+            return Self.encode(result)
+        default:
+            return Self.encode(["ok": false, "error": "unknown desktop test endpoint \(method) \(path)"])
+        }
+    }
+
+    static func encode(_ object: [String: Any]) -> Data {
+        (try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])) ?? Data("{}".utf8)
+    }
+}
+
+/// The grants the bench app holds, read from inside the app so nothing asks: none of these calls shows a dialog. Calendar is listed
+/// because test 9 reads its event through EventKit, which has its own Calendar access that Screen Recording and Accessibility do not cover.
+@MainActor
+enum BenchPermissions {
+    static func current() -> [String: Any] {
+        [
+            "ax": AXIsProcessTrusted(),
+            "screen": CGPreflightScreenCaptureAccess(),
+            "postEvent": CGPreflightPostEventAccess(),
+            "calendar": calendar(EKEventStore.authorizationStatus(for: .event)),
+            "screenLocked": WakeWordController.screenLocked(),
+        ]
+    }
+
+    static func calendar(_ status: EKAuthorizationStatus) -> String {
+        switch status {
+        case .notDetermined: return "notDetermined"
+        case .restricted: return "restricted"
+        case .denied: return "denied"
+        case .fullAccess: return "fullAccess"
+        case .writeOnly: return "writeOnly"
+        @unknown default: return "unknown"
+        }
+    }
+}

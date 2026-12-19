@@ -2188,3 +2188,55 @@ private final class ChatBargeAdapter: DesktopBargeChat {
     func resume() { sharing.voiceCutResumed() }
     func userWordsHeard() { sharing.userWordsHeard(isEcho: false) }
 }
+
+// MARK: The bench's test-mode entries (part BC)
+
+extension DesktopAgentController {
+    /// A finished sentence, handed to the same path as one from the open microphone.
+    func benchHear(_ text: String) { sentence(text, heardAt: Date()) }
+
+    /// The samples of a WAV, fed to a live speech session in place of the microphone, in 100 ms chunks followed by 1.5 s of silence so the
+    /// end of the sentence is found. No microphone is opened and no Microphone grant is needed.
+    func benchHearSamples(_ samples: [Float]) {
+        if live == nil {
+            let session = makeLiveSession()
+            micStart = DesktopMicStart()
+            session.start()
+        }
+        let chunk = 1_600
+        let padded = samples + [Float](repeating: 0, count: 24_000)
+        Task { [weak self] in
+            var at = 0
+            while at < padded.count {
+                guard let session = self?.live else { return }
+                session.feed(Array(padded[at..<min(at + chunk, padded.count)]))
+                at += chunk
+                try? await Task.sleep(nanoseconds: 25_000_000)
+            }
+        }
+    }
+
+    func benchAnswer(_ yes: Bool) { resolve(yes) }
+
+    /// What the bench reads between steps: where the flame is, whether the helper listens, the card, the task and the effort.
+    func benchState() -> [String: Any] {
+        let flameState: String
+        switch flame.state {
+        case .hidden: flameState = "hidden"
+        case .rest: flameState = "rest"
+        case .flying: flameState = "flying"
+        case .at: flameState = "at"
+        case .stayed: flameState = "stayed"
+        }
+        return [
+            "modeOn": model.modeOn,
+            "running": agent.isRunning,
+            "listening": model.mode == .listening,
+            "flame": flameState,
+            "flameAtHome": flameState == "rest",
+            "card": model.card.map { String(describing: $0.kind) } ?? "none",
+            "chip": agent.currentTask != nil,
+            "effort": agent.currentEffort.rawValue,
+        ]
+    }
+}

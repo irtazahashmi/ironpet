@@ -319,6 +319,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Resolving the login-shell PATH runs the user's shell, so do it before the first chat needs it.
         LoginShell.prepare(spawner: platform.processes)
         BuiltinAgent.keys = BuiltinAgentKeys(store: platform.secrets, registry: apiKeys)
+        loadBenchKey()
         // A key that is replaced or picked changes what Composio signs in with, so it reads its credential again.
         apiKeys.didChange = { [weak self] in
             guard let self else { return }
@@ -1334,11 +1335,55 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return calls.isEmpty ? nil : .call(apps: calls.sorted())
     }
 
+    /// True once the bench key file gave the helper a key (part BC, test mode only).
+    private var benchKeyLoaded = false
+
+    /// With `--test-mode` and `IRONPET_BENCH_KEY_FILE`, the helper's Anthropic key comes from that file, held in memory only: not in
+    /// the Keychain, a config file, the Helper log or a frame. A file that is not a plain mode 600 file of this user is refused.
+    private func loadBenchKey() {
+        guard TestControl.isEnabled, let path = ProcessInfo.processInfo.environment["IRONPET_BENCH_KEY_FILE"] else { return }
+        switch BenchKeyFile.read(path: path) {
+        case .key(let key):
+            let memory = InMemorySecretStore()
+            guard memory.save(text: key, service: BuiltinAgentKeys.service, account: BuiltinAgentProvider.anthropic.rawValue) else { return }
+            BuiltinAgent.keys = BuiltinAgentKeys(store: memory)
+            benchKeyLoaded = true
+        case .refused(let line):
+            Logger(subsystem: "ironpet", category: "bench").error("\(line, privacy: .public)")
+        case .missing:
+            Logger(subsystem: "ironpet", category: "bench").error("Bench key file not found")
+        }
+    }
+
+    private func benchDesktopRoutes() -> BenchDesktopRoutes {
+        var routes = BenchDesktopRoutes(enabled: TestControl.isEnabled)
+        routes.hear = { [weak self] text in self?.desktopAgent?.benchHear(text) }
+        routes.hearSamples = { [weak self] samples in self?.desktopAgent?.benchHearSamples(samples) }
+        routes.state = { [weak self] in self?.desktopAgent?.benchState() ?? [:] }
+        routes.answer = { [weak self] yes in self?.desktopAgent?.benchAnswer(yes) }
+        routes.stop = { [weak self] in self?.desktopAgent?.stop("bench", by: .shortcut) }
+        routes.keyLoaded = { [weak self] in self?.benchKeyLoaded ?? false }
+        routes.configure = { body in
+            ConfigStore.shared.update { config in
+                if let dollars = (body["taskLimitDollars"] as? NSNumber)?.doubleValue {
+                    config.desktopControl.taskLimit = DesktopTaskLimit(enabled: true, dollars: dollars)
+                }
+                if let raw = body["effortMax"] as? String, let level = DesktopEffortLevel(rawValue: raw) { config.desktopControl.agentEffortMax = level }
+                if let raw = body["effort"] as? String, let level = DesktopEffortLevel(rawValue: raw) { config.desktopControl.agentEffort = level }
+                config.desktopControl.agentEffort = min(config.desktopControl.agentEffort, config.desktopControl.agentEffortMax)
+            }
+            let control = ConfigStore.shared.config.desktopControl
+            return ["taskLimitDollars": control.taskLimit.dollars, "effort": control.agentEffort.rawValue, "effortMax": control.agentEffortMax.rawValue]
+        }
+        return routes
+    }
+
     private func setUpDesktopAgent(_ shared: DesktopService.Dependencies) {
         var dependencies = shared
         dependencies.approve = { _ in false }
         // The helper's pictures come from one stream that runs only while a task runs. An automated run takes none.
-        let feed: LiveScreenFeed? = TestControl.isEnabled ? nil : LiveScreenFeed()
+        // The bench copy (a test-mode run with a key file) takes real pictures: the helper has to see the fixture.
+        let feed: LiveScreenFeed? = TestControl.isEnabled && !benchKeyLoaded ? nil : LiveScreenFeed()
         dependencies.screenFeed = feed
         let screen = ServiceDesktopScreen(service: DesktopService(dependencies), launcher: LiveDesktopAppLauncher())
         screen.elementListOn = { ConfigStore.shared.config.desktopControl.elementList }
@@ -2054,6 +2099,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             control.jobs = { [weak self] in self?.jobs }
             control.memory = memory
             control.memorySettings = settingsModel.memory
+            control.benchDesktop = benchDesktopRoutes()
             testControl = control
             server.onTest = { request, respond in
                 DispatchQueue.main.async { respond(control.handle(request)) }

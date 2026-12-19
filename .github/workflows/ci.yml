@@ -122,6 +122,8 @@ jobs:
         run: |
           for script in scripts/*.sh; do bash -n "$script"; done
           python3 -m py_compile scripts/e2e.py scripts/gen_agent_catalog.py scripts/ios_revoke_certificates.py
+          scripts/test_bundle_vars.sh
+          tools/helper-bench/test_build_bench_app.sh
 
   # Script syntax only, when scripts/ changed without a Mac rebuild (e.g. e2e.py).
   scripts:
