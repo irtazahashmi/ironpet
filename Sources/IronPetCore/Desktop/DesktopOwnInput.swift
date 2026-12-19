@@ -19,6 +19,10 @@ package final class DesktopOwnInput: @unchecked Sendable {
 
     package init() {}
 
+    /// Called with true when a pointer sequence begins and with false `pointerTail` after the last one ended, so a window can ignore the
+    /// mouse for exactly as long as the helper's own pointer events run. May be called from any thread.
+    package var pointerBusyChanged: (@Sendable (Bool) -> Void)?
+
     /// The poster calls this before it posts, so the hot key that fires finds the code already recorded.
     package func recordKeys(_ codes: [UInt16], at now: Date = Date()) {
         lock.lock()
@@ -38,14 +42,22 @@ package final class DesktopOwnInput: @unchecked Sendable {
     package func beginPointer(at now: Date = Date()) {
         lock.lock()
         pointerDepth += 1
+        let first = pointerDepth == 1
         lock.unlock()
+        if first { pointerBusyChanged?(true) }
     }
 
     package func endPointer(at now: Date = Date()) {
         lock.lock()
         pointerDepth = max(0, pointerDepth - 1)
         pointerEnded = now
+        let last = pointerDepth == 0
         lock.unlock()
+        guard last, pointerBusyChanged != nil else { return }
+        DispatchQueue.global().asyncAfter(deadline: .now() + Self.pointerTail + 0.01) { [weak self] in
+            guard let self, !self.pointerBusy() else { return }
+            self.pointerBusyChanged?(false)
+        }
     }
 
     /// True while a pointer sequence runs and until `pointerTail` after it ended.

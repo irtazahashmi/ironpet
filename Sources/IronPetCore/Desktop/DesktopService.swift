@@ -82,6 +82,10 @@ package final class DesktopService: @unchecked Sendable {
         package var settleWait: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
         /// The screen rectangles of ironpet's own panels (the helper's card). A click or scroll inside one is refused.
         package var ownPanels: () -> [DesktopRect] = { [] }
+        /// The ironpet windows the app registered with their role (`OwnWindowRegistry`). The window list is matched to them by window number.
+        package var ownWindows: () -> [DesktopOwnWindow] = { [] }
+        /// Hides one covering ironpet window by its number, the way auto-hide does: it comes back where it was when ironpet is active again.
+        package var hideOwnWindow: (UInt32) -> Void = { _ in }
         /// Told the point the real pointer is about to move to, before it moves, and each step of a drag. The flame follows it. Never
         /// told of the move back to where the pointer was.
         package var pointerMoved: (DesktopPoint) -> Void = { _ in }
@@ -129,6 +133,9 @@ package final class DesktopService: @unchecked Sendable {
     /// The real pointer held over an element by `hover`, and where it was before. Guarded by `hoverLock`: the input guard clears it from
     /// the main thread.
     fileprivate let hoverLock = NSLock()
+    /// The numbers of unregistered ironpet windows already named in the log.
+    let unregisteredLock = NSLock()
+    var unregisteredSeen = Set<UInt32>()
     fileprivate var hoverHold: HoverHold?
     /// Set from any thread by `cancelRecording`, read by the loop of a recording.
     let recordingLock = NSLock()
@@ -959,6 +966,7 @@ private extension DesktopService {
         if let name = ["AXPress", "AXPick", "AXOpen"].first(where: available.contains), ax.perform(name, on: option.element) { return .success("\(name) \"\(label)\"") }
         // A web option often has no press action, and a click is what a user does.
         if let app = option.app, let frame = ax.frame(of: option.element), let driver = ax.pointerDriver,
+           hideOwnWindows(at: [frame.center], action: "click") == nil,
            clearForPointer(frame.center, app: app) == nil,
            { deps.pointerMoved(frame.center); return true }(),
            DesktopPointerInput.click(button: .left, count: 1, flags: [], at: frame.center, home: driver.location(), driver: driver) {
@@ -1480,6 +1488,10 @@ private extension DesktopService {
             }
             return true
         }
+        if let failure = hideOwnWindows(at: [start.point, end.point], action: "drag") {
+            mouseLog(start, kind, .refused, note: failure.message)
+            return .failure(failure)
+        }
         // The real pointer works on what is under it, so the window comes to the front first.
         ax.activate(app)
         _ = ax.focus(start.window.element)
@@ -1557,6 +1569,10 @@ private extension DesktopService {
             mouseLog(now, kind, .failed, note: "this Mac cannot drive the pointer")
             return .failure(Failure(message: "this Mac cannot drive the pointer."))
         }
+        if let failure = hideOwnWindows(at: [now.point], action: kind.label) {
+            mouseLog(now, kind, .refused, note: failure.message)
+            return .failure(failure)
+        }
         if let refusal = clearForPointer(now.point, app: app) {
             mouseLog(now, kind, .refused, note: refusal)
             return .failure(Failure(message: refusal))
@@ -1595,8 +1611,44 @@ private extension DesktopService {
     /// point, so another app's window there, or ironpet's own card, refuses it.
     func clearForPointer(_ point: DesktopPoint, app: CaptureApp) -> String? {
         let message = "another window covers that point. Bring \(app.name)'s window to the front or pick another point."
-        if let owner = deps.ax.topWindowOwner(at: point), owner != app.pid { return message }
+        if let owner = deps.ax.topWindowOwner(at: point), owner != app.pid {
+            // ironpet's own windows that take no mouse (the pet, the overlay, the avatar) are looked through: a posted click reaches the app
+            // below them. A covering window is hidden before this runs, so an own owner here is one of those.
+            let ownPid = deps.ax.runningApps().first { $0.pid == owner }.map { $0.bundleId == deps.ownBundleId } ?? false
+            if !ownPid { return message }
+        }
         if deps.ownPanels().contains(where: { $0.contains(point) }) { return message }
+        return nil
+    }
+
+    /// Hides the ironpet window that covers `point`, as a person would move it aside before clicking under it. Nothing happens when no
+    /// covering window holds the point (auto-hide usually hid it already). Waits up to `DesktopOwnWindows.hideWait` for the window to leave
+    /// the screen. A failure to hide it means nothing may be posted.
+    func hideOwnWindows(at points: [DesktopPoint], action: String) -> Failure? {
+        guard !points.isEmpty else { return nil }
+        func covering() -> [DesktopOwnWindowSplit.Covering] {
+            let split = DesktopOwnWindows.classify(list: deps.ax.screenWindows(), registry: deps.ownWindows(), ownBundleId: deps.ownBundleId)
+            return points.flatMap { DesktopOwnWindows.covering(point: $0, in: split) }
+        }
+        let first = covering()
+        guard !first.isEmpty else { return nil }
+        var seen = Set<UInt32>()
+        for window in first where seen.insert(window.ref.windowID).inserted { deps.hideOwnWindow(window.ref.windowID) }
+        var waited = 0.0
+        var left = covering()
+        while !left.isEmpty, waited + 0.000_001 < DesktopOwnWindows.hideWait {
+            deps.settle(DesktopOwnWindows.hideStep)
+            waited += DesktopOwnWindows.hideStep
+            left = covering()
+        }
+        let name = first.first?.name ?? DesktopOwnWindows.label
+        if !left.isEmpty {
+            deps.record(DesktopActionRecord(at: deps.now(), app: "ironpet", window: name, role: "", name: "", action: action, outcome: .refused,
+                                            note: "Could not hide the \(name) before \(action)"))
+            return Failure(message: DesktopOwnWindows.hideFailure)
+        }
+        deps.record(DesktopActionRecord(at: deps.now(), app: "ironpet", window: name, role: "", name: "", action: action, outcome: .done,
+                                        note: "Hid the IronPet window before \(action)"))
         return nil
     }
 
@@ -2536,6 +2588,10 @@ extension DesktopService {
             return .failure(Failure(message: "what is at that place changed while the hover was prepared. Take a new tree and try again."))
         }
         let point = now.point
+        if let failure = hideOwnWindows(at: [point], action: "hover") {
+            mouseLog(now, .hover, .refused, note: failure.message)
+            return .failure(failure)
+        }
         hoverLock.lock()
         let home = hoverHold?.home ?? driver.location() ?? point
         hoverLock.unlock()

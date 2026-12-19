@@ -300,4 +300,11 @@ package protocol DesktopScreenFeed: AnyObject {
     /// A task starts or ends: the stream starts or stops.
     func taskStarted()
     func taskEnded()
+    /// The ironpet windows that cover part of the display, as boxes in picture pixels, painted into the pictures this feed takes from now
+    /// on (a mid-grey box with the window's name). An empty list clears them.
+    func setCovered(_ boxes: [DesktopCoveredBox])
+}
+
+extension DesktopScreenFeed {
+    package func setCovered(_ boxes: [DesktopCoveredBox]) {}
 }

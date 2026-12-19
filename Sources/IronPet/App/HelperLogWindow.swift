@@ -19,6 +19,7 @@ final class HelperLogWindow {
         model.reload()
         if window == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: HelperLogView(model: model)))
+            OwnWindowRegistry.shared.register(window, name: DesktopOwnWindows.label, role: .covering)
             window.title = "Helper log"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.setContentSize(NSSize(width: 640, height: 520))

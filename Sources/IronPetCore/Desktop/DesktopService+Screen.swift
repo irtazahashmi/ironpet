@@ -67,6 +67,9 @@ extension DesktopService {
             // real screen, up to the whole display, so they are counted and left out of the blanks.
             let onDisplay = self.deps.ax.screenWindows().filter { $0.displayID == display.id }
             let ownWindows = onDisplay.filter { $0.app.bundleId == self.deps.ownBundleId }
+            // What each own window is comes from the app (OwnWindowRegistry), by window number. A covering one (the chat window,
+            // Settings) is drawn as a grey box, as a person sees it; the ones that take no mouse stay out.
+            let split = DesktopOwnWindows.classify(list: ownWindows, registry: self.deps.ownWindows(), ownBundleId: self.deps.ownBundleId)
             let hiddenRefs = onDisplay.filter { $0.app.bundleId != self.deps.ownBundleId && !self.windowAllowed($0) }
             let hidden = hiddenRefs.map(\.frame)
             var secure: [DesktopRect] = []
@@ -124,11 +127,17 @@ extension DesktopService {
                 }
             }
             let blanking = DesktopPictureBlanking.rects(windows: hidden, secure: secure, map: map)
+            let coveredBoxes: [DesktopCoveredBox] = split.covering.compactMap { window in
+                map.pixelRect(of: window.ref.frame).map { DesktopCoveredBox(x: $0.x, y: $0.y, width: $0.width, height: $0.height, name: window.name) }
+            }
+            let coveredRects = coveredBoxes.map(\.rect)
+            feed.setCovered(coveredBoxes)
+            for ref in split.unregistered where self.logUnregistered(ref.windowID) { log.append(DesktopOwnWindows.unregisteredLine(ref)) }
             // The picture after an action must be newer than the action. The stream keeps only its newest frame, so right after an
             // action that frame can be from before it: wait for a newer one, then capture one ourselves. Never an old frame as current.
             let stale = self.waitForFreshFrame(feed: feed, display: display.id, log: &log)
             let retake = DesktopFrameRetake(sleep: self.deps.settle)
-            let outcome = retake.run(stats: DesktopFrameCheck.Stats(width: size.width, height: size.height), blanked: blanking, onPurpose: painted != .no) { source in
+            let outcome = retake.run(stats: DesktopFrameCheck.Stats(width: size.width, height: size.height), blanked: blanking, onPurpose: painted != .no, covered: coveredRects) { source in
                 feed.takeFrame(display: display.id, width: size.width, height: size.height, blanking: blanking, source: stale ? .oneShot : source)
             }
             log.append(contentsOf: outcome.log)
@@ -141,7 +150,7 @@ extension DesktopService {
             let stats = DesktopFrameCheck.Stats(width: size.width, height: size.height)
             let frontPixels = front?.frame.flatMap { map.pixelRect(of: $0) }
             func measure(_ print: DesktopPixelPrint?) -> DesktopFrameBrightness? {
-                print.map { DesktopFrameBrightness.measure(print: $0, stats: stats, window: frontPixels, blanked: blanking) }
+                print.map { DesktopFrameBrightness.measure(print: $0, stats: stats, window: frontPixels, blanked: blanking + coveredRects) }
             }
             let appName = front?.app.name ?? ""
             var origin = outcome.origin
@@ -180,6 +189,9 @@ extension DesktopService {
             for rect in secure { if let pixels = map.pixelRect(of: rect) { blanks.append(blank(pixels, frontPaintedReason, nil)) } }
             facts.blanks = blanks
             facts.ownWindowsSkipped = ownWindows.count
+            facts.covered = coveredBoxes
+            facts.coveredShare = outcome.coveredShare
+            for box in coveredBoxes { notes.append(DesktopOwnWindows.blockLine(box)) }
             log.append(facts.logLine)
             if let line = Self.hiddenByPrivacyLine(hiddenRefs, deps: self.deps) { notes.append(line) }
             var place = DesktopScreenBlock.PointerPlace.unknown
@@ -190,6 +202,13 @@ extension DesktopService {
                                               frontWindow: front.map { self.shownTitle($0.app, $0.window) } ?? "", pointer: place,
                                               notes: notes, log: log, frame: facts))
         }
+    }
+
+    /// True the first time an unregistered own window number is seen, so the log says it once.
+    func logUnregistered(_ number: UInt32) -> Bool {
+        unregisteredLock.lock()
+        defer { unregisteredLock.unlock() }
+        return unregisteredSeen.insert(number).inserted
     }
 
     /// Whether the stream's newest frame is still from before the last action after waiting up to `DesktopFrameStamp.wait` for a newer one.

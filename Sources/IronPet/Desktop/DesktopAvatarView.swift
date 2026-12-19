@@ -290,6 +290,7 @@ final class DesktopAvatarPanel {
         panel.hasShadow = false
         panel.level = .floating
         panel.ignoresMouseEvents = true
+        OwnWindowRegistry.shared.register(panel, name: "avatar", role: .passThrough)
         panel.isReleasedWhenClosed = false
         panel.sharingType = .none
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle]

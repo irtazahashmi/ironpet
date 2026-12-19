@@ -32,6 +32,8 @@ package enum DesktopFrameCheck {
         package var verdict: Verdict
         /// The share of the picture that is painted on purpose, 0 to 1.
         package var blankedShare: Double
+        /// The share of the picture that holds a covered box, 0 to 1.
+        package var coveredShare: Double = 0
     }
 
     /// Spread (largest minus smallest cell) under this, with no edge, is a blank frame.
@@ -46,26 +48,36 @@ package enum DesktopFrameCheck {
     /// `onPurpose` says the front window was painted over for a privacy reason. Without it, a picture painted all over means the blank
     /// rects are wrong (a window the stream does not even contain), not that everything is private, so it counts as blank and the
     /// retake and the one-shot capture run.
-    package static func usable(print: DesktopPixelPrint, stats: Stats, blanked: [DesktopRect], onPurpose: Bool = true) -> Judgement {
+    package static func usable(print: DesktopPixelPrint, stats: Stats, blanked: [DesktopRect], onPurpose: Bool = true, covered: [DesktopRect] = []) -> Judgement {
         let width = print.width, height = print.height
         guard width > 0, height > 0, print.cells.count >= width * height, stats.width > 0, stats.height > 0 else {
             return Judgement(verdict: .blank, blankedShare: 0)
         }
         let sx = Double(stats.width) / Double(width), sy = Double(stats.height) / Double(height)
         var skipped = [Bool](repeating: false, count: width * height)
-        var skippedCount = 0
+        var skippedCount = 0, blankedCount = 0, coveredCount = 0
+        func inside(_ rect: DesktopRect, _ centre: DesktopPoint) -> Bool {
+            centre.x >= rect.x && centre.x <= rect.x + rect.width && centre.y >= rect.y && centre.y <= rect.y + rect.height
+        }
         for row in 0..<height {
             for column in 0..<width {
                 let centre = DesktopPoint(x: (Double(column) + 0.5) * sx, y: (Double(row) + 0.5) * sy)
-                if blanked.contains(where: { centre.x >= $0.x && centre.x <= $0.x + $0.width && centre.y >= $0.y && centre.y <= $0.y + $0.height }) {
+                let isBlank = blanked.contains { inside($0, centre) }
+                let isCovered = covered.contains { inside($0, centre) }
+                if isBlank { blankedCount += 1 }
+                if isCovered { coveredCount += 1 }
+                if isBlank || isCovered {
                     skipped[row * width + column] = true
                     skippedCount += 1
                 }
             }
         }
-        let share = Double(skippedCount) / Double(width * height)
-        // Nothing is left to judge: the whole picture is painted. That is fine only when it was painted on purpose.
-        guard skippedCount < width * height else { return Judgement(verdict: onPurpose ? .usable : .blank, blankedShare: share) }
+        let cells = Double(width * height)
+        let share = Double(blankedCount) / cells, coveredShare = Double(coveredCount) / cells
+        // Nothing is left to judge: the whole picture is painted. That is fine only when it was painted on purpose, which covered boxes are.
+        guard skippedCount < width * height else {
+            return Judgement(verdict: onPurpose || coveredCount > 0 ? .usable : .blank, blankedShare: share, coveredShare: coveredShare)
+        }
         var low = 255, high = 0, edge = false
         for row in 0..<height {
             for column in 0..<width where !skipped[row * width + column] {
@@ -77,7 +89,7 @@ package enum DesktopFrameCheck {
             }
         }
         let blank = high - low < minSpread && !edge
-        return Judgement(verdict: blank ? .blank : .usable, blankedShare: share)
+        return Judgement(verdict: blank ? .blank : .usable, blankedShare: share, coveredShare: coveredShare)
     }
 }
 
@@ -105,6 +117,7 @@ package struct DesktopFrameOutcome: Sendable {
     /// The grey print of the picture used, when the feed made one, and which capture path gave it.
     package var print: DesktopPixelPrint?
     package var origin: DesktopFrameOrigin = .stream
+    package var coveredShare: Double = 0
 }
 
 /// Takes the picture of a step: a frame that is incomplete or blank is dropped and taken again twice, 0.2 s apart. After that one
@@ -122,18 +135,18 @@ package struct DesktopFrameRetake {
 
     /// `take` gives the next frame of the stream (nil when none is complete), `oneShot` the capture of the display. `blanked` and `stats`
     /// say what the frame check leaves out.
-    package func run(stats: DesktopFrameCheck.Stats, blanked: [DesktopRect], onPurpose: Bool = true, take: (DesktopFrameSource) -> DesktopFrameShot?) -> DesktopFrameOutcome {
+    package func run(stats: DesktopFrameCheck.Stats, blanked: [DesktopRect], onPurpose: Bool = true, covered: [DesktopRect] = [], take: (DesktopFrameSource) -> DesktopFrameShot?) -> DesktopFrameOutcome {
         var log: [String] = []
-        func judged(_ shot: DesktopFrameShot?) -> (shot: DesktopFrameShot, share: Double)? {
+        func judged(_ shot: DesktopFrameShot?) -> (shot: DesktopFrameShot, share: Double, covered: Double)? {
             guard let shot else { return nil }
-            guard let print = shot.print else { return (shot, 0) }
-            let judgement = DesktopFrameCheck.usable(print: print, stats: stats, blanked: blanked, onPurpose: onPurpose)
-            return judgement.verdict == .usable ? (shot, judgement.blankedShare) : nil
+            guard let print = shot.print else { return (shot, 0, 0) }
+            let judgement = DesktopFrameCheck.usable(print: print, stats: stats, blanked: blanked, onPurpose: onPurpose, covered: covered)
+            return judgement.verdict == .usable ? (shot, judgement.blankedShare, judgement.coveredShare) : nil
         }
         var attempt = 0
         while attempt <= Self.retakes {
             let frame = take(.stream)
-            if let good = judged(frame) { return DesktopFrameOutcome(picture: good.shot.picture, log: log, blankedShare: good.share, print: good.shot.print, origin: .stream) }
+            if let good = judged(frame) { return DesktopFrameOutcome(picture: good.shot.picture, log: log, blankedShare: good.share, print: good.shot.print, origin: .stream, coveredShare: good.covered) }
             let reason = frame == nil ? "incomplete" : "blank"
             if attempt < Self.retakes {
                 log.append("\(Self.droppedPrefix) (reason: \(reason)), retake \(attempt + 1)")
@@ -145,7 +158,7 @@ package struct DesktopFrameRetake {
         }
         if let good = judged(take(.oneShot)) {
             log.append(Self.oneShotLine)
-            return DesktopFrameOutcome(picture: good.shot.picture, log: log, blankedShare: good.share, print: good.shot.print, origin: .oneShotDisplay)
+            return DesktopFrameOutcome(picture: good.shot.picture, log: log, blankedShare: good.share, print: good.shot.print, origin: .oneShotDisplay, coveredShare: good.covered)
         }
         log.append(Self.textLine)
         return DesktopFrameOutcome(picture: nil, log: log, blankedShare: 0, print: nil, origin: .oneShotDisplay)

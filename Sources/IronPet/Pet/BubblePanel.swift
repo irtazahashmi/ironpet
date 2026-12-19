@@ -25,6 +25,7 @@ final class BubblePanel {
         window.canBecomeKeyWhen = { [weak store] in store?.bubbles.contains { $0.contentKind == .meeting } ?? false }
         window.becomesKeyOnlyIfNeeded = true
         panel = window
+        OwnWindowRegistry.shared.register(window, name: "bubbles", role: .passThrough)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false

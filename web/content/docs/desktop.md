@@ -121,6 +121,12 @@ A front window whose tree the helper cannot read in time is not painted over at 
 
 If the front window cannot be read (a busy window can run past the read budget), the helper reads it once more after 0.3 s. When that fails too, the window stays painted black in the picture, because an unread window may hold a password field, and the text says "The front window (Calendar) could not be read, so it is hidden in the picture" with the reason. Windows hidden by your privacy settings are named in one line, without the name for a password manager.
 
+### ironpet's own windows
+
+The helper sees ironpet's windows the way you do. The main window with Chat, Settings, the Helper log and the onboarding window cover what is behind them, so the picture shows each one as a grey box labelled "IronPet window", never as black, and the text under the picture says that part of the screen is covered and that acting there hides the window first. The pet, the flame, the avatar and the cards never get in the way: they stay out of the picture, and a click under the pet or the flame goes through to the app below. A card is the exception, because you read it, so the helper does not click inside one.
+
+When the helper has to click, double click, scroll, drag or hover at a point under an ironpet window, it hides that window first, the same way auto-hide does, waits up to half a second for it to go, and then acts. The window comes back where it was the next time ironpet is the active app. With auto-hide on the window is usually hidden already and nothing extra happens. If the window cannot be hidden, nothing is clicked and the helper is told so. Keys, typing and actions that go through Accessibility never hide anything.
+
 ### Checking its own work
 
 Every request that acted checks its result on screen. After the last action the helper gets the screen once more, in the turn the loop already makes, and calls `done` with a `check` that says what the screen shows. That costs no extra model request and no extra screenshot. A `done` in the same message as an action is refused with "Not finished yet", whatever its outcome, and the next turn is the check. A `done` with an empty check, or a text-only turn that ends the request, is reported as not checked.

@@ -37,6 +37,9 @@ private final class FakeFeed: DesktopScreenFeed {
         guard !composed.isEmpty else { return nil }
         return composed.count > 1 ? composed.removeFirst() : composed[0]
     }
+    /// The covered boxes the service told the feed about, one entry per picture step.
+    var coveredCalls: [[DesktopCoveredBox]] = []
+    func setCovered(_ boxes: [DesktopCoveredBox]) { coveredCalls.append(boxes) }
     var print: DesktopPixelPrint?
     func latestPrint(display: UInt32) -> DesktopPixelPrint? { print }
     /// When the newest stream frame was captured, by call: the last one repeats. Nil is a feed that cannot stamp.
@@ -142,6 +145,7 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
     // MARK: ironpet's own windows
 
     private var ownApp: CaptureApp { CaptureApp(bundleId: "com.ironpet.app", name: "ironpet", pid: 5) }
+    private var devApp: CaptureApp { CaptureApp(bundleId: "dev.ironpet.app", name: "ironpet", pid: 5) }
 
     /// The sizes of the windows blanked in the frames saved on a real Mac: one covers the whole display.
     private func addOwnWindows() {
@@ -224,6 +228,62 @@ final class DesktopScreenPictureServiceTests: XCTestCase {
             XCTAssertEqual(shot.frame?.painted, DesktopFramePainted.no)
         }
         XCTAssertEqual(feed.frameSources.last, .oneShot, "the fallback ran: \(feed.frameSources)")
+    }
+
+    // MARK: Part AS, covering windows in the picture
+
+    private func chatWindowService(registry: [DesktopOwnWindow]) -> DesktopService {
+        ax.windowRefs.append(DesktopWindowRef(app: devApp, title: "ironpet", windowID: 900, frame: DesktopRect(x: 140, y: 80, width: 500, height: 600),
+                                              displayID: 1, isFront: false, layer: 0))
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.screenFeed = feed
+        deps.settle = { _ in }
+        deps.ownBundleId = "dev.ironpet.app"
+        deps.ownWindows = { registry }
+        return DesktopService(deps)
+    }
+
+    func testTheChatWindowIsAGreyBoxInThePictureNotBehindItAndNotABlank() async throws {
+        let shot = try await chatWindowService(registry: [DesktopOwnWindow(number: 900, name: "IronPet window", role: .covering)]).screenPicture().get()
+        let boxes = try XCTUnwrap(feed.coveredCalls.last)
+        XCTAssertEqual(boxes.count, 1)
+        XCTAssertEqual(boxes.first?.name, "IronPet window")
+        // 1440 x 900 points become 1280 x 800 pixels.
+        XCTAssertEqual(boxes.first?.x ?? 0, 124, accuracy: 1)
+        XCTAssertEqual(boxes.first?.width ?? 0, 445, accuracy: 2)
+        XCTAssertFalse(shot.frame?.blanks.contains { $0.reason == "window hidden by privacy settings" } ?? true, "it is no privacy blank")
+        XCTAssertEqual(shot.frame?.covered, boxes)
+        let line = try XCTUnwrap(shot.notes.first { $0.hasPrefix("Covered by the IronPet window") }, "\(shot.notes)")
+        XCTAssertTrue(line.hasSuffix("What is behind it is not visible; acting there hides the window first."), line)
+    }
+
+    func testAPassThroughWindowIsNotInThePictureAndAnUnregisteredOneIsLoggedOnce() async throws {
+        ax.windowRefs.append(DesktopWindowRef(app: devApp, title: "", windowID: 901, frame: DesktopRect(x: 0, y: 0, width: 1440, height: 900), displayID: 1, isFront: false, layer: 1000))
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.screenFeed = feed
+        deps.settle = { _ in }
+        deps.ownBundleId = "dev.ironpet.app"
+        let service = DesktopService(deps)
+        let first = try await service.screenPicture().get()
+        XCTAssertEqual(feed.coveredCalls.last, [])
+        XCTAssertEqual(first.log.filter { $0 == "Unregistered ironpet window 901, layer 1000, left out" }.count, 1)
+        let second = try await service.screenPicture().get()
+        XCTAssertTrue(second.log.filter { $0.hasPrefix("Unregistered ironpet window") }.isEmpty, "named once")
+    }
+
+    func testAFrameThatIsMostlyTheChatWindowIsSentAtOnceWithNoRetake() async throws {
+        let service = chatWindowService(registry: [DesktopOwnWindow(number: 900, name: "IronPet window", role: .covering)])
+        var cells = [UInt8](repeating: 40, count: 1024)
+        for row in 0..<32 { for column in 4..<20 { cells[row * 32 + column] = 110 } }
+        for index in stride(from: 0, to: 1024, by: 7) where index % 32 >= 20 { cells[index] = 200 }
+        feed.frames = [frame(1, DesktopPixelPrint(width: 32, height: 32, cells: cells))]
+        let shot = try await service.screenPicture().get()
+        XCTAssertEqual(feed.frameSources, [.stream], "a covered box is on purpose, so no retake: \(feed.frameSources)")
+        XCTAssertGreaterThan(shot.frame?.coveredShare ?? 0, 0.2)
     }
 
     // MARK: S264

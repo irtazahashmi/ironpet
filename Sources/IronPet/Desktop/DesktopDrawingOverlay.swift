@@ -35,6 +35,7 @@ final class DesktopInk {
         panel.hasShadow = false
         panel.level = level
         panel.ignoresMouseEvents = true
+        OwnWindowRegistry.shared.register(panel, name: "drawing overlay", role: .passThrough)
         panel.acceptsMouseMovedEvents = true
         panel.isReleasedWhenClosed = false
         panel.sharingType = .none

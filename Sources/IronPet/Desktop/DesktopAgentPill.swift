@@ -159,6 +159,7 @@ final class DesktopCardPanel {
         self.model = model
         closeAction = onClose
         panel = NonKeyPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        OwnWindowRegistry.shared.register(panel, name: "helper card", role: .passThrough)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true

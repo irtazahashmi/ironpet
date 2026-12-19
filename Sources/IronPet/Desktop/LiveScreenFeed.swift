@@ -171,6 +171,12 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
 
     // MARK: Pictures
 
+    /// The covering ironpet windows of the picture being taken, drawn as grey boxes. Set by the service on its own queue just before
+    /// it takes pictures.
+    private var covered: [DesktopCoveredBox] = []
+    func setCovered(_ boxes: [DesktopCoveredBox]) { locked { covered = boxes } }
+    private var coveredNow: [DesktopCoveredBox] { locked { covered } }
+
     func take(display: UInt32, width: Int, height: Int, blanking: [DesktopRect]) -> DesktopPicture? {
         let id = CGDirectDisplayID(display)
         let decision = locked { () -> (DesktopScreenFeedPolicy.Take, DesktopScreenFeedPolicy.Action)? in
@@ -185,7 +191,7 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
         var image: CGImage?
         if decision.0 == .stream { image = streamImage(display: id, width: width, height: height) }
         if image == nil { image = ScreenOCR.screenshot(ofDisplay: id, size: (width, height), showsCursor: true) }
-        guard let image, let data = Self.jpeg(of: image, width: width, height: height, blanking: blanking) else { return nil }
+        guard let image, let data = Self.jpeg(of: image, width: width, height: height, blanking: blanking, covered: coveredNow) else { return nil }
         return DesktopPicture(data: data, mediaType: "image/jpeg", width: width, height: height)
     }
 
@@ -206,7 +212,7 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
         case .oneShot:
             image = ScreenOCR.screenshot(ofDisplay: id, size: (width, height), showsCursor: true)
         }
-        guard let image, let painted = Self.paint(image, width: width, height: height, blanking: blanking),
+        guard let image, let painted = Self.paint(image, width: width, height: height, blanking: blanking, covered: coveredNow),
               let data = Self.encode(painted) else { return nil }
         return DesktopFrameShot(picture: DesktopPicture(data: data, mediaType: "image/jpeg", width: width, height: height),
                                 print: LiveDesktopAX.pixelGrid(from: painted))
@@ -216,7 +222,7 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
     func composeFrame(display: UInt32, width: Int, height: Int, blanking: [DesktopRect], window png: Data, at window: DesktopRect) -> DesktopFrameShot? {
         guard granted, let base = ScreenOCR.screenshot(ofDisplay: CGDirectDisplayID(display), size: (width, height), showsCursor: true),
               let source = CGImageSourceCreateWithData(png as CFData, nil), let overlay = CGImageSourceCreateImageAtIndex(source, 0, nil),
-              let painted = Self.paint(base, width: width, height: height, blanking: blanking, overlay: (overlay, window)),
+              let painted = Self.paint(base, width: width, height: height, blanking: blanking, overlay: (overlay, window), covered: coveredNow),
               let data = Self.encode(painted) else { return nil }
         return DesktopFrameShot(picture: DesktopPicture(data: data, mediaType: "image/jpeg", width: width, height: height),
                                 print: LiveDesktopAX.pixelGrid(from: painted))
@@ -274,13 +280,14 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
     }
 
     /// The image at `width` x `height` with `blanking` (pixel rects, top-left origin) painted black, as a JPEG at quality 0.85.
-    static func jpeg(of image: CGImage, width: Int, height: Int, blanking: [DesktopRect]) -> Data? {
-        paint(image, width: width, height: height, blanking: blanking).flatMap(encode)
+    static func jpeg(of image: CGImage, width: Int, height: Int, blanking: [DesktopRect], covered: [DesktopCoveredBox] = []) -> Data? {
+        paint(image, width: width, height: height, blanking: blanking, covered: covered).flatMap(encode)
     }
 
     /// Draws into an opaque context, so a frame with alpha 0 cannot come out black.
     /// `overlay` is a picture of one window drawn into a pixel rect (top-left origin) before the blanking is painted.
-    static func paint(_ image: CGImage, width: Int, height: Int, blanking: [DesktopRect], overlay: (image: CGImage, rect: DesktopRect)? = nil) -> CGImage? {
+    static func paint(_ image: CGImage, width: Int, height: Int, blanking: [DesktopRect], overlay: (image: CGImage, rect: DesktopRect)? = nil,
+                      covered: [DesktopCoveredBox] = []) -> CGImage? {
         guard let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
                                      space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue) else { return nil }
         bitmap.interpolationQuality = .high
@@ -295,7 +302,32 @@ final class LiveScreenFeed: NSObject, DesktopScreenFeed, SCStreamOutput, SCStrea
         for rect in blanking {
             bitmap.fill(CGRect(x: rect.x, y: Double(height) - rect.y - rect.height, width: rect.width, height: rect.height))
         }
+        for box in covered { drawCovered(box, in: bitmap, height: height) }
         return bitmap.makeImage()
+    }
+
+    private static func color(_ hex: String) -> CGColor {
+        let value = UInt32(hex, radix: 16) ?? 0
+        return CGColor(red: CGFloat((value >> 16) & 0xFF) / 255, green: CGFloat((value >> 8) & 0xFF) / 255, blue: CGFloat(value & 0xFF) / 255, alpha: 1)
+    }
+
+    /// A covering ironpet window: a solid mid-grey box with a darker 1 pt border and its name centred in white. It is not black and not
+    /// a privacy blank, so a model reads it as a window in the way.
+    static func drawCovered(_ box: DesktopCoveredBox, in bitmap: CGContext, height: Int) {
+        let rect = CGRect(x: box.x, y: Double(height) - box.y - box.height, width: box.width, height: box.height)
+        bitmap.setFillColor(color(DesktopOwnWindows.fillHex))
+        bitmap.fill(rect)
+        bitmap.setStrokeColor(color(DesktopOwnWindows.borderHex))
+        bitmap.setLineWidth(1)
+        bitmap.stroke(rect.insetBy(dx: 0.5, dy: 0.5))
+        let size = max(10, min(28, rect.height / 6))
+        let attributes: [NSAttributedString.Key: Any] = [.font: CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil),
+                                                         .foregroundColor: CGColor(red: 1, green: 1, blue: 1, alpha: 1)]
+        let line = CTLineCreateWithAttributedString(NSAttributedString(string: box.name, attributes: attributes))
+        let bounds = CTLineGetBoundsWithOptions(line, [])
+        guard bounds.width < rect.width else { return }
+        bitmap.textPosition = CGPoint(x: rect.midX - bounds.width / 2 - bounds.minX, y: rect.midY - bounds.height / 2 - bounds.minY)
+        CTLineDraw(line, bitmap)
     }
 
     static func encode(_ image: CGImage) -> Data? {

@@ -352,6 +352,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
 
         pet = PetController(store: store, signals: signals)
+        DesktopOwnInput.shared.pointerBusyChanged = { busy in
+            DispatchQueue.main.async { NotificationCenter.default.post(name: .desktopPointerBusyChanged, object: busy) }
+        }
         pet.onAsk = { [weak self] prompt in self?.ask(prompt) }
         pet.onSay = { [weak self] text in self?.announcer.say(text) }
         pet.onTellGhost = { [weak self] text in self?.sendToChat(text, show: true, title: "Tasks", busyBody: "Send it to the chat?") }
@@ -1226,6 +1229,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         dependencies.ownPanels = { [weak self] in
             let read: () -> [DesktopRect] = { MainActor.assumeIsolated { self?.desktopAgent?.cardArea() ?? [] } }
             return Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
+        }
+        // Which ironpet windows cover the screen and which let it through, and hiding a covering one before a click under it. The
+        // service asks from its own queue; windows are read and hidden on the main thread.
+        dependencies.ownWindows = {
+            let read: () -> [DesktopOwnWindow] = { MainActor.assumeIsolated { OwnWindowRegistry.shared.windows() } }
+            return Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
+        }
+        dependencies.hideOwnWindow = { number in
+            let hide: () -> Void = { MainActor.assumeIsolated { OwnWindowRegistry.shared.hide(number: number) } }
+            if Thread.isMainThread { hide() } else { DispatchQueue.main.sync(execute: hide) }
         }
         // The service posts from its own queue. The flame follows each point in order on the main thread.
         dependencies.pointerMoved = { [weak self] point in

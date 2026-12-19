@@ -411,4 +411,137 @@ final class DesktopMouseTests: XCTestCase {
         deps.record = { [unowned self] record in records.append(record) }
         return DesktopService(deps)
     }
+
+    // MARK: Part AS, ironpet's own windows
+
+    private let ownApp = CaptureApp(bundleId: "dev.ironpet.app", name: "ironpet", pid: 5)
+    private var chatNumber: UInt32 { 900 }
+
+    /// A service where the chat window (a registered covering ironpet window) covers the Save button's point.
+    private func serviceUnderChatWindow(hides: Bool = true, registry: [DesktopOwnWindow]? = nil, hidden: ((UInt32) -> Void)? = nil) -> DesktopService {
+        let chat = DesktopWindowRef(app: ownApp, title: "ironpet", windowID: chatNumber, frame: DesktopRect(x: -950, y: 80, width: 300, height: 200), displayID: 1, isFront: false, layer: 0)
+        ax.windowRefs = [chat]
+        ax.otherApps = [(ownApp, [])]
+        ax.topOwner = { [unowned self] _ in ax.windowRefs.contains { $0.windowID == chatNumber } ? 5 : nil }
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.approve = { _ in true }
+        deps.settle = { _ in }
+        deps.record = { [unowned self] record in records.append(record) }
+        deps.ownBundleId = "dev.ironpet.app"
+        deps.ownWindows = { registry ?? [DesktopOwnWindow(number: 900, name: "IronPet window", role: .covering)] }
+        deps.hideOwnWindow = { [unowned self] number in
+            hidden?(number)
+            if hides { ax.windowRefs.removeAll { $0.windowID == number } }
+        }
+        return DesktopService(deps)
+    }
+
+    func testAClickUnderTheChatWindowHidesItFirstAndThenClicksTheTargetApp() async throws {
+        ax.hitTest = { [save] _ in save }
+        var hiddenNumbers: [UInt32] = []
+        service = serviceUnderChatWindow(hidden: { hiddenNumbers.append($0) })
+        _ = try await value("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertEqual(hiddenNumbers, [900])
+        XCTAssertEqual(presses.map(\.0.phase), [.down, .up])
+        XCTAssertEqual(presses.map(\.1), [4242, 4242], "the click went to the target app")
+        XCTAssertTrue(records.contains { $0.note == "Hid the IronPet window before click" && $0.outcome == .done }, "\(records.map(\.note))")
+        XCTAssertEqual(records.last?.action, "click")
+        XCTAssertEqual(records.last?.outcome, .done)
+    }
+
+    func testAScrollAndADoubleClickAndAHoverUnderTheChatWindowHideItToo() async throws {
+        ax.hitTest = { [save] _ in save }
+        var hidden = 0
+        service = serviceUnderChatWindow(hidden: { _ in hidden += 1 })
+        _ = try await value("desktop_scroll", ["app": "Notes", "x": 150, "y": 90, "direction": "down", "amount": 2])
+        XCTAssertEqual(hidden, 1, "the scroll point (-850, 140) is under the window")
+        XCTAssertTrue(records.contains { $0.note == "Hid the IronPet window before scroll down 2" }, "\(records.map(\.note))")
+    }
+
+    func testADragAtEitherEndAndAHoverUnderTheChatWindowHideItBeforeTheyStart() async throws {
+        var hidden = 0
+        service = serviceUnderChatWindow(hidden: { _ in hidden += 1 })
+        // The drag starts outside the window and ends under it.
+        let dragged = await service.drag(app: "Notes", from: .point(x: 700, y: 300), to: .point(x: 150, y: 90))
+        _ = dragged
+        XCTAssertEqual(hidden, 1, "the end of the drag is under the window")
+        XCTAssertTrue(records.contains { $0.note == "Hid the IronPet window before drag" }, "\(records.map(\.note))")
+        // The window is back (auto-hide or the user): a hover under it hides it again.
+        service = serviceUnderChatWindow(hidden: { _ in hidden += 1 })
+        _ = await service.hover(app: "Notes", window: nil, x: 150, y: 90)
+        XCTAssertEqual(hidden, 2)
+        XCTAssertTrue(records.contains { $0.note == "Hid the IronPet window before hover" }, "\(records.map(\.note))")
+    }
+
+    func testWithAutoHideOnAndTheWindowAlreadyHiddenTheClickPostsAtOnceWithNoHideLine() async throws {
+        ax.hitTest = { [save] _ in save }
+        var hidden = 0
+        service = serviceUnderChatWindow(registry: [DesktopOwnWindow(number: 900, name: "IronPet window", role: .covering)], hidden: { _ in hidden += 1 })
+        ax.windowRefs = []
+        ax.topOwner = nil
+        _ = try await value("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertEqual(hidden, 0)
+        XCTAssertEqual(presses.count, 2)
+        XCTAssertFalse(records.contains { $0.note.hasPrefix("Hid the IronPet window") }, "\(records.map(\.note))")
+    }
+
+    func testWhenTheWindowCannotBeHiddenNothingIsPostedAndTheHelperGetsTheError() async throws {
+        ax.hitTest = { [save] _ in save }
+        service = serviceUnderChatWindow(hides: false)
+        let message = await failure("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertEqual(message, "The IronPet window covers that point and could not be hidden. Close it, or pick another point.")
+        XCTAssertTrue(ax.mouseEvents.isEmpty)
+        XCTAssertEqual(records.last?.outcome, .refused)
+        XCTAssertTrue(records.contains { $0.note == "Could not hide the IronPet window before click" }, "\(records.map(\.note))")
+    }
+
+    func testAnAccessibilityActionNeverHidesAnIronpetWindow() async throws {
+        var hidden = 0
+        service = serviceUnderChatWindow(hidden: { _ in hidden += 1 })
+        _ = try await value("desktop_press", ["ref": try await ref("Save")])
+        XCTAssertEqual(hidden, 0, "an Accessibility action reaches the element under a window")
+        XCTAssertTrue(ax.mouseEvents.isEmpty)
+    }
+
+    func testAClickOutsideTheChatWindowHidesNothing() async throws {
+        ax.hitTest = { [save] _ in save }
+        var hidden = 0
+        service = serviceUnderChatWindow(hidden: { _ in hidden += 1 })
+        ax.windowRefs[0].frame = DesktopRect(x: 500, y: 500, width: 100, height: 100)
+        ax.topOwner = nil
+        _ = try await value("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertEqual(hidden, 0)
+        XCTAssertEqual(presses.count, 2)
+    }
+
+    func testAClickUnderAPassThroughIronpetWindowGoesThroughButACardStillRefuses() async throws {
+        ax.hitTest = { [save] _ in save }
+        // The pet (registered pass-through) sits over the point and the accessibility hit test names ironpet: the click is posted.
+        service = serviceUnderChatWindow(registry: [DesktopOwnWindow(number: 900, name: "pet", role: .passThrough)])
+        _ = try await value("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertEqual(presses.count, 2, "a pass-through window does not stop the click")
+        let posted = ax.mouseEvents.count
+        // A card is read by the user, so a click inside it is still refused.
+        var deps = DesktopService.Dependencies(privacy: privacy)
+        deps.ax = ax
+        deps.enabled = { true }
+        deps.approve = { _ in true }
+        deps.ownBundleId = "dev.ironpet.app"
+        deps.ownPanels = { [DesktopRect(x: -900, y: 100, width: 100, height: 100)] }
+        service = DesktopService(deps)
+        let message = await failure("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertTrue(message.hasPrefix("another window covers that point"), message)
+        XCTAssertEqual(ax.mouseEvents.count, posted, "nothing more was posted")
+    }
+
+    func testAnotherAppsWindowOverTheTargetStillRefuses() async throws {
+        ax.hitTest = { [save] _ in save }
+        service = serviceUnderChatWindow()
+        ax.topOwner = { _ in 777 }
+        ax.windowRefs = []
+        let message = await failure("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertTrue(message.hasPrefix("another window covers that point"), message)
+    }
 }

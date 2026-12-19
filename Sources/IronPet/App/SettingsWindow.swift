@@ -144,6 +144,7 @@ final class SettingsWindow {
             host.sizingOptions = []
             let window = NSWindow(contentViewController: host)
             Self.configure(window)
+            OwnWindowRegistry.shared.register(window, name: DesktopOwnWindows.label, role: .covering)
             window.isReleasedWhenClosed = false
             window.setContentSize(NSSize(width: SettingsView.width, height: 600))
             if let closedFrame { window.setFrame(closedFrame, display: false) } else { window.center() }

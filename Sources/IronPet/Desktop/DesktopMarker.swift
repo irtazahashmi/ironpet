@@ -46,6 +46,7 @@ final class DesktopMarker {
         panel.hasShadow = false
         panel.level = .screenSaver
         panel.ignoresMouseEvents = true
+        OwnWindowRegistry.shared.register(panel, name: "flame overlay", role: .passThrough)
         panel.isReleasedWhenClosed = false
         panel.sharingType = .none
         // An NSPanel hides when the app deactivates by default. The label and the flame stay up whichever app is in front.

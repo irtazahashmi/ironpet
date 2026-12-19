@@ -15,6 +15,7 @@ final class PetController: NSObject {
     private var spritePath: String?
 
     let panel: NSPanel
+    private var pointerBusyToken: NSObjectProtocol?
     private(set) var view: PetView
     private let store: SessionStore
     private let signals: SignalStore
@@ -138,8 +139,13 @@ final class PetController: NSObject {
         panel.contentView = view
         self.view = view
         self.panel = panel
+        OwnWindowRegistry.shared.register(panel, name: "pet", role: .passThrough)
         super.init()
         syncKeepOnTop()
+        // The helper's own clicks go through the pet to the app below it (part AS): the panel ignores the mouse while they run.
+        pointerBusyToken = NotificationCenter.default.addObserver(forName: .desktopPointerBusyChanged, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated { if let self { Self.applyPointerBusy(note.object as? Bool == true, to: self.panel) } }
+        }
 
         view.onClick = { [weak self] in self?.handleClick() }
         view.onBadgeClick = { [weak self] in self?.handleBadgeClick() }
@@ -158,6 +164,11 @@ final class PetController: NSObject {
                 DispatchQueue.main.async { self?.refreshMood() }
             },
         ]
+    }
+
+    /// The pet takes the mouse (it is clicked and dragged) except while the helper's own pointer events run.
+    static func applyPointerBusy(_ busy: Bool, to panel: NSPanel) {
+        if panel.ignoresMouseEvents != busy { panel.ignoresMouseEvents = busy }
     }
 
     func show() {
