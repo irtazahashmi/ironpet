@@ -51,6 +51,12 @@ final class BenchDesktopRoutesTests: XCTestCase {
         XCTAssertEqual(controller.benchState()["cardText"] as? String, "")
     }
 
+    func testOnlyAnAutomatedRunWithoutTheBenchKeyUsesTheIdleDesktopStubs() {
+        XCTAssertTrue(BenchDesktopRoutes.usesIdleDesktop(testMode: true, benchKeyLoaded: false))
+        XCTAssertFalse(BenchDesktopRoutes.usesIdleDesktop(testMode: true, benchKeyLoaded: true), "the bench copy reads and operates the real screen")
+        XCTAssertFalse(BenchDesktopRoutes.usesIdleDesktop(testMode: false, benchKeyLoaded: false))
+    }
+
     func testHearWavReadsTheFileAndRefusesAWrongFormat() throws {
         var samples: [Float] = []
         var routes = BenchDesktopRoutes(enabled: true)

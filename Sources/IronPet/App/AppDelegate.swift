@@ -1217,8 +1217,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         dependencies.recorder = LiveDesktopRecorder()
         // Pictures an earlier run left in the temporary folder go now.
         dependencies.captureFiles.sweepLeftovers()
-        // An automated run must not read or operate the real screen.
-        if TestControl.isEnabled {
+        // An automated run must not read or operate the real screen. The bench copy, which has a key file, does.
+        if BenchDesktopRoutes.usesIdleDesktop(testMode: TestControl.isEnabled, benchKeyLoaded: benchKeyLoaded) {
             dependencies.ax = IdleDesktopAX()
             dependencies.opener = IdleDesktopOpener()
             dependencies.capturer = IdleDesktopCapturer()

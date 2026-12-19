@@ -23,6 +23,10 @@ struct BenchDesktopRoutes {
     var calendarEvent: (String) -> [String: Any] = { BenchCalendar.event(titled: $0) }
     var permissions: () -> [String: Any] = { BenchPermissions.current() }
 
+    /// An automated run must not read or operate the real screen. The bench copy (test mode with a key file) must: the helper has to see
+    /// and click the fixture, so it takes the live Accessibility, capture, opener and clipboard.
+    static func usesIdleDesktop(testMode: Bool, benchKeyLoaded: Bool) -> Bool { testMode && !benchKeyLoaded }
+
     func handle(method: String, path: String, body: [String: Any]) -> Data {
         guard enabled else { return Self.encode(["ok": false, "error": "the desktop test routes need --test-mode"]) }
         switch (method, path) {
