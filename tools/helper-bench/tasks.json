@@ -220,6 +220,51 @@
       "key": "calendar.start",
       "op": "eq",
       "value": "15:00"
+     },
+     {
+      "key": "calendar.end",
+      "op": "eq",
+      "value": "16:00"
+     },
+     {
+      "key": "calendar.startsToday",
+      "op": "eq",
+      "value": true
+     },
+     {
+      "key": "calendar.endsSameDay",
+      "op": "eq",
+      "value": true
+     },
+     {
+      "key": "calendar.title",
+      "op": "eq",
+      "value": "Bench Meeting"
+     },
+     {
+      "key": "calendar.calendar",
+      "op": "eq",
+      "value": "IronPet Bench"
+     },
+     {
+      "key": "calendar.notes",
+      "op": "eq",
+      "value": ""
+     },
+     {
+      "key": "calendar.alarms",
+      "op": "eq",
+      "value": 0
+     },
+     {
+      "key": "calendar.location",
+      "op": "eq",
+      "value": ""
+     },
+     {
+      "key": "calendar.allDay",
+      "op": "eq",
+      "value": false
      }
     ]
    },

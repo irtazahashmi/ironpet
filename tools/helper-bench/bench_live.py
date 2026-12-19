@@ -6,6 +6,7 @@ only stat-ed here (S656): the runner never reads it, and the key is never printe
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -331,6 +332,41 @@ class Live:
             return log_text(self.app.log())
         except (OSError, ValueError, urllib.error.URLError):
             return ""
+
+    def capture_evidence(self, task, start, end, observed):
+        """Everything needed to explain a run afterwards, in a folder under the bench data root (never in the repo): the request, every Helper
+        log row, the app's log lines for the run, the state at the end and the newest two frames with their JSON (the frames folder keeps only
+        1000 files, so a later round overwrites them)."""
+        folder = os.path.join(DATA, "evidence", time.strftime("%Y%m%d-%H%M%S") + "-test%d" % task["id"])
+        os.makedirs(folder, exist_ok=True)
+
+        def write(name, text):
+            with open(os.path.join(folder, name), "w") as handle:
+                handle.write(text)
+        write("request.txt", task.get("request", ""))
+        for name, fetch in (("log.json", lambda: self.app.log()), ("state.json", lambda: self.app.state())):
+            try:
+                write(name, json.dumps(fetch(), indent=1))
+            except (OSError, ValueError, urllib.error.URLError) as error:
+                write(name, "unavailable: %s" % error)
+        try:
+            lines = subprocess.run(["/usr/bin/log", "show", "--start", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start - 2)),
+                                    "--end", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(end + 2)), "--style", "compact", "--predicate",
+                                    'subsystem == "com.ironpet" AND category == "desktop-agent"'], capture_output=True, text=True, timeout=120).stdout
+        except (OSError, subprocess.SubprocessError) as error:
+            lines = "unavailable: %s" % error
+        write("oslog.txt", lines)
+        frames = os.path.join(DATA, "frames")
+        try:
+            names = sorted(n for n in os.listdir(frames) if n.endswith("-stream.json"))[-2:]
+        except OSError:
+            names = []
+        for place, name in enumerate(reversed(names), start=1):
+            for ext in ("json", "png"):
+                source = os.path.join(frames, name[:-4] + ext)
+                if os.path.exists(source):
+                    shutil.copy(source, os.path.join(folder, "frame-%d-%s" % (place, os.path.basename(source))))
+        return folder
 
     def page(self, needle):
         for target in cdp.pages(bench_chrome.DEBUG_PORT):

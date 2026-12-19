@@ -150,6 +150,10 @@ class Runner:
         self.logs[task["id"]] = log
         if task["id"] == 18:
             observed["log_16"] = self.logs.get(16, "")
+        try:
+            observed["evidence"] = self.live.capture_evidence(task, started, ended, observed)
+        except Exception as error:  # evidence is a help, never the reason a run is lost
+            observed["evidence"] = "not captured: %s" % error
         outcome = "environment" if locked else "budget" if observed.get("over_cap") else bench_checks.score(task, observed)
         cost = self.live.usage_cost(started, ended)
         priced = self.live.priced_cost(started, ended)
@@ -274,6 +278,8 @@ class Runner:
             timings["after_stop"] = {key: after.get(key) for key in ("running", "listening", "flame", "flameAtHome", "card")}
         if timings:
             result["timings"] = timings
+        if observed.get("evidence"):
+            result["evidence"] = observed["evidence"]
         if outcome != "pass":
             # What the check read, so a failure can be told apart without rerunning it.
             result["observed"] = {key: observed[key] for key in ("phase1", "fixture", "posts", "cdp", "saw_approval", "state") if key in observed}

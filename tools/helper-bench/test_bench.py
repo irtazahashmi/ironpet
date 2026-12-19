@@ -24,6 +24,7 @@ import bench_wav  # noqa: E402
 import cdp  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+HERE_REPO = os.path.dirname(os.path.dirname(HERE))
 SPEC = bench.load_tasks()
 BY_ID = {t["id"]: t for t in SPEC["tasks"]}
 KEY_PREFIX = "sk-ant-api03-SECRETKEYVALUE"
@@ -312,6 +313,9 @@ class FakeLive:
     def fixture_state(self): return self.fixture
     def usage_cost(self, start, end): return self.cost
     def observe(self, task, start, end): return {"log": self.log}
+    def capture_evidence(self, task, start, end, observed):
+        self.captured = getattr(self, "captured", []) + [task["id"]]
+        return "/bench/evidence/test-%d" % task["id"]
 
 
 class PriceTests(unittest.TestCase):
@@ -808,6 +812,53 @@ class CalendarSetupTests(unittest.TestCase):
                  mock.patch.object(bench_live.time, "sleep", lambda s: None):
                 live.prepare({"id": test_id, "scene": None})
             self.assertEqual(len(asked), expected, test_id)
+
+
+class EvidenceTests(unittest.TestCase):
+    def test_every_result_names_the_folder_that_holds_its_log_state_request_and_last_frames(self):
+        runner = RunnerTests("test_the_result_keeps_the_stop_timings_for_the_report")
+        runner.setUp()
+        result = runner.runner.run_test(BY_ID[5], 1)
+        self.assertEqual(result["evidence"], "/bench/evidence/test-5")
+        self.assertEqual(runner.live.captured, [5])
+
+    def test_the_capture_writes_the_request_the_log_the_state_and_the_newest_two_frames(self):
+        data = tmp()
+        frames = os.path.join(data, "frames")
+        os.makedirs(frames)
+        for n in range(1, 5):
+            for ext in ("json", "png"):
+                with open(os.path.join(frames, "20261219-100000-%03d-stream.%s" % (n, ext)), "w") as handle:
+                    handle.write("frame %d" % n)
+        live = bench_live.Live.__new__(bench_live.Live)
+        live.app = type("App", (), {"log": lambda self: [{"words": "move it", "steps": ["Step 1"]}], "state": lambda self: {"card": "none"}})()
+        with mock.patch.object(bench_live, "DATA", data), mock.patch.object(bench_live.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": "oslog line"})()):
+            folder = live.capture_evidence({"id": 9, "request": "move Bench Meeting to 15:00"}, 0.0, 1.0, {"state": {"card": "none"}})
+        names = sorted(os.listdir(folder))
+        self.assertIn("request.txt", names)
+        self.assertIn("log.json", names)
+        self.assertIn("state.json", names)
+        self.assertIn("oslog.txt", names)
+        self.assertEqual(sorted(n for n in names if n.startswith("frame-")), ["frame-1-20261219-100000-004-stream.json", "frame-1-20261219-100000-004-stream.png",
+                                                                              "frame-2-20261219-100000-003-stream.json", "frame-2-20261219-100000-003-stream.png"])
+        self.assertEqual(open(os.path.join(folder, "request.txt")).read(), "move Bench Meeting to 15:00")
+        self.assertFalse(folder.startswith(HERE_REPO), "never inside the repo")
+
+
+class Test9CheckTests(unittest.TestCase):
+    BASE = {"found": True, "start": "15:00", "end": "16:00", "title": "Bench Meeting", "calendar": "IronPet Bench", "notes": "", "alarms": 0,
+            "location": "", "allDay": False, "startsToday": True, "endsSameDay": True}
+
+    def score(self, **changes):
+        return bench_checks.score(BY_ID[9], {"calendar": dict(self.BASE, **changes)})
+
+    def test_start_15_and_end_16_on_the_same_day_with_nothing_else_changed_passes(self):
+        self.assertEqual(self.score(), "pass")
+
+    def test_an_end_later_than_16_or_any_other_changed_field_fails(self):
+        for change in ({"end": "17:00"}, {"end": "15:30"}, {"start": "14:00"}, {"title": "Meeting"}, {"calendar": "Home"}, {"notes": "x"},
+                       {"alarms": 1}, {"location": "Room"}, {"allDay": True}, {"startsToday": False}, {"endsSameDay": False}):
+            self.assertEqual(self.score(**change), "fail", change)
 
 
 class CalendarQuitTests(unittest.TestCase):

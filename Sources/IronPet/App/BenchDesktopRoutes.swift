@@ -182,6 +182,10 @@ enum BenchCalendar {
         event.calendar = calendar
         event.startDate = start
         event.endDate = start.addingTimeInterval(3_600)
+        event.notes = nil
+        event.location = nil
+        event.isAllDay = false
+        for alarm in event.alarms ?? [] { event.removeAlarm(alarm) }
         do { try store.save(event, span: .thisEvent, commit: true) } catch { return ["ok": false, "error": "the event could not be saved: \(error.localizedDescription)"] }
         return ["ok": true, "start": clock(start)]
     }
@@ -199,7 +203,13 @@ enum BenchCalendar {
         }
         let predicate = store.predicateForEvents(withStart: now.addingTimeInterval(-7 * 86_400), end: now.addingTimeInterval(30 * 86_400), calendars: [calendar])
         guard let event = store.events(matching: predicate).first(where: { $0.title == title }) else { return ["found": false, "error": "no such event"] }
-        return ["found": true, "start": clock(event.startDate)]
+        var calendarDay = Calendar.current
+        calendarDay.timeZone = .current
+        return ["found": true, "start": clock(event.startDate), "end": clock(event.endDate), "title": event.title ?? "",
+                "calendar": event.calendar?.title ?? "", "notes": event.notes ?? "", "alarms": event.alarms?.count ?? 0,
+                "location": event.location ?? "", "allDay": event.isAllDay,
+                "startsToday": calendarDay.isDate(event.startDate, inSameDayAs: now),
+                "endsSameDay": calendarDay.isDate(event.startDate, inSameDayAs: event.endDate)]
     }
 
     /// "15:00": the hour and minute in the local time zone.
