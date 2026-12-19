@@ -232,6 +232,15 @@ final class DesktopPermissionPromptRuleTests: XCTestCase {
     // S733 to S737: a move of an event changed its end time in bench test 9.
     static let onlyAskedRule = "- Change only what the user asked for. When you move an event or item to a new time, keep its length unless the user says otherwise."
 
+    // S738 to S743: round 6 test 9 set three date fields and the end came out as 20:00.
+    static let moveEventRule = "- To move an event, change only its start; the app moves the end with it. Then read the start and the end back from the event, and fix the end last only if it is wrong."
+
+    func testThePromptCarriesTheMoveAnEventRuleAndTheSkillInShort() {
+        for effort in [false, true] { XCTAssertTrue(DesktopAgentPrompt.system(effort: effort).contains(Self.moveEventRule), "effort \(effort)") }
+        let skill = BundledSkills.named("ironpet-desktop")?.content ?? ""
+        XCTAssertTrue(skill.contains("change only its start"))
+    }
+
     func testThePromptCarriesTheChangeOnlyWhatWasAskedRuleAndTheSkillInShort() {
         for effort in [false, true] { XCTAssertTrue(DesktopAgentPrompt.system(effort: effort).contains(Self.onlyAskedRule), "effort \(effort)") }
         let skill = BundledSkills.named("ironpet-desktop")?.content ?? ""
