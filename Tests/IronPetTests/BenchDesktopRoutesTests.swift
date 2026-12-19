@@ -32,6 +32,26 @@ final class BenchDesktopRoutesTests: XCTestCase {
         XCTAssertEqual(heard.count, 1)
     }
 
+    func testTheVoiceModelsRouteStartsTheDownloadOnPostAndOnlyReportsOnGet() {
+        var starts = 0
+        var routes = BenchDesktopRoutes(enabled: true)
+        routes.voiceModels = { start in
+            if start { starts += 1 }
+            return ["transcription": "downloading", "ready": false]
+        }
+        let status = json(routes.handle(method: "GET", path: "/test/desktop/voice-models", body: [:]))
+        XCTAssertEqual(status["ok"] as? Bool, true)
+        XCTAssertEqual(status["transcription"] as? String, "downloading")
+        XCTAssertEqual(starts, 0, "a read starts nothing")
+        let started = json(routes.handle(method: "POST", path: "/test/desktop/voice-models", body: [:]))
+        XCTAssertEqual(started["ok"] as? Bool, true)
+        XCTAssertEqual(starts, 1)
+        var off = BenchDesktopRoutes(enabled: false)
+        off.voiceModels = { _ in starts += 1; return [:] }
+        XCTAssertEqual(json(off.handle(method: "POST", path: "/test/desktop/voice-models", body: [:]))["ok"] as? Bool, false)
+        XCTAssertEqual(starts, 1, "nothing downloads without test mode")
+    }
+
     func testHearControllerSentenceReachesTheAgentPath() async {
         // The controller's entry is the one the open microphone uses: a sentence with nothing running is heard, not dropped.
         let controller = DesktopAgentController(screen: NullScreen(), keys: { BuiltinAgentKeys(store: UnsupportedSecretStore()) }, config: { Config() })

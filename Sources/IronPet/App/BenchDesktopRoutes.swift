@@ -22,6 +22,8 @@ struct BenchDesktopRoutes {
     /// Test 9 reads the Calendar event through EventKit in this app, which needs its own Calendar access, not Screen Recording.
     var calendarEvent: (String) -> [String: Any] = { BenchCalendar.event(titled: $0) }
     var permissions: () -> [String: Any] = { BenchPermissions.current() }
+    /// The on-device speech models voice needs. True starts the app's own download of the ones missing; either way it returns their states.
+    var voiceModels: (Bool) -> [String: Any] = { _ in [:] }
 
     /// An automated run must not read or operate the real screen. The bench copy (test mode with a key file) must: the helper has to see
     /// and click the fixture, so it takes the live Accessibility, capture, opener and clipboard.
@@ -67,6 +69,10 @@ struct BenchDesktopRoutes {
         case ("POST", "/test/desktop/calendar-event"):
             guard let title = body["title"] as? String, !title.isEmpty else { return Self.encode(["ok": false, "error": "title is required"]) }
             var result = calendarEvent(title)
+            result["ok"] = true
+            return Self.encode(result)
+        case ("GET", "/test/desktop/voice-models"), ("POST", "/test/desktop/voice-models"):
+            var result = voiceModels(method == "POST")
             result["ok"] = true
             return Self.encode(result)
         case ("GET", "/test/desktop/permissions"):

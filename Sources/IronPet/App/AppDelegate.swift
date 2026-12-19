@@ -1363,6 +1363,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         routes.answer = { [weak self] yes in self?.desktopAgent?.benchAnswer(yes) }
         routes.stop = { [weak self] in self?.desktopAgent?.stop("bench", by: .shortcut) }
         routes.keyLoaded = { [weak self] in self?.benchKeyLoaded ?? false }
+        routes.voiceModels = { start in
+            let models = OnDeviceVoiceModels.shared
+            if start { models.downloadAll() }
+            var result: [String: Any] = ["ready": models.isReady, "engineSet": OnDeviceSpeech.shared.engine != nil]
+            for kind in OnDeviceVoiceModels.Kind.required {
+                switch models.state(kind) {
+                case .ready: result[kind.rawValue] = "ready"
+                case .notDownloaded: result[kind.rawValue] = "notDownloaded"
+                case .downloading(let fraction): result[kind.rawValue] = "downloading \(Int(fraction * 100))%"
+                case .failed(let message): result[kind.rawValue] = "failed: \(message)"
+                }
+            }
+            return result
+        }
         routes.log = { [weak self] in
             (self?.api?.desktop?.helperLog() ?? []).prefix(5).map { row in
                 ["words": row.words, "ending": row.ending, "actions": row.actions, "steps": row.steps, "cost": row.cost ?? "", "answer": row.answer ?? ""]
