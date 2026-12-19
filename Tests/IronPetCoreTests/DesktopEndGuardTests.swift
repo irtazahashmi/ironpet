@@ -50,10 +50,11 @@ final class DesktopEndGuardTests: XCTestCase {
         XCTAssertEqual(guardrail.check(outcome: "failed", end: "17:15", blocker: blocker, facts: shown), .allow(log: "Done with a blocker: error_dialog (Disk full)"))
     }
 
-    func testNeedsUserPassesWithAnApprovalAPasswordFieldOrAQuestion() {
+    // S720: a permission prompt is a sheet or a dialog in the front window.
+    func testNeedsUserPassesWithAnApprovalAPasswordFieldAQuestionOrADialogInFront() {
         let blocker = DesktopEndGuard.Blocker(kind: "needs_user", reason: "needs the password")
         for change: (inout DesktopEndGuard.Facts) -> Void in [
-            { $0.approvalWaiting = true }, { $0.passwordFieldVisible = true }, { $0.modelAsksQuestion = true },
+            { $0.approvalWaiting = true }, { $0.passwordFieldVisible = true }, { $0.modelAsksQuestion = true }, { $0.dialogInFront = true },
         ] {
             var guardrail = DesktopEndGuard()
             XCTAssertNotNil(refused(guardrail.check(outcome: "partial", end: "game over", blocker: blocker, facts: facts)), "nothing waits")

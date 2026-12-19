@@ -159,7 +159,7 @@ final class DesktopRepeatGuardTests: XCTestCase {
 
 /// S717: a permission prompt is the user's decision, in the helper's prompt and in the skill, word for word.
 final class DesktopPermissionPromptRuleTests: XCTestCase {
-    static let rule = "- A permission prompt (an app or macOS asking for access to files, the camera, the microphone, contacts, location or similar) is the user's decision. Never press Allow or Don't Allow. Ask the user to answer it, naming the app and what it asks for, and go on with the task when they say so."
+    static let rule = "- A permission prompt (an app or macOS asking for access to files, the camera, the microphone, contacts, location or similar) is the user's decision. Never press Allow or Don't Allow. Ask the user to answer it: end with done, outcome partial, and a blocker of kind needs_user whose reason names the app and what it asks for. Go on with the task when they say so."
 
     func testTheSystemPromptAndTheSkillCarryTheRule() {
         XCTAssertTrue(DesktopAgentPrompt.system(effort: false).contains(Self.rule))

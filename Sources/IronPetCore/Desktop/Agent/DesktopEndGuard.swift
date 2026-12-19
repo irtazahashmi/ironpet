@@ -100,7 +100,8 @@ package struct DesktopEndGuard: Equatable {
             if facts.dialogInFront { return .allow(log: passed) }
             return refuse(shown, end: end, text: "No dialog or sheet shows in the front window; \(hint)")
         case "needs_user":
-            if facts.approvalWaiting || facts.passwordFieldVisible || facts.modelAsksQuestion { return .allow(log: passed) }
+            // A permission prompt is a sheet or a dialog in the front window.
+            if facts.approvalWaiting || facts.passwordFieldVisible || facts.modelAsksQuestion || facts.dialogInFront { return .allow(log: passed) }
             return refuse(shown, end: end, text: "Nothing waits for the user; \(hint)")
         default:
             // impossible, and any kind the code cannot verify: the third done in a row passes.

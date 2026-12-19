@@ -262,6 +262,8 @@ final class DesktopAgentController {
         recorder.onStartFailed = { [weak self] in self?.settle() }
         recorder.onMessage = { [weak self] text in self?.heard(text) }
         recorder.onFailure = { [weak self] message in self?.fail(message) }
+        // The helper's question card is the state the voice gate reads: a reply while it shows skips the gate.
+        model.$card.sink { [weak self] card in self?.agent.questionOpen = card?.kind == .question }.store(in: &cancellables)
         recorder.$state.removeDuplicates().sink { [weak self] state in
             DispatchQueue.main.async { MainActor.assumeIsolated { self?.recorderState(state) } } // the handler runs on the main thread
         }.store(in: &cancellables)

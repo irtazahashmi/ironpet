@@ -116,6 +116,9 @@ package final class DesktopAgent {
     package var mainQuestion: DesktopMainQuestion?
     /// What the main agent's chat waits for now: an approval, a form, or nothing. Read when a sentence arrives.
     package var mainWaiting: () -> DesktopMainWaiting = { .nothing }
+    /// The helper's own question card is open. The app sets it when the card shows and clears it when the card is answered, closed or
+    /// gone. A sentence that arrives meanwhile is the reply, so it skips the voice gate.
+    package var questionOpen = false
     /// The Failed capsule shows: "try again" does what its button does.
     package var retryActive = false
     /// Whether the screen is locked. A locked Mac gets a plain answer before anything is read.
@@ -774,6 +777,7 @@ package final class DesktopAgent {
         if DesktopInterrupt.classify(text, retryActive: retryActive) != .none { return "stop or wait word" }
         if state == .confirming { return "approval waiting" }
         if main != nil { return "answer to the main agent" }
+        if questionOpen { return "answer to the helper's question" }
         if countingDown { return "rule countdown" }
         if hasPhraseRule(text) { return "voice rule phrase" }
         // Typed text is dictation: a noise the gate drops must type nothing, so the sentence goes through the gate.

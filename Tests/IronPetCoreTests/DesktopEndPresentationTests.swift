@@ -107,6 +107,17 @@ final class DesktopEndPresentationCoreTests: XCTestCase {
         XCTAssertEqual(kind(DesktopEndPresentation.decide(closed)), .failure, "an accepted partial of another kind is a failure card")
     }
 
+    // S721: a permission prompt that waits for the user is a question card, which does not time out.
+    func testAPermissionPromptBlockerEndsAsAQuestionCardThatStays() throws {
+        var result = DesktopAgentResult(kind: .failed, path: "model", summary: "Partly done: waiting for a permission prompt.", resumable: true, shortfall: .partial)
+        result.blocker = DesktopEndGuard.Blocker(kind: "needs_user", reason: "Bench Fixture asks for access to your files. Answer it, then say go on.")
+        let ended = try XCTUnwrap(DesktopRequestOutcome(result: result, targetName: "Ghost"))
+        let notice = DesktopEndNotice.make(for: ended)
+        XCTAssertEqual(notice.kind, .question)
+        XCTAssertEqual(notice.text, "Bench Fixture asks for access to your files. Answer it, then say go on.")
+        XCTAssertNil(DesktopCard.question(notice.text).lifetime, "a question stays until it is answered")
+    }
+
     func testTheResultCarriesTheAnswerIntoTheOutcomeOnlyForASuccess() throws {
         var result = DesktopAgentResult(kind: .done, path: "model", summary: "Read it.")
         result.check = .passed

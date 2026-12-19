@@ -114,6 +114,33 @@ final class DesktopHelperGateTests: XCTestCase {
         _ = await task?.value
     }
 
+    // S722: the reply to the helper's own question card skips the model, as a reply to an approval does.
+    func testAReplyToTheHelpersOpenQuestionSkipsTheGate() async {
+        make([0.02, 0.03, 0.95])
+        agent.questionOpen = true
+        let heard = await agent.hearGated("I answered it, go on")
+        XCTAssertEqual(heard, .request("I answered it, go on"))
+        XCTAssertEqual(classifier.calls, 0, "the model never judged it")
+        XCTAssertEqual(entries().first?.outcome, .bypassed("answer to the helper's question"))
+    }
+
+    func testTheSameSentenceIsJudgedWhenNoQuestionIsOpen() async {
+        make([0.02, 0.03, 0.95])
+        let heard = await agent.hearGated("I answered it, go on")
+        XCTAssertEqual(heard, .ignored)
+        XCTAssertEqual(classifier.calls, 1)
+    }
+
+    func testFillerAloneNeverPassesAnOpenQuestion() async {
+        make([0.02, 0.03, 0.95])
+        agent.questionOpen = true
+        for filler in ["um", "uh", "Um."] {
+            let heard = await agent.hearGated(filler)
+            XCTAssertNotEqual(heard, .request(filler), "\(filler) is cleaned out before the bypass")
+            XCTAssertTrue(entries().allSatisfy { $0.outcome != .bypassed("answer to the helper's question") || $0.text != filler })
+        }
+    }
+
     func testAKnownCommandWithNothingRunningIsARequestWithoutTheModel() async {
         make([0.01, 0.0, 0.99])
         let heard = await agent.hearGated("new tab")
