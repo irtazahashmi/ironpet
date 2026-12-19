@@ -6,6 +6,7 @@ ids only: test, round, start, end, cap, cost and outcome. It never holds a key, 
 """
 import json
 import os
+import re
 import sqlite3
 import tempfile
 import time
@@ -82,3 +83,69 @@ def usage_cost(database, start, end):
     except sqlite3.Error:
         return None
     return float(row[0] or 0.0)
+
+
+def saved_price(path, model):
+    """The per-million-token rates the app saved for `model` in its own desktop-prices.json, or None. The runner never writes that file."""
+    try:
+        with open(path) as handle:
+            prices = json.load(handle).get("prices", {})
+    except (OSError, ValueError):
+        return None
+    keys = [f"anthropic/{model}"]
+    undated = re.sub(r"-\d{8}$", "", model)
+    if undated != model:
+        keys.append(f"anthropic/{undated}")
+    for key in keys:
+        if key in prices:
+            return prices[key].get("base")
+    return None
+
+
+def tokens_cost(price, input_tokens, output_tokens, cache_read, cache_write):
+    """Dollars for a request's tokens. A missing cache rate is charged at the input rate, so the estimate never runs low."""
+    rate_in = price.get("input", 0)
+    return ((input_tokens or 0) * rate_in + (output_tokens or 0) * price.get("output", 0)
+            + (cache_read or 0) * price.get("cacheRead", rate_in) + (cache_write or 0) * price.get("cacheWrite", rate_in)) / 1e6
+
+
+def _rows(database, start, end):
+    connection = sqlite3.connect(f"file:{database}?mode=ro", uri=True, timeout=2)
+    try:
+        return connection.execute("SELECT input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost FROM usage_events "
+                                  "WHERE at >= ? AND at <= ?", (start, end)).fetchall()
+    finally:
+        connection.close()
+
+
+def priced_cost(database, price, start, end):
+    """The usage rows between two times, priced from their tokens at the saved rates. None when the rows or the price are missing."""
+    if not price:
+        return None
+    try:
+        rows = _rows(database, start, end)
+    except sqlite3.Error:
+        return None
+    return sum(tokens_cost(price, *row[:4]) for row in rows)
+
+
+def reprice(ledger, database, price):
+    """Charges a finished entry whose usage rows have tokens but no recorded cost from those tokens. A cost is only ever raised (S708)."""
+    changed = 0
+    for entry in ledger.entries:
+        if entry.get("cost") is None or entry.get("end") is None:
+            continue
+        try:
+            rows = _rows(database, entry["start"], entry["end"])
+        except sqlite3.Error:
+            continue
+        tokens = sum((r[0] or 0) + (r[1] or 0) + (r[2] or 0) + (r[3] or 0) for r in rows)
+        recorded = sum(r[4] or 0.0 for r in rows)
+        if tokens and recorded <= 0.0:
+            priced = round(sum(tokens_cost(price, *r[:4]) for r in rows), 4)
+            if priced > entry["cost"]:
+                entry["cost"] = priced
+                changed += 1
+    if changed:
+        ledger._save()
+    return changed

@@ -110,7 +110,8 @@ final class BenchDesktopRoutesTests: XCTestCase {
 
     func testTheRealPermissionsHaveEveryField() {
         let reply = BenchPermissions.current()
-        for key in ["ax", "screen", "postEvent", "calendar", "screenLocked"] { XCTAssertNotNil(reply[key], key) }
+        for key in ["ax", "screen", "postEvent", "calendar", "screenLocked", "priceDate", "pricedModel"] { XCTAssertNotNil(reply[key], key) }
+        XCTAssertEqual(reply["pricedModel"] as? String, AnthropicDesktopProvider.defaultModel)
     }
 
     func testEveryCalendarStatusHasAName() {

@@ -1,10 +1,11 @@
-"""The preflight: ten checks in a fixed order, one `[ok]` or `[fail]` line each, no secrets, stopping at the first fail with that check's
+"""The preflight: eleven checks in a fixed order, one `[ok]` or `[fail]` line each, no secrets, stopping at the first fail with that check's
 exit code (S700). `[warn]` lines report a state that does not stop the run."""
 import bench_ledger
 
 EXIT_OK, EXIT_FAILED, EXIT_USAGE, EXIT_GRANT, EXIT_KEYCHAIN, EXIT_BUDGET, EXIT_LOCKED, EXIT_KEY, EXIT_ENVIRONMENT = range(9)
 
 REAL_DISPLAY = (3440, 1440)
+PRICED_MODEL = "claude-sonnet-5-5"
 LOCK_MESSAGE = "the Mac is locked: unlock it over Screen Sharing, then say go again"
 GRANT_MESSAGE = ("IronPet Bench lost its Screen Recording or Accessibility grant, or its signature differs from the granted one "
                  "(dev.ironpet.bench). Ask for a grant again; no test was run. On macOS 27.3 the Accessibility grant is under "
@@ -26,6 +27,7 @@ class Env:
     def profiles_exist(self): raise NotImplementedError
     def voices_present(self): raise NotImplementedError        # None when all are there, else the missing name
     def wavs_present(self): raise NotImplementedError
+    def saved_price(self): raise NotImplementedError           # waits up to 60 s for the app's own price fetch; True when the model has a price
     def ledger(self): raise NotImplementedError
 
 
@@ -94,6 +96,10 @@ def run(env, next_cap, out=print):
     if not env.wavs_present():
         return fail("wavs", "the spoken requests are not made; run bench.py --make-wavs", EXIT_ENVIRONMENT)
     out("[ok] voices and WAV files are there")
+
+    if not env.saved_price():
+        return fail("saved price", f"no saved price for {PRICED_MODEL} in the bench root: the helper's money limit would not apply", EXIT_ENVIRONMENT)
+    out("[ok] the app has a saved price for " + PRICED_MODEL)
 
     try:
         bench_ledger.check_gate(env.ledger(), "next", next_cap)

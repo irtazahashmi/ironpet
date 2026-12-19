@@ -95,6 +95,9 @@ enum BenchPermissions {
             "postEvent": CGPreflightPostEventAccess(),
             "calendar": calendar(EKEventStore.authorizationStatus(for: .event)),
             "screenLocked": WakeWordController.screenLocked(),
+            // The helper's money limit applies only to a model with a saved price. "" when there is none yet: the app fetches the list once a day.
+            "priceDate": DesktopUsageReporter.live?.savedPriceDate(provider: "anthropic", model: AnthropicDesktopProvider.defaultModel) ?? "",
+            "pricedModel": AnthropicDesktopProvider.defaultModel,
         ]
     }
 

@@ -118,6 +118,32 @@ class Live:
     def now(self): return time.time()
     def sleep(self, seconds): time.sleep(seconds)
 
+    @property
+    def price_file(self): return os.path.join(self.root, "desktop-prices.json")
+
+    priced_model = "claude-sonnet-5-5"
+
+    def priced_cost(self, start, end):
+        """The usage rows priced from their tokens at the app's saved price, or None without one (S707)."""
+        price = bench_ledger.saved_price(self.price_file, self.priced_model)
+        return bench_ledger.priced_cost(os.path.join(self.root, "ironpet.db"), price, start, end)
+
+    def has_price(self):
+        try:
+            return bool(self.app.permissions().get("priceDate"))
+        except (OSError, ValueError, urllib.error.URLError):
+            return False
+
+    def wait_for_price(self, seconds=60.0):
+        """The app fetches its price list itself, at most once a day. Waits for it; never writes the file (S706)."""
+        waited = 0.0
+        while not self.has_price():
+            if waited >= seconds:
+                return False
+            time.sleep(5.0)
+            waited += 5.0
+        return True
+
     def usage_cost(self, start, end):
         time.sleep(2.0)  # the app writes a usage row a moment after the call
         return bench_ledger.usage_cost(os.path.join(self.root, "ironpet.db"), start, end)
@@ -186,6 +212,7 @@ class Live:
             def voices_present(self):
                 missing = sorted({t["wav"]["voice"] for t in bench_wav.wav_tasks(live.spec["tasks"])} - bench_wav.voices())
                 return missing[0] if missing else None
+            def saved_price(self): return live.wait_for_price()
             def wavs_present(self): return bench_wav.present(live.spec["tasks"], live.wav_folder)
             def ledger(self): return ledger
         return RealEnv()

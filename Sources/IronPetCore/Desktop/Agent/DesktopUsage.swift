@@ -183,6 +183,13 @@ package final class DesktopPriceList: @unchecked Sendable { // `table` is touche
         return nil
     }
 
+    /// The day of the saved list when it holds a price for `model`, else nil. Never fetches.
+    package func savedDate(provider: String, model: String) -> String? {
+        let table = current()
+        guard let date = table.date else { return nil }
+        return Self.keys(provider, model).contains { table.prices[$0] != nil } ? date : nil
+    }
+
     private static func keys(_ provider: String, _ model: String) -> [String] {
         var keys = ["\(provider)/\(model)"]
         // A dated id ("claude-x-20260101") falls back to the undated one.
@@ -256,6 +263,9 @@ package final class DesktopUsageReporter: @unchecked Sendable { // every stored 
 
     /// The cost of `usage` in USD from the saved price list, or nil when the usage is empty or the model has no saved price. Reads the
     /// file only: the 7 MB list is never downloaded here.
+    /// The day of the saved price of `model`, or nil when there is none (the bench reads it to know the money limit will apply).
+    package func savedPriceDate(provider: String, model: String) -> String? { prices?.savedDate(provider: provider, model: model) }
+
     package func cost(provider: String, model: String, usage: DesktopUsage) -> Double? {
         guard !usage.isEmpty, let price = prices?.savedPrice(provider: provider, model: model) else { return nil }
         return price.cost(usage)

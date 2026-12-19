@@ -121,6 +121,9 @@ class Runner:
         except bench_ledger.BudgetExceeded as error:
             raise RunStop(bench_preflight.EXIT_BUDGET, str(error))
         self.environment(task)
+        if task["id"] in (16, 17) and not self.live.has_price():
+            raise RunStop(EXIT_ENVIRONMENT, f"test {task['id']} needs the app's saved price and the runner's cap, and the app has no saved price for "
+                                            "claude-sonnet-5-5: the helper's money limit would not apply")
         needs = task.get("needs", [])
         if "calendar" in needs and self.live.app.permissions().get("calendar") != "fullAccess":
             return self._finish(task, round_no, None, "environment", {"environment": "Calendar access is missing"}, 0.0, None)
@@ -135,7 +138,7 @@ class Runner:
                                     effort="low")
             self.live.prepare(task)
             self._send(task)
-            observed, locked = self._watch(task, started)
+            observed, locked = self._watch(task, started, cap)
         except RunStop:
             raise
         finally:
@@ -147,8 +150,11 @@ class Runner:
         self.logs[task["id"]] = log
         if task["id"] == 18:
             observed["log_16"] = self.logs.get(16, "")
-        outcome = "environment" if locked else bench_checks.score(task, observed)
+        outcome = "environment" if locked else "budget" if observed.get("over_cap") else bench_checks.score(task, observed)
         cost = self.live.usage_cost(started, ended)
+        priced = self.live.priced_cost(started, ended)
+        if priced is not None and (cost is None or priced > cost):
+            cost = round(priced, 4)  # the larger of the app's own figure and the tokens at the saved price: never charge less than was spent
         return self._finish(task, round_no, index, outcome, observed, cost, (started, ended), locked)
 
     def _send(self, task):
@@ -157,14 +163,23 @@ class Runner:
         else:
             self.live.app.hear(task["request"])
 
-    def _watch(self, task, started):
+    def _watch(self, task, started, cap):
         """Polls every 2 s: stops on a lock, runs the test's script, ends when the helper is idle or the limit passes."""
         observed = {"saw_approval": False}
         script = list(task.get("script", []))
         stop_at = None
+        last_priced = started
         while True:
             self.live.sleep(2.0)
             elapsed = self.live.now() - started
+            if self.live.now() - last_priced >= 5.0:
+                # The runner's own cap (S707): every 5 s the usage rows are priced from their tokens, whatever the app's limit does.
+                last_priced = self.live.now()
+                spent = self.live.priced_cost(started, self.live.now())
+                if spent is not None and spent >= cap:
+                    self.live.app.stop()
+                    observed["over_cap"] = True
+                    return observed, False
             perms = self.live.app.permissions()
             if perms.get("screenLocked"):
                 self.live.app.stop()
@@ -237,7 +252,7 @@ class Runner:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    for flag in ("--preflight", "--make-wavs", "--setup-chrome", "--check-recorded", "--smoke"):
+    for flag in ("--preflight", "--make-wavs", "--setup-chrome", "--check-recorded", "--smoke", "--reprice"):
         parser.add_argument(flag, action="store_true")
     parser.add_argument("--round", type=int)
     parser.add_argument("--tests", help="comma separated test numbers, for a rerun")
@@ -259,6 +274,15 @@ def main(argv=None):
         return live.make_wavs()
     ledger = bench_ledger.Ledger(live.ledger_path)
     next_cap = spec["tasks"][0]["cap_usd"]
+    if args.reprice:
+        price = bench_ledger.saved_price(live.price_file, live.priced_model)
+        if price is None:
+            print(f"no saved price for {live.priced_model} in the bench root; nothing repriced")
+            return EXIT_ENVIRONMENT
+        before = ledger.total()
+        changed = bench_ledger.reprice(ledger, os.path.join(live.root, "ironpet.db"), price)
+        print(f"repriced {changed} ledger entries from their tokens; total ${before:.2f} -> ${ledger.total():.2f}")
+        return EXIT_OK
     if args.preflight:
         return bench_preflight.run(live.env(ledger), next_cap)
     if args.round is None:

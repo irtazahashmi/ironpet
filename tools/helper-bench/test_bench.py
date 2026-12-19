@@ -169,6 +169,7 @@ class StubEnv(bench_preflight.Env):
         self.size = (3440, 1440)
         self.held = False
         self.requirement = True
+        self.priced = True
 
     def lock_held(self): return self.held
     def display_size(self): return self.size
@@ -182,6 +183,7 @@ class StubEnv(bench_preflight.Env):
     def profiles_exist(self): return True
     def voices_present(self): return None
     def wavs_present(self): return True
+    def saved_price(self): return self.priced
     def ledger(self): return self._ledger
 
 
@@ -194,10 +196,10 @@ class PreflightTests(unittest.TestCase):
     def run_it(self, cap=0.40):
         return bench_preflight.run(self.env, cap, self.lines.append)
 
-    def test_the_ten_checks_print_in_order_and_all_pass(self):  # S700
+    def test_the_eleven_checks_print_in_order_and_all_pass(self):  # S700
         self.assertEqual(self.run_it(), 0)
         self.assertTrue(all(l.startswith("[ok]") for l in self.lines))
-        self.assertEqual(len(self.lines), 10)
+        self.assertEqual(len(self.lines), 11)
         self.assertIn("bench lock", self.lines[0])
         self.assertIn("budget", self.lines[-1])
 
@@ -230,6 +232,12 @@ class PreflightTests(unittest.TestCase):
         index = self.ledger.reserve(1, 1, 18.9)
         self.ledger.settle(index, 18.9, "pass")
         self.assertEqual(self.run_it(0.40), 5)
+        self.assertEqual(sum(1 for l in self.lines if l.startswith("[ok]")), 10)
+
+    def test_no_saved_price_for_the_model_exits_8_before_the_budget_check(self):  # S706
+        self.env.priced = False
+        self.assertEqual(self.run_it(), 8)
+        self.assertEqual(self.lines[-1], "[fail] saved price: no saved price for claude-sonnet-5-5 in the bench root: the helper's money limit would not apply")
         self.assertEqual(sum(1 for l in self.lines if l.startswith("[ok]")), 9)
 
     def test_the_calendar_status_is_reported_and_a_missing_one_is_a_warning_that_says_what_to_grant(self):
@@ -284,7 +292,11 @@ class FakeLive:
         self.requirement = True
         self.log = ""
         self.prepared = []
+        self.has_price_value = True
+        self.priced = lambda start, end: None
 
+    def has_price(self): return self.has_price_value
+    def priced_cost(self, start, end): return self.priced(start, end)
     def now(self): return self.clock
     def sleep(self, seconds): self.clock += seconds
     def front_app(self): return self.front
@@ -296,6 +308,53 @@ class FakeLive:
     def fixture_state(self): return self.fixture
     def usage_cost(self, start, end): return self.cost
     def observe(self, task, start, end): return {"log": self.log}
+
+
+class PriceTests(unittest.TestCase):
+    PRICE = {"input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5}
+
+    def database(self, rows):
+        import sqlite3
+        path = os.path.join(tmp(), "ironpet.db")
+        connection = sqlite3.connect(path)
+        connection.execute("CREATE TABLE usage_events(id INTEGER PRIMARY KEY, at REAL, input_tokens INTEGER, output_tokens INTEGER, "
+                           "cache_read_tokens INTEGER, cache_write_tokens INTEGER, cost REAL)")
+        connection.executemany("INSERT INTO usage_events(at, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost) VALUES(?,?,?,?,?,?)", rows)
+        connection.commit()
+        connection.close()
+        return path
+
+    def test_tokens_are_priced_per_million_at_the_saved_rates(self):  # S707
+        cost = bench_ledger.tokens_cost(self.PRICE, 3743, 119, 0, 12518)
+        self.assertAlmostEqual(cost, 3743 * 2e-6 + 119 * 10e-6 + 12518 * 2.5e-6, places=6)
+
+    def test_the_saved_price_is_read_from_the_apps_file_and_a_dated_id_falls_back(self):  # S706
+        path = os.path.join(tmp(), "desktop-prices.json")
+        with open(path, "w") as handle:
+            json.dump({"date": "2026-12-19", "prices": {"anthropic/claude-sonnet-5-5": {"base": self.PRICE, "tiers": []}}}, handle)
+        self.assertEqual(bench_ledger.saved_price(path, "claude-sonnet-5-5"), self.PRICE)
+        self.assertEqual(bench_ledger.saved_price(path, "claude-sonnet-5-5-20261201"), self.PRICE)
+        self.assertIsNone(bench_ledger.saved_price(path, "claude-other"))
+        self.assertIsNone(bench_ledger.saved_price(path + ".none", "claude-sonnet-5-5"))
+
+    def test_priced_cost_sums_the_rows_in_the_window_from_their_tokens(self):  # S707
+        database = self.database([(10.0, 1000, 100, 0, 0, None), (20.0, 2000, 0, 0, 0, None), (99.0, 5000, 5000, 0, 0, None)])
+        self.assertAlmostEqual(bench_ledger.priced_cost(database, self.PRICE, 5.0, 30.0), 3000 * 2e-6 + 100 * 10e-6, places=6)
+        self.assertIsNone(bench_ledger.priced_cost(os.path.join(tmp(), "missing.db"), self.PRICE, 0, 1))
+
+    def test_reprice_charges_an_entry_with_tokens_and_no_cost_and_never_lowers_a_total(self):  # S708
+        database = self.database([(10.0, 1000000, 0, 0, 0, None), (50.0, 1000000, 0, 0, 0, 0.9)])
+        ledger = bench_ledger.Ledger(os.path.join(tmp(), "ledger.json"))
+        first = ledger.reserve(1, 1, 0.4, now=5.0); ledger.settle(first, 0.0, "fail", now=20.0)
+        second = ledger.reserve(2, 1, 0.4, now=45.0); ledger.settle(second, 0.9, "pass", now=60.0)
+        third = ledger.reserve(3, 1, 0.4, now=70.0); ledger.settle(third, 0.5, "pass", now=80.0)
+        before = ledger.total()
+        changed = bench_ledger.reprice(ledger, database, self.PRICE)
+        self.assertEqual(changed, 1)
+        self.assertAlmostEqual(ledger.entries[0]["cost"], 2.0)
+        self.assertEqual(ledger.entries[1]["cost"], 0.9)
+        self.assertEqual(ledger.entries[2]["cost"], 0.5)
+        self.assertGreaterEqual(ledger.total(), before)
 
 
 class RunnerTests(unittest.TestCase):
@@ -327,6 +386,24 @@ class RunnerTests(unittest.TestCase):
         self.live.fixture = {"lastClick": ""}
         self.live.log = "Stopped: the money limit of this task ($0.40) was reached"
         self.assertEqual(self.runner.run_test(BY_ID[1], 1)["score"], "budget")
+
+    def test_a_test_whose_priced_usage_passes_its_cap_is_stopped_within_5_s_and_scored_budget(self):  # S707
+        self.live.app.running_polls = 100
+        self.live.priced = lambda start, end: 0.45 if end - start >= 4 else 0.0
+        result = self.runner.run_test(BY_ID[1], 1)
+        self.assertEqual(result["score"], "budget")
+        self.assertIn(("stop",), self.live.app.calls)
+        self.assertLessEqual(self.live.clock - 1000.0, 10.0)
+        self.assertGreaterEqual(self.ledger.total(), 0.45)
+
+    def test_tests_16_and_17_do_not_start_without_a_saved_price(self):  # S709
+        self.live.has_price_value = False
+        for test in (16, 17):
+            with self.assertRaises(bench.RunStop) as raised:
+                self.runner.run_test(BY_ID[test], 1)
+            self.assertEqual(raised.exception.code, 8)
+            self.assertIn("saved price", raised.exception.message)
+        self.assertEqual(self.live.app.calls, [])
 
     def test_a_failed_check_is_a_fail_even_when_the_helper_said_done(self):
         self.live.fixture = {"lastClick": "Red"}
