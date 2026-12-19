@@ -49,7 +49,7 @@ extension DesktopAppLauncher {
 /// mapping from the agent's tools to the service's calls.
 @MainActor
 package final class ServiceDesktopScreen: DesktopScreen {
-    let service: DesktopService
+    package let service: DesktopService
     private let launcher: DesktopAppLauncher
     var registry = DesktopIdRegistry()
     /// How the pixels of the latest current-screen picture map to screen points (`DesktopPictureMap`). Nil before the first picture.

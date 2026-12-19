@@ -30,6 +30,8 @@ struct BenchDesktopRoutes {
     var calendarAccess: (Bool) -> String = { _ in "unknown" }
     /// Makes the "IronPet Bench" calendar and puts the event in it at 11:00 today, or moves it back there. Idempotent, so test 9 starts from the same state.
     var calendarSetup: (String) -> [String: Any] = { BenchCalendar.setUp(eventTitled: $0) }
+    /// The cleaned Accessibility tree of an app's front window, as the helper reads it, for designing a guard from facts. Test mode only.
+    var tree: (String) -> [String: Any] = { _ in ["ok": false, "error": "not wired"] }
     var permissions: () -> [String: Any] = { BenchPermissions.current() }
     /// The on-device speech models voice needs. True starts the app's own download of the ones missing; either way it returns their states.
     var voiceModels: (Bool) -> [String: Any] = { _ in [:] }
@@ -78,6 +80,8 @@ struct BenchDesktopRoutes {
             var result = state()
             result["ok"] = true
             return Self.encode(result)
+        case ("POST", "/test/desktop/tree"):
+            return Self.encode(tree(body["app"] as? String ?? "Calendar"))
         case ("GET", "/test/desktop/log"):
             return Self.encode(["ok": true, "rows": log()])
         case ("POST", "/test/desktop/answer"):
@@ -145,6 +149,23 @@ enum BenchPermissions {
 
 /// The one Calendar read of the benchmark: the start time of an event by its title, in the local "IronPet Bench" calendar.
 @MainActor
+/// An Accessibility node as plain JSON: role, subrole, title, description, value, page id, focus and actions, then its children.
+enum BenchTreeDump {
+    nonisolated static func dump(_ node: AXNode) -> [String: Any] {
+        var out: [String: Any] = ["role": node.role]
+        if let value = node.subrole { out["subrole"] = value }
+        if let value = node.title, !value.isEmpty { out["title"] = value }
+        if let value = node.description, !value.isEmpty { out["description"] = value }
+        if let value = node.value, !value.isEmpty { out["value"] = value }
+        if let value = node.domId { out["domId"] = value }
+        if node.focused { out["focused"] = true }
+        if node.hidden { out["hidden"] = true }
+        if !node.actions.isEmpty { out["actions"] = node.actions }
+        if !node.children.isEmpty { out["children"] = node.children.map(dump) }
+        return out
+    }
+}
+
 enum BenchCalendar {
     static let calendarName = "IronPet Bench"
 

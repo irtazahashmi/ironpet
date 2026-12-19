@@ -1362,6 +1362,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         routes.postKey = { combo in BenchKeyPress.post(combo) }
         routes.movePointer = { BenchPointerMove.move(to: $0) }
         routes.calendarAccess = { ask in if ask, BenchCalendar.accessStatus() == "notDetermined" { BenchCalendar.requestAccess() }; return BenchCalendar.accessStatus() }
+        routes.tree = { [weak self] app in
+            // The route runs on the main thread, so the service is taken here and the read runs off it while this waits.
+            guard let service = (self?.desktopAgent?.agent.screen as? ServiceDesktopScreen)?.service else { return ["ok": false, "error": "no desktop helper"] }
+            let done = DispatchSemaphore(value: 0)
+            nonisolated(unsafe) var result: [String: Any] = ["ok": false, "error": "the read did not finish"]
+            Task.detached {
+                switch await service.readFront(app: app) {
+                case .success(let read): result = ["ok": true, "app": read.app.name, "window": read.windowTitle, "elements": read.elements, "tree": BenchTreeDump.dump(read.tree)]
+                case .failure(let failure): result = ["ok": false, "error": "\(failure)"]
+                }
+                done.signal()
+            }
+            _ = done.wait(timeout: .now() + 40)
+            return result
+        }
         routes.state = { [weak self] in self?.desktopAgent?.benchState() ?? [:] }
         routes.answer = { [weak self] yes in self?.desktopAgent?.benchAnswer(yes) }
         routes.stop = { [weak self] in self?.desktopAgent?.stop("bench", by: .shortcut) }
