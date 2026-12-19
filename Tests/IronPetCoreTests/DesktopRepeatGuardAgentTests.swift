@@ -75,6 +75,16 @@ final class DesktopRepeatGuardAgentTests: XCTestCase {
         XCTAssertLessThanOrEqual(screen.performed.filter { $0.name == "key" }.count, 3, "after two misses a page down is refused whatever its count")
     }
 
+    func testAKeyTurnWritesWhatTheRepeatGuardSawToTheHelperLog() async {
+        screen.treeOverride = DesktopTree(text: (1...30).map { "[\($0)] button \"Item \($0)\" 10,\($0)" }.joined(separator: "\n"), count: 30)
+        let a = DesktopPixelPrint(width: 1, height: 1, cells: [1]), b = DesktopPixelPrint(width: 1, height: 1, cells: [9])
+        screen.settleResult = DesktopSettle.Result(outcome: .settled(after: 0.5), first: a, last: b, elapsed: 0.5)
+        provider = FakeProvider([[call("key", ["combo": "pagedown"])], [call("done", ["summary": "x"])]])
+        _ = await agent.run(transcript: "click item 87", timing: DesktopTiming())
+        XCTAssertTrue(logged.contains { $0.hasPrefix("Keys and scrolls: picture changed, tree same (30 lines)") }, "\(logged.map { $0.prefix(80) })")
+        XCTAssertEqual(DesktopAgent.keyTurnLine(pictureChanged: nil, before: "a\nb", after: "a\nc"), "Keys and scrolls: no picture compared, tree differs at line 2 of 2: \"b\" became \"c\"")
+    }
+
     func testADragWithOtherPointsRunsAfterANoEffectDrag() async {
         screen.result = { call in
             call.name == "drag" ? DesktopToolResult(text: "error: " + DesktopDragCheck.noEffectText, isError: true) : DesktopToolResult(text: "ok", how: "fake")

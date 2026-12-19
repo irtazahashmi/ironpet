@@ -1675,6 +1675,9 @@ package final class DesktopAgent {
 
     private func noteRepeats(_ calls: [DesktopToolCall], pictureChanged: Bool?, tree: String) {
         let acting = calls
+        if !acting.isEmpty, acting.allSatisfy({ ["key", "scroll"].contains($0.name) }) {
+            writeLog(Self.keyTurnLine(pictureChanged: pictureChanged, before: lastTreeShown, after: tree))
+        }
         if !acting.isEmpty, pictureChanged == true || tree != lastTreeShown { endGuard.screenChanged() }
         if let pictureChanged, !pictureChanged, tree == lastTreeShown {
             for call in acting where ["click_at", "key", "scroll"].contains(call.name) { repeatGuard.noteNoEffect(call) }
@@ -1685,6 +1688,20 @@ package final class DesktopAgent {
         } else if pictureChanged == true, !acting.contains(where: { $0.name == "drag" }) {
             repeatGuard.screenChanged()
         }
+    }
+
+    /// One Helper log line for a turn of only keys and scrolls: what the repeat guard saw (bench test 4 pressed page down 309 times and
+    /// the guard never fired, and the log did not say why).
+    static func keyTurnLine(pictureChanged: Bool?, before: String?, after: String) -> String {
+        let picture = pictureChanged.map { $0 ? "picture changed" : "picture same" } ?? "no picture compared"
+        let lines = after.split(separator: "\n", omittingEmptySubsequences: false)
+        guard let before else { return "Keys and scrolls: \(picture), no tree before" }
+        if before == after { return "Keys and scrolls: \(picture), tree same (\(lines.count) lines)" }
+        let old = before.split(separator: "\n", omittingEmptySubsequences: false)
+        let at = zip(old, lines).enumerated().first { $0.element.0 != $0.element.1 }?.offset ?? min(old.count, lines.count)
+        let was = at < old.count ? String(old[at].prefix(60)) : "(end)"
+        let now = at < lines.count ? String(lines[at].prefix(60)) : "(end)"
+        return "Keys and scrolls: \(picture), tree differs at line \(at + 1) of \(lines.count): \"\(was)\" became \"\(now)\""
     }
 
     private func noteUnchanged(tree: String, pictureChanged: Bool?) {
