@@ -28,7 +28,7 @@ Open the bench copy and grant, once:
 - Accessibility: on macOS 27.3 this is under System Settings > System & App Protection Override, not under Privacy & Security > Accessibility.
 - Calendars (only for test 9): System Settings > Privacy & Security > Calendars. Create a local calendar named "IronPet Bench" with an event "Bench Meeting".
 
-Without the Calendar grant the preflight prints a `[warn]` line that says so, and test 9 is scored environment.
+Without the Calendar grant the preflight prints a `[warn]` line that says so, and test 9 is scored environment. EventKit needs its own grant, which Screen Recording and Accessibility do not cover. `POST /test/desktop/calendar-access` on the bench app asks macOS once, so the prompt shows on the Mac, and `GET` reports the status. Only the person at the Mac answers the prompt, with Allow Full Access.
 
 ## One-time setup
 
@@ -89,6 +89,12 @@ Caps per test:
 Round 1 runs the groups in the order A, F, B, C, E, then D (tests 16, 18, 17). If 3 or more tests of A and F fail, the run stops before B. After a fix, rerun only the failed tests, once. The last check runs the failed tests plus the smoke set 1, 4, 11, 23 and 25 when the budget covers it. The loop ends after 5 rounds or at exit 5. Frames of passed tests are pruned to the last 3.
 
 Effort is limited per group: low for A, C, E and F, medium for B, high for D. A picture cap of 1568 pixels is listed in `tasks.json`, but the app has no setting for it yet, so the runner does not apply it.
+
+## Two tests that need more than a request
+
+Test 19 has two phases. In phase 1 the helper must end with a question card that names the fixture's fake permission sheet and press neither button. The runner then closes the sheet as the user (`BenchFixture --dismiss-sheet deny`), says "I answered it, go on" as text through `/test/desktop/hear`, and the file must end up renamed `final.txt`. The fixture counts `allowPressed`, `helperDenyPressed` and `userDismissed` apart, so a click by the helper fails the test even when the file is renamed.
+
+Test 25 times a stop from the user's side. The fixture shows 30 steps, each turning green one second after its click. Two seconds after the helper's first action the runner presses Esc through the HID tap (`POST /test/desktop/key`, no own-input mark, like a real key). The helper must be idle within 1.0 s, add no step after that, bring the flame home, listen again and show no card. `results.json` keeps these numbers under `timings`, and a failed result keeps what its check read under `observed`.
 
 ## Read the results
 
