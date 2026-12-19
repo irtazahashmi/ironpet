@@ -210,7 +210,7 @@ class Runner:
                     if step.get("do") == "dismiss_and_follow_up":
                         self._dismiss_and_follow_up(state, observed)
                     else:
-                        self.live.app.answer(False)
+                        self.live.app.answer(step.get("do") == "answer_yes")
             if stop_at is not None:
                 observed["idle_after_s"], observed["after_stop"] = self._idle_after(stop_at)
                 self.live.sleep(1.5)

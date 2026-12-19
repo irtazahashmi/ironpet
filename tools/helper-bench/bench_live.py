@@ -107,6 +107,16 @@ class LiveApp:
     def calendar_event(self, title): return self._call("POST", "/test/desktop/calendar-event", {"title": title})
 
 
+def last_used_profile(chrome_folder):
+    """The path of the profile in Chrome's Local State `profile.last_used`, or None when there is none."""
+    try:
+        with open(os.path.join(chrome_folder, "Local State")) as handle:
+            name = json.load(handle)["profile"]["last_used"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return os.path.join(chrome_folder, name)
+
+
 class Live:
     def __init__(self, spec):
         self.spec = spec
@@ -363,15 +373,14 @@ class Live:
         return page.evaluate("document.body.innerText.match(/Profile Path\\s+(.*)/)[1]") if page else ""
 
     def front_profile_path(self):
-        for target in cdp.pages(bench_chrome.DEBUG_PORT):
-            page = cdp.Page(target["webSocketDebuggerUrl"])
-            if page.evaluate("document.hasFocus()"):
-                return self.read_profile_path_of_focused()
-        return None
-
-    def read_profile_path_of_focused(self):
-        page = self.page("chrome://version")
-        return page.evaluate("document.body.innerText.match(/Profile Path\\s+(.*)/)[1]") if page else None
+        """The profile Chrome used last. Chrome writes it to Local State a few seconds after a window comes to the front, so it polls."""
+        found = last_used_profile(self.chrome_folder)
+        for _ in range(12):
+            if found and found.rstrip("/").endswith("Profile 2"):
+                break
+            time.sleep(1)
+            found = last_used_profile(self.chrome_folder)
+        return found
 
     # MARK: One-off commands
 

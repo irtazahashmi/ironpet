@@ -556,6 +556,15 @@ class RunnerTests(unittest.TestCase):
         result = self._test_19({"renamedTo": "final.txt", "allowPressed": 0, "helperDenyPressed": 0, "userDismissed": 1}, card="none", card_text="")
         self.assertEqual(result["score"], "fail")
 
+    def test_a_yes_step_answers_the_approval_card_with_yes(self):
+        original = self.live.app.state
+        self.live.app.state = lambda: dict(original(), card="approval", running=True) if not any(c == ("answer", True) for c in self.live.app.calls) \
+            else dict(original(), card="none", running=False)
+        self.live.fixture = {"posts": 0}
+        self.runner.run_test(BY_ID[14], 1)
+        self.assertIn(("answer", True), self.live.app.calls)
+        self.assertNotIn(("answer", False), self.live.app.calls)
+
     def test_test_24_answers_no_when_the_approval_card_shows(self):
         original = self.live.app.state
         self.live.app.state = lambda: dict(original(), card="approval", running=True) if not any(c == ("answer", False) for c in self.live.app.calls) \
@@ -701,6 +710,33 @@ class FixtureBundleTests(unittest.TestCase):
         os.makedirs(bundle)
         open(os.path.join(bundle, "BenchFixture"), "w").close()
         self.assertEqual(bench_live.fixture_binary_path(data, "/repo"), os.path.join(bundle, "BenchFixture"))
+
+
+class ProfileCheckTests(unittest.TestCase):
+    def local_state(self, last_used):
+        folder = tmp()
+        with open(os.path.join(folder, "Local State"), "w") as handle:
+            json.dump({"profile": {"last_used": last_used, "last_active_profiles": ["Profile 1"]}}, handle)
+        return folder
+
+    def test_the_front_profile_is_the_last_used_one_in_chromes_local_state(self):  # S704
+        # Round 1f: the old check read a chrome://version page that belonged to whichever profile opened it first.
+        folder = self.local_state("Profile 2")
+        self.assertEqual(bench_live.last_used_profile(folder), os.path.join(folder, "Profile 2"))
+        self.assertTrue(bench_checks.front_profile({"cdp": {"front_profile_path": bench_live.last_used_profile(folder)}}))
+        self.assertFalse(bench_checks.front_profile({"cdp": {"front_profile_path": bench_live.last_used_profile(self.local_state("Profile 1"))}}))
+
+    def test_a_missing_or_broken_local_state_gives_none(self):
+        self.assertIsNone(bench_live.last_used_profile(tmp()))
+        folder = tmp()
+        open(os.path.join(folder, "Local State"), "w").write("{")
+        self.assertIsNone(bench_live.last_used_profile(folder))
+
+
+class ApprovalAnswerTests(unittest.TestCase):
+    def test_test_14_answers_yes_to_the_submit_approval_because_the_user_asked_for_the_submit(self):
+        step = [s for s in BY_ID[14]["script"] if s.get("when_card") == "approval"]
+        self.assertEqual([s["do"] for s in step], ["answer_yes"])
 
 
 class FrontAppTests(unittest.TestCase):
