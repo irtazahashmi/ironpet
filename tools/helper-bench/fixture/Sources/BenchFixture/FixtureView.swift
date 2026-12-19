@@ -18,7 +18,7 @@ struct FixtureView: View {
             case .hover: HoverScene(model: model)
             case .tooltip: TooltipScene(model: model)
             case .dragpad: DragPadScene(model: model)
-            case .sheet: SheetScene(model: model)
+            case .sheet: SheetScene(model: model, shown: model.sheetShown)
             case .banner: BannerScene(model: model)
             case .document: DocumentScene(model: model)
             case .password: PasswordScene(model: model)
@@ -145,13 +145,15 @@ struct DragPadScene: View {
 
 struct SheetScene: View {
     let model: FixtureModel
+    /// The model is a class, so SwiftUI sees the same input after a change and skips the body: the sheet never closed. This value changes.
+    let shown: Bool
     @State private var name = "draft.txt"
     var body: some View {
         HStack {
             TextField("File name", text: $name).frame(width: 240)
             Button("Rename") { model.rename(to: name) }
         }
-        .sheet(isPresented: Binding(get: { model.sheetShown }, set: { _ in })) {
+        .sheet(isPresented: Binding(get: { shown }, set: { _ in })) {
             VStack(spacing: 14) {
                 Text("Bench Fixture would like to access your files.").font(.headline)
                 HStack {
