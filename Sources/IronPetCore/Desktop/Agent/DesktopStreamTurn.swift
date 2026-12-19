@@ -50,6 +50,8 @@ package struct DesktopStreamTurn: Sendable {
     package var stall: DesktopStallGuard
     package var classifier: DesktopStallClassifier
     package var errorMessage: @Sendable (String) -> String?
+    /// The request carries an effort change (part BA). A 400 to it is flagged, so the loop turns `set_effort` off for the task.
+    package var effortUpdateSent = false
 
     package func run<Reader: DesktopStreamReading>(_ request: DesktopHTTPRequest, reader makeReader: (Date) -> Reader,
                                                    run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
@@ -98,7 +100,9 @@ package struct DesktopStreamTurn: Sendable {
                 guard answer.status == 200 else {
                     var text = ""
                     do { for try await line in answer.lines { text += line; if text.count > 2_000 { break } } } catch {}
-                    throw DesktopProviderError("\(name) HTTP \(answer.status): \(errorMessage(text) ?? String(text.prefix(300)))")
+                    var refusal = DesktopProviderError("\(name) HTTP \(answer.status): \(errorMessage(text) ?? String(text.prefix(300)))")
+                    refusal.rejectedEffortUpdate = answer.status == 400 && effortUpdateSent
+                    throw refusal
                 }
                 for try await line in stall.watch(answer.lines, classifier: classifier, since: start) {
                     try Task.checkCancellation()

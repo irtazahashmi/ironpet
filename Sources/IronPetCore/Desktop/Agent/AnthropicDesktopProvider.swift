@@ -12,10 +12,13 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
     private let transport: DesktopModelTransport
     private let reporter: DesktopUsageReporter?
     private let stall: DesktopStallGuard
+    /// The level the task starts at: the top-level `output_config.effort` of every request of the task (part BA).
+    private let effort: DesktopEffortLevel
 
-    /// `key` is read for every turn. `reporter` records each request's tokens, also when it is dropped or fails.
+    /// `key` is read for every turn. `reporter` records each request's tokens, also when it is dropped or fails. `effort` is the start level.
     package init(model: String = AnthropicDesktopProvider.defaultModel, key: @escaping @Sendable () -> String?, transport: DesktopModelTransport,
-                reporter: DesktopUsageReporter? = nil, stall: DesktopStallGuard = DesktopStallGuard()) {
+                reporter: DesktopUsageReporter? = nil, stall: DesktopStallGuard = DesktopStallGuard(), effort: DesktopEffortLevel = .low) {
+        self.effort = effort
         self.reporter = reporter
         self.stall = stall
         self.model = model
@@ -26,6 +29,11 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
     package var name: String { "Anthropic \(model)" }
 
     package var imageLimit: DesktopImageLimit { DesktopImageLimits.anthropic(model: model) }
+
+    package var effortSupport: DesktopEffortSupport { DesktopModelOptions.takesPerMessageEffort(anthropic: model) ? .perMessage : .none }
+
+    /// The beta header for an effort-only system message. Sent on every request of a task on a model that has it.
+    static let effortBeta = "mid-conversation-output-config-2026-07-01"
 
     package var summaryWriter: DesktopSummaryWriter? {
         AnthropicSummaryWriter(key: key, transport: transport, reporter: reporter)
@@ -39,25 +47,30 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
     /// follows as the last blocks of the last user message, after the breakpoint, so it is the only new input of a step besides the
     /// step itself. Every body is serialized with sorted keys, so the cached prefix is the same bytes on every step.
     package func body(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef]) throws -> Data {
-        var messages = Self.wire(history)
+        var messages = Self.wire(history, effortChanges: effortSupport == .perMessage)
         Self.markCache(&messages)
         Self.append(screen, to: &messages)
         var body: [String: Any] = [
-            "model": model, "max_tokens": 4096, "stream": true,
+            "model": model, "max_tokens": Self.maxTokens, "stream": true,
             "tools": tools.map { ["name": $0.name, "description": $0.description, "input_schema": $0.schema, "eager_input_streaming": true] as [String: Any] },
             "messages": messages,
             "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]],
         ]
-        let options = DesktopModelOptions.anthropic(model: model)
+        let options = DesktopModelOptions.anthropic(model: model, effort: effort)
         body["output_config"] = ["effort": options.effort]
         if let thinking = options.thinking { body["thinking"] = ["type": thinking] }
         return try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     }
 
-    /// Puts `cache_control` on the last content block of the last message.
+    /// The same for every request, at every effort level. Thinking counts toward it and 4,096 is too little at high effort. Only the
+    /// tokens used are billed, and a value that never changes does not touch the cache.
+    static let maxTokens = 32_000
+
+    /// Puts `cache_control` on the last content block of the last user message. An effort-only system message may follow it.
     static func markCache(_ messages: inout [[String: Any]]) {
-        guard var last = messages.popLast() else { return }
-        defer { messages.append(last) }
+        guard let index = messages.lastIndex(where: { $0["role"] as? String != "system" }) else { return }
+        var last = messages[index]
+        defer { messages[index] = last }
         let mark: [String: Any] = ["type": "ephemeral"]
         if let text = last["content"] as? String {
             last["content"] = [["type": "text", "text": text, "cache_control": mark] as [String: Any]]
@@ -76,8 +89,9 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
 
     /// The screen as the last blocks of the last user message: its text, each extra picture with its caption, the current picture.
     static func append(_ screen: DesktopScreenBlock, to messages: inout [[String: Any]]) {
-        guard var last = messages.popLast() else { return }
-        defer { messages.append(last) }
+        guard let index = messages.lastIndex(where: { $0["role"] as? String != "system" }) else { return }
+        var last = messages[index]
+        defer { messages[index] = last }
         var blocks: [[String: Any]]
         if let text = last["content"] as? String { blocks = [["type": "text", "text": text]] } else { blocks = last["content"] as? [[String: Any]] ?? [] }
         if !screen.text.isEmpty { blocks.append(["type": "text", "text": screen.text]) }
@@ -90,8 +104,10 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
         last["content"] = blocks
     }
 
-    /// The history as Messages API messages, text only.
-    package static func wire(_ history: [DesktopMessage]) -> [[String: Any]] {
+    /// The history as Messages API messages, text only. With `effortChanges`, a result that carries a new effort level is followed by an
+    /// effort-only system message: `{"role": "system", "content": [], "output_config": {"effort": "<level>"}}`. It stays in place for the
+    /// rest of the task, so every later request starts with the same bytes.
+    package static func wire(_ history: [DesktopMessage], effortChanges: Bool = false) -> [[String: Any]] {
         var messages: [[String: Any]] = []
         for message in history {
             switch message {
@@ -112,6 +128,9 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
                     content.append(block)
                 }
                 messages.append(["role": "user", "content": content])
+                if effortChanges, let level = results.last(where: { $0.effort != nil })?.effort {
+                    messages.append(["role": "system", "content": [Any](), "output_config": ["effort": level]])
+                }
             }
         }
         return messages
@@ -120,11 +139,14 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
     package func turn(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef],
                       run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
         guard let key = key(), !key.isEmpty else { throw DesktopProviderError("There is no Anthropic key.") }
-        let request = DesktopHTTPRequest(url: Self.endpoint,
-                                         headers: ["content-type": "application/json", "x-api-key": key, "anthropic-version": Self.version],
+        var headers = ["content-type": "application/json", "x-api-key": key, "anthropic-version": Self.version]
+        if effortSupport == .perMessage { headers["anthropic-beta"] = Self.effortBeta }
+        let request = DesktopHTTPRequest(url: Self.endpoint, headers: headers,
                                          body: try body(history: history, screen: screen, system: system, tools: tools))
+        // High effort may think for a minute with no token.
+        let level = DesktopEffort.level(in: history, start: effort)
         return try await DesktopStreamTurn(name: "Anthropic", providerID: "anthropic", model: model, transport: transport, reporter: reporter,
-                                           stall: stall, classifier: .anthropic, errorMessage: { AnthropicStream.errorMessage(in: $0) })
+                                           stall: stall.forEffort(level), classifier: .anthropic, errorMessage: { AnthropicStream.errorMessage(in: $0) })
             .run(request, reader: { AnthropicStream(start: $0) }, run: run)
     }
 }

@@ -99,6 +99,9 @@ struct DesktopAgentSettings: View {
             DesktopInterruptWordsRow(stop: control.stopWords, wait: control.waitWords) { stop, wait in
                 update { $0.stopWords = stop; $0.waitWords = wait }
             }
+            DesktopEffortRow(start: control.agentEffort, max: control.agentEffortMax) { start, max in
+                update { $0.agentEffort = start; $0.agentEffortMax = max }
+            }
             DesktopTaskLimitRow(limit: control.taskLimit) { next in update { $0.taskLimit = next } }
             Stepper(value: Binding(get: { control.agentEndPauseSeconds }, set: { value in update { $0.agentEndPauseSeconds = value } }),
                     in: Config.DesktopControl.agentEndPauseRange, step: 0.1) {
@@ -217,6 +220,33 @@ struct DesktopFrameSavingRow: View {
     private func commit() {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty, trimmed != folder { onChange(trimmed) }
+    }
+}
+
+/// Settings → Desktop agent → "Effort": the level a request starts at, and the highest level the helper may set for itself. Changing one
+/// moves the other only when it must: the start never goes above the highest level (`DesktopEffortPickers`).
+struct DesktopEffortRow: View {
+    let start: DesktopEffortLevel
+    let max: DesktopEffortLevel
+    let onChange: (DesktopEffortLevel, DesktopEffortLevel) -> Void
+
+    var body: some View {
+        Picker("Effort at start", selection: Binding(get: { Swift.min(start, max) }, set: { level in
+            let next = DesktopEffortPickers.choosingStart(level, max: max)
+            onChange(next.start, next.max)
+        })) {
+            ForEach(DesktopEffortLevel.allCases) { Text($0.displayName).tag($0) }
+        }
+        .accessibilityIdentifier("desktop-effort-start")
+        Picker("Highest effort", selection: Binding(get: { max }, set: { level in
+            let next = DesktopEffortPickers.choosingMax(level, start: start)
+            onChange(next.start, next.max)
+        })) {
+            ForEach(DesktopEffortLevel.allCases) { Text($0.displayName).tag($0) }
+        }
+        .accessibilityIdentifier("desktop-effort-max")
+        Text("The helper can raise its effort for planning, such as a game or a target, up to the highest level, and lower it for plain clicking.")
+            .font(.caption).foregroundStyle(.secondary)
     }
 }
 

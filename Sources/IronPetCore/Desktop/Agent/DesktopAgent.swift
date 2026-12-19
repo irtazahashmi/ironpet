@@ -154,6 +154,10 @@ package final class DesktopAgent {
     private var noPriceNoted = false
     /// The money limit of one task, read at every step.
     package var taskLimit: () -> DesktopTaskLimit = { DesktopTaskLimit() }
+    /// The level a request starts at and the highest level the model may set for itself (part BA), read when a request starts.
+    package var effortSettings: () -> (start: DesktopEffortLevel, max: DesktopEffortLevel) = { (.low, .high) }
+    /// The effort of the request that runs: the level in force, what was sent and why it is what it is.
+    private var effort = DesktopEffort(start: .low, max: .high, support: .none)
     /// Called when the steps change, with the line for the pill's title ("3 of 8: butter"), or nil when there is none.
     package var onSteps: (String?) -> Void = { _ in }
     /// Called with what a `capture` took (a small picture and a line), with a "Not captured: <reason>" line when a privacy rule refused it,
@@ -544,9 +548,11 @@ package final class DesktopAgent {
         let kept = String(words.prefix(DesktopTask.maxTaskCharacters))
         if mode == "add" {
             currentTask?.apply(.add(kept), at: now())
+            effort.reset()
             activity.action("Task changed: added \(kept)")
         } else {
             currentTask?.apply(.replace(kept), at: now())
+            effort.reset()
             endGuard.reset()
             clearWorkingRegion()
             steps = DesktopSteps()
@@ -1158,6 +1164,8 @@ package final class DesktopAgent {
         guard let provider = makeProvider() else { return Self.errorResult(path: "error", missingKey) }
         imageLimit = provider.imageLimit
         tilesAllowed = true
+        let levels = effortSettings()
+        effort = DesktopEffort(start: levels.start, max: levels.max, support: provider.effortSupport)
         fastMemory = nil
         taskStarted()
         let path = provider.name
@@ -1198,10 +1206,15 @@ package final class DesktopAgent {
             replyUnread = false
             setRunning(.thinking)
             // The count of the request before is of a history that no longer exists once it is folded: the estimate governs until the next report.
-            if await compactIfNeeded(&history, provider: provider, reportedPrompt: lastPrompt, screenEstimate: lastScreenEstimate, turn: turn) { lastPrompt = nil }
+            if await compactIfNeeded(&history, provider: provider, reportedPrompt: lastPrompt, screenEstimate: lastScreenEstimate, turn: turn) {
+                lastPrompt = nil
+                // The folded turns carried the level; if none that stays does, the next result sends it again.
+                effort.forgetSent()
+            }
             if stopped { return ending(.stopped, path: path, lastText: lastText) }
             let messages = history.messages
-            largestRequest = max(largestRequest, DesktopHistory.estimate(messages, system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all))
+            largestRequest = max(largestRequest, DesktopHistory.estimate(messages, system: DesktopAgentPrompt.system(effort: effort.offered), tools: DesktopAgentTools.tools(effort: effort.offered)))
+            if effort.offered { writeLog(effort.stepLine(turn)) }
             lastScreenEstimate = DesktopCompaction.screenEstimate(block, limit: imageLimit)
             let started = now()
             let outcome: DesktopTurn
@@ -1217,7 +1230,7 @@ package final class DesktopAgent {
                 watchdog.requestEnded()
             }
             do {
-                outcome = try await requestWithFallback(provider: provider, messages: messages, block: &block)
+                outcome = try await requestWithEffortRetry(provider: provider, history: &history, block: &block)
                 requestEnded()
                 // The answer of a run a replace left behind changes nothing: no cost, no record, no history, no check turn.
                 guard isCurrentRun else { return DesktopAgentResult(kind: .stopped, path: path, summary: "Replaced.") }
@@ -1293,6 +1306,10 @@ package final class DesktopAgent {
                         if let index = turnResults.firstIndex(where: { $0.call.name == "done" }) {
                             turnResults[index].outcome.text = refusal
                             turnResults[index].outcome.isError = true
+                            // The model goes on one level higher, within the maximum. At the maximum nothing changes and the log says so.
+                            if case .raised(let level) = effort.raiseAfterRefusedDone() {
+                                turnResults[index].outcome.text += " Effort is now \(level.rawValue)."
+                            }
                         }
                         timing.add("done refused", ms: 0, note: "the stated end is not shown")
                     } else if !handedOver, !steps.openItems.isEmpty, !stepReminderGiven {
@@ -1352,8 +1369,9 @@ package final class DesktopAgent {
             var before = lastState
             before.print = settled?.first
             lastState = await frontStateCapped(tree: next, print: settled?.last)
-            if let last = turnResults.last, last.call.name != "wait" {
-                turnResults[turnResults.count - 1].outcome.text += "\n" + DesktopStepChange.line(before: before, after: lastState)
+            // The line goes on the last result that touches the screen: `set_effort` changes nothing there, and its text is exact.
+            if let index = turnResults.lastIndex(where: { $0.call.name != "set_effort" }), turnResults[index].call.name != "wait" {
+                turnResults[index].outcome.text += "\n" + DesktopStepChange.line(before: before, after: lastState)
             }
             lastTreeShown = next.shown
             lastTreeFailure = next.failure
@@ -1391,13 +1409,36 @@ package final class DesktopAgent {
             screenSeen = next.failure == nil || block.picture != nil
             timing.add("screen", since: taking, note: block.picture.map { "\($0.data.count / 1024) KB" } ?? "no picture")
             record.picture = now().timeIntervalSince(taking)
-            let stored = turnResults.map { result -> DesktopMessage.Result in
+            var stored = turnResults.map { result -> DesktopMessage.Result in
                 var kept = result
                 kept.outcome.image = nil
                 return kept
             }
+            // Words heard while the step ran are a redirect: the level goes back to the start. A change of level goes out with the last
+            // result of the step, and only once.
+            if !said.isEmpty { effort.reset() }
+            if let level = effort.unsent, !stored.isEmpty {
+                stored[stored.count - 1].effort = level.rawValue
+                effort.markSent()
+            }
             history.add(text: outcome.text, calls: outcome.calls, results: stored, note: (said.isEmpty ? "" : spokenNote(said)) + note,
                         opaque: outcome.opaque)
+        }
+    }
+
+    /// Runs one request. When the server answers 400 to an effort change, `set_effort` is off for the rest of the task, the change is taken
+    /// out of the history, and the request goes again once without it.
+    private func requestWithEffortRetry(provider: DesktopModelProvider, history: inout DesktopHistory, block: inout DesktopScreenBlock) async throws -> DesktopTurn {
+        var messages = history.messages
+        while true {
+            do {
+                return try await requestWithFallback(provider: provider, messages: messages, block: &block)
+            } catch let failure as DesktopProviderError where failure.rejectedEffortUpdate && effort.offered && !stopped {
+                effort.disable()
+                history.clearEffort()
+                messages = history.messages
+                writeLog("The model did not accept an effort change, so set_effort is off for this task.")
+            }
         }
     }
 
@@ -1451,8 +1492,10 @@ package final class DesktopAgent {
         while true {
             callThisRequest = false
             let sent = block
+            let offered = effort.offered
             let request = Task { () throws -> DesktopTurn in
-                try await provider.turn(history: messages, screen: sent, system: DesktopAgentPrompt.system, tools: DesktopAgentTools.all) { [weak self] call in
+                try await provider.turn(history: messages, screen: sent, system: DesktopAgentPrompt.system(effort: offered),
+                                        tools: DesktopAgentTools.tools(effort: offered)) { [weak self] call in
                     guard let self else { return DesktopToolResult(text: "stopped", isError: true) }
                     await self.noteCall()
                     return await self.handle(call)
@@ -1511,7 +1554,8 @@ package final class DesktopAgent {
             frameStep += 1
             let stamp = DesktopTaskClock.fileStamp(currentTask?.startedAt ?? now(), timeZone: timeZone)
             if let name = saver.save(picture: picture, facts: block.frame, screenBlock: block.text, task: stamp, step: frameStep,
-                                     regionPicture: block.region, regionFacts: block.regionFacts, tiles: block.tiles),
+                                     regionPicture: block.region, regionFacts: block.regionFacts, tiles: block.tiles,
+                                     effort: effort.current.rawValue, effortSource: effort.source.rawValue),
                let index = block.log.firstIndex(where: { $0.hasPrefix("Frame:") }) {
                 block.log[index] += " [file \(name)]"
             }
@@ -1808,6 +1852,10 @@ package final class DesktopAgent {
         if call.name == "hand_over" { return await handOverCall(call) }
         if call.name == "trigger_rule" { return await triggerRule(call) }
         if call.name == "update_task" { return updateTask(call) }
+        if call.name == "set_effort" {
+            let set = effort.set(level: call.args["level"])
+            return DesktopToolResult(text: set.text, isError: set.isError, how: "effort")
+        }
         if call.name == "steps" {
             let text = steps.apply(call.args)
             onSteps(steps.title)

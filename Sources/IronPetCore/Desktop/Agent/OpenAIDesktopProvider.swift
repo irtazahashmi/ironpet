@@ -13,10 +13,13 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
     private let transport: DesktopModelTransport
     private let reporter: DesktopUsageReporter?
     private let stall: DesktopStallGuard
+    /// The level the task starts at: `reasoning.effort` of every request of the task (part BA).
+    private let effort: DesktopEffortLevel
 
-    /// `key` is read for every turn. `reporter` records each request's tokens, also when it is dropped or fails.
+    /// `key` is read for every turn. `reporter` records each request's tokens, also when it is dropped or fails. `effort` is the start level.
     package init(model: String = OpenAIDesktopProvider.defaultModel, key: @escaping @Sendable () -> String?, transport: DesktopModelTransport,
-                reporter: DesktopUsageReporter? = nil, stall: DesktopStallGuard = DesktopStallGuard()) {
+                reporter: DesktopUsageReporter? = nil, stall: DesktopStallGuard = DesktopStallGuard(), effort: DesktopEffortLevel = .low) {
+        self.effort = effort
         self.reporter = reporter
         self.stall = stall
         self.model = model
@@ -28,6 +31,10 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
 
     package var imageLimit: DesktopImageLimit { DesktopImageLimits.openAI }
 
+    package var effortSupport: DesktopEffortSupport {
+        DesktopModelOptions.takesReasoning(model) && DesktopModelOptions.takesConfigurationUpdate(openAI: model) ? .perMessage : .none
+    }
+
     package var summaryWriter: DesktopSummaryWriter? {
         OpenAISummaryWriter(key: key, transport: transport, reporter: reporter)
     }
@@ -38,7 +45,7 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
     /// by itself, with no markers, so the stored history stays text only and the screen is the last message. Keys are sorted, so
     /// the prefix has the same bytes on every step.
     package func body(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef]) throws -> Data {
-        var input = Self.wire(history)
+        var input = Self.wire(history, effortChanges: effortSupport == .perMessage)
         input.append(Self.screenMessage(screen))
         var body: [String: Any] = [
             "model": model, "stream": true, "store": false, "instructions": system,
@@ -47,7 +54,7 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
             // With `store: false` the reasoning items come back encrypted, to be sent with the next request.
             "include": ["reasoning.encrypted_content"],
         ]
-        if let effort = DesktopModelOptions.openAI(model: model).reasoningEffort { body["reasoning"] = ["effort": effort] }
+        if let effort = DesktopModelOptions.openAI(model: model, effort: effort).reasoningEffort { body["reasoning"] = ["effort": effort] }
         return try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     }
 
@@ -69,8 +76,9 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
     }
 
     /// The history as Responses input items, text only. A turn's reasoning items come first, as the model returned them, then its
-    /// text, then its calls.
-    package static func wire(_ history: [DesktopMessage]) -> [[String: Any]] {
+    /// text, then its calls. With `effortChanges`, a result that carries a new effort level is followed by a `configuration_update` item,
+    /// before the next user message, with the request-level effort unchanged.
+    package static func wire(_ history: [DesktopMessage], effortChanges: Bool = false) -> [[String: Any]] {
         var items: [[String: Any]] = []
         for message in history {
             switch message {
@@ -87,6 +95,9 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
                 }
             case .results(let results, let note):
                 for result in results { items.append(["type": "function_call_output", "call_id": result.call.id, "output": result.outcome.text]) }
+                if effortChanges, let level = results.last(where: { $0.effort != nil })?.effort {
+                    items.append(["type": "configuration_update", "reasoning": ["effort": level]])
+                }
                 if !note.isEmpty { items.append(["role": "user", "content": [text(note)]]) }
             }
         }
@@ -99,8 +110,13 @@ package struct OpenAIDesktopProvider: DesktopModelProvider {
         let request = DesktopHTTPRequest(url: Self.endpoint,
                                          headers: ["content-type": "application/json", "authorization": "Bearer \(key)"],
                                          body: try body(history: history, screen: screen, system: system, tools: tools))
+        let updateSent = effortSupport == .perMessage && history.contains { message in
+            if case .results(let results, _) = message { return results.contains { $0.effort != nil } }
+            return false
+        }
         return try await DesktopStreamTurn(name: "OpenAI", providerID: "openai", model: model, transport: transport, reporter: reporter,
-                                           stall: stall, classifier: .openai, errorMessage: { OpenAIResponsesStream.errorMessage(in: $0) })
+                                           stall: stall.forEffort(DesktopEffort.level(in: history, start: effort)), classifier: .openai,
+                                           errorMessage: { OpenAIResponsesStream.errorMessage(in: $0) }, effortUpdateSent: updateSent)
             .run(request, reader: { OpenAIResponsesStream(start: $0) }, run: run)
     }
 }

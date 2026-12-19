@@ -420,7 +420,10 @@ package struct Config: Codable, Equatable {
                      companion: DesktopCompanion = .flame, elementList: Bool = true, taskLimit: DesktopTaskLimit = DesktopTaskLimit(),
                      showStatusLabel: Bool = true, speakReplies: Bool = false, showTaskTime: Bool = false,
                      flameHome: DesktopFlameHome? = nil, saveFramesFolder: String = "",
-                     stopWords: [String] = DesktopInterruptWords.defaults.stop, waitWords: [String] = DesktopInterruptWords.defaults.wait) {
+                     stopWords: [String] = DesktopInterruptWords.defaults.stop, waitWords: [String] = DesktopInterruptWords.defaults.wait,
+                     agentEffort: DesktopEffortLevel = .low, agentEffortMax: DesktopEffortLevel = .high) {
+            self.agentEffort = agentEffort
+            self.agentEffortMax = agentEffortMax
             self.stopWords = stopWords
             self.waitWords = waitWords
             self.saveFramesFolder = saveFramesFolder
@@ -457,6 +460,8 @@ package struct Config: Codable, Equatable {
             saveFramesFolder = try c.decodeIfPresent(String.self, forKey: .saveFramesFolder) ?? saveFramesFolder
             stopWords = try c.decodeIfPresent([String].self, forKey: .stopWords) ?? stopWords
             waitWords = try c.decodeIfPresent([String].self, forKey: .waitWords) ?? waitWords
+            agentEffort = (try? c.decodeIfPresent(DesktopEffortLevel.self, forKey: .agentEffort)) ?? agentEffort
+            agentEffortMax = (try? c.decodeIfPresent(DesktopEffortLevel.self, forKey: .agentEffortMax)) ?? agentEffortMax
         }
 
         /// The shape of the helper beside the pet. A missing or unknown value is `flame`.
@@ -498,6 +503,10 @@ package struct Config: Codable, Equatable {
         /// that interrupt off. A missing key keeps the defaults; the lists are cleaned by `sanitized()` (`DesktopInterruptWords.parse`).
         package var stopWords = DesktopInterruptWords.defaults.stop
         package var waitWords = DesktopInterruptWords.defaults.wait
+        /// How hard the helper's model thinks (part BA): the level a request starts at, and the highest level the model may set for itself
+        /// with `set_effort`. A start above the maximum is clamped to it, and lowering the maximum below the start lowers the start with it.
+        package var agentEffort = DesktopEffortLevel.low
+        package var agentEffortMax = DesktopEffortLevel.high
         /// The model the next request uses: `agentModel`, or the provider's default when it is blank.
         package var effectiveAgentModel: String {
             let model = agentModel.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1281,6 +1290,7 @@ package struct Config: Codable, Equatable {
         let interrupts = DesktopInterruptWords.resolve(stopEntries: c.desktopControl.stopWords, waitEntries: c.desktopControl.waitWords).lists
         c.desktopControl.stopWords = interrupts.stop
         c.desktopControl.waitWords = interrupts.wait
+        c.desktopControl.agentEffort = min(c.desktopControl.agentEffort, c.desktopControl.agentEffortMax)
         if c.meetings.summaryModel?.trimmingCharacters(in: .whitespaces).isEmpty == true { c.meetings.summaryModel = nil }
         c.meetings.ignoredMicApps = MicIgnoreList.normalized(c.meetings.ignoredMicApps)
         c.screenCapture.retentionDays = min(365, max(1, c.screenCapture.retentionDays))

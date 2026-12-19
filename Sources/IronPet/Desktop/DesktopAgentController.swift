@@ -321,6 +321,10 @@ final class DesktopAgentController {
         agent.locked = { WakeWordController.screenLocked() }
         agent.modeOn = { [weak self] in self?.mode.isOn == true }
         agent.taskLimit = { [weak self] in self?.config().desktopControl.taskLimit ?? DesktopTaskLimit() }
+        agent.effortSettings = { [weak self] in
+            let control = self?.config().desktopControl ?? Config.DesktopControl()
+            return (min(control.agentEffort, control.agentEffortMax), control.agentEffortMax)
+        }
         agent.onCountdown = { [weak self] value in
             guard let self, self.model.countdown != value else { return }
             self.model.countdown = value

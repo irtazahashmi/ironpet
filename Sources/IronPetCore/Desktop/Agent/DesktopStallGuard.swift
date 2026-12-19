@@ -56,6 +56,17 @@ package struct DesktopStallClassifier: Sendable {
         guard line.hasPrefix("data:") else { return false }
         switch style {
         case .openai:
+            // Only the two item events need parsing: a reasoning item opens the thinking window and its `done` closes it.
+            let trimmed = line.dropFirst(5).drop { $0 == " " }
+            if trimmed.contains("response.output_item.added") || trimmed.contains("response.output_item.done") {
+                guard let event = AnthropicStream.json(String(trimmed)) else { return true }
+                let kind = (event["item"] as? [String: Any])?["type"] as? String
+                switch event["type"] as? String {
+                case "response.output_item.added": thinkingOpen = kind == "reasoning"
+                case "response.output_item.done": if kind == "reasoning" { thinkingOpen = false }
+                default: break
+                }
+            }
             return true
         case .anthropic:
             // Only these three events need parsing. Every other data line counts at once.

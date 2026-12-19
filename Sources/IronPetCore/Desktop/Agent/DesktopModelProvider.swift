@@ -16,10 +16,15 @@ package enum DesktopMessage: @unchecked Sendable {
     package struct Result: @unchecked Sendable {
         package var call: DesktopToolCall
         package var outcome: DesktopToolResult
+        /// A new effort level (`low`, `medium` or `high`) that goes out with this result (part BA). Set on the last result of a step whose level
+        /// changed, and nil otherwise. The providers read the changes from here, so a request carries them in place and the cached prefix
+        /// never changes.
+        package var effort: String?
 
-        package init(call: DesktopToolCall, outcome: DesktopToolResult) {
+        package init(call: DesktopToolCall, outcome: DesktopToolResult, effort: String? = nil) {
             self.call = call
             self.outcome = outcome
+            self.effort = effort
         }
     }
 }
@@ -148,6 +153,8 @@ package struct DesktopProviderError: LocalizedError, Equatable {
     package var message: String
     /// Set when the stream stalled on every try. The tries say how long each waited.
     package var attempts: [DesktopAttempt] = []
+    /// The server answered 400 to a request that carried an effort change (part BA), so the loop turns `set_effort` off for the task.
+    package var rejectedEffortUpdate = false
     package init(_ message: String) { self.message = message }
     package var errorDescription: String? { message }
 
@@ -174,10 +181,13 @@ package protocol DesktopModelProvider: Sendable {
     var summaryWriter: DesktopSummaryWriter? { get }
     /// What this model accepts as an image (`DesktopImageLimits`). The screen's picture is sized by it.
     var imageLimit: DesktopImageLimit { get }
+    /// How this model can change effort in the middle of a request (part BA). `.none` offers no `set_effort`.
+    var effortSupport: DesktopEffortSupport { get }
 }
 
 extension DesktopModelProvider {
     package var imageLimit: DesktopImageLimit { DesktopImageLimits.claudeStandard }
+    package var effortSupport: DesktopEffortSupport { .none }
     package func warm() async {}
     package var summaryWriter: DesktopSummaryWriter? { nil }
 }

@@ -71,6 +71,7 @@ Try `desktop_press` first. Some controls ignore it, such as the drop-downs and p
 - A task with a stated end ("until game over", a time, a score) keeps going until the screen shows that end or a real blocker stops it. The helper states the end itself, and a done with partial or failed is refused until then unless it names the blocker (an error dialog, the app closed, the user needed, or impossible).
 - When what you act on is small in the picture, call screenshot with region and keep true once, and work from that region's picture; clear it with region null when you move on.
 - For a game, send every key for one piece in one key call with sequence, and choose each move from the picture. Pause only with a pause key the picture shows.
+- Effort starts at the user's level. Call set_effort high before work that needs planning (a game, a target such as a score or a time, many dependent steps) and low again for plain clicking and typing; change it when the kind of work changes, not every step.
 - After a drag, read what the result says. If it says the picture changed or ironpet could not tell, look at the picture and decide whether it is what you meant. For a drawing, before done, compare every part the user asked for with the picture; draw what is missing.
 - Approval. A click on an element, point or window that says send, pay, delete, submit or buy waits for the user. A scroll never asks. Password fields are refused either way. If the user declines, do not click somewhere else to get the same result.
 

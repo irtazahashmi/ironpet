@@ -76,6 +76,9 @@ package enum DesktopAgentTools {
     private static let clickCount: [String: Any] = ["type": "integer", "enum": [1, 2], "description": "2 for a double click. Default 1"]
     private static let elementID: [String: Any] = ["type": "integer", "description": "element id from the latest tree"]
 
+    /// The tools of a request: all of them, or all but `set_effort` for a model that cannot change effort in the middle of a request.
+    package static func tools(effort: Bool) -> [DesktopToolDef] { effort ? all : all.filter { $0.name != "set_effort" } }
+
     /// Tools that run only after the model's stream has ended, with every call that follows them. They take long, and a stream nobody
     /// reads for minutes can be cut by the server or the transport.
     package static let afterStream: Set<String> = ["wait"]
@@ -163,6 +166,8 @@ package enum DesktopAgentTools {
                        properties: ["mode": ["type": "string", "enum": ["add", "replace", "end"]], "task": ["type": "string", "description": "one sentence, at most 300 characters (mode add or replace)"],
                                     "ends_when": ["type": "string", "description": "mode end: what ends the task, or none"]],
                        required: ["mode"]),
+        DesktopToolDef(name: "set_effort", description: "Set how hard you think for the next steps of this request: low for plain clicking and typing, medium, high for planning (a game, a target such as a score or a time, many steps that depend on each other). It stays until you set another level, the request is redirected or it ends, and it never goes above the highest level the user allows. It does not touch the screen. Change it when the kind of work changes, not on every step.",
+                       properties: ["level": ["type": "string", "enum": ["low", "medium", "high"]]], required: ["level"]),
         DesktopToolDef(name: "steps", description: "Keep the list of parts of a request that has three or more separate parts, such as eight things to put in a cart. Call it in the same turn as the first action, with items: one short line each (at most 60 characters, at most 40 items). Mark parts in the same turn as the action after them: done and not_found are lists of step numbers (1-based), current is the number you work on now, reason says why for not_found. It does not touch the screen. Never use it for a request of one or two parts.",
                        properties: ["items": ["type": "array", "items": ["type": "string"], "description": "the parts, in order"],
                                     "done": ["type": "array", "items": ["type": "integer"]], "not_found": ["type": "array", "items": ["type": "integer"]],
@@ -181,6 +186,14 @@ package enum DesktopAgentTools {
 
 /// The model's instructions. Short on purpose: every word is paid for on every request.
 package enum DesktopAgentPrompt {
+    /// The line about `set_effort` (part BA), word for word. Left out for a model that cannot change effort in the middle of a request.
+    package static let effortLine = "- Your effort starts at the user's level. Call set_effort high before work that needs planning: a game, a target such as a score or a time, or many steps that depend on each other. Call set_effort low again for plain clicking and typing. Change it when the kind of work changes, not on every step."
+
+    /// The prompt for a model that does (`effort` true) or does not offer `set_effort`.
+    package static func system(effort: Bool) -> String {
+        effort ? system : system.replacingOccurrences(of: effortLine + "\n", with: "")
+    }
+
     package static let system = """
     You are the desktop agent of ironpet, a voice-driven agent that operates the user's Mac. You get the user's spoken request (transcribed, so expect small errors) \
     and a trimmed Accessibility tree of the frontmost app's focused window. Each element has an id like [12]; an element keeps its id for the whole request.
@@ -213,6 +226,7 @@ package enum DesktopAgentPrompt {
     - play_pause toggles. After pressing Pause or Play, do not press play_pause; look at the next screen first.
     - After a drag, read what the result says. If it says the picture changed or ironpet could not tell, look at the picture and decide whether it is what you meant. For a drawing, before done, compare every part the user asked for with the picture; draw what is missing.
     - When a drag has no effect, do not repeat it. Try another way: open the item (double-click it) and change it in its editor, for example a calendar event's date and time in its details, or use a menu or an element action. If none works, tell the user you could not move it.
+    \(effortLine)
     - To bring a window to the front use focus_window with its handle from list_windows. "My other window" of an app with exactly two windows is the one not in front: \
     use focus_window with other_of, no question. Listed titles include the browser profile. open_app for a whole app. system_key app_switcher and key cmd+` only when asked for them.
     - When open_app or focus_window fails, say plainly in done that it did not open or switch, and why. Never report it as done.

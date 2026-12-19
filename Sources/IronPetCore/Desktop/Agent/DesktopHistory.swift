@@ -105,10 +105,26 @@ package struct DesktopHistory {
         return lines.joined(separator: "\n")
     }
 
+    /// Forgets every effort change the results carry (part BA): the model refused one, so none is sent again.
+    package mutating func clearEffort() {
+        for turn in turns.indices {
+            for result in turns[turn].results.indices { turns[turn].results[result].effort = nil }
+        }
+    }
+
+    /// The last effort level in the oldest `count` turns, which a compaction must not lose: it goes to the first turn that stays.
+    private mutating func carryEffort(from count: Int) {
+        guard let level = turns.prefix(count).flatMap(\.results).compactMap(\.effort).last, turns.count > count,
+              let index = turns[count...].firstIndex(where: { !$0.results.isEmpty }),
+              turns[index].results.last?.effort == nil else { return }
+        turns[index].results[turns[index].results.count - 1].effort = level
+    }
+
     /// Replaces the oldest `count` turns, and the earlier summary and progress lines, with `summary`. The turns after them are kept as
     /// they are, so the messages after the compaction point are byte-identical to what they were.
     package mutating func compact(summary: String, oldest count: Int) {
         guard count > 0, count <= turns.count else { return }
+        carryEffort(from: count)
         turns.removeFirst(count)
         progress.removeAll()
         self.summary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -119,6 +135,7 @@ package struct DesktopHistory {
     /// list of parts is repeated as its last line.
     package mutating func foldToProgress(oldest count: Int, steps: String? = nil) {
         guard count > 0, count <= turns.count else { return }
+        carryEffort(from: count)
         fold(oldest: count)
         if let steps { setStepsNote(steps) }
         compacted = true

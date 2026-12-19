@@ -64,6 +64,10 @@ package struct DesktopFrameRecord: Codable, Equatable {
     package var region: DesktopRegionFacts?
     /// The picture's size, scale, limit and tiles (part AZ).
     package var picture: DesktopPictureFacts?
+    /// The effort level of the request this picture goes with (part BA) and why it is that level: picker, model, clamped, refused_done or at_max.
+    /// Never a model name or a key.
+    package var effort: String?
+    package var effortSource: String?
     package var screenBlock: String
 }
 
@@ -151,7 +155,8 @@ package final class DesktopFrameSaver {
 
     /// Writes the frame and its facts. Returns the file name (without the extension), or nil when nothing could be written.
     package func save(picture: DesktopPicture, facts: DesktopFrameFacts?, screenBlock: String, task: String, step: Int,
-                      regionPicture: DesktopPicture? = nil, regionFacts: DesktopRegionFacts? = nil, tiles: [DesktopPicture] = []) -> String? {
+                      regionPicture: DesktopPicture? = nil, regionFacts: DesktopRegionFacts? = nil, tiles: [DesktopPicture] = [],
+                      effort: String? = nil, effortSource: String? = nil) -> String? {
         let source = facts?.sourceFileName ?? "stream"
         let name = "\(task)-\(String(format: "%03d", step))-\(source)"
         guard let data = png(picture) else { return nil }
@@ -170,7 +175,7 @@ package final class DesktopFrameSaver {
                                             mean: facts?.mean, windowMean: facts?.windowMean, paintedShare: facts?.paintedShare ?? 0,
                                             painted: facts?.painted.rawValue ?? "no", frontApp: facts?.app ?? "", blanks: facts?.blanks ?? [], ownWindowsSkipped: facts?.ownWindowsSkipped ?? 0, dragCheck: facts?.dragCheck, dragDetail: facts?.dragDetail, clickOwner: facts?.clickOwner,
                                             covered: facts?.covered ?? [], region: regionFacts, picture: facts?.picture,
-                                            screenBlock: screenBlock)
+                                            effort: effort, effortSource: effortSource, screenBlock: screenBlock)
             let encoder = JSONEncoder()
             encoder.dateEncodingStrategy = .iso8601
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]

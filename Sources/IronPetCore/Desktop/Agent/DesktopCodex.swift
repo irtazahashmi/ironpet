@@ -222,11 +222,11 @@ package actor DesktopCodexServer {
     }
 
     /// Sends text as a turn of the thread and returns when Codex has accepted it.
-    package func startTurn(_ text: String, images: [Data] = []) async throws {
+    package func startTurn(_ text: String, images: [Data] = [], effort: String = "low") async throws {
         guard let threadID else { throw DesktopProviderError("There is no Codex thread.") }
         var input: [[String: Any]] = [["type": "text", "text": text, "text_elements": [Any]()]]
         for image in images { input.append(["type": "image", "url": Self.dataURL(image)]) }
-        let turn = try await request("turn/start", ["threadId": threadID, "effort": "low", "input": input])
+        let turn = try await request("turn/start", ["threadId": threadID, "effort": effort, "input": input])
         turnID = (turn["turn"] as? [String: Any])?["id"] as? String
     }
 
@@ -298,11 +298,22 @@ package struct CodexDesktopProvider: DesktopModelProvider {
     package let model: String
     private let server: DesktopCodexServer
     private let reporter: DesktopUsageReporter?
+    /// The level the task starts at (part BA): the `effort` of the first `turn/start`.
+    private let effort: DesktopEffortLevel
 
-    package init(model: String, server: DesktopCodexServer, reporter: DesktopUsageReporter? = nil) {
+    package init(model: String, server: DesktopCodexServer, reporter: DesktopUsageReporter? = nil, effort: DesktopEffortLevel = .low) {
+        self.effort = effort
         self.model = model
         self.server = server
         self.reporter = reporter
+    }
+
+    /// A change goes with the next `turn/start`: calls inside one turn are answered with `answer`, which carries no effort.
+    package var effortSupport: DesktopEffortSupport { .nextTurn }
+
+    /// The `effort` of a `turn/start`: the level of the last change in the history, else the start level.
+    package static func effort(in history: [DesktopMessage], start: DesktopEffortLevel) -> String {
+        DesktopEffort.level(in: history, start: start).rawValue
     }
 
     package var name: String { model.isEmpty ? "ChatGPT plan" : "ChatGPT plan \(model)" }
@@ -335,7 +346,7 @@ package struct CodexDesktopProvider: DesktopModelProvider {
                     model: model,
                     instructions: "You are running inside ironpet through the Codex CLI. Use only the provided tools. Do not write commands as text.\n\n" + system,
                     tools: tools)
-                try await server.startTurn(text + "\n\n" + screen.text, images: Self.pictures(of: screen).map(\.data))
+                try await server.startTurn(text + "\n\n" + screen.text, images: Self.pictures(of: screen).map(\.data), effort: effort.rawValue)
                 headers = Date().timeIntervalSince(start)
             } else {
                 guard case .results(let results, let note)? = history.last else { throw DesktopProviderError("Codex has no result to continue from.") }
@@ -356,7 +367,10 @@ package struct CodexDesktopProvider: DesktopModelProvider {
                     await server.answer(callID: result.call.id, text: text, images: images, success: !result.outcome.isError)
                     answered = true
                 }
-                if !answered { try await server.startTurn("Continue. The screen now:\n" + screenText, images: Self.pictures(of: screen).map(\.data)) }
+                if !answered {
+                    try await server.startTurn("Continue. The screen now:\n" + screenText, images: Self.pictures(of: screen).map(\.data),
+                                               effort: Self.effort(in: history, start: effort))
+                }
             }
             headers = max(headers, 0)
             var text = ""
