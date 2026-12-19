@@ -405,6 +405,15 @@ class RunnerTests(unittest.TestCase):
             self.assertIn("saved price", raised.exception.message)
         self.assertEqual(self.live.app.calls, [])
 
+    def test_round_one_can_skip_a_group(self):
+        self.live.fixture = {"lastClick": "Blue"}
+        self.runner.run_test = lambda task, round_no: self.out.append(("ran", task["id"], task["group"]))
+        self.runner.run_round_one(skip=("D",))
+        ran = [item for item in self.out if isinstance(item, tuple)]
+        self.assertTrue(ran)
+        self.assertNotIn("D", {group for _, _, group in ran})
+        self.assertEqual({group for _, _, group in ran}, {"A", "B", "C", "E", "F"})
+
     def test_a_failed_check_is_a_fail_even_when_the_helper_said_done(self):
         self.live.fixture = {"lastClick": "Red"}
         self.assertEqual(self.runner.run_test(BY_ID[1], 1)["score"], "fail")

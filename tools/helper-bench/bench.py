@@ -230,8 +230,11 @@ class Runner:
             raise RunStop(EXIT_LOCKED, LOCK_MESSAGE)
         return result
 
-    def run_round_one(self):
+    def run_round_one(self, skip=()):
         for group, members in round_one_order(self.spec):
+            if group in skip:
+                self.out(f"Group {group} skipped on request.")
+                continue
             if group == "B" and stop_before_b(self.results, self.spec):
                 self.out("Stopped before group B: 3 or more of A and F failed, so the rest would likely fail for the same cause.")
                 return
@@ -255,6 +258,7 @@ def main(argv=None):
     for flag in ("--preflight", "--make-wavs", "--setup-chrome", "--check-recorded", "--smoke", "--reprice"):
         parser.add_argument(flag, action="store_true")
     parser.add_argument("--round", type=int)
+    parser.add_argument("--skip-groups", default="", help="letters of groups round 1 leaves out, for example D")
     parser.add_argument("--tests", help="comma separated test numbers, for a rerun")
     args = parser.parse_args(argv)
     spec = load_tasks()
@@ -300,7 +304,7 @@ def main(argv=None):
                 chosen = [t for t in spec["tasks"] if t["id"] in wanted] + (smoke_tasks(spec) if args.smoke else [])
                 runner.run_tests(chosen, args.round)
             else:
-                runner.run_round_one()
+                runner.run_round_one(skip=tuple(g for g in args.skip_groups.upper() if g.isalpha()))
     except RunStop as stop:
         print(stop.message)
         live.write_results(runner.results, args.round)
