@@ -8,6 +8,7 @@ import XCTest
 final class OwnWindowTests: XCTestCase {
     func testTheMarkerOverlayIgnoresTheMouseInEveryState() async {
         let marker = DesktopMarker()
+        addTeardownBlock { @MainActor in marker.hide() }
         marker.setFlame(at: CGPoint(x: 400, y: 400))
         marker.setStatus("Listening")
         XCTAssertEqual(marker.panel?.ignoresMouseEvents, true, "after the label shows")

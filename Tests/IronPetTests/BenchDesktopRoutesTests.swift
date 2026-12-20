@@ -12,7 +12,7 @@ final class BenchDesktopRoutesTests: XCTestCase {
     /// A controller whose flame, marker and recorder are closed when the test ends, so later tests in one run do not share their animation.
     private func makeController() -> DesktopAgentController {
         let controller = DesktopAgentController(screen: NullScreen(), keys: { BuiltinAgentKeys(store: UnsupportedSecretStore()) }, config: { Config() })
-        addTeardownBlock { @MainActor in controller.shutdown(); controller.avatar.hide(animated: false); controller.marker.hide() }
+        addTeardownBlock { @MainActor in controller.shutdown(); controller.avatar.close(); controller.marker.hide() }
         return controller
     }
 

@@ -7,6 +7,7 @@ import XCTest
 final class DesktopStatusAtRestTests: XCTestCase {
     private func marker(home: CGPoint? = CGPoint(x: 400, y: 400)) -> DesktopMarker {
         let marker = DesktopMarker()
+        addTeardownBlock { @MainActor in marker.hide() }
         marker.setFlame(at: home)
         return marker
     }
@@ -61,6 +62,7 @@ final class DesktopStatusAtRestTests: XCTestCase {
 final class DesktopStatusFirstDrawTests: XCTestCase {
     func testTheFirstDrawBuildsThePanelAndTheLabelInOnePass() async {
         let marker = DesktopMarker()
+        addTeardownBlock { @MainActor in marker.hide() }
         XCTAssertNil(marker.panel, "nothing is built before the first label")
         marker.setFlame(at: CGPoint(x: 400, y: 400))
         marker.setStatus("Listening")
@@ -70,6 +72,7 @@ final class DesktopStatusFirstDrawTests: XCTestCase {
 
     func testADisplayChangeMovesTheLabelWithTheFlame() async {
         let marker = DesktopMarker()
+        addTeardownBlock { @MainActor in marker.hide() }
         marker.setFlame(at: CGPoint(x: 400, y: 400))
         marker.setStatus("Listening")
         let before = marker.statusFrame
@@ -80,6 +83,7 @@ final class DesktopStatusFirstDrawTests: XCTestCase {
 
     func testTheLabelComesBackAfterTheHelperHidAndANewRequestShowsItAgain() async {
         let marker = DesktopMarker()
+        addTeardownBlock { @MainActor in marker.hide() }
         marker.setFlame(at: CGPoint(x: 400, y: 400))
         marker.setStatus("Listening")
         marker.setStatus(nil)

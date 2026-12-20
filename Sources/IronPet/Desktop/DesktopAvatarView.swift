@@ -443,6 +443,16 @@ final class DesktopAvatarPanel {
         model.presentation = popped && !reduceMotion ? .popped : .faded
     }
 
+    /// Closes the window for good: hidden at once and its SwiftUI content released, so nothing in it keeps rendering. Tests call this when
+    /// they are done, because a flame left up animates for every later test in the same process.
+    func close() {
+        hideTask?.cancel()
+        pointer.stop()
+        setHovered(false)
+        panel.orderOut(nil)
+        panel.contentView = nil
+    }
+
     /// The avatar hops and spins back into the pet, then the window goes. `completion` runs when it has gone.
     func hide(animated: Bool, completion: (() -> Void)? = nil) {
         hideTask?.cancel()

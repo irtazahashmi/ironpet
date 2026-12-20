@@ -22,7 +22,7 @@ final class DesktopFlameHomeAppTests: XCTestCase {
                                                 saveFlameHome: { home in box.saved.append(home); box.config.desktopControl.flameHome = home })
         controller.petFrame = { CGRect(x: 300, y: 300, width: 120, height: 120) }
         // The flame animates while it shows; a controller left up burns CPU for every later test in the run.
-        addTeardownBlock { @MainActor in controller.avatar.hide(animated: false); controller.marker.hide() }
+        addTeardownBlock { @MainActor in controller.shutdown(); controller.avatar.close(); controller.marker.hide() }
         return controller
     }
 

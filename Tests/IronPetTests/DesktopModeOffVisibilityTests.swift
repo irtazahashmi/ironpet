@@ -21,6 +21,7 @@ final class DesktopModeOffVisibilityTests: XCTestCase {
         config.desktopControl.showStatusLabel = true
         let screen = QuietScreen()
         let controller = DesktopAgentController(screen: screen, keys: { BuiltinAgentKeys(store: UnsupportedSecretStore()) }, config: { config })
+        addTeardownBlock { @MainActor in controller.shutdown(); controller.avatar.close(); controller.marker.hide() }
         controller.petFrame = { CGRect(x: 300, y: 300, width: 120, height: 120) }
         return controller
     }
