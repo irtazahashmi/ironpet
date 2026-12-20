@@ -22,6 +22,7 @@ import bench_preflight  # noqa: E402
 import bench_server  # noqa: E402
 import bench_wav  # noqa: E402
 import cdp  # noqa: E402
+import end_pause  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HERE_REPO = os.path.dirname(os.path.dirname(HERE))
@@ -919,6 +920,67 @@ class StopMeasureTests(unittest.TestCase):
         idle, state = self.measure([self.FLYING])
         self.assertEqual(state["flame"], "flying")
         self.assertFalse(bench_checks.esc_stop({"running_at_stop": True, "idle_after_s": idle, "steps_after_idle": 0, "after_stop": state}))
+
+
+class EndPauseTests(unittest.TestCase):
+    """S15: the pure parts of the end pause measurement."""
+
+    def clip(self, ident, lang, kind, last_voiced, runs):
+        return {"id": ident, "lang": lang, "kind": kind, "lastVoiced": last_voiced,
+                "runs": [{"pause": pause, "sentences": [{"text": text, "at": at} for text, at in sentences]} for pause, sentences in runs]}
+
+    def test_a_split_clip_counts_once_and_the_latency_is_that_of_the_last_sentence(self):
+        clip = self.clip("a", "en", "hesitation", 2.0, [(0.5, [("open the mail", 2.5), ("from Anna.", 4.6)]), (0.9, [("open the mail from Anna.", 3.0)])])
+        rows = {(r["pause"]): r for r in end_pause.aggregate([clip])}
+        self.assertEqual(rows[0.5]["split_rate"], 1.0)
+        self.assertAlmostEqual(rows[0.5]["median_s"], 2.6)
+        self.assertEqual(rows[0.9]["split_rate"], 0.0)
+        self.assertAlmostEqual(rows[0.9]["median_s"], 1.0)
+
+    def test_a_clip_with_no_sentence_is_counted_apart_and_never_a_latency(self):
+        clip = self.clip("a", "de", "short", 1.0, [(0.3, [])])
+        row = end_pause.aggregate([clip])[0]
+        self.assertEqual((row["none"], row["median_s"], row["split_rate"]), (1, None, 0.0))
+
+    def test_percentiles_use_the_nearest_rank(self):
+        values = [0.1 * n for n in range(1, 11)]
+        self.assertAlmostEqual(end_pause.percentile(values, 0.5), 0.5)
+        self.assertAlmostEqual(end_pause.percentile(values, 0.9), 0.9)
+        self.assertIsNone(end_pause.percentile([], 0.5))
+
+    def table(self, rates):
+        """Rows for English and German hesitation requests: rates is {pause: (en, de)}."""
+        rows = []
+        for pause, (en, de) in rates.items():
+            for lang, rate in (("en", en), ("de", de)):
+                rows.append({"lang": lang, "kind": "hesitation", "pause": pause, "clips": 100, "split_rate": rate, "none": 0, "median_s": 1.0, "p90_s": 1.2})
+        return rows
+
+    def test_the_default_is_the_shortest_pause_that_is_at_most_5_percent_in_both_languages(self):
+        rows = self.table({0.6: (0.30, 0.10), 0.7: (0.05, 0.08), 0.8: (0.04, 0.05), 0.9: (0.0, 0.0)})
+        pause, rule = end_pause.pick_default(rows, pauses=[0.6, 0.7, 0.8, 0.9])
+        self.assertEqual(pause, 0.8)
+        self.assertIn("at most 5 %", rule)
+
+    def test_with_no_value_in_range_the_lowest_split_rate_under_1_2_s_wins(self):
+        rows = self.table({0.9: (0.30, 0.20), 1.0: (0.20, 0.10), 1.1: (0.20, 0.10), 1.2: (0.0, 0.10)})
+        pause, rule = end_pause.pick_default(rows, pauses=[0.9, 1.0, 1.1, 1.2])
+        # 1.2 s is not under 1.2 s, so the choice is the first of the tied 1.0 and 1.1
+        self.assertEqual(pause, 1.0)
+        self.assertIn("lowest split rate", rule)
+        rows = self.table({0.9: (0.30, 0.20), 1.0: (0.20, 0.10)})
+        self.assertIsNone(end_pause.pick_default([r for r in rows if r["lang"] == "en"], pauses=[0.9, 1.0])[0])
+
+    def test_a_shorter_pause_for_complete_sentences_needs_5_percent_and_150_ms(self):
+        def clip(n, first_text, split):
+            runs = [(0.5, [(first_text, 2.5)] + ([("more", 3.9)] if split else [])), (0.9, [(first_text + (" more" if split else ""), 2.9)])]
+            return self.clip("c%d" % n, "en", "short", 2.0, runs)
+        clips = [clip(n, "open Notes.", False) for n in range(20)]
+        gain = end_pause.complete_sentence_gain(clips, 0.9, candidates=[0.5])[0]
+        self.assertTrue(gain["qualifies"])
+        self.assertAlmostEqual(gain["median_saved_ms"], 400)
+        clips += [clip(100 + n, "open the mail.", True) for n in range(5)]
+        self.assertFalse(end_pause.complete_sentence_gain(clips, 0.9, candidates=[0.5])[0]["qualifies"], "5 of 25 split is 20 %")
 
 
 class Test9CheckTests(unittest.TestCase):

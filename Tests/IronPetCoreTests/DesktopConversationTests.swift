@@ -167,36 +167,4 @@ final class DesktopConversationAgentTests: XCTestCase {
         XCTAssertTrue(text.contains("you did: waited"), text)
         XCTAssertTrue(text.contains("you answered: The build is green, 412 tests passed."), text)
     }
-
-    func testALiveRequestKeepsItsEarlyActionsAndNotTheNoteAboutThem() async {
-        provider = FakeProvider([[done("Opened it.")], [done("ok")]])
-        agent.beginLive(timing: DesktopTiming())
-        let early = await agent.runEarly([call("open_app", ["name": "Safari"])])
-        XCTAssertNil(early)
-        let words = "open Safari and tell me the time"
-        _ = await run(words + DesktopLiveSession.alreadyDoneMarker + "open_app Safari)")
-        _ = await run("what did you do")
-        let text = lastRequestText()
-        XCTAssertTrue(text.contains("user: \"\(words)\""), text)
-        XCTAssertFalse(text.contains("do not repeat it"), "the note belongs to the request it was written for")
-        XCTAssertTrue(text.contains("you did: open_app \"Safari\""), text)
-    }
-
-    func testALiveRequestWithNoModelCallIsRemembered() async {
-        provider = FakeProvider([[done("ok")]])
-        let timing = DesktopTiming()
-        agent.beginLive(timing: timing)
-        let early = await agent.runEarly([call("open_app", ["name": "Safari"])])
-        XCTAssertNil(early)
-        agent.logLive(timing, request: "open Safari", result: DesktopAgentResult(kind: .done, path: "live, no model call", summary: "Done."))
-        _ = await run("close it")
-        XCTAssertTrue(lastRequestText().contains("user: \"open Safari\"\n  you did: open_app \"Safari\"\n  you answered: Done."), lastRequestText())
-    }
-
-    func testAnIgnoredLiveRequestIsNotRemembered() async {
-        let timing = DesktopTiming()
-        agent.beginLive(timing: timing)
-        agent.logLive(timing, request: "", result: DesktopAgentResult(kind: .ignored, path: "ignored", summary: "Heard no request."))
-        XCTAssertEqual(agent.earlierRequests, 0)
-    }
 }

@@ -56,7 +56,7 @@ package enum DesktopHelperLog {
         for (index, decision) in dropped.prefix(20).enumerated() {
             let minutes = max(0, Int(now.timeIntervalSince(decision.at) / 60))
             let noise = decision.verdict?.confidence.map { String(format: "%.2f", Double($0)) }
-            let ending = noise.map { "Dropped by the voice gate (noise \($0))" } ?? "Dropped by the voice gate"
+            let ending = decision.reason.map { "Dropped: \($0)" } ?? noise.map { "Dropped by the voice gate (noise \($0))" } ?? "Dropped by the voice gate"
             stamped.append((decision.at, Row(id: "gate-\(Int(decision.at.timeIntervalSince1970 * 1000))-\(index)", source: "Spoken",
                                               time: decision.at.formatted(style), ago: minutes == 0 ? "just now" : "\(minutes) min ago",
                                               words: decision.text, actions: [], ending: ending, answer: nil), false))

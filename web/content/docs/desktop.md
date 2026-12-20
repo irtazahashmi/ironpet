@@ -84,7 +84,6 @@ The ChatGPT plan runs `codex app-server` in the background with its shell, web s
 | Setting | Key | Notes |
 |---|---|---|
 | Shortcut | `hotkeys.desktopAgent` | Default <kbd>⌃⌥D</kbd>. Empty turns it off. Settings → Desktop agent. |
-| Act while I talk | `desktopControl.actWhileTalking` | Default on. See [Acting while you talk](#acting-while-you-talk). |
 | Element list with the screen | `desktopControl.elementList` | Default on. Each step sends the model a list of the front window's buttons, fields and texts with the picture. Off, the picture goes alone, and the model still has `read_window` and `element_at`. A change applies at the next step. |
 | Speak replies | `desktopControl.speakReplies` | Default off. The helper's messages (end notices, the dollar notice, questions) always show as text by the flame. On, they are also said aloud, and the main assistant's replies to requests the helper hands over are read aloud. Off, a handover reply shows in the chat, and with the chat window closed a card by the flame shows its first sentences and "Full reply in the chat." A reply to a message you speak into voice mode is read aloud either way. |
 | Show task time | `desktopControl.showTaskTime` | Default off. The task card by the flame shows the task text only. On, it also shows how long the running task has taken, such as "under 1 min" or "12 min". Chat timestamps, the Helper log and the helper's clock line do not change. |
@@ -94,7 +93,7 @@ The ChatGPT plan runs `codex app-server` in the background with its shell, web s
 | Stop words and Wait words | `desktopControl.stopWords`, `desktopControl.waitWords` | Defaults: stop, cancel, abort, halt, nevermind, never mind, forget it, and wait, pause, hold on, hang on, hold up, one second, one sec. Under "Talking to the helper", two comma-separated fields. While a task runs, a sentence that starts with a stop word stops it, and one that starts with a wait word pauses it. A phrase can have up to four words and 30 characters, and a list up to 20 entries. A word in both lists counts as a stop word. An empty list turns that interrupt off everywhere, including the voice gate bypass; Esc, the shortcut and the x on the helper still work. The Reset to defaults button restores both lists. A change adds "Interrupt words changed: stop words 8, wait words 7." to the Helper log. |
 | Show status under the flame | `desktopControl.showStatusLabel` | Default on. A few words under the flame say what the helper is doing, including the button it is about to click. Off hides them all, the action texts that always showed before included. Notices and cards show either way. |
 | Money limit per task | `desktopControl.taskLimit` | Default on at $10.00. A task stops when its estimated cost reaches the amount. The field takes 25, 25.50 or $7, up to $1,000.00, and a value it cannot read puts the last amount back. Off keeps the amount, and the $1.00 notices still come. The cost is an estimate from the saved price list, and the ChatGPT plan reports none, so the limit does not apply to it. Settings → Desktop agent. |
-| End of message pause | `desktopControl.agentEndPauseSeconds` | Default 0.9 seconds, 0.3 to 5. How long you stay quiet before the request starts. It applies only when Act while I talk is off or the speech model is still loading. Chat's own pause is separate. |
+| End of message pause | `desktopControl.agentEndPauseSeconds` | Default 1.1 seconds, 0.3 to 5, from a measurement on English and German speech (see below). How long you stay quiet after a sentence before it goes to the agent. It applies to every request, the first sentence included. A sentence that trails off, such as "open Safari and", waits 1.5 seconds. Chat's own pause is separate. |
 | Companion | `desktopControl.companion` | `flame` (default), `star` or `heart`. A missing or unknown value is `flame`. |
 | Model provider | `desktopControl.agentProvider` | `anthropic` (default), `openai` or `chatgpt`. |
 | Model name | `desktopControl.agentModel` | Empty (default) uses the provider's default model. |
@@ -306,7 +305,7 @@ A call turns desktop mode off after the app has held the microphone for 4 second
 
 ```
 log show --predicate 'subsystem == "com.ironpet" AND category == "desktop-agent"' --last 15m --info | grep "Desktop mode off"
-``` Starting voice mode turns desktop mode off, and the other way round, so the two never hold the microphone together. Without live transcription (Settings, Act while I talk), the shortcut still records one request per press.
+``` Starting voice mode turns desktop mode off, and the other way round, so the two never hold the microphone together.
 
 #### The helper's avatar
 
@@ -394,23 +393,17 @@ The line is said only when speech is on, no call, meeting or locked screen holds
 
 With Speak replies on, the desktop agent says only the end messages that show a card, and its questions. After a failure saying "try again" or "continue" works while the Failed look and its card show. A result that ends with a question shows that question on the card, with no buttons, until you say the next sentence or the microphone closes. The card's x hides it and the microphone stays open. The microphone uses voice processing only when the chat can read replies aloud, so those replies are not heard as requests. When the Mac is locked, a request gets the answer "The Mac is locked, so I cannot see or use the screen." on a failure card. Older config files with `desktopControl.speakReplies` still load, and the key is ignored.
 
-### Acting while you talk
+### Listening
 
-With **Act while I talk** on, ironpet transcribes on the Mac while you speak and starts acting before you finish. It decodes everything you have said so far with Parakeet v3 every 150 ms. It uses the speech model that voice already downloaded, so there is no second download. Nothing is sent to a server for the transcript.
+The shortcut turns desktop mode on, and the microphone stays open until the shortcut, Esc twice or the x on the helper. ironpet transcribes on the Mac while you speak, with Parakeet v3, the speech model that voice already downloaded, so there is no second download and nothing is sent to a server for the transcript. Nothing runs while you talk. When you stop for the end of message pause, the sentence goes through the same checks as every later sentence (the app's own voice, noise such as "Thank you." that speech models write for silence, a sentence with no word, and the voice gate) and then to the agent. Pressing the shortcut again ends the sentence at once.
 
-- ironpet splits what it heard into commands at commas, "and" and "then".
-- A command that is finished and easy to undo runs at once, while you talk. These are opening an app or a web page, scrolling, a new tab, switching tab, back and forward. A command is finished when more words follow it and two decodes in a row agree, or after 150 ms of silence.
-- Any other phrase that skips the model, such as "close tab" or "again", waits for 350 ms of silence. A command that says send, delete, pay or the like never runs early, and goes to the model, which asks first.
-- After 250 ms of silence the rest of the request goes to the model. Its actions are held. They run after 800 ms of silence, or 1.5 seconds when the sentence trails off, as in "open Safari and". If you talk on before that, ironpet drops the request and none of its actions run. It sends a new one at your next pause.
-- Pressing the shortcut again ends the request at once.
-
-The first time, Parakeet loads in the background, and the first load on a Mac compiles the model, which can take minutes. Until it is loaded, and whenever Act while I talk is off, the shortcut records the request and waits out the end pause as described above.
+The first time, Parakeet loads in the background, and the first load on a Mac compiles the model, which can take minutes. If you press the shortcut meanwhile, desktop mode turns on, the helper says "Loading speech…" and it listens when the model is loaded. If the model is not downloaded, is downloading or failed, the helper says so in one line, points to Settings, Desktop agent, and desktop mode stays off.
 
 Until the first sound arrives, the avatar shows its Got it look, then Listening. The first microphone start after a launch is prepared in the background once you have allowed the microphone, without starting it, so the microphone indicator stays off until you press the shortcut.
 
 ### Talking while it works
 
-With **Act while I talk** on, the microphone stays open after you finish the request, while it runs and for 6 seconds after it ends. The ring around the avatar shows it is open. Each sentence you say then goes to the agent without the shortcut.
+With desktop mode on, the microphone stays open after you finish the request and while it runs. The ring around the avatar shows it is open. Each sentence you say then goes to the agent without the shortcut.
 
 - While desktop mode is on the helper listens in every state: while it thinks, acts, checks, waits, speaks or runs a single command, whatever started the request. What it hears is never lost. The label under the flame shows "Heard: <text>" within a frame of the final transcript (a typed text shows "Heard: typing text"), and the sentence is passed to the running task at its next step, or run next when the task ends. Up to five sentences wait at once, delivered together in order. A sixth shows "Not sent: too many at once; say it again.", and noise shows "Not sent: it sounded like noise.".
 - Redirect: words that change the goal ("actually just open my calendar") replace the running task at once. A small separate call to the provider's cheap model decides add or replace, in parallel with the request in flight. It sees the task, the last five steps and your words, answers in a few tokens, gives up after 3 seconds (the words are then added), and counts in the task's cost and the money limit. The Helper log has one line, "Decided: replace (0.6 s, 412 input tokens)". A replace cancels the running request, no tool call of the old task runs after that, and the old task ends with "Replaced by your new request: <task>." with no check turn. The new task starts at once, without waiting for the old request to return. A sentence that only adds ("also open Calendar") joins the queue and reaches the model at its next step. When the request in flight has made no tool call for 4 seconds, it is cancelled and sent again with the words on its screen block, so a long model turn does not delay them.
@@ -450,15 +443,12 @@ A debug build reproduces a stall when it starts with `IRONPET_DESKTOP_STALL=firs
 
 When earlier requests are sent along, the table has one more row, `conversation`, with how many. It holds only that count.
 
-A request that listened live has these rows in place of listen and transcribe:
+A request has these rows in place of listen and transcribe:
 
 | Row | Meaning |
 |---|---|
 | `first words` | When the first words were heard, in seconds of audio, and how long the decode took |
-| `first early action` | When the first command ran, and whether you were still talking |
-| `model start` | When the model request was sent, with its actions held |
-| `early model request dropped` | You talked on, so the request was thrown away |
-| `held actions released` | When the pause was long enough for the held actions to run |
+| `speech ended` | How long the audio was, and how much of it was the silence at the end |
 
 The table never contains what you said, typed text or element names.
 
@@ -472,7 +462,7 @@ Every decision of the voice gate, in voice mode and in the helper, is one line i
 
 **Settings → Desktop agent → Speech to text** has its own choice, and changing it never changes Voice. On this Mac (the default) the agent transcribes with Parakeet, and the section names Parakeet, says when it is not downloaded, and has a **Manage models** link to **Settings → Models**, where you download or delete it. Nothing downloads until you click **Download** there. While the model compiles the pill says "Loading speech…".
 
-With a speech server you set an address, a model name and a key (a key picked in the section, else the Voice key). ironpet finds the end of each sentence on this Mac and sends that sentence once. Silence and noise are never sent, so Act while I talk is unavailable. A missing key, a wrong address or a failed request appears in the pill, and ironpet does not fall back to another engine. The section says your speech goes to that server.
+With a speech server you set an address, a model name and a key (a key picked in the section, else the Voice key). ironpet finds the end of each sentence on this Mac and sends that sentence once. Silence and noise are never sent. The tail of silence ironpet waits for before it sends is 0.7 seconds, or the end of message pause when that is shorter. A missing key, a wrong address or a failed request appears in the pill, and ironpet does not fall back to another engine. The section says your speech goes to that server.
 
 ## Usage and estimated cost
 

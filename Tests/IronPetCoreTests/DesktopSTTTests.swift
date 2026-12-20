@@ -10,10 +10,9 @@ final class DesktopSTTTests: XCTestCase {
 
     func testTheDefaultIsOnThisMacAndExistingUsersSeeNoChange() throws {
         XCTAssertEqual(DesktopSTT.engine(for: Config.DesktopControl()), .device)
-        let old = try JSONDecoder().decode(Config.DesktopControl.self, from: Data(#"{"enabled":true,"actWhileTalking":true}"#.utf8))
+        let old = try JSONDecoder().decode(Config.DesktopControl.self, from: Data(#"{"enabled":true}"#.utf8))
         XCTAssertNil(old.speech, "nothing stored means as before")
         XCTAssertEqual(DesktopSTT.engine(for: old), .device)
-        XCTAssertTrue(DesktopSTT.actWhileTalking(.device).available)
     }
 
     func testTheChoiceIsStoredAlongsideAndNotInVoice() throws {
@@ -28,14 +27,6 @@ final class DesktopSTTTests: XCTestCase {
         XCTAssertEqual(config.voice, voiceBefore, "choosing the desktop agent's engine never changes voice")
     }
 
-    func testActWhileTalkingIsUnavailableWithAServerAndSaysWhy() {
-        let engine = DesktopSTT.Engine.server(baseURL: "https://stt.example.com", model: "m")
-        let status = DesktopSTT.actWhileTalking(engine)
-        XCTAssertFalse(status.available)
-        XCTAssertNotNil(status.reason)
-        XCTAssertFalse(status.reason?.contains("\n") ?? true, "one line")
-    }
-
     func testTheSectionSaysSpeechLeavesTheMacWithAServer() {
         XCTAssertTrue(DesktopSTT.privacyNote(.server(baseURL: "https://stt.example.com", model: "")).contains("sent to the server at https://stt.example.com"))
         XCTAssertTrue(DesktopSTT.privacyNote(.device).contains("never sent"))
@@ -43,7 +34,7 @@ final class DesktopSTTTests: XCTestCase {
 
     func testProblemsAreSaidPlainly() {
         XCTAssertNil(DesktopSTT.problem(.device, parakeet: .ready))
-        XCTAssertTrue(DesktopSTT.problem(.device, parakeet: .missing)?.contains("slower recorder") ?? false, "S32: says what it does instead")
+        XCTAssertTrue(DesktopSTT.problem(.device, parakeet: .missing)?.contains("Settings, Desktop agent") ?? false, "S32: says where to fix it")
         XCTAssertEqual(DesktopSTT.problem(.device, parakeet: .preparing), "Preparing\u{2026}", "S33")
         XCTAssertTrue(DesktopSTT.problem(.server(baseURL: "", model: ""), parakeet: .ready)?.contains("address") ?? false)
         XCTAssertTrue(DesktopSTT.problem(.server(baseURL: "not a url", model: ""), parakeet: .ready)?.contains("needs http:// or https://") ?? false)

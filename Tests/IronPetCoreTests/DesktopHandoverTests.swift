@@ -74,7 +74,7 @@ final class DesktopHandoverTests: XCTestCase {
 
     func testTheEarlyActionsOfALiveRequestAreNotPartOfTheWords() async {
         _ = make([[call("hand_over")]])
-        let text = "open the browser and check my email" + DesktopLiveSession.alreadyDoneMarker + "opened Safari)"
+        let text = "open the browser and check my email"
         _ = await run(text)
         XCTAssertEqual(sent.first?.words, "open the browser and check my email")
     }

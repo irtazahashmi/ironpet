@@ -37,6 +37,9 @@ struct BenchDesktopRoutes {
     var act: (String, [String: Any]) -> [String: Any] = { _, _ in ["ok": false, "error": "not wired"] }
     var actResult: () -> [String: Any] = { ["ok": false, "error": "not wired"] }
     var permissions: () -> [String: Any] = { BenchPermissions.current() }
+    /// Starts the end pause measurement (`BenchEndPause`) and reads its progress. No model call, no cost.
+    var endPause: ([String: Any]) -> [String: Any] = { _ in ["ok": false, "error": "not wired"] }
+    var endPauseProgress: () -> [String: Any] = { ["ok": false, "error": "not wired"] }
     /// The on-device speech models voice needs. True starts the app's own download of the ones missing; either way it returns their states.
     var voiceModels: (Bool) -> [String: Any] = { _ in [:] }
 
@@ -112,6 +115,10 @@ struct BenchDesktopRoutes {
             var result = voiceModels(method == "POST")
             result["ok"] = true
             return Self.encode(result)
+        case ("POST", "/test/desktop/end-pause"):
+            return Self.encode(endPause(body))
+        case ("GET", "/test/desktop/end-pause"):
+            return Self.encode(endPauseProgress())
         case ("GET", "/test/desktop/permissions"):
             var result = permissions()
             result["keyLoaded"] = keyLoaded()

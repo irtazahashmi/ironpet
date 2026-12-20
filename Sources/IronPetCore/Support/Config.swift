@@ -416,7 +416,7 @@ package struct Config: Codable, Equatable {
     /// default. Actions on elements that say send, pay, delete, submit or buy always wait for your approval.
     package struct DesktopControl: Codable, Equatable {
         package init(enabled: Bool = false, agentEndPauseSeconds: Double = DesktopControl.defaultAgentEndPauseSeconds,
-                     agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "", actWhileTalking: Bool = true,
+                     agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "",
                      companion: DesktopCompanion = .flame, elementList: Bool = true, taskLimit: DesktopTaskLimit = DesktopTaskLimit(),
                      showStatusLabel: Bool = true, speakReplies: Bool = false, showTaskTime: Bool = false,
                      flameHome: DesktopFlameHome? = nil, saveFramesFolder: String = "",
@@ -434,7 +434,6 @@ package struct Config: Codable, Equatable {
             self.taskLimit = taskLimit
             self.companion = companion
             self.elementList = elementList
-            self.actWhileTalking = actWhileTalking
             self.enabled = enabled
             self.agentEndPauseSeconds = agentEndPauseSeconds
             self.agentProvider = agentProvider
@@ -448,7 +447,6 @@ package struct Config: Codable, Equatable {
             agentEndPauseSeconds = try c.decodeIfPresent(Double.self, forKey: .agentEndPauseSeconds) ?? agentEndPauseSeconds
             agentProvider = (try? c.decodeIfPresent(DesktopAgentProvider.self, forKey: .agentProvider)) ?? agentProvider
             agentModel = try c.decodeIfPresent(String.self, forKey: .agentModel) ?? agentModel
-            actWhileTalking = try c.decodeIfPresent(Bool.self, forKey: .actWhileTalking) ?? actWhileTalking
             speech = try? c.decodeIfPresent(DesktopSpeechChoice.self, forKey: .speech)
             companion = (try? c.decodeIfPresent(DesktopCompanion.self, forKey: .companion)) ?? companion
             elementList = try c.decodeIfPresent(Bool.self, forKey: .elementList) ?? elementList
@@ -478,10 +476,6 @@ package struct Config: Codable, Equatable {
         package var agentProvider = DesktopAgentProvider.anthropic
         /// The model for `agentProvider`. Empty means that provider's default (`DesktopAgentProvider.defaultModel`).
         package var agentModel = ""
-        /// Act while the user talks: the desktop agent transcribes on the Mac with Parakeet as the words come, runs finished commands
-        /// that are easy to undo during speech, and starts the model request at the first short pause. Off, or while Parakeet is not
-        /// loaded, the agent records the request and waits out `agentEndPauseSeconds`.
-        package var actWhileTalking = true
         /// Each step sends the model a list of the front window's elements (id, role, label, centre in picture pixels) with the picture.
         /// Off, the picture goes alone and the elements stay available through `read_window` and `element_at`.
         package var elementList = true
@@ -512,11 +506,11 @@ package struct Config: Codable, Equatable {
             let model = agentModel.trimmingCharacters(in: .whitespacesAndNewlines)
             return model.isEmpty ? agentProvider.defaultModel : model
         }
-        /// The desktop agent's shortcut ends a recorded request after this long without speech. Shorter than a chat message's
-        /// `voiceMode.endPauseSeconds`, because a command is one short sentence and every second counts.
+        /// A sentence of the desktop agent is over after this long without new words, for every request, the first one included. The
+        /// default is the shortest pause whose split rate was lowest in the measurement in `tools/helper-bench/end_pause.py`.
         package var agentEndPauseSeconds = DesktopControl.defaultAgentEndPauseSeconds
 
-        package static let defaultAgentEndPauseSeconds = 0.9
+        package static let defaultAgentEndPauseSeconds = 1.1
         package static let agentEndPauseRange = 0.3...5.0
     }
 
@@ -1318,6 +1312,15 @@ package struct Config: Codable, Equatable {
     /// Keys added after a file was written that take an older key's value instead of the default. Meetings used to be read under
     /// `memory.reflect`, so a file without `memory.learnFromMeetings` keeps the choice the user made for both.
     static func migrated(_ user: [String: Any]) -> [String: Any] {
+        var user = user
+        // The Act while I talk setting is gone, and every saved file holds the old default end pause of 0.9 s. A file that still has the
+        // setting is from before the change: it loses the key, and a pause left at 0.9 s follows the new default. Another value is the
+        // user's choice and stays. Once the key is gone this does not run again, so a 0.9 s chosen later is kept.
+        if var desktop = user["desktopControl"] as? [String: Any], desktop["actWhileTalking"] != nil {
+            desktop["actWhileTalking"] = nil
+            if let pause = (desktop["agentEndPauseSeconds"] as? NSNumber)?.doubleValue, abs(pause - 0.9) < 1e-9 { desktop["agentEndPauseSeconds"] = nil }
+            user["desktopControl"] = desktop
+        }
         guard var memory = user["memory"] as? [String: Any], memory["learnFromMeetings"] == nil, let reflect = memory["reflect"] as? Bool else {
             return user
         }

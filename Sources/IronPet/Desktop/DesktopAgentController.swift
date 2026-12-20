@@ -10,7 +10,6 @@ import IronPetKit
 /// twice stops it.
 @MainActor
 final class DesktopAgentController {
-    let recorder = SpokenMessageRecorder()
     let agent: DesktopAgent
 
     let model = DesktopAvatarModel()
@@ -57,7 +56,6 @@ final class DesktopAgentController {
     /// Why the pet must not listen right now ("a call", "a meeting recording"), or nil.
     var quietReason: () -> String? = { nil } {
         didSet {
-            recorder.quietReason = quietReason
             answer.quietReason = quietReason
         }
     }
@@ -67,7 +65,6 @@ final class DesktopAgentController {
     private var quietWatch = DesktopQuietWatch()
     var voiceKey = VoiceKey.unsupported {
         didSet {
-            recorder.voiceKey = voiceKey
             answer.voiceKey = voiceKey
             voice.voiceKey = voiceKey
         }
@@ -128,14 +125,13 @@ final class DesktopAgentController {
 
     private var timing = DesktopTiming()
     private var started = Date()
-    private var transcribingSince: Date?
     private var escape: HotKey?
     private var monitor: Any?
     private var pending: CheckedContinuation<Bool, Never>?
     private var pendingTimeout: Task<Void, Never>?
     private var cancellables: Set<AnyCancellable> = []
     private var lastMouse: CGPoint?
-    /// The live request in progress, and its microphone. Nil when the recorder path runs.
+    /// The live session in progress (the first sentence of a request), and its microphone.
     private var live: DesktopLiveSession?
     private var liveMic: LiveDesktopMic?
     private var micStart = DesktopMicStart()
@@ -250,23 +246,14 @@ final class DesktopAgentController {
     }
 
     private func wire() {
-        for recorder in [recorder, answer] {
-            recorder.microphoneAllowed = { await VoiceController.microphoneAllowed() }
-            recorder.makeMic = { ConversationMic() }
-            recorder.endsAfterMessage = true
-            recorder.endPauseSeconds = { [weak self] in self?.config().desktopControl.agentEndPauseSeconds ?? Config.DesktopControl.defaultAgentEndPauseSeconds }
-        }
+        // The spoken yes or no to a question has its own short recorder. Requests are heard by the open microphone.
+        answer.microphoneAllowed = { await VoiceController.microphoneAllowed() }
+        answer.makeMic = { ConversationMic() }
+        answer.endsAfterMessage = true
+        answer.endPauseSeconds = { [weak self] in self?.config().desktopControl.agentEndPauseSeconds ?? Config.DesktopControl.defaultAgentEndPauseSeconds }
         model.onClose = { [weak self] in _ = self?.closeHelper(.closeButton) }
-        recorder.onStarted = { [weak self] in self?.listening() }
-        recorder.onEnded = { [weak self] in self?.recordingEnded() }
-        recorder.onStartFailed = { [weak self] in self?.settle() }
-        recorder.onMessage = { [weak self] text in self?.heard(text) }
-        recorder.onFailure = { [weak self] message in self?.fail(message) }
         // The helper's question card is the state the voice gate reads: a reply while it shows skips the gate.
         model.$card.sink { [weak self] card in self?.agent.questionOpen = card?.kind == .question }.store(in: &cancellables)
-        recorder.$state.removeDuplicates().sink { [weak self] state in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.recorderState(state) } } // the handler runs on the main thread
-        }.store(in: &cancellables)
         answer.onMessage = { [weak self] text in
             guard let self else { return }
             // The chat's read-aloud can play while a question waits, so a yes that is part of its voice is not an answer.
@@ -372,11 +359,11 @@ final class DesktopAgentController {
         Task { await codex.shutdown() }
     }
 
-    var isActive: Bool { recorder.isActive || agent.isRunning || live != nil }
+    var isActive: Bool { agent.isRunning || live != nil }
 
     // MARK: Shortcut
 
-    /// The shortcut: starts recording a request, ends the recording, resumes a paused request, or stops a running one.
+    /// The shortcut: turns desktop mode on, takes what was said as final, resumes a paused request, or stops a running one.
     func press() {
         if agent.state == .paused { return agent.resume() }
         // Desktop mode is on: the shortcut turns it off.
@@ -386,14 +373,19 @@ final class DesktopAgentController {
         // A second press while listening live takes what was said as final, and the request starts at once.
         if let live, live.isListening { return live.endNow() }
         if agent.isRunning { return stop("shortcut", by: .shortcut) }
-        if recorder.isActive { return recorder.press() }
         turnModeOn()
     }
 
-    /// The shortcut turns desktop mode on when the microphone can listen live. Without live transcription it is one request per press, as before.
+    /// The shortcut turns desktop mode on. One way to listen: the microphone stays open and every finished sentence goes to the agent after
+    /// the end pause. With the speech model still loading the mode turns on and listens the moment it is loaded. With a model that is
+    /// missing, downloading or failed, or a server that is not set up, one line says why and the mode stays off.
     private func turnModeOn() {
-        guard config().desktopControl.enabled, listenMode() == .live else {
-            return startListening()
+        guard config().desktopControl.enabled else { return }
+        let hasKey = DesktopSpeechKey.load(picked: APIKeys.live.selectedValue(for: .desktopSpeech), voiceKey: voiceKey) != nil
+        let start = DesktopListenStart.decide(engine: engine, parakeet: parakeetState, hasKeyIfRequired: hasKey)
+        if case .problem(let problem) = start {
+            helperRequestStarted()
+            return fail(problem)
         }
         // Voice mode holds the microphone: starting desktop mode ends it.
         helperRequestStarted()
@@ -412,8 +404,20 @@ final class DesktopAgentController {
         applyFlame(animated: false)
         onModeChange(true)
         startModeWatch()
+        if start == .waitForModel {
+            // The model compiles on the first run after an install, which took minutes. The mode is on, and listening starts when it is loaded.
+            listensWhenLoaded = true
+            model.mode = .listening
+            model.title = Self.loadingSpeech
+            model.detail = "Ready in a moment. What you say once it is ready is heard."
+            refresh()
+            return warmLive()
+        }
         startListening()
     }
+
+    /// Desktop mode was turned on while the speech model was loading: listening starts when `warmLive` finishes.
+    private var listensWhenLoaded = false
 
     /// Only the shortcut, Esc twice or the Off control (or voice mode) turns it off. It closes the microphone and stops what runs.
     /// Every call logs the reason, and a reason the user did not cause shows a notice by the pet.
@@ -596,9 +600,6 @@ final class DesktopAgentController {
     }
 
     private var engine: DesktopSTT.Engine { DesktopSTT.engine(for: config().desktopControl) }
-    /// What is wrong with the chosen speech engine, said when the shortcut is pressed so it never fails silently.
-    private var pendingNotice: String?
-
     private var parakeetState: DesktopSTT.ParakeetState {
         if liveWarming || OnDeviceVoiceModels.shared.desktopPreparing { return .preparing }
         switch OnDeviceVoiceModels.shared.state(.transcription) {
@@ -609,17 +610,12 @@ final class DesktopAgentController {
         }
     }
 
-    /// With a speech server the mic still stays open and listens live: speech detection runs here and each finished sentence is sent once.
-    private func listenMode() -> DesktopListenMode {
-        if case .server = engine { return .live }
-        return DesktopListenMode.choose(actWhileTalking: config().desktopControl.actWhileTalking, parakeetLoaded: liveReady)
-    }
-
     /// The transcriber for live listening: Parakeet on this Mac, or the speech server with no other engine behind it.
     private func makeTranscriber() -> DesktopLiveTranscribing {
         guard case .server(let baseURL, let modelName) = engine else { return LiveParakeet() }
         let key = DesktopSpeechKey.load(picked: APIKeys.live.selectedValue(for: .desktopSpeech), voiceKey: voiceKey)
-        return DesktopServerTranscriber(send: { samples in
+        let silence = DesktopServerTranscriber.silence(endPause: config().desktopControl.agentEndPauseSeconds)
+        return DesktopServerTranscriber(silence: silence, send: { samples in
             let pcm = samples.map { Int16(max(-1, min(1, $0)) * 32_767) }
             return try await Transcriber(baseURL: baseURL, model: modelName, apiKey: key, timeout: 30, usageFeature: .desktopTranscription).transcribe(wav: WAV.encode(pcm))
         }, onError: { [weak self] message in
@@ -627,7 +623,7 @@ final class DesktopAgentController {
         })
     }
 
-    /// An engine chosen in the Desktop agent section also decides the recorder path and the spoken yes or no. Not chosen: as before.
+    /// An engine chosen in the Desktop agent section also decides the spoken yes or no. Not chosen: as before.
     private func applyTranscriptionChoice() {
         guard config().desktopControl.speech != nil else { return }
         let engine = engine
@@ -640,7 +636,6 @@ final class DesktopAgentController {
                 return try await Transcriber(baseURL: baseURL, model: modelName, apiKey: key, timeout: 30, usageFeature: .desktopTranscription).transcribe(wav: wav)
             }
         }
-        recorder.transcribe = transcribe
         answer.transcribe = transcribe
     }
 
@@ -648,31 +643,17 @@ final class DesktopAgentController {
         helperRequestStarted()
         started = Date()
         timing = DesktopTiming(started: started)
-        transcribingSince = nil
         applyTranscriptionChoice()
-        let hasKey = DesktopSpeechKey.load(picked: APIKeys.live.selectedValue(for: .desktopSpeech), voiceKey: voiceKey) != nil
-        if let problem = DesktopSTT.problem(engine, parakeet: parakeetState, hasKeyIfRequired: hasKey), case .server = engine {
-            modeFailed(.liveUnavailable, shows: false)
-            return fail(problem)
-        }
-        switch listenMode() {
-        case .live: startLive()
-        case .recorder:
-            pendingNotice = DesktopSTT.pillNotice(engine, parakeet: parakeetState)
-            // Live transcription went away while the mode was on: the mode cannot listen, so it ends and this is one request.
-            if mode.isOn { modeFailed(.liveUnavailable) }
-            warmLive()
-            recorder.start()
-        }
+        startLive()
         if let provider = makeProvider() { Task { await provider.warm() } }
     }
 
     // MARK: Live listening
 
-    /// Loads Parakeet in the background so the next press can listen live. A press before it is loaded uses the recorder.
+    /// Loads Parakeet in the background, so listening starts without a wait.
     func warmLive() {
         warmMic()
-        // With Desktop control on, the speech model loads in the background at launch, for the recorder path too. This never opens the mic.
+        // With Desktop control on, the speech model loads in the background at launch. This never opens the mic.
         guard !liveReady, !liveWarming, config().desktopControl.enabled,
               let engine = OnDeviceSpeech.shared.engine as? FluidSpeechEngine else { return }
         liveWarming = true
@@ -688,6 +669,16 @@ final class DesktopAgentController {
                 if loaded { self.model.detail = ""; self.refresh() }
             }
             Self.log.notice("Live transcription \(loaded ? "ready" : "did not load") after \(Int(Date().timeIntervalSince(started))) s.")
+            if let self, self.listensWhenLoaded {
+                self.listensWhenLoaded = false
+                guard self.mode.isOn else { return }
+                if loaded {
+                    self.startListening()
+                } else {
+                    self.modeFailed(.liveUnavailable, shows: false)
+                    self.fail(DesktopSTT.problem(self.engine, parakeet: self.parakeetState) ?? "The speech model did not load. Check Settings, Desktop agent.")
+                }
+            }
         }
     }
 
@@ -696,7 +687,7 @@ final class DesktopAgentController {
     /// The first microphone start after a launch took about 5.5 s, so it is prepared early. This reads the input device and prepares an
     /// engine on a background queue. It never starts the engine and never installs a tap, so the microphone indicator stays off.
     private func warmMic() {
-        guard !micWarmed, config().desktopControl.enabled, config().desktopControl.actWhileTalking else { return }
+        guard !micWarmed, config().desktopControl.enabled else { return }
         micWarmed = true
         Task {
             if let seconds = await LiveDesktopMic.warmUp() {
@@ -788,27 +779,11 @@ final class DesktopAgentController {
     }
 
     private func makeLiveSession() -> DesktopLiveSession {
-        // With a speech server there is no text while the user talks, so nothing runs early: actions start once the sentence is sent.
-        var serverEngine = false
-        if case .server = engine { serverEngine = true }
-        let session = DesktopLiveSession(transcriber: makeTranscriber(), timing: timing,
-                                         parseFast: serverEngine ? { _ in nil } : { [weak self] in self?.agent.parseFast($0) })
+        let session = DesktopLiveSession(transcriber: makeTranscriber(), timing: timing)
+        session.endPause = { [weak self] in self?.config().desktopControl.agentEndPauseSeconds ?? Config.DesktopControl.defaultAgentEndPauseSeconds }
         session.echo = agent.echo
         session.keepsListening = mode.isOn
         live = session
-        session.canRunEarly = { [weak self] in self?.agent.canRunEarly($0) ?? true }
-        agent.beginLive(timing: timing)
-        session.runEarly = { [weak self] calls in await self?.agent.runEarly(calls) }
-        session.startRequest = { [weak self] text, gate in await self?.startHeldRequest(text, gate: gate) ?? DesktopAgentResult(kind: .stopped, path: "stopped", summary: "Stopped.") }
-        session.cancelRequest = { [weak self] in
-            self?.agent.stop(reason: "you kept talking")
-            // The user talks on, so the avatar goes back to listening.
-            self?.model.mode = .listening
-            self?.model.title = "Listening…"
-            self?.refresh()
-        }
-        session.isAnswer = { [weak self] words in self?.agent.mainAnswer(for: words) != nil }
-        session.onAnswer = { [weak self] words in self?.sentence(words, heardAt: Date()) }
         session.onCaption = { [weak self] words in
             self?.model.detail = words
             self?.captionShown(words)
@@ -823,6 +798,7 @@ final class DesktopAgentController {
             }
         }
         session.onSpeechEnd = { [weak self] in self?.speechEnded() }
+        session.onSentence = { [weak self] text, arrived in self?.liveSentence(text, heardAt: arrived) }
         session.onFinish = { [weak self] result in self?.liveFinished(result) }
         return session
     }
@@ -849,28 +825,19 @@ final class DesktopAgentController {
         }
     }
 
-    /// Starts the model request of a live session. A request the user cut short can still be winding down, so this waits for it.
-    private func startHeldRequest(_ text: String, gate: DesktopActionGate) async -> DesktopAgentResult {
+    /// The first sentence of a session is over: the end pause passed. It goes through the same checks as every later sentence (the echo
+    /// guard, the phantom list, the word check and the voice gate) and only then starts a request. The session ends here; the follow-up
+    /// listener that `speechEnded` opened on the same microphone hears what comes next.
+    private func liveSentence(_ text: String, heardAt: Date) {
         commands.finalised(at: Date())
-        for _ in 0..<100 where agent.isRunning && !gate.dropped { try? await Task.sleep(nanoseconds: 20_000_000) }
-        guard !gate.dropped else {
-            commandEnded(.notSent(.keptTalking))
-            return DesktopAgentResult(kind: .ignored, path: "dropped", summary: "You kept talking.")
-        }
-        // The first sentence of the session goes through the voice gate too. A noise is no request, and the session ends as it does for
-        // any sentence the helper did not hear as one.
-        guard await agent.gateRequest(text) else {
-            commandEnded(.notSent(gate.dropped ? .keptTalking : .noise))
-            _ = await gate.wait()
-            return DesktopAgentResult(kind: .ignored, path: gate.dropped ? "dropped" : "voice gate", summary: "Heard no request.")
-        }
-        guard let task = begin(text, timing: timing, gate: gate) else {
-            commandEnded(.notSent(.busy))
-            return DesktopAgentResult(kind: .failed, path: "error", summary: "The desktop agent is busy.")
-        }
-        commandEnded(.sent)
-        return await task.value
+        live = nil
+        liveTiming = timing
+        sentence(text, heardAt: heardAt)
+        onStateChange()
     }
+
+    /// The timing of the session whose sentence is being checked, so the request that follows keeps its first words and speech end rows.
+    private var liveTiming: DesktopTiming?
 
     private func stopLiveMic(force: Bool = false) {
         // Desktop mode keeps one microphone open until the mode turns off.
@@ -987,6 +954,14 @@ final class DesktopAgentController {
     }
 
     private func handleHeard(_ heard: DesktopHeard, text: String) {
+        // A command shown on the card for this sentence gets its end here: sent, or "Not sent: it sounded like noise."
+        if commands.hasOpen {
+            switch heard {
+            case .ignored: commandEnded(.notSent(.noise))
+            case .notSent: break
+            default: commandEnded(.sent)
+            }
+        }
         // A question the helper left on its card is answered, or no longer the point, once the user says the next sentence.
         if heard != .ignored {
             sharing.userWordsHeard(isEcho: false)
@@ -1034,8 +1009,14 @@ final class DesktopAgentController {
         Task { [weak self] in
             for _ in 0..<150 where self?.agent.isRunning == true && self?.stopEpoch == epoch { try? await Task.sleep(nanoseconds: 20_000_000) }
             guard let self, self.stopEpoch == epoch else { return }
-            self.started = Date()
-            self.timing = DesktopTiming(started: self.started)
+            if let liveTiming = self.liveTiming {
+                self.timing = liveTiming
+                self.started = liveTiming.started
+                self.liveTiming = nil
+            } else {
+                self.started = Date()
+                self.timing = DesktopTiming(started: self.started)
+            }
             self.run(text, timing: self.timing)
             // The agent was busy and the request never started, so the grace for the microphone starts now.
             if self.followUp != nil, !self.agent.isRunning { self.micWindow.runEnded(at: Date()) }
@@ -1069,26 +1050,13 @@ final class DesktopAgentController {
     private var preRoll = DesktopPreRoll()
     private var listenTiming = DesktopListenTiming()
 
-    /// The live request ended: with early actions only, with the model's result, or with nothing heard.
+    /// The session ended with no sentence: nothing was heard, or a stop word cut the app's own voice.
     private func liveFinished(_ result: DesktopAgentResult) {
-        // A command shown and not yet ended when its session ends: the session says why, or the net below closes it.
         commands.finalised(at: Date())
-        if commands.hasOpen {
-            switch result.kind {
-            case .ignored:
-                switch result.path {
-                case "dropped": commandEnded(.notSent(.keptTalking))
-                case "voice gate", "ignored": commandEnded(.notSent(.noise))
-                default: commandEnded(.sent)
-                }
-            case .done, .failed, .stopped, .declined: commandEnded(.sent)
-            }
-        }
+        if commands.hasOpen { commandEnded(.notSent(.noise)) }
         for command in commands.expire(at: Date()) { report(command) }
-        let session = live
         live = nil
         if followUp == nil { stopLiveMic() }
-        if session != nil, !agent.isRunning, result.path.hasPrefix("live") { agent.logLive(timing, request: session?.transcript ?? "", result: result) }
         finished(result)
         onStateChange()
     }
@@ -1098,9 +1066,8 @@ final class DesktopAgentController {
         // A dropped recording ends the session only. The policy refuses to turn the mode off for it (and logs the refusal), and the mode
         // listens again.
         if mode.isOn { turnModeOff(.recordingCancelled) }
-        guard recorder.isActive || live != nil else { return }
-        if live != nil { endLive() }
-        recorder.cancel()
+        guard live != nil else { return }
+        endLive()
         if !agent.isRunning { settle() }
         resolve(false)
         if mode.isOn { rearm() }
@@ -1113,7 +1080,6 @@ final class DesktopAgentController {
         stopEpoch += 1
         voice.stop()
         closeFollowUp()
-        if recorder.isActive { recorder.cancel() }
         if live != nil, !mode.listens { endLive() }
         // The flame stops where it is first, so the flight home that clearing an approval starts is not undone.
         flame.finished()
@@ -1128,7 +1094,7 @@ final class DesktopAgentController {
     func closeHelper(_ reason: DesktopModeOffReason) -> Bool {
         flameGone()
         screenFeed?.taskEnded()
-        let wasActive = agent.isRunning || mode.isOn || recorder.isActive || live != nil || followUp != nil || avatar.isVisible
+        let wasActive = agent.isRunning || mode.isOn || live != nil || followUp != nil || avatar.isVisible
         if !agent.isRunning, !mode.isOn, live == nil, followUp == nil, avatar.isVisible {
             // Nothing ran, yet the helper shows: this is the stuck state. The line lets a later fix find its cause.
             let card = model.card.map { String(describing: $0.kind) } ?? "none"
@@ -1157,19 +1123,6 @@ final class DesktopAgentController {
 
     // MARK: Recording
 
-    private func recorderState(_ state: SpokenMessageRecorder.State) {
-        if state == .transcribing {
-            transcribingSince = Date()
-            let pause = config().desktopControl.agentEndPauseSeconds
-            timing.add("listen", since: started, note: "includes the \(String(format: "%.1f", pause)) s end pause")
-            timing.lastWord = Date().addingTimeInterval(-pause)
-            model.mode = .working
-            model.title = Self.gotIt
-            refresh()
-        }
-        onStateChange()
-    }
-
     private static let loadingSpeech = "Loading speech…"
 
     private func listening() {
@@ -1178,29 +1131,14 @@ final class DesktopAgentController {
         // The speech model compiles on the first run after an install, which took minutes. Until it can transcribe, the detail says so.
         let loading = liveWarming && !liveReady
         model.title = loading ? Self.loadingSpeech : "Listening…"
-        model.detail = loading ? "Ready in a moment. What you say now is read once it is ready." : (pendingNotice ?? "")
-        pendingNotice = nil
+        model.detail = loading ? "Ready in a moment. What you say now is read once it is ready." : ""
         refresh()
-    }
-
-    private func recordingEnded() {
-        if !inkShowing { escape = nil }
-        if !agent.isRunning, showsRecording { settle() }
-        onStateChange()
     }
 
     /// The avatar still shows "Listening…" or "Got it…", so nothing came of the recording and it goes.
     private var showsRecording: Bool { model.mode == .listening || (model.mode == .working && model.title == Self.gotIt) }
 
     private static let gotIt = "Got it…"
-
-    private func heard(_ text: String) {
-        if let since = transcribingSince { timing.add("transcribe", since: since) }
-        // The one-shot recording may have opened while a reply was still playing. Its words are never a request.
-        if agent.echo.isEcho(text, from: started, to: Date(), path: "recorder") { return recordingEnded() }
-        model.detail = text
-        run(text, timing: timing)
-    }
 
     /// Hands a transcript to the agent. The voice shortcut calls it, and so does the debug entry. The chat's `desktop_do` tool uses `runForChat` instead, and a later part's voice router will call this.
     func run(_ transcript: String, timing: DesktopTiming = DesktopTiming(), replacing: Bool = false) {
@@ -1234,7 +1172,7 @@ final class DesktopAgentController {
         let state = { [weak self] () -> DesktopChatTurn.State in
             guard let self else { return DesktopChatTurn.State(recording: true, listening: .talking, running: true) }
             let listening: DesktopChatTurn.Listening = self.live.map { $0.waitsForWords ? .waiting : .talking } ?? .none
-            return DesktopChatTurn.State(recording: self.recorder.isActive, listening: listening, running: self.agent.isRunning)
+            return DesktopChatTurn.State(recording: false, listening: listening, running: self.agent.isRunning)
         }
         guard let turn = await DesktopChatTurn.wait(state: state, now: { Date() }, sleep: { try? await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) }) else { return nil }
         // Nothing awaits from here to `startedByChat`: the state just read stays true.
@@ -1260,13 +1198,12 @@ final class DesktopAgentController {
         return ending.result
     }
 
-    private func begin(_ transcript: String, timing: DesktopTiming, gate: DesktopActionGate? = nil, replacing: Bool = false) -> Task<DesktopAgentResult, Never>? {
-        let started = replacing ? agent.replace(with: transcript, timing: timing, gate: gate) : agent.start(transcript: transcript, timing: timing, gate: gate)
+    private func begin(_ transcript: String, timing: DesktopTiming, replacing: Bool = false) -> Task<DesktopAgentResult, Never>? {
+        let started = replacing ? agent.replace(with: transcript, timing: timing) : agent.start(transcript: transcript, timing: timing)
         guard let task = started else { return nil }
         helperRequestStarted()
         // The mic has a listener while this request runs, whatever started it (part AO).
-        switch DesktopMicRoute.followUp(modeOn: mode.listens, micOpen: liveMic != nil, followUpOpen: followUp != nil, liveOpen: live != nil,
-                                        start: gate == nil ? .other : .liveEarly) {
+        switch DesktopMicRoute.followUp(modeOn: mode.listens, micOpen: liveMic != nil, followUpOpen: followUp != nil, liveOpen: live != nil) {
         case .keep: break
         case .open: speechEnded()
         case .replaceLive:
@@ -1286,12 +1223,10 @@ final class DesktopAgentController {
         escRelease?.cancel()
         if mode.isOn { armEscape() }
         // "continue" goes on with the request that stopped, so a later "try again" must not run the word "continue" as a request.
-        if !(DesktopResume.isContinue(transcript) && agent.canContinue) { requestText = gate == nil ? transcript : (live?.transcript ?? transcript) }
-        // An early request, started while the user may still talk, leaves the avatar listening: it moves on once the speech is final.
-        if gate != nil, live?.isListening == true { return task }
+        if !(DesktopResume.isContinue(transcript) && agent.canContinue) { requestText = transcript }
         model.mode = .working
         model.title = "Working…"
-        model.detail = gate == nil ? transcript : (live?.transcript ?? "")
+        model.detail = transcript
         refresh()
         return task
     }
@@ -2130,7 +2065,7 @@ final class DesktopAgentController {
     /// Plays a 16 kHz WAV into a live session at speaking speed, then two seconds of silence, so the live rows of the timing table can be
     /// checked without a microphone. Waits for Parakeet to load first, which compiles the model on the first run.
     private func runLiveWAV(path: String) {
-        guard live == nil, !recorder.isActive, !agent.isRunning, let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return }
+        guard live == nil, !agent.isRunning, let data = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return }
         let samples = WAV.floatSamples(of: data)
         guard !samples.isEmpty else { return }
         Task { [weak self] in

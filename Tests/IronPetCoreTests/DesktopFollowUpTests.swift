@@ -141,6 +141,28 @@ final class DesktopFollowUpTests: XCTestCase {
         XCTAssertEqual(sentences, ["use the second one and close it"])
     }
 
+    // S11: a 0.6 s pause inside a sentence is shorter than the end pause, so it is one sentence. The setting is read at each step.
+    func testAPauseShorterThanTheEndPauseKeepsOneSentence() async {
+        makeListener { seconds in seconds < 0.5 ? "open the" : seconds < 0.85 ? "open the mail" : seconds < 1.7 ? "open the mail from" : "open the mail from Anna" }
+        listener.endPause = { 0.9 }
+        await feed(0.9, speech: true)
+        await feed(0.6, speech: false)
+        XCTAssertTrue(sentences.isEmpty)
+        await feed(0.8, speech: true)
+        await feed(1.1, speech: false)
+        XCTAssertEqual(sentences, ["open the mail from Anna"])
+    }
+
+    func testTheEndPauseIsTheSettingAndNoLongerTheFixedHalfSecond() async {
+        makeListener { seconds in seconds < 0.5 ? "use" : "use the second one" }
+        listener.endPause = { 1.3 }
+        await feed(0.8, speech: true)
+        await feed(1.0, speech: false)
+        XCTAssertTrue(sentences.isEmpty, "1.0 s of quiet is less than the 1.3 s setting")
+        await feed(0.5, speech: false)
+        XCTAssertEqual(sentences, ["use the second one"])
+    }
+
     func testAStopAtTheStartIsCaughtBeforeTheSentenceEnds() async {
         makeListener { seconds in seconds < 0.3 ? "stop" : seconds < 0.6 ? "stop that open" : "stop that open Calendar instead" }
         await feed(1.0, speech: true)

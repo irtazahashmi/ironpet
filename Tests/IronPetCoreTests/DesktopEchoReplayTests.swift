@@ -127,11 +127,9 @@ final class DesktopEchoReplayTests: XCTestCase {
         }
         var ranEarly = 0
         var requests: [String] = []
-        let session = DesktopLiveSession(transcriber: FakeLiveTranscriber { _ in heard }, timing: DesktopTiming(),
-                                         parseFast: { text in text.lowercased().contains("safari") ? [DesktopToolCall(id: "1", name: "open_app", args: ["name": "Safari"])] : nil })
+        let session = DesktopLiveSession(transcriber: FakeLiveTranscriber { _ in heard }, timing: DesktopTiming())
         session.echo = guardian
-        session.runEarly = { _ in ranEarly += 1; return nil }
-        session.startRequest = { text, gate in requests.append(text); return DesktopAgentResult(kind: .done, path: "m", summary: "") }
+        session.onSentence = { text, _ in requests.append(text) }
         for _ in 0..<80 {
             session.feed((0..<800).map { Float(sin(Double($0) * 0.3)) * 0.3 })
             await session.step()
