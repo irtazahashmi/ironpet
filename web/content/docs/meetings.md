@@ -5,7 +5,7 @@ section: Features
 order: 13
 ---
 
-Meeting transcripts record your microphone and one app's audio, transcribe them, and write a summary with decisions and action items. They're off by default. They reuse the voice setup from **Settings → Voice**: the models on this Mac, or the transcription server (`voice.baseUrl`, `voice.model` and the key in the Keychain); see [Voice notes](/docs/voice/#voice-notes).
+Meeting transcripts record your microphone and one app's audio, transcribe them, and write a summary with decisions and action items. They're off by default. They reuse the voice setup from **Settings → Voice**: the models on this Mac, or the transcription server (`voice.baseUrl`, `voice.model` and the key in the Keychain); see [Voice notes](/docs/voice/#voice-notes). On this Mac, **Settings → Meetings** shows the same **Speech to text model** picker as Voice, because dictation, voice notes, voice mode and meetings share one model. Speaker labels have a status line with a **Manage models** link. Downloads and Delete are on **Settings → Models**.
 
 Turn them on under **Settings → Meetings**. The switch turns on only after the voice server passes the same test as **Test connection**.
 

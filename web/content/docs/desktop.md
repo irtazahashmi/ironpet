@@ -309,7 +309,7 @@ Every action is logged with its time, app, window, element role and name, action
 
 ## Speech to text for the agent
 
-**Settings → Desktop agent → Speech to text** has its own choice, and changing it never changes Voice. On this Mac (the default) the agent transcribes with Parakeet, and the section shows the same download row as Settings → Voice. Nothing downloads until you click. While the model compiles the pill says "Loading speech…".
+**Settings → Desktop agent → Speech to text** has its own choice, and changing it never changes Voice. On this Mac (the default) the agent transcribes with Parakeet, and the section names Parakeet, says when it is not downloaded, and has a **Manage models** link to **Settings → Models**, where you download or delete it. Nothing downloads until you click **Download** there. While the model compiles the pill says "Loading speech…".
 
 With a speech server you set an address, a model name and a key (a key picked in the section, else the Voice key). ironpet finds the end of each sentence on this Mac and sends that sentence once. Silence and noise are never sent, so Act while I talk is unavailable. A missing key, a wrong address or a failed request appears in the pill, and ironpet does not fall back to another engine. The section says your speech goes to that server.
 

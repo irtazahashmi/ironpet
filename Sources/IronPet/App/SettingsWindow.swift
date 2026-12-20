@@ -226,6 +226,7 @@ struct SettingsView: View {
         Page(tag: "connections", title: "Connections", symbol: "link"),
         Page(tag: "keys", title: "API keys", symbol: "key"),
         Page(tag: "voice", title: "Voice", symbol: SharedSymbols.microphone),
+        Page(tag: "models", title: "Models", symbol: "square.stack.3d.down.right"),
         Page(tag: "meetings", title: "Meetings", symbol: "person.2.wave.2"),
         Page(tag: "usage", title: "Usage", symbol: "chart.bar"),
         Page(tag: "screen", title: "Screen", symbol: SharedSymbols.screen),
@@ -293,6 +294,7 @@ struct SettingsView: View {
         case "keys": APIKeysSettings()
         case "integrations": IntegrationsSettings(telegram: model.telegram)
         case "voice": VoiceSettings(model: model)
+        case "models": ModelsSettings(model: model)
         case "meetings": MeetingSettings(model: model)
         case "usage": UsageSettings()
         case "screen": ScreenSettings(model: model)
@@ -625,7 +627,7 @@ struct VoiceSettings: View {
             SpokenReplySettings(voiceAPI: model.voice)
             SpokenMessageSettings(model: model)
             WordListSection()
-            OnDeviceVoiceSection()
+            OnDeviceVoiceSection(settings: model)
             if OnDeviceVoiceSection.showsServer(provider: store.config.voice.provider) {
             Section {
                 TextField("Base URL", text: $baseUrl)
@@ -820,7 +822,7 @@ private struct SpokenMessageSettings: View {
         } header: {
             Text("Talk to the chat")
         } footer: {
-            Text("Hey \(store.config.pet.name) starts the same conversation without the shortcut. The microphone stays open while it waits, so the macOS microphone indicator is on. The phrase is found on this Mac with the on-device speech model, which needs to be downloaded under Speech models, and nothing is saved or sent anywhere before it. It ends after \(settings.silenceSeconds) s with nothing said, plays a short sound and listens for the phrase again. It pauses during calls, meeting recordings and a locked screen, and needs voice notes on. Press the shortcut and talk. When you stop, or press it again, what you said is sent to the chat as a message, in the same conversation as the messages you type. After the reply, and after \(store.config.pet.name) has read it aloud, it listens again until you press Esc or the pill's button. The microphone is off while the reply is written and read, and pressing the shortcut while \(store.config.pet.name) speaks stops it and listens. It needs voice notes on, since the same server transcribes it, and it doesn't listen during calls and meeting recordings. Control+Shift+V is Paste and Match Style in many apps; choose another shortcut here if that matters to you. Jobs the chat starts while a reply is being read aloud say when they are done, failed or need an OK, unless no speech model is set.")
+            Text("Hey \(store.config.pet.name) starts the same conversation without the shortcut. The microphone stays open while it waits, so the macOS microphone indicator is on. The phrase is found on this Mac with the on-device speech model, which needs to be downloaded in Settings → Models, and nothing is saved or sent anywhere before it. It ends after \(settings.silenceSeconds) s with nothing said, plays a short sound and listens for the phrase again. It pauses during calls, meeting recordings and a locked screen, and needs voice notes on. Press the shortcut and talk. When you stop, or press it again, what you said is sent to the chat as a message, in the same conversation as the messages you type. After the reply, and after \(store.config.pet.name) has read it aloud, it listens again until you press Esc or the pill's button. The microphone is off while the reply is written and read, and pressing the shortcut while \(store.config.pet.name) speaks stops it and listens. It needs voice notes on, since the same server transcribes it, and it doesn't listen during calls and meeting recordings. Control+Shift+V is Paste and Match Style in many apps; choose another shortcut here if that matters to you. Jobs the chat starts while a reply is being read aloud say when they are done, failed or need an OK, unless no speech model is set.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -891,6 +893,16 @@ private struct MeetingSettings: View {
                 Text("Off by default. Turning it on needs a voice server under Settings → Voice that passes Test connection. When on, \"Start meeting transcript\" appears in the pet's menu. It records your microphone as Me and one app's audio as Them, sends both to that server in chunks, and keeps the audio and transcript in ~/.ironpet/meetings. macOS asks for Screen & System Audio Recording the first time you start one. \"Record meeting in the room\" in the same menu records only your microphone, like a voice recorder, and tells the speakers apart by voice, so it needs no Screen & System Audio Recording access. Tell everyone on the call or in the room.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if store.config.voice.provider == .onDevice {
+                Section {
+                    ModelPicker(purpose: .speechToText, page: "meetings", settings: model)
+                } header: {
+                    Text("Transcription model")
+                } footer: {
+                    Text("Meetings use the same speech-to-text model as dictation, voice notes and voice mode, so changing it here changes it there. Downloads and the full list are under Models.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Section {
                 Toggle("Offer to record calls", isOn: Binding(
                     get: { meetings.offerToRecordCalls }, set: { on in store.update { $0.meetings.offerToRecordCalls = on } }))
@@ -908,7 +920,7 @@ private struct MeetingSettings: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             MicIgnoreSection()
-            SpeakerSettings(meetings: model.meeting)
+            SpeakerSettings(meetings: model.meeting, settings: model)
             if let meeting = model.meeting { KeepRecordingsSection(meetings: meeting) }
             Section("Summary") {
                 Toggle("Summarize automatically when a meeting ends", isOn: Binding(
@@ -1013,6 +1025,8 @@ struct SpeakerSettings: View {
     let meetings: MeetingsAPI?
     /// For `--render-previews`: shows the locked notice with no store behind it.
     var previewLocked = false
+    /// For the "Manage models" link. Nil in preview renders.
+    var settings: SettingsModel?
     @ObservedObject private var store = SettingsAPI.live
     @ObservedObject private var models = SpeakerModels.shared
     @State private var voices: [StoredVoice] = []
@@ -1028,6 +1042,7 @@ struct SpeakerSettings: View {
                 get: { store.config.meetings.recogniseSpeakers }, set: setEnabled))
             if store.config.meetings.recogniseSpeakers {
                 status
+                ManageModelsButton(page: "meetings", settings: settings)
             }
             if locked {
                 HStack {

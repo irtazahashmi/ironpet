@@ -41,9 +41,8 @@ final class MacSpeechModels: SpeechModelsControl {
 
     func remove(_ id: String?) async {
         if id == OnDeviceVoiceModels.Kind.whisper.rawValue {
+            // The choice keeps naming Whisper, so dictation says "not set up" and Settings → Models offers the download.
             await models.removeWhisper()
-            // Whisper was the chosen engine: back to Parakeet, as the Mac's own Remove does.
-            if SettingsAPI.live.config.voice.transcriptionModel == .whisperTurbo { SettingsAPI.live.update { $0.voice.transcriptionModel = .parakeetUltra } }
         } else {
             await models.removeAll()
         }

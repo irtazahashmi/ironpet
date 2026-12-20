@@ -572,6 +572,24 @@ enum PreviewRenderer {
                    to: dir, "settings-voice-supertonic" + suffix, scheme: scheme)
             render(RatingsLegendView().padding(16).frame(width: 340).panel(), to: dir, "settings-voice-legend" + suffix, scheme: scheme)
         }
+        // Settings → Models: nothing downloaded, one download running, and everything downloaded with Whisper chosen.
+        let modelsSuite = UserDefaults(suiteName: "ironpet.preview.models")!
+        func modelsPage(_ states: [OnDeviceVoiceModels.Kind: OnDeviceVoiceModels.State]) -> ModelsSettings {
+            let models = OnDeviceVoiceModels(defaults: modelsSuite, engine: nil, download: { _, _ in }, filesPresent: { _ in true },
+                                             deleteFiles: { _ in }, bytesOnDisk: Self.sampleBytes)
+            models.setStatesForPreview(states)
+            return ModelsSettings(model: settingsModel, models: models)
+        }
+        let nothing = Dictionary(uniqueKeysWithValues: OnDeviceVoiceModels.Kind.allCases.map { ($0, OnDeviceVoiceModels.State.notDownloaded) })
+        var downloading = nothing
+        downloading[.whisper] = .downloading(fraction: 0.42)
+        let everything = Dictionary(uniqueKeysWithValues: OnDeviceVoiceModels.Kind.allCases.map { ($0, OnDeviceVoiceModels.State.ready) })
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            ConfigStore.shared.usePreview(whisperOn)
+            render(modelsPage(nothing).frame(width: 640, height: 1500).panel(), to: dir, "models-none" + suffix, scheme: scheme)
+            render(modelsPage(downloading).frame(width: 640, height: 1500).panel(), to: dir, "models-downloading" + suffix, scheme: scheme)
+            render(modelsPage(everything).frame(width: 640, height: 1500).panel(), to: dir, "models-in-use" + suffix, scheme: scheme)
+        }
         // Settings → Permissions with one permission in each state.
         settingsModel.permissions = PermissionsAPI(probe: SamplePermissionProbe(), opener: UnsupportedURLOpener(), appInfo: UnsupportedAppInfo())
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
