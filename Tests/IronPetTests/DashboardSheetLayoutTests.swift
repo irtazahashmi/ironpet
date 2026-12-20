@@ -35,3 +35,21 @@ final class DashboardSheetLayoutTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(two - one, 12, "the gap between two visible cards is still there")
     }
 }
+
+/// A plain and a toned button in one row are the same height (S1).
+@MainActor
+final class DashboardButtonLayoutTests: XCTestCase {
+    private func size(_ node: DashboardNode) -> CGSize {
+        NSHostingView(rootView: DashboardNodeView(node: node) { _ in }.fixedSize()).fittingSize
+    }
+
+    func testAPlainAndATonedButtonAreTheSameHeight() {
+        let plain = size(DashboardNode(type: "button", label: "Plain", action: "a"))
+        let toned = size(DashboardNode(type: "button", label: "Plain", tone: "good", action: "a"))
+        XCTAssertGreaterThan(plain.height, 0)
+        XCTAssertEqual(plain.height, toned.height, accuracy: 0.5)
+        let row = size(DashboardNode(type: "row", children: [DashboardNode(type: "button", label: "Plain", action: "a"),
+                                                             DashboardNode(type: "button", label: "Good", tone: "good", action: "b")]))
+        XCTAssertEqual(row.height, plain.height, accuracy: 0.5)
+    }
+}

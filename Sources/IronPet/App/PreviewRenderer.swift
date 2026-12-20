@@ -1566,7 +1566,18 @@ enum PreviewRenderer {
             DashboardNode(type: "text", text: "Beta", style: "heading"),
             DashboardNode(type: "stat", label: "Open", value: "4", tone: "warn"),
             DashboardNode(type: "button", label: "Delete", action: "g1h1"),
+            DashboardNode(type: "textfield", placeholder: "Note", submit: "g1h2", lines: 4),
+        ] + (1...12).map { DashboardNode(type: "text", text: "Long content line \($0) that makes the sheet scroll.") },
+        footer: [DashboardNode(type: "button", label: "Cancel", action: "g1h3"), DashboardNode(type: "button", label: "Send", tone: "good", action: "g1h4")])
+        // A plain and a toned button in one row are the same height.
+        let buttons = DashboardNode(type: "row", children: [
+            DashboardNode(type: "button", label: "Plain", action: "b0"),
+            DashboardNode(type: "button", label: "Good", tone: "good", action: "b1"),
         ])
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            render(DashboardNodeView(node: buttons, onAction: { _ in }).padding(16).background(Color(nsColor: .windowBackgroundColor)),
+                   to: dir, "dashboard-buttons-\(suffix)", scheme: scheme)
+        }
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             render(DashboardSheet(node: sheet, scale: 1, onAction: { _ in }).content.background(Color(nsColor: .windowBackgroundColor)),
                    to: dir, "dashboard-sheet-\(suffix)", scheme: scheme)

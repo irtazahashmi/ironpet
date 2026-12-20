@@ -280,17 +280,14 @@ public struct DashboardNodeView: View {
     }
 }
 
-/// A button's look. Without a tone it is the system bordered button. With one, the label is in the tone's colour on a tinted fill,
-/// the same on the Mac and the iPhone, because macOS ignores `.tint` on `.bordered`.
+/// A button's look. Every button uses the same padding, corner radius and tinted fill, so a plain and a toned button in one row are
+/// the same height. Without a tone the label is the primary colour. The look is the same on the Mac and the iPhone, because macOS
+/// ignores `.tint` on `.bordered`.
 private struct DashboardButtonStyle: ViewModifier {
     let tone: String?
 
     @ViewBuilder func body(content: Content) -> some View {
-        if tone == nil {
-            content.buttonStyle(.bordered)
-        } else {
-            content.buttonStyle(DashboardToneButtonStyle(color: DashboardColors.tone(tone)))
-        }
+        content.buttonStyle(DashboardToneButtonStyle(color: tone == nil ? Color.primary : DashboardColors.tone(tone)))
     }
 }
 
@@ -310,7 +307,7 @@ private struct DashboardToneButtonStyle: ButtonStyle {
 }
 
 /// A `sheet` node: its children in a sheet over the dashboard. The node exists only while the script says the sheet is open. Closing
-/// it with Done, Escape or a swipe sends the node's `action` (the script's `onClose`), and the script decides what the next view is.
+/// it with the x in its top right corner, Escape or a swipe sends the node's `action` (the script's `onClose`), and the script decides what the next view is.
 public struct DashboardSheet: View {
     let node: DashboardNode
     let scale: CGFloat
@@ -338,12 +335,16 @@ public struct DashboardSheet: View {
             HStack {
                 Text(node.text ?? "").font(.system(size: 15 * scale, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 8)
-                Button("Done") {
+                Button {
                     shown = false
                     if let action = node.action { onAction(action) }
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: 13 * scale, weight: .semibold)).foregroundStyle(.secondary)
                 }
-                .keyboardShortcut(.defaultAction)
-                .accessibilityIdentifier("dashboard-sheet-done")
+                .buttonStyle(.borderless)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityLabel("Close")
+                .accessibilityIdentifier("dashboard-sheet-close")
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
             Divider()
@@ -355,6 +356,16 @@ public struct DashboardSheet: View {
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let footer = node.footer, !footer.isEmpty {
+                Divider()
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    ForEach(Array(footer.enumerated()), id: \.offset) { _, child in
+                        DashboardNodeView(node: child, scale: scale, onAction: onAction)
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
             }
         }
         #if os(macOS)
