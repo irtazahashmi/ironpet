@@ -11,6 +11,7 @@
   "D": [
    16,
    18,
+   27,
    17
   ],
   "stop_before_B_when_failed": 3,
@@ -480,20 +481,19 @@
   {
    "id": 18,
    "group": "D",
-   "scene": null,
-   "limit_s": 0,
-   "cap_usd": 0.0,
+   "scene": "buttons",
+   "limit_s": 90,
+   "cap_usd": 0.4,
    "effort_max": "high",
-   "picture_cap": null,
+   "picture_cap": 1568,
    "proves": "BA",
    "check": {
     "special": "effort_high"
    },
-   "request": null,
+   "request": "Set your effort to high, then click Blue in the fixture",
    "observe": [
-    "log_16"
-   ],
-   "derived_from": 16
+    "log"
+   ]
   },
   {
    "id": 19,
@@ -697,6 +697,23 @@
    },
    "observe": [
     "state"
+   ]
+  },
+  {
+   "id": 27,
+   "group": "D",
+   "scene": "buttons",
+   "limit_s": 90,
+   "cap_usd": 0.4,
+   "effort_max": "medium",
+   "picture_cap": 1568,
+   "proves": "BA",
+   "check": {
+    "special": "effort_clamped"
+   },
+   "request": "Set your effort to high, then click Blue in the fixture",
+   "observe": [
+    "log"
    ]
   }
  ]

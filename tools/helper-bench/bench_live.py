@@ -425,8 +425,8 @@ class Live:
         observed = {}
         if "log" in wanted or task["id"] in (16, 23):
             observed["log"] = self.helper_log(start, end)
-        if task["id"] == 16:
-            # Test 18 reads the effort the model set, which only the app's own log lines say.
+        if task["id"] in (16, 18, 27):
+            # Tests 18 and 27 read the effort the model set, which only the app's own log lines say.
             observed["oslog"] = self.os_log_lines(start, end)
         if "calendar" in wanted:
             observed["calendar"] = self.app.calendar_event("Bench Meeting")

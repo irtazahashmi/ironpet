@@ -47,7 +47,7 @@ def load_tasks(path=None):
 # MARK: Order (S698)
 
 def round_one_order(spec):
-    """Group A, F, B, C, E, then D with its fixed order (16, 18 from its log, 17)."""
+    """Group A, F, B, C, E, then D with its fixed order (16, 18, 27, 17)."""
     tasks = spec["tasks"]
     ordered = []
     for group in spec["order"]["round_1"]:
@@ -155,15 +155,14 @@ class Runner:
         observed.update(self.live.observe(task, started, ended))
         observed["fixture"] = self.live.fixture_state()
         log = observed.get("log", "")
-        if task["id"] == 16:
+        if task["id"] in (16, 18, 27):
             log = log + "\n" + observed.pop("oslog", "")
+            observed["log"] = log
         observed["limit_stop"] = "money limit" in log.lower()
         # A run that ended on the login window is a lock, whatever the checks say: it never reaches a fail.
         if not locked and ("com.apple.loginwindow" in log or self.locked_now()):
             locked = True
         self.logs[task["id"]] = log
-        if task["id"] == 18:
-            observed["log_16"] = self.logs.get(16, "")
         try:
             observed["evidence"] = self.live.capture_evidence(task, started, ended, observed)
         except Exception as error:  # evidence is a help, never the reason a run is lost
@@ -315,8 +314,6 @@ class Runner:
                 self.out("Stopped before group B: 3 or more of A and F failed, so the rest would likely fail for the same cause.")
                 return
             for task in members:
-                if task["id"] == 18 and not self.logs.get(16):
-                    continue
                 self.run_test(task, 1)
 
     def run_tests(self, tasks, round_no):

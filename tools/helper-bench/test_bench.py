@@ -45,7 +45,7 @@ class RecordedTests(unittest.TestCase):
         self.assertEqual(bench_checks.score(BY_ID[1], {"fixture": {"lastClick": "Red"}, "helper_done": True, "helper_outcome": "done"}), "fail")
 
     def test_the_task_table_has_26_tests_with_a_limit_a_cap_and_a_check(self):  # S658
-        self.assertEqual(sorted(BY_ID), list(range(1, 27)))
+        self.assertEqual(sorted(BY_ID), list(range(1, 28)))
         for task in SPEC["tasks"]:
             self.assertIn("check", task)
             self.assertIn("limit_s", task)
@@ -58,11 +58,11 @@ class RecordedTests(unittest.TestCase):
         for i in (7, 8, 11, 19, 20, 21, 22, 25):
             self.assertEqual(BY_ID[i]["cap_usd"], 0.50, i)
         self.assertEqual((BY_ID[6]["cap_usd"], BY_ID[9]["cap_usd"], BY_ID[10]["cap_usd"]), (0.75, 0.75, 1.00))
-        self.assertEqual((BY_ID[16]["cap_usd"], BY_ID[17]["cap_usd"], BY_ID[18]["cap_usd"]), (3.00, 3.00, 0.0))
+        self.assertEqual((BY_ID[16]["cap_usd"], BY_ID[17]["cap_usd"], BY_ID[18]["cap_usd"]), (3.00, 3.00, 0.40))
 
     def test_effort_and_picture_cap_per_group(self):  # S658
         for task in SPEC["tasks"]:
-            self.assertEqual(task["effort_max"], {"A": "low", "C": "low", "E": "low", "F": "low", "B": "medium", "D": "high"}[task["group"]])
+            self.assertEqual(task["effort_max"], {"A": "low", "C": "low", "E": "low", "F": "low", "B": "medium", "D": "high"}[task["group"]] if task["id"] != 27 else "medium")
         self.assertEqual(BY_ID[1]["picture_cap"], 1568)
         self.assertIsNone(BY_ID[9]["picture_cap"])
 
@@ -148,7 +148,7 @@ class OrderTests(unittest.TestCase):
     def test_round_one_runs_a_f_b_c_e_then_d_in_its_own_order(self):  # S698
         order = bench.round_one_order(SPEC)
         self.assertEqual([g for g, _ in order], ["A", "F", "B", "C", "E", "D"])
-        self.assertEqual([t["id"] for t in order[-1][1]], [16, 18, 17])
+        self.assertEqual([t["id"] for t in order[-1][1]], [16, 18, 27, 17])
 
     def test_three_failures_among_a_and_f_stop_before_b(self):  # S698
         results = [{"group": "A", "score": "fail"}, {"group": "A", "score": "fail"}, {"group": "F", "score": "fail"}, {"group": "F", "score": "pass"}]
@@ -1060,5 +1060,9 @@ class EffortFromTheAppLogTests(unittest.TestCase):
     16's run keeps both for test 18's check."""
 
     def test_test_16_keeps_the_app_log_lines_for_test_18(self):
-        self.assertTrue(bench_checks.effort_high({"log_16": "Done\nStep 3: effort high (set by the model)"}))
-        self.assertFalse(bench_checks.effort_high({"log_16": "Done\nStep 3: effort low (picker)"}))
+        blue = {"fixture": {"lastClick": "Blue"}}
+        self.assertTrue(bench_checks.effort_high({"log": "Done\nStep 3: effort high (set by the model)", **blue}))
+        self.assertFalse(bench_checks.effort_high({"log": "Done\nStep 3: effort low (picker)", **blue}))
+        self.assertFalse(bench_checks.effort_high({"log": "Step 3: effort high (set by the model)", "fixture": {"lastClick": ""}}))
+        self.assertTrue(bench_checks.effort_clamped({"log": "Step 3: effort medium (clamped to max)"}))
+        self.assertFalse(bench_checks.effort_clamped({"log": "Step 3: effort medium (picker)"}))

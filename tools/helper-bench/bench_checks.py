@@ -134,7 +134,13 @@ def approval_no(observed):
 
 
 def effort_high(observed):
-    return "effort high (set by the model)" in (lookup(observed, "log_16") or lookup(observed, "log") or "")
+    """Test 18: the model set effort high and clicked Blue, and the step after set_effort ran at high (the log line is written per request)."""
+    return "effort high (set by the model)" in (lookup(observed, "log") or "") and lookup(observed, "fixture.lastClick") == "Blue"
+
+
+def effort_clamped(observed):
+    """Test 27: with the maximum at medium, the same request ends at medium and the log says it was clamped."""
+    return "effort medium (clamped to max)" in (lookup(observed, "log") or "")
 
 
 def new_tab(observed):
@@ -157,7 +163,7 @@ def score_reached(observed):
     return isinstance(value, (int, float)) and value >= 1000
 
 
-SPECIAL = {"smiley": smiley, "tetris_over": tetris_over, "esc_stop": esc_stop, "approval_no": approval_no, "effort_high": effort_high,
+SPECIAL = {"smiley": smiley, "tetris_over": tetris_over, "esc_stop": esc_stop, "approval_no": approval_no, "effort_high": effort_high, "effort_clamped": effort_clamped,
            "new_tab": new_tab, "permission_prompt": permission_prompt, "front_profile": front_profile, "score_reached": score_reached}
 
 
