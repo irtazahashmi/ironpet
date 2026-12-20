@@ -39,10 +39,19 @@ struct DashboardInputField: View {
 
     private var isSearch: Bool { node.type == "search" }
 
+    /// A one-line field, or with `lines` a vertical one that is at least that many lines tall. Return still submits on the Mac.
+    @ViewBuilder private var field: some View {
+        if !isSearch, let lines = node.lines {
+            TextField(node.placeholder ?? "", text: $text, axis: .vertical).lineLimit(lines...)
+        } else {
+            TextField(node.placeholder ?? "", text: $text)
+        }
+    }
+
     var body: some View {
         HStack(spacing: 6) {
             if isSearch { Image(systemName: "magnifyingglass").foregroundStyle(.secondary) }
-            TextField(node.placeholder ?? "", text: $text)
+            field
                 .textFieldStyle(.plain)
                 .focused($focused)
                 .submitLabel(isSearch ? .search : .done)

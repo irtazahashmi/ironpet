@@ -124,7 +124,7 @@ A terminal needs the `terminal` capability, which is separate from `run`. It lis
 
 ### Text input
 
-`TextField({ placeholder, value, onChange, onSubmit })` and `Search({ placeholder, value, onChange, onSubmit })` take typed text. `Search` has a magnifying glass and a clear button. Both give the script the text as the person types and when they press Return:
+`TextField({ placeholder, value, lines, onChange, onSubmit })` and `Search({ placeholder, value, onChange, onSubmit })` take typed text. `Search` has a magnifying glass and a clear button. Both give the script the text as the person types and when they press Return. `lines` (1 to 20, `TextField` only) makes the field that many lines tall when empty, and it grows with the text. On the Mac, Return submits and Option-Return inserts a newline. On the iPhone, Return inserts a newline, so a multiline field submits only through a button. Without `lines` the field is one line:
 
 ```js
 export default class extends Dashboard {
@@ -266,7 +266,7 @@ export default {
 
 ### Sheets and confirmation
 
-`Sheet({ title, open, onClose, children })` shows its children in a sheet over the dashboard while `open` is true, on the Mac and on the iPhone. Closing the sheet with Done, Escape or a swipe runs `onClose(cx)`. The sheet hides when the person closes it, but the script's state does not change by itself, so `onClose` is where a class dashboard clears the field that opened it:
+`Sheet({ title, open, onClose, children, footer })` shows its children in a sheet over the dashboard while `open` is true, on the Mac and on the iPhone. `footer` is a list of nodes, usually buttons, pinned to the bottom right below the scrolling children. The sheet has an x in its top right corner. Closing the sheet with the x, Escape or a swipe runs `onClose(cx)`. The sheet hides when the person closes it, but the script's state does not change by itself, so `onClose` is where a class dashboard clears the field that opened it:
 
 ```js
 export default class extends Dashboard {

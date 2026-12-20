@@ -285,6 +285,7 @@ package enum DashboardRuntime {
             node.approved = nil
         }
         node.children = node.children?.map { verifyingTerminals($0, allowed: allowed) }
+        node.footer = node.footer?.map { verifyingTerminals($0, allowed: allowed) }
         return node
     }
 
@@ -293,6 +294,7 @@ package enum DashboardRuntime {
     package static func sanitizingTooltips(_ node: DashboardNode) -> DashboardNode {
         var node = node
         node.children = node.children?.map(sanitizingTooltips)
+        node.footer = node.footer?.map(sanitizingTooltips)
         if let tip = node.tooltip { node.tooltip = cleanTooltip(tip.node).map(DashboardNodeBox.init) }
         if let tips = node.tooltips {
             let cleaned = tips.map { $0.flatMap(cleanTooltip) }
@@ -781,7 +783,13 @@ package enum DashboardRuntime {
                          : (typeof o.tooltip === "function" ? __tooltip(o.tooltip(i, values[i])) : undefined))) };
             };
             globalThis.Button = (o) => ({ type: "button", grow: __grow(o), label: __str(o.label), symbol: __str(o.symbol), tone: __str(o.tone), action: __action(o.onClick), tooltip: __tooltip(o.tooltip) });
-            globalThis.TextField = (o) => __input("textfield", o || {});
+            globalThis.TextField = (o) => {
+              const s = o || {};
+              const node = __input("textfield", s);
+              // `lines` makes the field multiline: a whole number from 1 to 20. Anything else leaves a one-line field. Search ignores it.
+              if (typeof s.lines === "number" && isFinite(s.lines) && s.lines >= 1) node.lines = Math.min(20, Math.floor(s.lines));
+              return node;
+            };
             globalThis.Search = (o) => __input("search", o || {});
             globalThis.Markdown = (arg) => {
               const value = (arg !== null && typeof arg === "object") ? arg.text : arg;
@@ -802,7 +810,8 @@ package enum DashboardRuntime {
             globalThis.Sheet = (o) => {
               const s = o || {};
               if (!s.open) return null;
-              return { type: "sheet", text: __str(s.title), action: __action(s.onClose), children: __kids(s.children || []) };
+              return { type: "sheet", text: __str(s.title), action: __action(s.onClose), children: __kids(s.children || []),
+                       footer: Array.isArray(s.footer) && s.footer.length > 0 ? __kids(s.footer) : undefined };
             };
             // An address has no user name, so the host the check reads is the host a client requests.
             const __hostOf = (u) => { const m = /^https?:\\/\\/([^\\/?#@:\\\\\\s]+)(?::\\d+)?(?:[\\/?#]|$)/i.exec(u); return m ? m[1].toLowerCase() : undefined; };

@@ -68,6 +68,10 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var tooltip: DashboardNodeBox?
     /// One tooltip per `chart` point or `table` row, in order, with nil where an entry has none. An older client ignores the key.
     public var tooltips: [DashboardNode?]?
+    /// For a `textfield`: the number of lines it shows when empty, from 1 to 20. Nil is a one-line field. Return submits, Option-Return inserts a newline on the Mac.
+    public var lines: Int?
+    /// For a `sheet`: nodes pinned below the scrolling `children`, at the bottom right, usually buttons. Nil means no footer.
+    public var footer: [DashboardNode]?
 
     public init(type: String, text: String? = nil, style: String? = nil, label: String? = nil, value: String? = nil, caption: String? = nil,
                 tone: String? = nil, badge: String? = nil, symbol: String? = nil, columns: [String]? = nil, rows: [[String]]? = nil,
@@ -75,7 +79,8 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
                 command: [String]? = nil, approved: Bool? = nil,
                 url: String? = nil, path: String? = nil, fraction: Double? = nil,
                 actions: [DashboardItemAction]? = nil, options: [String]? = nil, min: Double? = nil, max: Double? = nil, step: Double? = nil,
-                tooltip: DashboardNode? = nil, tooltips: [DashboardNode?]? = nil) {
+                tooltip: DashboardNode? = nil, tooltips: [DashboardNode?]? = nil, lines: Int? = nil, footer: [DashboardNode]? = nil) {
+        self.lines = lines; self.footer = footer
         self.tooltip = tooltip.map(DashboardNodeBox.init); self.tooltips = tooltips
         self.actions = actions
         self.options = options; self.min = min; self.max = max; self.step = step
