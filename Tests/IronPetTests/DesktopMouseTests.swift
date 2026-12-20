@@ -497,6 +497,23 @@ final class DesktopMouseTests: XCTestCase {
         XCTAssertTrue(records.contains { $0.note == "Could not hide the IronPet window before click" }, "\(records.map(\.note))")
     }
 
+    /// Bench round 15, test 17: the task chip comes back (its timer shows it again) between the hide and the post, and the click stopped
+    /// the task. A covering window that is back at the point is hidden again before anything is posted.
+    func testAWindowThatComesBackAfterTheHideIsHiddenAgainBeforeTheClickPosts() async throws {
+        ax.hitTest = { [save] _ in save }
+        var hiddenNumbers: [UInt32] = []
+        service = serviceUnderChatWindow(hidden: { hiddenNumbers.append($0) })
+        let chat = ax.windowRefs[0]
+        var returned = false
+        ax.topOwner = { [unowned self] _ in
+            if !returned, !hiddenNumbers.isEmpty { returned = true; ax.windowRefs = [chat] }
+            return ax.windowRefs.contains { $0.windowID == chatNumber } ? 5 : nil
+        }
+        _ = try await value("desktop_click", ["ref": try await ref("Save")])
+        XCTAssertEqual(hiddenNumbers, [900, 900], "hidden, back, hidden again")
+        XCTAssertEqual(presses.map(\.1), [4242, 4242], "the click went to the target app")
+    }
+
     func testAnAccessibilityActionNeverHidesAnIronpetWindow() async throws {
         var hidden = 0
         service = serviceUnderChatWindow(hidden: { _ in hidden += 1 })

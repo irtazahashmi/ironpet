@@ -1845,6 +1845,9 @@ private extension DesktopService {
             if !ownPid { return message }
         }
         if deps.ownPanels().contains(where: { $0.contains(point) }) { return message }
+        // A covering ironpet window (the task chip) can come back after the hide, because its timer shows it again. This is the last look
+        // before the post: hide it again, and refuse if it stays.
+        if let failure = hideOwnWindows(at: [point], action: "pointer action") { return failure.message }
         return nil
     }
 
