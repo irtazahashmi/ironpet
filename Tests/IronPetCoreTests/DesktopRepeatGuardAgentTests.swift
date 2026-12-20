@@ -75,6 +75,33 @@ final class DesktopRepeatGuardAgentTests: XCTestCase {
         XCTAssertLessThanOrEqual(screen.performed.filter { $0.name == "key" }.count, 3, "after two misses a page down is refused whatever its count")
     }
 
+    /// CHANGE57, round 11 test 17: a canvas game has a long tree that never changes while its board moves with every key. The front window
+    /// differs after each turn, so six turns of the same key sequence run on and nothing is refused or stopped.
+    func testAGameWhoseWindowMovesIsNotAStuckListWhateverItsTreeSays() async {
+        screen.treeOverride = DesktopTree(text: (1...30).map { "[\($0)] link \"Ad \($0)\" 10,\($0)" }.joined(separator: "\n"), count: 30)
+        let a = DesktopPixelPrint(width: 1, height: 1, cells: [1]), b = DesktopPixelPrint(width: 1, height: 1, cells: [9])
+        screen.settleResult = DesktopSettle.Result(outcome: .settled(after: 0.5), first: a, last: b, elapsed: 0.5)
+        screen.windowChange = true
+        let moves = call("key", ["sequence": ["left", "left", "space"]])
+        provider = FakeProvider(Array(repeating: [moves], count: 7) + [[call("done", ["summary": "Played."])]])
+        let result = await agent.run(transcript: "play until game over", timing: DesktopTiming())
+        XCTAssertEqual(screen.performed.filter { $0.name == "key" }.count, 7, "no repeat was refused: \(logged.suffix(4))")
+        XCTAssertNil(result.early, "no stop for no progress: \(String(describing: result.early))")
+    }
+
+    /// CHANGE57, round 5 test 4: the same long tree and the same window after each turn is a list that did not move, however the rest of
+    /// the display changes.
+    func testAListWhoseWindowStaysPutIsAMissEvenWhenTheDisplayChanges() async {
+        screen.treeOverride = DesktopTree(text: (1...30).map { "[\($0)] button \"Item \($0)\" 10,\($0)" }.joined(separator: "\n"), count: 30)
+        let a = DesktopPixelPrint(width: 1, height: 1, cells: [1]), b = DesktopPixelPrint(width: 1, height: 1, cells: [9])
+        screen.settleResult = DesktopSettle.Result(outcome: .settled(after: 0.5), first: a, last: b, elapsed: 0.5)
+        screen.windowChange = false
+        let pages = call("key", ["sequence": Array(repeating: "pagedown", count: 20)])
+        provider = FakeProvider([[pages], [pages], [pages], [call("done", ["summary": "Could not scroll."])]])
+        _ = await agent.run(transcript: "click item 87", timing: DesktopTiming())
+        XCTAssertEqual(screen.performed.filter { $0.name == "key" }.count, 2, "the third identical sequence never ran")
+    }
+
     func testAKeyTurnWritesWhatTheRepeatGuardSawToTheHelperLog() async {
         screen.treeOverride = DesktopTree(text: (1...30).map { "[\($0)] button \"Item \($0)\" 10,\($0)" }.joined(separator: "\n"), count: 30)
         let a = DesktopPixelPrint(width: 1, height: 1, cells: [1]), b = DesktopPixelPrint(width: 1, height: 1, cells: [9])

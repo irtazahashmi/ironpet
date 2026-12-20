@@ -438,6 +438,21 @@ extension DesktopService {
         }
     }
 
+    /// Whether two prints of the display changed over the front window (or `region`, the working region, when one is set), leaving out the
+    /// pointer's box and ironpet's own windows. Nil when there is nothing to compare over (CHANGE57).
+    package func windowPrintChange(first: DesktopPixelPrint, last: DesktopPixelPrint, region: DesktopRect?) async -> Bool? {
+        await onQueue {
+            let displays = self.deps.ax.displays()
+            guard !displays.isEmpty else { return nil }
+            let front = self.frontWindowForScreen()
+            let pointer = self.deps.ax.pointerDriver?.location()
+            let display = displays[Self.displayIndex(displays: displays, window: front?.frame, pointer: pointer)].frame
+            guard let area = region ?? front?.frame else { return nil }
+            let own = self.deps.ax.screenWindows().filter { $0.app.bundleId == self.deps.ownBundleId || CaptureAppKinds.isOwn($0.app.bundleId) }.map(\.frame)
+            return DesktopPixelPrint.changed(first, last, inside: area, display: display, pointer: pointer, masked: own)
+        }
+    }
+
     /// A closer look at part of the current screen: `rect` in global points, taken at full resolution with the same blanking as the
     /// picture of the whole display.
     package func screenRegion(_ rect: DesktopRect, display number: Int, longEdge: Int) async -> Result<DesktopPicture, Failure> {

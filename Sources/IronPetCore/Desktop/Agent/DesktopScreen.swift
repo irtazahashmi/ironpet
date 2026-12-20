@@ -90,6 +90,9 @@ package protocol DesktopScreen: AnyObject {
     func cancelRecording()
     /// Waits until the screen settles after a turn's actions (`DesktopSettle`), once per turn. A screen with no frames gives `.noSource`.
     func settle(stopped: @escaping () -> Bool) async -> DesktopSettle.Result
+    /// Whether the front window (the working region when one is set) differs between two prints of the display, without the pointer's box
+    /// and ironpet's own windows. Nil when there is no picture to compare. A key or scroll turn is judged by this, not by the whole display.
+    func windowChanged(first: DesktopPixelPrint?, last: DesktopPixelPrint?) async -> Bool?
     /// The scroll areas of the front window with where each scroll bar sits. Empty when the screen cannot tell.
     func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea]
     /// Whether the field the last edit went into (`id`, or the focused field when nil) is still on screen and is one that waits for its
@@ -138,6 +141,7 @@ package struct DesktopFrontProbe: Equatable {
 }
 
 extension DesktopScreen {
+    package func windowChanged(first: DesktopPixelPrint?, last: DesktopPixelPrint?) async -> Bool? { nil }
     package func settle(stopped: @escaping () -> Bool) async -> DesktopSettle.Result {
         DesktopSettle.Result(outcome: .noSource, first: nil, last: nil, elapsed: 0)
     }

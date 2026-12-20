@@ -154,6 +154,11 @@ package final class ServiceDesktopScreen: DesktopScreen {
         }
     }
 
+    package func windowChanged(first: DesktopPixelPrint?, last: DesktopPixelPrint?) async -> Bool? {
+        guard let first, let last else { return nil }
+        return await service.windowPrintChange(first: first, last: last, region: workingRegion?.rect)
+    }
+
     package func openEditStillOpen(id: Int?) async -> Bool {
         guard case .success(let front) = await service.readFront(withActions: false) else { return false }
         let nodes = DesktopSendGuard.preorder(front.tree)

@@ -9,6 +9,8 @@ final class FakeScreen: DesktopScreen {
     var scrollAreas: [DesktopEndGuard.ScrollArea] = []
     var typedIntoSearch = false
     /// CHANGE55: whether the field the last edit went into is still on screen and may hold an uncommitted value, and what the agent asked.
+    var windowChange: Bool?
+    func windowChanged(first: DesktopPixelPrint?, last: DesktopPixelPrint?) async -> Bool? { windowChange }
     var openEditOpen = false
     var openEditAsked: [Int?] = []
     func openEditStillOpen(id: Int?) async -> Bool { openEditAsked.append(id); return openEditOpen }

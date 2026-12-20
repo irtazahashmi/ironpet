@@ -1413,9 +1413,15 @@ package final class DesktopAgent {
             // (a clock, the pointer the scroll moved). The no-progress stop reads it so, as the repeat guard does.
             // Every call of the turn that is not a read was a key or a scroll, run, failed or refused alike.
             let movers = turnResults.filter { !Self.readOnly.contains($0.call.name) }
-            let listStill = !movers.isEmpty && movers.allSatisfy { ["key", "scroll"].contains($0.call.name) } && next.shown == lastTreeShown
-                && next.shown.split(separator: "\n").count >= Self.longTreeLines
-            noteRepeats(actingCalls, missedScrolls: missedScrolls, pictureChanged: pictureChanged, tree: next.shown)
+            let keysOnly = !movers.isEmpty && movers.allSatisfy { ["key", "scroll"].contains($0.call.name) }
+            // A game moves inside its window while its tree stays the same, and the whole-display picture cannot tell that from a list that
+            // did not scroll. Such a turn is judged by the front window's own difference (the working region when one is set). Without one
+            // the tree alone decides, as before (CHANGE57).
+            var windowChange: Bool?
+            if keysOnly, let settled { windowChange = await screen.windowChanged(first: settled.first, last: settled.last) }
+            let listStill = keysOnly && next.shown == lastTreeShown && next.shown.split(separator: "\n").count >= Self.longTreeLines && windowChange != true
+            noteRepeats(actingCalls, missedScrolls: missedScrolls, pictureChanged: keysOnly ? (windowChange ?? pictureChanged) : pictureChanged, tree: next.shown,
+                        windowJudged: keysOnly && windowChange != nil)
             var before = lastState
             before.print = settled?.first
             lastState = await frontStateCapped(tree: next, print: settled?.last)
@@ -1431,7 +1437,7 @@ package final class DesktopAgent {
                 // A turn whose acting calls all said "already in front, nothing changed" changed nothing, whatever the tree shows now.
                 let acting = turnResults.filter(Self.isActing)
                 let noChange = !acting.isEmpty && acting.allSatisfy { $0.outcome.how == "already in front" }
-                switch progress.record(calls: outcome.calls, tree: next.shown + (verifiedEdits > 0 ? "\n(\(verifiedEdits) verified edits)" : ""), pictureChanged: (pictureChanged ?? false) && !listStill, held: held,
+                switch progress.record(calls: outcome.calls, tree: next.shown + (verifiedEdits > 0 ? "\n(\(verifiedEdits) verified edits)" : ""), pictureChanged: windowChange ?? ((pictureChanged ?? false) && !listStill), held: held,
                                        noChangeByResult: noChange) {
                 case .fine: break
                 case .warn:
@@ -1698,7 +1704,7 @@ package final class DesktopAgent {
     /// A tree with this many lines is a list or a page whose text moves when it scrolls.
     private static let longTreeLines = 12
 
-    private func noteRepeats(_ calls: [DesktopToolCall], missedScrolls: [DesktopToolCall] = [], pictureChanged: Bool?, tree: String) {
+    private func noteRepeats(_ calls: [DesktopToolCall], missedScrolls: [DesktopToolCall] = [], pictureChanged: Bool?, tree: String, windowJudged: Bool = false) {
         let acting = calls
         for call in acting {
             if call.name == "set_value" || call.name == "type_text", call.args["submit"] as? Bool != true {
@@ -1719,7 +1725,7 @@ package final class DesktopAgent {
         if !acting.isEmpty, pictureChanged == true || tree != lastTreeShown { endGuard.screenChanged(); endGuard.listScreenChanged() }
         if let pictureChanged, !pictureChanged, tree == lastTreeShown {
             for call in acting where ["click_at", "key", "scroll"].contains(call.name) { repeatGuard.noteNoEffect(call) }
-        } else if pictureChanged == true, tree == lastTreeShown, tree.split(separator: "\n").count >= Self.longTreeLines {
+        } else if pictureChanged == true, !windowJudged, tree == lastTreeShown, tree.split(separator: "\n").count >= Self.longTreeLines {
             // The picture is the whole display, so a clock or another window changes it on its own. A list of this length that reads the
             // same after a scroll or a key did not move, whatever the picture says.
             for call in acting where ["key", "scroll"].contains(call.name) { repeatGuard.noteNoEffect(call) }
