@@ -309,6 +309,24 @@ final class DesktopAgentScreenTests: XCTestCase {
         XCTAssertEqual(result.text, "scrolled down, content moved")
     }
 
+    /// Bench round 11, test 4: the element under each probe point is the list itself, so nothing about it changes when the list scrolls.
+    /// The scroll bar position does.
+    func testAScrollThatOnlyMovesTheScrollBarCountsAsMoved() async {
+        let list = FakeEl(AXNode(role: "ScrollArea", description: "Items"))
+        list.frame = DesktopRect(x: -1000, y: 250, width: 800, height: 300)
+        list.scrollPosition = 0.0
+        let window = FakeEl(AXNode(role: "Window", title: "Draft"), [list])
+        window.frame = windowFrame
+        ax.window = window
+        ax.hitTest = { _ in list }
+        ax.onScroll = { _ in list.scrollPosition = 0.2 }
+        screen.pause = { _ in }
+        _ = await screen.readTree()
+        let result = await run("scroll", ["direction": "down"])
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertEqual(result.text, "scrolled down, content moved")
+    }
+
     func testAWheelThatDoesNothingFallsBackToPageDown() async {
         _ = pageThat { offset, name in if name == "pagedown" { offset += 500 } }
         _ = await screen.readTree()

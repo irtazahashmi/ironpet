@@ -333,6 +333,15 @@ class Live:
         except (OSError, ValueError, urllib.error.URLError):
             return ""
 
+    def os_log_lines(self, start, end):
+        """The app's desktop-agent log lines between two times (a few seconds either side)."""
+        try:
+            return subprocess.run(["/usr/bin/log", "show", "--start", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start - 2)),
+                                   "--end", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(end + 2)), "--style", "compact", "--predicate",
+                                   'subsystem == "com.ironpet" AND category == "desktop-agent"'], capture_output=True, text=True, timeout=120).stdout
+        except (OSError, subprocess.SubprocessError) as error:
+            return "unavailable: %s" % error
+
     def capture_evidence(self, task, start, end, observed):
         """Everything needed to explain a run afterwards, in a folder under the bench data root (never in the repo): the request, every Helper
         log row, the app's log lines for the run, the state at the end and the newest two frames with their JSON (the frames folder keeps only
@@ -343,18 +352,13 @@ class Live:
         def write(name, text):
             with open(os.path.join(folder, name), "w") as handle:
                 handle.write(text)
-        write("request.txt", task.get("request", ""))
+        write("request.txt", task.get("request") or "")
         for name, fetch in (("log.json", lambda: self.app.log()), ("state.json", lambda: self.app.state())):
             try:
                 write(name, json.dumps(fetch(), indent=1))
             except (OSError, ValueError, urllib.error.URLError) as error:
                 write(name, "unavailable: %s" % error)
-        try:
-            lines = subprocess.run(["/usr/bin/log", "show", "--start", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(start - 2)),
-                                    "--end", time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(end + 2)), "--style", "compact", "--predicate",
-                                    'subsystem == "com.ironpet" AND category == "desktop-agent"'], capture_output=True, text=True, timeout=120).stdout
-        except (OSError, subprocess.SubprocessError) as error:
-            lines = "unavailable: %s" % error
+        lines = self.os_log_lines(start, end)
         write("oslog.txt", lines)
         frames = os.path.join(DATA, "frames")
         try:
@@ -379,6 +383,9 @@ class Live:
         observed = {}
         if "log" in wanted or task["id"] in (16, 23):
             observed["log"] = self.helper_log(start, end)
+        if task["id"] == 16:
+            # Test 18 reads the effort the model set, which only the app's own log lines say.
+            observed["oslog"] = self.os_log_lines(start, end)
         if "calendar" in wanted:
             observed["calendar"] = self.app.calendar_event("Bench Meeting")
         if "document" in wanted:

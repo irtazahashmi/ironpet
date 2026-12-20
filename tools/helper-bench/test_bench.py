@@ -314,7 +314,8 @@ class FakeLive:
     def wav_path(self, task): return "/wav/" + str(task["id"])
     def fixture_state(self): return self.fixture
     def usage_cost(self, start, end): return self.cost
-    def observe(self, task, start, end): return {"log": self.log}
+    oslog = ""
+    def observe(self, task, start, end): return dict({"log": self.log}, **({"oslog": self.oslog} if task["id"] == 16 else {}))
     def capture_evidence(self, task, start, end, observed):
         self.captured = getattr(self, "captured", []) + [task["id"]]
         return "/bench/evidence/test-%d" % task["id"]
@@ -1046,3 +1047,12 @@ class FailedConditionTests(unittest.TestCase):
     def test_a_missing_value_is_named_as_missing(self):
         reason = bench_checks.why(self.TASK, {})
         self.assertIn("calendar.start was missing", reason)
+
+
+class EffortFromTheAppLogTests(unittest.TestCase):
+    """Round 11, test 18: the line 'effort high (set by the model)' is in the app's desktop-agent log, not in the helper log rows, so test
+    16's run keeps both for test 18's check."""
+
+    def test_test_16_keeps_the_app_log_lines_for_test_18(self):
+        self.assertTrue(bench_checks.effort_high({"log_16": "Done\nStep 3: effort high (set by the model)"}))
+        self.assertFalse(bench_checks.effort_high({"log_16": "Done\nStep 3: effort low (picker)"}))

@@ -2256,6 +2256,10 @@ extension DesktopService {
                 let role = [attributes?.role, attributes?.title, attributes?.description].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
                 return "\(role) \(Int(frame.x.rounded())),\(Int(frame.y.rounded())),\(Int(frame.width.rounded())),\(Int(frame.height.rounded()))"
             }
+            // The element under a point may be the list itself, which looks the same after a scroll. The bar's position tells.
+            if seen, let ref, let element = self.lookup(ref)?.element, let position = ax.scrollPosition(of: element) {
+                return entries + ["bar \(Int((position * 10_000).rounded()))"]
+            }
             return seen ? entries : nil
         }
     }

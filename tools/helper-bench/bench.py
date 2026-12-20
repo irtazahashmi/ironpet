@@ -152,6 +152,8 @@ class Runner:
         observed.update(self.live.observe(task, started, ended))
         observed["fixture"] = self.live.fixture_state()
         log = observed.get("log", "")
+        if task["id"] == 16:
+            log = log + "\n" + observed.pop("oslog", "")
         observed["limit_stop"] = "money limit" in log.lower()
         # A run that ended on the login window is a lock, whatever the checks say: it never reaches a fail.
         if not locked and ("com.apple.loginwindow" in log or self.locked_now()):
