@@ -1357,6 +1357,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
     }
 
+    /// The answer of the last `/test/desktop/act` call (test mode only).
+    private var benchActResult: [String: Any] = [:]
+
     private func benchDesktopRoutes() -> BenchDesktopRoutes {
         var routes = BenchDesktopRoutes(enabled: TestControl.isEnabled)
         routes.hear = { [weak self] text in self?.desktopAgent?.benchHear(text) }
@@ -1379,6 +1382,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             _ = done.wait(timeout: .now() + 40)
             return result
         }
+        routes.act = { [weak self] tool, args in
+            guard let screen = self?.desktopAgent?.agent.screen as? ServiceDesktopScreen else { return ["ok": false, "error": "no desktop helper"] }
+            self?.benchActResult = ["ok": false, "pending": true]
+            nonisolated(unsafe) let arguments = args
+            Task { @MainActor [weak self] in
+                if tool == "read" {
+                    self?.benchActResult = ["ok": true, "text": await screen.readTree().text]
+                } else {
+                    let result = await screen.perform(DesktopToolCall(name: tool, args: arguments), approved: false, ask: { _ in false })
+                    self?.benchActResult = ["ok": !result.isError, "text": result.text]
+                }
+            }
+            return ["ok": true, "started": true]
+        }
+        routes.actResult = { [weak self] in self?.benchActResult ?? ["ok": false, "error": "nothing started"] }
         routes.state = { [weak self] in self?.desktopAgent?.benchState() ?? [:] }
         routes.answer = { [weak self] yes in self?.desktopAgent?.benchAnswer(yes) }
         routes.stop = { [weak self] in self?.desktopAgent?.stop("bench", by: .shortcut) }

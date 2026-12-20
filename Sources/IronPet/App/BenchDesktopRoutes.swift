@@ -32,6 +32,10 @@ struct BenchDesktopRoutes {
     var calendarSetup: (String) -> [String: Any] = { BenchCalendar.setUp(eventTitled: $0) }
     /// The cleaned Accessibility tree of an app's front window, as the helper reads it, for designing a guard from facts. Test mode only.
     var tree: (String) -> [String: Any] = { _ in ["ok": false, "error": "not wired"] }
+    /// Test mode only: one desktop tool call run straight on the screen, with no model. It starts the call and answers at once; `actResult`
+    /// holds the answer when it is done (the call needs the main thread, which is waiting on this route).
+    var act: (String, [String: Any]) -> [String: Any] = { _, _ in ["ok": false, "error": "not wired"] }
+    var actResult: () -> [String: Any] = { ["ok": false, "error": "not wired"] }
     var permissions: () -> [String: Any] = { BenchPermissions.current() }
     /// The on-device speech models voice needs. True starts the app's own download of the ones missing; either way it returns their states.
     var voiceModels: (Bool) -> [String: Any] = { _ in [:] }
@@ -80,6 +84,11 @@ struct BenchDesktopRoutes {
             var result = state()
             result["ok"] = true
             return Self.encode(result)
+        case ("POST", "/test/desktop/act"):
+            guard let tool = body["tool"] as? String, !tool.isEmpty else { return Self.encode(["ok": false, "error": "tool is required"]) }
+            return Self.encode(act(tool, body["args"] as? [String: Any] ?? [:]))
+        case ("GET", "/test/desktop/act-result"):
+            return Self.encode(actResult())
         case ("POST", "/test/desktop/tree"):
             return Self.encode(tree(body["app"] as? String ?? "Calendar"))
         case ("GET", "/test/desktop/log"):
@@ -224,6 +233,9 @@ enum BenchCalendar {
     static func event(titled title: String, now: Date = Date()) -> [String: Any] {
         guard EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return ["found": false, "error": "Calendar access is not granted"] }
         let store = EKEventStore()
+        // Another process (Calendar) wrote the edit: ask the store to read it again before the events are listed.
+        store.reset()
+        store.refreshSourcesIfNecessary()
         let named = store.calendars(for: .event).filter { $0.title == calendarName }
         guard !named.isEmpty else { return ["found": false, "error": "the \(calendarName) calendar does not exist"] }
         let predicate = store.predicateForEvents(withStart: now.addingTimeInterval(-7 * 86_400), end: now.addingTimeInterval(30 * 86_400), calendars: named)
