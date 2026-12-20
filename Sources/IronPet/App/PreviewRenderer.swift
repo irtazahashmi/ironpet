@@ -93,7 +93,7 @@ enum PreviewRenderer {
             }
             return
         }
-        // The end of message pause row and the footer of Settings → Desktop agent, which no longer has an Act while I talk row.
+        // The end of message pause row and the footer of Settings → Desktop agent, which no longer has the old listening-mode toggle.
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "desktop-end-pause" {
             for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
                 render(Form {
