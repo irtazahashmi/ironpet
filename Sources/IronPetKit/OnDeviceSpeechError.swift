@@ -13,7 +13,7 @@ package enum OnDeviceSpeechError: LocalizedError, Equatable {
     package var errorDescription: String? {
         switch self {
         case .notSetUp:
-            return "On-device voice is not set up. Download the models in Settings, Voice."
+            return "On-device voice is not set up. Download the models in Settings (Models on a Mac, Voice on an iPhone)."
         case .unsupported(let reason):
             return reason
         case .failed(let reason):
@@ -21,7 +21,7 @@ package enum OnDeviceSpeechError: LocalizedError, Equatable {
         case .textFailed(let reason):
             return "On-device voice failed: \(reason)"
         case .modelFailed(let reason):
-            return "The on-device speech model cannot run: \(reason). Download it again in Settings, Voice."
+            return "The on-device speech model cannot run: \(reason). Download it again in Settings (Models on a Mac, Voice on an iPhone)."
         }
     }
 }

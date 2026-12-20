@@ -108,8 +108,8 @@ struct DesktopAgentSettings: View {
             Text(DesktopSTT.privacyNote(engine)).font(.caption).foregroundStyle(.secondary)
             switch engine {
             case .device:
-                // The same row Settings → Voice shows, with its size, progress and Retry. Nothing downloads without a click.
-                OnDeviceVoiceSection().modelRow(.transcription)
+                // The desktop agent always listens with Parakeet. Its download and delete are under Settings → Models.
+                FixedModelRow(page: "desktop", settings: model)
                 if let problem = DesktopSTT.problem(engine, parakeet: parakeetState) {
                     Text(problem).font(.caption).foregroundStyle(parakeetState == .preparing ? Color.secondary : Color.orange)
                 }

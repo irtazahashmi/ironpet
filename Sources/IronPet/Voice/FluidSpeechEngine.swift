@@ -35,14 +35,14 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
     func unloadTranscribers() async { await transcribers.unload() }
 
     func transcribe(samples: [Float], model: SpeechModelID) async throws -> [TimedSegment] {
-        try await transcribers.transcribe(samples: samples, using: Self.usable(model))
+        try await transcribers.transcribe(samples: samples, using: try Self.usable(model))
     }
 
     func transcribeForWakeWord(samples: [Float]) async throws -> [TimedSegment] {
         try await parakeet.transcribe(samples: samples)
     }
 
-    func warmUp(model: SpeechModelID) async throws { try await transcribers.warmUp(using: Self.usable(model)) }
+    func warmUp(model: SpeechModelID) async throws { try await transcribers.warmUp(using: try Self.usable(model)) }
 
     /// The words in `samples`, from the Parakeet the wake word uses, for the desktop agent's live transcription. It never touches
     /// the switcher, so Whisper stays loaded.
@@ -54,10 +54,11 @@ actor FluidSpeechEngine: OnDeviceSpeechEngine {
         _ = try await parakeet.transcribeText(samples: [Float](repeating: 0, count: 16_000))
     }
 
-    /// Whisper when it is downloaded, Parakeet otherwise, so a removed model never leaves dictation failing with "not set up".
-    private static func usable(_ model: SpeechModelID) -> SpeechModelID {
+    /// The model the user chose. A Whisper model that is not downloaded fails with "not set up". It never falls back to Parakeet.
+    private static func usable(_ model: SpeechModelID) throws -> SpeechModelID {
         guard let store = WhisperModelStore.store(for: model) else { return model }
-        return store.isDownloaded() ? model : .parakeetUltra
+        guard store.isDownloaded() else { throw OnDeviceSpeechError.notSetUp }
+        return model
     }
 
     /// Called when a speech model cannot run, with the model and the reason, so Settings shows it as failed with Retry.
