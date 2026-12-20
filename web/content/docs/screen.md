@@ -14,7 +14,7 @@ Your pet can look at your screen in three ways. Screenshot shortcuts open a chat
 | <kbd>⇧⌥⌘G</kbd> | Captures the front window and opens a chat with the screenshot attached |
 | <kbd>⌃⌥⌘G</kbd> | Captures a region you drag and opens a chat with it attached |
 
-These need Screen Recording permission. You can change or turn off both shortcuts in Settings; see [Configuration](/docs/configuration/).
+These need Screen Recording permission. You can change or turn off both shortcuts in **Settings → Keyboard shortcuts**; see [Using ironpet](/docs/using-ironpet/#keyboard-shortcuts).
 
 Opening chat with text selected in another app, when Accessibility is already allowed, attaches that selection as a removable chip so you can ask about it without pasting.
 

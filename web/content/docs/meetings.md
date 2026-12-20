@@ -170,7 +170,7 @@ With **Suggest recording room meetings** on (Settings → Meetings), your pet re
 | Recognise speakers in meetings | `meetings.recogniseSpeakers` | Default off. See [Recognising speakers](#recognising-speakers) |
 | Transcript length | `meetings.transcriptCharacters` | Default 300,000, from 20,000 to 2,000,000. The summary reads the last this many characters. A longer transcript is cut at the start, and the summary says so |
 | Keep recordings | none, synced between devices | 7 days, 30 days, 90 days or Forever. Default 30 days. Stored in the sync log rather than `config.json`. See [Keep recordings](#keep-recordings) |
-| Start or stop shortcut | `hotkeys.meeting` | No default. Registered only while meetings are on |
+| Start or stop shortcut | `hotkeys.meeting` | No default. Registered only while meetings are on. Set it in **Settings → Keyboard shortcuts** |
 | Last recorded app | `meetings.lastApp` | Written by ironpet: a bundle id, or `"all"` |
 
 ## Recognising speakers

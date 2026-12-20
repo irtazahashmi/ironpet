@@ -516,7 +516,9 @@ final class PetController: NSObject {
         menu.addItem(.separator())
         extraMenuItems().forEach(menu.addItem)
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Quit ironpet", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        let quit = NSMenuItem(title: "Quit ironpet", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        ShortcutKeys.bind(quit, to: "app.quit")
+        menu.addItem(quit)
         return menu
     }
 

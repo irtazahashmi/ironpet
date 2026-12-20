@@ -63,6 +63,8 @@ final class SettingsModel: ObservableObject {
     var createWithAgent: (String) -> Void = { _ in }
     /// Shortcut config strings that failed to register (taken by another app or invalid).
     @Published var failedHotKeys: Set<String> = []
+    /// The row of the Keyboard shortcuts page to scroll to, set by the "Change in Keyboard shortcuts" links. The page clears it.
+    @Published var focusShortcut: String?
     @Published var launchAtLogin = LoginItem.isEnabled
     let pets = PetGalleryModel()
     private let announcer: Announcer
@@ -219,6 +221,7 @@ struct SettingsView: View {
 
     static let pages = [
         Page(tag: "general", title: "General", symbol: SharedSymbols.settings),
+        Page(tag: "shortcuts", title: "Keyboard shortcuts", symbol: "keyboard"),
         Page(tag: "permissions", title: "Permissions", symbol: "lock.shield"),
         Page(tag: "memory", title: "Memory", symbol: SharedSymbols.memory),
         Page(tag: "inbox", title: "Inbox", symbol: "tray"),
@@ -287,6 +290,7 @@ struct SettingsView: View {
 
     @ViewBuilder private var content: some View {
         switch model.tab {
+        case "shortcuts": KeyboardShortcutsSettings(model: model)
         case "permissions": PermissionsSettings(model: model)
         case "memory": MemorySettings(model: model)
         case "inbox": InboxSettings(model: model)
@@ -426,12 +430,12 @@ private struct GeneralSettings: View {
             BuiltinAgentSection()
             AgentProgramsSection(spawner: model.platform.processes)
             Section("Shortcuts") {
-                ShortcutRow(title: "Open chat", path: \.chat, model: model)
-                ShortcutRow(title: "Ask about front window", path: \.captureWindow, model: model)
-                ShortcutRow(title: "Ask about a region", path: \.captureRegion, model: model)
-                ShortcutRow(title: "Fill this field", path: \.replyDraft, model: model)
+                ShortcutLink(title: "Open chat", id: "chat", model: model)
+                ShortcutLink(title: "Ask about front window", id: "captureWindow", model: model)
+                ShortcutLink(title: "Ask about a region", id: "captureRegion", model: model)
+                ShortcutLink(title: "Fill this field", id: "replyDraft", model: model)
                 ReplyDraftPickers(spawner: model.platform.processes)
-                ShortcutRow(title: "Copy version", path: \.copyVersion, model: model)
+                ShortcutLink(title: "Copy version", id: "copyVersion", model: model)
             }
             Section("App") {
                 Picker("Appearance", selection: Binding(
@@ -512,87 +516,6 @@ private struct GeneralSettings: View {
     }
 }
 
-struct ShortcutRow: View {
-    let title: String
-    let path: WritableKeyPath<Config.Hotkeys, String>
-    /// Offers Fn (globe) hold-to-talk as a choice. Only the dictation shortcut has it.
-    var allowsFn = false
-    @ObservedObject var model: SettingsModel
-    @ObservedObject private var store = SettingsAPI.live
-    @State private var recording = false
-    @State private var monitor: Any?
-    @State private var message: String?
-
-    private var value: String { store.config.hotkeys[keyPath: path] }
-    private var isFn: Bool { allowsFn && value.lowercased() == FnDictationTrigger.configValue }
-
-    var body: some View {
-        LabeledContent(title) {
-            VStack(alignment: .trailing, spacing: 2) {
-                HStack {
-                    Button(action: toggleRecording) {
-                        Text(recording ? "Type shortcut…" : isFn ? "Fn" : Shortcut.display(value) ?? (value.isEmpty ? "Off" : "Invalid"))
-                            .frame(minWidth: 110)
-                    }
-                    if allowsFn && !isFn && !recording {
-                        Button("Use Fn") { store.update { $0.hotkeys[keyPath: path] = FnDictationTrigger.configValue } }
-                            .help("Hold Fn to talk, release to type. Needs Input Monitoring.")
-                    }
-                    if !value.isEmpty && !recording {
-                        Button { store.update { $0.hotkeys[keyPath: path] = "" } } label: { Image(systemName: SharedSymbols.removeAttachment) }
-                            .buttonStyle(.borderless)
-                            .help("Turn this shortcut off")
-                    }
-                }
-                if let message {
-                    Text(message).font(.caption).foregroundStyle(.orange)
-                } else if model.failedHotKeys.contains(value) {
-                    Text("In use by another app; pick another.").font(.caption).foregroundStyle(.orange)
-                } else if !value.isEmpty, !isFn, Shortcut(value) == nil {
-                    Text("Can't read \"\(value)\" in config.json.").font(.caption).foregroundStyle(.orange)
-                }
-            }
-        }
-        .onDisappear(perform: stopRecording)
-    }
-
-    private func toggleRecording() {
-        recording ? stopRecording() : startRecording()
-    }
-
-    private func startRecording() {
-        message = nil
-        recording = true
-        model.actions.suspendHotKeys(true)
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.keyCode == 53 { // Escape
-                stopRecording()
-                return nil
-            }
-            guard let shortcut = Shortcut(event: event) else {
-                message = Shortcut.rejection(keyCode: Int(event.keyCode), modifierFlags: event.modifierFlags)
-                return nil
-            }
-            let others = [\Config.Hotkeys.chat, \.captureWindow, \.captureRegion, \.voice, \.dictation, \.meeting, \.voiceMode, \.copyVersion, \.replyDraft, \.desktopAgent].filter { $0 != path }
-            if others.contains(where: { Shortcut(store.config.hotkeys[keyPath: $0]) == shortcut }) {
-                message = "\(shortcut.display) is already used for another action."
-                return nil
-            }
-            store.update { $0.hotkeys[keyPath: path] = shortcut.text }
-            stopRecording()
-            return nil
-        }
-    }
-
-    private func stopRecording() {
-        guard recording else { return }
-        recording = false
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-        model.actions.suspendHotKeys(false)
-    }
-}
-
 // MARK: - Voice
 
 struct VoiceSettings: View {
@@ -612,8 +535,8 @@ struct VoiceSettings: View {
                 Toggle("Voice notes", isOn: Binding(get: { store.config.voice.enabled },
                                                     set: { on in store.update { $0.voice.enabled = on } }))
                 Group {
-                    ShortcutRow(title: "Voice shortcut", path: \.voice, model: model)
-                    ShortcutRow(title: "Dictation shortcut", path: \.dictation, allowsFn: true, model: model)
+                    ShortcutLink(title: "Voice shortcut", id: "voice", model: model)
+                    ShortcutLink(title: "Dictation shortcut", id: "dictation", model: model)
                     Toggle("Hold to talk", isOn: Binding(get: { store.config.voice.holdToTalk },
                                                          set: { on in store.update { $0.voice.holdToTalk = on } }))
                     Toggle("Remove filler words", isOn: Binding(get: { store.config.voice.removeFillerWords },
@@ -624,7 +547,7 @@ struct VoiceSettings: View {
             } header: {
                 Text("Talk to \(name)")
             } footer: {
-                Text("Hold the shortcut or the chat's microphone button, speak, and let go. The text lands in the chat box, or is sent at once when \"Send voice notes automatically\" is on in the chat's menu. With Hold to talk off, press once to start and again to stop. Esc cancels. Remove filler words takes \"um\", \"uh\" and stutters out of the text.\n\nThe dictation shortcut works in any app: press it, speak, and press it again (or Enter) to type the transcript where the cursor is. Esc cancels and types nothing. Text goes in through Accessibility. When the app has no Accessibility text field, as in many terminals, ironpet pastes it with Cmd+V and puts your clipboard back afterwards. Password fields never get text. When the app does not read the paste, the transcript stays on the clipboard. It needs Accessibility and Microphone access.\n\nChoose Use Fn to hold the Fn (globe) key to talk and let go to type; a quick tap starts dictation and a second tap stops it. Fn is read through Input Monitoring, which macOS asks for only when you choose Fn. ironpet only listens for Fn and never blocks it, so Fn with another key and the emoji picker keep working. Turn the Globe key's own action off in System Settings > Keyboard if it opens the emoji picker on a tap.")
+                Text("Hold the shortcut or the chat's microphone button, speak, and let go. The text lands in the chat box, or is sent at once when \"Send voice notes automatically\" is on in the chat's menu. With Hold to talk off, press once to start and again to stop. Esc cancels. Remove filler words takes \"um\", \"uh\" and stutters out of the text.\n\nThe dictation shortcut works in any app: press it, speak, and press it again (or Enter) to type the transcript where the cursor is. Esc cancels and types nothing. Text goes in through Accessibility. When the app has no Accessibility text field, as in many terminals, ironpet pastes it with Cmd+V and puts your clipboard back afterwards. Password fields never get text. When the app does not read the paste, the transcript stays on the clipboard. It needs Accessibility and Microphone access.\n\nChoose Fn for dictation in Settings → Keyboard shortcuts to hold the Fn (globe) key to talk and let go to type; a quick tap starts dictation and a second tap stops it. Fn is read through Input Monitoring, which macOS asks for only when you choose Fn. ironpet only listens for Fn and never blocks it, so Fn with another key and the emoji picker keep working. Turn the Globe key's own action off in System Settings > Keyboard if it opens the emoji picker on a tap.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             SpokenReplySettings(voiceAPI: model.voice)
@@ -797,7 +720,7 @@ private struct SpokenMessageSettings: View {
 
     var body: some View {
         Section {
-            ShortcutRow(title: "Spoken message shortcut", path: \.voiceMode, model: model)
+            ShortcutLink(title: "Spoken message shortcut", id: "voiceMode", model: model)
             Toggle("Start by saying \"Hey \(store.config.pet.name)\"", isOn: Binding(get: { settings.wakeWord },
                                                                                   set: { on in store.update { $0.voiceMode.wakeWord = on } }))
                 .disabled(!store.config.voice.enabled)
@@ -951,7 +874,7 @@ private struct MeetingSettings: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
-                ShortcutRow(title: "Start or stop", path: \.meeting, model: model)
+                ShortcutLink(title: "Start or stop", id: "meeting", model: model)
             } footer: {
                 Text("No shortcut is set by default, and none is registered while meeting transcripts are off. Pressing it starts the app picker, or stops a meeting that is recording.")
                     .font(.caption).foregroundStyle(.secondary)

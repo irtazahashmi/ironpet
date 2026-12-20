@@ -29,8 +29,9 @@ final class SettingsLayoutTests: XCTestCase {
         XCTAssertEqual(window.title, "Settings")
     }
 
-    func testPermissionsIsTheSecondPage() {
-        XCTAssertEqual(SettingsView.pages.prefix(2).map(\.tag), ["general", "permissions"])
+    func testKeyboardShortcutsAndPermissionsFollowGeneral() {
+        XCTAssertEqual(SettingsView.pages.prefix(3).map(\.tag), ["general", "shortcuts", "permissions"])
+        XCTAssertEqual(SettingsView.page("shortcuts")?.title, "Keyboard shortcuts")
         XCTAssertEqual(SettingsView.page("permissions")?.title, "Permissions")
     }
 
