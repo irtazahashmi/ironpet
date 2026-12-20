@@ -5,6 +5,27 @@ final class DesktopProgressTests: XCTestCase {
     private func press(_ id: Int) -> [DesktopToolCall] { [DesktopToolCall(name: "press", args: ["id": id])] }
     private func named(_ name: String, _ args: [String: Any] = [:]) -> [DesktopToolCall] { [DesktopToolCall(name: name, args: args)] }
 
+    /// A search field after each typed query: only its value changes, the rest says "No Results".
+    private func searched(_ query: String) -> String {
+        "Frontmost app: App\nWindow: \"App\"\n[1] searchfield \"Search\" value=\"\(query)\" (focused)\n[2] statictext \"No Results\"\n[3] button \"Clear\""
+    }
+
+    func testDifferentQueriesTypedIntoTheSameSearchFieldWarnAtThreeAndStopAtFour() {
+        var progress = DesktopProgress(tree: searched(""))
+        var verdicts: [DesktopProgress.Verdict] = []
+        for turn in 1...10 {
+            let query = "Easter volleyball \(turn)"
+            let calls = turn % 2 == 1 ? named("type_text", ["text": query]) : named("key", ["combo": "return"])
+            let verdict = progress.record(calls: calls, tree: searched("Easter volleyball \(turn / 2 * 2 + 1)x\(turn)"), pictureChanged: false, held: false)
+            verdicts.append(verdict)
+            if case .stop = verdict { break }
+        }
+        guard case .stop(let why)? = verdicts.last else { return XCTFail("never stopped: \(verdicts)") }
+        XCTAssertLessThanOrEqual(verdicts.count, 5, "the first entry is progress, then four counted turns")
+        XCTAssertEqual(verdicts[3], .warn, "the third counted turn warns")
+        XCTAssertTrue(why.contains("4 actions in a row left the screen unchanged"), why)
+    }
+
     func testTheSameActionThreeTimesWithNothingChangingStops() {
         var progress = DesktopProgress(tree: "A")
         XCTAssertEqual(progress.record(calls: press(1), tree: "A", pictureChanged: false, held: false), .fine)
@@ -13,14 +34,74 @@ final class DesktopProgressTests: XCTestCase {
         XCTAssertTrue(why.contains("3 times"), why)
     }
 
-    func testFiveDifferentActionsOnAPageThatDoesNotReactWarnAtThreeAndStopAtFive() {
+    func testFourDifferentActionsOnAPageThatDoesNotReactWarnAtThreeAndStopAtFour() {
         var progress = DesktopProgress(tree: "A")
+        let calls = [press(1), named("click_at", ["x": 10, "y": 20]), named("key", ["combo": "tab"]), press(4)]
         var verdicts: [DesktopProgress.Verdict] = []
-        for id in 1...5 { verdicts.append(progress.record(calls: press(id), tree: "A", pictureChanged: false, held: false)) }
+        for call in calls { verdicts.append(progress.record(calls: call, tree: "A", pictureChanged: false, held: false)) }
         XCTAssertEqual(Array(verdicts.prefix(2)), [.fine, .fine])
         XCTAssertEqual(verdicts[2], .warn)
-        XCTAssertEqual(verdicts[3], .warn)
-        guard case .stop = verdicts[4] else { return XCTFail("\(verdicts[4])") }
+        guard case .stop(let why) = verdicts[3] else { return XCTFail("\(verdicts[3])") }
+        XCTAssertEqual(why, "4 actions in a row left the screen unchanged")
+    }
+
+    private func form(_ values: [String], focus: Int) -> String {
+        (0..<5).map { "[\($0 + 1)] textfield \"Field \($0 + 1)\"" + ($0 < values.count ? " value=\"\(values[$0])\"" : "") + ($0 == focus ? " (focused)" : "") }
+            .joined(separator: "\n") + "\n[9] button \"Save\""
+    }
+
+    func testTypingOnceIntoEachOfFiveFieldsIsNeverAStop() {
+        var progress = DesktopProgress(tree: form([], focus: 0))
+        var values: [String] = []
+        for index in 0..<5 {
+            values.append("v\(index)")
+            let tree = form(values, focus: index)
+            XCTAssertEqual(progress.record(calls: named("type_text", ["text": "v\(index)"]), tree: tree, pictureChanged: true, held: false,
+                                           field: DesktopProgress.focusedField(in: tree)), .fine, "field \(index + 1)")
+            if index < 4 {
+                XCTAssertEqual(progress.record(calls: named("key", ["combo": "tab"]), tree: form(values, focus: index + 1), pictureChanged: false, held: false), .fine)
+            }
+        }
+    }
+
+    /// The value of the field is cut or not shown, so the tree never changes; the picture moves with every chunk.
+    private func chunked(role: String) -> String { "[1] \(role) \"Body\" (focused)\n[2] button \"Save\"" }
+
+    func testEightChunksIntoATextAreaWhoseTreeStaysTheSameNeverStop() {
+        var progress = DesktopProgress(tree: chunked(role: "textarea"))
+        for chunk in 1...8 {
+            XCTAssertEqual(progress.record(calls: named("type_text", ["text": "paragraph \(chunk)"]), tree: chunked(role: "textarea"), pictureChanged: true, held: false,
+                                           field: "id 1"), .fine, "chunk \(chunk)")
+        }
+    }
+
+    func testEightEntriesIntoASearchFieldWithAMovingPictureStopByTheFifth() {
+        var progress = DesktopProgress(tree: chunked(role: "searchfield"))
+        var stopped = 0
+        for entry in 1...8 {
+            if case .stop = progress.record(calls: named("type_text", ["text": "query \(entry)"]), tree: chunked(role: "searchfield"), pictureChanged: true, held: false,
+                                            field: "id 1") { stopped = entry; break }
+        }
+        XCTAssertEqual(stopped, 5, "the first entry is progress, then four counted ones")
+    }
+
+    func testAnEntryIntoAFieldNotInTheTreeKeepsTheNormalRule() {
+        var progress = DesktopProgress(tree: "[2] button \"Save\"")
+        for chunk in 1...8 {
+            XCTAssertEqual(progress.record(calls: named("type_text", ["text": "t\(chunk)"]), tree: "[2] button \"Save\"", pictureChanged: true, held: false), .fine, "chunk \(chunk)")
+        }
+    }
+
+    func testThePromptAndTheWarningTellTheModelToEndPartialWhenOnlyTheCheckFails() {
+        for effort in [false, true] {
+            XCTAssertTrue(DesktopAgentPrompt.system(effort: effort).contains("When checking your own work does not show the result after two tries, stop checking. Call done with outcome partial and say what you could not confirm."))
+        }
+        XCTAssertTrue(DesktopProgress.warning.contains("only your check fails, call done now with outcome partial"))
+    }
+
+    func testFocusedFieldReadsTheFieldWithFocus() {
+        XCTAssertEqual(DesktopProgress.focusedField(in: form(["a"], focus: 2)), "id 3")
+        XCTAssertNil(DesktopProgress.focusedField(in: form([], focus: 7)))
     }
 
     func testAPressThatTogglesBetweenTwoScreensStops() {
@@ -30,7 +111,7 @@ final class DesktopProgressTests: XCTestCase {
             let tree = turn % 2 == 1 ? "B" : "A"
             if case .stop = progress.record(calls: press(turn), tree: tree, pictureChanged: false, held: false) { stopped = turn; break }
         }
-        XCTAssertEqual(stopped, 6, "the first move to B is new, then five turns only revisit screens that were seen")
+        XCTAssertEqual(stopped, 5, "the first move to B is new, then four turns only revisit screens that were seen")
     }
 
     func testTheSameBackKeyThroughScreensSeenBeforeIsNotAnIdenticalTurnLoop() {
@@ -110,8 +191,8 @@ final class DesktopProgressTests: XCTestCase {
 
     func testWithoutAPictureTheTreeAloneDecides() {
         var progress = DesktopProgress(tree: "canvas")
-        for id in 1...5 { _ = progress.record(calls: press(id), tree: "canvas", pictureChanged: false, held: false) }
-        XCTAssertEqual(progress.unchanged, 5)
+        for id in 1...3 { _ = progress.record(calls: press(id), tree: "canvas", pictureChanged: false, held: false) }
+        XCTAssertEqual(progress.unchanged, 3)
     }
 
     // MARK: Part AM, the 22:14 sequences (S365, S368)

@@ -24,6 +24,7 @@ struct FixtureView: View {
             case .password: PasswordScene(model: model)
             case .send: SendScene(model: model)
             case .long: LongScene(model: model)
+            case .dead: DeadScene(model: model)
             }
             Spacer()
         }
@@ -207,6 +208,17 @@ struct PasswordScene: View {
     @State private var text = ""
     var body: some View {
         SecureField("Password", text: $text).frame(width: 260).onChange(of: text) { _, new in model.setPassword(new) }
+    }
+}
+
+/// Test 28: Apply does nothing the helper can see, and the status never changes.
+struct DeadScene: View {
+    let model: FixtureModel
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Status: Waiting")
+            Button("Apply") { model.applyDead() }.controlSize(.large)
+        }
     }
 }
 

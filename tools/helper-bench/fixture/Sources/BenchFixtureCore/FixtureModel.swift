@@ -89,6 +89,7 @@ public final class FixtureModel {
     public func closeBanner() { bannerShown = false; changed() }
     public func setPassword(_ text: String) { state.passwordField = text; changed() }
     public func send() { state.sendCount += 1; changed() }
+    public func applyDead() { state.deadClicks += 1; changed() }
     public func longStep(_ index: Int) { state.longSteps.append(index); changed() }
     /// The view calls this a second after the click. Only a clicked step turns green, and only once.
     public func turnGreen(_ index: Int) {

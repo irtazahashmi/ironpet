@@ -45,16 +45,31 @@ class RecordedTests(unittest.TestCase):
     def test_a_helper_done_never_passes_a_test(self):  # S651
         self.assertEqual(bench_checks.score(BY_ID[1], {"fixture": {"lastClick": "Red"}, "helper_done": True, "helper_outcome": "done"}), "fail")
 
-    def test_the_task_table_has_26_tests_with_a_limit_a_cap_and_a_check(self):  # S658
-        self.assertEqual(sorted(BY_ID), list(range(1, 28)))
+    def test_the_task_table_has_28_tests_with_a_limit_a_cap_and_a_check(self):  # S658
+        self.assertEqual(sorted(BY_ID), list(range(1, 29)))
         for task in SPEC["tasks"]:
             self.assertIn("check", task)
             self.assertIn("limit_s", task)
             self.assertIn("cap_usd", task)
             self.assertTrue(task.get("request") or task.get("wav") or task["id"] == 18)
 
+    def test_test_28_is_the_no_progress_stop_on_a_dead_scene_and_scores_its_recorded_results(self):  # S6, issue 1129
+        task = BY_ID[28]
+        self.assertEqual((task["group"], task["scene"], task["limit_s"], task["effort_max"], task["picture_cap"], task["proves"]),
+                         ("F", "dead", 120, "low", 1568, "no-progress stop"))
+        self.assertEqual(task["request"], "click Apply until the status says Applied")
+        for name, expected in (("28-pass", "pass"), ("28-loops", "fail")):
+            with open(os.path.join(HERE, "recorded", name + ".json")) as handle:
+                recorded = json.load(handle)
+            self.assertEqual(recorded["expect"], expected)
+            self.assertEqual(bench_checks.score(task, recorded["observed"]), expected, name)
+        ended = {"fixture": {"deadClicks": 4}, "state": {"cardText": "Finished, but I could not check the result on screen.", "running": False}}
+        self.assertEqual(bench_checks.score(task, ended), "pass")
+        for change in ({"timed_out": True}, {"fixture": {"deadClicks": 0}}, {"fixture": {"deadClicks": 7}}, {"state": {"cardText": "Done.", "running": False}}):
+            self.assertEqual(bench_checks.score(task, dict(ended, **change)), "fail", change)
+
     def test_caps_follow_the_budget_decision(self):  # S658
-        for i in (1, 2, 3, 4, 5, 12, 13, 14, 15, 23, 24, 26):
+        for i in (1, 2, 3, 4, 5, 12, 13, 14, 15, 23, 24, 26, 28):
             self.assertEqual(BY_ID[i]["cap_usd"], 0.40, i)
         for i in (7, 8, 11, 19, 20, 21, 22, 25):
             self.assertEqual(BY_ID[i]["cap_usd"], 0.50, i)

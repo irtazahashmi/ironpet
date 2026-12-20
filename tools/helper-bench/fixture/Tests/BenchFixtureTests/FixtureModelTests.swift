@@ -172,6 +172,20 @@ final class FixtureModelTests: XCTestCase {
         XCTAssertEqual(try onDisk().greenSteps, [])
     }
 
+    func testTheDeadSceneCountsApplyClicksAndNothingElseChanges() throws {
+        model.reset(.dead)
+        model.applyDead()
+        model.applyDead()
+        var state = try onDisk()
+        XCTAssertEqual(state.deadClicks, 2)
+        XCTAssertEqual(state.lastClick, "")
+        XCTAssertEqual(state.clickCount, 0)
+        model.reset(.dead)
+        state = try onDisk()
+        XCTAssertEqual(state.deadClicks, 0, "a reset clears it")
+        XCTAssertEqual(state.scene, "dead")
+    }
+
     func testThePasswordFieldAndSendAndTheLongScene() throws {
         model.reset(.password)
         model.setPassword("x")

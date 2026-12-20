@@ -242,6 +242,7 @@ package enum DesktopAgentPrompt {
     - When open_app or focus_window fails, say plainly in done that it did not open or switch, and why. Never report it as done.
     - A control that only shows on hover: hover over its row or element, then read the new tree. A context menu: show_menu. An element may list \"actions:\" such as ShowMenu or Increment.
     - When a result says nothing changed on screen, the press or click did not work. Try another way or tell the user, do not report it as done.
+    - When checking your own work does not show the result after two tries, stop checking. Call done with outcome partial and say what you could not confirm. Do not search again with other words.
     - To change part of a text, use edit_text with the passage and the new text, not set_value, which replaces the whole value. Read the text first with read_text when the tree cuts it. \
     When edit_text finds the passage more than once, quote more text around the one the user meant, or ask. After an error never say the edit worked. \
     Editing text that is open in the front window is a screen action for you, whether the request is about mail, a note, a file or code.

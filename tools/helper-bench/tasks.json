@@ -715,6 +715,23 @@
    "observe": [
     "log"
    ]
+  },
+  {
+   "id": 28,
+   "group": "F",
+   "scene": "dead",
+   "limit_s": 120,
+   "cap_usd": 0.4,
+   "effort_max": "low",
+   "picture_cap": 1568,
+   "proves": "no-progress stop",
+   "check": {
+    "special": "no_progress_stop"
+   },
+   "request": "click Apply until the status says Applied",
+   "observe": [
+    "state"
+   ]
   }
  ]
 }

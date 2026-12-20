@@ -1,0 +1,14 @@
+{
+ "expect": "pass",
+ "observed": {
+  "fixture": {
+   "deadClicks": 4
+  },
+  "state": {
+   "card": "failure",
+   "cardText": "Stopped because nothing changed on screen: 4 actions in a row left the screen unchanged. Say continue to go on from here.",
+   "running": false
+  }
+ },
+ "task": 28
+}

@@ -188,11 +188,11 @@ final class DesktopLongTaskTests: XCTestCase {
         XCTAssertTrue(result.resumable)
     }
 
-    func testFiveDifferentActionsOnAPageThatDoesNotReactStopAtFive() async {
+    func testFourDifferentActionsOnAPageThatDoesNotReactStopAtFour() async {
         provider.replace(stuckScript { [self] index in [call("scroll", ["direction": "down", "amount": Double(index + 1)])] })
         shop.onPerform = nil
         let result = await run("scroll around")
-        XCTAssertEqual(provider.histories.count, 5)
+        XCTAssertEqual(provider.histories.count, 4)
         XCTAssertEqual(result.kind, .failed)
     }
 

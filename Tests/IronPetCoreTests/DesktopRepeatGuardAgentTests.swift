@@ -75,6 +75,33 @@ final class DesktopRepeatGuardAgentTests: XCTestCase {
         XCTAssertLessThanOrEqual(screen.performed.filter { $0.name == "key" }.count, 3, "after two misses a page down is refused whatever its count")
     }
 
+    /// Issue 1129: the event was saved and only the check kept failing. With every step done, four acting turns on an unchanged screen end the
+    /// request as finished but not checked. With a step still open it stays the no-progress failure.
+    func testNoProgressWithEveryStepDoneEndsAsFinishedButNotChecked() async {
+        let items = ["Create the event"]
+        provider = FakeProvider([[call("steps", ["items": items]), call("scroll", ["direction": "down", "amount": 7])], [call("steps", ["done": [1]]), call("scroll", ["direction": "down", "amount": 14])],
+                                 [call("scroll", ["direction": "down", "amount": 21])], [call("scroll", ["direction": "down", "amount": 28])], [call("scroll", ["direction": "down", "amount": 35])], [call("scroll", ["direction": "down", "amount": 42])]])
+        let result = await agent.run(transcript: "add the event", timing: DesktopTiming())
+        XCTAssertEqual(result.kind, .done, "\(result.summary)")
+        XCTAssertEqual(result.check, .notRun)
+        XCTAssertNil(result.early)
+        XCTAssertEqual(screen.performed.count, 4, "the stop came on the fourth acting turn")
+        let outcome = DesktopRequestOutcome(result: result, targetName: "Ghost")
+        XCTAssertEqual(outcome?.reason, .done(.done))
+        let notice = DesktopEndNotice.make(reason: .done(.done), check: result.check, summary: result.summary)
+        XCTAssertTrue(notice.text.hasPrefix("Finished, but I could not check the result on screen."), notice.text)
+        XCTAssertTrue(notice.text.contains("4 actions in a row left the screen unchanged"), notice.text)
+    }
+
+    func testNoProgressWithAStepOpenStaysTheNoProgressFailure() async {
+        provider = FakeProvider([[call("steps", ["items": ["Create the event", "Invite Sam"]]), call("scroll", ["direction": "down", "amount": 7])],
+                                 [call("steps", ["done": [1]]), call("scroll", ["direction": "down", "amount": 14])], [call("scroll", ["direction": "down", "amount": 21])], [call("scroll", ["direction": "down", "amount": 28])], [call("scroll", ["direction": "down", "amount": 35])]])
+        let result = await agent.run(transcript: "add the event", timing: DesktopTiming())
+        XCTAssertEqual(result.kind, .failed)
+        if case .noProgress(let why)? = result.early { XCTAssertEqual(why, "4 actions in a row left the screen unchanged") } else { XCTFail("\(String(describing: result.early))") }
+        XCTAssertTrue(result.summary.contains("Left: Invite Sam"), result.summary)
+    }
+
     /// CHANGE57, round 11 test 17: a canvas game has a long tree that never changes while its board moves with every key. The front window
     /// differs after each turn, so six turns of the same key sequence run on and nothing is refused or stopped.
     func testAGameWhoseWindowMovesIsNotAStuckListWhateverItsTreeSays() async {
