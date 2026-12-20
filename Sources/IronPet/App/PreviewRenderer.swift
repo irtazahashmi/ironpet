@@ -93,6 +93,20 @@ enum PreviewRenderer {
             }
             return
         }
+        // The end of message pause row and the footer of Settings → Desktop agent, which no longer has the old listening-mode toggle.
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "desktop-end-pause" {
+            for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+                render(Form {
+                    Section {
+                        DesktopEndPauseRow(seconds: Config.DesktopControl.defaultAgentEndPauseSeconds) { _ in }
+                    } header: {
+                        Text("Desktop agent")
+                    } footer: {
+                        Text(DesktopAgentSettings.footer).font(.caption).foregroundStyle(.secondary)
+                    }
+                }.formStyle(.grouped).frame(width: 560, height: 330).panel(), to: dir, "settings-desktop-end-pause" + suffix, scheme: scheme)
+            }
+        }
         // The Money limit per task row of Settings → Desktop agent, on and off.
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "task-limit" {
             for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {

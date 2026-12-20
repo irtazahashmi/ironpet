@@ -15,8 +15,11 @@ package struct VoiceGateDecision: Equatable, Sendable {
     /// Nil for a bypass, which never asked the model.
     package var verdict: VoiceGateVerdict?
     package var outcome: Outcome
+    /// Why a sentence was dropped before the model was asked ("phantom transcript", "no words"). Nil for every other decision.
+    package var reason: String?
 
-    package init(at: Date, source: Source, text: String, verdict: VoiceGateVerdict?, outcome: Outcome) {
+    package init(at: Date, source: Source, text: String, verdict: VoiceGateVerdict?, outcome: Outcome, reason: String? = nil) {
+        self.reason = reason
         self.at = at
         self.source = source
         self.text = text
@@ -63,6 +66,7 @@ package final class VoiceGateLog {
     package nonisolated static func line(for decision: VoiceGateDecision) -> String {
         let source = decision.source == .voiceMode ? "voice mode" : "helper"
         if case .bypassed(let reason) = decision.outcome { return "\(source), not gated (\(reason))" }
+        if let reason = decision.reason { return "\(source), \(reason), dropped" }
         let verdict: String
         switch decision.verdict?.basis {
         case .noWords: verdict = "no words"

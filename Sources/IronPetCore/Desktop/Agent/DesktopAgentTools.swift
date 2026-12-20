@@ -57,6 +57,8 @@ package struct DesktopToolResult: @unchecked Sendable {
     package var declined: Bool
     /// What a `capture` took, or why it took nothing, for the pill.
     package var captured: DesktopCapturePreview?
+    /// The name of the menu item a press or a click landed on, when the element was one. Read by the repeat guard.
+    package var menuItem: String?
 
     package init(text: String, image: Data? = nil, isError: Bool = false, finished: String? = nil, how: String = "", declined: Bool = false,
                  captured: DesktopCapturePreview? = nil) {

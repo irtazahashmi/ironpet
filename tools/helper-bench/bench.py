@@ -268,13 +268,26 @@ class Runner:
             self.live.sleep(0.5)
 
     def _idle_after(self, since):
-        """Test 25: how long after the user's stop (Esc post or end of the spoken word) the helper was idle, polled every 0.25 s for up to 3 s."""
+        """Test 25: the first poll with the helper not running gives idle_after_s. The state returned is the first one that is also settled
+        (flame at rest, listening, no card), or the last one read 1.0 s after the user's stop. The first idle poll can come while the flame
+        still flies home, so it is not the state the stop is judged on. Polled every 0.1 s, for up to 3.0 s while still running."""
+        idle_at = None
         while True:
             state = self.live.app.state()
             waited = self.live.now() - since
-            if not state.get("running") or waited >= 3.0:
-                return (waited if not state.get("running") else None), state
-            self.live.sleep(0.25)
+            if not state.get("running") and idle_at is None:
+                idle_at = waited
+            if idle_at is None:
+                if waited >= 3.0:
+                    return None, state
+            elif self._settled(state) or waited >= 1.0:
+                return idle_at, state
+            self.live.sleep(0.1)
+
+    @staticmethod
+    def _settled(state):
+        return (not state.get("running") and state.get("flame") == "rest" and state.get("listening") is True
+                and state.get("card") == "none")
 
     def _finish(self, task, round_no, index, outcome, observed, cost, window, locked=False):
         if index is None:

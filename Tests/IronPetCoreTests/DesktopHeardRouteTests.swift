@@ -163,16 +163,14 @@ final class DesktopHeardRouteTests: XCTestCase {
     // MARK: S351, every way a request starts
 
     func testEveryRequestKindGetsTheFollowUpListenerWhileTheModeIsOn() {
-        // `desktop_do`, a shortcut on the recorder path, a follow-up or leftover request, a fast path: all `.other`.
-        XCTAssertEqual(DesktopMicRoute.followUp(modeOn: true, micOpen: true, followUpOpen: false, liveOpen: false, start: .other), .open)
+        // `desktop_do`, a follow-up or leftover request, a fast path: all `.other`.
+        XCTAssertEqual(DesktopMicRoute.followUp(modeOn: true, micOpen: true, followUpOpen: false, liveOpen: false), .open)
         // A live session that waits for a first sentence is put aside.
-        XCTAssertEqual(DesktopMicRoute.followUp(modeOn: true, micOpen: true, followUpOpen: false, liveOpen: true, start: .other), .replaceLive)
-        // A request the live session sent early keeps the live session until its speech ends.
-        XCTAssertEqual(DesktopMicRoute.followUp(modeOn: true, micOpen: true, followUpOpen: false, liveOpen: true, start: .liveEarly), .keep)
+        XCTAssertEqual(DesktopMicRoute.followUp(modeOn: true, micOpen: true, followUpOpen: false, liveOpen: true), .replaceLive)
         // The listener already open, no mode, or no microphone: nothing to open.
-        XCTAssertEqual(DesktopMicRoute.followUp(modeOn: true, micOpen: true, followUpOpen: true, liveOpen: false, start: .other), .keep)
-        XCTAssertEqual(DesktopMicRoute.followUp(modeOn: false, micOpen: true, followUpOpen: false, liveOpen: false, start: .other), .keep)
-        XCTAssertEqual(DesktopMicRoute.followUp(modeOn: true, micOpen: false, followUpOpen: false, liveOpen: false, start: .other), .keep)
+        XCTAssertEqual(DesktopMicRoute.followUp(modeOn: true, micOpen: true, followUpOpen: true, liveOpen: false), .keep)
+        XCTAssertEqual(DesktopMicRoute.followUp(modeOn: false, micOpen: true, followUpOpen: false, liveOpen: false), .keep)
+        XCTAssertEqual(DesktopMicRoute.followUp(modeOn: true, micOpen: false, followUpOpen: false, liveOpen: false), .keep)
     }
 
     // MARK: Decisions carry no words into the log

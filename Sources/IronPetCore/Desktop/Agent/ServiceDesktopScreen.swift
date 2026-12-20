@@ -279,7 +279,13 @@ package final class ServiceDesktopScreen: DesktopScreen {
             let frame = await service.frame(ofRef: item.ref)
             return DesktopTarget(point: frame?.center, label: item.label, secure: item.secure, frame: frame)
         case "scroll":
-            guard let id = call.elementID, let item = items[id] else { return DesktopTarget(point: window?.center) }
+            // Without an id the wheel goes to the largest scroll area (see `perform`), so that area is the target: the helper card keeps
+            // clear of it. Aimed at the window centre, the card could stand over the point the wheel was posted to and take the wheel (bench test 4).
+            guard let id = call.elementID, let item = items[id] else {
+                guard let area = await scrollAreas().max(by: { $0.size < $1.size }) else { return DesktopTarget(point: window?.center) }
+                let frame = await service.frame(ofRef: area.ref)
+                return DesktopTarget(point: frame?.center ?? window?.center, label: area.label, frame: frame)
+            }
             let frame = await service.frame(ofRef: item.ref)
             return DesktopTarget(point: frame?.center, label: item.label, secure: item.secure, frame: frame)
         case "click_at":
@@ -842,7 +848,11 @@ package final class ServiceDesktopScreen: DesktopScreen {
         case .success(let output):
             var method = how ?? ""
             if how == nil, case .value(let value) = output, let info = value as? [String: Any], let action = info["action"] as? String { method = action }
-            return DesktopToolResult(text: done, how: method)
+            var result = DesktopToolResult(text: done, how: method)
+            if case .value(let value) = output, let info = value as? [String: Any], let element = info["element"] as? String {
+                result.menuItem = DesktopRepeatGuard.menuItemName(inElement: element)
+            }
+            return result
         }
     }
 }

@@ -13,6 +13,9 @@ struct DesktopAgentSettings: View {
     private var control: Config.DesktopControl { store.config.desktopControl }
     private var engine: DesktopSTT.Engine { DesktopSTT.engine(for: control) }
 
+    /// The text under the Desktop agent section.
+    static let footer = "Press the shortcut, say what to do on screen, and the agent does it in the front window. The microphone stays open until the shortcut, Esc twice or the x. ironpet transcribes on this Mac as you speak, and sends each finished sentence to the agent after the end of message pause, which applies to every request. The model is an Anthropic or OpenAI key from the API key list (with none selected it uses the built-in agent's key), or the ChatGPT plan through the Codex CLI. Leave the model name blank for the default. It asks in a pill before anything that sends, deletes, pays or types a password: say yes or click Yes, and anything else cancels. It never speaks; answers and questions show beside the pet. The companion beside the pet is a flame, star or heart, and flies to where the agent clicks and types. Drag the flame, when no task runs, to give it its own resting spot. Moving the mouse or pressing a key pauses it, the shortcut resumes it, and the shortcut, Esc twice or the x on the helper stops it. It can press the Mac's own keys too: volume, brightness, media, Spotlight and Mission Control."
+
     private func update(_ change: @escaping (inout Config.DesktopControl) -> Void) { store.update { change(&$0.desktopControl) } }
 
     private var choice: DesktopSpeechChoice { control.speech ?? DesktopSpeechChoice() }
@@ -87,11 +90,6 @@ struct DesktopAgentSettings: View {
                 ForEach(Config.DesktopCompanion.allCases) { Text($0.displayName).tag($0) }
             }
             .pickerStyle(.segmented)
-            let act = DesktopSTT.actWhileTalking(engine)
-            Toggle("Act while I talk", isOn: Binding(get: { control.actWhileTalking && act.available },
-                                                     set: { on in update { $0.actWhileTalking = on } }))
-                .disabled(!act.available)
-            if let reason = act.reason { Text(reason).font(.caption).foregroundStyle(.secondary) }
             Toggle("Element list with the screen", isOn: Binding(get: { control.elementList }, set: { on in update { $0.elementList = on } }))
             Text("Each step sends the model a list of the front window's buttons, fields and texts with the picture. Turn it off to compare how the helper does with the picture alone.")
                 .font(.caption).foregroundStyle(.secondary)
@@ -107,14 +105,11 @@ struct DesktopAgentSettings: View {
                 update { $0.agentEffort = start; $0.agentEffortMax = max }
             }
             DesktopTaskLimitRow(limit: control.taskLimit) { next in update { $0.taskLimit = next } }
-            Stepper(value: Binding(get: { control.agentEndPauseSeconds }, set: { value in update { $0.agentEndPauseSeconds = value } }),
-                    in: Config.DesktopControl.agentEndPauseRange, step: 0.1) {
-                Text("End the request after \(control.agentEndPauseSeconds, specifier: "%.1f") s of silence")
-            }
+            DesktopEndPauseRow(seconds: control.agentEndPauseSeconds) { value in update { $0.agentEndPauseSeconds = value } }
         } header: {
             Text("Desktop agent")
         } footer: {
-            Text("Press the shortcut, say what to do on screen, and the agent does it in the front window. With Act while I talk on, ironpet transcribes on this Mac as you speak and runs finished commands that are easy to undo before you stop. The end pause applies only when it is off or the speech model is still loading. The model is an Anthropic or OpenAI key from the API key list (with none selected it uses the built-in agent's key), or the ChatGPT plan through the Codex CLI. Leave the model name blank for the default. It asks in a pill before anything that sends, deletes, pays or types a password: say yes or click Yes, and anything else cancels. It never speaks; answers and questions show beside the pet. The companion beside the pet is a flame, star or heart, and flies to where the agent clicks and types. Drag the flame, when no task runs, to give it its own resting spot. Moving the mouse or pressing a key pauses it, the shortcut resumes it, and the shortcut, Esc twice or the x on the helper stops it. It can press the Mac's own keys too: volume, brightness, media, Spotlight and Mission Control.")
+            Text(DesktopAgentSettings.footer)
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -372,5 +367,18 @@ struct DesktopTaskLimitRow: View {
         .foregroundStyle(limit.enabled ? .primary : .secondary)
         Text("A task stops when its estimated cost reaches this amount. You get a notice at every dollar before that. The cost is an estimate from the price list.")
             .font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+/// The end of message pause: how long a sentence has to stay quiet before it goes to the agent. It applies to every request.
+struct DesktopEndPauseRow: View {
+    var seconds: Double
+    var onChange: (Double) -> Void
+
+    var body: some View {
+        Stepper(value: Binding(get: { seconds }, set: onChange), in: Config.DesktopControl.agentEndPauseRange, step: 0.1) {
+            Text("End of message pause: \(seconds, specifier: "%.1f") s")
+        }
+        .accessibilityIdentifier("desktop-end-pause")
     }
 }

@@ -21,16 +21,6 @@ package enum DesktopMicRoute {
         return .startLive
     }
 
-    /// How a request began.
-    package enum Start: Equatable {
-        /// A live session sent its first sentence early. The session still listens and hands over to the follow-up listener when the
-        /// speech ends (`speechEnded`).
-        case liveEarly
-        /// Anything else: the shortcut on the recorder path, a follow-up or leftover request, `desktop_do`, a fast path, a task whose live
-        /// session ended early.
-        case other
-    }
-
     package enum FollowUp: Equatable {
         case keep
         /// Open the follow-up listener on the open microphone.
@@ -42,8 +32,8 @@ package enum DesktopMicRoute {
 
     /// What a request that starts does about the listener (part AO). While the mode is on and the microphone open, a request runs with
     /// the follow-up listener on it whatever started it, so what he says during it reaches the agent.
-    package static func followUp(modeOn: Bool, micOpen: Bool, followUpOpen: Bool, liveOpen: Bool, start: Start) -> FollowUp {
-        guard modeOn, micOpen, !followUpOpen, start == .other else { return .keep }
+    package static func followUp(modeOn: Bool, micOpen: Bool, followUpOpen: Bool, liveOpen: Bool) -> FollowUp {
+        guard modeOn, micOpen, !followUpOpen else { return .keep }
         return liveOpen ? .replaceLive : .open
     }
 }

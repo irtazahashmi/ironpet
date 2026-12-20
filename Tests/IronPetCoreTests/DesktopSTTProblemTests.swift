@@ -38,18 +38,39 @@ final class DesktopSTTProblemTests: XCTestCase {
         XCTAssertEqual(DesktopSTT.problem(.device, parakeet: .downloading)?.contains("still downloading"), true)
     }
 
-    func testThePillNoticeNamesTheRecorderFallbackPerState() {
-        XCTAssertEqual(DesktopSTT.pillNotice(.device, parakeet: .missing), "Speech model not downloaded, using the slower recorder")
-        XCTAssertEqual(DesktopSTT.pillNotice(.device, parakeet: .downloading), "Speech model still downloading, using the slower recorder")
-        XCTAssertEqual(DesktopSTT.pillNotice(.device, parakeet: .failed("x")), "Speech model failed to download, using the slower recorder")
-        XCTAssertNil(DesktopSTT.pillNotice(.device, parakeet: .ready))
-        XCTAssertNil(DesktopSTT.pillNotice(.device, parakeet: .preparing))
+    func testNoMessageMentionsTheSlowerRecorder() {
+        for state in [DesktopSTT.ParakeetState.missing, .downloading, .preparing, .failed("x")] {
+            XCTAssertEqual(DesktopSTT.problem(.device, parakeet: state)?.contains("recorder"), false, "\(state)")
+        }
     }
 
-    func testAServerEngineHasNoRecorderFallbackNotice() {
-        for state in [DesktopSTT.ParakeetState.missing, .downloading, .failed("x"), .ready] {
-            XCTAssertNil(DesktopSTT.pillNotice(server("https://speech.example.com"), parakeet: state))
+    // S17: what the shortcut does with the engine as it is.
+    func testTheShortcutListensWhenTheModelIsReady() {
+        XCTAssertEqual(DesktopListenStart.decide(engine: .device, parakeet: .ready), .listen)
+    }
+
+    func testTheShortcutTurnsOnAndWaitsWhileTheModelPrepares() {
+        XCTAssertEqual(DesktopListenStart.decide(engine: .device, parakeet: .preparing), .waitForModel)
+    }
+
+    func testAMissingDownloadingOrFailedModelSaysOneLineAndDoesNotTurnOn() {
+        for state in [DesktopSTT.ParakeetState.missing, .downloading, .failed("disk full")] {
+            guard case .problem(let line) = DesktopListenStart.decide(engine: .device, parakeet: state) else { return XCTFail("\(state)") }
+            XCTAssertFalse(line.contains("\n"), "one line")
         }
+        guard case .problem(let missing) = DesktopListenStart.decide(engine: .device, parakeet: .missing) else { return XCTFail() }
+        XCTAssertTrue(missing.contains("Settings, Desktop agent"), missing)
+    }
+
+    func testAServerListensWhateverTheLocalModelDoes() {
+        XCTAssertEqual(DesktopListenStart.decide(engine: server("https://speech.example.com"), parakeet: .missing), .listen)
+        guard case .problem = DesktopListenStart.decide(engine: server(""), parakeet: .ready) else { return XCTFail() }
+    }
+
+    func testTheServerTailSilenceNeverExceedsTheEndPause() {
+        XCTAssertEqual(DesktopServerTranscriber.silence(endPause: 1.2), DesktopServerTranscriber.defaultSilence)
+        XCTAssertEqual(DesktopServerTranscriber.silence(endPause: 0.4), 0.4)
+        for pause in stride(from: 0.3, through: 2.0, by: 0.1) { XCTAssertLessThanOrEqual(DesktopServerTranscriber.silence(endPause: pause), pause) }
     }
 
     func testEachConnectionErrorGetsAPlainMessage() {

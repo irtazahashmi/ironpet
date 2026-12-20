@@ -41,10 +41,9 @@
             "sessionRolloverMB" : 50
           },
           "desktopControl" : {
-            "actWhileTalking" : true,
             "agentEffort" : "low",
             "agentEffortMax" : "high",
-            "agentEndPauseSeconds" : 0.9,
+            "agentEndPauseSeconds" : 1.1,
             "agentModel" : "",
             "agentProvider" : "anthropic",
             "companion" : "flame",
@@ -309,10 +308,9 @@
             "sessionRolloverMB" : 50
           },
           "desktopControl" : {
-            "actWhileTalking" : true,
             "agentEffort" : "low",
             "agentEffortMax" : "high",
-            "agentEndPauseSeconds" : 0.9,
+            "agentEndPauseSeconds" : 1.1,
             "agentModel" : "",
             "agentProvider" : "anthropic",
             "companion" : "flame",
@@ -574,10 +572,9 @@
             "sessionRolloverMB" : 50
           },
           "desktopControl" : {
-            "actWhileTalking" : true,
             "agentEffort" : "low",
             "agentEffortMax" : "high",
-            "agentEndPauseSeconds" : 0.9,
+            "agentEndPauseSeconds" : 1.1,
             "agentModel" : "",
             "agentProvider" : "anthropic",
             "companion" : "flame",

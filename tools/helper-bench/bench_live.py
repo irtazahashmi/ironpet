@@ -393,8 +393,8 @@ class Live:
 
     def capture_evidence(self, task, start, end, observed):
         """Everything needed to explain a run afterwards, in a folder under the bench data root (never in the repo): the request, every Helper
-        log row, the app's log lines for the run, the state at the end and the newest two frames with their JSON (the frames folder keeps only
-        1000 files, so a later round overwrites them)."""
+        log row, the app's log lines for the run, the state at the end, the newest two frames with their JSON and every 10th step of that
+        task's frames (the frames folder keeps only 1000 files, so a later round overwrites them)."""
         folder = os.path.join(DATA, "evidence", time.strftime("%Y%m%d-%H%M%S") + "-test%d" % task["id"])
         os.makedirs(folder, exist_ok=True)
 
@@ -411,14 +411,23 @@ class Live:
         write("oslog.txt", lines)
         frames = os.path.join(DATA, "frames")
         try:
-            names = sorted(n for n in os.listdir(frames) if n.endswith("-stream.json"))[-2:]
+            all_names = sorted(n for n in os.listdir(frames) if n.endswith("-stream.json"))
         except OSError:
-            names = []
-        for place, name in enumerate(reversed(names), start=1):
+            all_names = []
+        newest = all_names[-2:]
+        # Every 10th step of the task that wrote the newest frame, so a long run's progress can be rebuilt. Other tasks' frames are left out.
+        wanted = [("frame-%d-" % place, name) for place, name in enumerate(reversed(newest), start=1)]
+        if all_names:
+            stamp = all_names[-1].rsplit("-", 2)[0]
+            for name in all_names:
+                parts = name.rsplit("-", 2)
+                if parts[0] == stamp and parts[1].isdigit() and int(parts[1]) % 10 == 0 and name not in newest:
+                    wanted.append(("sample-", name))
+        for prefix, name in wanted:
             for ext in ("json", "png"):
                 source = os.path.join(frames, name[:-4] + ext)
                 if os.path.exists(source):
-                    shutil.copy(source, os.path.join(folder, "frame-%d-%s" % (place, os.path.basename(source))))
+                    shutil.copy(source, os.path.join(folder, prefix + os.path.basename(source)))
         return folder
 
     def page(self, needle):

@@ -178,14 +178,24 @@ package struct DesktopMicWindow {
     }
 }
 
-/// Cuts the open microphone into sentences while a request runs. It uses the same rule as the live session: sound alone is not words,
-/// a sentence ends when its words stay unchanged for `sentenceSilence` (`trailingSilence` after a trailing "and"), and words that keep
-/// coming extend it. `step()` is one turn of the loop that `start()` runs.
+/// The one rule for when a spoken sentence is over, for every request: the words stay unchanged (or the sound stays silent) for the end
+/// pause the user set in Settings. A sentence that trails off ("open the mail from") waits at least `trailing`.
+package enum DesktopEndPause {
+    /// The shortest wait after a sentence that trails off.
+    package static let trailing = 1.5
+
+    package static func needed(pause: Double, trailsOff: Bool) -> Double { trailsOff ? max(pause, trailing) : pause }
+}
+
+/// Cuts the open microphone into sentences. It uses one rule for every request: sound alone is not words, a sentence ends when its
+/// words stay unchanged for the end pause (`DesktopEndPause.trailing` after a trailing "and"), and words that keep coming extend it.
+/// `step()` is one turn of the loop that `start()` runs.
 @MainActor
 package final class DesktopFollowUpListener {
-    package static let sentenceSilence = 0.8
-    package static let trailingSilence = 1.5
     private static let decodeInterval = 2_400
+
+    /// The end pause in seconds, read at every step so a change in Settings counts at once.
+    package var endPause: () -> Double = { Config.DesktopControl.defaultAgentEndPauseSeconds }
 
     private let transcriber: DesktopLiveTranscribing
     /// The optional "Only respond to my voice" check goes here. It always accepts today. A sentence it refuses is dropped.
@@ -289,7 +299,7 @@ package final class DesktopFollowUpListener {
             catchEarly()
         }
         let quiet = max(silent, DesktopFastPath.normalize(text).isEmpty ? 0 : audioSeconds - lastChange)
-        let needed = DesktopClauses.trailsOff(text) ? Self.trailingSilence : Self.sentenceSilence
+        let needed = DesktopEndPause.needed(pause: endPause(), trailsOff: DesktopClauses.trailsOff(text))
         let decodedToTheEnd = textSamples >= samples.count - Int(min(silent, audioSeconds) * 16_000) + 4_800 || textSamples >= samples.count
         if DesktopFastPath.normalize(text).isEmpty {
             // Only sound, no words: nothing to say, and nothing is held for it.

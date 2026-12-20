@@ -1421,6 +1421,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
             return ["ok": true, "started": true]
         }
+        routes.endPause = { body in
+            BenchEndPause.shared.start(clips: body["clips"] as? [[String: Any]] ?? [], pauses: (body["pauses"] as? [NSNumber] ?? []).map(\.doubleValue),
+                                       out: body["out"] as? String ?? "")
+        }
+        routes.endPauseProgress = { var result = BenchEndPause.shared.progress; result["ok"] = true; return result }
         routes.actResult = { [weak self] in self?.benchActResult ?? ["ok": false, "error": "nothing started"] }
         routes.state = { [weak self] in self?.desktopAgent?.benchState() ?? [:] }
         routes.answer = { [weak self] yes in self?.desktopAgent?.benchAnswer(yes) }

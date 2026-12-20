@@ -4,8 +4,7 @@ import FoundationNetworking
 #endif
 
 /// Where the desktop agent's speech-to-text runs. Its own choice: changing it never changes voice mode or dictation, and changing
-/// those never changes it. Not stored (nil) means as before: Parakeet on this Mac for live listening, and the Voice settings for the
-/// recorder path when Parakeet is not loaded.
+/// those never changes it. Not stored (nil) means Parakeet on this Mac.
 package struct DesktopSpeechChoice: Codable, Equatable {
     package var provider = VoiceProvider.onDevice
     /// The speech server for `.server`. The key is the one Voice has for the same server (`DesktopSpeechKey`).
@@ -45,15 +44,6 @@ package enum DesktopSTT {
         return .server(baseURL: choice.baseUrl.trimmingCharacters(in: .whitespacesAndNewlines), model: choice.model.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
-    /// Whether "Act while I talk" can work, and the one line that says why not. It needs a decode every 150 ms, which only Parakeet on
-    /// this Mac can do. With a speech server each sentence is sent once when it ends.
-    package static func actWhileTalking(_ engine: Engine) -> (available: Bool, reason: String?) {
-        switch engine {
-        case .device: return (true, nil)
-        case .server: return (false, "Needs speech on this Mac. With a speech server, each sentence is sent once you finish it, then the agent acts.")
-        }
-    }
-
     /// What the section says about the choice. With a server the speech leaves this Mac.
     package static func privacyNote(_ engine: Engine) -> String {
         switch engine {
@@ -77,22 +67,11 @@ package enum DesktopSTT {
         case .device:
             switch parakeet {
             case .ready: return nil
-            case .missing: return "The speech model is not downloaded. Download Parakeet in Settings, Desktop agent. Until then ironpet uses the slower recorder."
-            case .downloading: return "The speech model is still downloading. Until then ironpet uses the slower recorder."
+            case .missing: return "The speech model is not downloaded. Download Parakeet in Settings, Desktop agent."
+            case .downloading: return "The speech model is still downloading. Try again when it is done, or check Settings, Desktop agent."
             case .preparing: return "Preparing\u{2026}"
             case .failed(let message): return "The speech model failed to download: \(message)"
             }
-        }
-    }
-
-    /// The short line the pill shows when listening starts on the recorder because Parakeet is not ready. Nil when there is nothing to say.
-    package static func pillNotice(_ engine: Engine, parakeet: ParakeetState) -> String? {
-        guard case .device = engine else { return nil }
-        switch parakeet {
-        case .missing: return "Speech model not downloaded, using the slower recorder"
-        case .downloading: return "Speech model still downloading, using the slower recorder"
-        case .failed: return "Speech model failed to download, using the slower recorder"
-        case .preparing, .ready: return nil
         }
     }
 
@@ -131,7 +110,13 @@ package final class DesktopServerTranscriber: DesktopLiveTranscribing, @unchecke
     private var cached = ""
     private var lastCount = 0
 
-    package init(silence: Double = 0.7, threshold: Float = 0.02, send: @escaping Send, onError: @escaping @Sendable (String) -> Void) {
+    /// The quiet at the end of the audio before a sentence is sent, when the end pause allows it.
+    package static let defaultSilence = 0.7
+
+    /// The tail silence for an end pause: never longer than the pause, or the sentence would go out later than the user set.
+    package static func silence(endPause: Double) -> Double { min(defaultSilence, endPause) }
+
+    package init(silence: Double = DesktopServerTranscriber.defaultSilence, threshold: Float = 0.02, send: @escaping Send, onError: @escaping @Sendable (String) -> Void) {
         self.silence = silence
         self.threshold = threshold
         self.send = send

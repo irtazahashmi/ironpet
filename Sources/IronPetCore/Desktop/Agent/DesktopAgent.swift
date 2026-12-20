@@ -457,11 +457,8 @@ package final class DesktopAgent {
         actionLog = []
         spoken = DesktopHeardQueue()
         midTask = []
-        userWords = (transcript.components(separatedBy: DesktopLiveSession.alreadyDoneMarker).first ?? transcript)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
+        userWords = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         activity.start(request: userWords, source: startedByChat ? .chat : .voice, at: now())
-        // A live request may have run commands early, before this call.
-        memoryActions.forEach(activity.action)
         saidSoFar = []
         sentSaid = 0
         wordsSent = false
@@ -475,7 +472,7 @@ package final class DesktopAgent {
         lastTreeFailure = nil
         heardWords = []
         triggerSentence = nil
-        userTranscript = transcript.components(separatedBy: DesktopLiveSession.alreadyDoneMarker).first ?? transcript
+        userTranscript = transcript
         self.timing = timing
         screen.reset()
         onCapture(nil)
@@ -709,9 +706,16 @@ package final class DesktopAgent {
         if echo.isEcho(text, from: (heardAt ?? arrived).addingTimeInterval(-DesktopEchoGuard.lag), to: arrived, path: path) { return nil }
         // An answer to the main agent's question is the one thing "okay" may be. "thank you" and "you" stay blocked: Whisper writes them for silence.
         let main = state == .confirming ? nil : mainAnswer(for: text, running: state != .idle)
-        guard !Self.phantoms.contains(DesktopFastPath.normalize(text)) || main != nil, acceptsSentence(text) else { return nil }
+        if Self.phantoms.contains(DesktopFastPath.normalize(text)), main == nil {
+            dropped(text, reason: "phantom transcript")
+            return nil
+        }
+        guard acceptsSentence(text) else { return nil }
         // A filler or a sound with no word is not talking over the voice.
-        guard TranscriptCleanup.hasWords(text) else { return nil }
+        guard TranscriptCleanup.hasWords(text) else {
+            dropped(text, reason: "no words")
+            return nil
+        }
         return (arrived, main)
     }
 
@@ -808,6 +812,11 @@ package final class DesktopAgent {
         return nil
     }
 
+    /// A sentence dropped before the voice gate, so the Helper log lists it with the reason. The model is not asked.
+    private func dropped(_ text: String, reason: String) {
+        gateLog?.record(VoiceGateDecision(at: now(), source: .helper, text: text, verdict: nil, outcome: .dropped, reason: reason))
+    }
+
     private func recordGate(_ text: String, verdict: VoiceGateVerdict?, outcome: VoiceGateDecision.Outcome) {
         gateLog?.record(VoiceGateDecision(at: now(), source: .helper, text: text, verdict: verdict, outcome: outcome))
     }
@@ -854,17 +863,6 @@ package final class DesktopAgent {
         guard generation == before, state != .idle else { return nil }
         if case .replace(let task) = result.decision { return .replace(task: task) }
         return nil
-    }
-
-    /// The gate for the first sentence of a live session, which starts a request. True when it may start.
-    package func gateRequest(_ text: String) async -> Bool {
-        if let reason = gateBypass(text, main: nil) {
-            recordGate(text, verdict: nil, outcome: .bypassed(reason))
-            return true
-        }
-        let verdict = await voiceGate.verdict(text)
-        recordGate(text, verdict: verdict, outcome: verdict.sends ? .sent : .dropped)
-        return verdict.sends
     }
 
     /// What a spoken sentence does in the main agent's chat, or nil when it is not an answer. A short sentence that is no screen command
@@ -959,14 +957,7 @@ package final class DesktopAgent {
         return note
     }
 
-    // MARK: Live requests
-
-    /// A live request begins: the next early actions and the model request share `timing`, and the screen forgets the last request.
-    package func beginLive(timing: DesktopTiming) {
-        self.timing = timing
-        memoryActions = []
-        screen.reset()
-    }
+    // MARK: Fast path
 
     /// The calls for a spoken clause when it is a fast-path phrase, with "again" repeating the last request.
     package func parseFast(_ text: String) -> [DesktopToolCall]? {
@@ -975,43 +966,6 @@ package final class DesktopAgent {
 
     /// Forgets the scroll that "more" would repeat: Esc, a stop or any other action.
     package func clearFastMemory() { fastMemory = nil }
-
-    /// Whether the calls may run before the user is sure to be done. An open_app whose name another app's name continues waits.
-    package func canRunEarly(_ calls: [DesktopToolCall]) -> Bool {
-        !calls.contains { $0.name == "open_app" && fastPath.appNameContinues($0.args["name"] as? String ?? "") }
-    }
-
-    /// Runs the calls of clauses the user finished while still talking, on the front window. They go through the same checks as any
-    /// call (the marker, the question, pausing, stopping). Returns the first failure, or nil. Runs nothing and returns an error while a request runs.
-    package func runEarly(_ calls: [DesktopToolCall]) async -> String? {
-        // A dropped model request ends a moment after `stop`, so give it up to 2 s before giving up on the early command.
-        var waited = 0
-        while state != .idle, waited < 200 {
-            try? await Task.sleep(nanoseconds: 10_000_000)
-            waited += 1
-        }
-        guard state == .idle else { return "Another request is running." }
-        setRunning(.acting)
-        defer {
-            if state != .paused { state = .idle }
-            stopped = false
-            showMarker(nil)
-            showTarget(nil)
-        }
-        for call in calls {
-            let result = await runCall(call)
-            if result.isError { return Self.userFacing(result, call) }
-        }
-        lastCalls = calls
-        rememberScroll(calls)
-        return nil
-    }
-
-    /// Writes the timing table of a live request that ended without a model call.
-    package func logLive(_ timing: DesktopTiming, request: String, result: DesktopAgentResult) {
-        remember(request, result: result)
-        writeTiming(timing, result: result)
-    }
 
     /// The timing table in parts that each fit the system log's entry size (about 1 KB), with the turn count, the screenshots used and
     /// why the request ended in the last one, so a long request keeps its end.
@@ -1030,14 +984,7 @@ package final class DesktopAgent {
             activity.finish(kind: .ignored, summary: "", at: now())
             return
         }
-        // A live request carries a note of the actions it already ran. Those are in `memoryActions`, so the words are what comes before.
-        let words = transcript.components(separatedBy: DesktopLiveSession.alreadyDoneMarker).first ?? transcript
-        conversation.add(request: words, actions: memoryActions, answer: result.summary, at: now())
-        // A live fast-path request never went through `run`, so its entry starts here with the actions it ran.
-        if !activity.isRunning {
-            activity.start(request: words, source: startedByChat ? .chat : .voice, at: now())
-            memoryActions.forEach(activity.action)
-        }
+        conversation.add(request: transcript, actions: memoryActions, answer: result.summary, at: now())
         // The Helper log row shows the text of the card, so the log and the card say the same thing.
         let outcome = DesktopRequestOutcome(result: result, targetName: (handoverAgentName ?? mainAgentName)())
         var written = outcome.map { DesktopEndNotice.make(for: $0).text } ?? result.summary
@@ -2006,8 +1953,8 @@ package final class DesktopAgent {
             logCapped("Refused \(call.name) \(target.label): it toggles again")
             return DesktopToolResult(text: "error: " + refusal, isError: true, how: "refused")
         }
-        if let refusal = repeatGuard.check(call) {
-            logCapped(DesktopRepeatGuard.logLine(for: call))
+        if let refusal = repeatGuard.check(call, label: target.label) {
+            logCapped(refusal == DesktopRepeatGuard.menuRefusal ? "Refused a repeat of a menu command that already went through" : DesktopRepeatGuard.logLine(for: call))
             return DesktopToolResult(text: "error: " + refusal, isError: true, how: "refused")
         }
         onStatusState(.acting(call, label: target.label, secure: target.secure))
@@ -2253,6 +2200,7 @@ package final class DesktopAgent {
         if !Self.readOnly.contains(call.name) { screen.actionFinished(at: now()) }
         if !result.isError { toggleGuard.noteRan(call, label: target?.label ?? "", at: now()) }
         if call.name == "drag", result.isError, result.text.contains(DesktopDragCheck.noEffectMarker) { repeatGuard.noteNoEffect(call) }
+        if !result.isError, let menuItem = result.menuItem { repeatGuard.noteMenuCommand(call, name: menuItem) }
         // An error of a text tool may quote the document, so its note says only that it failed.
         timing.add(label, since: started, note: result.isError ? (DesktopTextTools.names.contains(call.name) ? "failed" : "failed: " + Self.reason(of: result)) : result.how)
         if !result.isError, call.name == "edit_text", (call.args["action"] as? String) != "select" { verifiedEdits += 1 }

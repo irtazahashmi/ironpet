@@ -149,12 +149,69 @@ final class DesktopHelperGateTests: XCTestCase {
         XCTAssertEqual(entries().first?.outcome, .bypassed("known command"))
     }
 
-    func testASentenceNobodyChecksStaysOutOfTheLogWhenTheHelperIgnoresIt() async {
+    // S13: a sentence with no word, or a phantom transcript, starts nothing, asks no model and shows in the Helper log.
+    func testAFillerAsTheFirstSentenceIsDroppedWithTheReasonNoWords() async {
         make([0.01, 0.0, 0.99])
-        let heard = await agent.hearGated("um")
-        XCTAssertEqual(heard, .ignored)
+        for text in ["um", "Um", "Um, uh."] {
+            let heard = await agent.hearGated(text)
+            XCTAssertEqual(heard, .ignored, text)
+        }
         XCTAssertEqual(classifier.calls, 0)
-        XCTAssertTrue(entries().isEmpty)
+        XCTAssertEqual(entries().count, 3)
+        XCTAssertTrue(entries().allSatisfy { $0.outcome == .dropped && $0.reason == "no words" && $0.verdict == nil })
+        XCTAssertEqual(log.droppedHelperSentences(at: Date()).count, 3)
+    }
+
+    func testAPhantomAsTheFirstSentenceIsDroppedWithTheReasonPhantomTranscript() async {
+        make([0.96, 0.02, 0.02])
+        for text in ["Thank you.", "Thanks for watching!", "Bye."] {
+            let heard = await agent.hearGated(text)
+            XCTAssertEqual(heard, .ignored, text)
+        }
+        XCTAssertEqual(classifier.calls, 0, "no model call")
+        XCTAssertTrue(entries().allSatisfy { $0.outcome == .dropped && $0.reason == "phantom transcript" })
+        XCTAssertEqual(agent.state, .idle)
+    }
+
+    func testTheHelperLogRowNamesTheReason() async {
+        make([0.96, 0.02, 0.02])
+        _ = await agent.hearGated("Thank you.")
+        let now = Date()
+        let rows = DesktopHelperLog.rows(from: [], dropped: log.droppedHelperSentences(at: now), now: now)
+        XCTAssertEqual(rows.first?.words, "Thank you.")
+        XCTAssertEqual(rows.first?.ending, "Dropped: phantom transcript")
+    }
+
+    func testTheLogLineForADropBeforeTheModelNamesTheReasonAndNeverTheWords() async {
+        make([0.96, 0.02, 0.02])
+        _ = await agent.hearGated("Thank you.")
+        let line = VoiceGateLog.line(for: entries()[0])
+        XCTAssertEqual(line, "helper, phantom transcript, dropped")
+        XCTAssertFalse(line.contains("Thank"))
+    }
+
+    func testAnOkayAnswersTheMainAgentButIsAPhantomOtherwise() async {
+        make([0.96, 0.02, 0.02])
+        let heard = await agent.hearGated("okay")
+        XCTAssertEqual(heard, .ignored)
+        XCTAssertEqual(entries().first?.reason, "phantom transcript")
+    }
+
+    // S7 and S8: while a task runs, "stop" acts at once and any other sentence is heard and queued.
+    func testStopWhileATaskRunsStopsItAtOnceWithNoModelCall() async {
+        make([0.01, 0.0, 0.99])
+        let heard = await hearWhileRunning("stop")
+        XCTAssertEqual(heard, .stopped(rest: ""))
+        XCTAssertEqual(classifier.calls, 0)
+    }
+
+    func testASentenceWhileATaskRunsIsAnnouncedAndQueued() async {
+        make([0.93, 0.03, 0.04])
+        var announced: [String] = []
+        agent.onHeard = { announced.append($0) }
+        let heard = await hearWhileRunning("open Safari")
+        XCTAssertEqual(heard, .queued)
+        XCTAssertEqual(announced, ["open Safari"])
     }
 
     // S66
@@ -162,17 +219,14 @@ final class DesktopHelperGateTests: XCTestCase {
         make([0.02, 0.01, 0.97])
         let yeah = await agent.hearGated("Yeah.")
         XCTAssertEqual(yeah, .ignored)
-        let request = await agent.gateRequest("Yeah.")
-        XCTAssertFalse(request)
-        XCTAssertEqual(entries().count, 2)
+        XCTAssertEqual(entries().count, 1)
         XCTAssertTrue(entries().allSatisfy { $0.outcome == .dropped })
+        XCTAssertEqual(classifier.calls, 1)
 
         make([0.96, 0.02, 0.02])
         let heard = await agent.hearGated("open Safari")
         XCTAssertEqual(heard, .request("open Safari"))
-        let allowed = await agent.gateRequest("open Safari")
-        XCTAssertTrue(allowed)
-        XCTAssertEqual(entries().count, 2)
+        XCTAssertEqual(entries().count, 1)
     }
 
     func testWithoutAModelARealWordGoesThrough() async {

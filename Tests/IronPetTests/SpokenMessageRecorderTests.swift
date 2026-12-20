@@ -121,15 +121,15 @@ final class SpokenMessageRecorderTests: XCTestCase {
 
     // MARK: Desktop agent (S6)
 
-    func testTheDesktopAgentEndsTheMessageAfterNineTenthsOfASecondByDefault() async {
+    func testTheDesktopAgentEndsTheMessageAfterTheMeasuredDefaultPause() async {
         let desktop = Config.DesktopControl()
-        XCTAssertEqual(desktop.agentEndPauseSeconds, 0.9, "the default is not chat's 2.5 s")
+        XCTAssertEqual(desktop.agentEndPauseSeconds, 1.1, "the measured default is not chat's 2.5 s")
         recorder.endPauseSeconds = { desktop.agentEndPauseSeconds }
         await listen()
         mic.startTalking()
         mic.finishTalking("scroll down")
         await settle()
-        XCTAssertEqual(sleeps.last, 0.9)
+        XCTAssertEqual(sleeps.last, 1.1)
         elapse?()
         await settle()
         XCTAssertEqual(messages, ["scroll down"])
@@ -167,7 +167,7 @@ final class SpokenMessageRecorderTests: XCTestCase {
         config.desktopControl.agentEndPauseSeconds = 99
         XCTAssertEqual(config.sanitized().desktopControl.agentEndPauseSeconds, 5)
         config.desktopControl.agentEndPauseSeconds = .nan
-        XCTAssertEqual(config.sanitized().desktopControl.agentEndPauseSeconds, 0.9)
+        XCTAssertEqual(config.sanitized().desktopControl.agentEndPauseSeconds, 1.1)
     }
 
     func testTheDesktopShortcutDoesNotClashWithAnotherDefault() {
@@ -200,7 +200,7 @@ final class SpokenMessageRecorderTests: XCTestCase {
         try #"{"desktopControl":{"enabled":true},"hotkeys":{"chat":"cmd+opt+h"}}"#.write(to: file, atomically: true, encoding: .utf8)
         let loaded = Config.load(from: file).config
         XCTAssertTrue(loaded.desktopControl.enabled)
-        XCTAssertEqual(loaded.desktopControl.agentEndPauseSeconds, 0.9)
+        XCTAssertEqual(loaded.desktopControl.agentEndPauseSeconds, 1.1)
         XCTAssertEqual(loaded.hotkeys.desktopAgent, "ctrl+opt+d")
     }
 

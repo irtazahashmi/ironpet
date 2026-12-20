@@ -9,14 +9,10 @@ final class DesktopBargeInEchoMixTests: XCTestCase {
     private var fed = 0.0
 
     private func makeSession(echo: DesktopEchoGuard, words: @escaping (Double) -> String) -> DesktopLiveSession {
-        let session = DesktopLiveSession(transcriber: FakeLiveTranscriber({ [unowned self] _ in words(fed) }), timing: DesktopTiming(), parseFast: { _ in nil })
+        let session = DesktopLiveSession(transcriber: FakeLiveTranscriber({ [unowned self] _ in words(fed) }), timing: DesktopTiming())
         session.echo = echo
         session.keepsListening = true
-        session.startRequest = { [unowned self] text, gate in
-            requests.append(text)
-            if await gate.wait() { return DesktopAgentResult(kind: .done, path: "fake model", summary: "Done.") }
-            return DesktopAgentResult(kind: .ignored, path: "dropped", summary: "dropped")
-        }
+        session.onSentence = { [unowned self] text, _ in requests.append(text) }
         session.onFirstWords = { [unowned self] in firstWords += 1 }
         return session
     }
