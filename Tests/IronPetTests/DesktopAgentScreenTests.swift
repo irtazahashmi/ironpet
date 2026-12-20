@@ -296,6 +296,19 @@ final class DesktopAgentScreenTests: XCTestCase {
         XCTAssertTrue(ax.posted.isEmpty)
     }
 
+    /// Bench round 8, test 4: a list scrolled by whole rows puts a different row, with the same size and place, under each probe point.
+    func testAScrollThatPutsAnotherRowUnderTheProbePointCountsAsMoved() async {
+        let row = FakeEl(AXNode(role: "Button", title: "Item 1"), actions: ["AXPress"])
+        row.frame = DesktopRect(x: -1000, y: 250, width: 800, height: 40)
+        ax.hitTest = { _ in row }
+        ax.onScroll = { _ in row.node.title = "Item 20" }
+        screen.pause = { _ in }
+        _ = await screen.readTree()
+        let result = await run("scroll", ["direction": "down"])
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertEqual(result.text, "scrolled down, content moved")
+    }
+
     func testAWheelThatDoesNothingFallsBackToPageDown() async {
         _ = pageThat { offset, name in if name == "pagedown" { offset += 500 } }
         _ = await screen.readTree()

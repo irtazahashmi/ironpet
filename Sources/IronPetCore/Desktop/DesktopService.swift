@@ -2251,7 +2251,9 @@ extension DesktopService {
                 let point = horizontal ? area.screenPoint(x: area.width * share, y: area.height / 2) : area.screenPoint(x: area.width / 2, y: area.height * share)
                 guard let element = ax.element(at: point, in: app), let frame = ax.frame(of: element) else { return "none" }
                 seen = true
-                let role = ax.attributes(of: element)?.role ?? ""
+                // The name goes in too: a list scrolled by whole rows puts another row of the same size and place under the point.
+                let attributes = ax.attributes(of: element)
+                let role = [attributes?.role, attributes?.title, attributes?.description].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
                 return "\(role) \(Int(frame.x.rounded())),\(Int(frame.y.rounded())),\(Int(frame.width.rounded())),\(Int(frame.height.rounded()))"
             }
             return seen ? entries : nil
