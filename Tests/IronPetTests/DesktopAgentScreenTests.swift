@@ -255,6 +255,10 @@ final class DesktopAgentScreenTests: XCTestCase {
         let id = try? XCTUnwrap(fieldID)
         let open = await screen.openEditStillOpen(id: id)
         XCTAssertTrue(open, "a plain text field in an ordinary app waits for its edit")
+        // A typed value changes the content hash that is the element's ref (bench round 8, test 9): the field must still be found.
+        field.node.value = "15:00"
+        let afterTyping = await screen.openEditStillOpen(id: id)
+        XCTAssertTrue(afterTyping, "the same field after its value changed")
         let none = await screen.openEditStillOpen(id: 999)
         XCTAssertFalse(none, "an id the screen does not know")
     }

@@ -159,8 +159,13 @@ package final class ServiceDesktopScreen: DesktopScreen {
         let nodes = DesktopSendGuard.preorder(front.tree)
         let target: AXNode?
         if let id {
-            guard let ref = items[id]?.ref else { return false }
-            target = nodes.first { $0.ref == ref }
+            // An element's ref hashes its content, so a value just typed gives the same field a new ref. The field is found again by its
+            // role and label, which the edit does not change.
+            guard let old = items[id] else { return false }
+            let rendered = DesktopTreeText.render(front.tree, app: front.app.name, window: front.windowTitle, registry: registry)
+            let sameKind = rendered.items.values.filter { $0.role == old.role && $0.label == old.label }
+            let match = sameKind.first { $0.ref == old.ref } ?? sameKind.first
+            target = match.flatMap { found in nodes.first { $0.ref == found.ref } }
         } else {
             target = nodes.first { $0.focused && ($0.role == "TextField" || $0.role == "TextArea" || $0.role == "ComboBox" || $0.role == "DateTimeArea") }
         }
