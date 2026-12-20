@@ -166,6 +166,17 @@ package struct DesktopEndGuard: Equatable {
     package var openEditRefused: Bool { openEditRefusals >= Self.maxOpenEditRefusals }
     package mutating func userSpoke() { openEditRefusals = 0 }
 
+    package static let escapedEditRefusal = "You pressed Escape right after your change, and in many apps Escape cancels an edit. Check the value where the app shows it saved; if it shows the old value, make the change again and close the editor the way this app keeps changes."
+
+    /// A `done` with outcome done right after an edit and the Escape key is refused too (CHANGE60). It looks at the key, not at words, and
+    /// shares the limit of three refusals with the open-edit check.
+    package mutating func checkEscapedEdit(outcome: String?, escapedEdit: Bool, note: String = "") -> Verdict {
+        guard outcome == "done", escapedEdit, !openEditRefused else { return .allow(log: nil) }
+        openEditRefusals += 1
+        let text = [Self.escapedEditRefusal, note].filter { !$0.isEmpty }.joined(separator: " ")
+        return .refuse(text: text, log: "Refused done: Escape came right after the last edit (\(openEditRefusals) of \(Self.maxOpenEditRefusals))")
+    }
+
     /// A `done` with outcome done is refused, up to three times per task, while the task's last acting call typed into a field that still
     /// reads open (`editStillOpen`). The caller decides the facts; nothing here reads the model's words. The text starts with the cause when
     /// the caller has one and ends with the app's note when it has one.

@@ -55,7 +55,7 @@ final class DesktopDateFieldNameTests: XCTestCase {
         let dateLine = "- A date and its time are often two fields side by side: change the time in the field named time and the date in the field named date."
         for effort in [false, true] { XCTAssertTrue(DesktopAgentPrompt.system(effort: effort).contains(dateLine), "effort \(effort)") }
         let skill = BundledSkills.all.first { $0.name == "ironpet-desktop" }?.content ?? ""
-        XCTAssertTrue(skill.contains("- com.apple.iCal: In an event's popover, Escape (or Return twice) closes it and keeps the changes; Return once only ends the field you were in. Then read the event back in the calendar view."))
+        XCTAssertTrue(skill.contains("- com.apple.iCal: In an event's popover, press Return twice: that closes it and saves the change. After Escape the change was not saved, and Return once only ends the field you were in. Then read the event back in the calendar view."))
     }
 
     /// Bench round 12, test 9: a done after a set_value on Calendar's time field was not refused.

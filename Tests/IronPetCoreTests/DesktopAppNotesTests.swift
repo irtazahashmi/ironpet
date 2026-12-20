@@ -5,7 +5,7 @@ import XCTest
 final class DesktopAppNotesTests: XCTestCase {
     func testTheBundledSkillHoldsTheCalendarNoteAndNothingElseAboutCalendarInThePrompt() {
         XCTAssertEqual(DesktopAppNotes.note(for: "com.apple.iCal"),
-                       "In an event's popover, Escape (or Return twice) closes it and keeps the changes; Return once only ends the field you were in. Then read the event back in the calendar view.")
+                       "In an event's popover, press Return twice: that closes it and saves the change. After Escape the change was not saved, and Return once only ends the field you were in. Then read the event back in the calendar view.")
         XCTAssertNil(DesktopAppNotes.note(for: "com.apple.Safari"))
         for effort in [false, true] { XCTAssertFalse(DesktopAgentPrompt.system(effort: effort).contains("Return twice"), "the system prompt is unchanged") }
     }

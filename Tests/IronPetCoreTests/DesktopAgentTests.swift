@@ -15,6 +15,8 @@ final class FakeScreen: DesktopScreen {
     var openEditAsked: [Int?] = []
     var openEditCause = ""
     var openEditNote = ""
+    var frontNote = ""
+    func frontAppNote() async -> String { frontNote }
     func openEditStillOpen(id: Int?) async -> Bool { openEditAsked.append(id); return openEditOpen }
     func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea] { scrollAreas }
     var apps: Set<String> = ["safari"]

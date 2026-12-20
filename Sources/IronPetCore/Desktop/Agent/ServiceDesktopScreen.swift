@@ -167,6 +167,11 @@ package final class ServiceDesktopScreen: DesktopScreen {
     package private(set) var openEditNote = ""
     package private(set) var windowTrace = ""
 
+    package func frontAppNote() async -> String {
+        guard case .success(let front) = await service.readFront(withActions: false) else { return "" }
+        return DesktopAppNotes.note(for: front.app.bundleId) ?? ""
+    }
+
     package func openEditStillOpen(id: Int?) async -> Bool {
         var trace = "id \(id.map(String.init) ?? "none")"
         defer { openEditTrace = trace }

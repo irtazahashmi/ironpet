@@ -224,6 +224,8 @@ package final class DesktopAgent {
     /// The last acting call typed into a field: its id, or nil for text typed into the focused field. Nil outside an edit (`hasEdit`).
     private var lastEditID: Int?
     private var hasEdit = false
+    /// The last two acting calls were an edit and then the Escape key (CHANGE60).
+    private var escapedEdit = false
     private var endNoteGiven = false
     private var finishedBlocker: DesktopEndGuard.Blocker?
     /// The `answer` of the `done` that just came: the information the user asked for (part BB).
@@ -488,6 +490,7 @@ package final class DesktopAgent {
         repeatGuard = DesktopRepeatGuard()
         endGuard = DesktopEndGuard()
         hasEdit = false
+        escapedEdit = false
         lastEditID = nil
         endNoteGiven = false
         finishedBlocker = nil
@@ -1338,6 +1341,13 @@ package final class DesktopAgent {
                             editOpen = await screen.openEditStillOpen(id: lastEditID)
                             writeLog("Open edit check: \(editOpen ? "still open" : "not found open"); \(screen.openEditTrace)")
                         }
+                        if finishedOutcome == "done", escapedEdit, !endGuard.openEditRefused {
+                            let note = await screen.frontAppNote()
+                            if case .refuse(let text, let line) = endGuard.checkEscapedEdit(outcome: finishedOutcome, escapedEdit: true, note: note) {
+                                logCapped(line)
+                                return text
+                            }
+                        }
                         return endGuardRefusal(summary: done, areas: finishedOutcome == "not_found" ? await screen.scrollAreaStates() : [], editOpen: editOpen,
                                                cause: screen.openEditCause, note: screen.openEditNote)
                     }() {
@@ -1714,13 +1724,25 @@ package final class DesktopAgent {
     /// A tree with this many lines is a list or a page whose text moves when it scrolls.
     private static let longTreeLines = 12
 
+    /// Whether a key call ends with the Escape key, from the key names alone.
+    static func endsWithEscape(_ call: DesktopToolCall) -> Bool {
+        let last: String?
+        if let list = call.args["sequence"] as? [String] { last = list.last } else { last = call.args["combo"] as? String }
+        guard let name = last?.lowercased().trimmingCharacters(in: .whitespaces) else { return false }
+        return name == "escape" || name == "esc"
+    }
+
     private func noteRepeats(_ calls: [DesktopToolCall], missedScrolls: [DesktopToolCall] = [], pictureChanged: Bool?, tree: String, windowJudged: Bool = false) {
         let acting = calls
         for call in acting {
             if call.name == "set_value" || call.name == "type_text", call.args["submit"] as? Bool != true {
                 hasEdit = true
                 lastEditID = call.name == "set_value" ? call.elementID : nil
+                escapedEdit = false
+            } else if call.name == "key" {
+                escapedEdit = hasEdit && Self.endsWithEscape(call)
             } else if call.name != "key" {
+                escapedEdit = false
                 // A key (Return once, Tab) may leave the field open, as Calendar's popover stays open after one Return, so the check
                 // still looks at it. A click or another action leaves the edit behind (CHANGE59).
                 hasEdit = false

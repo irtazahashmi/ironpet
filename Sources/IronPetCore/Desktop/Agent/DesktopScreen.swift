@@ -98,6 +98,8 @@ package protocol DesktopScreen: AnyObject {
     var openEditCause: String { get }
     /// The app note (`DesktopAppNotes`) for the app of that field, or empty.
     var openEditNote: String { get }
+    /// The app note for the app in front now, or empty.
+    func frontAppNote() async -> String
     /// What the last `windowChanged` compared, for the Helper log.
     var windowTrace: String { get }
     func windowChanged(first: DesktopPixelPrint?, last: DesktopPixelPrint?) async -> Bool?
@@ -125,6 +127,7 @@ extension DesktopScreen {
     package var openEditTrace: String { "" }
     package var openEditCause: String { "" }
     package var openEditNote: String { "" }
+    package func frontAppNote() async -> String { "" }
     package var windowTrace: String { "" }
     package func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea] { [] }
     package var typedIntoSearch: Bool { false }

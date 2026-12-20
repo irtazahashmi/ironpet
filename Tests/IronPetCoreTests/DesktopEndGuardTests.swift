@@ -510,4 +510,47 @@ final class DesktopOpenEditGuardTests: XCTestCase {
         let (other, _, _) = await run([[setValue()], [failed]])
         XCTAssertEqual(other.histories.count, 2, "only outcome done is held back")
     }
+
+    // MARK: CHANGE60: Escape right after an edit
+
+    private var escape: DesktopToolCall { DesktopToolCall(name: "key", args: ["combo": "escape"]) }
+    static let escapeRefusal = "You pressed Escape right after your change, and in many apps Escape cancels an edit. Check the value where the app shows it saved; if it shows the old value, make the change again and close the editor the way this app keeps changes."
+
+    /// S768: the field is gone after Escape, so the open-edit check says closed; the key still earns a refusal.
+    func testADoneRightAfterAnEditAndEscapeIsRefusedEvenWhenTheFieldIsGone() async {
+        let (provider, _, result) = await run([[setValue()], [escape], [finished], [finished]], open: false)
+        XCTAssertEqual(refusalText(provider, history: 3)?.hasPrefix(Self.escapeRefusal), true, "\(provider.histories.count)")
+        XCTAssertEqual(result.kind, .done, "the second done goes through when the field is closed and Escape is not the last key")
+    }
+
+    func testTypedTextThenEscapeCountsTheSameAndSharesTheLimit() async {
+        let (provider, _, _) = await run([[typeText()], [escape], [finished]], open: false)
+        XCTAssertEqual(refusalText(provider, history: 3)?.hasPrefix(Self.escapeRefusal), true)
+        var guardState = DesktopEndGuard()
+        for _ in 0..<3 { _ = guardState.checkEscapedEdit(outcome: "done", escapedEdit: true) }
+        if case .allow = guardState.checkEscapedEdit(outcome: "done", escapedEdit: true) {} else { XCTFail("three refusals, then it passes") }
+    }
+
+    func testEscapeWithoutAnEditOrAnEditBeforeAnotherActionIsNotRefused() async {
+        let (plain, _, _) = await run([[escape], [finished]], open: false)
+        XCTAssertEqual(plain.histories.count, 2, "no edit before the Escape")
+        let press = DesktopToolCall(name: "press", args: ["id": 2])
+        let (later, _, _) = await run([[setValue()], [escape], [press], [finished]], open: false)
+        XCTAssertEqual(later.histories.count, 4, "a press after the Escape")
+        let submitted = DesktopToolCall(name: "set_value", args: ["id": 1, "text": "15:00", "submit": true])
+        let (sent, _, _) = await run([[submitted], [escape], [finished]], open: false)
+        XCTAssertEqual(sent.histories.count, 3, "a submitted value is not an open edit")
+    }
+
+    func testTheEscapeRefusalEndsWithTheAppNote() async {
+        let screen = FakeScreen()
+        screen.tree = "Frontmost app: Calendar\n[1] textfield \"Start\""
+        screen.frontNote = "Press Return twice."
+        let agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { screen.appExists($0) }))
+        let provider = FakeProvider([[setValue()], [escape], [finished], [finished]])
+        agent.makeProvider = { provider }
+        agent.confirm = { _ in true }
+        _ = await agent.run(transcript: "move the event to 15:00", timing: DesktopTiming())
+        XCTAssertEqual(refusalText(provider, history: 3)?.hasPrefix(Self.escapeRefusal + " Press Return twice."), true)
+    }
 }
