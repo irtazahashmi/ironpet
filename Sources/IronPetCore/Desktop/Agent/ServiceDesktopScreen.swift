@@ -156,11 +156,14 @@ package final class ServiceDesktopScreen: DesktopScreen {
 
     package func windowChanged(first: DesktopPixelPrint?, last: DesktopPixelPrint?) async -> Bool? {
         guard let first, let last else { return nil }
-        return await service.windowPrintChange(first: first, last: last, region: workingRegion?.rect)
+        let result = await service.windowPrintChange(first: first, last: last, region: workingRegion?.rect)
+        windowTrace = result.trace
+        return result.changed
     }
 
     /// What the last `openEditStillOpen` saw: the id lookup, the front read and the decision. The agent writes it to the Helper log.
     package private(set) var openEditTrace = ""
+    package private(set) var windowTrace = ""
 
     package func openEditStillOpen(id: Int?) async -> Bool {
         var trace = "id \(id.map(String.init) ?? "none")"

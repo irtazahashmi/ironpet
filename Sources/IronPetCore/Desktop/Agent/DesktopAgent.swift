@@ -1425,6 +1425,7 @@ package final class DesktopAgent {
             // the tree alone decides, as before (CHANGE57).
             var windowChange: Bool?
             if keysOnly, let settled { windowChange = await screen.windowChanged(first: settled.first, last: settled.last) }
+            if keysOnly { writeLog("Window picture: \(windowChange.map { $0 ? "changed" : "same" } ?? "not compared"); \(screen.windowTrace)") }
             let listStill = keysOnly && next.shown == lastTreeShown && next.shown.split(separator: "\n").count >= Self.longTreeLines && windowChange != true
             noteRepeats(actingCalls, missedScrolls: missedScrolls, pictureChanged: keysOnly ? (windowChange ?? pictureChanged) : pictureChanged, tree: next.shown,
                         windowJudged: keysOnly && windowChange != nil)

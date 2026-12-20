@@ -440,16 +440,18 @@ extension DesktopService {
 
     /// Whether two prints of the display changed over the front window (or `region`, the working region, when one is set), leaving out the
     /// pointer's box and ironpet's own windows. Nil when there is nothing to compare over (CHANGE57).
-    package func windowPrintChange(first: DesktopPixelPrint, last: DesktopPixelPrint, region: DesktopRect?) async -> Bool? {
+    package func windowPrintChange(first: DesktopPixelPrint, last: DesktopPixelPrint, region: DesktopRect?) async -> (changed: Bool?, trace: String) {
         await onQueue {
             let displays = self.deps.ax.displays()
-            guard !displays.isEmpty else { return nil }
+            guard !displays.isEmpty else { return (nil, "no displays") }
             let front = self.frontWindowForScreen()
             let pointer = self.deps.ax.pointerDriver?.location()
             let display = displays[Self.displayIndex(displays: displays, window: front?.frame, pointer: pointer)].frame
-            guard let area = region ?? front?.frame else { return nil }
+            guard let area = region ?? front?.frame else { return (nil, "no front window and no working region") }
             let own = self.deps.ax.screenWindows().filter { $0.app.bundleId == self.deps.ownBundleId || CaptureAppKinds.isOwn($0.app.bundleId) }.map(\.frame)
-            return DesktopPixelPrint.changed(first, last, inside: area, display: display, pointer: pointer, masked: own)
+            let answer = DesktopPixelPrint.changed(first, last, inside: area, display: display, pointer: pointer, masked: own)
+            let sizes = "prints \(first.width)x\(first.height) and \(last.width)x\(last.height)"
+            return (answer, "\(region == nil ? "front window" : "working region") \(Int(area.width))x\(Int(area.height)) of display \(Int(display.width))x\(Int(display.height)), \(own.count) own windows masked, pointer \(pointer == nil ? "unknown" : "known"), \(sizes)")
         }
     }
 
