@@ -168,6 +168,21 @@ final class DemoModeUITests: XCTestCase {
             app.navigationBars.buttons.element(boundBy: 0).tap()
             XCTAssertTrue(app.buttons["more-settings"].appears(timeout: 5), "from the list the system back leaves the dashboard")
         }
+
+        // A closed checklist row shows no action button. A left swipe opens one row, and its Done runs and closes it (#1125).
+        app.buttons["dashboard-demo-dash-release"].tap()
+        let notes = app.staticTexts["Release notes"]
+        XCTAssertTrue(notes.appears(timeout: 10), "the dashboard opens on its list")
+        let doneButtons = app.buttons.matching(identifier: "dashboard-item-action-Done")
+        XCTAssertFalse(doneButtons.firstMatch.isHittable, "a closed row shows no action")
+        notes.swipeLeft()
+        let done = doneButtons.firstMatch
+        XCTAssertTrue(done.becomesHittable(timeout: 5), "the swipe reveals Done")
+        XCTAssertEqual(doneButtons.allElementsBoundByIndex.filter(\.isHittable).count, 1, "only the swiped row shows Done")
+        attach("dashboard-row-open")
+        done.tap()
+        XCTAssertTrue(app.staticTexts["Done"].appears(timeout: 10), "the action ran and the badge says Done")
+        XCTAssertTrue(done.vanishes(timeout: 5), "the row closed and its button went")
     }
 
     func testEveryTabShowsSampleDataAndTheButtonsAnswer() {

@@ -334,7 +334,11 @@ enum DemoData {
         capabilities: [RemoteDashboardCapability(kind: "run", title: "Run commands", detail: "herdr-app do agent.focus. Runs as you, without a shell.")],
         pendingTokens: ["run:herdr-app do agent.focus"], decided: false)
 
-    static func dashboardView(checked: Bool, detail: Bool = false, now: Date) -> RemoteDashboardView {
+    private static func done(_ id: String) -> DashboardItemAction {
+        DashboardItemAction(label: "Done", symbol: "checkmark.circle", action: "done-\(id)")
+    }
+
+    static func dashboardView(checked: Bool, detail: Bool = false, notesDone: Bool = false, now: Date) -> RemoteDashboardView {
         // The checklist's detail state, like a class dashboard that says `canGoBack()`. The system back gesture leaves it for the list.
         if detail {
             let root = DashboardNode(type: "column", children: [DashboardNode(type: "text", text: "Release notes are a draft. Two sections are missing.")])
@@ -347,9 +351,9 @@ enum DemoData {
             ]),
             DashboardNode(type: "card", text: "Checklist", children: [
                 DashboardNode(type: "list", children: [
-                    DashboardNode(type: "item", text: "Release notes", badge: "Draft", symbol: "doc.text"),
-                    DashboardNode(type: "item", text: "Checkout test", badge: checked ? "Fixed" : "Flaky", symbol: checked ? "checkmark.circle" : "exclamationmark.triangle"),
-                    DashboardNode(type: "item", text: "Staging certificate", badge: "9 days", symbol: "lock"),
+                    DashboardNode(type: "item", text: "Release notes", badge: notesDone ? "Done" : "Draft", symbol: "doc.text", actions: [done("notes")]),
+                    DashboardNode(type: "item", text: "Checkout test", badge: checked ? "Fixed" : "Flaky", symbol: checked ? "checkmark.circle" : "exclamationmark.triangle", actions: [done("checkout")]),
+                    DashboardNode(type: "item", text: "Staging certificate", badge: "9 days", symbol: "lock", actions: [done("certificate")]),
                 ]),
             ]),
             DashboardNode(type: "button", label: "Open the checklist", symbol: "list.bullet", action: "detail"),

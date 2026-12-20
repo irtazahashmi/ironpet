@@ -58,6 +58,7 @@ final class DemoMac: EventSignalSource, @unchecked Sendable {
     private var dashboard = DemoData.dashboard
     private var dashboardChecked = false
     private var dashboardDetail = false
+    private var dashboardNotesDone = false
     private var pendingDashboard: RemoteDashboard? = DemoData.pendingDashboard
     private var assets: [RemoteAsset] = []
     private var assetData: [String: Data] = [:]
@@ -541,7 +542,7 @@ final class DemoMac: EventSignalSource, @unchecked Sendable {
         if let pending = pendingDashboard, r.parts[1] == pending.id { return pendingDashboardRoute(r, pending) }
         guard r.parts[1] == dashboard.id else { return fail(404, "not_found", "That dashboard is gone.") }
         switch (r.method, r.part(2)) {
-        case ("GET", "view"): return ok(DemoData.dashboardView(checked: dashboardChecked, detail: dashboardDetail, now: now()))
+        case ("GET", "view"): return ok(DemoData.dashboardView(checked: dashboardChecked, detail: dashboardDetail, notesDone: dashboardNotesDone, now: now()))
         case ("POST", "click") where r.json["handler"] as? String == "detail":
             dashboardDetail = true
             later { self.publish(RemoteEvent.dashboardsChanged, id: DemoData.dashboard.id) }
@@ -553,6 +554,10 @@ final class DemoMac: EventSignalSource, @unchecked Sendable {
         case ("POST", "close"):
             dashboardDetail = false
             return ok()
+        case ("POST", "click") where (r.json["handler"] as? String)?.hasPrefix("done-") == true:
+            if r.json["handler"] as? String == "done-notes" { dashboardNotesDone = true }
+            later { self.publish(RemoteEvent.dashboardsChanged, id: DemoData.dashboard.id) }
+            return ok(RemoteDashboardClick())
         case ("POST", "click"):
             dashboardChecked = true
             dashboard.count = 0
