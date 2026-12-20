@@ -417,8 +417,23 @@ package struct Config: Codable, Equatable {
     package struct DesktopControl: Codable, Equatable {
         package init(enabled: Bool = false, agentEndPauseSeconds: Double = DesktopControl.defaultAgentEndPauseSeconds,
                      agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "", actWhileTalking: Bool = true,
-                     companion: DesktopCompanion = .flame) {
+                     companion: DesktopCompanion = .flame, elementList: Bool = true, taskLimit: DesktopTaskLimit = DesktopTaskLimit(),
+                     showStatusLabel: Bool = true, speakReplies: Bool = false, showTaskTime: Bool = false,
+                     flameHome: DesktopFlameHome? = nil, saveFramesFolder: String = "",
+                     stopWords: [String] = DesktopInterruptWords.defaults.stop, waitWords: [String] = DesktopInterruptWords.defaults.wait,
+                     agentEffort: DesktopEffortLevel = .low, agentEffortMax: DesktopEffortLevel = .high) {
+            self.agentEffort = agentEffort
+            self.agentEffortMax = agentEffortMax
+            self.stopWords = stopWords
+            self.waitWords = waitWords
+            self.saveFramesFolder = saveFramesFolder
+            self.flameHome = flameHome
+            self.showTaskTime = showTaskTime
+            self.speakReplies = speakReplies
+            self.showStatusLabel = showStatusLabel
+            self.taskLimit = taskLimit
             self.companion = companion
+            self.elementList = elementList
             self.actWhileTalking = actWhileTalking
             self.enabled = enabled
             self.agentEndPauseSeconds = agentEndPauseSeconds
@@ -436,12 +451,25 @@ package struct Config: Codable, Equatable {
             actWhileTalking = try c.decodeIfPresent(Bool.self, forKey: .actWhileTalking) ?? actWhileTalking
             speech = try? c.decodeIfPresent(DesktopSpeechChoice.self, forKey: .speech)
             companion = (try? c.decodeIfPresent(DesktopCompanion.self, forKey: .companion)) ?? companion
+            elementList = try c.decodeIfPresent(Bool.self, forKey: .elementList) ?? elementList
+            taskLimit = (try? c.decodeIfPresent(DesktopTaskLimit.self, forKey: .taskLimit)) ?? taskLimit
+            showStatusLabel = try c.decodeIfPresent(Bool.self, forKey: .showStatusLabel) ?? showStatusLabel
+            speakReplies = try c.decodeIfPresent(Bool.self, forKey: .speakReplies) ?? speakReplies
+            showTaskTime = try c.decodeIfPresent(Bool.self, forKey: .showTaskTime) ?? showTaskTime
+            flameHome = try? c.decodeIfPresent(DesktopFlameHome.self, forKey: .flameHome)
+            saveFramesFolder = try c.decodeIfPresent(String.self, forKey: .saveFramesFolder) ?? saveFramesFolder
+            stopWords = try c.decodeIfPresent([String].self, forKey: .stopWords) ?? stopWords
+            waitWords = try c.decodeIfPresent([String].self, forKey: .waitWords) ?? waitWords
+            agentEffort = (try? c.decodeIfPresent(DesktopEffortLevel.self, forKey: .agentEffort)) ?? agentEffort
+            agentEffortMax = (try? c.decodeIfPresent(DesktopEffortLevel.self, forKey: .agentEffortMax)) ?? agentEffortMax
         }
 
         /// The shape of the helper beside the pet. A missing or unknown value is `flame`.
         package var companion = DesktopCompanion.flame
 
-        // The desktop agent never speaks. Config files from before that hold `speakReplies`; the key is ignored.
+        /// Off by default: the helper's end notices, the dollar notice and its questions, and the main agent's reply to a request the helper
+        /// handed over, show as text and are not read aloud. On, they are spoken too. A voice-mode reply is not affected.
+        package var speakReplies = false
         /// Where the desktop agent's speech-to-text runs. Nil keeps the earlier behaviour (Parakeet on this Mac for live listening).
         package var speech: DesktopSpeechChoice?
 
@@ -454,6 +482,31 @@ package struct Config: Codable, Equatable {
         /// that are easy to undo during speech, and starts the model request at the first short pause. Off, or while Parakeet is not
         /// loaded, the agent records the request and waits out `agentEndPauseSeconds`.
         package var actWhileTalking = true
+        /// Each step sends the model a list of the front window's elements (id, role, label, centre in picture pixels) with the picture.
+        /// Off, the picture goes alone and the elements stay available through `read_window` and `element_at`.
+        package var elementList = true
+        /// A task stops when its estimated cost reaches this amount. On at $10.00 by default; an old config without the key keeps that.
+        package var taskLimit = DesktopTaskLimit()
+        /// A few words under the flame say what the helper is doing, the action texts included. Off hides them all; cards and notices show either way.
+        package var showStatusLabel = true
+        /// Off by default: the task chip by the flame shows the task text only. On, it also shows how long the task has run ("under 1 min",
+        /// "12 min"). Nothing else changes: chat times, the Helper log and the model's clock line are not affected.
+        package var showTaskTime = false
+        /// Where he dragged the flame to rest (part AR): a display and fractions of its visible frame. Nil rests beside the pet. The helper's
+        /// Settings row "Reset flame position" clears it.
+        package var flameHome: DesktopFlameHome?
+        /// For troubleshooting: the folder where the helper saves each picture it sends to its model, with a JSON of the picture's facts. Empty
+        /// is off. The environment variable `IRONPET_SAVE_FRAMES` wins when it is set. The pictures show the screen, with private windows and
+        /// password fields already hidden.
+        package var saveFramesFolder = ""
+        /// The words that stop a running request, and the words that pause it, when he says them first in a sentence. An empty list turns
+        /// that interrupt off. A missing key keeps the defaults; the lists are cleaned by `sanitized()` (`DesktopInterruptWords.parse`).
+        package var stopWords = DesktopInterruptWords.defaults.stop
+        package var waitWords = DesktopInterruptWords.defaults.wait
+        /// How hard the helper's model thinks (part BA): the level a request starts at, and the highest level the model may set for itself
+        /// with `set_effort`. A start above the maximum is clamped to it, and lowering the maximum below the start lowers the start with it.
+        package var agentEffort = DesktopEffortLevel.low
+        package var agentEffortMax = DesktopEffortLevel.high
         /// The model the next request uses: `agentModel`, or the provider's default when it is blank.
         package var effectiveAgentModel: String {
             let model = agentModel.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1234,6 +1287,10 @@ package struct Config: Codable, Equatable {
             ? min(DesktopControl.agentEndPauseRange.upperBound, max(DesktopControl.agentEndPauseRange.lowerBound, c.desktopControl.agentEndPauseSeconds))
             : DesktopControl.defaultAgentEndPauseSeconds
         c.desktopControl.agentModel = c.desktopControl.agentModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let interrupts = DesktopInterruptWords.resolve(stopEntries: c.desktopControl.stopWords, waitEntries: c.desktopControl.waitWords).lists
+        c.desktopControl.stopWords = interrupts.stop
+        c.desktopControl.waitWords = interrupts.wait
+        c.desktopControl.agentEffort = min(c.desktopControl.agentEffort, c.desktopControl.agentEffortMax)
         if c.meetings.summaryModel?.trimmingCharacters(in: .whitespaces).isEmpty == true { c.meetings.summaryModel = nil }
         c.meetings.ignoredMicApps = MicIgnoreList.normalized(c.meetings.ignoredMicApps)
         c.screenCapture.retentionDays = min(365, max(1, c.screenCapture.retentionDays))

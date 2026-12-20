@@ -32,11 +32,8 @@ public enum TranscriptLanguage {
         #endif
     }
 
-    /// Every token that is a filler in some language, in lower case.
-    private static let fillerTokens: Set<String> = Set(TranscriptCleanup.universalWords + TranscriptCleanup.gatedWords.values.flatMap { $0 })
-
     private static func isFiller(_ word: Substring) -> Bool {
-        fillerTokens.contains(word.trimmingCharacters(in: .punctuationCharacters).lowercased())
+        TranscriptCleanup.fillerTokens.contains(word.trimmingCharacters(in: .punctuationCharacters).lowercased())
     }
 
     /// Serbian written in Cyrillic, which Parakeet does when it hears Serbian, becomes Latin script (issue 546). The letters ђ ћ љ њ џ

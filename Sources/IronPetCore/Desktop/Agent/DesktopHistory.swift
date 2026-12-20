@@ -1,74 +1,59 @@
 import Foundation
 
-/// The turns of one request, and the messages built from them. The loop adds a turn per model answer, and the history keeps every
-/// request under a size. A long task would otherwise send every old tree and picture again on every turn.
+
+/// The turns of one request, as text, and the messages built from them. The history only grows: a turn is added at the end and
+/// nothing earlier changes, so each request starts with the bytes of the one before it and the provider reads that part from its
+/// prompt cache. The screen is not here; it goes to the provider with each request and is never kept.
 ///
-/// A cut changes the start of the prompt, so the provider's prompt cache is written again from there. The history therefore waits
-/// until it passes `trimAt`, then cuts far below it, and leaves the old turns alone until it passes `trimAt` again.
+/// The one exception is a compaction (`DesktopCompaction`): past about 60,000 tokens the older turns are replaced once by one
+/// summary, and the cache is written again from there. The history then only grows again until the next compaction.
 package struct DesktopHistory {
-    /// Tokens are estimated from the UTF-8 bytes of the request text, plus a fixed amount for each picture.
+    /// Tokens are estimated from the UTF-8 bytes of the request text.
     package static let bytesPerToken = 3.5
-    package static let tokensPerPicture = 2_100
-    /// The size that starts a cut.
-    package static let trimAt = 40_000
-    /// A cut goes on until the history is this small, so the next cut is several turns away.
-    package static let trimTo = 25_000
-    /// No request may be larger than this once the last step ran.
-    package static let hardLimit = 60_000
-    /// The newest turns that keep their screens and pictures.
-    package static let freshTurns = 2
     /// A result text of an answer from the main agent or a reply that was waited for stays up to this long, as content.
     package static let answerLimit = 1_000
-    /// Other result texts of an old turn stay up to this long.
-    package static let resultLimit = 300
-    /// Tools whose result text is a whole tree.
-    static let treeTools: Set<String> = ["read_window", "list_windows", "menu_bar", "read_text"]
-    static let answerTools: Set<String> = ["ask_main_agent", "wait_for_reply"]
+    static let answerTools: Set<String> = ["ask_main_agent", "wait"]
 
     private struct Turn {
         var text: String
         var calls: [DesktopToolCall]
         var results: [DesktopMessage.Result]
-        var tree: String?
-        /// What the user said while the turn ran, and the model's own notes: they stay when the tree goes.
-        var spoken: String
+        /// What the user said while the turn ran, and the loop's own notes.
         var note: String
-        var image: Data?
+        var opaque: [String] = []
     }
 
     private var head: String
-    private var firstScreen: String?
     private var progress: [String] = []
     private var turns: [Turn] = []
-    /// A cut ran at least once.
-    package private(set) var trimmed = false
+    /// The summary of the turns that were folded, or nil before the first compaction.
+    package private(set) var summary: String?
+    /// A compaction or a fold ran at least once.
+    package private(set) var compacted = false
 
-    /// `head` is the date and the request. `screen` is the first tree.
-    package init(head: String, screen: String) {
+    /// `head` is the date and the request.
+    package init(head: String) {
         self.head = head
-        self.firstScreen = screen
     }
 
     package var turnCount: Int { turns.count }
 
-    /// Adds the turn the model just took. `tree` is the screen after it. `spoken` is the sentences the user said, as the model reads
-    /// them, and `note` is any line the loop adds. Both stay when the tree is cut. A turn with no calls has no results to carry.
-    package mutating func add(text: String, calls: [DesktopToolCall], results: [DesktopMessage.Result], tree: String, spoken: String = "",
-                              note: String = "", image: Data? = nil) {
-        turns.append(Turn(text: text.isEmpty && calls.isEmpty ? "(no reply)" : text, calls: calls, results: results, tree: tree,
-                          spoken: spoken, note: note, image: image))
+    /// Adds the turn the model just took. `note` is what the loop writes after the results: the sentences the user said and any
+    /// reminder. A turn with no calls has no results to carry.
+    package mutating func add(text: String, calls: [DesktopToolCall], results: [DesktopMessage.Result], note: String = "",
+                              opaque: [String] = []) {
+        turns.append(Turn(text: text.isEmpty && calls.isEmpty ? "(no reply)" : text, calls: calls, results: results, note: note, opaque: opaque))
     }
 
     /// The messages to send.
     package var messages: [DesktopMessage] {
         var first = head
+        if let summary { first += "\n\nSummary of the earlier steps of this task:\n" + summary }
         if !progress.isEmpty { first += "\n\nProgress so far (older steps, shortened):\n" + progress.joined(separator: "\n") }
-        first += "\n\nScreen:\n" + (firstScreen ?? "(the first screen was dropped to save space)")
         var out: [DesktopMessage] = [.user(first)]
         for turn in turns {
-            out.append(.assistant(text: turn.text, calls: turn.calls))
-            let screen = (turn.tree ?? "(the screen of this turn was dropped to save space)") + turn.spoken + turn.note
-            out.append(turn.results.isEmpty ? .user(screen) : .results(turn.results, screen: screen, image: turn.image))
+            out.append(.assistant(text: turn.text, calls: turn.calls, opaque: turn.opaque))
+            out.append(turn.results.isEmpty ? .user(turn.note.isEmpty ? "(no result)" : turn.note) : .results(turn.results, note: turn.note))
         }
         return out
     }
@@ -84,63 +69,81 @@ package struct DesktopHistory {
             bytes += tool.name.utf8.count + tool.description.utf8.count
             bytes += (try? JSONSerialization.data(withJSONObject: tool.schema).count) ?? 0
         }
-        var pictures = 0
         for message in messages {
             switch message {
             case .user(let text): bytes += text.utf8.count
-            case .assistant(let text, let calls):
+            case .assistant(let text, let calls, let opaque):
+                for item in opaque { bytes += item.utf8.count }
                 bytes += text.utf8.count
                 for call in calls { bytes += call.name.utf8.count + call.id.utf8.count + ((try? JSONSerialization.data(withJSONObject: call.args).count) ?? 2) }
-            case .results(let results, let screen, let image):
-                bytes += screen.utf8.count
-                for result in results {
-                    bytes += result.outcome.text.utf8.count + result.call.id.utf8.count
-                    if result.outcome.image != nil { pictures += 1 }
-                }
-                if image != nil { pictures += 1 }
+            case .results(let results, let note):
+                bytes += note.utf8.count
+                for result in results { bytes += result.outcome.text.utf8.count + result.call.id.utf8.count }
             }
         }
-        return Int((Double(bytes) / bytesPerToken).rounded(.up)) + pictures * tokensPerPicture
+        return Int((Double(bytes) / bytesPerToken).rounded(.up))
     }
 
-    /// Cuts the history when a request would pass `trimAt`. `steps` is the list of parts, which the progress note repeats. Returns
-    /// whether it cut.
-    @discardableResult
-    package mutating func trim(system: String, tools: [DesktopToolDef], steps: String? = nil) -> Bool {
-        guard estimate(system: system, tools: tools) > Self.trimAt else { return false }
-        trimmed = true
-        dropOldScreens()
-        // Still large: the oldest whole turns become lines of one note, down to what leaves room for several more turns.
-        while estimate(system: system, tools: tools) > Self.trimTo, turns.count > Self.freshTurns { fold(oldest: 1) }
+    /// The text of the oldest `count` turns, for the summary call: the earlier summary and progress lines first, then each turn with its
+    /// calls and arguments, its results and its note. A turn goes whole, so no call is left without its result.
+    package func foldedText(oldest count: Int) -> String {
+        var lines: [String] = []
+        if let summary { lines.append("Summary so far:\n" + summary) }
+        lines.append(contentsOf: progress)
+        for (index, turn) in turns.prefix(count).enumerated() {
+            lines.append("Step \(index + 1):")
+            if !turn.text.isEmpty { lines.append("  The agent wrote: " + Self.clip(turn.text, 600)) }
+            for call in turn.calls {
+                let args = (try? JSONSerialization.data(withJSONObject: call.args, options: [.sortedKeys])).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                lines.append("  Action: \(call.name) \(Self.clip(args, 400))")
+            }
+            for result in turn.results {
+                lines.append("  Result of \(result.call.name)\(result.outcome.isError ? " (error)" : ""): " + Self.clip(result.outcome.text.replacingOccurrences(of: "\n", with: " "), 600))
+            }
+            if !turn.note.isEmpty { lines.append("  Note: " + Self.clip(turn.note.replacingOccurrences(of: "\n", with: " "), 600)) }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// Forgets every effort change the results carry (part BA): the model refused one, so none is sent again.
+    package mutating func clearEffort() {
+        for turn in turns.indices {
+            for result in turns[turn].results.indices { turns[turn].results[result].effort = nil }
+        }
+    }
+
+    /// The last effort level in the oldest `count` turns, which a compaction must not lose: it goes to the first turn that stays.
+    private mutating func carryEffort(from count: Int) {
+        guard let level = turns.prefix(count).flatMap(\.results).compactMap(\.effort).last, turns.count > count,
+              let index = turns[count...].firstIndex(where: { !$0.results.isEmpty }),
+              turns[index].results.last?.effort == nil else { return }
+        turns[index].results[turns[index].results.count - 1].effort = level
+    }
+
+    /// Replaces the oldest `count` turns, and the earlier summary and progress lines, with `summary`. The turns after them are kept as
+    /// they are, so the messages after the compaction point are byte-identical to what they were.
+    package mutating func compact(summary: String, oldest count: Int) {
+        guard count > 0, count <= turns.count else { return }
+        carryEffort(from: count)
+        turns.removeFirst(count)
+        progress.removeAll()
+        self.summary = summary.trimmingCharacters(in: .whitespacesAndNewlines)
+        compacted = true
+    }
+
+    /// The fallback when no summary could be written: the oldest `count` turns become the shortened lines of the progress note, and the
+    /// list of parts is repeated as its last line.
+    package mutating func foldToProgress(oldest count: Int, steps: String? = nil) {
+        guard count > 0, count <= turns.count else { return }
+        carryEffort(from: count)
+        fold(oldest: count)
         if let steps { setStepsNote(steps) }
-        if estimate(system: system, tools: tools) > Self.hardLimit { clipRemaining(system: system, tools: tools) }
-        return true
+        compacted = true
     }
 
     private static func clip(_ text: String, _ limit: Int) -> String {
         guard text.count > limit else { return text }
         return String(text.prefix(limit)) + "\u{2026} (cut)"
-    }
-
-    /// Drops the trees, pictures and long result texts of every turn but the newest `freshTurns`. Sentences the user said stay.
-    private mutating func dropOldScreens() {
-        firstScreen = nil
-        for index in turns.indices.dropLast(Self.freshTurns) {
-            turns[index].tree = nil
-            turns[index].image = nil
-            for r in turns[index].results.indices {
-                var outcome = turns[index].results[r].outcome
-                // A picture the model asked for is in the result, and it is dropped like the automatic one.
-                outcome.image = nil
-                let name = turns[index].results[r].call.name
-                if Self.treeTools.contains(name), outcome.text.count > 80 {
-                    outcome.text = "(the text of this result was dropped to save space)"
-                } else {
-                    outcome.text = Self.clip(outcome.text, Self.answerTools.contains(name) ? Self.answerLimit : Self.resultLimit)
-                }
-                turns[index].results[r].outcome = outcome
-            }
-        }
     }
 
     /// Turns the oldest `count` turns into lines of the progress note: what ran, and what the user said. A turn goes whole, with all of
@@ -152,7 +155,7 @@ package struct DesktopHistory {
             let failed = turn.results.filter { $0.outcome.isError }.count
             if failed > 0 { line += " (\(failed) failed)" }
             progress.append(line)
-            let said = Self.spokenSentences(turn.spoken)
+            let said = Self.spokenSentences(turn.note)
             if !said.isEmpty { progress.append("  The user said: " + said) }
             if let answer = turn.results.first(where: { Self.answerTools.contains($0.call.name) && !$0.outcome.isError }) {
                 progress.append("  Answer: " + Self.clip(answer.outcome.text.replacingOccurrences(of: "\n", with: " "), 300))
@@ -169,22 +172,6 @@ package struct DesktopHistory {
         progress.append("Steps now:\n" + steps)
     }
 
-    /// Last resort: the screens and results that are left are cut shorter.
-    private mutating func clipRemaining(system: String, tools: [DesktopToolDef]) {
-        for index in turns.indices {
-            if let tree = turns[index].tree { turns[index].tree = Self.clip(tree, 6_000) }
-            for r in turns[index].results.indices {
-                turns[index].results[r].outcome.text = Self.clip(turns[index].results[r].outcome.text, 300)
-            }
-        }
-        if let first = firstScreen { firstScreen = Self.clip(first, 3_000) }
-        while estimate(system: system, tools: tools) > Self.hardLimit, turns.count > Self.freshTurns { fold(oldest: 1) }
-        // Pictures last, since the model asked for them. The newest turn keeps its own.
-        if estimate(system: system, tools: tools) > Self.hardLimit {
-            for index in turns.indices.dropLast() { turns[index].image = nil }
-        }
-    }
-
     /// The part of `spoken` (the note the loop wrote) that holds the user's words, without the surrounding instructions.
     private static func spokenSentences(_ spoken: String) -> String {
         guard let range = spoken.range(of: "The user said while you were working: ") else { return "" }
@@ -199,9 +186,10 @@ package struct DesktopHistory {
         switch call.name {
         case "open_app": return "open_app " + (call.args["name"] as? String ?? "")
         case "open_url": return "open_url " + DesktopStepTitle.host(of: call.args["url"] as? String ?? "")
-        case "key": return "key " + (call.args["combo"] as? String ?? "")
+        case "key": return "key " + DesktopKeyList.combos(of: call).joined(separator: " ")
+        case "system_key": return "system_key " + (call.args["name"] as? String ?? "") + (DesktopToolCall.int(call.args["count"]).map { " x\($0)" } ?? "")
         case "scroll": return "scroll " + (call.args["direction"] as? String ?? "")
-        case "steps", "done", "wait", "screenshot", "capture": return call.name
+        case "steps", "update_task", "done", "wait", "screenshot", "capture": return call.name
         default:
             if let id = call.elementID { return "\(call.name) [\(id)]" }
             return call.name

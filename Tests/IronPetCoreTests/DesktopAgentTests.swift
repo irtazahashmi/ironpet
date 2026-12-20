@@ -5,6 +5,20 @@ import XCTest
 @MainActor
 final class FakeScreen: DesktopScreen {
     var unavailable: String?
+    /// The scroll areas of the front window and whether text went into a search field (CHANGE54).
+    var scrollAreas: [DesktopEndGuard.ScrollArea] = []
+    var typedIntoSearch = false
+    /// CHANGE55: whether the field the last edit went into is still on screen and may hold an uncommitted value, and what the agent asked.
+    var windowChange: Bool?
+    func windowChanged(first: DesktopPixelPrint?, last: DesktopPixelPrint?) async -> Bool? { windowChange }
+    var openEditOpen = false
+    var openEditAsked: [Int?] = []
+    var openEditCause = ""
+    var openEditNote = ""
+    var frontNote = ""
+    func frontAppNote() async -> String { frontNote }
+    func openEditStillOpen(id: Int?) async -> Bool { openEditAsked.append(id); return openEditOpen }
+    func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea] { scrollAreas }
     var apps: Set<String> = ["safari"]
     var tree = "Frontmost app: Chrome\n[1] button \"Submit review\"\n[2] button \"Cancel\"\n[3] passwordfield"
     var labels: [Int: String] = [1: "Submit review", 2: "Cancel"]
@@ -26,26 +40,67 @@ final class FakeScreen: DesktopScreen {
 
     func appExists(_ name: String) -> Bool { apps.contains(name.lowercased()) }
     func reset() { resets += 1 }
+    /// How often a redirect asked for the working region to go (part AY).
+    var regionClears = 0
+    func clearWorkingRegion() { regionClears += 1 }
     var mouseTaken = 0
     func userTookMouse() { mouseTaken += 1 }
     /// Replaces the tree, for a window the privacy rules refuse.
     var treeOverride: DesktopTree?
-    func readTree() async -> DesktopTree { reads += 1; return treeOverride ?? DesktopTree(text: tree, count: 3) }
+    /// Part AM: a hook that replaces a read, a settle, a screen block or a front state, so a test can make one never return.
+    var treeHook: (() async -> DesktopTree)?
+    var settleHook: (() async -> DesktopSettle.Result)?
+    var frontStateHook: (() async -> DesktopStepChange.State)?
+    var screenBlockHook: (() async -> DesktopScreenBlock)?
+    var performHook: ((DesktopToolCall) async -> Void)?
+    func readTree() async -> DesktopTree {
+        reads += 1
+        if let treeHook { return await treeHook() }
+        return treeOverride ?? DesktopTree(text: tree, count: 3)
+    }
     /// What a handed-over request carries, and what it asked for.
     var handover: DesktopHandoverContext?
     var handoverAsked: [DesktopHandoverWith] = []
     func handoverContext(with: DesktopHandoverWith) async -> DesktopHandoverContext? { handoverAsked.append(with); return handover }
     var recordingCancels = 0
     func cancelRecording() { recordingCancels += 1 }
-    /// What each text read returns, in order. The last one repeats.
-    var textReads: [DesktopLines?] = []
-    var textReadCount = 0
-    var onTextRead: (() -> Void)?
-    func readLines(app: String?) async -> DesktopLines? {
-        defer { textReadCount += 1 }
-        onTextRead?()
-        guard !textReads.isEmpty else { return nil }
-        return textReads[min(textReadCount, textReads.count - 1)]
+    /// What each change read returns, in order. The last one repeats.
+    var changeReads: [DesktopChangeSnapshot?] = []
+    var changeReadCount = 0
+    var onChangeRead: (() -> Void)?
+    func readChange() async -> DesktopChangeSnapshot? {
+        defer { changeReadCount += 1 }
+        onChangeRead?()
+        guard !changeReads.isEmpty else { return nil }
+        return changeReads[min(changeReadCount, changeReads.count - 1)]
+    }
+    /// What the settle after a turn returns, how often it ran, and the screens the loop took.
+    var settleResult = DesktopSettle.Result(outcome: .noSource, first: nil, last: nil, elapsed: 0)
+    var settles = 0
+    var screenBlocks: [DesktopSettle.Outcome?] = []
+    var picture: DesktopPicture?
+    /// The image limit and the tiles setting the loop set before each screen (part AZ).
+    var pictureLimits: [(limit: DesktopImageLimit, tiles: Bool)] = []
+    func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool) { pictureLimits.append((limit, tiles)) }
+    var state = DesktopStepChange.State(app: "Chrome", window: "Reviews", lines: [])
+    func settle(stopped: @escaping () -> Bool) async -> DesktopSettle.Result {
+        settles += 1
+        events?.list.append("settle")
+        if let settleHook { return await settleHook() }
+        return settleResult
+    }
+    func screenBlock(after: DesktopSettle.Outcome?, tree: DesktopTree) async -> DesktopScreenBlock {
+        screenBlocks.append(after)
+        events?.list.append("screen")
+        if let screenBlockHook { return await screenBlockHook() }
+        return DesktopScreenBlock(text: (after == nil ? "Screen:\n" : "New screen:\n") + tree.shown, picture: picture)
+    }
+    func frontState(tree: DesktopTree, print: DesktopPixelPrint?) async -> DesktopStepChange.State {
+        if let frontStateHook { return await frontStateHook() }
+        var out = state
+        out.lines = tree.shown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        out.print = print
+        return out
     }
     func target(of call: DesktopToolCall) async -> DesktopTarget {
         let id = call.elementID ?? 0
@@ -58,6 +113,7 @@ final class FakeScreen: DesktopScreen {
         events?.list.append("perform \(call.name)")
         performed.append(call)
         during?(call)
+        if let performHook { await performHook(call) }
         if let question = screenAsks, !(await ask(question)) {
             return DesktopToolResult(text: "error: the user declined", isError: true, declined: true)
         }
@@ -70,13 +126,16 @@ final class FakeProvider: DesktopModelProvider, @unchecked Sendable {
     var name = "Fake model"
     var script: [[DesktopToolCall]]
     private(set) var histories: [[DesktopMessage]] = []
+    /// The screen block each request carried.
+    private(set) var screens: [DesktopScreenBlock] = []
 
     init(_ script: [[DesktopToolCall]]) { self.script = script }
 
-    func turn(history: [DesktopMessage], system: String, tools: [DesktopToolDef],
+    func turn(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef],
               run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
         let index = histories.count
         histories.append(history)
+        screens.append(screen)
         var calls = index < script.count ? script[index] : []
         for number in calls.indices {
             calls[number].id = "turn\(index)-\(number)"
@@ -92,6 +151,7 @@ final class DesktopAgentTests: XCTestCase {
     var agent: DesktopAgent!
     var provider: FakeProvider?
     var logged: [String] = []
+    var stepLines: [String] = []
     var markers: [DesktopPoint?] = []
     var questions: [String] = []
     var answers: [Bool] = []
@@ -103,7 +163,7 @@ final class DesktopAgentTests: XCTestCase {
         screen.events = events
         agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { [unowned self] in screen.appExists($0) }))
         agent.makeProvider = { [unowned self] in provider }
-        agent.writeLog = { [unowned self] in logged.append($0) }
+        agent.writeLog = { [unowned self] in if $0.hasPrefix("Step ") { stepLines.append($0) } else { logged.append($0) } }
         agent.showMarker = { [unowned self] point in markers.append(point); if point != nil { events.list.append("marker") } }
         agent.confirm = { [unowned self] question in
             questions.append(question)
@@ -124,9 +184,9 @@ final class DesktopAgentTests: XCTestCase {
     func testScrollDownRunsWithNoModelCallAndLogsATable() async {
         agent.makeProvider = { XCTFail("the fast path must not ask for a model"); return nil }
         let result = await run("scroll down")
-        XCTAssertEqual(result, DesktopAgentResult(kind: .done, path: "fast path, no model call", summary: "Done.", actions: ["scroll"]))
+        XCTAssertEqual(result, DesktopAgentResult(kind: .done, path: "fast path, no model call", summary: "Scrolled down.", actions: ["scroll"]))
         XCTAssertEqual(screen.performed.map(\.name), ["scroll"])
-        XCTAssertEqual(screen.reads, 0, "no tree is read for a fast path")
+        XCTAssertEqual(screen.reads, 2, "the check reads the screen before and after, and no model is asked")
         let table = try? XCTUnwrap(logged.first)
         XCTAssertEqual(logged.count, 1)
         for expected in ["fast path, no model call", "action scroll", "fake", "total (from shortcut)"] {
@@ -166,6 +226,19 @@ final class DesktopAgentTests: XCTestCase {
 
     // MARK: Model path
 
+    /// Part R: one step line per model turn goes to the log and to the request's activity entry, in order.
+    func testEveryModelTurnWritesOneStepLineToTheLogAndTheActivity() async {
+        provider = FakeProvider([[call("press", ["id": 2])], [done("Cancelled the dialog.")]])
+        _ = await run("close the dialog")
+        XCTAssertEqual(stepLines.count, 2, "two model turns, two lines: \(stepLines)")
+        XCTAssertTrue(stepLines[0].hasPrefix("Step 1: first byte not reported, first token not reported, stream not reported, model "), stepLines[0])
+        XCTAssertTrue(stepLines[1].hasPrefix("Step 2: "), stepLines[1])
+        XCTAssertTrue(stepLines[0].hasSuffix("tokens not reported"), "the fake provider reports no tokens: \(stepLines[0])")
+        let steps = agent.activity.entries(at: Date()).first?.steps.map(\.line)
+        XCTAssertEqual(steps, stepLines, "the Helper log has the same lines")
+        XCTAssertFalse(stepLines.joined().contains("close the dialog"), "no words in the step lines")
+    }
+
     func testEachCallRunsAsItArrivesAndTheNextTurnSeesTheNewScreen() async {
         provider = FakeProvider([[call("press", ["id": 2])], [done("Cancelled the dialog.")]])
         let result = await run("close the dialog")
@@ -173,19 +246,52 @@ final class DesktopAgentTests: XCTestCase {
         XCTAssertEqual(screen.performed.map(\.name), ["press"])
         guard let second = provider?.histories.last, second.count == 3 else { return XCTFail("history is \(String(describing: provider?.histories.last))") }
         guard case .user(let first) = second[0] else { return XCTFail("first message is the request") }
-        XCTAssertTrue(first.contains("Request: close the dialog") && first.contains("Submit review"), first)
-        guard case .assistant(_, let calls) = second[1], case .results(let results, let after, _) = second[2] else { return XCTFail("shape") }
+        XCTAssertTrue(first.contains("Request: close the dialog"), first)
+        XCTAssertTrue(provider?.screens.first?.text.contains("Submit review") == true, "the first tree is the first screen block")
+        guard case .assistant(_, let calls, _) = second[1], case .results(let results, _) = second[2] else { return XCTFail("shape") }
         XCTAssertEqual(calls.map(\.name), ["press"])
         XCTAssertEqual(results.map(\.call.id), ["turn0-0"])
-        XCTAssertTrue(after.contains("Frontmost app"))
+        XCTAssertTrue(provider?.screens.last?.text.contains("Frontmost app") == true)
         let table = logged.first ?? ""
         for expected in ["tree read", "model → 1st action (turn 1)", "action press", "model turn 1 headers", "total (from shortcut)", "Fake model"] {
             XCTAssertTrue(table.contains(expected), "\(expected) in \(table)")
         }
     }
 
+    // S133: five acting turns. The stored history is text and append-only, and the screen goes with each request separately.
+    func testTheStoredHistoryIsTextAndAppendOnlyAndTheScreenIsPassedSeparately() async {
+        provider = FakeProvider([[call("press", ["id": 2])], [call("scroll", ["direction": "down"])], [call("press", ["id": 2])], [call("scroll", ["direction": "up"])],
+                                 [call("press", ["id": 2])], [done("Finished.")]])
+        var n = 0
+        screen.during = { [unowned self] _ in n += 1; screen.tree = screen.tree + "\nline \(n)" }
+        screen.result = { call in call.name == "screenshot" ? DesktopToolResult(text: "shot", image: Data([1])) : DesktopToolResult(text: "ok") }
+        _ = await run("press it five times")
+        let histories = provider?.histories ?? []
+        XCTAssertGreaterThanOrEqual(histories.count, 6)
+        func text(_ message: DesktopMessage) -> String {
+            switch message {
+            case .user(let text): return text
+            case .assistant(let text, let calls, _): return text + calls.map { $0.id + $0.name }.joined()
+            case .results(let list, let note): return list.map { $0.call.id + $0.outcome.text }.joined() + note
+            }
+        }
+        for (index, history) in histories.enumerated() {
+            let joined = history.map(text).joined(separator: "\n")
+            XCTAssertFalse(joined.contains("New screen"), "request \(index)")
+            XCTAssertFalse(joined.contains("Screen:"), "request \(index)")
+            for message in history { if case .results(let list, _) = message { XCTAssertTrue(list.allSatisfy { $0.outcome.image == nil }) } }
+            if index > 0 {
+                let before = histories[index - 1].map(text)
+                XCTAssertEqual(Array(history.map(text).prefix(before.count)), before, "request \(index) starts with request \(index - 1)")
+            }
+        }
+        XCTAssertEqual(provider?.screens.count, histories.count)
+        XCTAssertTrue(provider?.screens.allSatisfy { !$0.text.isEmpty } == true)
+    }
+
     func testCallsAfterDoneAreSkipped() async {
-        provider = FakeProvider([[call("press", ["id": 2]), done(), call("press", ["id": 2])]])
+        // The first done is held once so the model can check the press; the calls after it in its turn are skipped.
+        provider = FakeProvider([[call("press", ["id": 2]), done(), call("press", ["id": 2])], [done()]])
         let result = await run("close it")
         XCTAssertEqual(result.summary, "Finished.")
         XCTAssertEqual(screen.performed.count, 1)
@@ -197,21 +303,18 @@ final class DesktopAgentTests: XCTestCase {
         provider = FakeProvider([[broken], [done()]])
         _ = await run("press it")
         XCTAssertTrue(screen.performed.isEmpty)
-        guard case .results(let results, _, _)? = provider?.histories.last?.last else { return XCTFail("no results") }
+        guard case .results(let results, _)? = provider?.histories.last?.last else { return XCTFail("no results") }
         XCTAssertTrue(results[0].outcome.isError)
     }
 
-    func testTheLoopStopsAfterOneHundredTwentyTurns() async {
-        // Each turn scrolls by another amount and the tree changes, so the progress check never stops it before the turn limit.
-        agent.turnStep = 1_000 // a provider that reports no tokens would be asked at 60 turns, which another test covers
-        provider = FakeProvider((0..<150).map { [call("scroll", ["direction": "down", "amount": Double($0 + 1)])] })
+    /// S158: no turn limit. Each turn scrolls by another amount and the tree changes, so the progress check never stops it.
+    func testTheLoopHasNoTurnLimit() async {
+        provider = FakeProvider((0..<500).map { [call("scroll", ["direction": "down", "amount": Double($0 + 1)])] } + [[done()]])
         var scrolls = 0
         screen.during = { [unowned self] _ in scrolls += 1; screen.tree = "Frontmost app: Chrome\n[1] button \"Submit review\"\nscrolled \(scrolls)" }
-        let result = await run("loop forever")
-        XCTAssertEqual(result.kind, .failed)
-        XCTAssertEqual(provider?.histories.count, 120)
-        XCTAssertTrue(result.resumable)
-        XCTAssertTrue(result.summary.contains("120 steps") && result.summary.contains("continue"), result.summary)
+        let result = await run("loop for a long time")
+        XCTAssertEqual(result.kind, .done)
+        XCTAssertEqual(provider?.histories.count, 501, "the request was still running at turn 500")
     }
 
     // MARK: Confirmation (S2)
@@ -221,7 +324,7 @@ final class DesktopAgentTests: XCTestCase {
         answers = [true]
         let result = await run("submit the review")
         XCTAssertEqual(result.kind, .done)
-        XCTAssertEqual(events.list, ["marker", "ask", "perform press"], "the marker comes first, the action only after the answer")
+        XCTAssertEqual(events.list.filter { $0 != "screen" && $0 != "settle" }, ["marker", "ask", "perform press"], "the marker comes first, the action only after the answer")
         XCTAssertEqual(questions, ["Press \"Submit review\"?"])
         XCTAssertTrue(logged[0].contains("confirm"))
     }
@@ -359,7 +462,7 @@ final class DesktopAgentTests: XCTestCase {
         let stroke = try XCTUnwrap(try? DesktopKeys.parse("cmd+tab").get())
         screen.during = { [unowned self] _ in
             guard screen.performed.count == 1 else { return }
-            for event in DesktopSystemKeys.sequence(for: stroke) { agent.receive(.key(code: event.keyCode), userData: event.marker) }
+            for event in DesktopKeySequence.events(for: stroke) { agent.receive(.key(code: event.keyCode), userData: event.marker) }
             states.append(agent.state)
             agent.receive(.key(code: 0)) // the user's own key
         }
@@ -463,24 +566,35 @@ final class DesktopAgentTests: XCTestCase {
 
     // MARK: Screenshots
 
-    func testBlindActionsAreLimitedToThreeAndFollowedByAScreenshot() async {
+    /// S145: the first request carries a screen with no settle, a turn with calls settles once (not once per call) and gets a fresh
+    /// screen, a turn of only reads gets a screen without a settle, and no screenshot is taken for any of it.
+    func testEveryRequestEndsWithTheCurrentScreenAndNoScreenshotIsTaken() async {
         let click = call("click_at", ["x": 5, "y": 5])
-        provider = FakeProvider([[click, click, click, click], [done()]])
-        screen.result = { call in call.name == "screenshot" ? DesktopToolResult(text: "shot", image: Data([1]), how: "10x10") : DesktopToolResult(text: "ok", how: "click") }
+        provider = FakeProvider([[click, click, click, click], [call("read_window")], [done()]])
+        screen.settleResult = DesktopSettle.Result(outcome: .settled(after: 0.45), first: nil, last: nil, elapsed: 0.45)
         _ = await run("click around")
-        XCTAssertEqual(screen.performed.map(\.name), ["click_at", "click_at", "click_at", "screenshot"], "the fourth click is refused, then the owed screenshot")
-        guard case .results(let results, _, let image)? = provider?.histories.last?.last else { return XCTFail("no results") }
-        XCTAssertTrue(results[3].outcome.isError)
-        XCTAssertEqual(image, Data([1]))
+        XCTAssertEqual(screen.performed.map(\.name), ["click_at", "click_at", "click_at", "click_at", "read_window"], "no blind limit and no screenshot")
+        XCTAssertEqual(screen.settles, 1, "one settle for the turn of four clicks, none for the read")
+        XCTAssertEqual(screen.screenBlocks.count, 3, "the first request, after the clicks, after the read")
+        XCTAssertNil(screen.screenBlocks[0], "the first screen has no settle")
+        XCTAssertEqual(screen.screenBlocks[1], .settled(after: 0.45))
+        XCTAssertNil(screen.screenBlocks[2], "a turn of reads has nothing to settle")
+        XCTAssertEqual(provider?.screens.count, 3)
+        XCTAssertTrue(provider?.screens.first?.text.contains("\nScreen:") == true, "the clock line comes first")
     }
 
-    func testAtMostAsManyScreenshotsAsTheTurnLimit() async {
-        // Old pictures are dropped from the history, so the turn limit is the only picture limit.
-        agent.maxTurns = 8
+    func testTheLastResultOfATurnCarriesTheChangeLine() async {
+        provider = FakeProvider([[call("press", ["id": 2])], [done()]])
+        _ = await run("press it")
+        guard case .results(let results, _)? = provider?.histories.last?.last(where: { if case .results = $0 { return true } else { return false } }) else { return XCTFail("no results") }
+        XCTAssertTrue(results.last?.outcome.text.contains("Nothing on the screen changed.") == true, results.last?.outcome.text ?? "")
+    }
+
+    func testNoScreenshotCallIsRefusedForACount() async {
         let shot = call("screenshot")
         provider = FakeProvider([Array(repeating: shot, count: 9), [done()]])
         screen.result = { call in call.name == "screenshot" ? DesktopToolResult(text: "shot", image: Data([1])) : DesktopToolResult(text: "ok") }
         _ = await run("look")
-        XCTAssertEqual(screen.performed.filter { $0.name == "screenshot" }.count, 8)
+        XCTAssertEqual(screen.performed.filter { $0.name == "screenshot" }.count, 9)
     }
 }

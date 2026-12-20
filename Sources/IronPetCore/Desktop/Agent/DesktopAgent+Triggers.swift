@@ -21,6 +21,13 @@ extension DesktopAgent {
         return (DesktopTriggerEvent(.phrase(phrase), at: now()), false)
     }
 
+    /// Whether a rule has this sentence as its phrase. Unlike `triggerEvent(for:)` it changes nothing.
+    func hasPhraseRule(_ transcript: String) -> Bool {
+        guard modeOn(), let store = triggers else { return false }
+        let phrase = DesktopFastPath.normalize(transcript)
+        return !phrase.isEmpty && store.hasEnabledRule(for: .phrase(phrase))
+    }
+
     /// Starts the rule an event names, or nil when nothing starts. An event while a request runs, a question waits or the last rule
     /// fired less than a second ago does nothing, and one during a sending rule's wait cancels it. Sound events come in here.
     @discardableResult

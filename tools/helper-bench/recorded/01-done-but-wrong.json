@@ -1,0 +1,11 @@
+{
+ "expect": "fail",
+ "observed": {
+  "fixture": {
+   "lastClick": "Red"
+  },
+  "helper_done": true,
+  "helper_outcome": "done"
+ },
+ "task": 1
+}

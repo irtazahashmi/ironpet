@@ -151,6 +151,23 @@ final class DesktopFollowUpTests: XCTestCase {
         XCTAssertEqual(sentences, ["stop that open Calendar instead"], "the whole sentence follows, so the rest can run")
     }
 
+    // S476: part AU, nothing running means "stop" and "wait" are ordinary words
+    func testNoEarlyCatchWhileNothingRuns() async {
+        makeListener { seconds in seconds < 0.3 ? "stop" : seconds < 0.6 ? "stop the" : "stop the music" }
+        listener.taskRunning = { false }
+        await feed(1.0, speech: true)
+        XCTAssertTrue(early.isEmpty, "idle: \(early)")
+        await feed(1.2, speech: false)
+        XCTAssertEqual(sentences, ["stop the music"])
+    }
+
+    func testTheEarlyCatchStillFiresWhileATaskRuns() async {
+        makeListener { seconds in seconds < 0.3 ? "wait" : seconds < 0.6 ? "wait a" : "wait a moment" }
+        listener.taskRunning = { true }
+        await feed(1.0, speech: true)
+        XCTAssertEqual(early.count, 1)
+    }
+
     func testTheOnlyRespondToMyVoiceHookCanRefuseASentence() async {
         makeListener { _ in "use the second one" }
         listener.accepts = { _ in false }
@@ -173,7 +190,7 @@ final class DesktopFollowUpTests: XCTestCase {
         agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { _ in false }))
         provider = FakeProvider(script)
         agent.makeProvider = { [unowned self] in provider }
-        agent.writeLog = { [unowned self] in logged.append($0) }
+        agent.writeLog = { [unowned self] in if !$0.hasPrefix("Step ") { logged.append($0) } }
         agent.sleeper = { _ in await Task.yield() }
     }
 
@@ -183,17 +200,17 @@ final class DesktopFollowUpTests: XCTestCase {
         guard let last = provider.histories[index].last else { return "" }
         switch last {
         case .user(let text): return text
-        case .results(let results, let screen, _): return results.map(\.outcome.text).joined(separator: "\n") + "\n" + screen
-        case .assistant(let text, _): return text
+        case .results(let results, let note): return results.map(\.outcome.text).joined(separator: "\n") + "\n" + note + "\n" + provider.screens[index].text
+        case .assistant(let text, _, _): return text
         }
     }
 
     func testASentenceMidTaskReachesTheModelsNextMessageAndDoesNotCancel() async {
-        makeAgent([[call("press", ["id": 2])], [call("press", ["id": 2]), call("done")]])
+        makeAgent([[call("press", ["id": 2])], [call("press", ["id": 2])], [call("done")]])
         screen.during = { [unowned self] _ in if screen.performed.count == 1 { XCTAssertEqual(agent.hear("actually use the second one"), .queued) } }
         let result = await run()
         XCTAssertEqual(result.kind, .done)
-        XCTAssertEqual(provider.histories.count, 2, "the same run went on")
+        XCTAssertEqual(provider.histories.count, 3, "the same run went on")
         let seen = lastMessageText(1)
         XCTAssertTrue(seen.contains("The user said while you were working"), seen)
         XCTAssertTrue(seen.contains("actually use the second one"), seen)
@@ -332,11 +349,13 @@ final class DesktopFollowUpTests: XCTestCase {
         _ = await task?.value
     }
 
-    func testWithNothingRunningASentenceIsANewRequestAndStopIsNothing() async {
+    /// Part AU: with nothing running, a stop word is not an interrupt. The whole sentence is a request, and only a lone "wait" is ignored.
+    func testWithNothingRunningASentenceIsANewRequestAndALoneWaitIsNothing() async {
         makeAgent([])
         XCTAssertEqual(agent.hear("open Calendar"), .request("open Calendar"))
-        XCTAssertEqual(agent.hear("stop"), .ignored)
-        XCTAssertEqual(agent.hear("stop, open Mail"), .request("open Mail"))
+        XCTAssertEqual(agent.hear("stop"), .request("stop"))
+        XCTAssertEqual(agent.hear("wait"), .ignored)
+        XCTAssertEqual(agent.hear("stop, open Mail"), .request("stop, open Mail"))
         XCTAssertEqual(agent.hear("Thank you."), .ignored)
     }
 

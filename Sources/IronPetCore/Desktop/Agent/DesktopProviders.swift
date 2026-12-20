@@ -4,7 +4,7 @@ import Foundation
 package enum DesktopAgentProvider: String, Codable, CaseIterable, Identifiable, Sendable {
     /// The Anthropic Messages API with the key picked in Settings (the built-in agent's key when none is picked).
     case anthropic
-    /// OpenAI Chat Completions with the OpenAI key from the same place.
+    /// The OpenAI Responses API with the OpenAI key from the same place.
     case openai
     /// The ChatGPT plan, through the Codex CLI the user signed in to with `codex login`.
     case chatgpt
@@ -58,18 +58,19 @@ package struct DesktopProviders: Sendable {
 
     package func resolve(_ settings: Config.DesktopControl) -> Choice {
         let model = settings.effectiveAgentModel
+        let effort = min(settings.agentEffort, settings.agentEffortMax)
         switch settings.agentProvider {
         case .anthropic:
             guard hasKey(.anthropic) else { return .missing(Self.missingAnthropicKey) }
             let keys = keys
-            return .ready(AnthropicDesktopProvider(model: model, key: { keys.desktopKey(.anthropic) }, transport: transport, reporter: DesktopUsageReporter.live))
+            return .ready(AnthropicDesktopProvider(model: model, key: { keys.desktopKey(.anthropic) }, transport: transport, reporter: DesktopUsageReporter.live, effort: effort))
         case .openai:
             guard hasKey(.openai) else { return .missing(Self.missingOpenAIKey) }
             let keys = keys
-            return .ready(OpenAIDesktopProvider(model: model, key: { keys.desktopKey(.openai) }, transport: transport, reporter: DesktopUsageReporter.live))
+            return .ready(OpenAIDesktopProvider(model: model, key: { keys.desktopKey(.openai) }, transport: transport, reporter: DesktopUsageReporter.live, effort: effort))
         case .chatgpt:
             guard let codex, codex.isInstalled else { return .missing(Self.missingCodex) }
-            return .ready(CodexDesktopProvider(model: model, server: codex, reporter: DesktopUsageReporter.live))
+            return .ready(CodexDesktopProvider(model: model, server: codex, reporter: DesktopUsageReporter.live, effort: effort))
         }
     }
 

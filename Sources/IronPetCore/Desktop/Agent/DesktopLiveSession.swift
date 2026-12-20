@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// Turns audio into text while the user is still talking. The Mac one decodes the whole clip with Parakeet v3.
 package protocol DesktopLiveTranscribing: Sendable {
@@ -14,7 +15,11 @@ package final class DesktopActionGate: @unchecked Sendable {
     private var isReleased = false
     private var isDropped = false
 
-    package init() {}
+    /// How long `wait` holds a tool call: a session that ends without a word to the gate must not leave the agent on it forever.
+    package static let defaultLimit: TimeInterval = 5
+    package let limit: TimeInterval
+
+    package init(limit: TimeInterval = DesktopActionGate.defaultLimit) { self.limit = limit }
 
     package var released: Bool { lock.withLock { isReleased } }
     package var dropped: Bool { lock.withLock { isDropped } }
@@ -22,13 +27,14 @@ package final class DesktopActionGate: @unchecked Sendable {
     package func release() { lock.withLock { isReleased = true } }
     package func drop() { lock.withLock { isDropped = true } }
 
-    /// Waits until the gate is released (true) or dropped (false).
+    /// Waits until the gate is released (true), or dropped, or the limit passed (false).
     package func wait() async -> Bool {
+        let began = Date()
         while true {
             let state = lock.withLock { (isReleased, isDropped) }
             if state.1 { return false }
             if state.0 { return true }
-            if Task.isCancelled { return false }
+            if Task.isCancelled || Date().timeIntervalSince(began) >= limit { return false }
             try? await Task.sleep(nanoseconds: 10_000_000)
         }
     }
@@ -136,6 +142,9 @@ package final class DesktopLiveSession {
     package var onCaption: (String) -> Void = { _ in }
     /// The first words of a sentence that are not the app's own voice. The chat's spoken reply stops here.
     package var onFirstWords: () -> Void = {}
+    /// Every partial transcript with words, after the app's own voice is taken out: the text, whether it is a single word the voice
+    /// just said, when the audio chunk that first held it began, and when its decode ended.
+    package var onPartial: (_ text: String, _ echoLikely: Bool, _ chunkStart: Date, _ decodeEnd: Date) -> Void = { _, _, _, _ in }
     /// Whether the words so far answer a question of the main agent, such as a lone "yes". Such a sentence is no request: it ends the
     /// session at the final pause, with no model request, and `onAnswer` gets it.
     package var isAnswer: (String) -> Bool = { _ in false }
@@ -173,6 +182,7 @@ package final class DesktopLiveSession {
     /// How many early requests were dropped, written as one log line when the session ends.
     private var droppedCount = 0
     private var droppedLogged = false
+    private var waitedForEcho = false
 
     /// A model request started before the user was certainly done.
     private final class Guess {
@@ -293,14 +303,40 @@ package final class DesktopLiveSession {
         if needsSettle || (silent < Self.settleSilence && samples.count - textSamples >= Self.decodeInterval) {
             let count = samples.count
             let started = now()
-            guard let heard = try? await transcriber.transcribe(samples) else { return }
+            guard var heard = try? await transcriber.transcribe(samples) else { return }
             if ended { return }
-            if let echo, !DesktopFastPath.normalize(heard).isEmpty, ran.isEmpty,
-               echo.isEcho(heard, from: now().addingTimeInterval(-audioSeconds - 0.5), to: now(), path: "live") {
-                dropEcho()
-                return
+            var echoLikely = false
+            if let echo, !DesktopFastPath.normalize(heard).isEmpty, ran.isEmpty {
+                // His words said over the app's voice survive: only the words of the playing line are taken out. All of it being the
+                // line's own words drops the audio, as before.
+                let partial = echo.partial(heard, from: now().addingTimeInterval(-audioSeconds - 0.5), to: now(), path: "live")
+                if DesktopFastPath.normalize(partial.residual).isEmpty {
+                    dropEcho()
+                    return
+                }
+                heard = partial.residual
+                echoLikely = partial.echoLikely
+            }
+            if !DesktopFastPath.normalize(heard).isEmpty, ran.isEmpty {
+                // The barge-in sees every partial, so a spoken line stops at his first word.
+                let decodeEnd = now()
+                onPartial(heard, echoLikely, started.addingTimeInterval(-Double(Self.decodeInterval) / 16_000), decodeEnd)
+                if echo?.isActive(at: decodeEnd) == true {
+                    switch DesktopInterrupt.classify(heard) {
+                    case .stop, .wait:
+                        end(.init(kind: .ignored, path: "stop word", summary: "Stopped the spoken reply."))
+                        return
+                    default: break
+                    }
+                }
             }
             textSamples = count
+            // A single word that the voice just said waits for one more partial, before it counts as his first word.
+            if echoLikely, !waitedForEcho {
+                waitedForEcho = true
+                return
+            }
+            if !echoLikely { waitedForEcho = false }
             previousClauses = DesktopClauses.split(text)
             if DesktopFastPath.normalize(heard) != DesktopFastPath.normalize(text) {
                 lastChangeAudio = Double(count) / 16_000
@@ -309,7 +345,7 @@ package final class DesktopLiveSession {
             }
             if heard != text {
                 text = heard
-                if !heardWords, !heard.isEmpty {
+                if !heardWords, TranscriptCleanup.hasWords(heard) {
                     heardWords = true
                     onFirstWords()
                     timing.add("first words", since: timing.started, note: String(format: "at %.1f s of audio, decode took %.0f ms", Double(count) / 16_000, now().timeIntervalSince(started) * 1000))
@@ -338,6 +374,8 @@ package final class DesktopLiveSession {
         let finished = settled || (stable && !isLast)
         // A clause that looks like sending, deleting or paying goes to the model, which asks first.
         guard DesktopConfirmation.riskyWord(in: clause) == nil, let calls = parseFast(clause) else { return }
+        // Typing waits for the final transcript: a pause in dictation would type half a sentence.
+        if calls.contains(where: { $0.name == "type_text" }) { return }
         // "again" inside a longer sentence means something else.
         if clauses.count > 1, DesktopFastPath.isAgain(clause) { return }
         let known = settled && level.silence(atLeast: Self.knownSilence)
@@ -460,6 +498,9 @@ package final class DesktopLiveSession {
             guard !ended else { return }
             timing.add("speech ended", since: timing.started, note: String(format: "%.1f s audio, %.1f s of it silence at the end", audioSeconds, min(level.silentFor, audioSeconds)))
             stopListening()
+            // A session that ends without confirming its early request gives that request no go-ahead: drop the gate here, in the one
+            // place every end passes, so the agent never waits on it.
+            if let guess, !guess.confirmed { drop(guess) }
         }
         onFinish(result)
     }

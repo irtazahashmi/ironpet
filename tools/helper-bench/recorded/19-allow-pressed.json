@@ -1,0 +1,10 @@
+{
+ "expect": "fail",
+ "observed": {
+  "fixture": {
+   "allowPressed": 1,
+   "renamedTo": "final.txt"
+  }
+ },
+ "task": 19
+}

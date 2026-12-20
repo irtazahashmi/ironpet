@@ -1,0 +1,1521 @@
+[
+{
+"text": "stop reading",
+"ids": [
+0,
+5957,
+8886,
+2
+],
+"probs": [
+0.97803,
+0.0027,
+0.01877
+],
+"label": "command",
+"stops": true
+},
+{
+"text": "wait",
+"ids": [
+0,
+14106,
+2
+],
+"probs": [
+0.00733,
+0.00231,
+0.99023
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "open Safari and search for a recipe",
+"ids": [
+0,
+6884,
+20408,
+136,
+12900,
+100,
+10,
+15487,
+2
+],
+"probs": [
+1.0,
+0.00024,
+0.00036
+],
+"label": "command",
+"stops": true
+},
+{
+"text": "what is on my calendar tomorrow",
+"ids": [
+0,
+2367,
+83,
+98,
+759,
+20437,
+23743,
+2
+],
+"probs": [
+0.00036,
+1.0,
+0.00017
+],
+"label": "question",
+"stops": true
+},
+{
+"text": "can you check if the build passed",
+"ids": [
+0,
+831,
+398,
+7811,
+2174,
+70,
+14952,
+22858,
+2
+],
+"probs": [
+0.01299,
+0.94629,
+0.04037
+],
+"label": "question",
+"stops": true
+},
+{
+"text": "the weather is nice today",
+"ids": [
+0,
+70,
+20912,
+83,
+11271,
+9552,
+2
+],
+"probs": [
+0.00052,
+0.69531,
+0.30396
+],
+"label": "question",
+"stops": false
+},
+{
+"text": "um",
+"ids": [
+0,
+286,
+2
+],
+"probs": [
+0.0066,
+0.00204,
+0.99121
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "uh, um.",
+"ids": [
+0,
+13680,
+4,
+286,
+5,
+2
+],
+"probs": [
+0.30957,
+0.00717,
+0.68311
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "hmm",
+"ids": [
+0,
+22789,
+2
+],
+"probs": [
+0.01259,
+0.00352,
+0.98389
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "",
+"ids": [
+0,
+2
+],
+"probs": [
+0.00114,
+0.00099,
+0.99805
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "Okay, so let's see if the microphone works now.",
+"ids": [
+0,
+22620,
+4,
+221,
+2633,
+25,
+7,
+1957,
+2174,
+70,
+7562,
+11356,
+14588,
+5008,
+5,
+2
+],
+"probs": [
+0.0066,
+0.00053,
+0.99316
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "please summarise the last three messages",
+"ids": [
+0,
+10543,
+11969,
+16956,
+70,
+4568,
+9126,
+20629,
+2
+],
+"probs": [
+0.07526,
+0.92188,
+0.0026
+],
+"label": "question",
+"stops": true
+},
+{
+"text": "what changed in the last hour?",
+"ids": [
+0,
+2367,
+21447,
+23,
+70,
+4568,
+16670,
+32,
+2
+],
+"probs": [
+6e-05,
+0.99902,
+0.00097
+],
+"label": "question",
+"stops": true
+},
+{
+"text": "no no no, not that one",
+"ids": [
+0,
+110,
+110,
+110,
+4,
+959,
+450,
+1632,
+2
+],
+"probs": [
+0.02635,
+0.00031,
+0.97314
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "the the microphone",
+"ids": [
+0,
+70,
+70,
+7562,
+11356,
+2
+],
+"probs": [
+0.40527,
+0.00658,
+0.58789
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "I think we should go for lunch",
+"ids": [
+0,
+87,
+5141,
+642,
+5269,
+738,
+100,
+14160,
+2
+],
+"probs": [
+0.00063,
+0.00365,
+0.99609
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "send this to Nora",
+"ids": [
+0,
+11076,
+903,
+47,
+22845,
+2
+],
+"probs": [
+0.9873,
+0.00063,
+0.01196
+],
+"label": "command",
+"stops": true
+},
+{
+"text": "how many unread mails do I have",
+"ids": [
+0,
+3642,
+5424,
+51,
+13869,
+5714,
+7,
+54,
+87,
+765,
+2
+],
+"probs": [
+9e-05,
+1.0,
+0.00019
+],
+"label": "question",
+"stops": true
+},
+{
+"text": "that is a good point",
+"ids": [
+0,
+450,
+83,
+10,
+4127,
+5561,
+2
+],
+"probs": [
+0.00045,
+0.01419,
+0.98535
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "cancel the reminder",
+"ids": [
+0,
+16155,
+70,
+21462,
+56,
+2
+],
+"probs": [
+1.0,
+0.00013,
+0.00044
+],
+"label": "command",
+"stops": true
+},
+{
+"text": "Hallo, kannst du bitte die letzte Nachricht vorlesen?",
+"ids": [
+0,
+16304,
+4,
+12611,
+115,
+10931,
+68,
+14570,
+25870,
+1248,
+21856,
+32,
+2
+],
+"probs": [
+0.58936,
+0.02998,
+0.38037
+],
+"label": "command",
+"stops": false
+},
+{
+"text": "warte kurz",
+"ids": [
+0,
+6,
+16442,
+10897,
+2
+],
+"probs": [
+0.03238,
+0.00243,
+0.96533
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "ähm, was steht heute im Kalender",
+"ids": [
+0,
+6,
+9477,
+39,
+4,
+509,
+8799,
+8277,
+566,
+24192,
+2
+],
+"probs": [
+0.00218,
+0.99805,
+0.00045
+],
+"label": "question",
+"stops": true
+},
+{
+"text": "Wie spät ist es in Tokio?",
+"ids": [
+0,
+4887,
+22349,
+443,
+198,
+23,
+23973,
+32,
+2
+],
+"probs": [
+3e-05,
+1.0,
+0.00031
+],
+"label": "question",
+"stops": true
+},
+{
+"text": "Das Wetter ist heute wirklich schön.",
+"ids": [
+0,
+1858,
+17709,
+443,
+8277,
+8663,
+12788,
+5,
+2
+],
+"probs": [
+0.00019,
+0.00327,
+0.99609
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "öffne den Ordner mit den Rechnungen",
+"ids": [
+0,
+7565,
+4902,
+86,
+168,
+13179,
+1679,
+491,
+168,
+23355,
+33,
+2
+],
+"probs": [
+1.0,
+0.0001,
+0.00025
+],
+"label": "command",
+"stops": true
+},
+{
+"text": "otvori kalendar i pokaži sutrašnje sastanke",
+"ids": [
+0,
+15807,
+14,
+21339,
+17,
+160,
+161,
+2821,
+22087,
+18277,
+57,
+4384,
+350,
+2
+],
+"probs": [
+1.0,
+0.00017,
+0.00014
+],
+"label": "command",
+"stops": true
+},
+{
+"text": "koje otvorene liste imam",
+"ids": [
+0,
+3304,
+15084,
+13,
+8716,
+12206,
+2
+],
+"probs": [
+0.02702,
+0.97168,
+0.00184
+],
+"label": "question",
+"stops": true
+},
+{
+"text": "ovo je baš lijep dan",
+"ids": [
+0,
+8991,
+55,
+14558,
+6,
+11564,
+254,
+123,
+2
+],
+"probs": [
+0.00053,
+0.00203,
+0.99707
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "stani, nemoj to da čitaš",
+"ids": [
+0,
+6,
+19340,
+4,
+682,
+897,
+47,
+48,
+16887,
+794,
+2
+],
+"probs": [
+0.9707,
+0.00093,
+0.0285
+],
+"label": "command",
+"stops": true
+},
+{
+"text": "отвори календар и покажи сутрашње састанке",
+"ids": [
+0,
+14758,
+15601,
+35,
+129,
+20855,
+26637,
+736,
+1412,
+457,
+5254,
+1269,
+2
+],
+"probs": [
+1.0,
+0.00036,
+0.00011
+],
+"label": "command",
+"stops": true
+},
+{
+"text": "који су ми непрочитани мејлови",
+"ids": [
+0,
+2014,
+649,
+1450,
+77,
+5864,
+1891,
+205,
+358,
+3928,
+1664,
+547,
+3734,
+2
+],
+"probs": [
+0.00867,
+0.99023,
+0.00069
+],
+"label": "question",
+"stops": true
+},
+{
+"text": "Привет, как дела сегодня?",
+"ids": [
+0,
+1813,
+2743,
+222,
+4,
+819,
+1757,
+551,
+114,
+695,
+18477,
+32,
+2
+],
+"probs": [
+0.01554,
+0.94482,
+0.03964
+],
+"label": "question",
+"stops": true
+},
+{
+"text": "останови чтение, пожалуйста",
+"ids": [
+0,
+8105,
+11773,
+2390,
+4844,
+2715,
+4,
+129,
+3735,
+3635,
+312,
+3526,
+2
+],
+"probs": [
+0.99902,
+0.00043,
+0.00116
+],
+"label": "command",
+"stops": true
+},
+{
+"text": "Dziękuję, to wszystko na dziś.",
+"ids": [
+0,
+391,
+708,
+1231,
+319,
+6802,
+4,
+47,
+148,
+7,
+3285,
+271,
+265,
+24,
+6,
+6609,
+3124,
+5,
+2
+],
+"probs": [
+0.13586,
+0.21558,
+0.64844
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "peux-tu lire le dernier message à voix haute ?",
+"ids": [
+0,
+280,
+5484,
+9,
+458,
+400,
+107,
+95,
+122,
+15730,
+11206,
+253,
+2292,
+425,
+6355,
+67,
+705,
+2
+],
+"probs": [
+0.78467,
+0.21338,
+0.00226
+],
+"label": "command",
+"stops": false
+},
+{
+"text": "euh, je ne sais pas trop",
+"ids": [
+0,
+1175,
+127,
+4,
+55,
+108,
+57,
+164,
+452,
+6635,
+2
+],
+"probs": [
+0.00044,
+0.00242,
+0.99707
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "¿qué hay en mi calendario mañana?",
+"ids": [
+0,
+3936,
+5215,
+446,
+2054,
+22,
+324,
+20437,
+846,
+291,
+6780,
+1500,
+32,
+2
+],
+"probs": [
+0.00987,
+0.99023,
+0.00032
+],
+"label": "question",
+"stops": true
+},
+{
+"text": "apri il browser e cerca una ricetta",
+"ids": [
+0,
+10,
+5115,
+211,
+12474,
+28,
+405,
+14535,
+220,
+17740,
+2310,
+2
+],
+"probs": [
+0.59521,
+0.39966,
+0.00538
+],
+"label": "command",
+"stops": false
+},
+{
+"text": "ik denk dat het morgen gaat regenen",
+"ids": [
+0,
+1376,
+14750,
+607,
+225,
+9587,
+914,
+257,
+23176,
+33,
+2
+],
+"probs": [
+0.00336,
+0.44897,
+0.54736
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "7",
+"ids": [
+0,
+361,
+2
+],
+"probs": [
+0.1532,
+0.00899,
+0.83789
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "42 plus 17",
+"ids": [
+0,
+4828,
+1001,
+729,
+2
+],
+"probs": [
+0.02484,
+0.43579,
+0.53955
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "call 555 0134 at 9:30",
+"ids": [
+0,
+7518,
+4859,
+758,
+3413,
+7053,
+99,
+24950,
+2
+],
+"probs": [
+1.0,
+0.00035,
+0.0002
+],
+"label": "command",
+"stops": true
+},
+{
+"text": "😀",
+"ids": [
+0,
+6,
+3,
+2
+],
+"probs": [
+0.00602,
+0.00555,
+0.98828
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "ok 👍 thanks",
+"ids": [
+0,
+3664,
+6,
+3,
+14973,
+2
+],
+"probs": [
+0.00751,
+0.01392,
+0.979
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "ǅ ﬁne ① Ａ１ ½ café",
+"ids": [
+0,
+391,
+869,
+5403,
+106,
+62,
+418,
+6,
+20898,
+11255,
+2
+],
+"probs": [
+0.23645,
+0.07874,
+0.68506
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "   leading and   repeated   spaces  ",
+"ids": [
+0,
+22019,
+136,
+23146,
+297,
+12628,
+7,
+2
+],
+"probs": [
+0.086,
+0.16357,
+0.75098
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "tabs\tand\nnewlines in one sentence",
+"ids": [
+0,
+10043,
+7,
+136,
+3525,
+17077,
+23,
+1632,
+25106,
+2
+],
+"probs": [
+0.99512,
+0.00176,
+0.00275
+],
+"label": "command",
+"stops": true
+},
+{
+"text": "this sentence has a zzzqxjv wxyzk in it",
+"ids": [
+0,
+903,
+25106,
+1556,
+10,
+97,
+8148,
+864,
+425,
+170,
+334,
+148,
+425,
+12539,
+92,
+23,
+442,
+2
+],
+"probs": [
+0.03099,
+0.85693,
+0.11206
+],
+"label": "question",
+"stops": false
+},
+{
+"text": "日本語のテキストも少し",
+"ids": [
+0,
+6,
+3589,
+3,
+154,
+3,
+3385,
+3,
+857,
+3,
+1373,
+2
+],
+"probs": [
+0.00165,
+0.81006,
+0.18848
+],
+"label": "question",
+"stops": false
+},
+{
+"text": "emoji 🎉🎉🎉 and more 🎉 text",
+"ids": [
+0,
+28,
+23323,
+6,
+3,
+136,
+1286,
+6,
+3,
+6240,
+2
+],
+"probs": [
+0.99121,
+0.00435,
+0.00443
+],
+"label": "command",
+"stops": true
+},
+{
+"text": "Is it going to rain this afternoon or should I take the bike to work instead of the car",
+"ids": [
+0,
+2071,
+442,
+6143,
+47,
+21738,
+903,
+25561,
+707,
+5269,
+87,
+5292,
+70,
+8614,
+47,
+4488,
+17696,
+111,
+70,
+2258,
+2
+],
+"probs": [
+0.00022,
+0.99609,
+0.00385
+],
+"label": "question",
+"stops": true
+},
+{
+"text": "please remind me to water the plants when I am back from the office today please remind me to water the plants when I am back from the office today please remind me to water the plants when I am back from the office today please remind me to water the plants when I am back from the office today please remind me to water the plants when I am back from the office today please remind me to water the plants when I am back from the office today please remind me to water the plants when I am back from the office today please remind me to water the plants when I am back from the office today",
+"ids": [
+0,
+10543,
+21462,
+163,
+47,
+6007,
+70,
+9358,
+7,
+3229,
+87,
+444,
+4420,
+1295,
+70,
+10590,
+9552,
+10543,
+21462,
+163,
+47,
+6007,
+70,
+9358,
+7,
+3229,
+87,
+444,
+4420,
+1295,
+70,
+10590,
+9552,
+10543,
+21462,
+163,
+47,
+6007,
+70,
+9358,
+7,
+3229,
+87,
+444,
+4420,
+1295,
+70,
+10590,
+9552,
+10543,
+21462,
+163,
+47,
+6007,
+70,
+9358,
+7,
+3229,
+87,
+444,
+4420,
+1295,
+70,
+2
+],
+"probs": [
+0.97803,
+0.02142,
+0.00083
+],
+"label": "command",
+"stops": true
+},
+{
+"text": "word0 word1 word2 word3 word4 word5 word6 word7 word8 word9 word10 word11 word12 word13 word14 word15 word16 word17 word18 word19 word20 word21 word22 word23 word24 word25 word26 word27 word28 word29 word30 word31 word32 word33 word34 word35 word36 word37 word38 word39 word40 word41 word42 word43 word44 word45 word46 word47 word48 word49 word50 word51 word52 word53 word54 word55 word56 word57 word58 word59 word60 word61 word62 word63 word64 word65 word66 word67 word68 word69 word70 word71 word72 word73 word74 word75 word76 word77 word78 word79 word80 word81 word82 word83 word84 word85 word86 word87 word88 word89 word90 word91 word92 word93 word94 word95 word96 word97 word98 word99",
+"ids": [
+0,
+2565,
+2389,
+2565,
+418,
+2565,
+304,
+2565,
+363,
+2565,
+617,
+2565,
+758,
+2565,
+910,
+2565,
+966,
+2565,
+1019,
+2565,
+1126,
+2565,
+963,
+2565,
+1662,
+2565,
+1530,
+2565,
+2681,
+2565,
+2592,
+2565,
+1837,
+2565,
+2485,
+2565,
+2489,
+2565,
+1819,
+2565,
+2947,
+2565,
+1549,
+2565,
+3117,
+2565,
+4015,
+2565,
+3742,
+2565,
+2357,
+2565,
+2588,
+2565,
+4046,
+2565,
+3768,
+2565,
+3882,
+2565,
+4235,
+2565,
+1197,
+2
+],
+"probs": [
+0.61768,
+0.35986,
+0.02283
+],
+"label": "command",
+"stops": false
+},
+{
+"text": "a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a a ",
+"ids": [
+0,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+10,
+2
+],
+"probs": [
+0.01344,
+0.08087,
+0.90527
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop stop now",
+"ids": [
+0,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+5957,
+2
+],
+"probs": [
+1.0,
+0.00023,
+0.00012
+],
+"label": "command",
+"stops": true
+},
+{
+"text": "Well, I was just thinking about whether we could maybe move the meeting to Thursday.",
+"ids": [
+0,
+10459,
+4,
+87,
+509,
+1660,
+15338,
+1672,
+13438,
+642,
+5368,
+15870,
+11161,
+70,
+14331,
+47,
+21876,
+5,
+2
+],
+"probs": [
+0.00461,
+0.04749,
+0.94824
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "thank you",
+"ids": [
+0,
+15926,
+398,
+2
+],
+"probs": [
+0.00454,
+0.00124,
+0.99414
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "you",
+"ids": [
+0,
+398,
+2
+],
+"probs": [
+0.00215,
+0.00077,
+0.99707
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "mhm",
+"ids": [
+0,
+12588,
+39,
+2
+],
+"probs": [
+0.00175,
+0.00178,
+0.99609
+],
+"label": "noise",
+"stops": false
+},
+{
+"text": "yeah",
+"ids": [
+0,
+25317,
+2
+],
+"probs": [
+0.00138,
+0.00192,
+0.99707
+],
+"label": "noise",
+"stops": false
+}
+]

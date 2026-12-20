@@ -17,7 +17,6 @@ final class TriggerScreen: DesktopScreen {
     func appExists(_ name: String) -> Bool { false }
     func reset() {}
     func readTree() async -> DesktopTree { DesktopTree(text: "Mail\n[4] button \"Send\"", count: 1) }
-    func readLines(app: String?) async -> DesktopLines? { nil }
     func target(of call: DesktopToolCall) async -> DesktopTarget { DesktopTarget() }
     func perform(_ call: DesktopToolCall, approved: Bool, ask: @escaping (String) async -> Bool) async -> DesktopToolResult {
         during?()

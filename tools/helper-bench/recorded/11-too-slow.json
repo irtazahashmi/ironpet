@@ -1,0 +1,13 @@
+{
+ "expect": "fail",
+ "observed": {
+  "fixture": {
+   "drag": {
+    "count": 1,
+    "endedInTarget": true,
+    "lastDurationMs": 1100
+   }
+  }
+ },
+ "task": 11
+}

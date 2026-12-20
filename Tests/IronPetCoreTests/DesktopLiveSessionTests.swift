@@ -358,6 +358,14 @@ final class DesktopLiveSessionTests: XCTestCase {
         XCTAssertEqual(firstWords, 0)
     }
 
+    func testAFillerAloneIsNotFirstWords() async {
+        var firstWords = 0
+        makeSession { _ in "Um, uh." }
+        session.onFirstWords = { firstWords += 1 }
+        await feed(1.0, speech: true)
+        XCTAssertEqual(firstWords, 0, "a filler does not stop the chat's reading")
+    }
+
     // MARK: A spoken answer to the main agent
 
     func testALoneYesEndsTheRequestAsAnAnswerWhenOneIsExpected() async {

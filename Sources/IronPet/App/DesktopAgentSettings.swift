@@ -27,6 +27,14 @@ struct DesktopAgentSettings: View {
         Form {
             notice
             agentSection
+            Section {
+                LabeledContent("What the helper did in the last hour") {
+                    Button("Helper log…") { model.showHelperLog() }
+                }
+            } footer: {
+                Text("Every request the helper heard or got from the chat, the steps it took and how each ended, including a request it handed over.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             DesktopTriggerSettings(desktop: model.desktop)
             speechSection
         }
@@ -84,6 +92,21 @@ struct DesktopAgentSettings: View {
                                                      set: { on in update { $0.actWhileTalking = on } }))
                 .disabled(!act.available)
             if let reason = act.reason { Text(reason).font(.caption).foregroundStyle(.secondary) }
+            Toggle("Element list with the screen", isOn: Binding(get: { control.elementList }, set: { on in update { $0.elementList = on } }))
+            Text("Each step sends the model a list of the front window's buttons, fields and texts with the picture. Turn it off to compare how the helper does with the picture alone.")
+                .font(.caption).foregroundStyle(.secondary)
+            DesktopStatusLabelRow(isOn: Binding(get: { control.showStatusLabel }, set: { on in update { $0.showStatusLabel = on } }))
+            DesktopSpeakRepliesRow(isOn: Binding(get: { control.speakReplies }, set: { on in update { $0.speakReplies = on } }))
+            DesktopTaskTimeRow(isOn: Binding(get: { control.showTaskTime }, set: { on in update { $0.showTaskTime = on } }))
+            DesktopFrameSavingRow(folder: control.saveFramesFolder) { next in update { $0.saveFramesFolder = next } }
+            DesktopFlameResetRow(hasSavedSpot: control.flameHome != nil) { update { $0.flameHome = nil } }
+            DesktopInterruptWordsRow(stop: control.stopWords, wait: control.waitWords) { stop, wait in
+                update { $0.stopWords = stop; $0.waitWords = wait }
+            }
+            DesktopEffortRow(start: control.agentEffort, max: control.agentEffortMax) { start, max in
+                update { $0.agentEffort = start; $0.agentEffortMax = max }
+            }
+            DesktopTaskLimitRow(limit: control.taskLimit) { next in update { $0.taskLimit = next } }
             Stepper(value: Binding(get: { control.agentEndPauseSeconds }, set: { value in update { $0.agentEndPauseSeconds = value } }),
                     in: Config.DesktopControl.agentEndPauseRange, step: 0.1) {
                 Text("End the request after \(control.agentEndPauseSeconds, specifier: "%.1f") s of silence")
@@ -91,7 +114,7 @@ struct DesktopAgentSettings: View {
         } header: {
             Text("Desktop agent")
         } footer: {
-            Text("Press the shortcut, say what to do on screen, and the agent does it in the front window. With Act while I talk on, ironpet transcribes on this Mac as you speak and runs finished commands that are easy to undo before you stop. The end pause applies only when it is off or the speech model is still loading. The model is an Anthropic or OpenAI key from the API key list (with none selected it uses the built-in agent's key), or the ChatGPT plan through the Codex CLI. Leave the model name blank for the default. It asks in a pill before anything that sends, deletes, pays or types a password: say yes or click Yes, and anything else cancels. It never speaks; answers and questions show beside the pet. The companion beside the pet is a flame, star or heart, and flies to where the agent clicks and types. Moving the mouse or pressing a key pauses it, the shortcut resumes it, and the shortcut or Esc twice stops it.")
+            Text("Press the shortcut, say what to do on screen, and the agent does it in the front window. With Act while I talk on, ironpet transcribes on this Mac as you speak and runs finished commands that are easy to undo before you stop. The end pause applies only when it is off or the speech model is still loading. The model is an Anthropic or OpenAI key from the API key list (with none selected it uses the built-in agent's key), or the ChatGPT plan through the Codex CLI. Leave the model name blank for the default. It asks in a pill before anything that sends, deletes, pays or types a password: say yes or click Yes, and anything else cancels. It never speaks; answers and questions show beside the pet. The companion beside the pet is a flame, star or heart, and flies to where the agent clicks and types. Drag the flame, when no task runs, to give it its own resting spot. Moving the mouse or pressing a key pauses it, the shortcut resumes it, and the shortcut, Esc twice or the x on the helper stops it. It can press the Mac's own keys too: volume, brightness, media, Spotlight and Mission Control.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -140,5 +163,214 @@ struct DesktopAgentSettings: View {
         case .failed(let message): return .failed(message)
         case .notDownloaded: return .missing
         }
+    }
+}
+
+
+/// Settings → Desktop agent: the label under the flame. Off hides it with the action texts that always showed before.
+struct DesktopStatusLabelRow: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle("Show status under the flame", isOn: $isOn)
+        Text("A few words under the flame say what the helper is doing, including the button it is about to click. Turn it off to hide them. Notices and cards show either way.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+/// Settings → Desktop agent: whether the task card by the flame shows how long the running task has taken.
+struct DesktopTaskTimeRow: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle("Show task time", isOn: $isOn)
+        Text("Show how long the running task has taken on the task card by the flame.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+/// Settings → Desktop agent: saves each picture the helper sends to its model, with its facts, for troubleshooting. A toggle and a folder
+/// field. Turning it on with an empty field fills in `~/.ironpet/helper-frames`; the field commits on return or when it loses focus, so a
+/// half-typed path is never used. Off clears the folder (empty means off); the saved files stay.
+struct DesktopFrameSavingRow: View {
+    static let suggestedFolder = "~/.ironpet/helper-frames"
+    let folder: String
+    let onChange: (String) -> Void
+    @State private var text: String
+    @FocusState private var focused: Bool
+
+    init(folder: String, onChange: @escaping (String) -> Void) {
+        self.folder = folder
+        self.onChange = onChange
+        _text = State(initialValue: folder)
+    }
+
+    var body: some View {
+        Toggle("Save the helper's pictures", isOn: Binding(get: { !folder.isEmpty }, set: { on in
+            let next = on ? (text.isEmpty ? Self.suggestedFolder : text) : ""
+            text = on ? next : text
+            onChange(next)
+        }))
+        if !folder.isEmpty {
+            TextField("Folder", text: $text, prompt: Text(Self.suggestedFolder))
+                .focused($focused)
+                .onSubmit { commit() }
+                .onChange(of: focused) { _, now in if !now { commit() } }
+        }
+        Text("Saves each picture the helper sends to its model, with its facts, for troubleshooting. The pictures show your screen as the model saw it, with private windows and password fields already hidden. Turn it off when you are done.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
+    private func commit() {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, trimmed != folder { onChange(trimmed) }
+    }
+}
+
+/// Settings → Desktop agent → "Effort": the level a request starts at, and the highest level the helper may set for itself. Changing one
+/// moves the other only when it must: the start never goes above the highest level (`DesktopEffortPickers`).
+struct DesktopEffortRow: View {
+    let start: DesktopEffortLevel
+    let max: DesktopEffortLevel
+    let onChange: (DesktopEffortLevel, DesktopEffortLevel) -> Void
+
+    var body: some View {
+        Picker("Effort at start", selection: Binding(get: { Swift.min(start, max) }, set: { level in
+            let next = DesktopEffortPickers.choosingStart(level, max: max)
+            onChange(next.start, next.max)
+        })) {
+            ForEach(DesktopEffortLevel.allCases) { Text($0.displayName).tag($0) }
+        }
+        .accessibilityIdentifier("desktop-effort-start")
+        Picker("Highest effort", selection: Binding(get: { max }, set: { level in
+            let next = DesktopEffortPickers.choosingMax(level, start: start)
+            onChange(next.start, next.max)
+        })) {
+            ForEach(DesktopEffortLevel.allCases) { Text($0.displayName).tag($0) }
+        }
+        .accessibilityIdentifier("desktop-effort-max")
+        Text("The helper can raise its effort for planning, such as a game or a target, up to the highest level, and lower it for plain clicking.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+/// Settings → Desktop agent → "Talking to the helper": the words that stop and pause a running task, as two comma-separated fields and a
+/// reset button. A field commits on return or when it loses focus, through `DesktopInterruptWords.resolve`; what it refused or moved shows
+/// under the fields. An empty field turns that interrupt off.
+struct DesktopInterruptWordsRow: View {
+    let stop: [String]
+    let wait: [String]
+    let onChange: ([String], [String]) -> Void
+    @State private var stopText: String
+    @State private var waitText: String
+    @State private var notes: [String] = []
+    @FocusState private var focus: Field?
+    private enum Field { case stop, wait }
+
+    init(stop: [String], wait: [String], notes: [String] = [], onChange: @escaping ([String], [String]) -> Void) {
+        self.stop = stop
+        self.wait = wait
+        self.onChange = onChange
+        _stopText = State(initialValue: stop.joined(separator: ", "))
+        _waitText = State(initialValue: wait.joined(separator: ", "))
+        _notes = State(initialValue: notes)
+    }
+
+    var body: some View {
+        Text("Talking to the helper").font(.headline)
+        TextField("Stop words", text: $stopText, prompt: Text(DesktopInterruptWords.defaults.stop.joined(separator: ", ")))
+            .focused($focus, equals: .stop)
+            .onSubmit { commit() }
+        TextField("Wait words", text: $waitText, prompt: Text(DesktopInterruptWords.defaults.wait.joined(separator: ", ")))
+            .focused($focus, equals: .wait)
+            .onSubmit { commit() }
+            .onChange(of: focus) { old, now in if old != nil, now != old { commit() } }
+        ForEach(notes, id: \.self) { Text($0).font(.caption).foregroundStyle(.orange) }
+        Button("Reset to defaults") {
+            stopText = DesktopInterruptWords.defaults.stop.joined(separator: ", ")
+            waitText = DesktopInterruptWords.defaults.wait.joined(separator: ", ")
+            notes = []
+            onChange(DesktopInterruptWords.defaults.stop, DesktopInterruptWords.defaults.wait)
+        }
+        .disabled(stop == DesktopInterruptWords.defaults.stop && wait == DesktopInterruptWords.defaults.wait)
+        Text("While a task runs, a sentence that starts with a stop word stops it, and one that starts with a wait word pauses it. Separate words with commas; a phrase can have up to four words. An empty list turns that interrupt off. Esc, the shortcut and the x on the helper always work.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+
+    private func commit() {
+        let result = DesktopInterruptWords.resolve(stopText: stopText, waitText: waitText)
+        notes = result.notes
+        stopText = result.lists.stop.joined(separator: ", ")
+        waitText = result.lists.wait.joined(separator: ", ")
+        if result.lists.stop != stop || result.lists.wait != wait { onChange(result.lists.stop, result.lists.wait) }
+    }
+}
+
+/// Settings → Desktop agent: the button that sends the flame back beside the pet. It shows only while a dragged resting spot is saved,
+/// and one click does it: there is no double click, because the x on the flame is easy to hit twice by accident.
+struct DesktopFlameResetRow: View {
+    let hasSavedSpot: Bool
+    let reset: () -> Void
+
+    var body: some View {
+        if hasSavedSpot {
+            Button("Reset flame position", action: reset)
+            Text("You moved the flame to its own resting spot. Reset puts it back beside the pet.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Settings → Desktop agent: whether the helper's messages and the replies to requests it hands over are read aloud.
+struct DesktopSpeakRepliesRow: View {
+    @Binding var isOn: Bool
+
+    var body: some View {
+        Toggle("Speak replies", isOn: $isOn)
+        Text("The helper's messages always show as text by the flame. Turn this on to also hear them, and to hear replies to requests it hands to the chat.")
+            .font(.caption).foregroundStyle(.secondary)
+    }
+}
+
+/// Settings → Desktop agent: the money limit of one task. A toggle and a dollar field. The field takes "25", "25.50" or "$7"; anything
+/// else puts the last amount back. Off keeps the amount.
+struct DesktopTaskLimitRow: View {
+    let limit: DesktopTaskLimit
+    let onChange: (DesktopTaskLimit) -> Void
+    @State private var text: String
+
+    init(limit: DesktopTaskLimit, onChange: @escaping (DesktopTaskLimit) -> Void) {
+        self.limit = limit
+        self.onChange = onChange
+        _text = State(initialValue: String(format: "%.2f", limit.dollars))
+    }
+
+    private func commit() {
+        var next = limit
+        next.dollars = DesktopTaskLimit.accept(text, previous: limit.dollars)
+        text = String(format: "%.2f", next.dollars)
+        if next != limit { onChange(next) }
+    }
+
+    var body: some View {
+        Toggle("Money limit per task", isOn: Binding(get: { limit.enabled }, set: { on in
+            var next = limit
+            next.enabled = on
+            onChange(next)
+        }))
+        HStack {
+            Text("Stop a task at")
+            Text("$")
+            TextField("Dollars", text: $text)
+                .labelsHidden()
+                .multilineTextAlignment(.trailing)
+                .frame(width: 80)
+                .disabled(!limit.enabled)
+                .accessibilityLabel("Money limit per task in dollars")
+                .onSubmit(commit)
+        }
+        .foregroundStyle(limit.enabled ? .primary : .secondary)
+        Text("A task stops when its estimated cost reaches this amount. You get a notice at every dollar before that. The cost is an estimate from the price list.")
+            .font(.caption).foregroundStyle(.secondary)
     }
 }

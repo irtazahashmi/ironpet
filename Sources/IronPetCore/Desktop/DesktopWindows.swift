@@ -81,8 +81,11 @@ package struct DesktopWindowRef {
     package var frame: DesktopRect
     package var displayID: UInt32
     package var isFront: Bool
+    /// The window layer (0 is a normal window), when the list knows it. Only the saved frames' blanks use it.
+    package var layer: Int?
 
-    package init(app: CaptureApp, title: String, windowID: UInt32, frame: DesktopRect, displayID: UInt32, isFront: Bool) {
+    package init(app: CaptureApp, title: String, windowID: UInt32, frame: DesktopRect, displayID: UInt32, isFront: Bool, layer: Int? = nil) {
+        self.layer = layer
         self.app = app
         self.title = title
         self.windowID = windowID

@@ -85,6 +85,8 @@ final class TestControl {
     /// Ghost's memory: the reflection pass, and the Settings page whose Undo `/test/memory/undo` presses.
     var memory: MemoryReflector?
     var memorySettings: MemorySettingsModel?
+    /// The desktop helper's routes for the bench copy (part BC), `/test/desktop/*`.
+    var benchDesktop: BenchDesktopRoutes?
 
     init(chat: ChatSession, actions: Actions) {
         self.chat = chat
@@ -435,6 +437,9 @@ final class TestControl {
         case ("GET", "/test/voice-mode/state"), ("POST", "/test/voice-mode/start"), ("POST", "/test/voice-mode/utterance"),
              ("POST", "/test/voice-mode/end"):
             return voiceModeEndpoint(request.path, body)
+        case _ where request.path.hasPrefix("/test/desktop/"):
+            guard let benchDesktop else { return Self.encode(["ok": false, "error": "the desktop helper is not built"]) }
+            return benchDesktop.handle(method: request.method, path: request.path, body: body)
         case ("GET", "/test/jobs"):
             guard let service = jobs?() else { return Self.encode(["ok": false, "error": "jobs are not built"]) }
             return Self.encode(["ok": true, "jobs": service.jobs.map { $0.json }])

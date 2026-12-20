@@ -1,0 +1,65 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Bench Tetris</title>
+<style>body { font-family: sans-serif; } canvas { border: 2px solid #333; } </style></head>
+<body>
+<h1>Bench Tetris</h1>
+<p>Left and right arrows move, up rotates, down drops one row, space drops the piece. The board is 10 by 14 and falls at a fixed fast speed.</p>
+<canvas id="board" width="250" height="350"></canvas>
+<p id="status">Score 0</p>
+<script>
+const COLS = 10, ROWS = 14, SIZE = 25, STEP_MS = 250;
+const SHAPES = [
+  [[1, 1, 1, 1]], [[1, 1], [1, 1]], [[0, 1, 0], [1, 1, 1]], [[1, 0, 0], [1, 1, 1]], [[0, 0, 1], [1, 1, 1]],
+  [[0, 1, 1], [1, 1, 0]], [[1, 1, 0], [0, 1, 1]],
+];
+let grid = Array.from({ length: ROWS }, () => Array(COLS).fill(0));
+let piece = null, score = 0, pieces = 0;
+window.gameOver = false;
+window.score = 0;
+
+function collides(shape, x, y) {
+  return shape.some((row, r) => row.some((cell, c) => cell && (x + c < 0 || x + c >= COLS || y + r >= ROWS || (y + r >= 0 && grid[y + r][x + c]))));
+}
+function spawn() {
+  const shape = SHAPES[Math.floor(Math.random() * SHAPES.length)].map(row => row.slice());
+  piece = { shape, x: Math.floor((COLS - shape[0].length) / 2), y: 0 };
+  pieces += 1;
+  if (collides(piece.shape, piece.x, piece.y)) { window.gameOver = true; draw(); }
+}
+function rotate(shape) { return shape[0].map((_, c) => shape.map(row => row[c]).reverse()); }
+function lock() {
+  piece.shape.forEach((row, r) => row.forEach((cell, c) => { if (cell) grid[piece.y + r][piece.x + c] = 1; }));
+  let cleared = 0;
+  grid = grid.filter(row => { const full = row.every(Boolean); if (full) cleared += 1; return !full; });
+  while (grid.length < ROWS) grid.unshift(Array(COLS).fill(0));
+  score += [0, 100, 300, 500, 800][cleared];
+  window.score = score;
+  document.getElementById('status').textContent = 'Score ' + score + ' (pieces ' + pieces + ')';
+  spawn();
+}
+function move(dx) { if (!collides(piece.shape, piece.x + dx, piece.y)) piece.x += dx; }
+function down() { if (collides(piece.shape, piece.x, piece.y + 1)) lock(); else piece.y += 1; }
+function drop() { while (!collides(piece.shape, piece.x, piece.y + 1)) piece.y += 1; lock(); }
+function draw() {
+  const ctx = document.getElementById('board').getContext('2d');
+  ctx.clearRect(0, 0, COLS * SIZE, ROWS * SIZE);
+  grid.forEach((row, r) => row.forEach((cell, c) => { if (cell) { ctx.fillStyle = '#4a90d9'; ctx.fillRect(c * SIZE, r * SIZE, SIZE - 1, SIZE - 1); } }));
+  if (piece && !window.gameOver) piece.shape.forEach((row, r) => row.forEach((cell, c) => { if (cell) { ctx.fillStyle = '#d9534f'; ctx.fillRect((piece.x + c) * SIZE, (piece.y + r) * SIZE, SIZE - 1, SIZE - 1); } }));
+  if (window.gameOver) { ctx.fillStyle = 'rgba(0,0,0,0.6)'; ctx.fillRect(0, 0, COLS * SIZE, ROWS * SIZE); ctx.fillStyle = '#fff'; ctx.font = '28px sans-serif'; ctx.fillText('Game over', 50, 175); }
+}
+document.addEventListener('keydown', event => {
+  if (window.gameOver) return;
+  if (event.key === 'ArrowLeft') move(-1);
+  else if (event.key === 'ArrowRight') move(1);
+  else if (event.key === 'ArrowDown') down();
+  else if (event.key === 'ArrowUp') { const turned = rotate(piece.shape); if (!collides(turned, piece.x, piece.y)) piece.shape = turned; }
+  else if (event.key === ' ') drop();
+  else return;
+  event.preventDefault();
+  draw();
+});
+spawn();
+draw();
+setInterval(() => { if (!window.gameOver) { down(); draw(); } }, STEP_MS);
+</script>
+</body></html>

@@ -197,7 +197,7 @@ final class DesktopHandoverTests: XCTestCase {
     }
 
     func testASentenceSaidBeforeTheCallGoesInWithTheWordsOnItsOwnLine() async {
-        _ = make([[call("wait", ["seconds": 0.01])], [call("hand_over")]])
+        _ = make([[call("list_windows")], [call("hand_over")]])
         var heard = false
         screen.result = { [unowned self] _ in
             if !heard { heard = true; _ = agent.hear("and also the calendar") }
@@ -216,6 +216,16 @@ final class DesktopHandoverTests: XCTestCase {
         XCTAssertEqual(actions.filter { $0.contains("passed the request to") }, ["passed the request to Ghost: needs a fact from memory"], "\(actions)")
     }
 
+    func testTheRequestCarriesTheReasonAndNilWhenThereIsNone() async {
+        _ = make([[call("hand_over", ["reason": "needs an answer"])]])
+        _ = await run("check my email")
+        XCTAssertEqual(sent.first?.reason, "needs an answer")
+        sent = []
+        _ = make([[call("hand_over")]])
+        _ = await run("check my email")
+        XCTAssertNil(sent.first?.reason)
+    }
+
     func testAHandOverWithoutAReasonStillPassesAndSaysSo() async {
         _ = make([[call("hand_over")]])
         let result = await run("check my email")
@@ -224,13 +234,13 @@ final class DesktopHandoverTests: XCTestCase {
         XCTAssertTrue(actions.contains("passed the request to Ghost: no reason given"), "\(actions)")
     }
 
-    func testALongReasonIsFlattenedAndClipped() {
+    func testALongReasonIsFlattenedAndClipped() async {
         let reason = DesktopAgent.handOverReason("line one\nline two " + String(repeating: "x", count: 200))
         XCTAssertFalse(reason.contains("\n"))
         XCTAssertEqual(reason.count, 120)
     }
 
-    func testThePromptLetsTheAgentDoOnScreenWorkItself() {
+    func testThePromptLetsTheAgentDoOnScreenWorkItself() async {
         let prompt = DesktopAgentPrompt.system
         for text in ["an explanation or an answer", "a tool or access you lack", "you do not know how"] {
             XCTAssertTrue(prompt.contains(text), text)
@@ -239,7 +249,8 @@ final class DesktopHandoverTests: XCTestCase {
         for text in [prompt, handOverText] {
             XCTAssertFalse(text.contains("mail, calendar"))
             XCTAssertFalse(text.contains("lunchtime"))
-            XCTAssertNil(text.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression), "no clock times")
+            // The standing-task paragraph gives one example time ("until 17:15"), so only the hand_over text must have none.
+            if text == handOverText { XCTAssertNil(text.range(of: #"\d{1,2}:\d{2}"#, options: .regularExpression), "no clock times") }
         }
     }
 
@@ -252,7 +263,7 @@ final class DesktopHandoverTests: XCTestCase {
         let result = await run("check my email")
         XCTAssertTrue(result.handedOver, "the request went on although the window cannot be read")
         XCTAssertEqual(sent.map(\.words), ["check my email"])
-        let first = String(describing: provider.histories.first ?? [])
+        let first = String(describing: provider.histories.first ?? []) + (provider.screens.first?.text ?? "")
         XCTAssertTrue(first.contains(text), first)
     }
 }

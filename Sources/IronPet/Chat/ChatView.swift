@@ -818,6 +818,7 @@ struct ChatView: View {
                            onCorrect: { correction = WordCorrection(heard: SelectionProbe.selectedText() ?? "") },
                            onHoverChange: { hoverChanged(item.id, $0) },
                            source: item.origin, sender: item.sender, answeredBy: item.answeredBy, find: highlights[item.id],
+                           fromHelper: item.isFromHelper,
                            expanded: expandedMessages.contains(item.id),
                            onToggleExpand: { if !expandedMessages.insert(item.id).inserted { expandedMessages.remove(item.id) } })
             case .screenshot(let path):
@@ -1509,6 +1510,8 @@ private struct UserBubble: View {
     /// The model that answered this turn, when it was not the chat model.
     var answeredBy: String?
     var find: ChatFind.RowHighlight?
+    /// The desktop helper heard this and handed it to the chat. The text is still the user's words.
+    var fromHelper = false
     @ObservedObject private var paths = PathCache.shared
     @Environment(\.textScale) private var textScale
     /// Whether the user expanded this message. ChatView owns it, because a lazy row scrolled out of view
@@ -1550,6 +1553,10 @@ private struct UserBubble: View {
             }
             HStack(spacing: 4) {
                 ReplyButton(visible: hovering, action: onReply)
+                if fromHelper {
+                    Image(systemName: "cursorarrow.motionlines").scaledFont(9)
+                    Text("From the desktop helper").scaledFont(10)
+                }
                 if source == ChatOrigin.telegramClient {
                     Image(systemName: SharedSymbols.sourceTelegram).scaledFont(9)
                     Text("Telegram").scaledFont(10)
@@ -1582,7 +1589,8 @@ private struct UserBubble: View {
                 if let date { Text(timeFormatter.string(from: date)).scaledFont(10) }
             }
             .foregroundStyle(.tertiary)
-            .help(source == ChatOrigin.telegramClient ? "Sent from Telegram" : source == ChatOrigin.automationClient ? "Sent by an automation"
+            .help(fromHelper ? "The desktop helper heard this and handed it to the chat. The words are yours, as transcribed."
+                  : source == ChatOrigin.telegramClient ? "Sent from Telegram" : source == ChatOrigin.automationClient ? "Sent by an automation"
                   : source == ChatOrigin.jobClient ? "Sent to a background job" : source == ChatOrigin.voiceClient ? "Said in voice mode"
                   : source == ChatOrigin.dashboardClient ? "Sent by a dashboard"
                   : source == ChatOrigin.desktopClient ? "Asked by the desktop agent while it works on your Mac"

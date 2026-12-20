@@ -30,14 +30,15 @@ final class WakeWordController {
     private init() {}
 
     /// Connects the listener to the spoken conversation. `quietReason` is the one the conversation uses for calls and meetings.
-    func attach(to spoken: SpokenMessageController, quietReason: @escaping () -> String?) {
+    func attach(to spoken: SpokenMessageController, quietReason: @escaping () -> String?, desktopModeOn: @escaping () -> Bool = { false }) {
         self.spoken = spoken
         listener.petName = { ConfigStore.shared.config.pet.name }
         listener.microphoneAllowed = { await VoiceController.microphoneAllowed() }
         listener.makeMic = { Self.makeWakeMic() }
         listener.quietReason = { Self.screenLocked() ? "a locked screen" : quietReason() }
         listener.unavailableReason = { Self.speechModelProblem() }
-        listener.conversationActive = { [weak spoken] in spoken?.recorder.isActive ?? false }
+        // Desktop mode holds the microphone too, so a Settings toggle of the wake phrase while it is on must not open a second one.
+        listener.conversationActive = { [weak spoken] in (spoken?.recorder.isActive ?? false) || desktopModeOn() }
         listener.transcribe = { wav in
             let engine = try OnDeviceSpeech.shared.requireEngine()
             // Always Parakeet, whatever dictation uses: an always-listening Whisper would hold its memory and compute all day.

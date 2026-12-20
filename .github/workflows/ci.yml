@@ -122,6 +122,9 @@ jobs:
         run: |
           for script in scripts/*.sh; do bash -n "$script"; done
           python3 -m py_compile scripts/e2e.py scripts/gen_agent_catalog.py scripts/ios_revoke_certificates.py
+          scripts/test_bundle_vars.sh
+          tools/helper-bench/test_build_bench_app.sh
+          python3 -m unittest discover -s tools/helper-bench -p 'test_bench.py'
 
   # Script syntax only, when scripts/ changed without a Mac rebuild (e.g. e2e.py).
   scripts:
@@ -264,11 +267,12 @@ jobs:
 
       # On Linux SwiftPM passes every test that matches --filter to the test binary as one argument. All
       # IronPetCoreTests ids came to about 133 KB, over the kernel's 128 KB limit for a single argument
-      # (posix_spawn "Argument list too long"). Four runs by first letter of the class name keep each under 50 KB.
-      # The ranges cover every first character, so a new test class lands in one of them.
+      # (posix_spawn "Argument list too long"). Nine runs by the start of the class name keep each under 60 KB. The desktop
+      # classes are split by the letter after "Desktop" because they alone came to about 100 KB. The patterns cover every
+      # first character, so a new test class lands in one of them.
       - name: Core tests
         run: |
-          for letters in '[A-Ba-b]' '[C-Lc-l]' '[M-Rm-r]' '[^A-Ra-r]'; do
+          for letters in '[A-Ca-c]' 'Desktop[A-Ea-e]' 'Desktop[F-Lf-l]' 'Desktop[M-Sm-s]' 'Desktop[T-Zt-z]' 'D(?!esktop)' '[E-Le-l]' '[M-Rm-r]' '[^A-Ra-r]'; do
             swift test --filter "^IronPetCoreTests\\.${letters}"
           done
 

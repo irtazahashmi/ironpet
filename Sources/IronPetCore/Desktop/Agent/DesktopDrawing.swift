@@ -51,6 +51,9 @@ package enum DesktopDraw {
     /// Seconds the big message stays before it fades.
     package static let messageHold: TimeInterval = 3
 
+    /// Whether the big message is on screen, holding or fading, `elapsed` seconds after it showed. While it is, it can be closed.
+    package static func messageCloseable(elapsed: TimeInterval) -> Bool { elapsed >= 0 && elapsed < messageHold + fadeOut }
+
     package enum Outcome: Equatable {
         case clear
         case draw(shapes: [DesktopDrawShape], message: String?, notes: [String])

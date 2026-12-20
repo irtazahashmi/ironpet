@@ -1,0 +1,16 @@
+{
+ "expect": "budget",
+ "observed": {
+  "fixture": {
+   "order": [
+    "Apple",
+    "Banana",
+    "Cherry",
+    "Date",
+    "Elderberry"
+   ]
+  },
+  "limit_stop": true
+ },
+ "task": 6
+}

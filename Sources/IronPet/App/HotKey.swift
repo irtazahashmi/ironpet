@@ -6,6 +6,7 @@ import IronPetCore
 final class HotKey {
     private static var handlers: [UInt32: () -> Void] = [:]
     private static var releaseHandlers: [UInt32: () -> Void] = [:]
+    private static var keyCodes: [UInt32: UInt16] = [:]
     private static var installed = false
     private var ref: EventHotKeyRef?
     let isRegistered: Bool
@@ -17,6 +18,7 @@ final class HotKey {
         hotKeyID = id
         Self.handlers[id] = handler
         Self.releaseHandlers[id] = onRelease
+        Self.keyCodes[id] = UInt16(truncatingIfNeeded: keyCode)
         Self.installDispatcher()
         let hotKeyID = EventHotKeyID(signature: OSType(0x4952_5054), id: id)
         let status = RegisterEventHotKey(UInt32(keyCode), UInt32(modifiers), hotKeyID, GetApplicationEventTarget(), 0, &ref)
@@ -28,6 +30,7 @@ final class HotKey {
         if let ref { UnregisterEventHotKey(ref) }
         Self.handlers[hotKeyID] = nil
         Self.releaseHandlers[hotKeyID] = nil
+        Self.keyCodes[hotKeyID] = nil
     }
 
     private static func installDispatcher() {
@@ -41,7 +44,12 @@ final class HotKey {
                               nil, MemoryLayout<EventHotKeyID>.size, nil, &hotKeyID)
             let id = hotKeyID.id
             let released = GetEventKind(event) == UInt32(kEventHotKeyReleased)
-            DispatchQueue.main.async { (released ? HotKey.releaseHandlers[id] : HotKey.handlers[id])?() }
+            DispatchQueue.main.async {
+                // A key ironpet posted itself (the helper closing a menu with Esc) is not the user's: Carbon cannot tell, so the
+                // poster's record of the key code does.
+                if let code = HotKey.keyCodes[id], DesktopOwnInput.shared.isOwn(keyCode: code) { return }
+                (released ? HotKey.releaseHandlers[id] : HotKey.handlers[id])?()
+            }
             return noErr
         }, specs.count, &specs, nil, nil)
     }

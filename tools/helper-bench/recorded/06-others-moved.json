@@ -1,0 +1,16 @@
+{
+ "expect": "fail",
+ "observed": {
+  "fixture": {
+   "order": [
+    "Cherry",
+    "Banana",
+    "Apple",
+    "Date",
+    "Elderberry"
+   ]
+  },
+  "helper_done": true
+ },
+ "task": 6
+}

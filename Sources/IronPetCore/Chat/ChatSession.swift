@@ -23,8 +23,10 @@ package final class ChatSession {
             meta: [ItemMeta]? = nil,
             metaSent: Bool? = nil,
             sender: ChatSender? = nil,
-            run: ToolRun? = nil
+            run: ToolRun? = nil,
+            handover: ChatHandover? = nil
         ) {
+            self.handover = handover
             self.sender = sender
             self.run = run
             self.id = id
@@ -64,6 +66,10 @@ package final class ChatSession {
         package var reply: Reply?
         /// Text selected in another app that went with this user message. Older saved threads lack it.
         package var selection: FrontSelection?
+        /// Set when the desktop helper heard this user message and handed it over. The text is still the user's words.
+        package var handover: ChatHandover?
+        /// The bubble says "From the desktop helper".
+        package var isFromHelper: Bool { handover != nil }
         /// The name of the model that answered the turn this message started, set only when it was not the chat model, which is the
         /// case for a spoken message on the voice model.
         package var answeredBy: String?
@@ -128,9 +134,11 @@ package final class ChatSession {
             spoken: Bool = false,
             readAloudBySender: Bool = false,
             voiceInput: Bool = false,
-            clientID: String? = nil
+            clientID: String? = nil,
+            handover: ChatHandover? = nil
         ) {
             self.clientID = clientID?.lowercased()
+            self.handover = handover
             self.voiceInput = voiceInput
             self.text = text
             self.attachments = attachments
@@ -151,6 +159,8 @@ package final class ChatSession {
         package var reply: Reply? = nil
         /// Text selected in another app when the chat opened. Mac local sends only.
         package var selection: FrontSelection? = nil
+        /// The desktop helper handed it over. It is sent on its own and never joined to another message.
+        package var handover: ChatHandover? = nil
         /// The id of the automation that sent the message. Those are never put back in the Mac input.
         package var automation: String? = nil
         /// The user said it aloud, so its reply starts with a summary that is read aloud.
@@ -981,7 +991,10 @@ package final class ChatSession {
     }
 
     /// What the agent receives: optional front-app selection, then an optional reply quote, then the user's text.
-    package static func outgoingPrompt(text: String, reply: Reply?, selection: FrontSelection?) -> String {
+    package static func outgoingPrompt(text: String, reply: Reply?, selection: FrontSelection?, handover: ChatHandover? = nil) -> String {
+        if let handover {
+            return DesktopHandoverPrompt.build(words: text, reason: handover.reason, note: handover.note, selection: selection)
+        }
         let withReply = reply.map { replyPrompt($0, text: text) } ?? text
         return selection.map { FrontSelection.prompt($0, text: withReply) } ?? withReply
     }
@@ -1156,8 +1169,8 @@ package final class ChatSession {
     }
 
     /// What a message typed in a job's thread sends to the job.
-    package static func jobMessage(_ text: String, reply: Reply?, files: [URL], selection: FrontSelection? = nil) -> String {
-        var message = outgoingPrompt(text: text, reply: reply, selection: selection)
+    package static func jobMessage(_ text: String, reply: Reply?, files: [URL], selection: FrontSelection? = nil, handover: ChatHandover? = nil) -> String {
+        var message = outgoingPrompt(text: text, reply: reply, selection: selection, handover: handover)
         if !files.isEmpty { message += (message.isEmpty ? "" : "\n\n") + "Attached files:\n" + files.map { "- \($0.path)" }.joined(separator: "\n") }
         return message
     }
@@ -1177,8 +1190,20 @@ package final class ChatSession {
     /// whether the message was spoken, typed or pasted.
     package var voiceModeActive: () -> Bool = { false }
 
-    private func replySpoken(afterSpokenMessage spoken: Bool) -> Bool {
-        (spoken || voiceModeActive()) && speech.isEnabled()
+    /// `desktopControl.speakReplies`, set by `AppDelegate`. Read only for the reply to a request the desktop helper handed over.
+    package var speakHandoverReplies: () -> Bool = { false }
+
+    /// Called when a handed-over request's turn ends without an error and no chat window is on screen, with the card text for the
+    /// reply (its first sentences). The Mac shows it by the flame.
+    package var onHandoverReply: ((String) -> Void)?
+    private var turnIsHandover = false
+
+    private func replySpoken(afterSpokenMessage spoken: Bool, handover: Bool = false) -> Bool {
+        guard (spoken || voiceModeActive()) && speech.isEnabled() else { return false }
+        // One gate for the helper's lines and the read-aloud of a handover reply. A message spoken into voice mode is not the helper's.
+        let context = DesktopEndNotice.SpeakContext(speechOn: true, quiet: false, voiceModeActive: voiceModeActive(), chatReading: false,
+                                                    startedByChat: false, speakReplies: speakHandoverReplies())
+        return DesktopSpeakGate.speaks(origin: handover ? .handoverReply : .voiceModeReply, setting: speakHandoverReplies(), context: context)
     }
 
     /// What happened to a message typed on this Mac.
@@ -1187,7 +1212,7 @@ package final class ChatSession {
     /// A message typed on this Mac. A running turn queues it, a running background job in this thread takes it, and with no
     /// folder chosen it is refused so the picker can show. The caller keeps the draft until the answer says it was taken.
     package func submitLocal(_ text: String, files: [URL], reply: Reply?, selection: FrontSelection? = nil, spoken: Bool = false,
-                              voiceInput: Bool = false) -> LocalSend {
+                              voiceInput: Bool = false, handover: ChatHandover? = nil) -> LocalSend {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty || !files.isEmpty, isLocalThread else { return .ignored }
         onMoved?(.userSent)
@@ -1196,26 +1221,27 @@ package final class ChatSession {
         turnSpeechStops = speech.stopCount
         // A second process on the job's session would race it, so everything typed here goes to the job: a reply as its
         // quoted prompt, attachments as their paths.
-        let message = Self.jobMessage(prompt, reply: reply, files: files, selection: selection)
+        let message = Self.jobMessage(prompt, reply: reply, files: files, selection: selection, handover: handover)
         if !isRunning, let threadID, jobFollowUp?(threadID, message) == true {
-            let item = Item(kind: .user(prompt.isEmpty ? "Attached files" : prompt), origin: Self.jobOrigin, reply: reply)
+            let item = Item(kind: .user(prompt.isEmpty ? "Attached files" : prompt), origin: Self.jobOrigin, reply: reply, handover: handover)
             items.append(item)
             jobMessages.append((item, message))
             return .toJob
         }
         if isRunning {
-            queue.append(QueuedMessage(text: prompt, attachments: files, reply: reply, selection: selection, spoken: spoken, voiceInput: voiceInput))
+            queue.append(QueuedMessage(text: prompt, attachments: files, reply: reply, selection: selection, spoken: spoken, voiceInput: voiceInput, handover: handover))
             steerNext()
             return .queued
         }
-        return start(prompt: prompt, shots: files, reply: reply, selection: selection, spoken: spoken, voiceInput: voiceInput) ? .sent : .needsFolder
+        return start(prompt: prompt, shots: files, reply: reply, selection: selection, spoken: spoken, voiceInput: voiceInput, handover: handover) ? .sent : .needsFolder
     }
 
     /// Starts a turn. Returns false, without sending, when no folder is chosen or the hooks are missing.
     @discardableResult
     private func start(prompt: String, shots: [URL], from client: ChatOrigin? = nil, reply: Reply? = nil,
                        selection: FrontSelection? = nil, automation: String? = nil, silent: Bool = false, spoken: Bool = false,
-                       readAloudBySender: Bool = false, voiceInput: Bool = false, clientID: String? = nil) -> Bool {
+                       readAloudBySender: Bool = false, voiceInput: Bool = false, clientID: String? = nil,
+                       handover: ChatHandover? = nil) -> Bool {
         // The last guard: whatever asked for the turn, none runs in a thread of another device.
         guard isLocalThread else { return false }
         var prompt = prompt
@@ -1243,7 +1269,7 @@ package final class ChatSession {
         let modelForTurn = turnModel(spoken: spokenTurn)
         if !silent {
             items += shots.map { Item(kind: .screenshot($0.path), origin: origin, sender: sender) }
-            var user = Item(kind: .user(prompt), origin: origin, reply: reply, selection: selection, sender: sender)
+            var user = Item(kind: .user(prompt), origin: origin, reply: reply, selection: selection, sender: sender, handover: handover)
             user.answeredBy = answeringModelName(modelForTurn)
             items.append(user)
         }
@@ -1260,7 +1286,8 @@ package final class ChatSession {
         var preamble: String?
         if client == nil { preamble = buildPreamble?() }
         turnOrigin = client
-        turnSpeaks = client == nil && automation == nil && !silent && replySpoken(afterSpokenMessage: spoken)
+        turnIsHandover = handover != nil
+        turnSpeaks = client == nil && automation == nil && !silent && replySpoken(afterSpokenMessage: spoken, handover: handover != nil)
         turnReadAloudBySender = client != nil && readAloudBySender && automation == nil && !silent
         replyStream = ReplySpeech.Stream()
         turnSpeechStops = speech.stopCount
@@ -1274,7 +1301,7 @@ package final class ChatSession {
         if let automation { onAutomation?(automation, .started) }
         // Pending notices go with this turn once. What the user, a client or a tool wrote cannot contain a genuine meta tag.
         for index in items.indices where items[index].meta != nil && items[index].metaSent != true { items[index].metaSent = true }
-        let sent = MetaTag.escape(Self.outgoingPrompt(text: prompt, reply: reply, selection: selection))
+        let sent = MetaTag.escape(Self.outgoingPrompt(text: prompt, reply: reply, selection: selection, handover: handover))
         // A dictated or voice-mode message ends with the spoken marker, so the agent knows a misheard word may be the transcript's.
         var text = silent ? MetaTag.triggerLead : ReplySpeech.prompt(WordListAgent.marked(sent, spoken: spokenTurn), on: turnSpeaks || turnReadAloudBySender)
         if !pendingMeta.isEmpty { text += "\n\n" + MetaTag.block(pendingMeta) }
@@ -1407,6 +1434,8 @@ package final class ChatSession {
         // A notice turn has no text for the draft. The notice stays pending and goes with the next turn.
         queue.removeAll { $0.notice }
         guard !queue.isEmpty else { return }
+        // Sending never joins messages: each queued message, a handed-over one too, goes out on its own. Only this draft joins their text,
+        // so the words the user said come back in the input box and are not lost.
         let text = queue.map(\.text).filter { !$0.isEmpty }.joined(separator: "\n\n")
         let earlier = restoredDraft
         restoredDraft = RestoredDraft(text: [earlier?.text, text].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n\n"),
@@ -1458,8 +1487,8 @@ package final class ChatSession {
 
     private func steerTurn(_ message: QueuedMessage) -> ACPTurn {
         let prompt = Self.displayText(message)
-        let sent = MetaTag.escape(Self.outgoingPrompt(text: prompt, reply: message.reply, selection: message.selection))
-        var text = ReplySpeech.prompt(sent, on: message.origin == nil && message.automation == nil && replySpoken(afterSpokenMessage: message.spoken))
+        let sent = MetaTag.escape(Self.outgoingPrompt(text: prompt, reply: message.reply, selection: message.selection, handover: message.handover))
+        var text = ReplySpeech.prompt(sent, on: message.origin == nil && message.automation == nil && replySpoken(afterSpokenMessage: message.spoken, handover: message.handover != nil))
         if message.automation == nil, let recalled = Self.autoRecallBuilderSync(prompt, nil) {
             text = MemoryPreamble.injectAutoRecall(recalled, into: text)
         }
@@ -1483,12 +1512,13 @@ package final class ChatSession {
             // A message that is read aloud turns the reading on for a turn that was not. Text before it was never queued, so only
             // text after it is read.
             if isRunning, !turnSpeaks, turnOrigin == nil, automationRun == nil, message.origin == nil, message.automation == nil,
-               replySpoken(afterSpokenMessage: message.spoken) {
+               replySpoken(afterSpokenMessage: message.spoken, handover: message.handover != nil) {
                 turnSpeaks = true
             }
             items += message.attachments.map { Item(kind: .screenshot($0.path), origin: origin, sender: message.origin?.sender) }
             let prompt = Self.displayText(message)
-            var user = Item(kind: .user(prompt), origin: origin, reply: message.reply, selection: message.selection, sender: message.origin?.sender)
+            var user = Item(kind: .user(prompt), origin: origin, reply: message.reply, selection: message.selection, sender: message.origin?.sender,
+                            handover: message.handover)
             user.answeredBy = answeringModelName(lastTurn?.model)
             items.append(user)
             markHandedOver(message.clientID)
@@ -1519,7 +1549,8 @@ package final class ChatSession {
         guard let next = queue.first else { return }
         if start(prompt: next.text, shots: next.attachments, from: next.origin, reply: next.reply, selection: next.selection,
                  automation: next.automation, silent: next.notice, spoken: next.spoken,
-                 readAloudBySender: next.readAloudBySender, voiceInput: next.voiceInput, clientID: next.clientID) {
+                 readAloudBySender: next.readAloudBySender, voiceInput: next.voiceInput, clientID: next.clientID,
+                 handover: next.handover) {
             queue.removeFirst()
         } else {
             restoreQueue()
@@ -2065,11 +2096,22 @@ package final class ChatSession {
                 onAttention?(error == nil ? "\(name) finished your task" : "\(name)'s task failed")
             }
             turnSpeaks = false
+            if error == nil, turnIsHandover, !isVisible, !turnSpoke, let card = DesktopHandoverReplyCard.text(reply: lastReplyText()) { onHandoverReply?(card) }
             if error == nil, turnSpoke { onMoved?(.replyRead(turnSpokenText.joined(separator: " "))) }
             if error == nil { sendNextQueued() } else { restoreQueue(reason: "The turn before it failed, so this message did not run.") }
             if error != nil || (!isRunning && queue.isEmpty) { onSpokenTurnEnded?(error != nil) }
             rolloverIfDue()
         }
+    }
+
+    /// The assistant text after the last message of the user.
+    private func lastReplyText() -> String {
+        var parts: [String] = []
+        for item in items.reversed() {
+            if case .user = item.kind { break }
+            if case .assistant(let text) = item.kind { parts.insert(text, at: 0) }
+        }
+        return parts.joined(separator: " ")
     }
 
     /// Reads sentences of the running turn's reply. They play in order, behind the ones before them. The user's own stop, such as

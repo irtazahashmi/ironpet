@@ -93,22 +93,22 @@ private final class TextAX: DesktopAX {
     func isFrontmost(_ app: CaptureApp) -> Bool { frontmost }
     func activate(_ app: CaptureApp) {}
     func focusedElement(of app: CaptureApp) -> DesktopElement? { focused }
-    func post(_ stroke: DesktopKeyStroke, to app: CaptureApp) -> Bool {
-        el.keys.append(stroke.label)
-        if let hook = el.onKey { el.onKey = nil; hook() }
-        if el.takesKeys { el.press(stroke.label) }
-        return true
-    }
-    func typeText(_ text: String, to app: CaptureApp) -> Bool {
-        el.typed.append(text)
-        if let hook = el.onKey { el.onKey = nil; hook() }
-        if el.takesKeys { el.replaceSelection(text) }
-        return true
-    }
+    lazy var keyPoster: DesktopKeyPoster? = StrokePoster(
+        stroke: { [unowned self] stroke in
+            el.keys.append(stroke.label)
+            if let hook = el.onKey { el.onKey = nil; hook() }
+            if el.takesKeys { el.press(stroke.label) }
+            return true
+        },
+        text: { [unowned self] text in
+            el.typed.append(text)
+            if let hook = el.onKey { el.onKey = nil; hook() }
+            if el.takesKeys { el.replaceSelection(text) }
+            return true
+        })
+    func topWindowOwner(at point: DesktopPoint) -> Int32? { nil }
     func frame(of element: DesktopElement) -> DesktopRect? { nil }
     func element(at point: DesktopPoint, in app: CaptureApp) -> DesktopElement? { nil }
-    func post(_ events: [DesktopMouseEvent], to app: CaptureApp) -> DesktopMouseOutcome { .failed }
-    func scroll(_ direction: DesktopScrollDirection, lines: Int, at point: DesktopPoint, to app: CaptureApp) -> DesktopMouseOutcome { .failed }
 
     func textContent(of element: DesktopElement) -> String? { (element as? TextEl).flatMap { $0.secure ? nil : $0.text } }
     func selectedRange(of element: DesktopElement) -> NSRange? { el.readsRange ? el.selection : nil }

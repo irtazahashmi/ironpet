@@ -5,6 +5,7 @@ import IronPetKit
 import SwiftUI
 import Carbon
 import Combine
+import OSLog
 
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
@@ -113,7 +114,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var desktop: DesktopService?
     private var desktopApprovals: DesktopApprovals?
     /// The desktop agent: its own shortcut, recorder and loop, apart from the chat. Nil until desktop control is set up.
-    private var desktopAgent: DesktopAgentController?
+    var desktopAgent: DesktopAgentController?
     /// The tools of the other devices, offered to this Mac's agent through MCP.
     private var deviceTools: DeviceTools?
     /// Nil until the database is open, a moment after launch.
@@ -147,7 +148,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var petStateLog: PetStateLog?
     /// The Mac chat window's state, on top of `ChatAPI`. Built with the API.
     var chatModel: ChatViewModel!
+    /// One voice gate and one log of its decisions, shared by voice mode and the desktop helper.
+    private lazy var voiceGate = CoreMLVoiceGate.bundled()
+    private lazy var voiceGateLog: VoiceGateLog = {
+        let log = VoiceGateLog()
+        let logger = Logger(subsystem: "ironpet", category: "voice-gate")
+        log.onRecord = { decision in
+            logger.notice("\(VoiceGateLog.line(for: decision), privacy: .public): \"\(decision.text, privacy: .private)\"")
+        }
+        return log
+    }()
     private lazy var logWindow = AutomationLogWindow(api: { [weak self] in self?.api?.automations })
+    private lazy var helperLogWindow = HelperLogWindow(api: { [weak self] in self?.api?.desktop })
     /// Moves the automation clock in test mode (`POST /test/automations/advance`). Zero otherwise.
     private var testClockOffset: TimeInterval = 0
     lazy var announcer = Announcer(notifier: notifier)
@@ -309,6 +321,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Resolving the login-shell PATH runs the user's shell, so do it before the first chat needs it.
         LoginShell.prepare(spawner: platform.processes)
         BuiltinAgent.keys = BuiltinAgentKeys(store: platform.secrets, registry: apiKeys)
+        loadBenchKey()
         // A key that is replaced or picked changes what Composio signs in with, so it reads its credential again.
         apiKeys.didChange = { [weak self] in
             guard let self else { return }
@@ -342,6 +355,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
 
         pet = PetController(store: store, signals: signals)
+        DesktopOwnInput.shared.pointerBusyChanged = { busy in
+            DispatchQueue.main.async { NotificationCenter.default.post(name: .desktopPointerBusyChanged, object: busy) }
+        }
         pet.onAsk = { [weak self] prompt in self?.ask(prompt) }
         pet.onSay = { [weak self] text in self?.announcer.say(text) }
         pet.onTellGhost = { [weak self] text in self?.sendToChat(text, show: true, title: "Tasks", busyBody: "Send it to the chat?") }
@@ -436,6 +452,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             .sink { [weak self] _ in self?.pet.refreshMood() }
             .store(in: &cancellables)
         appliedConfig = config.config
+        DesktopInterruptWords.current = Self.interruptWords(in: config.config)
         changeTokens.append(config.changes.observe { [weak self] in
             DispatchQueue.main.async {
                 guard let self, self.config.config != self.appliedConfig else { return }
@@ -493,6 +510,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 guard let self else { return }
                 self.pet.tick()
                 self.bubblePanel.follow(self.pet.panel.frame)
+                self.desktopAgent?.followPet(self.pet.panel.frame)
                 self.bubblePanel.isSuppressed = self.pet.suppressesBubbles
             }
         })
@@ -815,11 +833,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return true
         }
         chat.voiceModeActive = { [weak controller] in controller?.recorder.isActive ?? false }
+        chat.speakHandoverReplies = { ConfigStore.shared.config.desktopControl.speakReplies }
+        chat.onHandoverReply = { [weak self] text in self?.desktopAgent?.showHandoverReply(text) }
         controller.spokenTurnRunning = { [weak self] in self?.chat.readsReply ?? false }
-        // The microphone stays open while the pet reads. Echo cancellation keeps its voice out, and a loud, steady sound from
-        // the user stops the reading with the sentences still queued.
+        // The microphone stays open while the pet reads. Echo cancellation keeps its voice out. A loud, steady sound from the
+        // user pauses the reading. It continues when the sound holds no real word, and a real word stops it with the sentences
+        // still queued.
         controller.recorder.isSpeaking = { [weak self] in self?.chat.speech.isSpeaking ?? false }
         controller.recorder.stopSpeech = { [weak self] in self?.chat.speech.stop() }
+        controller.recorder.voiceGate = voiceGate
+        controller.recorder.onGateDecision = { [weak self] in self?.voiceGateLog.record($0) }
+        controller.recorder.pauseSpeech = { [weak self] in (self?.chat.speech as? SpeechPlayer)?.pause() }
+        controller.recorder.resumeSpeech = { [weak self] in (self?.chat.speech as? SpeechPlayer)?.resume() }
         chat.onSpokenTurnEnded = { [weak controller] failed in controller?.turnEnded(failed: failed) }
         spokenSpeechToken = chat.speech.changes.observe { [weak controller] in
             DispatchQueue.main.async { MainActor.assumeIsolated { controller?.speechChanged() } }
@@ -838,7 +863,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.chatModel?.spokenInChat = active && (self?.pet.isChatVisible ?? false)
         }
         let wake = WakeWordController.shared
-        wake.attach(to: controller, quietReason: { [weak controller] in controller?.quietReason() })
+        wake.attach(to: controller, quietReason: { [weak controller] in controller?.quietReason() },
+                    desktopModeOn: { [weak self] in self?.desktopAgent?.isModeOn == true })
         wake.onBackToWaiting = { [weak self] in
             let name = ConfigStore.shared.config.pet.name
             self?.announcer.automation(AutomationNotice(id: "voice-wake-word", symbol: "ear.fill", tint: .info,
@@ -1201,8 +1227,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         dependencies.recorder = LiveDesktopRecorder()
         // Pictures an earlier run left in the temporary folder go now.
         dependencies.captureFiles.sweepLeftovers()
-        // An automated run must not read or operate the real screen.
-        if TestControl.isEnabled {
+        // An automated run must not read or operate the real screen. The bench copy, which has a key file, does.
+        if BenchDesktopRoutes.usesIdleDesktop(testMode: TestControl.isEnabled, benchKeyLoaded: benchKeyLoaded) {
             dependencies.ax = IdleDesktopAX()
             dependencies.opener = IdleDesktopOpener()
             dependencies.capturer = IdleDesktopCapturer()
@@ -1210,6 +1236,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             dependencies.clipboard = IdleDesktopClipboard()
         }
         dependencies.enabled = { ConfigStore.shared.config.desktopControl.enabled }
+        // A posted click lands on the top window at its point, so the helper's card must never be the target. The service asks from
+        // its own queue, and the card is read on the main thread.
+        dependencies.ownPanels = { [weak self] in
+            let read: () -> [DesktopRect] = { MainActor.assumeIsolated { self?.desktopAgent?.cardArea() ?? [] } }
+            return Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
+        }
+        // Which ironpet windows cover the screen and which let it through, and hiding a covering one before a click under it. The
+        // service asks from its own queue; windows are read and hidden on the main thread.
+        dependencies.ownWindows = {
+            let read: () -> [DesktopOwnWindow] = { MainActor.assumeIsolated { OwnWindowRegistry.shared.windows() } }
+            return Thread.isMainThread ? read() : DispatchQueue.main.sync(execute: read)
+        }
+        dependencies.hideOwnWindow = { number in
+            let hide: () -> Void = { MainActor.assumeIsolated { _ = OwnWindowRegistry.shared.hide(number: number) } }
+            if Thread.isMainThread { hide() } else { DispatchQueue.main.sync(execute: hide) }
+        }
+        // The service posts from its own queue. The flame follows each point in order on the main thread.
+        dependencies.pointerMoved = { [weak self] point in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.desktopAgent?.pointerMoved(point) } }
+        }
         dependencies.approve = { request in await approvals.ask(request) }
         dependencies.record = { [weak self] record in
             DispatchQueue.main.async { self?.activity?.record(.desktopAction(record)) }
@@ -1219,11 +1265,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setUpDesktopAgent(dependencies)
         api.attach(desktop: service)
         api.desktop?.runTask = { [weak self] task in await self?.desktopAgent?.runForChat(task) }
+        api.desktop?.closeHelper = { [weak self] reason in self?.desktopAgent?.closeHelper(reason) ?? false }
+        api.desktop?.modeOn = { [weak self] in self?.desktopAgent?.isModeOn == true }
         api.desktop?.isAskingMain = { [weak self] in self?.desktopAgent?.isAskingMain ?? false }
         api.desktop?.isLocked = { WakeWordController.screenLocked() }
         api.desktop?.activity = desktopAgent?.agent.activity
+        desktopAgent?.agent.voiceGate = voiceGate
+        desktopAgent?.agent.gateLog = voiceGateLog
+        api.desktop?.gateLog = voiceGateLog
         api.desktop?.triggerStore = desktopAgent?.agent.triggers
         settingsModel.desktop = api.desktop
+        settingsModel.showHelperLog = { [weak self] in
+            // A normal window would open behind the floating ironpet window.
+            self?.pet.closeWindow()
+            self?.helperLogWindow.show()
+        }
         let chat = api.chat
         let origin = ChatOrigin(client: ChatOrigin.desktopClient, ref: "agent")
         desktopAgent?.connectMainAgent(
@@ -1280,12 +1336,132 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// The desktop agent has its own `DesktopService`, so the refs of its reads never replace the ones an MCP agent holds. Its approvals go
     /// to the pill instead of a bubble: the screen passes the question to the agent's loop, which asks there.
+    /// What would turn desktop mode off now: a locked screen, a meeting recording, or the apps that hold the microphone for a call.
+    /// The mode watch lets a call hold it for 4 s before the mode turns off.
+    private func desktopQuiet() -> DesktopQuiet? {
+        if WakeWordController.screenLocked() { return .lockedScreen }
+        if [.recording, .finishing].contains(meeting.phase) { return .meeting }
+        let calls = callMonitor.flatMap { $0.isRunning ? $0.detector.activeApps : nil } ?? speechMic.calls()
+        return calls.isEmpty ? nil : .call(apps: calls.sorted())
+    }
+
+    /// True once the bench key file gave the helper a key (part BC, test mode only).
+    private var benchKeyLoaded = false
+
+    /// With `--test-mode` and `IRONPET_BENCH_KEY_FILE`, the helper's Anthropic key comes from that file, held in memory only: not in
+    /// the Keychain, a config file, the Helper log or a frame. A file that is not a plain mode 600 file of this user is refused.
+    private func loadBenchKey() {
+        guard TestControl.isEnabled, let path = ProcessInfo.processInfo.environment["IRONPET_BENCH_KEY_FILE"] else { return }
+        switch BenchKeyFile.read(path: path) {
+        case .key(let key):
+            let memory = InMemorySecretStore()
+            guard memory.save(text: key, service: BuiltinAgentKeys.service, account: BuiltinAgentProvider.anthropic.rawValue) else { return }
+            BuiltinAgent.keys = BuiltinAgentKeys(store: memory)
+            benchKeyLoaded = true
+        case .refused(let line):
+            Logger(subsystem: "ironpet", category: "bench").error("\(line, privacy: .public)")
+        case .missing:
+            Logger(subsystem: "ironpet", category: "bench").error("Bench key file not found")
+        }
+    }
+
+    /// The answer of the last `/test/desktop/act` call (test mode only).
+    private var benchActResult: [String: Any] = [:]
+
+    private func benchDesktopRoutes() -> BenchDesktopRoutes {
+        var routes = BenchDesktopRoutes(enabled: TestControl.isEnabled)
+        routes.hear = { [weak self] text in self?.desktopAgent?.benchHear(text) }
+        routes.hearSamples = { [weak self] samples in self?.desktopAgent?.benchHearSamples(samples) ?? 0 }
+        routes.postKey = { combo in BenchKeyPress.post(combo) }
+        routes.movePointer = { BenchPointerMove.move(to: $0) }
+        routes.calendarAccess = { ask in if ask, BenchCalendar.accessStatus() == "notDetermined" { BenchCalendar.requestAccess() }; return BenchCalendar.accessStatus() }
+        routes.tree = { [weak self] app in
+            // The route runs on the main thread, so the service is taken here and the read runs off it while this waits.
+            guard let service = (self?.desktopAgent?.agent.screen as? ServiceDesktopScreen)?.service else { return ["ok": false, "error": "no desktop helper"] }
+            let done = DispatchSemaphore(value: 0)
+            nonisolated(unsafe) var result: [String: Any] = ["ok": false, "error": "the read did not finish"]
+            Task.detached {
+                switch await service.readFront(app: app) {
+                case .success(let read): result = ["ok": true, "app": read.app.name, "window": read.windowTitle, "elements": read.elements, "tree": BenchTreeDump.dump(read.tree)]
+                case .failure(let failure): result = ["ok": false, "error": "\(failure)"]
+                }
+                done.signal()
+            }
+            _ = done.wait(timeout: .now() + 40)
+            return result
+        }
+        routes.act = { [weak self] tool, args in
+            guard let screen = self?.desktopAgent?.agent.screen as? ServiceDesktopScreen else { return ["ok": false, "error": "no desktop helper"] }
+            self?.benchActResult = ["ok": false, "pending": true]
+            nonisolated(unsafe) let arguments = args
+            Task { @MainActor [weak self] in
+                if tool == "read" {
+                    self?.benchActResult = ["ok": true, "text": await screen.readTree().text]
+                } else {
+                    let result = await screen.perform(DesktopToolCall(name: tool, args: arguments), approved: false, ask: { _ in false })
+                    self?.benchActResult = ["ok": !result.isError, "text": result.text]
+                }
+            }
+            return ["ok": true, "started": true]
+        }
+        routes.actResult = { [weak self] in self?.benchActResult ?? ["ok": false, "error": "nothing started"] }
+        routes.state = { [weak self] in self?.desktopAgent?.benchState() ?? [:] }
+        routes.answer = { [weak self] yes in self?.desktopAgent?.benchAnswer(yes) }
+        routes.stop = { [weak self] in self?.desktopAgent?.stop("bench", by: .shortcut) }
+        routes.keyLoaded = { [weak self] in self?.benchKeyLoaded ?? false }
+        routes.voiceModels = { start in
+            let models = OnDeviceVoiceModels.shared
+            if start { models.downloadAll() }
+            var result: [String: Any] = ["ready": models.isReady, "engineSet": OnDeviceSpeech.shared.engine != nil]
+            for kind in OnDeviceVoiceModels.Kind.required {
+                switch models.state(kind) {
+                case .ready: result[kind.rawValue] = "ready"
+                case .notDownloaded: result[kind.rawValue] = "notDownloaded"
+                case .downloading(let fraction): result[kind.rawValue] = "downloading \(Int(fraction * 100))%"
+                case .failed(let message): result[kind.rawValue] = "failed: \(message)"
+                }
+            }
+            return result
+        }
+        routes.log = { [weak self] in
+            (self?.api?.desktop?.helperLog() ?? []).prefix(5).map { row in
+                ["words": row.words, "ending": row.ending, "actions": row.actions, "steps": row.steps, "cost": row.cost ?? "", "answer": row.answer ?? ""]
+            }
+        }
+        routes.configure = { body in
+            ConfigStore.shared.update { config in
+                if let dollars = (body["taskLimitDollars"] as? NSNumber)?.doubleValue {
+                    config.desktopControl.taskLimit = DesktopTaskLimit(enabled: true, dollars: dollars)
+                }
+                if let raw = body["effortMax"] as? String, let level = DesktopEffortLevel(rawValue: raw) { config.desktopControl.agentEffortMax = level }
+                if let raw = body["effort"] as? String, let level = DesktopEffortLevel(rawValue: raw) { config.desktopControl.agentEffort = level }
+                config.desktopControl.agentEffort = min(config.desktopControl.agentEffort, config.desktopControl.agentEffortMax)
+            }
+            let control = ConfigStore.shared.config.desktopControl
+            return ["taskLimitDollars": control.taskLimit.dollars, "effort": control.agentEffort.rawValue, "effortMax": control.agentEffortMax.rawValue]
+        }
+        return routes
+    }
+
     private func setUpDesktopAgent(_ shared: DesktopService.Dependencies) {
         var dependencies = shared
         dependencies.approve = { _ in false }
+        // The helper's pictures come from one stream that runs only while a task runs. An automated run takes none.
+        // The bench copy (a test-mode run with a key file) takes real pictures: the helper has to see the fixture.
+        let feed: LiveScreenFeed? = TestControl.isEnabled && !benchKeyLoaded ? nil : LiveScreenFeed()
+        dependencies.screenFeed = feed
         let screen = ServiceDesktopScreen(service: DesktopService(dependencies), launcher: LiveDesktopAppLauncher())
-        let controller = DesktopAgentController(screen: screen, keys: { BuiltinAgent.keys }, config: { ConfigStore.shared.config })
+        screen.elementListOn = { ConfigStore.shared.config.desktopControl.elementList }
+        let controller = DesktopAgentController(screen: screen, keys: { BuiltinAgent.keys }, config: { ConfigStore.shared.config },
+                                                saveFlameHome: { home in ConfigStore.shared.update { $0.desktopControl.flameHome = home } })
         controller.agent.clearCaptures = { [files = dependencies.captureFiles] in files.deleteAll() }
+        controller.screenFeed = feed
+        controller.agent.taskStarted = { [weak feed] in feed?.taskStarted() }
+        controller.agent.taskEnded = { [weak feed] in feed?.taskEnded() }
+        // A spot saved or reset in Settings moves the flame at once.
+        changeTokens.append(ConfigStore.shared.changes.observe { [weak controller] in
+            DispatchQueue.main.async { controller?.syncHome() }
+        })
         controller.voiceKey = voiceKey
         controller.agent.triggers = DesktopTriggerRules(file: Paths.root.appendingPathComponent("desktop-triggers.json"))
         controller.petFrame = { [weak self] in self?.pet.panel.frame ?? .zero }
@@ -1295,11 +1471,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return self?.spokenMessages.quietReason()
         }
         controller.voiceModeActive = { [weak self] in self?.spokenMessages.recorder.isActive == true }
+        controller.desktopQuiet = { [weak self] in self?.desktopQuiet() }
         // Whichever of voice mode and desktop mode starts second ends the other, so they never both hold the microphone.
         let arbiter = MicArbiter { [weak self, weak controller] owner in
             switch owner {
             case .voice: self?.spokenMessages.recorder.cancel()
-            case .desktop: controller?.turnModeOff("voice mode started")
+            case .desktop: controller?.turnModeOff(.voiceModeStarted)
             }
         }
         controller.onModeChange = { [weak self] on in
@@ -1472,8 +1649,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     /// Applies settings that need more than being read at the point of use.
+    /// The stop and wait lists of a config, cleaned the way the Settings field cleans them.
+    private static func interruptWords(in config: Config) -> DesktopInterruptWords.Lists {
+        DesktopInterruptWords.resolve(stopEntries: config.desktopControl.stopWords, waitEntries: config.desktopControl.waitWords).lists
+    }
+
     private func apply(config new: Config, previous old: Config) {
         updates.apply(new.updates)
+        let words = Self.interruptWords(in: new)
+        if let line = DesktopInterruptWords.changeLine(from: DesktopInterruptWords.current, to: words) { desktopAgent?.writeHelperLog(line) }
+        DesktopInterruptWords.current = words
         let (newAgents, oldAgents) = (hookAgents(in: new), hookAgents(in: old))
         setHooks(installed: newAgents.filter { !oldAgents.contains($0) })
         setHooks(removed: oldAgents.filter { !newAgents.contains($0) })
@@ -1488,7 +1673,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             || new.desktopControl.enabled != old.desktopControl.enabled { registerHotKeys() }
         // Voice off ends a recording, not a task the chat started with `desktop_do`, which needs no voice.
         // Either setting off ends desktop mode, which holds the microphone, so nothing listens with its shortcut gone.
-        if !new.desktopControl.enabled || !new.voice.enabled { desktopAgent?.turnModeOff("settings") }
+        if !new.desktopControl.enabled || !new.voice.enabled { desktopAgent?.turnModeOff(.settings) }
         if !new.desktopControl.enabled { desktopAgent?.stop("settings") } else if !new.voice.enabled { desktopAgent?.cancelRecording() }
         if new.telegram.enabled != old.telegram.enabled { telegram.setEnabled(new.telegram.enabled) }
         if !new.voice.enabled { chatModel.voice.cancel(); dictation.cancel(); spokenMessages.recorder.cancel() }
@@ -1979,6 +2164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             control.jobs = { [weak self] in self?.jobs }
             control.memory = memory
             control.memorySettings = settingsModel.memory
+            control.benchDesktop = benchDesktopRoutes()
             testControl = control
             server.onTest = { request, respond in
                 DispatchQueue.main.async { respond(control.handle(request)) }

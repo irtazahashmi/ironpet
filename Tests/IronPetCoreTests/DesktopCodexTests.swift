@@ -118,7 +118,7 @@ final class DesktopCodexTests: XCTestCase {
     func testSignedOutCodexSendsNoRequestAndSaysWhatToDo() async {
         let (process, _, _, provider) = setUp(signedIn: false)
         do {
-            _ = try await provider.turn(history: [.user("go")], system: "s", tools: DesktopAgentTools.all) { _ in DesktopToolResult(text: "") }
+            _ = try await provider.turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: DesktopAgentTools.all) { _ in DesktopToolResult(text: "") }
             XCTFail("expected an error")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("codex login"), error.localizedDescription)
@@ -133,7 +133,7 @@ final class DesktopCodexTests: XCTestCase {
     func testTheThreadHasOnlyTheDesktopToolsAndIsReadOnly() async throws {
         let (process, _, _, provider) = setUp()
         let provider2 = CodexDesktopProvider(model: "gpt-5.5", server: DesktopCodexServer(launcher: FakeCodexLauncher(process: process)))
-        let turn = Task { try await provider2.turn(history: [.user("go")], system: "SYSTEM", tools: DesktopAgentTools.all) { _ in DesktopToolResult(text: "ok") } }
+        let turn = Task { try await provider2.turn(history: [.user("go")], screen: DesktopScreenBlock(text: "Screen now", picture: DesktopPicture(data: Data([0xFF, 0xD8, 1]), mediaType: "image/jpeg")), system: "SYSTEM", tools: DesktopAgentTools.all) { _ in DesktopToolResult(text: "ok") } }
         try await waitFor(!process.sent(method: "turn/start").isEmpty)
         process.push(["method": "turn/completed", "params": ["threadId": "th1", "turn": ["status": "completed"]]])
         _ = try await turn.value
@@ -149,14 +149,16 @@ final class DesktopCodexTests: XCTestCase {
         XCTAssertTrue((params["baseInstructions"] as? String ?? "").hasSuffix("SYSTEM"))
         XCTAssertEqual(params["cwd"] as? String, "/tmp/ironpet-codex-test")
         let input = try XCTUnwrap((process.sent(method: "turn/start").first?["params"] as? [String: Any])?["input"] as? [[String: Any]])
-        XCTAssertEqual(input.first?["text"] as? String, "go")
+        XCTAssertEqual(input.first?["text"] as? String, "go\n\nScreen now")
+        XCTAssertEqual(input.map { $0["type"] as? String }, ["text", "image"], "S136: the first turn carries the request, the screen text and the picture")
+        XCTAssertTrue((input[1]["url"] as? String ?? "").hasPrefix("data:image/jpeg;base64,"))
     }
 
     func testAToolCallRunsAndItsResultAndTheNewScreenAreAnsweredOnTheNextTurn() async throws {
         let (process, _, _, provider) = setUp()
         let ran = LockedBox<[String]>([])
         let first = Task {
-            try await provider.turn(history: [.user("go")], system: "s", tools: DesktopAgentTools.all) { call in ran.append(call.name); return DesktopToolResult(text: "pressed [7]") }
+            try await provider.turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: DesktopAgentTools.all) { call in ran.append(call.name); return DesktopToolResult(text: "pressed [7]") }
         }
         try await waitFor(!process.sent(method: "turn/start").isEmpty)
         process.toolCall(requestID: 90, callID: "call-1", tool: "press", arguments: ["id": 7])
@@ -170,7 +172,8 @@ final class DesktopCodexTests: XCTestCase {
         let call = try XCTUnwrap(turn.calls.first)
         let second = Task {
             try await provider.turn(history: [.user("go"), .assistant(text: "", calls: [call]),
-                                              .results([.init(call: call, outcome: DesktopToolResult(text: "pressed [7]", image: Data([9])))], screen: "Frontmost app: A", image: nil)],
+                                              .results([.init(call: call, outcome: DesktopToolResult(text: "pressed [7]"))], note: "")],
+                                    screen: DesktopScreenBlock(text: "New screen:\nFrontmost app: A", picture: DesktopPicture(data: Data([0xFF, 0xD8, 9]), mediaType: "image/jpeg")),
                                     system: "s", tools: DesktopAgentTools.all) { _ in DesktopToolResult(text: "") }
         }
         try await waitFor(!process.sent.filter { $0["id"] as? Int == 90 }.isEmpty)
@@ -190,7 +193,7 @@ final class DesktopCodexTests: XCTestCase {
 
     func testDoneAnswersFinishedAndEndsTheThread() async throws {
         let (process, _, _, provider) = setUp()
-        let turn = Task { try await provider.turn(history: [.user("go")], system: "s", tools: DesktopAgentTools.all) { _ in DesktopToolResult(text: "ok", finished: "Done it.") } }
+        let turn = Task { try await provider.turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: DesktopAgentTools.all) { _ in DesktopToolResult(text: "ok", finished: "Done it.") } }
         try await waitFor(!process.sent(method: "turn/start").isEmpty)
         process.toolCall(requestID: 91, callID: "call-d", tool: "done", arguments: ["summary": "Done it."])
         let result = try await turn.value
@@ -203,7 +206,7 @@ final class DesktopCodexTests: XCTestCase {
 
     func testOtherToolsAndApprovalsAreRefused() async throws {
         let (process, _, _, provider) = setUp()
-        let turn = Task { try await provider.turn(history: [.user("go")], system: "s", tools: DesktopAgentTools.all) { _ in DesktopToolResult(text: "ok") } }
+        let turn = Task { try await provider.turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: DesktopAgentTools.all) { _ in DesktopToolResult(text: "ok") } }
         try await waitFor(!process.sent(method: "turn/start").isEmpty)
         process.toolCall(requestID: 92, callID: "x", tool: "shell", arguments: [:])
         process.push(["id": 93, "method": "item/commandExecution/requestApproval", "params": ["threadId": "th1"]])
@@ -216,7 +219,7 @@ final class DesktopCodexTests: XCTestCase {
 
     func testAStepThatIsNotADesktopToolEndsTheRequest() async throws {
         let (process, _, _, provider) = setUp()
-        let turn = Task { try await provider.turn(history: [.user("go")], system: "s", tools: DesktopAgentTools.all) { _ in DesktopToolResult(text: "ok") } }
+        let turn = Task { try await provider.turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: DesktopAgentTools.all) { _ in DesktopToolResult(text: "ok") } }
         try await waitFor(!process.sent(method: "turn/start").isEmpty)
         process.push(["method": "item/started", "params": ["item": ["type": "commandExecution"]]])
         do { _ = try await turn.value; XCTFail("expected an error") } catch {
@@ -226,7 +229,7 @@ final class DesktopCodexTests: XCTestCase {
 
     func testAFailedTurnAndAnExitingCLIAreErrors() async throws {
         let (process, _, _, provider) = setUp()
-        let failing = Task { try await provider.turn(history: [.user("go")], system: "s", tools: DesktopAgentTools.all) { _ in DesktopToolResult(text: "ok") } }
+        let failing = Task { try await provider.turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: DesktopAgentTools.all) { _ in DesktopToolResult(text: "ok") } }
         try await waitFor(!process.sent(method: "turn/start").isEmpty)
         process.push(["method": "error", "params": ["willRetry": true, "error": ["message": "again"]]])
         process.push(["method": "error", "params": ["willRetry": false, "error": ["message": "rate limited"]]])
@@ -234,7 +237,7 @@ final class DesktopCodexTests: XCTestCase {
             XCTAssertEqual(error.localizedDescription, "Codex: rate limited")
         }
         let (second, _, _, other) = setUp()
-        let exiting = Task { try await other.turn(history: [.user("go")], system: "s", tools: DesktopAgentTools.all) { _ in DesktopToolResult(text: "ok") } }
+        let exiting = Task { try await other.turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: DesktopAgentTools.all) { _ in DesktopToolResult(text: "ok") } }
         try await waitFor(!second.sent(method: "turn/start").isEmpty)
         second.exit()
         do { _ = try await exiting.value; XCTFail("expected an error") } catch {
@@ -244,15 +247,10 @@ final class DesktopCodexTests: XCTestCase {
 
     func testStoppingInterruptsTheTurn() async throws {
         let (process, _, _, provider) = setUp()
-        let turn = Task { try await provider.turn(history: [.user("go")], system: "s", tools: DesktopAgentTools.all) { _ in DesktopToolResult(text: "ok") } }
+        let turn = Task { try await provider.turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: DesktopAgentTools.all) { _ in DesktopToolResult(text: "ok") } }
         try await waitFor(!process.sent(method: "turn/start").isEmpty)
         turn.cancel()
         do { _ = try await turn.value; XCTFail("expected a cancellation") } catch is CancellationError {}
         try await waitFor(!process.sent(method: "turn/interrupt").isEmpty)
-    }
-
-    func testTheLoopGetsMoreTurnsThanItsOwnLimitBecauseEachCallIsATurn() {
-        XCTAssertEqual(CodexDesktopProvider(model: "", server: DesktopCodexServer(launcher: FakeCodexLauncher(process: FakeCodexProcess()))).turnLimit, 200)
-        XCTAssertNil(OpenAIDesktopProvider(key: { nil }, transport: FakeTransport()).turnLimit)
     }
 }

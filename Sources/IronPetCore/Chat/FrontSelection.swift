@@ -63,15 +63,17 @@ package struct FrontSelection: Codable, Equatable, Sendable {
         return FrontSelection(text: "", appName: name, windowTitle: window, trimmed: false, note: done)
     }
 
+    /// The selected text with each line prefixed "> ", and the cut notice when it was longer than `limit`.
+    package static func quotedLines(_ selection: FrontSelection) -> [String] {
+        let note = selection.trimmed ? "\n[The selection was cut here. It was longer than \(limit) characters.]" : ""
+        return (selection.text + note).components(separatedBy: "\n").map { "> " + $0 }
+    }
+
     /// The prompt the agent receives: the selection quoted from the source app, then the user's text.
     package static func prompt(_ selection: FrontSelection, text: String) -> String {
         let done = selection.note.map { "\n\n[Already done while the user spoke, do not repeat it: \($0)]" } ?? ""
         guard selection.hasText else { return "The user was looking at \(selection.sourceLabel).\(done)\n\n\(text)" }
-        let body = selection.text
-        let note = selection.trimmed
-            ? "\n[The selection was cut here. It was longer than \(limit) characters.]"
-            : ""
-        let quoted = (body + note).components(separatedBy: "\n").map { "> " + $0 }.joined(separator: "\n")
+        let quoted = quotedLines(selection).joined(separator: "\n")
         return "> From \(selection.sourceLabel):\n\(quoted)\(done)\n\n\(text)"
     }
 }
