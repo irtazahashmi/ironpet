@@ -257,3 +257,38 @@ final class DesktopSendGuardTests: XCTestCase {
         XCTAssertEqual(DesktopAnswer.verdict("no"), .no)
     }
 }
+
+/// CHANGE55: which fields hold a `done` back until the edit is committed.
+final class DesktopOpenEditFieldTests: XCTestCase {
+    private func node(_ role: String, title: String? = nil, subrole: String? = nil) -> AXNode {
+        var n = AXNode(role: role, title: title)
+        n.subrole = subrole
+        return n
+    }
+    private func holds(_ target: AXNode, bundle: String = "com.apple.iCal", own: String = "", siblings: [AXNode] = []) -> Bool {
+        let root = AXNode(role: "Window", title: "w", children: [target] + siblings)
+        return DesktopSendGuard.opensEditGuard(app: CaptureApp(bundleId: bundle, name: "App", pid: 1), ownBundleId: own, windowTitle: "w", root: root, target: target)
+    }
+
+    func testADateFieldAndAPlainTextFieldHold() {
+        XCTAssertTrue(holds(node("DateTimeArea")))
+        XCTAssertTrue(holds(node("TextField", title: "Title")))
+    }
+
+    func testSearchFieldsAddressBarsAndComposeFieldsDoNot() {
+        XCTAssertFalse(holds(node("TextField", title: "Search")))
+        XCTAssertFalse(holds(node("TextField", subrole: "AXSearchField")))
+        XCTAssertFalse(holds(node("TextField", title: "Address and search bar")))
+        XCTAssertFalse(holds(node("TextField", title: "Message to Nora")))
+    }
+
+    func testChatMailAssistantTerminalAndOwnAppsDoNot() {
+        for bundle in ["com.apple.Terminal", "com.apple.mail", "com.anthropic.claudefordesktop"] {
+            XCTAssertFalse(holds(node("TextField", title: "Name"), bundle: bundle), bundle)
+        }
+        XCTAssertFalse(holds(node("TextField", title: "Name"), bundle: "dev.ironpet.bench", own: "dev.ironpet.bench"), "ironpet itself")
+        XCTAssertFalse(holds(node("TextField", title: "Name"), bundle: "com.example.chat", siblings: [node("TextField", title: "Message #general")]),
+                       "a window that holds a message field is a chat")
+    }
+}
+

@@ -11,6 +11,7 @@ package final class DesktopActivity {
     package static let maxEntries = 20
     package static let maxAge: TimeInterval = 3600
     package static let defaultLimit = 10
+    package static let maxSteps = 120
 
     package enum Source: String, Equatable { case voice, chat }
     package enum Outcome: String, Equatable { case running, done, failed, stopped, declined }
@@ -22,7 +23,35 @@ package final class DesktopActivity {
         package fileprivate(set) var actions: [String]
         package fileprivate(set) var outcome: Outcome
         package fileprivate(set) var summary: String
+        /// The name of the agent the request was handed over to. Nil for a request that stayed with the helper.
+        package fileprivate(set) var handedTo: String? = nil
+        /// How `done` said the request fell short. Nil for a plain failure and for every other ending.
+        package fileprivate(set) var shortfall: DesktopAgentResult.Shortfall? = nil
+        /// What the check of the result found, for a done or a fast-path command. Nil for every other ending.
+        package fileprivate(set) var check: DesktopEndCheck.Result? = nil
+        /// One record per model step, oldest first, at most `maxSteps`. The Helper log shows them; `desktop_activity` does not.
+        package fileprivate(set) var steps: [DesktopStepRecord] = []
+        /// What the model steps cost, added from each step's reported price. `costSeen` is false for a provider that reports none.
+        package fileprivate(set) var cost = 0.0
+        package fileprivate(set) var costSeen = false
+        /// The prompt tokens the steps reported.
+        package fileprivate(set) var tokens = 0
+
+        /// The ending in words, lower case: "done", "partly done", "wrong result", "not found", "failed", "stopped", "declined".
+        package var endingWords: String {
+            switch (outcome, shortfall) {
+            case (.failed, .partial?): return "partly done"
+            case (.failed, .wrongResult?): return "wrong result"
+            case (.failed, .notFound?): return "not found"
+            case (.failed, nil) where check == .failed: return "not done"
+            case (.done, _) where check == .notRun: return "not checked"
+            default: return outcome.rawValue
+            }
+        }
     }
+
+    /// Applied to every action line and to the summary before they are kept. The agent sets it once a page that may not be stored was in front.
+    package var redact: (String) -> String = { $0 }
 
     private var finished: [Entry] = []
     private var current: Entry?
@@ -39,21 +68,45 @@ package final class DesktopActivity {
 
     /// An action ran, as a line from `DesktopConversation.describe`. Ignored when no request runs.
     package func action(_ line: String) {
-        current?.actions.append(line)
+        current?.actions.append(redact(line))
+    }
+
+    /// A model step ended. Ignored when no request runs. Only the newest `maxSteps` stay.
+    package func step(_ record: DesktopStepRecord) {
+        guard current != nil else { return }
+        current?.steps.append(record)
+        if let count = current?.steps.count, count > Self.maxSteps { current?.steps.removeFirst(count - Self.maxSteps) }
+    }
+
+    /// A model call used `cost` (nil when the provider reports no price) and `tokens` prompt tokens (nil when it reports none). Ignored
+    /// when no request runs.
+    package func addCost(cost: Double?, tokens: Int?) {
+        guard current != nil else { return }
+        if let cost { current?.cost += cost; current?.costSeen = true }
+        if let tokens { current?.tokens += tokens }
+    }
+
+    /// The running request was handed to the chat of `name`. Ignored when no request runs.
+    package func handedOver(to name: String) {
+        current?.handedTo = name
     }
 
     /// The request ended. `.ignored` (noise, a dropped guess) leaves no entry.
-    package func finish(kind: DesktopAgentResult.Kind, summary: String, at now: Date) {
+    package func finish(kind: DesktopAgentResult.Kind, summary: String, shortfall: DesktopAgentResult.Shortfall? = nil,
+                        check: DesktopEndCheck.Result? = nil, at now: Date) {
         guard var entry = current else { return }
         current = nil
+        entry.check = check
         switch kind {
         case .done: entry.outcome = .done
-        case .failed: entry.outcome = .failed
+        case .failed:
+            entry.outcome = .failed
+            entry.shortfall = shortfall
         case .stopped: entry.outcome = .stopped
         case .declined: entry.outcome = .declined
         case .ignored: return
         }
-        entry.summary = Self.clip(summary, 400)
+        entry.summary = Self.clip(redact(summary), 400)
         entry.actions = Self.shorten(entry.actions)
         finished.append(entry)
         finished = Self.recent(finished, at: now)

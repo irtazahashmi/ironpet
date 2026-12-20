@@ -43,6 +43,7 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
 
     func show() {
         let window = NSWindow(contentViewController: NSHostingController(rootView: OnboardingView(model: model)))
+        OwnWindowRegistry.shared.register(window, name: DesktopOwnWindows.label, role: .covering)
         window.title = "Welcome to ironpet"
         window.styleMask = [.titled, .closable, .fullSizeContentView]
         window.titlebarAppearsTransparent = true

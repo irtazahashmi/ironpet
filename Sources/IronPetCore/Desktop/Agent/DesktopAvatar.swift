@@ -24,13 +24,21 @@ package enum DesktopAvatarLook: String, CaseIterable, Equatable {
     package static let hearingLevel = 0.08
 
     /// The look for the controller's state. `agentThinking` is true while the model thinks and no tool runs. `result` is how the last
-    /// request ended, while it still shows. `level` is the smoothed microphone level.
-    package static func look(presence: DesktopPresence, agentThinking: Bool, result: Result?, modeOn: Bool, micOpen: Bool, level: Double = 0) -> DesktopAvatarLook {
+    /// request ended, while it still shows. `level` is the smoothed microphone level. While a `wait` runs (`waiting`) the helper only
+    /// listens: the look is the listening one, never thinking and never acting.
+    package static func look(presence: DesktopPresence, agentThinking: Bool, result: Result?, modeOn: Bool, micOpen: Bool, level: Double = 0,
+                             waiting: Bool = false) -> DesktopAvatarLook {
         switch result {
         case .stopped?: return .stopped
         case .failed?: return .failed
         case .handedOver?: return listeningLook(micOpen: micOpen, level: level)
         case .done?, nil: break
+        }
+        if waiting, result == nil {
+            switch presence {
+            case .gotIt, .onTheWay, .correction, .changingCourse, .clicking, .dragging, .typing: return listeningLook(micOpen: micOpen, level: level)
+            default: break
+            }
         }
         switch presence {
         case .idle: return modeOn ? listeningLook(micOpen: micOpen, level: level) : .off
@@ -51,7 +59,11 @@ package enum DesktopAvatarLook: String, CaseIterable, Equatable {
     }
 
     /// Whether the ring shows: while the microphone is open, in any look that is on screen.
-    package func showsRing(micOpen: Bool) -> Bool { micOpen && self != .off && self != .done && self != .failed && self != .stopped }
+    /// With the mode on the ring stays through the Done, Failed and Stopped looks: it shows that the helper listens (part AL).
+    package func showsRing(micOpen: Bool, modeOn: Bool = false) -> Bool {
+        guard micOpen, self != .off else { return false }
+        return modeOn || (self != .done && self != .failed && self != .stopped)
+    }
 }
 
 /// The ring around the avatar. It is the only thing that follows the microphone.

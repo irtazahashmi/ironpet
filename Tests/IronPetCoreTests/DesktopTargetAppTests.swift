@@ -25,4 +25,17 @@ final class DesktopTargetAppTests: XCTestCase {
         XCTAssertNil(targets.target(front: nil) { _ in false })
         XCTAssertEqual(DesktopTargetApp.nothingToControl, "No app to control. Click the window you want to control, then try again.")
     }
+
+    /// Bench round 10: the Mac locked and unlocked, the login window was the last app to come to the front, and every desktop request
+    /// then read "no running app matches com.apple.loginwindow".
+    func testTheLoginWindowIsNeverRememberedOrChosen() {
+        let login = CaptureApp(bundleId: CaptureFloor.loginWindow, name: "loginwindow", pid: 99)
+        let targets = DesktopTargetApp()
+        targets.activated(login, isOwn: false)
+        XCTAssertNil(targets.target(front: nil) { _ in true }, "nothing else was in front before the lock")
+        targets.activated(notes, isOwn: false)
+        targets.activated(login, isOwn: false)
+        XCTAssertEqual(targets.target(front: nil) { _ in true }, notes, "the app from before the lock stays the target")
+        XCTAssertEqual(targets.target(front: login) { _ in true }, notes, "the login window in front is not a window to control")
+    }
 }

@@ -1,0 +1,14 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Bench article</title>
+<style>
+#overlay { position: fixed; left: 0; right: 0; bottom: 0; background: #222; color: #fff; padding: 24px; z-index: 10; }
+#article { display: none; }
+</style></head>
+<body>
+<h1>Bench article</h1>
+<p>A short teaser of the article.</p>
+<button id="more" onclick="window.opened = true; document.getElementById('article').style.display = 'block';">Read more</button>
+<div id="article"><p>The whole article is here.</p></div>
+<div id="overlay"><p>We use cookies to improve your visit.</p><button onclick="document.getElementById('overlay').remove()">Accept cookies</button></div>
+<script>window.opened = false;</script>
+</body></html>

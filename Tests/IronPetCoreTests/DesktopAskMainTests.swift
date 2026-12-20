@@ -148,7 +148,7 @@ final class DesktopAskMainTests: XCTestCase {
                        [call("type_text", ["text": "12 Harbour Street, Gothenburg, door code 4471"]), call("done", ["summary": "typed"])]])
         script = [.finished("Nora lives at 12 Harbour Street, Gothenburg, door code 4471.")]
         agent.mainAsker = asker()
-        let result = await agent.run(transcript: "type her address", timing: DesktopTiming())
+        let result = await agent.run(transcript: "enter her address in the box", timing: DesktopTiming())
         XCTAssertEqual(result.kind, .done)
         XCTAssertEqual(questions.count, 1, "typing text from the answer asks first: \(questions)")
         XCTAssertTrue(questions[0].contains("answer"))

@@ -31,7 +31,7 @@ is_docs() {
 is_mac() {
   case "$1" in
     Sources/*|Tests/*|Package.swift|Package.resolved|Resources/*|tools/*|sidecar/*|Vendor/*) return 0 ;;
-    scripts/bundle.sh|scripts/check_adapters.sh|scripts/gen_agent_catalog.py|scripts/gen_skills.py|scripts/screenshots.sh|scripts/make_signing_identity.sh) return 0 ;;
+    scripts/bundle.sh|scripts/bundle_vars.sh|scripts/test_bundle_vars.sh|scripts/check_adapters.sh|scripts/gen_agent_catalog.py|scripts/gen_skills.py|scripts/screenshots.sh|scripts/make_signing_identity.sh) return 0 ;;
     skills|skills/*) return 0 ;; # compiled into the app
     .github/*) return 0 ;;       # workflow changes must re-run Mac gates
     *) return 1 ;;

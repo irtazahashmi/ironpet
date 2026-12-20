@@ -4,11 +4,16 @@
 # IRONPET_BUILD sets the build number. IRONPET_HARDENED=1 signs with the hardened runtime and Resources/IronPet.entitlements,
 # which notarization needs.
 # IRONPET_DSYM=1 also writes build/IronPet.dSYM before the executable is stripped.
+# IRONPET_BUNDLE_ID, IRONPET_APP_NAME and IRONPET_SIGN_STRICT are described in scripts/bundle_vars.sh. Without them the build is the
+# same as before: build/IronPet.app, dev.ironpet.app. A locked keychain with strict signing exits 4.
 # Self-update (Sparkle): IRONPET_SPARKLE_PUBLIC_KEY is the EdDSA public key from `generate_keys` (CONTRIBUTING.md > Releasing the
 # Mac app). Without it the build has no SUPublicEDKey, and the app turns updates off and says why. The framework is copied
 # into Contents/Frameworks either way, so the binary always finds it.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# shellcheck source=scripts/bundle_vars.sh
+. scripts/bundle_vars.sh
+bundle_names || exit 1
 
 VERSION="${IRONPET_VERSION:-$(tr -d '[:space:]' < VERSION)}"
 BUILD="${IRONPET_BUILD:-1}"
@@ -23,7 +28,7 @@ case "$VERSION$BUILD$COMMIT$SPARKLE_KEY" in
 esac
 
 swift build -c release
-APP=build/IronPet.app
+APP="build/$APP_NAME.app"
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$(swift build -c release --show-bin-path)/IronPet" "$APP/Contents/MacOS/IronPet"
@@ -85,6 +90,10 @@ mkdir -p "$APP/Contents/Resources/pets"
 for pet in ghost mochi hamster panda bunny cat; do
   swift tools/make_pet.swift "$pet" "$APP/Contents/Resources/pets/$pet.png" >/dev/null
 done
+# The voice gate: a Core ML model compiled for the app, and the tokenizer that feeds it.
+mkdir -p "$APP/Contents/Resources/voice-gate"
+cp Resources/voice-gate/tokenizer.json Resources/voice-gate/config.json "$APP/Contents/Resources/voice-gate/"
+xcrun coremlcompiler compile Resources/voice-gate/VoiceGate.mlpackage "$APP/Contents/Resources/voice-gate/" >/dev/null
 cp "$APP/Contents/Resources/pets/ghost.png" "$APP/Contents/Resources/spritesheet.png"
 cp tools/make_pet.swift "$APP/Contents/Resources/make_pet.swift"
 
@@ -93,9 +102,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>CFBundleIdentifier</key><string>dev.ironpet.app</string>
-  <key>CFBundleName</key><string>ironpet</string>
-  <key>CFBundleDisplayName</key><string>ironpet</string>
+  <key>CFBundleIdentifier</key><string>@BUNDLE_ID@</string>
+  <key>CFBundleName</key><string>@DISPLAY_NAME@</string>
+  <key>CFBundleDisplayName</key><string>@DISPLAY_NAME@</string>
   <key>CFBundleExecutable</key><string>IronPet</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -119,27 +128,24 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict>
 </plist>
 PLIST
-sed -i '' "s/@VERSION@/$VERSION/; s/@BUILD@/$BUILD/; s/@COMMIT@/$COMMIT/; s/@SCHEMA@/$SCHEMA/; s|@DEV@|$DEV_PLIST|; s|@SPARKLE@|$SPARKLE_PLIST|" "$APP/Contents/Info.plist"
+sed -i '' "s/@VERSION@/$VERSION/; s/@BUNDLE_ID@/$BUNDLE_ID/; s/@DISPLAY_NAME@/$DISPLAY_NAME/; s/@BUILD@/$BUILD/; s/@COMMIT@/$COMMIT/; s/@SCHEMA@/$SCHEMA/; s|@DEV@|$DEV_PLIST|; s|@SPARKLE@|$SPARKLE_PLIST|" "$APP/Contents/Info.plist"
 
 # IRONPET_SIGN_IDENTITY=- forces ad-hoc signing, e.g. when the keychain would prompt for the ironpet-dev key.
-IDENTITY="${IRONPET_SIGN_IDENTITY:-}"
-if [ -z "$IDENTITY" ]; then
-  IDENTITY="-"
-  if security find-identity -p codesigning 2>/dev/null | grep -q '"ironpet-dev"'; then IDENTITY="ironpet-dev"; fi
-fi
+bundle_identity || exit 1
+bundle_strict_probe || exit $?
 # Sparkle's code is signed from the inside out with the same identity as the app, never with --deep: its updater must carry the
 # same Developer ID as the app it replaces, or the installed update would not launch.
 SPARKLE_B="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
 if [ "${IRONPET_HARDENED:-}" = "1" ]; then
   # A secure timestamp from Apple's server is part of what notarization checks, so this needs network.
   for nested in "$SPARKLE_B/Autoupdate" "$SPARKLE_B/Updater.app" "$APP/Contents/Frameworks/Sparkle.framework"; do
-    codesign --force --sign "$IDENTITY" --options runtime --timestamp "$nested"
+    bundle_codesign --force --sign "$IDENTITY" --options runtime --timestamp "$nested"
   done
-  codesign --force --sign "$IDENTITY" --options runtime --timestamp --entitlements Resources/IronPet.entitlements "$APP"
+  bundle_codesign --force --sign "$IDENTITY" --options runtime --timestamp --entitlements Resources/IronPet.entitlements "$APP"
 else
   for nested in "$SPARKLE_B/Autoupdate" "$SPARKLE_B/Updater.app" "$APP/Contents/Frameworks/Sparkle.framework"; do
-    codesign --force --sign "$IDENTITY" --timestamp=none "$nested"
+    bundle_codesign --force --sign "$IDENTITY" --timestamp=none "$nested"
   done
-  codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
+  bundle_codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
 fi
 echo "Built $APP"

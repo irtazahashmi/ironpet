@@ -1,9 +1,9 @@
 import Foundation
 
 /// The desktop agent's model on the Anthropic Messages API: streamed over server-sent events, with each tool call run as soon as its
-/// arguments finish (`eager_input_streaming`). Haiku with thinking off and low effort is the fast setting.
+/// arguments finish (`eager_input_streaming`). Low effort keeps it fast; Haiku 5 also runs with thinking off.
 package struct AnthropicDesktopProvider: DesktopModelProvider {
-    package static let defaultModel = "claude-haiku-5-5"
+    package static let defaultModel = "claude-sonnet-5-5"
     package static let endpoint = URL(string: "https://api.anthropic.com/v1/messages")!
     package static let version = "2026-10-21"
 
@@ -11,11 +11,16 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
     private let key: @Sendable () -> String?
     private let transport: DesktopModelTransport
     private let reporter: DesktopUsageReporter?
+    private let stall: DesktopStallGuard
+    /// The level the task starts at: the top-level `output_config.effort` of every request of the task (part BA).
+    private let effort: DesktopEffortLevel
 
-    /// `key` is read for every turn. `reporter` records each request's tokens, also when it is dropped or fails.
+    /// `key` is read for every turn. `reporter` records each request's tokens, also when it is dropped or fails. `effort` is the start level.
     package init(model: String = AnthropicDesktopProvider.defaultModel, key: @escaping @Sendable () -> String?, transport: DesktopModelTransport,
-                reporter: DesktopUsageReporter? = nil) {
+                reporter: DesktopUsageReporter? = nil, stall: DesktopStallGuard = DesktopStallGuard(), effort: DesktopEffortLevel = .low) {
+        self.effort = effort
         self.reporter = reporter
+        self.stall = stall
         self.model = model
         self.key = key
         self.transport = transport
@@ -23,33 +28,49 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
 
     package var name: String { "Anthropic \(model)" }
 
+    package var imageLimit: DesktopImageLimit { DesktopImageLimits.anthropic(model: model) }
+
+    package var effortSupport: DesktopEffortSupport { DesktopModelOptions.takesPerMessageEffort(anthropic: model) ? .perMessage : .none }
+
+    /// The beta header for an effort-only system message. Sent on every request of a task on a model that has it.
+    static let effortBeta = "mid-conversation-output-config-2026-07-01"
+
+    package var summaryWriter: DesktopSummaryWriter? {
+        AnthropicSummaryWriter(key: key, transport: transport, reporter: reporter)
+    }
+
     package func warm() async { await transport.warm(Self.endpoint) }
 
     /// The request body for a turn. Public to the module so a test can read it.
-    package func body(history: [DesktopMessage], system: String, tools: [DesktopToolDef]) throws -> Data {
-        var messages = Self.wire(history)
-        // From the third turn on the history is cached up to its last block. Not earlier: a cache write costs 25% more than a plain
-        // input token, and a request of one or two turns would never read it.
-        if history.count >= Self.cacheFrom { Self.markCache(&messages) }
+    ///
+    /// Two cache breakpoints: the system text (which caches the tools before it) and the last block of the stored history. The screen
+    /// follows as the last blocks of the last user message, after the breakpoint, so it is the only new input of a step besides the
+    /// step itself. Every body is serialized with sorted keys, so the cached prefix is the same bytes on every step.
+    package func body(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef]) throws -> Data {
+        var messages = Self.wire(history, effortChanges: effortSupport == .perMessage)
+        Self.markCache(&messages)
+        Self.append(screen, to: &messages)
         var body: [String: Any] = [
-            "model": model, "max_tokens": 4096, "stream": true,
+            "model": model, "max_tokens": Self.maxTokens, "stream": true,
             "tools": tools.map { ["name": $0.name, "description": $0.description, "input_schema": $0.schema, "eager_input_streaming": true] as [String: Any] },
             "messages": messages,
             "system": [["type": "text", "text": system, "cache_control": ["type": "ephemeral"]]],
-            "output_config": ["effort": "low"],
         ]
-        // Haiku accepts thinking off at low effort, and that is its fastest setting.
-        if model.hasPrefix("claude-haiku-5") { body["thinking"] = ["type": "disabled"] }
-        return try JSONSerialization.data(withJSONObject: body)
+        let options = DesktopModelOptions.anthropic(model: model, effort: effort)
+        body["output_config"] = ["effort": options.effort]
+        if let thinking = options.thinking { body["thinking"] = ["type": thinking] }
+        return try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
     }
 
-    /// The history length (messages) from which the last block is cached: the request, and two turns of two messages each.
-    package static let cacheFrom = 5
+    /// The same for every request, at every effort level. Thinking counts toward it and 4,096 is too little at high effort. Only the
+    /// tokens used are billed, and a value that never changes does not touch the cache.
+    static let maxTokens = 32_000
 
-    /// Puts `cache_control` on the last content block of the last message.
+    /// Puts `cache_control` on the last content block of the last user message. An effort-only system message may follow it.
     static func markCache(_ messages: inout [[String: Any]]) {
-        guard var last = messages.popLast() else { return }
-        defer { messages.append(last) }
+        guard let index = messages.lastIndex(where: { $0["role"] as? String != "system" }) else { return }
+        var last = messages[index]
+        defer { messages[index] = last }
         let mark: [String: Any] = ["type": "ephemeral"]
         if let text = last["content"] as? String {
             last["content"] = [["type": "text", "text": text, "cache_control": mark] as [String: Any]]
@@ -59,83 +80,74 @@ package struct AnthropicDesktopProvider: DesktopModelProvider {
         }
     }
 
-    /// The history as Messages API messages.
-    package static func wire(_ history: [DesktopMessage]) -> [[String: Any]] {
-        func image(_ data: Data) -> [String: Any] {
-            ["type": "image", "source": ["type": "base64", "media_type": "image/png", "data": data.base64EncodedString()]]
+    /// An image block. `oversized_image: "error"` makes the server refuse an image over its limit instead of scaling it down, which
+    /// would move every click.
+    private static func image(_ picture: DesktopPicture) -> [String: Any] {
+        ["type": "image", "source": ["type": "base64", "media_type": picture.mediaType, "data": picture.data.base64EncodedString()],
+         "transformations": ["oversized_image": "error"]]
+    }
+
+    /// The screen as the last blocks of the last user message: its text, each extra picture with its caption, the current picture.
+    static func append(_ screen: DesktopScreenBlock, to messages: inout [[String: Any]]) {
+        guard let index = messages.lastIndex(where: { $0["role"] as? String != "system" }) else { return }
+        var last = messages[index]
+        defer { messages[index] = last }
+        var blocks: [[String: Any]]
+        if let text = last["content"] as? String { blocks = [["type": "text", "text": text]] } else { blocks = last["content"] as? [[String: Any]] ?? [] }
+        if !screen.text.isEmpty { blocks.append(["type": "text", "text": screen.text]) }
+        for extra in screen.extras {
+            if let caption = extra.caption { blocks.append(["type": "text", "text": caption]) }
+            blocks.append(image(extra))
         }
+        // The tiles (or the one picture) first, then the working region: all after the cache breakpoint.
+        for picture in screen.sentPictures.dropFirst(screen.extras.count) { blocks.append(image(picture)) }
+        last["content"] = blocks
+    }
+
+    /// The history as Messages API messages, text only. With `effortChanges`, a result that carries a new effort level is followed by an
+    /// effort-only system message: `{"role": "system", "content": [], "output_config": {"effort": "<level>"}}`. It stays in place for the
+    /// rest of the task, so every later request starts with the same bytes.
+    package static func wire(_ history: [DesktopMessage], effortChanges: Bool = false) -> [[String: Any]] {
         var messages: [[String: Any]] = []
         for message in history {
             switch message {
             case .user(let text):
                 messages.append(["role": "user", "content": text])
-            case .assistant(let text, let calls):
+            case .assistant(let text, let calls, _):
                 var content: [[String: Any]] = []
                 if !text.isEmpty { content.append(["type": "text", "text": text]) }
                 for call in calls { content.append(["type": "tool_use", "id": call.id, "name": call.name, "input": call.args]) }
                 messages.append(["role": "assistant", "content": content])
-            case .results(let results, let screen, let shot):
+            case .results(let results, let note):
                 var content: [[String: Any]] = []
                 for (index, result) in results.enumerated() {
-                    var parts: [[String: Any]] = []
-                    // The API rejects an image inside a tool_result with is_error.
-                    if let picture = result.outcome.image, !result.outcome.isError { parts.append(image(picture)) }
                     var text = result.outcome.text
-                    if index == results.count - 1 { text += "\n\nNew screen:\n" + screen }
-                    parts.append(["type": "text", "text": text])
-                    var block: [String: Any] = ["type": "tool_result", "tool_use_id": result.call.id, "content": parts]
+                    if index == results.count - 1, !note.isEmpty { text += "\n\n" + note }
+                    var block: [String: Any] = ["type": "tool_result", "tool_use_id": result.call.id, "content": [["type": "text", "text": text]]]
                     if result.outcome.isError { block["is_error"] = true }
                     content.append(block)
                 }
-                // The screenshot follows the results as its own blocks, since the last action may have failed.
-                if let shot {
-                    content.append(image(shot))
-                    content.append(["type": "text", "text": "The image is a screenshot taken after your drag or click_at actions. click_at and drag pixels refer to it."])
-                }
                 messages.append(["role": "user", "content": content])
+                if effortChanges, let level = results.last(where: { $0.effort != nil })?.effort {
+                    messages.append(["role": "system", "content": [Any](), "output_config": ["effort": level]])
+                }
             }
         }
         return messages
     }
 
-    package func turn(history: [DesktopMessage], system: String, tools: [DesktopToolDef],
+    package func turn(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef],
                       run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
         guard let key = key(), !key.isEmpty else { throw DesktopProviderError("There is no Anthropic key.") }
-        let request = DesktopHTTPRequest(url: Self.endpoint,
-                                         headers: ["content-type": "application/json", "x-api-key": key, "anthropic-version": Self.version],
-                                         body: try body(history: history, system: system, tools: tools))
-        let start = Date()
-        let answer = try await transport.stream(request)
-        let headers = Date().timeIntervalSince(start)
-        guard answer.status == 200 else {
-            var text = ""
-            do { for try await line in answer.lines { text += line; if text.count > 2_000 { break } } } catch {}
-            throw DesktopProviderError("Anthropic HTTP \(answer.status): \(AnthropicStream.errorMessage(in: text) ?? String(text.prefix(300)))")
-        }
-        var reader = AnthropicStream()
-        var calls: [DesktopToolCall] = []
-        var firstCall: TimeInterval?
-        var held: [DesktopToolCall] = []
-        do {
-            for try await line in answer.lines {
-                try Task.checkCancellation()
-                for event in try reader.feed(line) {
-                    guard case .toolCall(let call) = event else { continue }
-                    if firstCall == nil { firstCall = Date().timeIntervalSince(start) }
-                    calls.append(call)
-                    if !held.isEmpty || DesktopAgentTools.afterStream.contains(call.name) { held.append(call) } else { _ = await run(call) }
-                }
-            }
-        } catch {
-            // A stopped, dropped or failed stream is paid for up to what the provider had reported.
-            reporter?.report(provider: "anthropic", model: model, duration: Date().timeIntervalSince(start), usage: reader.usage)
-            throw error
-        }
-        reporter?.report(provider: "anthropic", model: model, duration: Date().timeIntervalSince(start), usage: reader.usage)
-        for call in held { _ = await run(call) }
-        return DesktopTurn(text: reader.text, calls: calls, stopReason: reader.stopReason, headers: headers, firstCall: firstCall,
-                           total: Date().timeIntervalSince(start), usage: reader.usage.isEmpty ? nil : reader.usage,
-                           cost: reporter?.cost(provider: "anthropic", model: model, usage: reader.usage))
+        var headers = ["content-type": "application/json", "x-api-key": key, "anthropic-version": Self.version]
+        if effortSupport == .perMessage { headers["anthropic-beta"] = Self.effortBeta }
+        let request = DesktopHTTPRequest(url: Self.endpoint, headers: headers,
+                                         body: try body(history: history, screen: screen, system: system, tools: tools))
+        // High effort may think for a minute with no token.
+        let level = DesktopEffort.level(in: history, start: effort)
+        return try await DesktopStreamTurn(name: "Anthropic", providerID: "anthropic", model: model, transport: transport, reporter: reporter,
+                                           stall: stall.forEffort(level), classifier: .anthropic, errorMessage: { AnthropicStream.errorMessage(in: $0) })
+            .run(request, reader: { AnthropicStream(start: $0) }, run: run)
     }
 }
 
@@ -152,8 +164,16 @@ package struct AnthropicStream {
     package private(set) var stopReason = ""
     /// The tokens the stream has reported so far. `message_start` has the input and cache counts, `message_delta` the running output.
     package private(set) var usage = DesktopUsage()
+    /// Seconds from `start` to the first `content_block_delta`. Nil until one arrives, or when no start was given.
+    package private(set) var firstToken: TimeInterval?
+    private let start: Date?
+    private let clock: () -> Date
 
-    package init() {}
+    /// `start` is when the request was sent. `clock` is injectable so a test controls the first token's time.
+    package init(start: Date? = nil, clock: @escaping () -> Date = { Date() }) {
+        self.start = start
+        self.clock = clock
+    }
 
     private mutating func read(_ raw: Any?) {
         guard let raw = raw as? [String: Any] else { return }
@@ -181,6 +201,7 @@ package struct AnthropicStream {
             blocks[index] = event["content_block"] as? [String: Any] ?? [:]
         case "content_block_delta":
             guard let delta = event["delta"] as? [String: Any] else { break }
+            if firstToken == nil, let start { firstToken = clock().timeIntervalSince(start) }
             switch delta["type"] as? String {
             case "text_delta": text += delta["text"] as? String ?? ""
             case "input_json_delta": partial[index, default: ""] += delta["partial_json"] as? String ?? ""
@@ -202,5 +223,64 @@ package struct AnthropicStream {
             break
         }
         return []
+    }
+}
+
+/// Writes the summary of a long task with the cheap model, in one request with no tools and no streaming.
+package struct AnthropicSummaryWriter: DesktopSummaryWriter {
+    package static let model = "claude-haiku-5-5"
+    private let key: @Sendable () -> String?
+    private let transport: DesktopModelTransport
+    private let reporter: DesktopUsageReporter?
+
+    package init(key: @escaping @Sendable () -> String?, transport: DesktopModelTransport, reporter: DesktopUsageReporter? = nil) {
+        self.key = key
+        self.transport = transport
+        self.reporter = reporter
+    }
+
+    package var model: String { Self.model }
+
+    package func body(_ text: String) throws -> Data {
+        try body(system: DesktopCompaction.system, text: text, maxTokens: DesktopCompaction.maxTokens)
+    }
+
+    package func body(system: String, text: String, maxTokens: Int) throws -> Data {
+        var body: [String: Any] = [
+            "model": Self.model, "max_tokens": maxTokens, "stream": false,
+            "system": system,
+            "messages": [["role": "user", "content": text]],
+        ]
+        body["thinking"] = ["type": "disabled"]
+        return try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
+    }
+
+    package func summarize(_ text: String) async throws -> DesktopSummary {
+        try await complete(system: DesktopCompaction.system, text: text, maxTokens: DesktopCompaction.maxTokens)
+    }
+
+    package func complete(system: String, text: String, maxTokens: Int) async throws -> DesktopSummary {
+        guard let key = key(), !key.isEmpty else { throw DesktopProviderError("There is no Anthropic key.") }
+        let request = DesktopHTTPRequest(url: AnthropicDesktopProvider.endpoint,
+                                         headers: ["content-type": "application/json", "x-api-key": key, "anthropic-version": AnthropicDesktopProvider.version],
+                                         body: try body(system: system, text: text, maxTokens: maxTokens))
+        let start = Date()
+        let answer = try await transport.stream(request)
+        var raw = ""
+        for try await line in answer.lines { raw += line; if raw.count > 200_000 { break } }
+        guard answer.status == 200 else {
+            throw DesktopProviderError("Anthropic HTTP \(answer.status): \(AnthropicStream.errorMessage(in: raw) ?? String(raw.prefix(300)))")
+        }
+        guard let json = AnthropicStream.json(raw) else { throw DesktopProviderError("The summary answer was not JSON.") }
+        let blocks = json["content"] as? [[String: Any]] ?? []
+        let summary = blocks.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }.joined()
+        var usage = DesktopUsage()
+        if let raw = json["usage"] as? [String: Any] {
+            usage = DesktopUsage(input: raw["input_tokens"] as? Int, output: raw["output_tokens"] as? Int,
+                                 cacheRead: raw["cache_read_input_tokens"] as? Int, cacheWrite: raw["cache_creation_input_tokens"] as? Int)
+        }
+        reporter?.report(provider: "anthropic", model: Self.model, duration: Date().timeIntervalSince(start), usage: usage)
+        return DesktopSummary(text: summary, usage: usage.isEmpty ? nil : usage,
+                              cost: reporter?.cost(provider: "anthropic", model: Self.model, usage: usage))
     }
 }

@@ -42,11 +42,40 @@
           },
           "desktopControl" : {
             "actWhileTalking" : true,
+            "agentEffort" : "low",
+            "agentEffortMax" : "high",
             "agentEndPauseSeconds" : 0.9,
             "agentModel" : "",
             "agentProvider" : "anthropic",
             "companion" : "flame",
-            "enabled" : false
+            "elementList" : true,
+            "enabled" : false,
+            "saveFramesFolder" : "",
+            "showStatusLabel" : true,
+            "showTaskTime" : false,
+            "speakReplies" : false,
+            "stopWords" : [
+              "stop",
+              "cancel",
+              "abort",
+              "halt",
+              "nevermind",
+              "never mind",
+              "forget it"
+            ],
+            "taskLimit" : {
+              "dollars" : 10,
+              "enabled" : true
+            },
+            "waitWords" : [
+              "wait",
+              "pause",
+              "hold on",
+              "hang on",
+              "hold up",
+              "one second",
+              "one sec"
+            ]
           },
           "editors" : [
 
@@ -278,11 +307,40 @@
           },
           "desktopControl" : {
             "actWhileTalking" : true,
+            "agentEffort" : "low",
+            "agentEffortMax" : "high",
             "agentEndPauseSeconds" : 0.9,
             "agentModel" : "",
             "agentProvider" : "anthropic",
             "companion" : "flame",
-            "enabled" : false
+            "elementList" : true,
+            "enabled" : false,
+            "saveFramesFolder" : "",
+            "showStatusLabel" : true,
+            "showTaskTime" : false,
+            "speakReplies" : false,
+            "stopWords" : [
+              "stop",
+              "cancel",
+              "abort",
+              "halt",
+              "nevermind",
+              "never mind",
+              "forget it"
+            ],
+            "taskLimit" : {
+              "dollars" : 10,
+              "enabled" : true
+            },
+            "waitWords" : [
+              "wait",
+              "pause",
+              "hold on",
+              "hang on",
+              "hold up",
+              "one second",
+              "one sec"
+            ]
           },
           "editors" : [
 
@@ -511,11 +569,40 @@
           },
           "desktopControl" : {
             "actWhileTalking" : true,
+            "agentEffort" : "low",
+            "agentEffortMax" : "high",
             "agentEndPauseSeconds" : 0.9,
             "agentModel" : "",
             "agentProvider" : "anthropic",
             "companion" : "flame",
-            "enabled" : false
+            "elementList" : true,
+            "enabled" : false,
+            "saveFramesFolder" : "",
+            "showStatusLabel" : true,
+            "showTaskTime" : false,
+            "speakReplies" : false,
+            "stopWords" : [
+              "stop",
+              "cancel",
+              "abort",
+              "halt",
+              "nevermind",
+              "never mind",
+              "forget it"
+            ],
+            "taskLimit" : {
+              "dollars" : 10,
+              "enabled" : true
+            },
+            "waitWords" : [
+              "wait",
+              "pause",
+              "hold on",
+              "hang on",
+              "hold up",
+              "one second",
+              "one sec"
+            ]
           },
           "editors" : [
 

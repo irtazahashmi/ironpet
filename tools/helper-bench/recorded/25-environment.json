@@ -1,0 +1,7 @@
+{
+ "expect": "environment",
+ "observed": {
+  "environment": "the Mac was locked"
+ },
+ "task": 25
+}

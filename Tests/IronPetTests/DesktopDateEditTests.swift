@@ -156,11 +156,8 @@ final class DesktopDateEditTests: XCTestCase {
     }
 
     func testClickAtWithCountTwoSendsADoubleClick() async {
-        var png: [UInt8] = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 13] + Array("IHDR".utf8)
-        png += [0, 0, 1, 0x90, 0, 0, 1, 0x2C]
-        ax.picture = Data(png)
         _ = await screen.readTree()
-        _ = await screen.perform(DesktopToolCall(name: "screenshot"), approved: false) { _ in true }
+        screen.pictureMap = DesktopPictureMap(display: DesktopRect(x: -1000, y: 50, width: 800, height: 600), width: 400, height: 300)
         let result = await screen.perform(DesktopToolCall(name: "click_at", args: ["x": 200, "y": 150, "count": 2]), approved: false) { _ in true }
         XCTAssertFalse(result.isError, result.text)
         XCTAssertEqual(result.text, "double clicked")

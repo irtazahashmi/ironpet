@@ -21,6 +21,7 @@ final class AutomationLogWindow {
         model.reload()
         if window == nil {
             let window = NSWindow(contentViewController: NSHostingController(rootView: AutomationLogView(model: model)))
+            OwnWindowRegistry.shared.register(window, name: DesktopOwnWindows.label, role: .covering)
             window.title = "Automation logs"
             window.styleMask = [.titled, .closable, .miniaturizable, .resizable]
             window.setContentSize(NSSize(width: 860, height: 520))

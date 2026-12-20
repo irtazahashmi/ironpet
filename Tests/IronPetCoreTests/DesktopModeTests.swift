@@ -43,6 +43,20 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertEqual(mode.quiet("a locked screen"), .off("a locked screen"))
     }
 
+    /// S101, the proof of the cause: the app polls the microphone every 0.5 s and today's rule turns the mode off on the first poll
+    /// that names a call, so any app that holds the input for one poll ends desktop mode.
+    func testTodaysRuleTurnsTheModeOffOnTheFirstPollThatSeesACall() async {
+        var mode = DesktopMode()
+        mode.turnOn()
+        let polls: [String?] = [nil, nil, "a call", nil, nil]
+        var offAt: Int?
+        for (index, reason) in polls.enumerated() where offAt == nil {
+            if case .off = mode.quiet(reason) { offAt = index }
+        }
+        XCTAssertEqual(offAt, 2, "one poll that sees an app holding the microphone is enough, which is the bug")
+        XCTAssertFalse(mode.isOn)
+    }
+
     func testOneEscStopsTheTaskAndTwoTurnTheModeOff() async {
         var mode = DesktopMode()
         mode.turnOn()
@@ -53,16 +67,17 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertFalse(mode.isOn)
     }
 
-    func testAnOldConfigWithSpeakRepliesStillLoads() async throws {
+    func testAnOldConfigWithSpeakRepliesStillLoadsAndTheKeyIsNowTheSwitch() async throws {
         let old = try JSONDecoder().decode(Config.DesktopControl.self, from: Data(#"{"enabled":true,"speakReplies":true}"#.utf8))
         XCTAssertTrue(old.enabled)
+        XCTAssertTrue(old.speakReplies, "part AG: the key is the Speak replies switch")
         let off = try JSONDecoder().decode(Config.DesktopControl.self, from: Data(#"{"speakReplies":false}"#.utf8))
         XCTAssertEqual(off, Config.DesktopControl())
         let encoded = String(decoding: try JSONEncoder().encode(Config.DesktopControl()), as: UTF8.self)
-        XCTAssertFalse(encoded.contains("speakReplies"))
+        XCTAssertTrue(encoded.contains("\"speakReplies\":false"))
     }
 
-    func testThePromptSaysToTakeTheFastestRouteFirst() {
+    func testThePromptSaysToTakeTheFastestRouteFirst() async {
         XCTAssertTrue(DesktopAgentPrompt.system.contains("Take the fastest route first: a key shortcut, open_url, open_app or a menu command"))
     }
 
@@ -129,6 +144,17 @@ final class DesktopModeTests: XCTestCase {
         XCTAssertEqual(stopped, 1)
         stopped = 0
         XCTAssertEqual(agent.hear("harbour walk is on Sunday"), .ignored, "its own words do not stop it")
+        XCTAssertEqual(stopped, 0)
+    }
+
+    func testAFillerDoesNotStopTheVoice() async {
+        makeAgent()
+        var stopped = 0
+        agent.onBargeIn = { stopped += 1 }
+        agent.echo.began("The harbour walk is on Sunday")
+        for filler in ["um", "Uh.", "ähm", "hmm"] {
+            XCTAssertEqual(agent.hear(filler), .ignored)
+        }
         XCTAssertEqual(stopped, 0)
     }
 

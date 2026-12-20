@@ -335,7 +335,7 @@ final class DesktopCaptureTests: XCTestCase {
         for target in [DesktopCaptureRequest.Target.front(app: "com.example.notes"), .element(ref: ref), .window(listing)] {
             let failure = refusal(await capture(target))
             XCTAssertTrue(failure.refused)
-            XCTAssertTrue(failure.message.hasPrefix("ironpet does not read or act on"), failure.message)
+            XCTAssertTrue(failure.message.hasSuffix("is excluded in Settings > Screen."), failure.message)
         }
         XCTAssertEqual(capturer.calls, 0)
     }
@@ -351,7 +351,7 @@ final class DesktopCaptureTests: XCTestCase {
         ax.app = CaptureApp(bundleId: "com.google.Chrome", name: "Browser", pid: 4242)
         ax.windowTitle = "News (Incognito)"
         let failure = refusal(await capture(.front(app: "com.google.Chrome")))
-        XCTAssertEqual(failure.message, "ironpet does not read or act on a private browser window.")
+        XCTAssertEqual(failure.message, "This is a private browser window; the helper does not read it.")
         XCTAssertEqual(capturer.calls, 0)
     }
 

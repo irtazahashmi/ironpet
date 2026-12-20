@@ -173,8 +173,9 @@ final class CaptureViewTests: XCTestCase {
         let names = try NSRegularExpression(pattern: #"\b(slack|discord|gmail|whatsapp|telegram|safari|chrome|firefox|zoom|outlook|notion|github|cursor|xcode|iterm|vscode|mail\.app)\b"#, options: .caseInsensitive)
         let bundle = try NSRegularExpression(pattern: #"\b(com|org|net|io)\.[a-z0-9_-]+\.[a-z0-9_.-]+"#)
         var found: [String] = []
-        // CapturePrivacy holds the deny lists. CaptureRedactor recognises credential formats, which providers name, not apps.
-        let exempt: Set<String> = ["CapturePrivacy.swift", "CaptureRedactor.swift"]
+        // CapturePrivacy holds the deny lists, and CaptureAppNames the password manager subset the refusal wording needs. CaptureRedactor
+        // recognises credential formats, which providers name, not apps.
+        let exempt: Set<String> = ["CapturePrivacy.swift", "CaptureRedactor.swift", "CaptureAppNames.swift"]
         let files = try directories.flatMap { directory in
             try FileManager.default.contentsOfDirectory(atPath: directory.path).filter { $0.hasSuffix(".swift") && !exempt.contains($0) }.map { directory.appendingPathComponent($0) }
         }
