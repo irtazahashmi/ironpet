@@ -107,6 +107,9 @@ public struct SpeechModel: Identifiable, Equatable, Sendable {
     /// The published speed, or nil for a model with none, which shows as not rated.
     public var speed: SpeedBenchmark?
     public var license: String?
+    /// The published memory the model needs while it runs, in bytes, or nil when nobody published a number, which shows as "not rated".
+    /// Fill it only from a cited source, in a comment beside the model.
+    public var memoryBytes: Int64? = nil
 }
 
 /// The speech models the phone offers, one list for the setup step and for Settings. Every number below comes from a published

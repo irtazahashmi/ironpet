@@ -7,7 +7,7 @@ order: 8.5
 
 Desktop control lets the agents you run in ironpet read and operate other Mac apps: read a window, press a button, fill a field, pick an option, press a key, click and scroll. It works through Accessibility, so there's nothing to install and no separate permission. It uses the Accessibility access ironpet already has.
 
-It's off by default. Turn it on under **Settings → Screen → Desktop control**. macOS asks for Accessibility if ironpet doesn't have it yet.
+It's off by default. Turn it on under **Settings → Screen → Desktop control**. macOS asks for Accessibility if ironpet doesn't have it yet. While Accessibility is not allowed, Settings → Screen and Settings → Desktop agent show a line with a link to Settings → Permissions. The Desktop agent page also lists Microphone and Screen Recording there.
 
 | Setting | Key | Notes |
 | --- | --- | --- |
@@ -470,7 +470,7 @@ Every decision of the voice gate, in voice mode and in the helper, is one line i
 
 ## Speech to text for the agent
 
-**Settings → Desktop agent → Speech to text** has its own choice, and changing it never changes Voice. On this Mac (the default) the agent transcribes with Parakeet, and the section shows the same download row as Settings → Voice. Nothing downloads until you click. While the model compiles the pill says "Loading speech…".
+**Settings → Desktop agent → Speech to text** has its own choice, and changing it never changes Voice. On this Mac (the default) the agent transcribes with Parakeet, and the section names Parakeet, says when it is not downloaded, and has a **Manage models** link to **Settings → Models**, where you download or delete it. Nothing downloads until you click **Download** there. While the model compiles the pill says "Loading speech…".
 
 With a speech server you set an address, a model name and a key (a key picked in the section, else the Voice key). ironpet finds the end of each sentence on this Mac and sends that sentence once. Silence and noise are never sent, so Act while I talk is unavailable. A missing key, a wrong address or a failed request appears in the pill, and ironpet does not fall back to another engine. The section says your speech goes to that server.
 

@@ -507,15 +507,11 @@ final class WhisperVoiceTests: XCTestCase {
         XCTAssertEqual(OnDeviceVoiceModels.kind(of: .whisperLargeV3), .whisperLargeV3)
     }
 
-    func testThePickerOffersWhisperOnlyWhenItIsDownloadedAndFallsBackToParakeet() {
+    func testTheEngineListOffersWhisperOnlyWhenItIsDownloaded() {
         XCTAssertEqual(OnDeviceVoiceSection.availableEngines(whisperReady: false), [.parakeetUltra])
         XCTAssertEqual(OnDeviceVoiceSection.availableEngines(whisperReady: true), [.parakeetUltra, .whisperTurbo])
-        XCTAssertEqual(OnDeviceVoiceSection.effectiveEngine(chosen: .whisperTurbo, whisperReady: false), .parakeetUltra)
-        XCTAssertEqual(OnDeviceVoiceSection.effectiveEngine(chosen: .whisperTurbo, whisperReady: true), .whisperTurbo)
         XCTAssertEqual(OnDeviceVoiceSection.availableEngines(whisperReady: true, largeV3Ready: true), [.parakeetUltra, .whisperTurbo, .whisperLargeV3])
         XCTAssertEqual(OnDeviceVoiceSection.availableEngines(whisperReady: false, largeV3Ready: true), [.parakeetUltra, .whisperLargeV3])
-        XCTAssertEqual(OnDeviceVoiceSection.effectiveEngine(chosen: .whisperLargeV3, whisperReady: true, largeV3Ready: false), .parakeetUltra, "not downloaded falls back to Parakeet")
-        XCTAssertEqual(OnDeviceVoiceSection.effectiveEngine(chosen: .whisperLargeV3, whisperReady: false, largeV3Ready: true), .whisperLargeV3)
     }
 
     /// S1 and S3 on the Mac: the engine in the config reaches the engine, which is never told a language, and Parakeet stays the default.
@@ -643,5 +639,91 @@ final class SupertonicVoiceTests: XCTestCase {
         XCTAssertEqual(models.state(.supertonic), .failed("cannot run"))
         XCTAssertEqual(models.state(.speech), .ready)
         XCTAssertTrue(models.isReady)
+    }
+}
+
+
+/// Settings → Models: downloads and deletes there reach the pickers on the other pages, and a delete never changes the choice.
+@MainActor
+final class ModelsPageModelsTests: XCTestCase {
+    private func models(files: OnDeviceVoiceModelsTests.Box = OnDeviceVoiceModelsTests.Box(),
+                        deleted: DeleteLog = DeleteLog()) -> OnDeviceVoiceModels {
+        let suite = "ironpet.test.modelspage." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        return OnDeviceVoiceModels(
+            defaults: defaults, engine: nil,
+            download: { kind, progress in progress(0.5); files.present.insert(kind) },
+            filesPresent: { files.present.contains($0) },
+            deleteFiles: { kind in deleted.kinds.append(kind); files.present.remove(kind) },
+            bytesOnDisk: { files.present.contains($0) ? 1_000 : 0 })
+    }
+
+    final class DeleteLog { var kinds: [OnDeviceVoiceModels.Kind] = [] }
+
+    /// S4: a Whisper download from the Models page shows up as ready in the speech-to-text picker, and ran once.
+    func testWhisperDownloadedOnTheModelsPageIsOfferedByThePicker() async {
+        let models = models()
+        XCTAssertEqual(models.transcriptionChoices(chosen: .parakeetUltra), [.parakeetUltra])
+        models.download(.whisper)
+        await models.waitForDownloads()
+        XCTAssertEqual(models.transcriptionChoices(chosen: .parakeetUltra), [.parakeetUltra, .whisperTurbo])
+        XCTAssertEqual(models.state(of: .whisperTurbo), .ready)
+        XCTAssertEqual(models.downloadCount, 1)
+    }
+
+    /// S8: deleting the chosen model leaves the choice in place. The picker still lists it and says that no model is set.
+    func testDeletingTheChosenModelKeepsTheChoiceAndThePickerSaysNoModelIsSet() async {
+        let files = OnDeviceVoiceModelsTests.Box()
+        let deleted = DeleteLog()
+        let models = models(files: files, deleted: deleted)
+        models.download(.whisper)
+        await models.waitForDownloads()
+        var config = Config()
+        config.voice.transcriptionModel = .whisperTurbo
+        await models.remove(.whisper)
+        XCTAssertTrue(files.present.isEmpty)
+        XCTAssertEqual(deleted.kinds, [.whisper])
+        XCTAssertEqual(config.voice.transcriptionModel, .whisperTurbo)
+        XCTAssertEqual(models.transcriptionChoices(chosen: config.voice.transcriptionModel), [.whisperTurbo], "the chosen model stays listed")
+        let state = models.state(of: config.voice.transcriptionModel).pageState
+        XCTAssertEqual(state, .notDownloaded)
+        XCTAssertEqual(ModelsPage.pickerStatus(purpose: .speechToText, chosenName: ModelPicker.name(.whisperTurbo), state: state),
+                       "No speech-to-text model set. Download one or pick another in Models.")
+        XCTAssertEqual(ModelsPage.pickerLabel(name: "Whisper Large v3 Turbo", state: state), "Whisper Large v3 Turbo (not downloaded)")
+    }
+
+    /// Deleting Parakeet or Kokoro takes the engine away, so voice reports "not set up" and the wake word stops with it.
+    func testDeletingARequiredModelTakesTheEngineAway() async {
+        let models = models()
+        models.downloadAll()
+        await models.waitForDownloads()
+        XCTAssertTrue(models.isReady)
+        await models.remove(.transcription)
+        XCTAssertFalse(models.isReady)
+        XCTAssertNil(OnDeviceSpeech.shared.engine)
+        XCTAssertEqual(models.state(.transcription), .notDownloaded)
+        XCTAssertEqual(models.state(.speech), .ready)
+    }
+
+    /// S9: choosing Supertonic-3 keeps Kokoro's files.
+    func testChoosingAnotherSpeechModelKeepsTheFirstOnDisk() async {
+        let files = OnDeviceVoiceModelsTests.Box()
+        let deleted = DeleteLog()
+        let models = models(files: files, deleted: deleted)
+        models.download(.speech)
+        models.download(.supertonic)
+        await models.waitForDownloads()
+        var config = Config()
+        config.speech.choose(onDeviceModel: .supertonic3)
+        await models.speechModelChosen(.supertonic3)
+        XCTAssertEqual(models.speechChoices(chosen: config.speech.onDeviceModel), [.kokoro, .supertonic3])
+        XCTAssertTrue(deleted.kinds.isEmpty, "choosing never deletes")
+        XCTAssertTrue(files.present.contains(.speech))
+    }
+
+    func testDesktopAgentStatusDoesNotAskToPickAnotherModel() {
+        XCTAssertEqual(FixedModelRow.status(.notDownloaded), "Parakeet TDT 0.6B v3 is not downloaded. Download it in Models.")
+        XCTAssertNil(FixedModelRow.status(.ready))
     }
 }

@@ -640,10 +640,34 @@ enum PreviewRenderer {
             render(HelperLogView(model: HelperLogModel(rows: logRows)).frame(width: 640, height: 520).panel(), to: dir, "helper-log" + suffix, scheme: scheme)
             render(HelperLogView(model: HelperLogModel()).frame(width: 640, height: 240).panel(), to: dir, "helper-log-empty" + suffix, scheme: scheme)
         }
+        // Settings → Models: nothing downloaded, one download running, and everything downloaded with Whisper chosen.
+        let modelsSuite = UserDefaults(suiteName: "ironpet.preview.models")!
+        func modelsPage(_ states: [OnDeviceVoiceModels.Kind: OnDeviceVoiceModels.State]) -> ModelsSettings {
+            let models = OnDeviceVoiceModels(defaults: modelsSuite, engine: nil, download: { _, _ in }, filesPresent: { _ in true },
+                                             deleteFiles: { _ in }, bytesOnDisk: Self.sampleBytes)
+            models.setStatesForPreview(states)
+            return ModelsSettings(model: settingsModel, models: models)
+        }
+        let nothing = Dictionary(uniqueKeysWithValues: OnDeviceVoiceModels.Kind.allCases.map { ($0, OnDeviceVoiceModels.State.notDownloaded) })
+        var downloading = nothing
+        downloading[.whisper] = .downloading(fraction: 0.42)
+        let everything = Dictionary(uniqueKeysWithValues: OnDeviceVoiceModels.Kind.allCases.map { ($0, OnDeviceVoiceModels.State.ready) })
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            ConfigStore.shared.usePreview(whisperOn)
+            render(modelsPage(nothing).frame(width: 640, height: 1500).panel(), to: dir, "models-none" + suffix, scheme: scheme)
+            render(modelsPage(downloading).frame(width: 640, height: 1500).panel(), to: dir, "models-downloading" + suffix, scheme: scheme)
+            render(modelsPage(everything).frame(width: 640, height: 1500).panel(), to: dir, "models-in-use" + suffix, scheme: scheme)
+        }
         // Settings → Permissions with one permission in each state.
         settingsModel.permissions = PermissionsAPI(probe: SamplePermissionProbe(), opener: UnsupportedURLOpener(), appInfo: UnsupportedAppInfo())
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
             render(PermissionsSettings(model: settingsModel).frame(width: 560, height: 760).panel(), to: dir, "settings-permissions" + suffix, scheme: scheme)
+        }
+        // Voice with the microphone denied: the status line under the switches.
+        settingsModel.permissions = PermissionsAPI(probe: SamplePermissionProbe(microphone: .denied), opener: UnsupportedURLOpener(), appInfo: UnsupportedAppInfo())
+        settingsModel.permissionRows = [PermissionRow(permission: .microphone, status: .denied)]
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(VoiceSettings(model: settingsModel).frame(width: 560, height: 520).panel(), to: dir, "settings-voice-microphone-denied" + suffix, scheme: scheme)
         }
         // The whole Settings window over the chat background.
         ConfigStore.shared.usePreview(patterned)
@@ -2577,12 +2601,13 @@ private struct PreviewSessionClient: RemoteSessionClient {
 
 /// Sample statuses for the Permissions preview: one in each state, and Automation with iTerm2 closed.
 private struct SamplePermissionProbe: PermissionProbe {
+    var microphone = PermissionStatus.notDetermined
     func isApplicable(_ permission: SystemPermission) -> Bool { true }
     func status(_ permission: SystemPermission) async -> PermissionStatus {
         switch permission {
         case .accessibility: .granted
         case .screenRecording: .denied
-        case .microphone: .notDetermined
+        case .microphone: microphone
         case .inputMonitoring: .restricted
         case .notifications: .granted
         case .calendars: .denied

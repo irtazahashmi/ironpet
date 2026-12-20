@@ -41,6 +41,7 @@ private struct ScreenSettingsBody: View {
             }
             DesktopControlSections(settings: settings)
         }
+        .permissionStatusRefresh(settings, page: .screen)
         .onAppear { screen.refreshStatus(); seen = screen.seenApps() }
     }
 
@@ -87,15 +88,7 @@ private struct ScreenSettingsBody: View {
 
     private var statusSection: some View {
         Section("Status") {
-            LabeledContent("Accessibility") {
-                if model.accessibility {
-                    Label("Allowed", systemImage: SharedSymbols.done).foregroundStyle(.green)
-                } else {
-                    Button("Allow in System Settings…") {
-                        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
-                    }
-                }
-            }
+            PermissionStatusLines(model: settings, page: .screen, only: [.accessibility])
             if model.paused, let until = model.pausedUntil {
                 LabeledContent("Capture") { Text("Paused until \(until.formatted(date: .omitted, time: .shortened))") }
             } else {
@@ -128,13 +121,7 @@ private struct ScreenSettingsBody: View {
         Section {
             Toggle("Read windows that have no text from a screenshot", isOn: Binding(get: { capture.ocr }, set: { on in update { $0.ocr = on } }))
             if capture.ocr {
-                LabeledContent("Screen Recording") {
-                    if model.screenRecording {
-                        Label("Allowed", systemImage: SharedSymbols.done).foregroundStyle(.green)
-                    } else {
-                        Button("Allow…") { ScreenCapture.requestPermission() }
-                    }
-                }
+                PermissionStatusLines(model: settings, page: .screen, only: [.screenRecording])
             }
         } header: {
             Text("Screenshot fallback")
@@ -242,6 +229,7 @@ struct DesktopControlSections: View {
                     store.update { $0.desktopControl.enabled = on }
                     if on { _ = AXIsProcessTrustedWithOptions(["AXTrustedCheckOptionPrompt": true] as CFDictionary) }
                 }))
+                PermissionStatusLines(model: settings, page: .desktopControl)
             } footer: {
                 Text("Off by default. When on, your pets can read and operate other apps through Accessibility with the desktop_* tools, using the Accessibility access ironpet has. They press buttons, set text, pick options, tick boxes, expand rows and focus elements, open web addresses, and can press keys in one app. They send no mouse events. Password fields, password managers, the apps you excluded from screen capture and private browser windows are never read or operated, and nothing works while capture is paused. An action on an element or window that says send, pay, delete, submit or buy waits for your Approve. So does a key press of Cmd+Return, Cmd+Q or Cmd+W, or of Return or a Cmd combo in such a window. A window picture needs Screen Recording access.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -268,6 +256,7 @@ struct DesktopControlSections: View {
                 }
             }
         }
+        .permissionStatusRefresh(settings, page: .desktopControl)
         .onAppear { log = settings.desktopLog() }
         .onChange(of: store.config.desktopControl.enabled) { _ in log = settings.desktopLog() }
     }

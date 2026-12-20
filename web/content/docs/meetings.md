@@ -5,7 +5,7 @@ section: Features
 order: 13
 ---
 
-Meeting transcripts record your microphone and one app's audio, transcribe them, and write a summary with decisions and action items. They're off by default. They reuse the voice setup from **Settings → Voice**: the models on this Mac, or the transcription server (`voice.baseUrl`, `voice.model` and the key in the Keychain); see [Voice notes](/docs/voice/#voice-notes).
+Meeting transcripts record your microphone and one app's audio, transcribe them, and write a summary with decisions and action items. They're off by default. They reuse the voice setup from **Settings → Voice**: the models on this Mac, or the transcription server (`voice.baseUrl`, `voice.model` and the key in the Keychain); see [Voice notes](/docs/voice/#voice-notes). On this Mac, **Settings → Meetings** shows the same **Speech to text model** picker as Voice, because dictation, voice notes, voice mode and meetings share one model. Speaker labels have a status line with a **Manage models** link. Downloads and Delete are on **Settings → Models**.
 
 Turn them on under **Settings → Meetings**. The switch turns on only after the voice server passes the same test as **Test connection**.
 
@@ -154,7 +154,7 @@ With **Suggest recording room meetings** on (Settings → Meetings), your pet re
 - A Zoom, Teams, Google Meet, Webex, Whereby, GoTo, BlueJeans, Chime, Jitsi, FaceTime, Skype or similar link in the location, the URL or the notes means the event is a call, so there is no room suggestion. The call offer for the microphone is unchanged.
 - An event with no location, and an all-day event, gets no suggestion.
 - Each event is suggested once. Dismissing or ignoring the bubble does not bring it back. No suggestion appears while a meeting is being set up, recorded or wrapped up.
-- macOS asks for calendar access when you turn the setting on, and the setting stays off if you refuse. ironpet reads titles, times, locations, URLs and notes, changes nothing in your calendar, and keeps none of it.
+- macOS asks for calendar access when you turn the setting on, and the setting stays off if you refuse, and Settings → Meetings shows "Calendars: not allowed" with a link to Settings → Permissions. The same page shows a line for Microphone, Screen & System Audio Recording or Accessibility while one is not allowed. ironpet reads titles, times, locations, URLs and notes, changes nothing in your calendar, and keeps none of it.
 
 ## Settings
 

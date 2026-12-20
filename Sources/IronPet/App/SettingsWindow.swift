@@ -71,11 +71,22 @@ final class SettingsModel: ObservableObject {
     var remote: RemoteController?
     /// Settings → Permissions, built with the platform. Nil in preview renders that set none.
     var permissions: PermissionsAPI?
+    /// The latest statuses the pages' permission lines read, merged from each page's own refresh.
+    @Published var permissionRows: [PermissionRow] = []
     /// The permission row the Permissions page scrolls to, then clears. Set it through `showPermission`.
     @Published var permissionFocus: SystemPermission?
     /// The selected page's tag, kept so the window reopens on it. Tests set it to screenshot a page.
     @Published var tab = UserDefaults.standard.string(forKey: "settingsTab").flatMap { SettingsView.page($0)?.tag } ?? "general" {
         didSet { UserDefaults.standard.set(tab, forKey: "settingsTab") }
+    }
+
+    /// Reads these statuses again and keeps them for the pages' status lines.
+    func refreshPermissionLines(_ wanted: [SystemPermission]) async {
+        guard let api = permissions, !wanted.isEmpty else { return }
+        let fresh = await api.refresh(wanted)
+        var rows = permissionRows.filter { old in !wanted.contains(old.permission) }
+        rows.append(contentsOf: fresh)
+        if rows != permissionRows { permissionRows = rows }
     }
 
     /// Opens the Permissions page on this permission's row.
@@ -218,6 +229,7 @@ struct SettingsView: View {
         Page(tag: "connections", title: "Connections", symbol: "link"),
         Page(tag: "keys", title: "API keys", symbol: "key"),
         Page(tag: "voice", title: "Voice", symbol: SharedSymbols.microphone),
+        Page(tag: "models", title: "Models", symbol: "square.stack.3d.down.right"),
         Page(tag: "meetings", title: "Meetings", symbol: "person.2.wave.2"),
         Page(tag: "usage", title: "Usage", symbol: "chart.bar"),
         Page(tag: "screen", title: "Screen", symbol: SharedSymbols.screen),
@@ -285,6 +297,7 @@ struct SettingsView: View {
         case "keys": APIKeysSettings()
         case "integrations": IntegrationsSettings(telegram: model.telegram)
         case "voice": VoiceSettings(model: model)
+        case "models": ModelsSettings(model: model)
         case "meetings": MeetingSettings(model: model)
         case "usage": UsageSettings()
         case "screen": ScreenSettings(model: model)
@@ -436,6 +449,7 @@ private struct GeneralSettings: View {
                 Toggle("Launch at login", isOn: Binding(get: { model.launchAtLogin }, set: model.setLaunchAtLogin))
                 Toggle("Also show macOS notifications", isOn: Binding(get: { model.alsoSystemNotifications },
                                                                       set: { model.alsoSystemNotifications = $0 }))
+                PermissionStatusLines(model: model, page: .general)
                 Toggle("Auto-hide chat when not in focus", isOn: Binding(
                     get: { store.config.window.autoHide }, set: { on in store.update { $0.window.autoHide = on } }))
                 Toggle("Keep pet always on top", isOn: Binding(
@@ -479,6 +493,7 @@ private struct GeneralSettings: View {
             SkillsSettings()
         }
         .formStyle(.grouped)
+        .permissionStatusRefresh(model, page: .general)
     }
 
     /// Agents found on this Mac, plus any already watched, so a switch never disappears while it is on.
@@ -605,6 +620,7 @@ struct VoiceSettings: View {
                                                                 set: { on in store.update { $0.voice.removeFillerWords = on } }))
                 }
                 .disabled(!store.config.voice.enabled)
+                PermissionStatusLines(model: model, page: .voice)
             } header: {
                 Text("Talk to \(name)")
             } footer: {
@@ -614,7 +630,7 @@ struct VoiceSettings: View {
             SpokenReplySettings(voiceAPI: model.voice)
             SpokenMessageSettings(model: model)
             WordListSection()
-            OnDeviceVoiceSection()
+            OnDeviceVoiceSection(settings: model)
             if OnDeviceVoiceSection.showsServer(provider: store.config.voice.provider) {
             Section {
                 TextField("Base URL", text: $baseUrl)
@@ -649,6 +665,7 @@ struct VoiceSettings: View {
             }
         }
         .formStyle(.grouped)
+        .permissionStatusRefresh(model, page: .voice)
     }
 
     private func saveServer() {
@@ -808,7 +825,7 @@ private struct SpokenMessageSettings: View {
         } header: {
             Text("Talk to the chat")
         } footer: {
-            Text("Hey \(store.config.pet.name) starts the same conversation without the shortcut. The microphone stays open while it waits, so the macOS microphone indicator is on. The phrase is found on this Mac with the on-device speech model, which needs to be downloaded under Speech models, and nothing is saved or sent anywhere before it. It ends after \(settings.silenceSeconds) s with nothing said, plays a short sound and listens for the phrase again. It pauses during calls, meeting recordings and a locked screen, and needs voice notes on. Press the shortcut and talk. When you stop, or press it again, what you said is sent to the chat as a message, in the same conversation as the messages you type. After the reply, and after \(store.config.pet.name) has read it aloud, it listens again until you press Esc or the pill's button. The microphone is off while the reply is written and read, and pressing the shortcut while \(store.config.pet.name) speaks stops it and listens. It needs voice notes on, since the same server transcribes it, and it doesn't listen during calls and meeting recordings. Control+Shift+V is Paste and Match Style in many apps; choose another shortcut here if that matters to you. Jobs the chat starts while a reply is being read aloud say when they are done, failed or need an OK, unless no speech model is set.")
+            Text("Hey \(store.config.pet.name) starts the same conversation without the shortcut. The microphone stays open while it waits, so the macOS microphone indicator is on. The phrase is found on this Mac with the on-device speech model, which needs to be downloaded in Settings → Models, and nothing is saved or sent anywhere before it. It ends after \(settings.silenceSeconds) s with nothing said, plays a short sound and listens for the phrase again. It pauses during calls, meeting recordings and a locked screen, and needs voice notes on. Press the shortcut and talk. When you stop, or press it again, what you said is sent to the chat as a message, in the same conversation as the messages you type. After the reply, and after \(store.config.pet.name) has read it aloud, it listens again until you press Esc or the pill's button. The microphone is off while the reply is written and read, and pressing the shortcut while \(store.config.pet.name) speaks stops it and listens. It needs voice notes on, since the same server transcribes it, and it doesn't listen during calls and meeting recordings. Control+Shift+V is Paste and Match Style in many apps; choose another shortcut here if that matters to you. Jobs the chat starts while a reply is being read aloud say when they are done, failed or need an OK, unless no speech model is set.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -844,7 +861,8 @@ private struct MeetingSettings: View {
     @ObservedObject private var store = SettingsAPI.live
     @State private var testing = false
     @State private var enableError: String?
-    @State private var roomError: String?
+    /// True after macOS refused calendar access when the user turned room suggestions on, so the Calendars line stays in view.
+    @State private var roomRefused = false
     @State private var installedAgents: [ACPAgent] = []
 
     private var meetings: Config.Meetings { store.config.meetings }
@@ -867,6 +885,7 @@ private struct MeetingSettings: View {
             Section {
                 Toggle("Meeting transcripts", isOn: Binding(get: { meetings.enabled }, set: setEnabled))
                     .disabled(testing)
+                PermissionStatusLines(model: model, page: .meetings, only: [.microphone, .screenRecording, .accessibility])
                 if testing {
                     HStack { ProgressView().controlSize(.small); Text("Testing the voice server…").font(.caption) }
                 }
@@ -876,6 +895,16 @@ private struct MeetingSettings: View {
             } footer: {
                 Text("Off by default. Turning it on needs a voice server under Settings → Voice that passes Test connection. When on, \"Start meeting transcript\" appears in the pet's menu. It records your microphone as Me and one app's audio as Them, sends both to that server in chunks, and keeps the audio and transcript in ~/.ironpet/meetings. macOS asks for Screen & System Audio Recording the first time you start one. \"Record meeting in the room\" in the same menu records only your microphone, like a voice recorder, and tells the speakers apart by voice, so it needs no Screen & System Audio Recording access. Tell everyone on the call or in the room.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            if store.config.voice.provider == .onDevice {
+                Section {
+                    ModelPicker(purpose: .speechToText, page: "meetings", settings: model)
+                } header: {
+                    Text("Transcription model")
+                } footer: {
+                    Text("Meetings use the same speech-to-text model as dictation, voice notes and voice mode, so changing it here changes it there. Downloads and the full list are under Models.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section {
                 Toggle("Offer to record calls", isOn: Binding(
@@ -888,15 +917,13 @@ private struct MeetingSettings: View {
             Section {
                 Toggle("Suggest recording room meetings", isOn: Binding(get: { meetings.suggestRoomRecordings }, set: setRoomSuggestions))
                     .disabled(!meetings.enabled)
-                if let roomError {
-                    Text(roomError).font(.caption).foregroundStyle(.red).textSelection(.enabled)
-                }
+                PermissionStatusLines(model: model, page: .meetings, alsoShow: roomRefused ? [.calendars] : [], only: [.calendars])
             } footer: {
                 Text("Off by default. Turning it on asks macOS for access to your calendar. About 5 minutes before an event that has a location and no Zoom, Teams, Meet or other call link, Ghost asks whether to record it in the room, and names the meeting after the event. IronPet reads event titles, locations, links and notes on this Mac only, and changes nothing in your calendar. Nothing is recorded until you click Record in the room.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             MicIgnoreSection()
-            SpeakerSettings(meetings: model.meeting)
+            SpeakerSettings(meetings: model.meeting, settings: model)
             if let meeting = model.meeting { KeepRecordingsSection(meetings: meeting) }
             Section("Summary") {
                 Toggle("Summarize automatically when a meeting ends", isOn: Binding(
@@ -937,6 +964,7 @@ private struct MeetingSettings: View {
             }
         }
         .formStyle(.grouped)
+        .permissionStatusRefresh(model, page: .meetings, alsoShow: roomRefused ? [.calendars] : [])
         .task { installedAgents = await ACPProbe.installed(spawner: model.platform.processes) }
     }
 
@@ -957,7 +985,7 @@ private struct MeetingSettings: View {
 
     /// Turning room suggestions on asks for calendar access, and stays off when the user refuses.
     private func setRoomSuggestions(_ on: Bool) {
-        roomError = nil
+        roomRefused = false
         guard on else {
             store.update { $0.meetings.suggestRoomRecordings = false }
             return
@@ -966,7 +994,7 @@ private struct MeetingSettings: View {
             if await EventKitCalendar.requestAccess() {
                 store.update { $0.meetings.suggestRoomRecordings = true }
             } else {
-                roomError = "Not turned on. Allow ironpet under System Settings → Privacy & Security → Calendars, then try again."
+                roomRefused = true
             }
         }
     }
@@ -1000,6 +1028,8 @@ struct SpeakerSettings: View {
     let meetings: MeetingsAPI?
     /// For `--render-previews`: shows the locked notice with no store behind it.
     var previewLocked = false
+    /// For the "Manage models" link. Nil in preview renders.
+    var settings: SettingsModel?
     @ObservedObject private var store = SettingsAPI.live
     @ObservedObject private var models = SpeakerModels.shared
     @State private var voices: [StoredVoice] = []
@@ -1015,6 +1045,7 @@ struct SpeakerSettings: View {
                 get: { store.config.meetings.recogniseSpeakers }, set: setEnabled))
             if store.config.meetings.recogniseSpeakers {
                 status
+                ManageModelsButton(page: "meetings", settings: settings)
             }
             if locked {
                 HStack {

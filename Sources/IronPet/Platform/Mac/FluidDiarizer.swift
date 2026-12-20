@@ -56,17 +56,44 @@ final class SpeakerModels: ObservableObject {
                 }
                 defaults.set(true, forKey: Self.readyKey)
                 state = .ready
+            } catch is CancellationError {
+                state = .notDownloaded
             } catch {
                 state = .failed(error.localizedDescription)
             }
         }
     }
 
+    /// Stops a running download. The next one starts again.
+    func cancel() { task?.cancel() }
+
+    /// Deletes the model files and clears the ready flag, so a meeting runs without speaker labels until the models download again.
+    /// A running download stops first.
+    func remove() async {
+        task?.cancel()
+        await task?.value
+        defaults.set(false, forKey: Self.readyKey)
+        do {
+            try removeFiles()
+            state = .notDownloaded
+        } catch {
+            state = .failed("Could not delete the files: \(error.localizedDescription)")
+        }
+    }
+
+    /// Deletes the diarizer's model folder. Tests replace it.
+    var removeFiles: () throws -> Void = SpeakerModels.defaultRemove
+
     /// Waits for a running download. For tests.
     func waitUntilSettled() async { await task?.value }
 
     nonisolated static func fluidDownload(progress: @escaping @Sendable (Double) -> Void) async throws {
         _ = try await OfflineDiarizerModels.load(progressHandler: { progress($0.fractionCompleted) })
+    }
+
+    nonisolated static func defaultRemove() throws {
+        let repo = OfflineDiarizerModels.defaultModelsDirectory().appendingPathComponent(Repo.diarizer.folderName)
+        if FileManager.default.fileExists(atPath: repo.path) { try FileManager.default.removeItem(at: repo) }
     }
 
     /// FluidAudio keeps each model repo in `Application Support/FluidAudio/Models/<repo folder>`.

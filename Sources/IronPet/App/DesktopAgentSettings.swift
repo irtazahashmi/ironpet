@@ -39,12 +39,16 @@ struct DesktopAgentSettings: View {
             speechSection
         }
         .formStyle(.grouped)
+        .permissionStatusRefresh(model, page: .desktopAgent)
         .onAppear { voiceModels.refresh() }
     }
 
     // MARK: Switches the agent needs
 
     @ViewBuilder private var notice: some View {
+        if control.enabled && !PermissionsAPI.lines(for: .desktopAgent, config: store.config, rows: model.permissionRows).isEmpty {
+            Section { PermissionStatusLines(model: model, page: .desktopAgent) }
+        }
         if !control.enabled || !store.config.voice.enabled {
             Section {
                 if !control.enabled {
@@ -127,8 +131,8 @@ struct DesktopAgentSettings: View {
             Text(DesktopSTT.privacyNote(engine)).font(.caption).foregroundStyle(.secondary)
             switch engine {
             case .device:
-                // The same row Settings → Voice shows, with its size, progress and Retry. Nothing downloads without a click.
-                OnDeviceVoiceSection().modelRow(.transcription)
+                // The desktop agent always listens with Parakeet. Its download and delete are under Settings → Models.
+                FixedModelRow(page: "desktop", settings: model)
                 if let problem = DesktopSTT.problem(engine, parakeet: parakeetState) {
                     Text(problem).font(.caption).foregroundStyle(parakeetState == .preparing ? Color.secondary : Color.orange)
                 }
