@@ -1738,6 +1738,18 @@ kbd {
   color: var(--faint) !important;
 }
 
+.footer-badge {
+  display: inline-block;
+  margin-top: 8px;
+  justify-self: start;
+}
+
+.footer-badge img {
+  display: block;
+  height: 28px;
+  width: auto;
+}
+
 @media (max-width: 720px) {
   .footer-inner {
     grid-template-columns: 1fr 1fr;
