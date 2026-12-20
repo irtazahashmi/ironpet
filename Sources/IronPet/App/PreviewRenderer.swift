@@ -79,6 +79,10 @@ enum PreviewRenderer {
             renderDashboardBack(to: dir)
             return
         }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "dashboard-tooltips" {
+            renderDashboardTooltips(to: dir)
+            return
+        }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "dashboard-examples" {
             renderDashboardExamples(to: dir)
             return
@@ -1353,6 +1357,50 @@ enum PreviewRenderer {
             settle()
         }
         api.close("release")
+    }
+
+    /// A bar chart with its third bar hovered and that bar's tooltip, light and dark. Drawn with `ImageRenderer`, so no window opens. The
+    /// tooltip sits where the Mac puts it, below and right of the pointer.
+    private static func renderDashboardTooltips(to dir: URL) {
+        let tip = DashboardNode(type: "column", children: [
+            DashboardNode(type: "row", children: [
+                DashboardNode(type: "image", tone: "info", symbol: "dollarsign.circle"),
+                DashboardNode(type: "text", text: "$629", tone: "good"),
+            ]),
+            DashboardNode(type: "text", text: "Wed 16 Dec, 3 runs", style: "caption"),
+        ])
+        let points: [Double] = [412, 380, 629, 301, 455]
+        let days = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            let view = ZStack(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Cost per day").font(.system(size: 12, weight: .semibold))
+                    DashboardChartPlot(points: points, bars: true, highlight: 2)
+                        .frame(height: 90)
+                        .foregroundStyle(DashboardColors.tone("info"))
+                    HStack { ForEach(days, id: \.self) { Text($0).font(.system(size: 10)).foregroundStyle(.secondary).frame(maxWidth: .infinity) } }
+                }
+                .padding(12)
+                .frame(width: 320, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10).fill(SharedTheme.card))
+                DashboardTooltipContent(node: tip, onAction: { _ in })
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.15)))
+                    .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+                    .fixedSize()
+                    .offset(x: 170, y: 90)
+            }
+            .padding(16).frame(width: 360, height: 220, alignment: .topLeading)
+            .background(SharedTheme.window)
+            .environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            guard let image = renderer.nsImage, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+                  let png = rep.representation(using: .png, properties: [:]) else { continue }
+            let file = dir.appendingPathComponent("dashboard-tooltips-\(suffix).png")
+            try? png.write(to: file)
+            print("wrote \(file.path)")
+        }
     }
 
     /// The Inbox and Alerts examples from `web/content/docs/dashboards.md` (read from the working directory, so run it from the repo root),

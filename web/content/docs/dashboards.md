@@ -203,7 +203,7 @@ List(this.todos.map((t) => ({
 
 ### Images and progress
 
-`Image({ url, alt })` and `Image({ path, alt })` draw a picture. `Progress({ value, label })` draws a bar.
+`Image({ url, alt })` and `Image({ path, alt })` draw a picture. `Image({ symbol, tone })` draws an SF Symbol in a tone's colour. `Progress({ value, label })` draws a bar.
 
 ```js
 export default {
@@ -221,9 +221,48 @@ export default {
 - A `url` loads only from a host in the manifest's `network` capability, such as `"network": ["api.github.com"]`, once you have approved it. For any other host the dashboard makes no request and shows the `alt` text. A redirect to another host is not followed, and the `alt` text shows instead. Hosts are compared as written, so `api.github.com` does not cover `uploads.github.com`, and an address with a user name in it (`https://api.github.com@other.example/`) is refused.
 - A `path` is relative to the dashboard's own folder, `~/.ironpet/dashboards/<id>/`. A path that is absolute, starts with `~`, contains `..`, or reaches outside the folder through a link shows the `alt` text. Only picture files up to 20 MiB load.
 - The iPhone loads a `url` the same way. It cannot read a `path`, which is a file on the Mac, so it shows the `alt` text.
+- `symbol` is an SF Symbol name such as `dollarsign.circle`, made of letters, digits and dots. A name with anything else is ignored. `tone` (`good`, `warn`, `bad` or `info`) colours it, and without a tone it takes the text colour.
 - `alt` is the text for a picture that does not load, and the label VoiceOver reads.
 - `Progress({ value })` takes `value` from 0 to 1 and fills the bar that far. A number outside the range is cut to it. `Progress({})`, or a `value` that is not a number, draws an indeterminate bar. `label` is an optional line above the bar and `tone` (`good`, `warn`, `bad` or `info`) colours it.
 - A Mac or phone older than this release skips an `Image` or `Progress` it does not know.
+
+### Tooltips
+
+`Stat`, `Button`, `Text`, `Image`, each `List` item, each `Chart` point and each `Table` row take a `tooltip`. A string draws as text. A component draws with the same native components as the rest of the dashboard.
+
+```js
+export default {
+  view(ctx) {
+    const days = ["Mon", "Tue", "Wed", "Thu", "Fri"];
+    const cost = [412, 380, 629, 301, 455];
+    return Column([
+      Stat({ label: "Cost", value: "$629", tooltip: "Tue 15 Dec" }),
+      Chart({
+        kind: "bar",
+        title: "Cost per day",
+        points: cost.map((value, i) => ({
+          value,
+          label: days[i],
+          tooltip: Column([
+            Row([Image({ symbol: "dollarsign.circle", tone: "info" }), Text("$" + value, { tone: "good" })]),
+            Markdown("[Open the invoice](https://example.com/invoices/" + days[i] + ")"),
+            Button({ label: "Ask the pet", onClick: () => ironpet.prompt("Why was " + days[i] + " $" + cost[i] + "?") }),
+          ]),
+        })),
+      }),
+    ]);
+  },
+};
+```
+
+- On the Mac, resting the pointer on the element shows the tooltip. On a chart it shows for the bar or point under the pointer, and that bar stays at full colour while the others dim (a line gets a dot on the point). On the iPhone a long press shows the same content in a popover.
+- A text-only tooltip follows the pointer. A tooltip with a `Button` that has `onClick`, or a `Markdown` with a link, opens as a popover that the pointer can move into. Clicking the button runs its handler and closes the tooltip, and clicking a link opens it and closes the tooltip.
+- A tooltip may hold `Column`, `Row`, `Text`, `Markdown`, `Image`, `Stat`, `Button`, `Divider` and `Spacer`. The Mac drops anything else (inputs and form controls, `Web`, `Terminal`, `Sheet`, `List`, `Table`, `Chart`, `Card`) and any tooltip inside a tooltip. A tooltip with nothing left is not shown.
+- A chart's points can also be plain numbers. Give `Chart` a `tooltip: (index, value) => ...` function to build the tooltips from the values. A point's own `tooltip` wins over the function. When no `labels` are given, the points' `label` values are the labels.
+- A `Table` takes `tooltip: (rowIndex, row) => ...`. Tooltips are per row, not per cell.
+- The tooltips are part of the view the script returns, so they count towards its 512 KiB limit. A chart with many points and large tooltips can reach it.
+- VoiceOver reads the tooltip's text as the element's hint. A chart has one hint with every point's tooltip, not one element per bar.
+- A Mac or phone older than this release draws the element without its tooltip.
 
 ### Sheets and confirmation
 

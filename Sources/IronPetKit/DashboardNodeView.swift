@@ -79,7 +79,9 @@ public struct DashboardNodeView: View {
     }
 
     public var body: some View {
-        content.background(DashboardSheets(nodes: sheetParent ? kids : [], scale: scale, onAction: onAction))
+        content
+            .dashboardTooltip(DashboardTooltip.hostTypes.contains(node.type) ? node.tooltip?.node : nil, scale: scale, onAction: onAction)
+            .background(DashboardSheets(nodes: sheetParent ? kids : [], scale: scale, onAction: onAction))
     }
 
     private var sheetParent: Bool { node.type == "column" || node.type == "row" || node.type == "card" }
@@ -247,7 +249,8 @@ public struct DashboardNodeView: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.vertical, 8)
-                .padding(.horizontal, 10)))
+                .padding(.horizontal, 10))
+                .dashboardTooltip(item.tooltip?.node, scale: scale, onAction: onAction))
             }
         }
         .background(RoundedRectangle(cornerRadius: 10).fill(SharedTheme.card))
@@ -255,36 +258,11 @@ public struct DashboardNodeView: View {
     }
 
     private var table: some View {
-        let columns = node.columns ?? []
-        let rows = node.rows ?? []
-        return ScrollView(.horizontal, showsIndicators: false) {
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
-                if !columns.isEmpty {
-                    GridRow { ForEach(Array(columns.enumerated()), id: \.offset) { _, name in Text(name).font(.system(size: 11 * scale, weight: .semibold)).foregroundStyle(.secondary) } }
-                    Divider()
-                }
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    GridRow { ForEach(Array(row.enumerated()), id: \.offset) { _, cell in Text(cell).font(.system(size: 12 * scale)) } }
-                }
-            }
-            .padding(10)
-        }
-        .background(RoundedRectangle(cornerRadius: 10).fill(SharedTheme.card))
+        DashboardTableNode(node: node, scale: scale, onAction: onAction)
     }
 
     private var chart: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let title = node.text { Text(title).font(.system(size: 12 * scale, weight: .semibold)) }
-            DashboardChartShape(points: node.points ?? [], bars: node.chart == "bar")
-                .frame(height: 90)
-                .foregroundStyle(DashboardColors.tone(node.tone ?? "info"))
-            if let labels = node.labels, !labels.isEmpty {
-                HStack { ForEach(Array(labels.enumerated()), id: \.offset) { _, label in Text(label).font(.system(size: 10 * scale)).foregroundStyle(.secondary).frame(maxWidth: .infinity) } }
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(SharedTheme.card))
+        DashboardChartNode(node: node, scale: scale, onAction: onAction)
     }
 
     @ViewBuilder private var button: some View {
@@ -393,8 +371,15 @@ struct DashboardImage: View {
     @Environment(\.dashboardLocalImage) private var local
 
     var body: some View {
-        content
-            .frame(maxWidth: .infinity, maxHeight: 280, alignment: .leading)
+        Group {
+            if let symbol = node.symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 22 * scale))
+                    .foregroundStyle(DashboardColors.tone(node.tone))
+            } else {
+                content.frame(maxWidth: .infinity, maxHeight: 280, alignment: .leading)
+            }
+        }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(node.text ?? "Image")
             .accessibilityAddTraits(.isImage)
@@ -585,12 +570,25 @@ public struct DashboardBadge: View {
 struct DashboardChartShape: Shape {
     let points: [Double]
     let bars: Bool
+    /// Draws only this point: its bar, or a dot on the line.
+    var only: Int?
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
         guard !points.isEmpty else { return path }
         let low = min(0, points.min() ?? 0), high = max(points.max() ?? 1, low + 1)
         func y(_ value: Double) -> CGFloat { rect.maxY - CGFloat((value - low) / (high - low)) * rect.height }
+        if let only {
+            guard points.indices.contains(only) else { return path }
+            if bars {
+                let slot = rect.width / CGFloat(points.count)
+                path.addRoundedRect(in: CGRect(x: rect.minX + slot * CGFloat(only) + slot * 0.15, y: min(y(points[only]), y(0)), width: slot * 0.7, height: abs(y(points[only]) - y(0))), cornerSize: CGSize(width: 2, height: 2))
+            } else {
+                let x = points.count > 1 ? rect.minX + rect.width / CGFloat(points.count - 1) * CGFloat(only) : rect.midX
+                path.addEllipse(in: CGRect(x: x - 4.5, y: y(points[only]) - 4.5, width: 9, height: 9))
+            }
+            return path
+        }
         if bars {
             let slot = rect.width / CGFloat(points.count)
             for (index, value) in points.enumerated() {
