@@ -159,14 +159,20 @@ package struct DesktopEndGuard: Equatable {
 
     package static let openEditRefusal = "Your last change is still open in the field or editor you used, and many apps save it only when you leave the field or close the editor. Finish it the way this app keeps changes, then check the value where the app shows it saved, such as the item in its list or calendar view. If the user only asked you to type into the field, call done again."
 
-    /// The refusal was sent in this task, so the next such `done` goes through.
-    package private(set) var openEditRefused = false
+    /// How many times a `done` after an open edit is refused in one task, then it goes through. A sentence from the user starts the count again.
+    package static let maxOpenEditRefusals = 3
+    package private(set) var openEditRefusals = 0
+    /// The refusals are used up, so the next such `done` goes through.
+    package var openEditRefused: Bool { openEditRefusals >= Self.maxOpenEditRefusals }
+    package mutating func userSpoke() { openEditRefusals = 0 }
 
-    /// A `done` with outcome done is refused once per task when the task's last acting call typed into a field (`editStillOpen`: that field
-    /// is still on screen and may take edits). The caller decides the facts; nothing here reads the model's words.
-    package mutating func checkOpenEdit(outcome: String?, editStillOpen: Bool) -> Verdict {
+    /// A `done` with outcome done is refused, up to three times per task, while the task's last acting call typed into a field that still
+    /// reads open (`editStillOpen`). The caller decides the facts; nothing here reads the model's words. The text starts with the cause when
+    /// the caller has one and ends with the app's note when it has one.
+    package mutating func checkOpenEdit(outcome: String?, editStillOpen: Bool, cause: String = "", note: String = "") -> Verdict {
         guard outcome == "done", editStillOpen, !openEditRefused else { return .allow(log: nil) }
-        openEditRefused = true
-        return .refuse(text: Self.openEditRefusal, log: "Refused done: the last edit may still be open in its field")
+        openEditRefusals += 1
+        let text = [cause, Self.openEditRefusal, note].filter { !$0.isEmpty }.joined(separator: " ")
+        return .refuse(text: text, log: "Refused done: the last edit may still be open in its field (\(openEditRefusals) of \(Self.maxOpenEditRefusals))")
     }
 }

@@ -155,11 +155,15 @@ final class DesktopCardPanel {
     /// What the x does, when it is not "hide the card and tell the model": the task chip stops the task.
     private let closeAction: (() -> Void)?
 
-    init(model: DesktopAvatarModel, onClose: (() -> Void)? = nil) {
+    /// How the task chip registers: a covering window, so the helper hides it before a click, scroll or drag under it and the
+    /// controller's timer shows it again (part AS). The x on it must keep working, so it is not pass-through.
+    static let chipRole: DesktopOwnWindowRole = .covering
+
+    init(model: DesktopAvatarModel, onClose: (() -> Void)? = nil, role: DesktopOwnWindowRole = .passThrough) {
         self.model = model
         closeAction = onClose
         panel = NonKeyPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        OwnWindowRegistry.shared.register(panel, name: "helper card", role: .passThrough)
+        OwnWindowRegistry.shared.register(panel, name: "helper card", role: role, hide: role == .covering ? { [weak panel] in panel?.orderOut(nil); panel?.alphaValue = 1 } : nil)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true

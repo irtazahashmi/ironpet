@@ -582,8 +582,8 @@ package final class DesktopAgent {
     }
 
     /// Part AY: the refusal text for the `done` that just came, or nil when it goes through. Logs the refusal and a blocker that passed.
-    private func endGuardRefusal(summary: String, areas: [DesktopEndGuard.ScrollArea], editOpen: Bool) -> String? {
-        switch endGuard.checkOpenEdit(outcome: finishedOutcome, editStillOpen: editOpen) {
+    private func endGuardRefusal(summary: String, areas: [DesktopEndGuard.ScrollArea], editOpen: Bool, cause: String = "", note: String = "") -> String? {
+        switch endGuard.checkOpenEdit(outcome: finishedOutcome, editStillOpen: editOpen, cause: cause, note: note) {
         case .refuse(let text, let line):
             logCapped(line)
             return text
@@ -1338,7 +1338,8 @@ package final class DesktopAgent {
                             editOpen = await screen.openEditStillOpen(id: lastEditID)
                             writeLog("Open edit check: \(editOpen ? "still open" : "not found open"); \(screen.openEditTrace)")
                         }
-                        return endGuardRefusal(summary: done, areas: finishedOutcome == "not_found" ? await screen.scrollAreaStates() : [], editOpen: editOpen)
+                        return endGuardRefusal(summary: done, areas: finishedOutcome == "not_found" ? await screen.scrollAreaStates() : [], editOpen: editOpen,
+                                               cause: screen.openEditCause, note: screen.openEditNote)
                     }() {
                         // A stated end the screen does not show: partial and failed are refused, and the model goes on.
                         finished = nil
@@ -1397,6 +1398,7 @@ package final class DesktopAgent {
             } else {
                 finished = nil
                 timing.add("mid-task message read", ms: 0, note: "\(said.count) sentence(s) went to the model")
+                endGuard.userSpoke()
             }
             // One settle per turn, after all its calls ran, then the fresh tree and the change line. A turn of only reads changes nothing.
             var settled: DesktopSettle.Result?

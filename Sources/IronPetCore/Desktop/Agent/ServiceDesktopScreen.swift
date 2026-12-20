@@ -163,11 +163,15 @@ package final class ServiceDesktopScreen: DesktopScreen {
 
     /// What the last `openEditStillOpen` saw: the id lookup, the front read and the decision. The agent writes it to the Helper log.
     package private(set) var openEditTrace = ""
+    package private(set) var openEditCause = ""
+    package private(set) var openEditNote = ""
     package private(set) var windowTrace = ""
 
     package func openEditStillOpen(id: Int?) async -> Bool {
         var trace = "id \(id.map(String.init) ?? "none")"
         defer { openEditTrace = trace }
+        openEditCause = ""
+        openEditNote = ""
         guard case .success(let front) = await service.readFront(withActions: false) else { trace += "; front read failed"; return false }
         let nodes = DesktopSendGuard.preorder(front.tree)
         trace += "; front read \(front.app.name) / \"\(front.windowTitle)\" with \(nodes.count) nodes"
@@ -188,6 +192,12 @@ package final class ServiceDesktopScreen: DesktopScreen {
         guard let target else { trace += "; field not in the front read"; return false }
         let open = DesktopSendGuard.opensEditGuard(app: front.app, ownBundleId: "", windowTitle: front.windowTitle, root: front.tree, target: target)
         trace += "; guard says \(open ? "open" : "not an edit")"
+        if open {
+            let name = items[id ?? -1]?.label ?? (target.title ?? target.description ?? target.value ?? "")
+            let field = name.isEmpty ? "The field" : "The field \(name)"
+            openEditCause = "\(field)\(id.map { " (id \($0))" } ?? "") in \(front.app.name) is still being edited, so the change is not saved yet."
+            openEditNote = DesktopAppNotes.note(for: front.app.bundleId) ?? ""
+        }
         return open
     }
 

@@ -46,7 +46,9 @@ For a task of several steps in the window that is in front ("click Merge in the 
 
 ## App notes
 
-- Calendar: in an event's popover, Escape (or Return twice) closes it and keeps the changes; Return once only ends the field you were in. Then read the event back in the calendar view.
+One line per app, keyed by bundle id. The helper adds the line to its screen only while that app is in front.
+
+- com.apple.iCal: In an event's popover, Escape (or Return twice) closes it and keeps the changes; Return once only ends the field you were in. Then read the event back in the calendar view.
 
 ## Refs go stale
 

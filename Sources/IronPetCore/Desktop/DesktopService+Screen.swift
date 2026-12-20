@@ -6,6 +6,8 @@ package struct DesktopScreenShot {
     package var picture: DesktopPicture
     package var map: DesktopPictureMap
     package var frontApp: String?
+    /// The bundle id of the front app, for the app note (CHANGE59).
+    package var frontBundleId: String?
     package var frontWindow: String
     package var pointer: DesktopScreenBlock.PointerPlace
     /// Lines the screen block adds for the model: a front window hidden because it could not be read, areas hidden by privacy settings.
@@ -233,7 +235,7 @@ extension DesktopService {
             if let pointer {
                 if let pixel = map.pixel(of: pointer) { place = .at(x: pixel.x, y: pixel.y) } else { place = .otherDisplay }
             }
-            return .success(DesktopScreenShot(picture: picture, map: map, frontApp: front?.app.name,
+            return .success(DesktopScreenShot(picture: picture, map: map, frontApp: front?.app.name, frontBundleId: front?.app.bundleId,
                                               frontWindow: front.map { self.shownTitle($0.app, $0.window) } ?? "", pointer: place,
                                               notes: notes, log: log, frame: facts, tiles: tiles))
         }

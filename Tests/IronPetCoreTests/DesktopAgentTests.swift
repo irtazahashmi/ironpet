@@ -13,6 +13,8 @@ final class FakeScreen: DesktopScreen {
     func windowChanged(first: DesktopPixelPrint?, last: DesktopPixelPrint?) async -> Bool? { windowChange }
     var openEditOpen = false
     var openEditAsked: [Int?] = []
+    var openEditCause = ""
+    var openEditNote = ""
     func openEditStillOpen(id: Int?) async -> Bool { openEditAsked.append(id); return openEditOpen }
     func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea] { scrollAreas }
     var apps: Set<String> = ["safari"]

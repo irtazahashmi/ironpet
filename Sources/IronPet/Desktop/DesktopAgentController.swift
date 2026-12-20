@@ -16,7 +16,7 @@ final class DesktopAgentController {
     let model = DesktopAvatarModel()
     private lazy var cardPanel = DesktopCardPanel(model: model)
     /// The chip of the running task, by the helper and below any card. Its x stops the task; desktop mode stays on.
-    private lazy var chipPanel = DesktopCardPanel(model: model, onClose: { [weak self] in self?.taskChipClosed() })
+    private lazy var chipPanel = DesktopCardPanel(model: model, onClose: { [weak self] in self?.taskChipClosed() }, role: DesktopCardPanel.chipRole)
     private var chipTask: DesktopTask?
     private var chipTimer: Task<Void, Never>?
     let marker = DesktopMarker()

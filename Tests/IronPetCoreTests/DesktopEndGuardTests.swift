@@ -447,12 +447,34 @@ final class DesktopOpenEditGuardTests: XCTestCase {
             .first { $0.call.name == "done" }?.outcome.text
     }
 
-    func testADoneRightAfterSetValueIntoAFieldStillOnScreenIsRefusedOnceWithTheExactText() async {
+    func testADoneRightAfterSetValueIntoAFieldStillOnScreenIsRefusedWithTheExactText() async {
         let (provider, screen, result) = await run([[setValue()], [finished], [finished]])
-        XCTAssertEqual(provider.histories.count, 3, "refused once, the second done goes through")
+        XCTAssertEqual(provider.histories.count, 4, "the field still reads open, so both dones are refused and the third passes")
         XCTAssertEqual(refusalText(provider, history: 2)?.hasPrefix(Self.refusal), true, "the text word for word, then the loop's own note")
         XCTAssertEqual(result.kind, .done)
         XCTAssertEqual(screen.openEditAsked.first, .some(1), "it asked about the field that was set")
+    }
+
+    /// S762: at most three refusals in a task, then the done goes through.
+    func testTheRefusalRepeatsWhileTheFieldReadsOpenAtMostThreeTimes() async {
+        let (provider, _, result) = await run([[setValue()], [finished], [finished], [finished], [finished]])
+        XCTAssertEqual(provider.histories.count, 5, "three refusals, the fourth done passes")
+        XCTAssertEqual(result.kind, .done)
+    }
+
+    /// S762: the cause comes first and the app's note last, and the field closing ends the refusals.
+    func testTheRefusalStartsWithTheCauseAndEndsWithTheAppNote() async {
+        let screen = FakeScreen()
+        screen.tree = "Frontmost app: Calendar\n[1] textfield \"Start\""
+        screen.openEditOpen = true
+        screen.openEditCause = "The field Starts time (id 1) in Calendar is still being edited, so the change is not saved yet."
+        screen.openEditNote = "In an event's popover, Escape closes it."
+        let agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { screen.appExists($0) }))
+        let provider = FakeProvider([[setValue()], [finished], [finished]])
+        agent.makeProvider = { provider }
+        agent.confirm = { _ in true }
+        _ = await agent.run(transcript: "move the event to 15:00", timing: DesktopTiming())
+        XCTAssertEqual(refusalText(provider, history: 2), screen.openEditCause + " " + Self.refusal + " " + screen.openEditNote)
     }
 
     func testTypedTextWithoutSubmitCountsAndAsksAboutTheFocusedField() async {

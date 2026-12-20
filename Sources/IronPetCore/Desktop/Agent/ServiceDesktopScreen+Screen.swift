@@ -45,7 +45,9 @@ extension ServiceDesktopScreen {
             let front = shot.frontApp.map { (app: $0, window: shot.frontWindow) }
             let text = DesktopScreenBlock.text(map: shot.map, front: front, pointer: shot.pointer, settle: settle, elements: lines,
                                                failure: failure, listOn: listOn, pictureMissing: false, notes: shot.notes)
-            var block = DesktopScreenBlock(text: text, picture: shot.picture, log: shot.log, frame: shot.frame)
+            // The note for the app in front goes at the end of this block, after the cache breakpoint, so the cached prefix is unchanged.
+            let note = shot.frontBundleId.flatMap { DesktopAppNotes.note(for: $0) }.map { "\nApp note: " + $0 } ?? ""
+            var block = DesktopScreenBlock(text: text + note, picture: shot.picture, log: shot.log, frame: shot.frame)
             block.tiles = shot.tiles
             await addWorkingRegion(to: &block, map: shot.map)
             return block

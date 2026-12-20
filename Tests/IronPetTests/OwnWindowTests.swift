@@ -61,4 +61,19 @@ final class OwnWindowTests: XCTestCase {
         XCTAssertFalse(registry.hide(number: UInt32(pet.windowNumber)), "a pass-through window is never hidden by the helper")
         XCTAssertEqual(hidden, 1)
     }
+
+    /// Bench round 14, test 17: a click_at under the task chip stopped the task, because the chip registered as pass-through and was
+    /// never hidden. It registers as a covering window with a hide of its own, and its x still closes the task.
+    func testTheTaskChipIsACoveringWindowThatHidesItself() async {
+        XCTAssertEqual(DesktopCardPanel.chipRole, .covering)
+        var closed = 0
+        let chip = DesktopCardPanel(model: DesktopAvatarModel(), onClose: { closed += 1 }, role: DesktopCardPanel.chipRole)
+        chip.panel.orderFrontRegardless()
+        addTeardownBlock { @MainActor in chip.hide() }
+        let entry = OwnWindowRegistry.shared.windows().first { $0.number == UInt32(chip.panel.windowNumber) }
+        XCTAssertEqual(entry?.role, .covering)
+        XCTAssertTrue(OwnWindowRegistry.shared.hide(number: UInt32(chip.panel.windowNumber)))
+        XCTAssertFalse(chip.panel.isVisible, "hidden before the click lands")
+        XCTAssertEqual(closed, 0)
+    }
 }
