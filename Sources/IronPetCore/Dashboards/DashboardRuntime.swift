@@ -190,7 +190,7 @@ package enum DashboardRuntime {
             throw Failure(message: "the view returned something that is not a component")
         }
         let reported = (object["count"] as? Double).flatMap { $0.isFinite ? Int($0) : nil }
-        return Rendered(root: verifyingTerminals(root, allowed: allowed), count: reported, logs: logs, canGoBack: object["canGoBack"] as? Bool ?? false)
+        return Rendered(root: sanitizingTooltips(verifyingTerminals(root, allowed: allowed)), count: reported, logs: logs, canGoBack: object["canGoBack"] as? Bool ?? false)
     }
 
     package static func clickBlocking(script: String, data: [String: Any], allowed: Set<String>, host: Host, handler: String, value: String? = nil, deadline: TimeInterval) throws -> Clicked {
@@ -285,6 +285,34 @@ package enum DashboardRuntime {
             node.approved = nil
         }
         node.children = node.children?.map { verifyingTerminals($0, allowed: allowed) }
+        return node
+    }
+
+    /// Keeps only what a tooltip may hold. Every `tooltip` and `tooltips` entry in the tree loses the types outside
+    /// `DashboardTooltip.allowedTypes` and any tooltip nested in it, and a tooltip with nothing left is dropped.
+    package static func sanitizingTooltips(_ node: DashboardNode) -> DashboardNode {
+        var node = node
+        node.children = node.children?.map(sanitizingTooltips)
+        if let tip = node.tooltip { node.tooltip = cleanTooltip(tip.node).map(DashboardNodeBox.init) }
+        if let tips = node.tooltips {
+            let cleaned = tips.map { $0.flatMap(cleanTooltip) }
+            node.tooltips = cleaned.contains { $0 != nil } ? cleaned : nil
+        }
+        return node
+    }
+
+    private static func cleanTooltip(_ node: DashboardNode) -> DashboardNode? {
+        guard DashboardTooltip.allowedTypes.contains(node.type) else { return nil }
+        var node = node
+        node.tooltip = nil
+        node.tooltips = nil
+        let isContainer = node.type == "column" || node.type == "row"
+        if isContainer {
+            node.children = node.children?.compactMap(cleanTooltip)
+            if (node.children ?? []).isEmpty { return nil }
+        } else {
+            node.children = nil
+        }
         return node
     }
 
@@ -648,6 +676,16 @@ package enum DashboardRuntime {
               return (globalThis.__generation > 0 ? "g" + globalThis.__generation : "") + "h" + (__handlers.length - 1);
             };
             const __str = (v) => (v === undefined || v === null) ? undefined : String(v);
+            // A tooltip is a string, which draws as text, or a component. It is built while the view draws, right after the
+            // component's own handler, so the handler ids it holds are the same in every render and in a click's fresh context.
+            const __tooltip = (v) => {
+              if (v === undefined || v === null) return undefined;
+              if (typeof v === "string") return { type: "text", text: v };
+              if (typeof v === "object") return (!Array.isArray(v) && typeof v.type === "string") ? v : undefined;
+              return { type: "text", text: String(v) };
+            };
+            // One tooltip per entry, with null where an entry has none. Left out when none of them has one.
+            const __tooltips = (list) => list.some(t => t !== undefined && t !== null) ? list.map(t => t === undefined ? null : t) : undefined;
             const __kids = (children) => (Array.isArray(children) ? children : [children]).filter(c => c !== undefined && c !== null && c !== false);
             const __grow = (o) => (o && (o.grow === true || o.grow === false)) ? o.grow : undefined;
             // The change and submit handlers of an input get the text first and `cx` second. A click handler gets only `cx`, so
@@ -721,13 +759,28 @@ package enum DashboardRuntime {
             globalThis.Column = (children, o) => ({ type: "column", tone: __str(o && o.tone), grow: __grow(o), children: __kids(children) });
             globalThis.Row = (children, o) => ({ type: "row", grow: __grow(o), children: __kids(children) });
             globalThis.Card = (o) => ({ type: "card", grow: __grow(o), text: __str(o.title), caption: __str(o.caption), tone: __str(o.tone), badge: __str(o.badge), action: __action(o.onClick), children: __kids(o.children || []) });
-            globalThis.Text = (text, o) => ({ type: "text", grow: __grow(o), text: String(text), style: __str(o && o.style), tone: __str(o && o.tone) });
+            globalThis.Text = (text, o) => ({ type: "text", grow: __grow(o), text: String(text), style: __str(o && o.style), tone: __str(o && o.tone), tooltip: __tooltip(o && o.tooltip) });
             globalThis.Heading = (text) => ({ type: "text", text: String(text), style: "heading" });
-            globalThis.Stat = (o) => ({ type: "stat", grow: __grow(o), label: __str(o.label), value: __str(o.value), caption: __str(o.caption), tone: __str(o.tone) });
-            globalThis.List = (items) => ({ type: "list", children: (items || []).map(i => ({ type: "item", text: __str(i.title), caption: __str(i.caption), badge: __str(i.badge), tone: __str(i.tone), symbol: __str(i.symbol), action: __action(i.onClick), actions: __itemActions(i.actions) })) });
-            globalThis.Table = (o) => ({ type: "table", grow: __grow(o), columns: (o.columns || []).map(String), rows: (o.rows || []).map(r => r.map(String)) });
-            globalThis.Chart = (o) => ({ type: "chart", grow: __grow(o), text: __str(o.title), chart: o.kind === "bar" ? "bar" : "line", points: (o.points || []).map(Number), labels: o.labels ? o.labels.map(String) : undefined, tone: __str(o.tone) });
-            globalThis.Button = (o) => ({ type: "button", grow: __grow(o), label: __str(o.label), symbol: __str(o.symbol), tone: __str(o.tone), action: __action(o.onClick) });
+            globalThis.Stat = (o) => ({ type: "stat", grow: __grow(o), label: __str(o.label), value: __str(o.value), caption: __str(o.caption), tone: __str(o.tone), tooltip: __tooltip(o.tooltip) });
+            globalThis.List = (items) => ({ type: "list", children: (items || []).map(i => ({ type: "item", text: __str(i.title), caption: __str(i.caption), badge: __str(i.badge), tone: __str(i.tone), symbol: __str(i.symbol), action: __action(i.onClick), actions: __itemActions(i.actions), tooltip: __tooltip(i.tooltip) })) });
+            globalThis.Table = (o) => {
+              const rows = o.rows || [];
+              return { type: "table", grow: __grow(o), columns: (o.columns || []).map(String), rows: rows.map(r => r.map(String)),
+                       tooltips: typeof o.tooltip === "function" ? __tooltips(rows.map((r, i) => __tooltip(o.tooltip(i, r)))) : undefined };
+            };
+            // A point is a number or `{value, label, tooltip}`. The labels come from the points when `labels` is not given. A point's own
+            // tooltip wins over the `tooltip(index, value)` function.
+            globalThis.Chart = (o) => {
+              const pts = (o.points || []).map(p => (p !== null && typeof p === "object") ? p : { value: p });
+              const values = pts.map(p => Number(p.value));
+              const named = pts.some(p => p.label !== undefined && p.label !== null);
+              return { type: "chart", grow: __grow(o), text: __str(o.title), chart: o.kind === "bar" ? "bar" : "line", points: values,
+                       labels: o.labels ? o.labels.map(String) : (named ? pts.map(p => p.label === undefined || p.label === null ? "" : String(p.label)) : undefined),
+                       tone: __str(o.tone),
+                       tooltips: __tooltips(pts.map((p, i) => p.tooltip !== undefined && p.tooltip !== null ? __tooltip(p.tooltip)
+                         : (typeof o.tooltip === "function" ? __tooltip(o.tooltip(i, values[i])) : undefined))) };
+            };
+            globalThis.Button = (o) => ({ type: "button", grow: __grow(o), label: __str(o.label), symbol: __str(o.symbol), tone: __str(o.tone), action: __action(o.onClick), tooltip: __tooltip(o.tooltip) });
             globalThis.TextField = (o) => __input("textfield", o || {});
             globalThis.Search = (o) => __input("search", o || {});
             globalThis.Markdown = (arg) => {
@@ -756,13 +809,15 @@ package enum DashboardRuntime {
             // `url` shows only for an approved host, and `path` only when it stays inside the dashboard's folder. Otherwise the node has the alt text alone.
             globalThis.Image = (o) => {
               const s = o || {};
-              const node = { type: "image", grow: __grow(s), text: __str(s.alt) };
+              const node = { type: "image", grow: __grow(s), text: __str(s.alt), tone: __str(s.tone) };
+              if (typeof s.symbol === "string" && /^[A-Za-z0-9.]{1,64}$/.test(s.symbol)) node.symbol = s.symbol;
               if (typeof s.url === "string") {
                 const host = __hostOf(s.url);
                 if (host !== undefined && __hosts.includes(host)) node.url = s.url;
               } else if (typeof s.path === "string" && s.path !== "" && !s.path.startsWith("/") && !s.path.startsWith("~") && !s.path.includes("\\\\") && !s.path.split("/").includes("..")) {
                 node.path = s.path;
               }
+              node.tooltip = __tooltip(s.tooltip);
               return node;
             };
             globalThis.Progress = (o) => {

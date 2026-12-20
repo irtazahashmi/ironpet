@@ -64,13 +64,19 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var min: Double?
     public var max: Double?
     public var step: Double?
+    /// What shows when the pointer rests on the node (a long press on the iPhone). Allowed on `stat`, `button`, `text`, `image` and `item`. The Mac keeps only `column`, `row`, `text`, `markdown`, `image`, `stat`, `button`, `divider` and `spacer` inside it. An older client ignores the key.
+    public var tooltip: DashboardNodeBox?
+    /// One tooltip per `chart` point or `table` row, in order, with nil where an entry has none. An older client ignores the key.
+    public var tooltips: [DashboardNode?]?
 
     public init(type: String, text: String? = nil, style: String? = nil, label: String? = nil, value: String? = nil, caption: String? = nil,
                 tone: String? = nil, badge: String? = nil, symbol: String? = nil, columns: [String]? = nil, rows: [[String]]? = nil,
                 points: [Double]? = nil, labels: [String]? = nil, chart: String? = nil, action: String? = nil, children: [DashboardNode]? = nil, placeholder: String? = nil, submit: String? = nil, grow: Bool? = nil, html: String? = nil, height: Double? = nil,
                 command: [String]? = nil, approved: Bool? = nil,
                 url: String? = nil, path: String? = nil, fraction: Double? = nil,
-                actions: [DashboardItemAction]? = nil, options: [String]? = nil, min: Double? = nil, max: Double? = nil, step: Double? = nil) {
+                actions: [DashboardItemAction]? = nil, options: [String]? = nil, min: Double? = nil, max: Double? = nil, step: Double? = nil,
+                tooltip: DashboardNode? = nil, tooltips: [DashboardNode?]? = nil) {
+        self.tooltip = tooltip.map(DashboardNodeBox.init); self.tooltips = tooltips
         self.actions = actions
         self.options = options; self.min = min; self.max = max; self.step = step
         self.type = type; self.text = text; self.style = style; self.label = label; self.value = value; self.caption = caption
@@ -79,6 +85,26 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
         self.html = html; self.height = height; self.command = command; self.approved = approved
         self.url = url; self.path = path; self.fraction = fraction
     }
+}
+
+/// A node held by another node. `DashboardNode` is a struct and cannot contain itself, so a tooltip sits in this box. It encodes as
+/// the plain node object, so the wire key `tooltip` holds `{...}`.
+public final class DashboardNodeBox: Codable, Equatable, Hashable, Sendable {
+    public let node: DashboardNode
+
+    public init(_ node: DashboardNode) { self.node = node }
+
+    public convenience init(from decoder: Decoder) throws {
+        self.init(try decoder.singleValueContainer().decode(DashboardNode.self))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(node)
+    }
+
+    public static func == (lhs: DashboardNodeBox, rhs: DashboardNodeBox) -> Bool { lhs.node == rhs.node }
+    public func hash(into hasher: inout Hasher) { hasher.combine(node) }
 }
 
 /// One action of an `item`. `action` is the id of the handler a client sends to `dashboards.click`.
