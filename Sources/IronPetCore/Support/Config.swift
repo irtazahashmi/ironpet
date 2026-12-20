@@ -507,7 +507,7 @@ package struct Config: Codable, Equatable {
             return model.isEmpty ? agentProvider.defaultModel : model
         }
         /// A sentence of the desktop agent is over after this long without new words, for every request, the first one included. The
-        /// default is the shortest pause whose split rate was lowest in the measurement in `tools/helper-bench/end_pause.py`.
+        /// default is the pause under 1.2 s with the lowest split rate of hesitant requests in the measurement in `tools/helper-bench/end_pause.py`.
         package var agentEndPauseSeconds = DesktopControl.defaultAgentEndPauseSeconds
 
         package static let defaultAgentEndPauseSeconds = 1.1

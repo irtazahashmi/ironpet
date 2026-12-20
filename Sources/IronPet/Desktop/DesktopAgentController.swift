@@ -857,6 +857,7 @@ final class DesktopAgentController {
         guard liveMic != nil, quietReason() == nil else { return stopLiveMic() }
         let listener = DesktopFollowUpListener(transcriber: makeTranscriber())
         listener.echo = agent.echo
+        listener.endPause = { [weak self] in self?.config().desktopControl.agentEndPauseSeconds ?? Config.DesktopControl.defaultAgentEndPauseSeconds }
         listener.onSentence = { [weak self] text, arrived in self?.sentence(text, heardAt: arrived) }
         listener.onEarly = { [weak self] kind in self?.early(kind) }
         listener.taskRunning = { [weak self] in self?.agent.isRunning ?? false }
