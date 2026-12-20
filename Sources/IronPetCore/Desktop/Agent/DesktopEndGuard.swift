@@ -154,4 +154,19 @@ package struct DesktopEndGuard: Equatable {
             + "or use its search field, before you say the item is not there."
         return .refuse(text: text, log: "Refused done (not found): \(name) is at \(area.percent) percent (\(listRefusals) of \(Self.listAttempts - 1))")
     }
+
+    // MARK: A done right after an edit in a field that is still open (CHANGE55, bench test 9)
+
+    package static let openEditRefusal = "Your last change is still in the field you typed into, and many apps save it only when you leave the field. Press Return or click outside it, then check the value where the app shows it saved. If the user only asked you to type into the field, call done again."
+
+    /// The refusal was sent in this task, so the next such `done` goes through.
+    package private(set) var openEditRefused = false
+
+    /// A `done` with outcome done is refused once per task when the task's last acting call typed into a field (`editStillOpen`: that field
+    /// is still on screen and may take edits). The caller decides the facts; nothing here reads the model's words.
+    package mutating func checkOpenEdit(outcome: String?, editStillOpen: Bool) -> Verdict {
+        guard outcome == "done", editStillOpen, !openEditRefused else { return .allow(log: nil) }
+        openEditRefused = true
+        return .refuse(text: Self.openEditRefusal, log: "Refused done: the last edit may still be open in its field")
+    }
 }

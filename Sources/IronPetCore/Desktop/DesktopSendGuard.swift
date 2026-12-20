@@ -198,6 +198,19 @@ package enum DesktopSendGuard {
         return one.count > 200 ? String(one.prefix(199)) + "\u{2026}" : one
     }
 
+    /// Whether a `done` right after typing into `target` waits for the edit to be committed (CHANGE55). The field must take text, and not
+    /// be a password, a search field, an address bar or a message field. An app that is chat, mail, an assistant's chat, a terminal or
+    /// ironpet itself is left alone: its fields commit on their own or are not edits.
+    package static func opensEditGuard(app: CaptureApp, ownBundleId: String, windowTitle: String, root: AXNode?, target: AXNode) -> Bool {
+        guard !target.isSecure else { return false }
+        let editable = inputRoles.contains(target.role) || target.role == "DateTimeArea" || target.subrole?.contains("Search") == true
+        guard editable, !isSearch(target), classify(target, kind: .unknown) != .field(.compose) else { return false }
+        switch kind(app: app, ownBundleId: ownBundleId, windowTitle: windowTitle, root: root, target: target) {
+        case .own, .aiChat, .terminal, .mail, .chat: return false
+        default: return true
+        }
+    }
+
     // MARK: The app
 
     static func kind(app: CaptureApp, ownBundleId: String, windowTitle: String, root: AXNode?, target: AXNode?) -> Kind {

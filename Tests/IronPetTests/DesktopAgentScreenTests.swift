@@ -245,6 +245,20 @@ final class DesktopAgentScreenTests: XCTestCase {
         XCTAssertFalse(screen.typedIntoSearch)
     }
 
+    /// CHANGE55: the screen answers whether the field of the last edit is still on screen and one that waits for its edit to be committed.
+    func testOpenEditStillOpenFollowsTheFieldOnScreen() async {
+        let tree = await screen.readTree()
+        let fieldID = tree.text.split(separator: "\n").first { $0.contains("\"Title\"") }.flatMap { line -> Int? in
+            guard let open = line.firstIndex(of: "["), let close = line.firstIndex(of: "]") else { return nil }
+            return Int(line[line.index(after: open)..<close])
+        }
+        let id = try? XCTUnwrap(fieldID)
+        let open = await screen.openEditStillOpen(id: id)
+        XCTAssertTrue(open, "a plain text field in an ordinary app waits for its edit")
+        let none = await screen.openEditStillOpen(id: 999)
+        XCTAssertFalse(none, "an id the screen does not know")
+    }
+
     func testTheScrollErrorListsTheScrollAreasAndWhatToTry() async {
         _ = pageThat { _, _ in }
         _ = await screen.readTree()

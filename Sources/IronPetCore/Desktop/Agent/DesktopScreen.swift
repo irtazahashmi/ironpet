@@ -92,6 +92,9 @@ package protocol DesktopScreen: AnyObject {
     func settle(stopped: @escaping () -> Bool) async -> DesktopSettle.Result
     /// The scroll areas of the front window with where each scroll bar sits. Empty when the screen cannot tell.
     func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea]
+    /// Whether the field the last edit went into (`id`, or the focused field when nil) is still on screen and is one that waits for its
+    /// edit to be committed. False for a search field, an address bar, a message field and the apps `DesktopSendGuard` leaves alone.
+    func openEditStillOpen(id: Int?) async -> Bool
     /// Whether text went into a search field since the request began.
     var typedIntoSearch: Bool { get }
     /// The screen block of now: the text with the element list and the picture of the display that holds the front window. `after` is
@@ -110,6 +113,7 @@ package protocol DesktopScreen: AnyObject {
 extension DesktopScreen {
     package func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea] { [] }
     package var typedIntoSearch: Bool { false }
+    package func openEditStillOpen(id: Int?) async -> Bool { false }
     package func clearWorkingRegion() {}
     package func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool) {}
 }

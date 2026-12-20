@@ -221,6 +221,9 @@ package final class DesktopAgent {
     private var repeatGuard = DesktopRepeatGuard()
     /// Part AY: a `done` with partial or failed is refused while the task has a stated end that the screen does not show.
     private var endGuard = DesktopEndGuard()
+    /// The last acting call typed into a field: its id, or nil for text typed into the focused field. Nil outside an edit (`hasEdit`).
+    private var lastEditID: Int?
+    private var hasEdit = false
     private var endNoteGiven = false
     private var finishedBlocker: DesktopEndGuard.Blocker?
     /// The `answer` of the `done` that just came: the information the user asked for (part BB).
@@ -483,6 +486,8 @@ package final class DesktopAgent {
         toggleGuard = DesktopToggleGuard()
         repeatGuard = DesktopRepeatGuard()
         endGuard = DesktopEndGuard()
+        hasEdit = false
+        lastEditID = nil
         endNoteGiven = false
         finishedBlocker = nil
         let dog = DesktopStepWatchdog(silence: stepSilence)
@@ -576,7 +581,13 @@ package final class DesktopAgent {
     }
 
     /// Part AY: the refusal text for the `done` that just came, or nil when it goes through. Logs the refusal and a blocker that passed.
-    private func endGuardRefusal(summary: String, areas: [DesktopEndGuard.ScrollArea]) -> String? {
+    private func endGuardRefusal(summary: String, areas: [DesktopEndGuard.ScrollArea], editOpen: Bool) -> String? {
+        switch endGuard.checkOpenEdit(outcome: finishedOutcome, editStillOpen: editOpen) {
+        case .refuse(let text, let line):
+            logCapped(line)
+            return text
+        case .allow: break
+        }
         switch endGuard.checkNotFound(outcome: finishedOutcome, areas: areas, searched: screen.typedIntoSearch) {
         case .refuse(let text, let line):
             logCapped(line)
@@ -1321,7 +1332,8 @@ package final class DesktopAgent {
                         }
                         timing.add("done refused", ms: 0, note: "done came in the same message as an action")
                     } else if !handedOver, let refusal = endGuardRefusal(
-                        summary: done, areas: finishedOutcome == "not_found" ? await screen.scrollAreaStates() : []) {
+                        summary: done, areas: finishedOutcome == "not_found" ? await screen.scrollAreaStates() : [],
+                        editOpen: finishedOutcome == "done" && hasEdit && !endGuard.openEditRefused ? await screen.openEditStillOpen(id: lastEditID) : false) {
                         // A stated end the screen does not show: partial and failed are refused, and the model goes on.
                         finished = nil
                         finishedOutcome = nil
@@ -1331,7 +1343,8 @@ package final class DesktopAgent {
                             turnResults[index].outcome.text = refusal
                             turnResults[index].outcome.isError = true
                             // The model goes on one level higher, within the maximum. At the maximum nothing changes and the log says so.
-                            if case .raised(let level) = effort.raiseAfterRefusedDone() {
+                            // The open-edit refusal says nothing about effort: the model has the same screen and the same task.
+                            if refusal != DesktopEndGuard.openEditRefusal, case .raised(let level) = effort.raiseAfterRefusedDone() {
                                 turnResults[index].outcome.text += " Effort is now \(level.rawValue)."
                             }
                         }
@@ -1687,6 +1700,14 @@ package final class DesktopAgent {
 
     private func noteRepeats(_ calls: [DesktopToolCall], missedScrolls: [DesktopToolCall] = [], pictureChanged: Bool?, tree: String) {
         let acting = calls
+        for call in acting {
+            if call.name == "set_value" || call.name == "type_text", call.args["submit"] as? Bool != true {
+                hasEdit = true
+                lastEditID = call.name == "set_value" ? call.elementID : nil
+            } else {
+                hasEdit = false
+            }
+        }
         if !missedScrolls.isEmpty, acting.allSatisfy({ ["key", "scroll"].contains($0.name) }) {
             writeLog(Self.keyTurnLine(pictureChanged: pictureChanged, before: lastTreeShown, after: tree) + ", scroll did not move the view")
             for call in missedScrolls { repeatGuard.noteNoEffect(call) }

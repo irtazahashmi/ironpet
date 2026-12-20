@@ -8,6 +8,10 @@ final class FakeScreen: DesktopScreen {
     /// The scroll areas of the front window and whether text went into a search field (CHANGE54).
     var scrollAreas: [DesktopEndGuard.ScrollArea] = []
     var typedIntoSearch = false
+    /// CHANGE55: whether the field the last edit went into is still on screen and may hold an uncommitted value, and what the agent asked.
+    var openEditOpen = false
+    var openEditAsked: [Int?] = []
+    func openEditStillOpen(id: Int?) async -> Bool { openEditAsked.append(id); return openEditOpen }
     func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea] { scrollAreas }
     var apps: Set<String> = ["safari"]
     var tree = "Frontmost app: Chrome\n[1] button \"Submit review\"\n[2] button \"Cancel\"\n[3] passwordfield"

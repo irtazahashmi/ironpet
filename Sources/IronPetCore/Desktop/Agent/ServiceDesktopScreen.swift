@@ -154,6 +154,20 @@ package final class ServiceDesktopScreen: DesktopScreen {
         }
     }
 
+    package func openEditStillOpen(id: Int?) async -> Bool {
+        guard case .success(let front) = await service.readFront(withActions: false) else { return false }
+        let nodes = DesktopSendGuard.preorder(front.tree)
+        let target: AXNode?
+        if let id {
+            guard let ref = items[id]?.ref else { return false }
+            target = nodes.first { $0.ref == ref }
+        } else {
+            target = nodes.first { $0.focused && ($0.role == "TextField" || $0.role == "TextArea" || $0.role == "ComboBox" || $0.role == "DateTimeArea") }
+        }
+        guard let target else { return false }
+        return DesktopSendGuard.opensEditGuard(app: front.app, ownBundleId: "", windowTitle: front.windowTitle, root: front.tree, target: target)
+    }
+
     package func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea] {
         // Read again, so the refs are those of the window as it is now, then ask each scroll area of the latest read for its bar.
         _ = await readTree()

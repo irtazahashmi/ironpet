@@ -421,3 +421,64 @@ final class DesktopListEndGuardAgentTests: XCTestCase {
         XCTAssertTrue(logged.contains { $0.hasPrefix("Refused done (not found): Items is at 23 percent") }, "\(logged)")
     }
 }
+
+/// CHANGE55, bench test 9: a `done` right after a value was typed into a field that is still on screen is refused once.
+@MainActor
+final class DesktopOpenEditGuardTests: XCTestCase {
+    static let refusal = "Your last change is still in the field you typed into, and many apps save it only when you leave the field. Press Return or click outside it, then check the value where the app shows it saved. If the user only asked you to type into the field, call done again."
+
+    private func run(_ script: [[DesktopToolCall]], open: Bool = true) async -> (FakeProvider, FakeScreen, DesktopAgentResult) {
+        let screen = FakeScreen()
+        screen.tree = "Frontmost app: Calendar\n[1] textfield \"Start\"\n[2] button \"Done\""
+        screen.openEditOpen = open
+        let agent = DesktopAgent(screen: screen, fastPath: DesktopFastPath(appExists: { screen.appExists($0) }))
+        let provider = FakeProvider(script)
+        agent.makeProvider = { provider }
+        agent.confirm = { _ in true }
+        let result = await agent.run(transcript: "move the event to 15:00", timing: DesktopTiming())
+        return (provider, screen, result)
+    }
+    private func setValue(_ extra: [String: Any] = [:]) -> DesktopToolCall { DesktopToolCall(name: "set_value", args: ["id": 1, "text": "15:00"].merging(extra) { $1 }) }
+    private func typeText(_ extra: [String: Any] = [:]) -> DesktopToolCall { DesktopToolCall(name: "type_text", args: ["text": "hello"].merging(extra) { $1 }) }
+    private var key: DesktopToolCall { DesktopToolCall(name: "key", args: ["combo": "return"]) }
+    private var finished: DesktopToolCall { DesktopToolCall(name: "done", args: ["summary": "Moved.", "outcome": "done", "check": "The field shows 15:00."]) }
+    private func refusalText(_ provider: FakeProvider, history: Int) -> String? {
+        provider.histories[history].flatMap { message -> [DesktopMessage.Result] in if case .results(let list, _) = message { return list }; return [] }
+            .first { $0.call.name == "done" }?.outcome.text
+    }
+
+    func testADoneRightAfterSetValueIntoAFieldStillOnScreenIsRefusedOnceWithTheExactText() async {
+        let (provider, screen, result) = await run([[setValue()], [finished], [finished]])
+        XCTAssertEqual(provider.histories.count, 3, "refused once, the second done goes through")
+        XCTAssertEqual(refusalText(provider, history: 2)?.hasPrefix(Self.refusal), true, "the text word for word, then the loop's own note")
+        XCTAssertEqual(result.kind, .done)
+        XCTAssertEqual(screen.openEditAsked.first, .some(1), "it asked about the field that was set")
+    }
+
+    func testTypedTextWithoutSubmitCountsAndAsksAboutTheFocusedField() async {
+        let (provider, screen, _) = await run([[typeText()], [finished], [finished]])
+        XCTAssertEqual(refusalText(provider, history: 2)?.hasPrefix(Self.refusal), true)
+        XCTAssertEqual(screen.openEditAsked.first, .some(nil), "no id: the focused field")
+    }
+
+    func testASubmittedValueALaterKeyOrAClosedFieldIsNotRefused() async {
+        let (submitted, _, _) = await run([[setValue(["submit": true])], [finished]])
+        XCTAssertEqual(submitted.histories.count, 2)
+        let (typedSubmitted, _, _) = await run([[typeText(["submit": true])], [finished]])
+        XCTAssertEqual(typedSubmitted.histories.count, 2)
+        let (keyed, _, _) = await run([[setValue()], [key], [finished]])
+        XCTAssertEqual(keyed.histories.count, 3, "a key after the edit")
+        let (closed, screen, _) = await run([[setValue()], [finished]], open: false)
+        XCTAssertEqual(closed.histories.count, 2, "the field is gone or skipped")
+        XCTAssertEqual(screen.openEditAsked.count, 1)
+    }
+
+    func testOtherOutcomesAndNoEditAreNotAsked() async {
+        let (none, screen, _) = await run([[key], [finished]])
+        XCTAssertEqual(none.histories.count, 2)
+        XCTAssertTrue(screen.openEditAsked.isEmpty, "no edit, no question to the screen")
+        let failed = DesktopToolCall(name: "done", args: ["summary": "No.", "outcome": "failed", "check": "x"])
+        let (other, _, _) = await run([[setValue()], [failed]])
+        XCTAssertEqual(other.histories.count, 2, "only outcome done is held back")
+    }
+}
