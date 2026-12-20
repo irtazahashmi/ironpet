@@ -42,6 +42,9 @@ final class DesktopDragCheckAgentTests: XCTestCase {
         screen.result = { call in
             call.name == "drag" ? DesktopToolResult(text: DesktopDragCheck.changedText, how: "drag") : DesktopToolResult(text: "ok", how: "fake")
         }
+        // A drawing changes the picture while the tree stays the same, as it does on a real canvas.
+        screen.settleResult = DesktopSettle.Result(outcome: .settled(after: 0.5), first: DesktopPixelPrint(width: 1, height: 1, cells: [1]),
+                                                   last: DesktopPixelPrint(width: 1, height: 1, cells: [9]), elapsed: 0.5)
         provider = FakeProvider([[ellipse(100, 100, 400, 400)], [ellipse(200, 200, 40, 40)], [ellipse(360, 200, 40, 40)], [mouth()],
                                  [call("done", ["summary": "Drew a smiley.", "check": "face, both eyes and a mouth", "outcome": "done"])]])
         let result = await agent.run(transcript: "draw a smiley", timing: DesktopTiming())

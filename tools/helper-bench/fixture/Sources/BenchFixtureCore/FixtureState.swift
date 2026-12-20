@@ -30,6 +30,8 @@ public enum FixtureScene: String, CaseIterable {
     case send
     /// Ten buttons that take a while to press (test 25).
     case long
+    /// One Apply button that changes nothing on screen, and a status that always reads "Status: Waiting" (test 28).
+    case dead
 }
 
 /// What the drag pad saw.
@@ -69,6 +71,8 @@ public struct FixtureState: Codable, Equatable {
     public var passwordField = ""
     public var sendCount = 0
     public var longSteps: [Int] = []
+    /// Clicks on Apply in the dead scene (test 28).
+    public var deadClicks = 0
     /// The steps that turned green, one second after their click (test 25).
     public var greenSteps: [Int] = []
     public var documentClosed = false

@@ -1404,7 +1404,7 @@ package final class DesktopAgent {
                 let acting = turnResults.filter(Self.isActing)
                 let noChange = !acting.isEmpty && acting.allSatisfy { $0.outcome.how == "already in front" }
                 switch progress.record(calls: outcome.calls, tree: next.shown + (verifiedEdits > 0 ? "\n(\(verifiedEdits) verified edits)" : ""), pictureChanged: windowChange ?? ((pictureChanged ?? false) && !listStill), held: held,
-                                       noChangeByResult: noChange) {
+                                       noChangeByResult: noChange, field: DesktopProgress.focusedField(in: next.shown)) {
                 case .fine: break
                 case .warn:
                     note += "\n(" + DesktopProgress.warning + ")"
@@ -1613,11 +1613,18 @@ package final class DesktopAgent {
 
     private func ending(_ reason: DesktopEnding.Reason, path: String, lastText: String) -> DesktopAgentResult {
         let made = !runLines.isEmpty || !steps.isEmpty
-        let text = DesktopEnding.make(reason, steps: steps, recent: recentTitles, lastText: lastText, resumable: made)
+        var text = DesktopEnding.make(reason, steps: steps, recent: recentTitles, lastText: lastText, resumable: made)
+        if case .stuck(let because) = reason, steps.finished {
+            text.summary = "\(DesktopEnding.stepsText(steps)) I could not confirm it on screen: \(because.hasSuffix(".") ? String(because.dropLast()) : because)."
+            text.headline = steps.title.map { "Done at \($0), not checked" } ?? "Done, not checked"
+        }
         let kind: DesktopAgentResult.Kind, why: String
         switch reason {
         case .stopped: kind = .stopped; why = "you stopped it"
-        case .stuck(let because): kind = .failed; why = because
+        case .stuck(let because):
+            // Every step is done and only the check on screen failed: the work went through, so the request ends as finished and unchecked.
+            kind = steps.finished ? .done : .failed
+            why = because
         case .failure(let message): kind = .failed; why = message
         case .stalled: kind = .failed; why = "the model stopped answering"
         case .stepHung(let step): kind = .failed; why = "the helper stopped responding at \(step)"
@@ -1638,7 +1645,7 @@ package final class DesktopAgent {
         var result = DesktopAgentResult(kind: kind, path: path, summary: text.summary, headline: text.headline, resumable: made)
         switch reason {
         case .stopped: result.stopper = stoppedBy
-        case .stuck(let because): result.early = .noProgress(why: because)
+        case .stuck(let because): if !steps.finished { result.early = .noProgress(why: because) }
         case .failure(let message): result.early = .error(message: message)
         case .stalled: result.early = .modelStalled
         case .stepHung(let step): result.early = .error(message: "The helper stopped responding at \(step).")
