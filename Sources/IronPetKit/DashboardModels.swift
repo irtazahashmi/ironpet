@@ -56,6 +56,8 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var fraction: Double?
     /// The actions of an `item`: a swipe on the iPhone, the right-click menu on the Mac. Nil or empty means none. An older client ignores the key.
     public var actions: [DashboardItemAction]?
+    /// The check circle of an `item`, drawn before its symbol and title as its own tap target. Nil means none. An older client ignores the key.
+    public var check: DashboardItemCheck?
     /// The choices of a `picker`. Its `style` is `menu` or `segmented`.
     public var options: [String]?
     /// The limits of a `stepper` or `slider`, and the size of one step. Nil means no limit, or, for `step`, a continuous `slider`.
@@ -79,8 +81,10 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
                 command: [String]? = nil, approved: Bool? = nil,
                 url: String? = nil, path: String? = nil, fraction: Double? = nil,
                 actions: [DashboardItemAction]? = nil, options: [String]? = nil, min: Double? = nil, max: Double? = nil, step: Double? = nil,
-                tooltip: DashboardNode? = nil, tooltips: [DashboardNode?]? = nil, lines: Int? = nil, footer: [DashboardNode]? = nil) {
+                tooltip: DashboardNode? = nil, tooltips: [DashboardNode?]? = nil, lines: Int? = nil, footer: [DashboardNode]? = nil,
+                check: DashboardItemCheck? = nil) {
         self.lines = lines; self.footer = footer
+        self.check = check
         self.tooltip = tooltip.map(DashboardNodeBox.init); self.tooltips = tooltips
         self.actions = actions
         self.options = options; self.min = min; self.max = max; self.step = step
@@ -123,6 +127,16 @@ public struct DashboardItemAction: Codable, Equatable, Hashable, Sendable {
 
     public init(label: String, tone: String? = nil, symbol: String? = nil, action: String? = nil) {
         self.label = label; self.tone = tone; self.symbol = symbol; self.action = action
+    }
+}
+
+/// The check circle of an `item`. `action` is the id of the handler a client sends to `dashboards.click` when the circle is tapped.
+public struct DashboardItemCheck: Codable, Equatable, Hashable, Sendable {
+    public var checked: Bool
+    public var action: String?
+
+    public init(checked: Bool, action: String? = nil) {
+        self.checked = checked; self.action = action
     }
 }
 

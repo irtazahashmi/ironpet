@@ -178,6 +178,7 @@ export default class extends Dashboard {
 - A `Stepper` at `max` ignores +, and at `min` ignores -. The handler does not run. The script also ignores a value outside the limits, an option the `Picker` does not list, and a date that does not exist.
 - A `Slider` calls `onChange` as the person drags, so keep the handler cheap. A drag sends fewer requests than moves, and never an older value after a newer one.
 - A `value` the script passes replaces what the control shows. `DatePicker` shows the date you pass in `value`, and today when `value` is missing or not an ISO date.
+- A `Toggle` in a `Row` takes its natural width, so give a `Text` `{ grow: true }` beside it to push the toggle to the end. In a `Column` it fills the width.
 - Time of day, date ranges, colours and multiple choice are not available.
 - The iPhone draws the same controls natively and sends changes to the Mac the way it does for a text field. Without the Mac the saved view is read-only. A Mac or phone older than this release skips a control it does not know.
 
@@ -199,6 +200,19 @@ List(this.todos.map((t) => ({
 - The tone `bad` is destructive red. Other tones colour the action, and no tone is blue on the iPhone.
 - An action without a `label` is skipped. An item with no `actions` behaves as before, and its `onClick` still runs on a click.
 - A Mac or phone older than this release ignores the actions and draws the row without them.
+
+A list item can also carry a check circle. It is drawn before the symbol and the title and takes taps on its own, so a tap on the circle runs the check's `onClick` and a tap on the title runs the item's `onClick`.
+
+```js
+List(this.todos.map((t) => ({
+  title: t.title,
+  check: { checked: t.done, onClick: (cx) => { t.done = true; cx.notify(); } },
+})))
+```
+
+- `check` takes `checked` (true draws `checkmark.circle.fill`) and `onClick`. A `check` that is not an object is ignored. Without `onClick` the circle shows its state and cannot be tapped.
+- After a tap the circle shows filled until the item changes or 5 seconds pass. A second tap while it is filled sends nothing, so a checked circle cannot be tapped to uncheck it.
+- A Mac or phone older than this release ignores `check` and draws the row without it.
 
 
 ### Images and progress
