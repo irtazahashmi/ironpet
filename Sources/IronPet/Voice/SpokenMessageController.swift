@@ -92,7 +92,7 @@ final class SpokenMessageController {
     }
 
     private func started() {
-        escape = HotKey(keyCode: kVK_Escape, modifiers: 0, id: Self.escapeHotKeyID) { [weak self] in
+        escape = ShortcutKeys.hotKey("listening.cancelSpokenMessage", hotKeyID: Self.escapeHotKeyID) { [weak self] in
             MainActor.assumeIsolated { self?.recorder.cancel() }
         }
         pill.present(near: petFrame())

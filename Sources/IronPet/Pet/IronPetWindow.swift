@@ -69,22 +69,24 @@ enum IronPetSection: String, CaseIterable, Identifiable {
         self == .agents && !agentsTracked ? .chat : self
     }
 
-    /// The section ⌘1 to ⌘9 select: the Nth row of `sections`. Nil for ⌘0, any other key, or a digit past the last row.
-    static func forShortcut(_ characters: String?, in sections: [IronPetSection]) -> IronPetSection? {
-        guard let characters, characters.count == 1, let digit = Int(characters), (1...9).contains(digit),
-              digit <= sections.count else { return nil }
+    /// The section the keys `pressed` plus 1 to 9 select: the Nth row of `sections`. `configured` is the modifier set from Settings
+    /// (⌘ by default); nil means the shortcut is off. Nil for any other modifiers, ⌘0, any other key, or a digit past the last row.
+    static func forShortcut(_ characters: String?, pressed: KeyCombo.Modifiers = .command, configured: KeyCombo.Modifiers? = .command,
+                            in sections: [IronPetSection]) -> IronPetSection? {
+        guard let configured, pressed == configured, let characters, characters.count == 1, let digit = Int(characters),
+              (1...9).contains(digit), digit <= sections.count else { return nil }
         return sections[digit - 1]
     }
 
-    /// The shortcut that selects this section, such as "⌘4"; nil past the ninth row.
-    func shortcutLabel(in sections: [IronPetSection]) -> String? {
-        guard let index = sections.firstIndex(of: self), index < 9 else { return nil }
-        return "⌘\(index + 1)"
+    /// The shortcut that selects this section, such as "⌘4"; nil past the ninth row or while the shortcut is off.
+    func shortcutLabel(in sections: [IronPetSection], modifiers: KeyCombo.Modifiers? = .command) -> String? {
+        guard let modifiers, let index = sections.firstIndex(of: self), index < 9 else { return nil }
+        return "\(modifiers.symbols)\(index + 1)"
     }
 
     /// The tooltip of a sidebar row or rail icon: the name and its ⌘N shortcut.
-    func hint(in sections: [IronPetSection]) -> String {
-        guard let shortcut = shortcutLabel(in: sections) else { return title }
+    func hint(in sections: [IronPetSection], modifiers: KeyCombo.Modifiers? = .command) -> String {
+        guard let shortcut = shortcutLabel(in: sections, modifiers: modifiers) else { return title }
         return "\(title) (\(shortcut))"
     }
 
@@ -182,6 +184,15 @@ final class IronPetWindowModel: ObservableObject {
     }
 
     func toggleSidebar() { sidebarCollapsed.toggle() }
+
+    /// Whether the action picker (the search over every action) is open over the window.
+    @Published var actionPickerOpen = false
+    /// What the picker's actions call outside the window. `AppDelegate` sets it.
+    var pickerActions = PickerAppActions()
+    /// Opens the chat's find bar. The panel sets it.
+    var findInChat: () -> Void = {}
+
+    func toggleActionPicker() { actionPickerOpen.toggle() }
 
     // MARK: Sidebar arrangement
 
@@ -353,6 +364,9 @@ struct RailTip: Equatable {
 }
 
 struct IronPetWindowView: View {
+    @ObservedObject private var shortcutSettings = SettingsAPI.live
+    /// The open action picker; nil while it is closed.
+    @State private var picker: ActionPickerModel?
     @ObservedObject var model: IronPetWindowModel
     @ObservedObject var agents: AgentsAPI
     @ObservedObject var alerts: AlertsAPI
@@ -443,6 +457,19 @@ struct IronPetWindowView: View {
             }
         }
         .animation(.easeOut(duration: 0.12), value: model.railTip)
+        .overlay {
+            if let picker {
+                ActionPickerView(model: picker)
+                    .transition(.opacity)
+            }
+        }
+        .onChange(of: model.actionPickerOpen) { _, open in
+            if open {
+                picker = ActionPickerModel(commands: pickerCommands(), dismiss: { model.actionPickerOpen = false })
+            } else {
+                picker = nil
+            }
+        }
         // The pages the user followed in Memory are forgotten when they leave the section.
         .onChange(of: model.section) { _, section in if section != .memory { memoryModel.showList() } }
         .onAppear { connectMemoryAndInbox() }
@@ -479,6 +506,22 @@ struct IronPetWindowView: View {
 
     /// The rows drawn, in the user's order without the hidden sections.
     private var shown: [IronPetSection] { model.sidebarRows(available) }
+
+    /// The picker's actions for the rows and features of this moment.
+    private func pickerCommands() -> [PickerCommand] {
+        ActionPickerCommands.make(rows: rows, config: shortcutSettings.config, window: model, app: model.pickerActions,
+                                  chatOpen: chat != nil, find: { model.section = .chat; model.findInChat() },
+                                  textSize: { change in
+                                      switch change {
+                                      case "bigger": TextSizeMenu.increase()
+                                      case "smaller": TextSizeMenu.decrease()
+                                      default: TextSizeMenu.reset()
+                                      }
+                                  })
+    }
+
+    /// The modifiers of the "Go to sidebar row" shortcut, for the tooltips.
+    private var sidebarModifiers: KeyCombo.Modifiers? { KeyboardShortcuts.sidebarModifiers(in: shortcutSettings.config) }
 
     /// Right-click on the sidebar: every section with a check, in the order of the sidebar.
     @ViewBuilder private var sectionMenu: some View {
@@ -543,7 +586,7 @@ struct IronPetWindowView: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 18)
             .padding(.vertical, 10)
-            .help("Open ironpet Settings (⌘,)")
+            .help(ShortcutKeys.label("app.settings").map { "Open ironpet Settings (\($0))" } ?? "Open ironpet Settings")
         }
     }
 
@@ -570,7 +613,7 @@ struct IronPetWindowView: View {
                     .contentShape(Rectangle())
                     .onTapGesture { model.clearRailTip(); select(row) }
                     .foregroundStyle(tint ?? (selected ? Color.accentColor : Color.primary))
-                    .railHover(model, name: row.title, shortcut: row.section == .dashboard ? nil : row.section.shortcutLabel(in: shown))
+                    .railHover(model, name: row.title, shortcut: row.section == .dashboard ? nil : row.section.shortcutLabel(in: shown, modifiers: sidebarModifiers))
                     .accessibilityLabel(row.title)
                     .accessibilityAddTraits(.isButton)
                     .blocksWindowDrag()
@@ -584,7 +627,7 @@ struct IronPetWindowView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(.secondary)
-            .railHover(model, name: "Settings", shortcut: "⌘,")
+            .railHover(model, name: "Settings", shortcut: ShortcutKeys.label("app.settings"))
             .accessibilityLabel("Settings")
             .padding(.bottom, 10)
         }
@@ -633,7 +676,7 @@ struct IronPetWindowView: View {
         }
     }
 
-    private func shortcutHint(_ section: IronPetSection) -> String { section.hint(in: shown) }
+    private func shortcutHint(_ section: IronPetSection) -> String { section.hint(in: shown, modifiers: sidebarModifiers) }
 
     private func count(_ section: IronPetSection) -> Int {
         switch section {

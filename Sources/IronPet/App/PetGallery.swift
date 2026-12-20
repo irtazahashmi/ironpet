@@ -313,7 +313,7 @@ private struct BuildPetSheet: View {
             HStack {
                 Spacer()
                 Button("Cancel") { done(nil) }.keyboardShortcut(.cancelAction)
-                Button("Send to chat", action: submit).keyboardShortcut(.return, modifiers: .command).disabled(trimmed.isEmpty)
+                Button("Send to chat", action: submit).catalogShortcut("editors.save").disabled(trimmed.isEmpty)
             }
         }
         .padding(20)

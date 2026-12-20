@@ -194,7 +194,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         save: { list in ConfigStore.shared.update { $0.meetings.ignoredMicApps = list } })
     private let speechMic = MicWatch(ignored: { ConfigStore.shared.config.meetings.ignoredMicApps })
     private var meetingBubbleRemoving = false
-    private var hotKeys: [HotKey] = []
     private var previousApp: NSRunningApplication?
     private let wispr = WisprBridge()
     private var testControl: TestControl?
@@ -240,7 +239,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         petName: { ConfigStore.shared.config.pet.name })
     private lazy var settingsWindow = SettingsWindow(model: settingsModel)
     lazy var settingsModel = SettingsModel(actions: .init(
-        suspendHotKeys: { [weak self] suspended in suspended ? self?.unregisterHotKeys() : self?.registerHotKeys() },
+        suspendHotKeys: { [weak self] suspended in self?.suspendShortcuts(suspended) },
         buildPet: { [weak self] description in self?.requestPet(description) }
     ), announcer: announcer, telegram: telegram)
 
@@ -371,6 +370,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         pet.chatMood = { [weak self] in self?.chat.mood }
         pet.voiceMood = { [weak self] in self?.spokenMessages.recorder.mood }
         pet.onChatToggle = { [weak self] in self?.toggleChat() }
+        pet.windowModel.pickerActions = PickerAppActions(
+            newChat: { [weak self] in self?.newChat(nil) },
+            voiceNote: { [weak self] in
+                self?.showActiveChat()
+                self?.chatModel.voice.shortcutPressed()
+            },
+            spokenMessage: { [weak self] in self?.spokenMessages.press() },
+            dictation: { [weak self] in self?.dictation.shortcutPressed() },
+            askAboutWindow: { [weak self] in self?.captureScreen(region: false) },
+            askAboutRegion: { [weak self] in self?.captureScreen(region: true) },
+            meeting: { [weak self] in self?.toggleMeeting() },
+            desktopAgent: { [weak self] in self?.desktopAgent?.press() },
+            fillField: { [weak self] in self?.replyDraft.press() },
+            openSettings: { [weak self] tab in self?.showSettings(tab: tab) },
+            copyVersion: { [weak self] in self?.copyVersion(nil) },
+            checkForUpdates: { [weak self] in self?.checkForUpdates(nil) },
+            about: { [weak self] in self?.showAbout(nil) })
         pet.onCapture = { [weak self] region in self?.captureScreen(region: region) }
         pet.chat = chat
         // Once the app is up: delete old session transcripts past their retention, and move an oversized chat to a fresh session.
@@ -477,6 +493,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         // After the API exists: the hotkeys read the settings model, which builds the Telegram bridge over `api.chat`.
         registerHotKeys()
+        globalHotKeys.startObserving()
         _ = recordingKeys // Starts following the recording phase.
         _ = dictationKeys
         setUpAgents()
@@ -1661,8 +1678,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         pet.setAgentsTracked(new.integrations.trackAgents)
         if new.review != old.review || new.screenCapture.enabled != old.screenCapture.enabled { syncReview?() }
         if new.window.keepOnTop != old.window.keepOnTop { syncPetsOnTop(new.window.keepOnTop) }
-        if new.hotkeys != old.hotkeys || new.voice.enabled != old.voice.enabled || new.meetings.enabled != old.meetings.enabled
-            || new.desktopControl.enabled != old.desktopControl.enabled { registerHotKeys() }
+        syncMenuShortcuts()
         // Voice off ends a recording, not a task the chat started with `desktop_do`, which needs no voice.
         // Either setting off ends desktop mode, which holds the microphone, so nothing listens with its shortcut gone.
         if !new.desktopControl.enabled || !new.voice.enabled { desktopAgent?.turnModeOff(.settings) }
@@ -1688,92 +1704,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         bubblePanel.setKeepOnTop(keepOnTop)
     }
 
-    private func registerHotKeys() {
-        hotKeys = [] // Unregister first: the same combination can't be registered twice.
-        let hotkeys = config.config.hotkeys
-        let bindings: [(String, UInt32, () -> Void)] = [
-            (hotkeys.chat, 1, { [weak self] in self?.toggleChat() }),
-            (hotkeys.captureWindow, 2, { [weak self] in self?.captureScreen(region: false) }),
-            (hotkeys.captureRegion, 3, { [weak self] in self?.captureScreen(region: true) }),
-            (hotkeys.copyVersion, 12, { [weak self] in self?.copyVersion(nil) }),
-            (hotkeys.replyDraft, 14, { [weak self] in self?.replyDraft.press() }),
-        ]
-        var failed: Set<String> = []
-        for (text, id, action) in bindings where !text.isEmpty {
-            guard let shortcut = Shortcut(text) else {
-                failed.insert(text)
-                continue
-            }
-            let hotKey = HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, id: id) {
-                MainActor.assumeIsolated { action() }
-            }
-            if hotKey.isRegistered { hotKeys.append(hotKey) } else { failed.insert(text) }
-        }
-        // Voice shortcut (hold to talk or press to toggle). Only registered with voice notes on, so a disabled feature owns no key.
-        if let text = VoiceController.hotkey(in: config.config), let shortcut = Shortcut(text) {
+    /// The global shortcuts and what each one does. Registered by `registerHotKeys`, again on every change to them.
+    private lazy var globalHotKeys: GlobalHotKeys = {
+        let keys = GlobalHotKeys(settings: api.settings, entries: [
+            .init(name: "chat", hotKeyID: 1, text: { $0.hotkeys.chat.isEmpty ? nil : $0.hotkeys.chat }, handler: { [weak self] in self?.toggleChat() }),
+            .init(name: "captureWindow", hotKeyID: 2, text: { $0.hotkeys.captureWindow.isEmpty ? nil : $0.hotkeys.captureWindow },
+                  handler: { [weak self] in self?.captureScreen(region: false) }),
+            .init(name: "captureRegion", hotKeyID: 3, text: { $0.hotkeys.captureRegion.isEmpty ? nil : $0.hotkeys.captureRegion },
+                  handler: { [weak self] in self?.captureScreen(region: true) }),
+            .init(name: "copyVersion", hotKeyID: 12, text: { $0.hotkeys.copyVersion.isEmpty ? nil : $0.hotkeys.copyVersion },
+                  handler: { [weak self] in self?.copyVersion(nil) }),
+            .init(name: "replyDraft", hotKeyID: 14, text: { $0.hotkeys.replyDraft.isEmpty ? nil : $0.hotkeys.replyDraft },
+                  handler: { [weak self] in self?.replyDraft.press() }),
+            // Voice shortcut (hold to talk or press to toggle). Only registered with voice notes on, so a disabled feature owns no key.
             // The mode is read on every press, so flipping the switch in Settings applies to the next one.
-            let hotKey = HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, id: 4, onRelease: { [weak self] in
-                MainActor.assumeIsolated {
-                    self?.chatModel.voice.shortcutReleased(holdToTalk: ConfigStore.shared.config.voice.holdToTalk)
-                }
+            .init(name: "voice", hotKeyID: 4, text: { VoiceController.hotkey(in: $0) }, onRelease: { [weak self] in
+                self?.chatModel.voice.shortcutReleased(holdToTalk: ConfigStore.shared.config.voice.holdToTalk)
             }, handler: { [weak self] in
-                MainActor.assumeIsolated {
-                    guard let self else { return }
-                    self.showActiveChat()
-                    self.chatModel.voice.shortcutPressed()
-                }
-            })
-            if hotKey.isRegistered { hotKeys.append(hotKey) } else { failed.insert(text) }
-        } else if config.config.voice.enabled, !config.config.hotkeys.voice.isEmpty {
-            failed.insert(config.config.hotkeys.voice)
+                guard let self else { return }
+                self.showActiveChat()
+                self.chatModel.voice.shortcutPressed()
+            }),
+            // Dictation into the focused field of any app. Only registered with voice notes on; a press while recording stops.
+            .init(name: "dictation", hotKeyID: 13, text: { DictationController.hotkey(in: $0) }, handler: { [weak self] in self?.dictation.shortcutPressed() }),
+            // Start or stop a meeting transcript. Only registered with meetings on, and unbound by default.
+            .init(name: "meeting", hotKeyID: 5, text: { MeetingController.hotkey(in: $0) }, handler: { [weak self] in self?.toggleMeeting() }),
+            // Record a spoken message for the chat, or send what has been said so far. Only registered with voice notes on.
+            .init(name: "voiceMode", hotKeyID: 10, text: { SpokenMessageController.hotkey(in: $0) }, handler: { [weak self] in self?.spokenMessages.press() }),
+            // The desktop agent: records a request and carries it out on screen. Only registered with desktop control and voice notes on.
+            .init(name: "desktopAgent", hotKeyID: DesktopAgentController.hotKeyID, text: { DesktopAgentController.hotkey(in: $0) },
+                  handler: { [weak self] in self?.desktopAgent?.press() }),
+        ])
+        keys.onRefresh = { [weak self] failed, config in
+            self?.dictationFn.update(shortcut: config.flatMap { DictationController.hotkey(in: $0) })
+            if config != nil { self?.settingsModel.failedHotKeys = failed }
         }
-        // Dictation into the focused field of any app. Only registered with voice notes on; a press while recording stops.
-        let dictationText = DictationController.hotkey(in: config.config)
-        dictationFn.update(shortcut: dictationText)
-        if let text = dictationText, text.lowercased() != FnDictationTrigger.configValue {
-            if let shortcut = Shortcut(text) {
-                let hotKey = HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, id: 13) { [weak self] in
-                    MainActor.assumeIsolated { self?.dictation.shortcutPressed() }
-                }
-                if hotKey.isRegistered { hotKeys.append(hotKey) } else { failed.insert(text) }
-            } else {
-                failed.insert(text)
-            }
-        }
-        // Start or stop a meeting transcript. Only registered with meetings on, and unbound by default.
-        if let text = MeetingController.hotkey(in: config.config) {
-            if let shortcut = Shortcut(text) {
-                let hotKey = HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, id: 5) { [weak self] in
-                    MainActor.assumeIsolated { self?.toggleMeeting() }
-                }
-                if hotKey.isRegistered { hotKeys.append(hotKey) } else { failed.insert(text) }
-            } else {
-                failed.insert(text)
-            }
-        }
-        // Record a spoken message for the chat, or send what has been said so far. Only registered with voice notes on.
-        if let text = SpokenMessageController.hotkey(in: config.config) {
-            if let shortcut = Shortcut(text) {
-                let hotKey = HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, id: 10) { [weak self] in
-                    MainActor.assumeIsolated { self?.spokenMessages.press() }
-                }
-                if hotKey.isRegistered { hotKeys.append(hotKey) } else { failed.insert(text) }
-            } else {
-                failed.insert(text)
-            }
-        }
-        // The desktop agent: records a request and carries it out on screen. Only registered with desktop control and voice notes on.
-        if let text = DesktopAgentController.hotkey(in: config.config) {
-            if let shortcut = Shortcut(text) {
-                let hotKey = HotKey(keyCode: shortcut.keyCode, modifiers: shortcut.modifiers, id: DesktopAgentController.hotKeyID) { [weak self] in
-                    MainActor.assumeIsolated { self?.desktopAgent?.press() }
-                }
-                if hotKey.isRegistered { hotKeys.append(hotKey) } else { failed.insert(text) }
-            } else {
-                failed.insert(text)
-            }
-        }
-        settingsModel.failedHotKeys = failed
+        return keys
+    }()
+
+    private func registerHotKeys() {
+        globalHotKeys.refresh()
     }
 
     // MARK: Reply draft
@@ -1840,9 +1810,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                                          refusal: "Ghost's reply draft only answers", settings: "General", timeout: timeout)
     }
 
-    private func unregisterHotKeys() {
-        dictationFn.update(shortcut: nil)
-        hotKeys = []
+    /// Pauses every IronPet shortcut while Settings records one, the global ones and the ones in menus and windows. `false` brings them back.
+    private func suspendShortcuts(_ suspended: Bool) {
+        ShortcutKeys.suspend(suspended)
+        globalHotKeys.suspend(suspended)
+        syncMenuShortcuts()
     }
 
     private func hookAgents(in config: Config) -> [HookInstaller.Agent] {
@@ -2658,7 +2630,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         system.state = announcer.alsoSystemNotifications ? .on : .off
         let login = NSMenuItem(title: "Launch at login", action: #selector(toggleLoginItem), keyEquivalent: "")
         login.state = LoginItem.isEnabled ? .on : .off
-        let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: ",")
+        let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: "")
+        ShortcutKeys.bind(settings, to: "app.settings")
         for item in [system, login, settings] { item.target = self }
         return [meetingMenuItem(), roomMenuItem(), captureMenuItem(), newDesktopConversationMenuItem(), settings, automationsMenuItem(), integrationsMenuItem(), system, login]
             .compactMap { $0 } + versionMenuItems()
@@ -2802,11 +2775,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         check.target = self
         appMenu.addItem(check)
         appMenu.addItem(.separator())
-        let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: ",")
+        let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: "")
         settings.target = self
+        ShortcutKeys.bind(settings, to: "app.settings")
         appMenu.addItem(settings)
         appMenu.addItem(.separator())
-        appMenu.addItem(NSMenuItem(title: "Quit ironpet", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        let quit = NSMenuItem(title: "Quit ironpet", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        ShortcutKeys.bind(quit, to: "app.quit")
+        appMenu.addItem(quit)
         appItem.submenu = appMenu
         let edit = Self.editItems()
         // The selector is the same as NSText's `paste:`, so without an explicit target the text view would win.
@@ -2819,12 +2795,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             bigger: #selector(makeTextBigger(_:)),
             smaller: #selector(makeTextSmaller(_:)),
             actualSize: #selector(resetTextSize(_:)))))
-        let newChat = NSMenuItem(title: "New Chat", action: #selector(newChat(_:)), keyEquivalent: "n")
+        let newChat = NSMenuItem(title: "New Chat", action: #selector(newChat(_:)), keyEquivalent: "")
         newChat.target = self
+        ShortcutKeys.bind(newChat, to: "app.newChat")
         main.addItem(submenu("Chat", [newChat]))
         // performClose(_:) beeps on the ironpet window, which has no .closable style, so close the key window directly.
-        let close = NSMenuItem(title: "Close", action: #selector(closeKeyWindow(_:)), keyEquivalent: "w")
+        let close = NSMenuItem(title: "Close", action: #selector(closeKeyWindow(_:)), keyEquivalent: "")
         close.target = self
+        ShortcutKeys.bind(close, to: "app.close")
         main.addItem(submenu("Window", [close]))
         return main
     }
@@ -2833,21 +2811,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// ⌘A and friends did nothing in the chat. The actions go to the first responder. AppKit adds
     /// "Start Dictation" and "Emoji & Symbols" to a menu titled "Edit" by itself.
     private static func editItems() -> [NSMenuItem] {
-        func item(_ title: String, _ action: Selector, _ key: String, _ modifiers: NSEvent.ModifierFlags = .command) -> NSMenuItem {
-            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
-            item.keyEquivalentModifierMask = modifiers
+        func item(_ title: String, _ action: Selector, _ id: String?) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            if let id { ShortcutKeys.bind(item, to: id) }
             return item
         }
         return [
-            item("Undo", Selector(("undo:")), "z"),
-            item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+            item("Undo", Selector(("undo:")), "app.undo"),
+            item("Redo", Selector(("redo:")), "app.redo"),
             .separator(),
-            item("Cut", #selector(NSText.cut(_:)), "x"),
-            item("Copy", #selector(NSText.copy(_:)), "c"),
-            item("Paste", #selector(AppDelegate.paste(_:)), "v"),
-            item("Paste and Match Style", #selector(AppDelegate.pasteAsPlainText(_:)), "v", [.command, .option, .shift]),
-            item("Delete", #selector(NSText.delete(_:)), ""),
-            item("Select All", #selector(NSText.selectAll(_:)), "a"),
+            item("Cut", #selector(NSText.cut(_:)), "app.cut"),
+            item("Copy", #selector(NSText.copy(_:)), "app.copy"),
+            item("Paste", #selector(AppDelegate.paste(_:)), "app.paste"),
+            item("Paste and Match Style", #selector(AppDelegate.pasteAsPlainText(_:)), "app.pasteMatchStyle"),
+            item("Delete", #selector(NSText.delete(_:)), nil),
+            item("Select All", #selector(NSText.selectAll(_:)), "app.selectAll"),
         ]
     }
 
@@ -2857,6 +2835,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
         item.submenu = menu
         return item
+    }
+
+    /// Gives the menus the keys the catalogue holds now. Only the items whose keys differ are touched, so the menu bar is not rebuilt.
+    private func syncMenuShortcuts() {
+        if let menu = NSApp.mainMenu { ShortcutKeys.sync(menu) }
     }
 
     @objc private func closeKeyWindow(_ sender: Any?) {

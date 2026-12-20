@@ -100,16 +100,16 @@ enum TextSizeMenu {
     }
 
     static func makeItems(target: AnyObject, bigger: Selector, smaller: Selector, actualSize: Selector) -> [NSMenuItem] {
-        func item(_ title: String, _ action: Selector, _ key: String) -> NSMenuItem {
-            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
-            item.keyEquivalentModifierMask = .command
+        func item(_ title: String, _ action: Selector, _ id: String) -> NSMenuItem {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
             item.target = target
+            ShortcutKeys.bind(item, to: id)
             return item
         }
         return [
-            item("Make Text Bigger", bigger, "+"),
-            item("Make Text Smaller", smaller, "-"),
-            item("Actual Size", actualSize, "0"),
+            item("Make Text Bigger", bigger, "app.textBigger"),
+            item("Make Text Smaller", smaller, "app.textSmaller"),
+            item("Actual Size", actualSize, "app.textActualSize"),
         ]
     }
 }

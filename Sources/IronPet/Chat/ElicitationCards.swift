@@ -26,7 +26,7 @@ struct ElicitationCard: View {
                     Button { move { $0.back() } } label: { Image(systemName: "chevron.left") }
                         .buttonStyle(.bordered)
                         .disabled(!page.canGoBack)
-                        .keyboardShortcut(.leftArrow, modifiers: [])
+                        .catalogShortcut("chat.previousQuestion")
                         .help("Previous question")
                         .pointerCursor()
                     Text(page.label)
@@ -35,7 +35,7 @@ struct ElicitationCard: View {
                     if !page.isLast {
                         Button { move { $0.forward() } } label: { Image(systemName: SharedSymbols.chevron) }
                             .buttonStyle(.bordered)
-                            .keyboardShortcut(.rightArrow, modifiers: [])
+                            .catalogShortcut("chat.nextQuestion")
                             .help("Next question")
                             .pointerCursor()
                     }

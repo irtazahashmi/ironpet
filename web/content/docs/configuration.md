@@ -63,7 +63,7 @@ If the file doesn't parse, ironpet uses the defaults and shows the error at the 
 
 ## Shortcuts
 
-Shortcuts (`hotkeys`) combine `cmd`, `opt`, `ctrl` and `shift` with a letter, digit, punctuation key, `space`, `return`, `tab`, `escape`, an arrow, `f1` to `f12`, or one of the ISO and JIS keys `section` (§), `yen`, `underscore`, `keypad-comma`, `eisu` and `kana`. Each needs at least one of `cmd`, `opt` or `ctrl`; function keys and `section` can stand alone. An empty string turns a shortcut off.
+Change shortcuts in **Settings → Keyboard shortcuts**; see [Using ironpet](/docs/using-ironpet/#keyboard-shortcuts). The ten global shortcuts (`hotkeys`) combine `cmd`, `opt`, `ctrl` and `shift` with a letter, digit, punctuation key, `space`, `return`, `tab`, `escape`, an arrow, `f1` to `f12`, or one of the ISO and JIS keys `section` (§), `yen`, `underscore`, `keypad-comma`, `eisu` and `kana`. Each needs at least one of `cmd`, `opt` or `ctrl`; function keys and `section` can stand alone. An empty string turns a shortcut off.
 
 | Key | Default | Does |
 | --- | --- | --- |
@@ -76,6 +76,22 @@ Shortcuts (`hotkeys`) combine `cmd`, `opt`, `ctrl` and `shift` with a letter, di
 | `replyDraft` | `ctrl+opt+r` | Reads the conversation in the front window and writes a reply into the focused message field, or rewrites the selection. Empty turns it off. Needs Accessibility, not the screen capture switch. See [Fill this field](/docs/using-ironpet/#fill-this-field) |
 | `meeting` | none | Starts or stops a meeting transcript. Only while meeting transcripts are on. See [Meetings](/docs/meetings/) |
 | `copyVersion` | none | Copies the app version and commit to the clipboard |
+
+Every other shortcut is in `shortcuts`, an object from a shortcut id to its keys. It holds only the shortcuts you changed, so it is empty by default. An empty string turns that shortcut off. An id that is not a shortcut, or keys that cannot be read, are dropped when the file loads. The ids are the ones in the Keyboard shortcuts page:
+
+| Id | Default | Does |
+| --- | --- | --- |
+| `listening.stopVoiceNote`, `listening.cancelVoiceNote`, `listening.cancelSpokenMessage`, `listening.stopDesktopAgent`, `listening.cancelReplyDraft` | `return`, `escape`, `escape`, `escape`, `escape` | Keys held only while ironpet records or drafts. A voice note held with the voice shortcut also takes them with its modifiers |
+| `app.settings`, `app.quit`, `app.close`, `app.newChat` | `cmd+,`, `cmd+q`, `cmd+w`, `cmd+n` | Menu shortcuts in every ironpet window |
+| `app.textBigger`, `app.textSmaller`, `app.textActualSize` | `cmd+=` (shown as ⌘+), `cmd+-`, `cmd+0` | The View menu. The bigger key also works without Shift in the ironpet window |
+| `app.undo`, `app.redo`, `app.cut`, `app.copy`, `app.paste`, `app.pasteMatchStyle`, `app.selectAll` | `cmd+z`, `cmd+shift+z`, `cmd+x`, `cmd+c`, `cmd+v`, `cmd+opt+shift+v`, `cmd+a` | The Edit menu. `app.paste` also attaches an image or a long text in the chat |
+| `window.actionPicker` | `cmd+shift+p` | Opens the action picker in the ironpet window |
+| `window.sidebarRow` | `cmd` | Modifiers only. With a digit from 1 to 9 they open that sidebar row, so `ctrl+opt` gives ⌃⌥1 to ⌃⌥9 |
+| `window.toggleSidebar` | `cmd+ctrl+s` | Collapses or expands the sidebar |
+| `chat.find`, `chat.allow`, `chat.previousQuestion`, `chat.nextQuestion`, `chat.stopOrClose` | `cmd+f`, `cmd+return`, `left`, `right`, `escape` | Chat |
+| `memory.search`, `memory.back`, `dashboard.back`, `editors.save` | `cmd+f`, `cmd+[`, `cmd+[`, `cmd+return` | Memory, dashboards and the editors for notes, pages and messages |
+
+A shortcut can use a key another scope uses, but not one in an overlapping scope. The scopes are Anywhere, While listening, Any IronPet window, Main window, Chat, Memory, Dashboard and Editors. Chat, Memory and Dashboard do not overlap each other, and Editors overlaps only the main window and Any IronPet window. Bare keys work only for Return, Esc, Tab and the arrows, and not in Anywhere rows.
 
 ## Chat
 

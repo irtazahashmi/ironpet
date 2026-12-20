@@ -1,4 +1,5 @@
 import AppKit
+import IronPetCore
 import Combine
 import SwiftUI
 
@@ -15,7 +16,6 @@ final class ReplyDraftOverlay {
 
     /// How long a message stays up.
     static let messageSeconds: Double = 6
-    static let escKeyCode: UInt16 = 53
     /// How far the border sits outside the field's frame.
     static let outset: CGFloat = 3
     static let markSize: CGFloat = 36
@@ -63,8 +63,12 @@ final class ReplyDraftOverlay {
     private func startEscMonitor() {
         guard escMonitor == nil else { return }
         escMonitor = NSEvent.addGlobalMonitorForEvents(matching: .keyDown) { [weak self] event in
-            guard event.keyCode == Self.escKeyCode else { return }
-            Task { @MainActor in self?.controller.cancel() }
+            let (code, flags) = (event.keyCode, event.modifierFlags)
+            Task { @MainActor in
+                guard KeyboardShortcuts.combo(for: "listening.cancelReplyDraft", in: SettingsAPI.live.config)?.matches(keyCode: code, flags: flags) == true
+                else { return }
+                self?.controller.cancel()
+            }
         }
     }
 
