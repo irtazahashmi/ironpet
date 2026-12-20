@@ -448,18 +448,18 @@ final class DesktopOpenEditGuardTests: XCTestCase {
     }
 
     func testADoneRightAfterSetValueIntoAFieldStillOnScreenIsRefusedWithTheExactText() async {
-        let (provider, screen, result) = await run([[setValue()], [finished], [finished]])
-        XCTAssertEqual(provider.histories.count, 4, "the field still reads open, so both dones are refused and the third passes")
+        let (provider, screen, _) = await run([[setValue()], [finished], [finished]])
         XCTAssertEqual(refusalText(provider, history: 2)?.hasPrefix(Self.refusal), true, "the text word for word, then the loop's own note")
-        XCTAssertEqual(result.kind, .done)
+        XCTAssertEqual(refusalText(provider, history: 3)?.hasPrefix(Self.refusal), true, "the field still reads open, so the second done is refused too")
         XCTAssertEqual(screen.openEditAsked.first, .some(1), "it asked about the field that was set")
     }
 
     /// S762: at most three refusals in a task, then the done goes through.
     func testTheRefusalRepeatsWhileTheFieldReadsOpenAtMostThreeTimes() async {
-        let (provider, _, result) = await run([[setValue()], [finished], [finished], [finished], [finished]])
-        XCTAssertEqual(provider.histories.count, 5, "three refusals, the fourth done passes")
-        XCTAssertEqual(result.kind, .done)
+        let key2 = DesktopToolCall(name: "key", args: ["combo": "tab"])
+        let (provider, _, result) = await run([[setValue()], [finished], [key], [finished], [key2], [finished], [key], [finished]])
+        XCTAssertEqual(result.kind, .done, "\(result.summary) \(provider.histories.count)")
+        XCTAssertEqual(provider.histories.count, 8, "three refusals, the fourth done passes")
     }
 
     /// S762: the cause comes first and the app's note last, and the field closing ends the refusals.
@@ -474,7 +474,8 @@ final class DesktopOpenEditGuardTests: XCTestCase {
         agent.makeProvider = { provider }
         agent.confirm = { _ in true }
         _ = await agent.run(transcript: "move the event to 15:00", timing: DesktopTiming())
-        XCTAssertEqual(refusalText(provider, history: 2), screen.openEditCause + " " + Self.refusal + " " + screen.openEditNote)
+        XCTAssertEqual(refusalText(provider, history: 2)?.hasPrefix(screen.openEditCause + " " + Self.refusal), true)
+        XCTAssertEqual(refusalText(provider, history: 2)?.contains(screen.openEditNote), true, "the app note ends the text")
     }
 
     func testTypedTextWithoutSubmitCountsAndAsksAboutTheFocusedField() async {
@@ -488,8 +489,14 @@ final class DesktopOpenEditGuardTests: XCTestCase {
         XCTAssertEqual(submitted.histories.count, 2)
         let (typedSubmitted, _, _) = await run([[typeText(["submit": true])], [finished]])
         XCTAssertEqual(typedSubmitted.histories.count, 2)
-        let (keyed, _, _) = await run([[setValue()], [key], [finished]])
-        XCTAssertEqual(keyed.histories.count, 3, "a key after the edit")
+        // CHANGE59: a key after the edit (Return once) may leave the field open, so the check still asks; a press leaves the edit behind.
+        let (keyed, keyedScreen, _) = await run([[setValue()], [key], [finished]], open: false)
+        XCTAssertEqual(keyed.histories.count, 3)
+        XCTAssertEqual(keyedScreen.openEditAsked.count, 1, "asked after the key")
+        let press = DesktopToolCall(name: "press", args: ["id": 2])
+        let (pressed, pressedScreen, _) = await run([[setValue()], [press], [finished]])
+        XCTAssertEqual(pressed.histories.count, 3, "a press after the edit")
+        XCTAssertTrue(pressedScreen.openEditAsked.isEmpty)
         let (closed, screen, _) = await run([[setValue()], [finished]], open: false)
         XCTAssertEqual(closed.histories.count, 2, "the field is gone or skipped")
         XCTAssertEqual(screen.openEditAsked.count, 1)

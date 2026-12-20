@@ -1720,7 +1720,9 @@ package final class DesktopAgent {
             if call.name == "set_value" || call.name == "type_text", call.args["submit"] as? Bool != true {
                 hasEdit = true
                 lastEditID = call.name == "set_value" ? call.elementID : nil
-            } else {
+            } else if call.name != "key" {
+                // A key (Return once, Tab) may leave the field open, as Calendar's popover stays open after one Return, so the check
+                // still looks at it. A click or another action leaves the edit behind (CHANGE59).
                 hasEdit = false
             }
         }
