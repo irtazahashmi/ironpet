@@ -231,6 +231,24 @@ final class DesktopEffortAgentTests: XCTestCase {
         XCTAssertEqual(second.effortSource, "model")
     }
 
+    /// Bench round 11: test 17's frames were written over test 16's, because both runs used one task stamp and each restarted its step count.
+    func testASecondRunUnderTheSameTaskStampKeepsTheFirstRunsFrames() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("stamp-frames-\(UUID().uuidString)", isDirectory: true)
+        addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
+        screen.screenBlockHook = {
+            DesktopScreenBlock(text: "Screen:\nTetris", picture: DesktopPicture(data: Data([0xFF, 0xD8]), mediaType: "image/jpeg", width: 1280, height: 800))
+        }
+        agent.frameSaver = DesktopFrameSaver(folder: folder, png: { _ in Data([0x89, 0x50]) })
+        let instant = Date(timeIntervalSince1970: 1_800_000_000)
+        agent.now = { instant }
+        provider = EffortProvider([[finished()]])
+        _ = await agent.run(transcript: "play tetris", timing: DesktopTiming())
+        provider = EffortProvider([[finished()]])
+        _ = await agent.run(transcript: "play tetris again", timing: DesktopTiming())
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.hasSuffix(".json") }
+        XCTAssertEqual(names.count, 2, "one frame for each run, none written over: \(names.sorted())")
+    }
+
     // MARK: S622: a model that refuses the update
 
     func testARefusedEffortUpdateTurnsTheToolOffForTheTaskAndTheTaskGoesOn() async {

@@ -326,6 +326,8 @@ package final class DesktopAgent {
     /// Asked for each picture, so the setting can change while the helper runs. It wins over `frameSaver` when it gives one.
     package var frameSaverProvider: (() -> DesktopFrameSaver?)?
     private var frameStep = 0
+    /// The task stamp the frame names carry. The step count restarts only under a new stamp, or a second request of the same task would write over the first one's frames.
+    private var frameStamp = ""
     private var lastTreeFailure: String?
     /// What each mid-task sentence led to, written to the log when the request ends.
     private var midTask: [MidTask] = []
@@ -468,7 +470,6 @@ package final class DesktopAgent {
         lastFrameFacts = nil
         sawNotStorablePage = false
         activity.redact = { $0 }
-        frameStep = 0
         lastTreeFailure = nil
         heardWords = []
         triggerSentence = nil
@@ -1609,8 +1610,9 @@ package final class DesktopAgent {
             block.log = block.log.map(DesktopPageRedaction.redact)
             if (frameSaverProvider?() ?? frameSaver) != nil, block.picture != nil { block.log.append(DesktopPageRedaction.frameNotSaved) }
         } else if let saver = frameSaverProvider?() ?? frameSaver, let picture = block.picture {
-            frameStep += 1
             let stamp = DesktopTaskClock.fileStamp(currentTask?.startedAt ?? now(), timeZone: timeZone)
+            if stamp != frameStamp { frameStamp = stamp; frameStep = 0 }
+            frameStep += 1
             if let name = saver.save(picture: picture, facts: block.frame, screenBlock: block.text, task: stamp, step: frameStep,
                                      regionPicture: block.region, regionFacts: block.regionFacts, tiles: block.tiles,
                                      effort: effort.current.rawValue, effortSource: effort.source.rawValue),

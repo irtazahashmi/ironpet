@@ -467,6 +467,12 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 6)
         self.assertEqual(self.runner.results[0]["score"], "environment")
 
+    def test_a_chrome_window_that_could_not_be_sized_scores_environment_and_runs_nothing(self):  # CHANGE57
+        self.live.problem = "Chrome's window is 900x700, not the display's 3440x1440"
+        self.runner.run_test(BY_ID[16], 1)
+        self.assertEqual(self.runner.results[0]["score"], "environment")
+        self.assertNotIn("hear", [call[0] for call in self.live.app.calls])
+
     def test_a_front_app_outside_the_bench_apps_refuses_the_test(self):  # S654
         self.live.front = "Terminal"
         with self.assertRaises(bench.RunStop) as raised:

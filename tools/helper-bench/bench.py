@@ -143,6 +143,9 @@ class Runner:
             self.live.app.configure(taskLimitDollars=bench_ledger.money_limit(self.ledger, cap), effortMax=task["effort_max"],
                                     effort="low")
             self.live.prepare(task)
+            if getattr(self.live, "problem", None):
+                observed = {"environment": self.live.problem}
+                return self._finish(task, round_no, index, "environment", observed, 0.0, (started, self.live.now()))
             self._send(task)
             observed, locked = self._watch(task, started, cap)
         except RunStop:

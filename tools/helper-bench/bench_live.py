@@ -305,6 +305,33 @@ class Live:
             if task["id"] == 14:
                 urllib.request.urlopen(urllib.request.Request(f"http://127.0.0.1:{bench_server.PORT}/__reset", method="POST", data=b""), timeout=5)
         time.sleep(3)
+        self.problem = None
+        if task["id"] in (16, 17):
+            self.problem = self.size_chrome(START_URLS[task["id"]])
+
+    problem = None
+
+    def size_chrome(self, url):
+        """Tests 16 and 17 want Chrome's window to fill the display (CHANGE57). Chrome's own DevTools port sets and reads its bounds, so
+        nothing here needs an Apple Events grant. A text when it could not, else None."""
+        width, height = self.display_size()
+        if not width or not height:
+            return "the display size is unknown"
+        top = 40  # below the menu bar
+        wanted = {"left": 0, "top": top, "width": width, "height": height - top - 80, "windowState": "normal"}  # above the Dock
+        try:
+            page = next((cdp.Page(t["webSocketDebuggerUrl"]) for t in cdp.pages(bench_chrome.DEBUG_PORT) if t.get("url", "").startswith(url.split("?")[0])), None)
+            if page is None:
+                return "Chrome has no page at %s" % url
+            window = page.call("Browser.getWindowForTarget")["windowId"]
+            page.call("Browser.setWindowBounds", {"windowId": window, "bounds": wanted})
+            time.sleep(0.5)
+            got = page.call("Browser.getWindowBounds", {"windowId": window})["bounds"]
+        except (OSError, RuntimeError, KeyError, ConnectionError, ValueError) as error:
+            return "Chrome's window could not be sized: %s" % error
+        if got.get("width", 0) < width * 0.95 or got.get("height", 0) < (height - top - 80) * 0.9:
+            return "Chrome's window is %sx%s, not the display's %sx%s" % (got.get("width"), got.get("height"), width, height)
+        return None
 
     def act(self, what, task):
         """Esc goes through the bench app's key route (the HID tap, no own-input mark): osascript may not send keystrokes here."""
