@@ -4,6 +4,10 @@ import Foundation
 /// drag again gets the same nothing, so the repeat is refused as a tool error that names the other ways.
 ///
 /// The guard lifts when the screen changed since (another action moved something) or when the user spoke: he may have fixed the cause.
+///
+/// A menu command that was pressed once is refused the second time until the user speaks, whatever the screen did. Menu commands often
+/// show nothing (Edit > Mark Done changes a counter the window does not draw), and opening the menu again changes the screen, so the
+/// no-effect rule never fires on them.
 package struct DesktopRepeatGuard {
     /// Two points are the same place within this many pixels of the screen picture.
     package static let slack = 8.0
@@ -15,6 +19,8 @@ package struct DesktopRepeatGuard {
     package static let keyRefusal = "The same key presses already changed nothing on the screen. Do not repeat them: the focus may be elsewhere. Click the list or the area first, try another key, or scroll with the scroll tool, or tell the user you could not."
     package static let scrollRefusal = "The same scroll already changed nothing on the screen. Do not repeat it: try another way, such as a key press after clicking the list, a scroll area id, or a search field, or tell the user you could not."
 
+    package static let menuRefusal = "This menu command was already pressed once in this request and the press went through. Menu commands often show no change on screen, so do not press it again. Call done, or tell the user what you did."
+
     private enum Spot: Equatable {
         case keys(String)
         case scroll(String)
@@ -24,6 +30,8 @@ package struct DesktopRepeatGuard {
     }
 
     private var failed: [Spot] = []
+    /// Menu commands pressed in this request: the item's name and, for a click by pixel, where it landed.
+    private var menuCommands: [(name: String, point: DesktopPoint?)] = []
 
     package init() {}
 
@@ -83,8 +91,22 @@ package struct DesktopRepeatGuard {
         }
     }
 
-    /// The refusal for this call, or nil when it may run.
-    package func check(_ call: DesktopToolCall) -> String? {
+    /// The name of a menu item in an `element` field such as `menuitem "Mark Done"`, or nil for any other element.
+    package static func menuItemName(inElement element: String) -> String? {
+        let prefix = "menuitem \""
+        guard element.hasPrefix(prefix), element.hasSuffix("\"") else { return nil }
+        return String(element.dropFirst(prefix.count).dropLast())
+    }
+
+    /// The refusal for this call, or nil when it may run. `label` is the name of the element a press targets.
+    package func check(_ call: DesktopToolCall, label: String = "") -> String? {
+        switch call.name {
+        case "press", "click":
+            if !label.isEmpty, menuCommands.contains(where: { $0.name == label }) { return Self.menuRefusal }
+        case "click_at":
+            if let at = Self.point(call, "x", "y"), menuCommands.contains(where: { $0.point.map { Self.close($0, at) } ?? false }) { return Self.menuRefusal }
+        default: break
+        }
         guard let spot = Self.spot(of: call) else { return nil }
         // A key sequence may be repeated on purpose (a game move), so it is refused only after it changed nothing twice (S579).
         let needed: Int
@@ -128,9 +150,14 @@ package struct DesktopRepeatGuard {
         }
     }
 
+    /// The call pressed a menu item named `name` (its result said so). Kept until the user speaks.
+    package mutating func noteMenuCommand(_ call: DesktopToolCall, name: String) {
+        menuCommands.append((name: name, point: call.name == "click_at" ? Self.point(call, "x", "y") : nil))
+    }
+
     /// Another action changed the screen, so a repeat may now do something.
     package mutating func screenChanged() { failed = [] }
 
     /// A new sentence from the user.
-    package mutating func userSpoke() { failed = [] }
+    package mutating func userSpoke() { failed = []; menuCommands = [] }
 }

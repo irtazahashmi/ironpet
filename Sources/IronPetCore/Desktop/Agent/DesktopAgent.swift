@@ -2006,8 +2006,8 @@ package final class DesktopAgent {
             logCapped("Refused \(call.name) \(target.label): it toggles again")
             return DesktopToolResult(text: "error: " + refusal, isError: true, how: "refused")
         }
-        if let refusal = repeatGuard.check(call) {
-            logCapped(DesktopRepeatGuard.logLine(for: call))
+        if let refusal = repeatGuard.check(call, label: target.label) {
+            logCapped(refusal == DesktopRepeatGuard.menuRefusal ? "Refused a repeat of a menu command that already went through" : DesktopRepeatGuard.logLine(for: call))
             return DesktopToolResult(text: "error: " + refusal, isError: true, how: "refused")
         }
         onStatusState(.acting(call, label: target.label, secure: target.secure))
@@ -2253,6 +2253,7 @@ package final class DesktopAgent {
         if !Self.readOnly.contains(call.name) { screen.actionFinished(at: now()) }
         if !result.isError { toggleGuard.noteRan(call, label: target?.label ?? "", at: now()) }
         if call.name == "drag", result.isError, result.text.contains(DesktopDragCheck.noEffectMarker) { repeatGuard.noteNoEffect(call) }
+        if !result.isError, let menuItem = result.menuItem { repeatGuard.noteMenuCommand(call, name: menuItem) }
         // An error of a text tool may quote the document, so its note says only that it failed.
         timing.add(label, since: started, note: result.isError ? (DesktopTextTools.names.contains(call.name) ? "failed" : "failed: " + Self.reason(of: result)) : result.how)
         if !result.isError, call.name == "edit_text", (call.args["action"] as? String) != "select" { verifiedEdits += 1 }

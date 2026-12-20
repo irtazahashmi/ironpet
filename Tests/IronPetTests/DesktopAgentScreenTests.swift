@@ -212,6 +212,23 @@ final class DesktopAgentScreenTests: XCTestCase {
         XCTAssertEqual(ax.scrolls.last?.lines, 20, "capped")
     }
 
+    /// Bench test 4: the wheel goes to the largest scroll area, but the target the helper card keeps clear of was the window centre, so the
+    /// card could stand over the point the wheel was posted to.
+    func testAScrollWithoutAnIdTargetsTheScrollAreaTheWheelGoesTo() async {
+        _ = await screen.readTree()
+        let aimed = await screen.target(of: DesktopToolCall(name: "scroll", args: ["direction": "down"]))
+        XCTAssertEqual(aimed.frame, page.frame, "the whole area, so the card stays off it")
+        XCTAssertEqual(aimed.point, DesktopPoint(x: -600, y: 450), "the area's centre, where the wheel is posted, not the window's (-600, 350)")
+        ax.hitTest = { _ in nil }
+        _ = await run("scroll", ["direction": "down", "amount": 1.0])
+        XCTAssertEqual(ax.scrolls.first?.point, aimed.point)
+    }
+
+    func testAScrollWithoutAnIdAndWithoutAScrollAreaTargetsTheWindowCentre() async {
+        let aimed = await screen.target(of: DesktopToolCall(name: "scroll", args: ["direction": "down"]))
+        XCTAssertNil(aimed.frame)
+    }
+
     // MARK: Scroll that must move the view
 
     /// CHANGE54, bench test 4: a scroll with no id aimed the wheel at the middle of the window, not at the list.

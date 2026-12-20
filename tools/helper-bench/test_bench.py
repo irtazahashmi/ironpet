@@ -870,6 +870,56 @@ class EvidenceTests(unittest.TestCase):
         self.assertEqual(open(os.path.join(folder, "request.txt")).read(), "move Bench Meeting to 15:00")
         self.assertFalse(folder.startswith(HERE_REPO), "never inside the repo")
 
+    def test_a_run_of_134_steps_keeps_the_newest_two_and_every_10th_step_of_its_task_only(self):
+        data = tmp()
+        frames = os.path.join(data, "frames")
+        os.makedirs(frames)
+        for stamp, count in (("20261219-090000", 40), ("20261219-100000", 134)):
+            for n in range(1, count + 1):
+                for ext in ("json", "png"):
+                    with open(os.path.join(frames, "%s-%03d-stream.%s" % (stamp, n, ext)), "w") as handle:
+                        handle.write("x")
+        live = bench_live.Live.__new__(bench_live.Live)
+        live.app = type("App", (), {"log": lambda self: [], "state": lambda self: {}})()
+        with mock.patch.object(bench_live, "DATA", data), mock.patch.object(bench_live.subprocess, "run", lambda *a, **k: type("R", (), {"stdout": ""})()):
+            folder = live.capture_evidence({"id": 4, "request": "r"}, 0.0, 1.0, {})
+        names = sorted(n for n in os.listdir(folder) if n.endswith(".json") and ("frame-" in n or "sample-" in n))
+        samples = sorted(n for n in names if n.startswith("sample-"))
+        self.assertEqual(samples, ["sample-20261219-100000-%03d-stream.json" % n for n in range(10, 131, 10)])
+        self.assertEqual(sorted(n for n in names if n.startswith("frame-")), ["frame-1-20261219-100000-134-stream.json", "frame-2-20261219-100000-133-stream.json"])
+        self.assertFalse(any("090000" in n for n in os.listdir(folder)))
+        self.assertTrue(os.path.exists(os.path.join(folder, "sample-20261219-100000-130-stream.png")))
+
+
+class StopMeasureTests(unittest.TestCase):
+    """S1: the state after the stop is the settled one, not the first idle poll."""
+
+    def runner_with(self, states):
+        live = FakeLive()
+        queue = list(states)
+        live.app.state = lambda: queue.pop(0) if len(queue) > 1 else queue[0]
+        return bench.Runner.__new__(bench.Runner), live
+
+    def measure(self, states):
+        runner, live = self.runner_with(states)
+        runner.live = live
+        since = live.now()
+        return runner._idle_after(since)
+
+    FLYING = {"running": False, "flame": "flying", "listening": False, "card": "none"}
+    REST = {"running": False, "flame": "rest", "listening": True, "card": "none", "flameAtHome": True}
+
+    def test_a_later_poll_with_the_flame_at_rest_is_the_state_after_the_stop(self):
+        idle, state = self.measure([self.FLYING, self.FLYING, self.REST])
+        self.assertEqual(state["flame"], "rest")
+        self.assertAlmostEqual(idle, 0.0)
+        self.assertTrue(bench_checks.esc_stop({"running_at_stop": True, "idle_after_s": idle, "steps_after_idle": 0, "after_stop": state}))
+
+    def test_a_flame_still_flying_after_1_second_fails_and_the_state_shows_it(self):
+        idle, state = self.measure([self.FLYING])
+        self.assertEqual(state["flame"], "flying")
+        self.assertFalse(bench_checks.esc_stop({"running_at_stop": True, "idle_after_s": idle, "steps_after_idle": 0, "after_stop": state}))
+
 
 class Test9CheckTests(unittest.TestCase):
     BASE = {"found": True, "start": "15:00", "end": "16:00", "title": "Bench Meeting", "calendar": "IronPet Bench", "notes": "", "alarms": 0,

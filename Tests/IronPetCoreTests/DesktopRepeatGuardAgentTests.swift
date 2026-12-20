@@ -181,6 +181,37 @@ final class DesktopRepeatGuardTests: XCTestCase {
         XCTAssertNil(guardrail.check(DesktopToolCall(name: "drag", args: ["from_x": 10, "from_y": 10, "to_x": 90, "to_y": 10])), "a straight drag is another drag")
     }
 
+    /// Bench test 3: Edit > Mark Done pressed ten times in one request, because a menu command shows nothing on screen.
+    func testAMenuCommandPressedOnceIsRefusedUntilTheUserSpeaks() {
+        var guardrail = DesktopRepeatGuard()
+        XCTAssertEqual(DesktopRepeatGuard.menuItemName(inElement: "menuitem \"Mark Done\""), "Mark Done")
+        XCTAssertNil(DesktopRepeatGuard.menuItemName(inElement: "button \"Mark Done\""))
+        XCTAssertNil(DesktopRepeatGuard.menuItemName(inElement: "none found under the point"))
+        XCTAssertNil(guardrail.check(click(500, 90)))
+        guardrail.noteMenuCommand(click(500, 90), name: "Mark Done")
+        guardrail.screenChanged()  // opening the menu again changes the screen: the refusal stays
+        XCTAssertEqual(guardrail.check(click(503, 92)), DesktopRepeatGuard.menuRefusal)
+        let press = DesktopToolCall(name: "press", args: ["id": 12])
+        XCTAssertEqual(guardrail.check(press, label: "Mark Done"), DesktopRepeatGuard.menuRefusal, "the same item by id")
+        XCTAssertNil(guardrail.check(click(500, 140)), "another place is another item")
+        XCTAssertNil(guardrail.check(press, label: "Mark Undone"), "a different menu item")
+        XCTAssertNil(guardrail.check(press, label: "Step 1"), "a button may repeat (bench test 25)")
+        XCTAssertTrue(DesktopRepeatGuard.menuRefusal.contains("went through"))
+        XCTAssertTrue(DesktopRepeatGuard.menuRefusal.contains("often show no change"))
+        XCTAssertTrue(DesktopRepeatGuard.menuRefusal.contains("Call done"))
+        guardrail.userSpoke()
+        XCTAssertNil(guardrail.check(click(500, 90)))
+        XCTAssertNil(guardrail.check(press, label: "Mark Done"))
+    }
+
+    func testAMenuPressByIdIsRememberedByName() {
+        var guardrail = DesktopRepeatGuard()
+        let press = DesktopToolCall(name: "press", args: ["id": 7])
+        guardrail.noteMenuCommand(press, name: "Mark Done")
+        XCTAssertEqual(guardrail.check(DesktopToolCall(name: "press", args: ["id": 31]), label: "Mark Done"), DesktopRepeatGuard.menuRefusal, "ids change on every read")
+        XCTAssertNil(guardrail.check(click(500, 90)), "a press by id has no point")
+    }
+
     func testAClickAtTheSamePointIsRefusedAfterAClickWithNoEffect() {
         var guardrail = DesktopRepeatGuard()
         guardrail.noteNoEffect(click(100, 200))
