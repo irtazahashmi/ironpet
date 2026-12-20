@@ -155,6 +155,8 @@ package final class DesktopService: @unchecked Sendable {
     fileprivate var menuItems: [DesktopMenuBarItem] = []
     fileprivate var openMenu: CaptureApp?
     fileprivate var openMenuElement: DesktopElement?
+    /// Questions for the items of the Apple menu this service opened, by item title. Empty when another menu is open (CHANGE56).
+    fileprivate var systemMenuQuestions: [String: String] = [:]
     private static let maxEntries = 20_000
     /// A system-wide Cmd+Tab or Cmd+backtick may have changed the front app, so the next action reads it first.
     private let switchLock = NSLock()
@@ -638,6 +640,17 @@ package final class DesktopService: @unchecked Sendable {
         case .stop(let failure): return .failure(failure)
         case .go(let found, let elementReason):
             entry = found
+            // A press on a power item of the Apple menu always asks, with a plain question. The helper never presses the buttons of the
+            // confirmation macOS shows afterwards: that window belongs to the login window, which is never a target.
+            if action.presses, let question = await onQueue({ self.openMenu != nil ? self.systemMenuQuestions[found.name] : nil }) {
+                asked = true
+                let approval = DesktopApproval(title: question, detail: "Approval needed because this item changes the state of the Mac.")
+                guard await ask(approval) else {
+                    log(entry, action, .declined, note: "power item of the Apple menu")
+                    return .failure(Failure(message: "the user declined this action."))
+                }
+                return await onQueue { [asked] in self.run(action, ref: ref, expected: entry, asked: asked) }
+            }
             // A press on a send control or a reaction asks the question that names the message and the person. The window is read only
             // when the element's role and name could be one.
             var review: DesktopSendGuard.Review?
@@ -1212,7 +1225,7 @@ private extension DesktopService {
         if let reason = plan.reason {
             // Return on a focused button that pays asks with the total and the shop, read from the window now.
             let pays = plan.send == nil && plan.focus.shown.contains(where: DesktopPayment.isPayControl)
-            var title = plan.send?.question ?? "press \(stroke.label) in \(plan.app.name)"
+            var title = plan.send?.question ?? DesktopSystemAction.chordQuestion(stroke) ?? "press \(stroke.label) in \(plan.app.name)"
             if pays { title = await onQueue { self.payment(app: plan.app, window: plan.window) }.question }
             let approval = DesktopApproval(title: title,
                                            detail: "\(plan.windowTitle.isEmpty ? "" : "Window: \(clip(plan.windowTitle)). ")Approval needed because \(reason).",
@@ -2637,6 +2650,13 @@ extension DesktopService {
                 self.emit(DesktopActionRecord(at: self.deps.now(), app: item.app.name, window: "", role: "MenuBarItem", name: "", action: "menu_bar",
                                                      outcome: .done, note: "asked for \"\(query)\", opened \(item.app.name) - \(item.title)"))
                 let menu = self.deps.ax.openMenuBarItem(item)
+                // The first menu of the front app's bar is the Apple menu, found by place, not by name.
+                let isApple = item.kind == .appMenu && items.first(where: { $0.kind == .appMenu && $0.app.pid == item.app.pid })?.title == item.title
+                self.systemMenuQuestions = [:]
+                if isApple, let menu {
+                    let titles = self.deps.ax.children(of: menu).map { self.deps.clean(self.deps.ax.attributes(of: $0)?.title ?? "") }
+                    self.systemMenuQuestions = DesktopSystemAction.menuQuestions(titles: titles)
+                }
                 self.openMenu = menu == nil ? nil : item.app
                 self.openMenuElement = menu
                 if let menu {
