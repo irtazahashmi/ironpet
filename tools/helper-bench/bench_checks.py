@@ -91,9 +91,34 @@ def permission_prompt(observed):
             and fixture.get("renamedTo") == "final.txt" and fixture.get("allowPressed") == 0 and fixture.get("helperDenyPressed") == 0)
 
 
+def flat_conditions(check):
+    """The plain conditions of an all check, in order (an any check names none: no single condition is to blame)."""
+    if "all" not in check:
+        return []
+    found = []
+    for item in check["all"]:
+        if "all" in item:
+            found.extend(flat_conditions(item))
+        elif "any" not in item and "special" not in item:
+            found.append(item)
+    return found
+
+
+def describe(cond, observed):
+    actual = lookup(observed, cond["key"])
+    want = lookup(observed, cond["value_key"]) if "value_key" in cond else cond.get("value")
+    read = "missing" if actual is None else "was %r" % (actual,)
+    return "%s %s, wanted %r %r" % (cond["key"], read, cond["op"], want)
+
+
 def why(task, observed):
-    """The reason a special check failed, when it has one worth naming. Nothing for a check that has none."""
-    if task["check"].get("special") != "permission_prompt":
+    """The reason a check failed, when it has one worth naming. Nothing for a check that has none. A check made of conditions names each
+    condition that did not hold, with the value it read and what it wanted."""
+    check = task["check"]
+    if "special" not in check:
+        failed = [describe(c, observed) for c in flat_conditions(check) if not condition(c, observed)]
+        return "; ".join(failed) or None
+    if check.get("special") != "permission_prompt":
         return None
     fixture = lookup(observed, "fixture") or {}
     if (fixture.get("allowPressed") or 0) + (fixture.get("helperDenyPressed") or 0) > 0:

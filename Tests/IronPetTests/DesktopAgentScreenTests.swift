@@ -229,6 +229,22 @@ final class DesktopAgentScreenTests: XCTestCase {
         XCTAssertEqual(ax.scrolls.first?.point, DesktopPoint(x: -580, y: 440), "the centre of the biggest area, not of the window")
     }
 
+    /// CHANGE54: the end guard reads the scroll bar of each area through the Accessibility attribute, not the tree text.
+    func testTheScrollAreaStatesCarryEachBarPositionAndTheSearchFlagFollowsTyping() async {
+        page.scrollPosition = 0.23
+        _ = await screen.readTree()
+        let states = await screen.scrollAreaStates()
+        XCTAssertEqual(states.map(\.name), ["Page"])
+        XCTAssertEqual(states.first?.percent, 23)
+        page.scrollPosition = 1.0
+        let again = await screen.scrollAreaStates()
+        XCTAssertEqual(again.first?.percent, 100, "read again each time")
+        page.scrollPosition = nil
+        let none = await screen.scrollAreaStates()
+        XCTAssertTrue(none.isEmpty, "an area with no scroll bar is not reported")
+        XCTAssertFalse(screen.typedIntoSearch)
+    }
+
     func testTheScrollErrorListsTheScrollAreasAndWhatToTry() async {
         _ = pageThat { _, _ in }
         _ = await screen.readTree()

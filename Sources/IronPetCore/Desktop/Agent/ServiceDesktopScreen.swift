@@ -155,23 +155,13 @@ package final class ServiceDesktopScreen: DesktopScreen {
     }
 
     package func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea] {
-        guard case .success(let front) = await service.readFront(withActions: false) else { return [] }
+        // Read again, so the refs are those of the window as it is now, then ask each scroll area of the latest read for its bar.
+        _ = await readTree()
         var found: [DesktopEndGuard.ScrollArea] = []
-        func bar(in node: AXNode) -> Double? {
-            for child in node.children {
-                if child.role == "ScrollBar", let value = child.value.flatMap(Double.init) { return value }
-                if child.role != "ScrollArea", let inner = bar(in: child) { return inner }
-            }
-            return nil
+        for id in lastRead.sorted() {
+            guard let item = items[id], item.role == "ScrollArea", let position = await service.scrollPosition(ofRef: item.ref) else { continue }
+            found.append(DesktopEndGuard.ScrollArea(id: id, name: item.label, position: position))
         }
-        func walk(_ node: AXNode) {
-            if node.role == "ScrollArea", let position = bar(in: node) {
-                let id = items.first { $0.value.ref == node.ref }?.key ?? 0
-                found.append(DesktopEndGuard.ScrollArea(id: id, name: node.title ?? node.description ?? "", position: position))
-            }
-            node.children.forEach(walk)
-        }
-        walk(front.tree)
         return found
     }
 

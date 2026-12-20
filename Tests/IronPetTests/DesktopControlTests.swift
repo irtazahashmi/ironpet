@@ -13,6 +13,8 @@ final class FakeEl {
     var help: String?
     /// Where the element is on screen, in points.
     var frame: DesktopRect?
+    /// Where the element's vertical scroll bar sits, 0 to 1. Nil for an element with none.
+    var scrollPosition: Double?
     /// Boolean attributes such as AXSelected and AXDisclosing.
     var bools: [String: Bool] = [:]
     /// The element's AXSelectedText.
@@ -258,6 +260,7 @@ final class FakeAX: DesktopAX {
 
     func children(of element: DesktopElement) -> [DesktopElement] { el(element)?.children ?? [] }
     func boolean(_ attribute: String, of element: DesktopElement) -> Bool? { el(element)?.bools[attribute] }
+    func scrollPosition(of element: DesktopElement) -> Double? { el(element)?.scrollPosition }
     func setBoolean(_ attribute: String, to value: Bool, on element: DesktopElement) -> Bool {
         guard let e = el(element), e.settable.contains(attribute) else { return false }
         e.bools[attribute] = value

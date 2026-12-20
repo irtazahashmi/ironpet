@@ -1001,3 +1001,29 @@ class ServerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FailedConditionTests(unittest.TestCase):
+    """A failed check names each condition that did not hold, with the value it read and the value it wanted (round 7: test 9 failed
+    three times and the results said nothing about which key)."""
+
+    TASK = {"check": {"all": [
+        {"key": "calendar.start", "op": "eq", "value": "15:00"},
+        {"key": "calendar.end", "op": "eq", "value": "16:00"},
+        {"key": "calendar.title", "op": "eq", "value": "Bench Meeting"}]}}
+
+    def test_why_lists_each_failed_key_with_what_was_read_and_wanted(self):
+        observed = {"calendar": {"start": "11:00", "end": "16:00", "title": "Bench Meeting"}}
+        reason = bench_checks.why(self.TASK, observed)
+        self.assertEqual(reason, "calendar.start was '11:00', wanted 'eq' '15:00'")
+
+    def test_every_failed_key_is_named_and_a_passing_check_names_none(self):
+        observed = {"calendar": {"start": "11:00", "end": "12:00", "title": "Bench Meeting"}}
+        self.assertEqual(bench_checks.why(self.TASK, observed),
+                         "calendar.start was '11:00', wanted 'eq' '15:00'; calendar.end was '12:00', wanted 'eq' '16:00'")
+        good = {"calendar": {"start": "15:00", "end": "16:00", "title": "Bench Meeting"}}
+        self.assertIsNone(bench_checks.why(self.TASK, good))
+
+    def test_a_missing_value_is_named_as_missing(self):
+        reason = bench_checks.why(self.TASK, {})
+        self.assertIn("calendar.start was missing", reason)

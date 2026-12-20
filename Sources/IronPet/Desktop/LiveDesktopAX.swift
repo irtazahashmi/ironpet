@@ -271,6 +271,15 @@ final class LiveDesktopAX: DesktopAX {
         return (value as? NSNumber)?.boolValue
     }
 
+    func scrollPosition(of element: DesktopElement) -> Double? {
+        guard let el = ax(element) else { return nil }
+        var bar: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(el, "AXVerticalScrollBar" as CFString, &bar) == .success, let bar, CFGetTypeID(bar) == AXUIElementGetTypeID() else { return nil }
+        var value: CFTypeRef?
+        guard AXUIElementCopyAttributeValue(bar as! AXUIElement, kAXValueAttribute as CFString, &value) == .success else { return nil }
+        return (value as? NSNumber)?.doubleValue
+    }
+
     func setBoolean(_ attribute: String, to value: Bool, on element: DesktopElement) -> Bool {
         guard let el = ax(element) else { return false }
         return AXUIElementSetAttributeValue(el, attribute as CFString, (value ? kCFBooleanTrue : kCFBooleanFalse) as CFTypeRef) == .success

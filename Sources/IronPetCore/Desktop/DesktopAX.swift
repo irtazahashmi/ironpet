@@ -70,6 +70,9 @@ package protocol DesktopAX: AnyObject {
     func children(of element: DesktopElement) -> [DesktopElement]
     /// A boolean attribute such as AXSelected, AXDisclosing or AXExpanded. Nil when the element lacks it.
     func boolean(_ attribute: String, of element: DesktopElement) -> Bool?
+    /// Where the vertical scroll bar of a scroll area sits, 0 at the top and 1 at the end (AXVerticalScrollBar, then its AXValue). Nil when
+    /// the element has no vertical scroll bar or the adapter cannot read it.
+    func scrollPosition(of element: DesktopElement) -> Double?
     func setBoolean(_ attribute: String, to value: Bool, on element: DesktopElement) -> Bool
     func isFrontmost(_ app: CaptureApp) -> Bool
     /// The real pointer, for drags. Nil when the adapter cannot drive it.
@@ -143,6 +146,7 @@ package enum DesktopKeyPost: Equatable {
 }
 
 extension DesktopAX {
+    package func scrollPosition(of element: DesktopElement) -> Double? { nil }
     /// How long a key waits for the app to come to the front.
     package static var frontWait: TimeInterval { 0.5 }
 
@@ -231,6 +235,7 @@ package final class IdleDesktopAX: DesktopAX {
     package func screenshot(of window: DesktopWindowInfo, app: CaptureApp) -> Data? { nil }
     package func children(of element: DesktopElement) -> [DesktopElement] { [] }
     package func boolean(_ attribute: String, of element: DesktopElement) -> Bool? { nil }
+    package func scrollPosition(of element: DesktopElement) -> Double? { nil }
     package func setBoolean(_ attribute: String, to value: Bool, on element: DesktopElement) -> Bool { false }
     package func isFrontmost(_ app: CaptureApp) -> Bool { false }
     package func activate(_ app: CaptureApp) {}
