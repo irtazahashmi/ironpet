@@ -45,6 +45,17 @@ final class DesktopPrintRegionTests: XCTestCase {
     func testPrintsOfAnotherSizeOrAnEmptyRegionGiveNoAnswer() {
         let other = DesktopPixelPrint(width: 10, height: 10, cells: [UInt8](repeating: 100, count: 100))
         XCTAssertNil(DesktopPixelPrint.changed(print(), other, inside: window, display: display, pointer: nil, masked: []))
-        XCTAssertNil(DesktopPixelPrint.changed(print(), print(), inside: window, display: display, pointer: nil, masked: [window]))
+        XCTAssertNil(DesktopPixelPrint.changed(print(), print(), inside: DesktopRect(x: 5_000, y: 0, width: 100, height: 100), display: display, pointer: nil, masked: []))
+    }
+
+    /// Bench round 14, test 17: ironpet keeps a window as large as the display (the overlay the flame flies in). Masked, it hid every
+    /// cell, the compare gave no answer and the game's turns counted as no change. A mask that covers most of the region is no mask.
+    func testAnOwnWindowAsLargeAsTheRegionIsNotMasked() {
+        let overlay = DesktopRect(x: 0, y: 0, width: 2_000, height: 1_000)
+        XCTAssertEqual(DesktopPixelPrint.changed(print(), print([(3, 4, 200)]), inside: window, display: display, pointer: nil, masked: [overlay]), true)
+        XCTAssertEqual(DesktopPixelPrint.changed(print(), print([(3, 4, 100)]), inside: window, display: display, pointer: nil, masked: [overlay]), false)
+        // A small own window still hides what is under it.
+        XCTAssertEqual(DesktopPixelPrint.changed(print(), print([(3, 4, 200)]), inside: window, display: display, pointer: nil,
+                                                 masked: [overlay, DesktopRect(x: 300, y: 400, width: 100, height: 100)]), false)
     }
 }

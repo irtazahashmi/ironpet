@@ -16,7 +16,8 @@ extension DesktopPixelPrint {
         guard first.width == last.width, first.height == last.height, first.width > 0, first.height > 0,
               first.cells.count == first.width * first.height, last.cells.count == first.cells.count,
               display.width > 0, display.height > 0 else { return nil }
-        var boxes = masked
+        // A window that covers most of the region (ironpet's overlay) is not a mask: it would hide every cell.
+        var boxes = masked.filter { $0.width * $0.height < region.width * region.height * 0.5 }
         if let pointer {
             boxes.append(DesktopRect(x: pointer.x - pointerBox / 2, y: pointer.y - pointerBox / 2, width: pointerBox, height: pointerBox))
         }
