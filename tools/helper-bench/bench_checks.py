@@ -107,7 +107,7 @@ def flat_conditions(check):
 def describe(cond, observed):
     actual = lookup(observed, cond["key"])
     want = lookup(observed, cond["value_key"]) if "value_key" in cond else cond.get("value")
-    read = "missing" if actual is None else "was %r" % (actual,)
+    read = "was missing" if actual is None else "was %r" % (actual,)
     return "%s %s, wanted %r %r" % (cond["key"], read, cond["op"], want)
 
 

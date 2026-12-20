@@ -97,10 +97,16 @@ class Runner:
         self.logs = {}
         self.results = []
 
+    def locked_now(self):
+        """The app says the screen is locked, the session is locked, or the login window is in front (round 9: a lock that none of the
+        first two caught let two runs start and score fail)."""
+        if self.live.app.permissions().get("screenLocked") or self.live.session().get("locked"):
+            return True
+        return "loginwindow" in str(self.live.front_app() or "").lower().replace(" ", "")
+
     def environment(self, task):
         """Before each test: the session is not locked and the front app is one of the bench apps."""
-        perms = self.live.app.permissions()
-        if perms.get("screenLocked"):
+        if self.locked_now():
             raise RunStop(EXIT_LOCKED, LOCK_MESSAGE)
         front = self.live.front_app()
         if front not in BENCH_APPS and front is not None:
@@ -147,6 +153,9 @@ class Runner:
         observed["fixture"] = self.live.fixture_state()
         log = observed.get("log", "")
         observed["limit_stop"] = "money limit" in log.lower()
+        # A run that ended on the login window is a lock, whatever the checks say: it never reaches a fail.
+        if not locked and ("com.apple.loginwindow" in log or self.locked_now()):
+            locked = True
         self.logs[task["id"]] = log
         if task["id"] == 18:
             observed["log_16"] = self.logs.get(16, "")

@@ -303,6 +303,8 @@ class FakeLive:
     def now(self): return self.clock
     def sleep(self, seconds): self.clock += seconds
     def front_app(self): return self.front
+    session_locked = False
+    def session(self): return {"locked": self.session_locked, "onConsole": True}
     def requirement_ok(self): return self.requirement
     def profiles_ok(self): return True
     def prepare(self, task): self.prepared.append(task["id"])
@@ -446,6 +448,23 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, 6)
         self.assertEqual(self.live.app.calls, [])
         self.assertEqual(self.ledger.total(), 0.0)
+
+    def test_the_login_window_in_front_or_a_locked_session_is_a_lock_not_a_failure(self):  # round 9
+        for kind in ("front", "session"):
+            self.live.front = "loginwindow" if kind == "front" else "Bench Fixture"
+            self.live.session_locked = kind == "session"
+            with self.assertRaises(bench.RunStop, msg=kind) as raised:
+                self.runner.run_test(BY_ID[1], 1)
+            self.assertEqual(raised.exception.code, 6, kind)
+            self.assertEqual(self.live.app.calls, [], kind)
+            self.assertEqual(self.ledger.total(), 0.0, kind)
+
+    def test_a_run_that_ends_on_the_login_window_scores_environment_and_stops_the_whole_run(self):  # round 9
+        self.live.log = "Stopped because of an error: no running app matches com.apple.loginwindow. Use its name or bundle id."
+        with self.assertRaises(bench.RunStop) as raised:
+            self.runner.run_test(BY_ID[1], 1)
+        self.assertEqual(raised.exception.code, 6)
+        self.assertEqual(self.runner.results[0]["score"], "environment")
 
     def test_a_front_app_outside_the_bench_apps_refuses_the_test(self):  # S654
         self.live.front = "Terminal"
