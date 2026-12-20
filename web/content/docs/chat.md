@@ -91,7 +91,7 @@ When this Mac is paired with other Macs or phones (see [Several devices](/docs/i
 
 - Opening chat with text selected in another app attaches that selection as a removable chip, when Accessibility is already allowed.
 - <kbd>⇧⌥⌘G</kbd> and <kbd>⌃⌥⌘G</kbd> open a chat with a screenshot attached. See [Screen help](/docs/screen/).
-- Hold <kbd>fn</kbd> with [Wispr Flow](https://wisprflow.ai) while the chat is open, and the dictation is sent automatically. With voice notes on, use the chat input's voice button (swipe or right-click to switch between voice notes and voice mode) or press <kbd>⌃⇧V</kbd> to talk to the chat. Right-click one of your messages and choose **Correct a word** to fix a misheard term and add it to your word list. See [Voice](/docs/voice/).
+- Hold <kbd>fn</kbd> with [Wispr Flow](https://wisprflow.ai) while the chat is open, and the dictation is sent automatically. With voice notes on, use the microphone beside the input for a voice note, the waveform inside the input for voice mode, or press <kbd>⌃⇧V</kbd> to talk to the chat. Right-click one of your messages and choose **Correct a word** to fix a misheard term and add it to your word list. See [Voice](/docs/voice/).
 - A paste over 4000 characters or 60 lines becomes a `pasted-text.txt` attachment instead of staying in the input. Both limits are in Settings → General.
 
 ## Long chats

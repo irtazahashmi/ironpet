@@ -25,6 +25,8 @@ final class SpokenMessageController {
     }
     /// Whether the chat is writing a reply that is read aloud, so a job that starts now gets its updates said.
     var spokenTurnRunning: () -> Bool = { false }
+    /// Whether the chat is open. While it is, voice mode shows in the chat's composer and the pill stays away.
+    var chatVisible: () -> Bool = { false }
     var onStateChange: () -> Void = {}
     /// Voice mode is about to start listening.
     var willStart: () -> Void = {}
@@ -95,8 +97,23 @@ final class SpokenMessageController {
         escape = HotKey(keyCode: kVK_Escape, modifiers: 0, id: Self.escapeHotKeyID) { [weak self] in
             MainActor.assumeIsolated { self?.recorder.cancel() }
         }
-        pill.present(near: petFrame())
+        if Self.showsPill(active: true, chatVisible: chatVisible()) { pill.present(near: petFrame()) }
         conversationStarted()
+    }
+
+    /// The pill by the pet shows while voice mode runs and the chat is closed.
+    nonisolated static func showsPill(active: Bool, chatVisible: Bool) -> Bool { active && !chatVisible }
+
+    /// Where a voice mode failure goes: a card in the chat while it is open, otherwise a notice by the pet.
+    nonisolated static func failsInChat(chatVisible: Bool) -> Bool { chatVisible }
+
+    /// The chat opened or closed. The pill gives way to the voice bar and comes back with the chat closed.
+    func chatVisibilityChanged() {
+        if Self.showsPill(active: recorder.isActive, chatVisible: chatVisible()) {
+            pill.present(near: petFrame())
+        } else {
+            pill.dismiss()
+        }
     }
 
     /// The chat finished the turn of a spoken message, or failed or was stopped.
@@ -150,7 +167,8 @@ final class SpokenMessageController {
     }
 
     func testSnapshot() -> [String: Any] {
-        ["ok": true, "state": recorder.state.rawValue, "heard": recorder.heard ?? "", "pill": pill.panel.isVisible]
+        ["ok": true, "state": recorder.state.rawValue, "heard": recorder.heard ?? "", "pill": pill.panel.isVisible,
+         "inChat": recorder.isActive && chatVisible()]
     }
 }
 

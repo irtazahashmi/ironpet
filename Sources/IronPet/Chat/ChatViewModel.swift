@@ -51,13 +51,12 @@ final class ChatViewModel: ObservableObject {
     @Published var sendAfterDictation = UserDefaults.standard.object(forKey: "sendAfterDictation") as? Bool ?? true {
         didSet { UserDefaults.standard.set(sendAfterDictation, forKey: "sendAfterDictation") }
     }
-    /// What the one voice button of the input does. A two-finger swipe on it or its right-click menu changes it, and the last
-    /// shown mode is kept for the next launch.
-    @Published var voiceButtonMode: VoiceButtonMode {
-        didSet { if persists { voiceButtonMode.save() } }
-    }
     /// True while a spoken conversation (voice mode) listens or waits for the reply. `AppDelegate` keeps it current.
     @Published var spokenActive = false
+    /// True while voice mode is on and the chat is open: the composer shows the voice bar and the pill by the pet stays hidden.
+    @Published var spokenInChat = false
+    /// The recorder behind voice mode, which the voice bar shows. `AppDelegate` sets it.
+    var spokenRecorder: SpokenMessageRecorder?
     /// Starts or ends voice mode, the same as its shortcut. `AppDelegate` sets it.
     var toggleSpoken: () -> Void = {}
     /// The transcription error that offers Retry, so only that card shows the button.
@@ -135,17 +134,6 @@ final class ChatViewModel: ObservableObject {
                      showsAgent: switcher.isVisible || api.agentID != AgentOwner.defaultID)
     }
 
-    /// A recording or voice mode runs, so the voice button keeps its mode and shows Stop.
-    var voiceButtonBusy: Bool { voice.phase != .idle || spokenActive }
-
-    /// A two-finger swipe on the voice button. Does nothing while a recording or voice mode runs.
-    func switchVoiceButton() { voiceButtonMode = voiceButtonMode.switched(busy: voiceButtonBusy) }
-
-    /// Picks a mode from the button's right-click menu, which is the way to switch without a trackpad. It has the same limit as the swipe.
-    func chooseVoiceButton(_ mode: VoiceButtonMode) {
-        if mode != voiceButtonMode { voiceButtonMode = voiceButtonMode.switched(busy: voiceButtonBusy) }
-    }
-
     nonisolated static func heading(_ title: String, agent: String?, showsAgent: Bool) -> String {
         guard showsAgent, let agent, !agent.isEmpty else { return title }
         return "\(agent): \(title)"
@@ -156,7 +144,6 @@ final class ChatViewModel: ObservableObject {
         self.voiceAPI = voiceAPI
         self.voice = voice ?? VoiceController()
         self.persists = persists
-        voiceButtonMode = persists ? .load() : .dictate
         self.events = events
         options = api.snapshot().options
         draft.onChange = { [weak self] oldValue in self?.draftChanged(from: oldValue) }
@@ -705,6 +692,14 @@ final class ChatViewModel: ObservableObject {
     }
 
     func stopSpeech() { voiceAPI.stop() }
+
+    /// Whether the dictation microphone is off. Dictation and voice mode both need the microphone.
+    var dictationDisabled: Bool { spokenActive }
+
+    /// Voice mode failed while the chat is open (the microphone was refused, a call is on). The message is a card in the chat, with no Retry.
+    func spokenFailed(_ message: String) {
+        voiceFailed(message, canRetry: false)
+    }
 
     private func voiceFailed(_ message: String, canRetry: Bool) {
         read { model in

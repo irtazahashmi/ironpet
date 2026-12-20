@@ -269,6 +269,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Older builds kept the voice button mode. The button no longer switches, so drop the saved value.
+        UserDefaults.standard.removeObject(forKey: LegacyVoiceButton.defaultsKey)
         NSApp.mainMenu = makeMainMenu()
         config.events = events
         // Light or dark from Settings → General, applied app-wide. "System" clears the override and follows macOS.
@@ -612,6 +614,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         pet.agents = api.agents
         chatModel = ChatViewModel(api: api.chat, voiceAPI: api.voice, events: events)
         chatModel.voice.voiceKey = voiceKey
+        chatModel.spokenRecorder = spokenMessages.recorder
         chatModel.toggleSpoken = { [weak self] in
             guard let spoken = self?.spokenMessages else { return }
             // A tap on the red button ends voice mode and sends nothing, like Esc. Otherwise it starts listening.
@@ -821,13 +824,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         spokenSpeechToken = chat.speech.changes.observe { [weak controller] in
             DispatchQueue.main.async { MainActor.assumeIsolated { controller?.speechChanged() } }
         }
+        controller.chatVisible = { [weak self] in self?.pet.isChatVisible ?? false }
         controller.recorder.onFailure = { [weak self] message in
-            self?.announcer.automation(AutomationNotice(id: "voice-message", symbol: "mic.slash.fill", tint: .warn, title: "Voice",
+            guard let self else { return }
+            if SpokenMessageController.failsInChat(chatVisible: pet.isChatVisible) { return chatModel.spokenFailed(message) }
+            announcer.automation(AutomationNotice(id: "voice-message", symbol: "mic.slash.fill", tint: .warn, title: "Voice",
                                                         body: message, expires: 15))
         }
         controller.onStateChange = { [weak self, weak controller] in
             self?.pet.refreshMood()
-            self?.chatModel?.spokenActive = controller?.recorder.isActive ?? false
+            let active = controller?.recorder.isActive ?? false
+            self?.chatModel?.spokenActive = active
+            self?.chatModel?.spokenInChat = active && (self?.pet.isChatVisible ?? false)
         }
         let wake = WakeWordController.shared
         wake.attach(to: controller, quietReason: { [weak controller] in controller?.quietReason() })
@@ -2039,6 +2047,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     /// The Chat section came on screen (the hotkey, a click on Ghost, the sidebar) or left it.
     private func chatShown(_ shown: Bool) {
+        chatModel.spokenInChat = shown && (spokenMessages.recorder.isActive)
+        spokenMessages.chatVisibilityChanged()
         guard shown else {
             wispr.stop()
             chat.isVisible = false
