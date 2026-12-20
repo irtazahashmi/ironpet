@@ -17,6 +17,18 @@ export function Footer({ release: initialRelease }: { release: Release }) {
           </span>
           <p>{site.tagline}</p>
           <p className="footer-fine">Free and open source under the MIT license.</p>
+          <a
+            className="footer-badge"
+            href="https://www.opensourcealternatives.to"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            <img
+              src="https://www.opensourcealternatives.to/badge-osa.svg"
+              alt="As seen on Open Source Alternatives"
+              height={28}
+            />
+          </a>
         </div>
         <div>
           <h2>Product</h2>
