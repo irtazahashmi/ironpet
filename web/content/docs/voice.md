@@ -58,7 +58,7 @@ Turn on **Voice notes** under **Settings → Voice → Talk to …** (your pet's
 | Base URL | `voice.baseUrl` | Default `http://localhost:8000/v1`. Without `/audio/transcriptions` |
 | Transcription model | `voice.model` | Default `mlx-community/parakeet-tdt-0.6b-v3`. Sent as the `model` field |
 | API key | none | Optional. A drop-down of the keys in **Settings → API keys**, with **Add new key…**. The value stays in the Keychain, never in `~/.ironpet` |
-| Voice shortcut | `hotkeys.voice` | Default <kbd>⌥⌘V</kbd>. Registered only while voice notes are on |
+| Voice shortcut | `hotkeys.voice` | Default <kbd>⌥⌘V</kbd>. Registered only while voice notes are on. Change it in **Settings → Keyboard shortcuts** |
 | Dictation shortcut | `hotkeys.dictation` | Default <kbd>⌃⌥Space</kbd>, empty turns it off. Any key combination with ⌘, ⌥ or ⌃, a function key, <kbd>§</kbd> alone or with modifiers, or `fn` for Fn hold-to-talk. Registered only while voice notes are on. See [Dictation in other apps](#dictation-in-other-apps) |
 | Hold to talk | `voice.holdToTalk` | Default on: hold the shortcut to record and release to transcribe. Off: press once to start and again to stop |
 | Remove filler words | `voice.removeFillerWords` | Default on. Takes "um", "uh" and stutters out of every transcript. See [Filler words](#filler-words) |
@@ -93,11 +93,11 @@ The transcript goes into the chat input for you to edit, or is sent right away w
 
 With voice notes on, press the dictation shortcut (<kbd>⌃⌥Space</kbd> by default) in any app, speak, and press it again (or press <kbd>Enter</kbd>) to type the transcript at the cursor. A small dark pill with a recording dot, a dotted level meter and a close button shows while it records, at the bottom middle of the screen above the Dock, in your macOS accent colour. Drag it anywhere and it opens there next time, also after a restart. If that screen is gone or smaller, the bar stays inside the visible area. Right-click it and choose Reset position to bring it back to the bottom middle. <kbd>Esc</kbd> or the close button discards the recording and types nothing.
 
-Change or clear the shortcut in **Settings → Voice**. Besides the usual keys, the recorder accepts <kbd>§</kbd> (the ISO key left of 1) alone or with modifiers, and the JIS keys Yen, Underscore, Keypad Comma, Eisu and Kana with a modifier.
+Change or clear the shortcut in **Settings → Keyboard shortcuts → Dictation**. Besides the usual keys, the recorder accepts <kbd>§</kbd> (the ISO key left of 1) alone or with modifiers, and the JIS keys Yen, Underscore, Keypad Comma, Eisu and Kana with a modifier.
 
 ### Using Fn
 
-To use Fn instead, click **Use Fn** next to the shortcut (`hotkeys.dictation` is then `fn`). Hold Fn, speak, and release to type the transcript. A tap shorter than 0.3 seconds starts recording and the next tap stops it. Fn pressed together with another key cancels a recording that press started.
+To use Fn instead, click **Use Fn** next to the Dictation row in **Settings → Keyboard shortcuts** (`hotkeys.dictation` is then `fn`). Hold Fn, speak, and release to type the transcript. A tap shorter than 0.3 seconds starts recording and the next tap stops it. Fn pressed together with another key cancels a recording that press started.
 
 macOS asks for Input Monitoring only when you choose Fn, and ironpet installs a listen-only event tap only while Fn is chosen. It never consumes Fn, so Fn with other keys and the emoji picker keep working. If a tap on the Globe key opens the emoji picker, turn the Globe key's own action off in System Settings → Keyboard.
 
@@ -184,7 +184,7 @@ Turn on **Start by saying "Hey <pet name>"** under **Settings → Voice → Talk
 - **It pauses** during calls, meeting recordings and while the screen is locked, and listens again when they end.
 - **It ends by itself.** After the conversation starts you talk turn after turn without the phrase. When nothing has been said for `voiceMode.silenceSeconds` (20 by default, 5 to 120, not counting the time a reply is being written or read), the conversation ends, a short sound plays and a bubble says your pet is waiting again. Say the phrase to start another.
 
-<kbd>⌃⇧V</kbd> is Paste and Match Style in many Mac apps, and ironpet's global shortcut takes it over everywhere while voice notes are on. If that gets in your way, change or clear **Spoken message shortcut** under **Settings → Voice → Talk to the chat**, or set `hotkeys.voiceMode` to another shortcut, or to an empty string to turn it off.
+<kbd>⌃⇧V</kbd> is Paste and Match Style in many Mac apps, and ironpet's global shortcut takes it over everywhere while voice notes are on. If that gets in your way, change or clear **Spoken message** under **Settings → Keyboard shortcuts**, or set `hotkeys.voiceMode` to another shortcut, or to an empty string to turn it off.
 
 | Setting | `config.json` key | Notes |
 | --- | --- | --- |

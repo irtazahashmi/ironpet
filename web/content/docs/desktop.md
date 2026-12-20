@@ -83,7 +83,7 @@ The ChatGPT plan runs `codex app-server` in the background with its shell, web s
 
 | Setting | Key | Notes |
 |---|---|---|
-| Shortcut | `hotkeys.desktopAgent` | Default <kbd>⌃⌥D</kbd>. Empty turns it off. Settings → Desktop agent. |
+| Shortcut | `hotkeys.desktopAgent` | Default <kbd>⌃⌥D</kbd>. Empty turns it off. Settings → Keyboard shortcuts. |
 | Element list with the screen | `desktopControl.elementList` | Default on. Each step sends the model a list of the front window's buttons, fields and texts with the picture. Off, the picture goes alone, and the model still has `read_window` and `element_at`. A change applies at the next step. |
 | Speak replies | `desktopControl.speakReplies` | Default off. The helper's messages (end notices, the dollar notice, questions) always show as text by the flame. On, they are also said aloud, and the main assistant's replies to requests the helper hands over are read aloud. Off, a handover reply shows in the chat, and with the chat window closed a card by the flame shows its first sentences and "Full reply in the chat." A reply to a message you speak into voice mode is read aloud either way. |
 | Show task time | `desktopControl.showTaskTime` | Default off. The task card by the flame shows the task text only. On, it also shows how long the running task has taken, such as "under 1 min" or "12 min". Chat timestamps, the Helper log and the helper's clock line do not change. |

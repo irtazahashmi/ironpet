@@ -205,6 +205,9 @@
             "ocr" : false,
             "retentionDays" : 30
           },
+          "shortcuts" : {
+
+          },
           "skills" : {
             "autoUpdate" : true
           },
@@ -469,6 +472,9 @@
             "ocr" : false,
             "retentionDays" : 30
           },
+          "shortcuts" : {
+
+          },
           "skills" : {
             "autoUpdate" : true
           },
@@ -729,6 +735,9 @@
             ],
             "ocr" : false,
             "retentionDays" : 30
+          },
+          "shortcuts" : {
+
           },
           "skills" : {
             "autoUpdate" : true

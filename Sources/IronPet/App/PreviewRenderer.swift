@@ -687,6 +687,31 @@ enum PreviewRenderer {
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
             render(VoiceSettings(model: settingsModel).frame(width: 560, height: 520).panel(), to: dir, "settings-voice-microphone-denied" + suffix, scheme: scheme)
         }
+        // Settings → Keyboard shortcuts with a few changed rows, a macOS warning and a switched off one, and the picker open on "voice".
+        var customKeys = patterned
+        customKeys.voice.enabled = true
+        KeyboardShortcuts.set("app.newChat", "cmd+shift+n", in: &customKeys)
+        KeyboardShortcuts.set("dictation", "ctrl+opt+k", in: &customKeys)
+        KeyboardShortcuts.set("captureWindow", "cmd+space", in: &customKeys)
+        KeyboardShortcuts.set("window.sidebarRow", "ctrl+opt", in: &customKeys)
+        KeyboardShortcuts.set("memory.back", "", in: &customKeys)
+        ConfigStore.shared.usePreview(customKeys)
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(KeyboardShortcutsSettings(model: settingsModel).frame(width: 560, height: 2600).panel(), to: dir, "settings-shortcuts" + suffix, scheme: scheme)
+            render(Form {
+                Section("Shortcuts") {
+                    ShortcutLink(title: "Open chat", id: "chat", model: settingsModel)
+                    ShortcutLink(title: "Ask about front window", id: "captureWindow", model: settingsModel)
+                    ShortcutLink(title: "Copy version", id: "copyVersion", model: settingsModel)
+                }
+            }.formStyle(.grouped).frame(width: 560, height: 220).panel(), to: dir, "settings-shortcuts-link" + suffix, scheme: scheme)
+            let rows = SidebarRow.rows(sections: [.chat, .agents, .memory, .inbox], dashboards: [], count: { _ in 0 })
+            let commands = ActionPickerCommands.make(rows: rows, config: customKeys, window: IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard),
+                                                     app: PickerAppActions(), chatOpen: true, find: {}, textSize: { _ in })
+            let picker = ActionPickerModel(commands: commands, defaults: UserDefaults(suiteName: "ironpet-previews-picker") ?? .standard, dismiss: {})
+            picker.query = "voice"
+            render(ZStack { ChatBackdrop(); ActionPickerView(model: picker) }.frame(width: 720, height: 420).panel(), to: dir, "action-picker" + suffix, scheme: scheme)
+        }
         // The whole Settings window over the chat background.
         ConfigStore.shared.usePreview(patterned)
         for tab in ["general", "screen", "writing", "desktop"] {

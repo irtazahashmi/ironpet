@@ -19,6 +19,8 @@ final class RecordingKeys {
     /// The voice shortcut's modifiers. Carbon matches modifiers exactly, so while they are still held (hold to talk)
     /// plain Enter and Esc would not fire; the same keys are also registered with them.
     private let heldModifiers: () -> Int
+    /// The keys that stop and cancel, from the catalogue. nil leaves that action without a key.
+    private let keys: () -> (stop: Shortcut?, cancel: Shortcut?)
     private var held: [AnyObject] = []
     private var subscription: AnyCancellable?
 
@@ -26,8 +28,10 @@ final class RecordingKeys {
     var isActive: Bool { !held.isEmpty }
 
     init(voice: VoiceController, heldModifiers: @escaping () -> Int = { 0 },
+         keys: @escaping () -> (stop: Shortcut?, cancel: Shortcut?) = RecordingKeys.catalogueKeys,
          register: @escaping Registrar = RecordingKeys.defaultRegistrar) {
         self.register = register
+        self.keys = keys
         self.heldModifiers = heldModifiers
         subscription = voice.$phase.sink { [weak self, weak voice] phase in
             guard let self, let voice else { return }
@@ -35,20 +39,26 @@ final class RecordingKeys {
         }
     }
 
+    /// Stop and cancel as `Settings → Keyboard shortcuts` has them: Return and Esc unless the user changed them.
+    static let catalogueKeys: () -> (stop: Shortcut?, cancel: Shortcut?) = {
+        let config = SettingsAPI.live.config
+        return (KeyboardShortcuts.combo(for: "listening.stopVoiceNote", in: config)?.carbon,
+                KeyboardShortcuts.combo(for: "listening.cancelVoiceNote", in: config)?.carbon)
+    }
+
     private func hold(_ voice: VoiceController) {
         guard held.isEmpty else { return }
-        var keys: [(Int, Int, UInt32, () -> Void)] = [
-            (kVK_Return, 0, 6, { [weak voice] in voice?.stop() }),
-            (kVK_Escape, 0, 7, { [weak voice] in voice?.cancel() }),
-        ]
+        let (stop, cancel) = keys()
+        var registrations: [(Int, Int, UInt32, () -> Void)] = []
+        if let stop { registrations.append((stop.keyCode, stop.modifiers, 6, { [weak voice] in voice?.stop() })) }
+        if let cancel { registrations.append((cancel.keyCode, cancel.modifiers, 7, { [weak voice] in voice?.cancel() })) }
+        // Carbon matches modifiers exactly, so while the voice shortcut's are still held (hold to talk) the same keys count with them.
         let modifiers = heldModifiers()
         if modifiers != 0 {
-            keys += [
-                (kVK_Return, modifiers, 8, { [weak voice] in voice?.stop() }),
-                (kVK_Escape, modifiers, 9, { [weak voice] in voice?.cancel() }),
-            ]
+            if let stop { registrations.append((stop.keyCode, stop.modifiers | modifiers, 8, { [weak voice] in voice?.stop() })) }
+            if let cancel { registrations.append((cancel.keyCode, cancel.modifiers | modifiers, 9, { [weak voice] in voice?.cancel() })) }
         }
-        held = keys.compactMap { register($0.0, $0.1, $0.2, $0.3) }
+        held = registrations.compactMap { register($0.0, $0.1, $0.2, $0.3) }
     }
 
     private func release() {

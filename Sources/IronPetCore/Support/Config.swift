@@ -15,6 +15,7 @@ package struct Config: Codable, Equatable {
         openIn: String = "auto",
         editors: [Editor] = [],
         hotkeys: Hotkeys = Hotkeys(),
+        shortcuts: [String: String] = [:],
         reminders: Reminders = Reminders(),
         nudges: Nudges = Nudges(),
         integrations: Integrations = Integrations(),
@@ -44,6 +45,7 @@ package struct Config: Codable, Equatable {
         self.openIn = openIn
         self.editors = editors
         self.hotkeys = hotkeys
+        self.shortcuts = shortcuts
         self.reminders = reminders
         self.nudges = nudges
         self.integrations = integrations
@@ -1154,6 +1156,9 @@ package struct Config: Codable, Equatable {
     package var openIn = "auto"
     package var editors: [Editor] = []
     package var hotkeys = Hotkeys()
+    /// Keyboard shortcuts other than the global ones in `hotkeys`, by catalogue id (see `KeyboardShortcuts`). Only the ones the user
+    /// changed. An empty string turns a shortcut off.
+    package var shortcuts: [String: String] = [:]
     package var reminders = Reminders()
     package var nudges = Nudges()
     package var integrations = Integrations()
@@ -1274,6 +1279,7 @@ package struct Config: Codable, Equatable {
         c.speech.speed = c.speech.speed.isFinite
             ? min(Speech.speedRange.upperBound, max(Speech.speedRange.lowerBound, c.speech.speed)) : Speech.defaultSpeed
         if c.hotkeys.voiceMode == Hotkeys.previousVoiceMode { c.hotkeys.voiceMode = Hotkeys.defaultVoiceMode }
+        c.shortcuts = KeyboardShortcuts.sanitized(c.shortcuts)
         c.voiceMode.silenceSeconds = min(VoiceMode.silenceRange.upperBound, max(VoiceMode.silenceRange.lowerBound, c.voiceMode.silenceSeconds))
         c.voiceMode.endPauseSeconds = c.voiceMode.endPauseSeconds.isFinite
             ? min(VoiceMode.endPauseRange.upperBound, max(VoiceMode.endPauseRange.lowerBound, c.voiceMode.endPauseSeconds)) : VoiceMode.defaultEndPauseSeconds

@@ -75,7 +75,7 @@ struct DesktopAgentSettings: View {
 
     private var agentSection: some View {
         Section {
-            ShortcutRow(title: "Desktop agent shortcut", path: \.desktopAgent, model: model)
+            ShortcutLink(title: "Desktop agent shortcut", id: "desktopAgent", model: model)
             Picker("Model", selection: Binding(get: { control.agentProvider }, set: { provider in
                 update { $0.agentProvider = provider; $0.agentModel = "" }
             })) {

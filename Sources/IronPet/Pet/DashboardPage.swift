@@ -89,14 +89,14 @@ struct DashboardPage: View {
         if gate.showsChevron {
             Button { goBack() } label: { Image(systemName: "chevron.left").frame(width: 22, height: 22) }
                 .buttonStyle(.borderless)
-                .help("Back (⌘[)")
+                .help(ShortcutKeys.label("dashboard.back").map { "Back (\($0))" } ?? "Back")
                 .accessibilityLabel("Back")
         }
     }
 
     /// ⌘[ runs the script's `back(cx)` while it can go back. Without that it does nothing here.
     private var backShortcut: some View {
-        Button("Back") { goBack() }.keyboardShortcut("[", modifiers: .command).disabled(!gate.fires(for: .commandBracket))
+        Button("Back") { goBack() }.catalogShortcut("dashboard.back").disabled(!gate.fires(for: .commandBracket))
             .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
     }
 

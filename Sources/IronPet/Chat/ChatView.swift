@@ -312,8 +312,8 @@ struct ChatView: View {
             } else {
                 hint(SharedSymbols.microphoneActive, keys: ["fn"], "talk")
             }
-            hint("macwindow", keys: ["⇧⌥⌘G"], "window")
-            hint("crop", keys: ["⌃⌥⌘G"], "region")
+            if let windowKey = ShortcutKeys.label("captureWindow") { hint("macwindow", keys: [windowKey], "window") }
+            if let regionKey = ShortcutKeys.label("captureRegion") { hint("crop", keys: [regionKey], "region") }
         }
         .scaledFont(10.5)
         .foregroundStyle(.secondary)
@@ -896,7 +896,7 @@ struct ChatView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .pointerCursor()
-                    .keyboardShortcut(.return, modifiers: .command)
+                    .catalogShortcut("chat.allow")
                     Button { session.decide(approval, allow: false) } label: {
                         Label("Deny", systemImage: SharedSymbols.deny).frame(minWidth: 70)
                     }
@@ -2154,7 +2154,7 @@ private struct AllowShortcut: ViewModifier {
     let active: Bool
 
     func body(content: Content) -> some View {
-        if active { content.keyboardShortcut(.return, modifiers: .command) } else { content }
+        if active { content.catalogShortcut("chat.allow") } else { content }
     }
 }
 

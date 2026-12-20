@@ -567,7 +567,7 @@ final class DesktopAgentController {
 
     private func armEscape() {
         guard escape == nil else { return }
-        escape = HotKey(keyCode: kVK_Escape, modifiers: 0, id: Self.escapeHotKeyID) { [weak self] in
+        escape = ShortcutKeys.hotKey("listening.stopDesktopAgent", hotKeyID: Self.escapeHotKeyID) { [weak self] in
             MainActor.assumeIsolated { self?.escapePressed() } // the handler runs on the main thread
         }
     }
