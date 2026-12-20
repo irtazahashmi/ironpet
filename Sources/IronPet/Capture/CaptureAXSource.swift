@@ -261,6 +261,7 @@ final class AXCaptureSource: CaptureSource {
         var names = ["AXTitle", "AXValue", "AXDescription", "AXHidden", "AXDOMIdentifier", "AXARIALive", "AXFocused", "AXExpanded", "AXHasPopup"]
         if !control { names.append(visible ?? "AXChildren") }
         if roleName == "AXWebArea" { names.append("AXURL") }
+        if roleName == "AXDateTimeArea" { names.append("AXDateTimeComponents") }
         var raw: CFArray?
         AXUIElementCopyMultipleAttributeValues(el, names as CFArray, AXCopyMultipleAttributeOptions(rawValue: 0), &raw)
         let values = (raw as? [AnyObject]) ?? []
@@ -278,6 +279,11 @@ final class AXCaptureSource: CaptureSource {
         node.domId = get("AXDOMIdentifier").flatMap { text($0) }
         node.ariaLive = get("AXARIALive").flatMap { text($0) }
         node.focused = (get("AXFocused") as? NSNumber)?.boolValue ?? false
+        // The date picker's element flags: year, month and day bits 0xE0 and 0xC0, hour, minute and second bits 0x0E and 0x0C.
+        if let flags = (get("AXDateTimeComponents") as? NSNumber)?.intValue {
+            let date = flags & 0x00E0 != 0, time = flags & 0x000E != 0
+            node.dateParts = date && time ? "date and time" : date ? "date" : time ? "time" : nil
+        }
         node.expanded = (get("AXExpanded") as? NSNumber)?.boolValue
         // `AXHasPopup` is a flag in some apps and the popup's kind ("menu", "listbox") in web views.
         if let popup = get("AXHasPopup") {

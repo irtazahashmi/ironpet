@@ -220,6 +220,7 @@ package enum DesktopAgentPrompt {
     - To reach a row far down a long list, use its search field if it has one; else press End or Home, or send many page keys in one key call with sequence, then read the rows. Do not page one screen per turn.
     - Change only what the user asked for. When you move an event or item to a new time, keep its length unless the user says otherwise.
     - To move an event, change only its start; the app moves the end with it. Then read the start and the end back from the event, and fix the end last only if it is wrong.
+    - A date and its time are often two fields side by side: change the time in the field named time and the date in the field named date.
     - After you change a value, check it where the app shows the saved result (the item itself, after its editor or field is closed), not in the field you typed in. If it still shows the old value, it was not saved: press Return or click outside the field, then check again.
     - For a game, play move by move: look at the picture, choose the next move from what it shows, then act; never send moves at random. For a game that moves by itself, keep each batch of keys short and look again.
     - When what you act on is small in the picture (a game board, a canvas, small text), call screenshot with region and keep true once, and work from that region's picture; clear it with region null when you move on.

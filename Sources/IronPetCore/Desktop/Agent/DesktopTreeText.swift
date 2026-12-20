@@ -55,7 +55,7 @@ package enum DesktopTreeText {
         /// Static texts listed so far under each container, so one container cannot use up the budget of the others.
         var perContainer: [Int: Int] = [:]
 
-        func walk(_ node: AXNode, indent: Int, parentLabel: String, container: Int = 0, collapseNumbers: Bool = false) {
+        func walk(_ node: AXNode, indent: Int, parentLabel: String, container: Int = 0, collapseNumbers: Bool = false, dateName: String? = nil) {
             visited += 1
             let me = visited
             let role = node.role
@@ -68,7 +68,7 @@ package enum DesktopTreeText {
                     var text = label
                     if role == "StaticText" || role == "Heading" { text = clip(node.value ?? label, 120) }
                     // A date or time field has no name of its own. The label says what it is, and its value is the date or time.
-                    if role == "DateTimeArea", text.isEmpty { text = "date or time" }
+                    if role == "DateTimeArea", text.isEmpty { text = dateName ?? "date or time" }
                     // A static text that takes a press or can be selected is a control in disguise (a day cell), so it is always listed.
                     let hot = role == "StaticText" && isHot(node)
                     // A grid of bare day numbers says nothing a label does not, and would use up the budget before the content.
@@ -110,8 +110,10 @@ package enum DesktopTreeText {
             if collapse, lines.count < maxLines {
                 lines.append(String(repeating: " ", count: min(indent + (listed ? 1 : 0), 12)) + "(\(numbers) bare numbers left out)")
             }
-            for child in node.children {
-                walk(child, indent: listed ? indent + 1 : indent, parentLabel: listed ? label : parentLabel, container: me, collapseNumbers: collapse)
+            let dateNames = dateFieldNames(node.children)
+            for (index, child) in node.children.enumerated() {
+                walk(child, indent: listed ? indent + 1 : indent, parentLabel: listed ? label : parentLabel, container: me, collapseNumbers: collapse,
+                     dateName: dateNames[index])
             }
         }
         walk(tree, indent: 0, parentLabel: "")
@@ -121,6 +123,33 @@ package enum DesktopTreeText {
             ? head + "(no readable elements; take a screenshot if you need to see the window)"
             : head + lines.joined(separator: "\n") + (truncated ? "\n(tree trimmed)" : "")
         return Rendered(text: text, items: items, lineCount: lines.count)
+    }
+
+    /// The names of the unnamed date and time fields among one node's children (CHANGE58). A field says what it edits in `dateParts`
+    /// ("date", "time"); without that, the first of two side by side is the date and the second the time. The static text that follows the
+    /// fields, as the app wrote it without its colon, goes in front: Calendar's four read "Starts date", "Starts time", "Ends date", "Ends time".
+    static func dateFieldNames(_ children: [AXNode]) -> [Int: String] {
+        var names: [Int: String] = [:]
+        var start = 0
+        while start < children.count {
+            guard children[start].role == "DateTimeArea" else { start += 1; continue }
+            var end = start
+            while end < children.count, children[end].role == "DateTimeArea" { end += 1 }
+            let run = Array(start..<end).filter { (children[$0].title ?? "").isEmpty && (children[$0].description ?? "").isEmpty }
+            var prefix = ""
+            if end < children.count, children[end].role == "StaticText" {
+                prefix = (children[end].value ?? children[end].title ?? "").trimmingCharacters(in: .whitespaces)
+                while prefix.hasSuffix(":") { prefix.removeLast() }
+                prefix = prefix.trimmingCharacters(in: .whitespaces)
+            }
+            for (place, index) in run.enumerated() {
+                var part = children[index].dateParts
+                if part == nil, run.count == 2 { part = place == 0 ? "date" : "time" }
+                names[index] = (prefix.isEmpty ? "" : prefix + " ") + (part ?? "date or time")
+            }
+            start = end
+        }
+        return names
     }
 
     /// Whether the service reads this element's actions: an element the tree may list, and a static text that has a name.

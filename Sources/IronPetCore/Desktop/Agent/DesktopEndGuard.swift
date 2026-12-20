@@ -157,7 +157,7 @@ package struct DesktopEndGuard: Equatable {
 
     // MARK: A done right after an edit in a field that is still open (CHANGE55, bench test 9)
 
-    package static let openEditRefusal = "Your last change is still in the field you typed into, and many apps save it only when you leave the field. Press Return or click outside it, then check the value where the app shows it saved. If the user only asked you to type into the field, call done again."
+    package static let openEditRefusal = "Your last change is still open in the field or editor you used, and many apps save it only when you leave the field or close the editor. Finish it the way this app keeps changes, then check the value where the app shows it saved, such as the item in its list or calendar view. If the user only asked you to type into the field, call done again."
 
     /// The refusal was sent in this task, so the next such `done` goes through.
     package private(set) var openEditRefused = false

@@ -44,6 +44,10 @@ For a task of several steps in the window that is in front ("click Merge in the 
 - To move an event, change only its start; the app moves the end with it. Then read the start and the end back from the event, and fix the end last only if it is wrong.
 - After you change a value, check it where the app shows the saved result, not in the field you typed in. If it still shows the old value, it was not saved: press Return or click outside the field, then check again.
 
+## App notes
+
+- Calendar: in an event's popover, Escape (or Return twice) closes it and keeps the changes; Return once only ends the field you were in. Then read the event back in the calendar view.
+
 ## Refs go stale
 
 A ref belongs to the last read of its window and works only while its element is unchanged. When a tool says the ref is unknown or changed, take a new snapshot and use the new ref. Two identical elements get refs ending in `~2`, `~3` and so on, in outline order.

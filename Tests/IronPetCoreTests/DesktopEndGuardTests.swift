@@ -425,7 +425,7 @@ final class DesktopListEndGuardAgentTests: XCTestCase {
 /// CHANGE55, bench test 9: a `done` right after a value was typed into a field that is still on screen is refused once.
 @MainActor
 final class DesktopOpenEditGuardTests: XCTestCase {
-    static let refusal = "Your last change is still in the field you typed into, and many apps save it only when you leave the field. Press Return or click outside it, then check the value where the app shows it saved. If the user only asked you to type into the field, call done again."
+    static let refusal = "Your last change is still open in the field or editor you used, and many apps save it only when you leave the field or close the editor. Finish it the way this app keeps changes, then check the value where the app shows it saved, such as the item in its list or calendar view. If the user only asked you to type into the field, call done again."
 
     private func run(_ script: [[DesktopToolCall]], open: Bool = true) async -> (FakeProvider, FakeScreen, DesktopAgentResult) {
         let screen = FakeScreen()
