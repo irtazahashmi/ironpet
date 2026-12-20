@@ -983,6 +983,10 @@ struct ChatView: View {
         .onChange(of: session.voice.phase) { _, phase in
             if phase == .idle { inputFocused = true }
         }
+        .onChange(of: session.spokenInChat) { _, inChat in
+            // The field comes back in this same pass, so focus it on the next run loop.
+            if !inChat { DispatchQueue.main.async { inputFocused = true } }
+        }
     }
 
     private var composerBar: some View {
@@ -990,7 +994,7 @@ struct ChatView: View {
             HStack(alignment: .bottom, spacing: 8) {
                 if voiceActive {
                     VoiceCancelButton(voice: session.voice)
-                } else {
+                } else if !session.spokenInChat {
                     Button(action: chooseFiles) { Image(systemName: SharedSymbols.attach) }
                         .buttonStyle(GlassCircleButtonStyle())
                         .help(session.sessionDevice == nil ? "Attach files" : "Files stay on this Mac: only text goes to another device's chat")
@@ -1012,6 +1016,8 @@ struct ChatView: View {
         SwiftUI.Group {
             if voiceActive {
                 VoiceBar(voice: session.voice)
+            } else if session.spokenInChat, let recorder = session.spokenRecorder {
+                VoiceModeBar(recorder: recorder, trailingInset: Self.trailingInset(for: composerAction))
             } else {
                 composerInput
             }
@@ -1028,7 +1034,7 @@ struct ChatView: View {
         .animation(.easeOut(duration: 0.12), value: session.isRunning)
         .chromeGlass(in: RoundedRectangle(cornerRadius: GlassCircleButtonStyle.size / 2, style: .continuous))
         .contentShape(Rectangle())
-        .onTapGesture { if !voiceActive { inputFocused = true } }
+        .onTapGesture { if !voiceActive, !session.spokenInChat { inputFocused = true } }
         .animation(.easeOut(duration: 0.12), value: inputFocused)
     }
 
@@ -1039,18 +1045,59 @@ struct ChatView: View {
     /// Width the capsule takes at the field's trailing edge, so text wraps before it.
     private static let inlineSendWidth: CGFloat = capsuleWidth + capsuleInset
 
-    /// The capsule at the field's bottom-right corner: Stop while a turn runs and nothing is typed, otherwise Send (grey when empty).
+    private var composerAction: ComposerAction {
+        // The voice bar replaces the field, so a draft left over cannot hide the End capsule.
+        ComposerAction.current(canSend: session.canSend && !session.spokenInChat, running: session.isRunning, voiceAvailable: config.config.voice.enabled,
+                               voiceModeOn: session.spokenActive, voiceIdle: session.voice.phase == .idle)
+    }
+
+    /// Width the capsules take at the field's trailing edge. Stop and End voice mode together need two.
+    private static func trailingInset(for action: ComposerAction) -> CGFloat {
+        action == .stopAndEndVoiceMode ? 2 * capsuleWidth + 4 + capsuleInset : inlineSendWidth
+    }
+
+    /// What the capsule at the field's bottom-right corner does now: Stop while a turn runs and nothing is typed, Send once there is
+    /// something to send, otherwise voice mode (or a disabled Send when voice notes are off). The same rules as the iPhone's.
     @ViewBuilder
     private var inlineSendButton: some View {
-        if session.isRunning, !session.canSend {
-            capsuleButton(SharedSymbols.stop, fill: .red, foreground: .white, help: "Stop (Esc)", action: session.stop)
-        } else {
-            capsuleButton(SharedSymbols.send, fill: session.canSend ? Color.accentColor : Color.primary.opacity(0.1),
-                          foreground: session.canSend ? .white : Color.secondary,
+        switch composerAction {
+        case .stop:
+            stopCapsule
+        case .send:
+            capsuleButton(SharedSymbols.send, fill: Color.accentColor, foreground: .white,
                           help: session.isRunning ? "Queue (Enter)" : "Send (Enter)", action: session.send)
-                .disabled(!session.canSend)
-                .accessibilityLabel("Send")
+                .accessibilityLabel("Send").accessibilityIdentifier("send-button")
+        case .startVoiceMode:
+            capsuleButton("waveform", fill: Color.primary.opacity(0.1), foreground: .primary, help: "Start voice mode",
+                          action: session.toggleSpoken)
+                .accessibilityLabel("Voice mode").accessibilityIdentifier("voice-mode-button")
+        case .endVoiceMode:
+            endVoiceModeCapsule(symbol: SharedSymbols.stop)
+        case .stopAndEndVoiceMode:
+            HStack(spacing: 4) {
+                stopCapsule
+                endVoiceModeCapsule(symbol: "waveform")
+            }
+        case .voiceModeBusy:
+            capsuleButton("waveform", fill: Color.primary.opacity(0.1), foreground: .secondary, help: "Voice mode", action: {})
+                .disabled(true)
+                .accessibilityLabel("Voice mode").accessibilityIdentifier("voice-mode-button")
+        case .sendDisabled:
+            capsuleButton(SharedSymbols.send, fill: Color.primary.opacity(0.1), foreground: .secondary, help: "Send (Enter)", action: {})
+                .disabled(true)
+                .accessibilityLabel("Send").accessibilityIdentifier("send-button")
         }
+    }
+
+    private var stopCapsule: some View {
+        capsuleButton(SharedSymbols.stop, fill: .red, foreground: .white,
+                      help: session.spokenActive ? "Stop" : "Stop (Esc)", action: session.stop)
+            .accessibilityLabel("Stop").accessibilityIdentifier("stop-button")
+    }
+
+    private func endVoiceModeCapsule(symbol: String) -> some View {
+        capsuleButton(symbol, fill: .red, foreground: .white, help: "End voice mode (Esc)", action: session.toggleSpoken)
+            .accessibilityLabel("End voice mode").accessibilityIdentifier("voice-mode-button")
     }
 
     private var composerInput: some View {
@@ -1142,7 +1189,7 @@ struct ChatView: View {
                     // The system focus ring is a rectangle; inside the rounded field it showed as a line at each end.
                     .focusEffectDisabled()
                     .padding(.leading, 10)
-                    .padding(.trailing, voiceActive ? 10 : Self.inlineSendWidth)
+                    .padding(.trailing, voiceActive ? 10 : Self.trailingInset(for: composerAction))
                     .padding(.vertical, 5)
             }
         }

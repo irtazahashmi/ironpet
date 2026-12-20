@@ -22,18 +22,18 @@ final class ChatViewModelTests: XCTestCase {
         await h.model.settle()
     }
 
-    func testTheVoiceButtonSwitchesBySwipeAndByMenuButNotWhileVoiceModeRuns() {
-        XCTAssertEqual(h.model.voiceButtonMode, .dictate)
-        h.model.switchVoiceButton()
-        XCTAssertEqual(h.model.voiceButtonMode, .voiceMode)
-        h.model.chooseVoiceButton(.dictate)
-        XCTAssertEqual(h.model.voiceButtonMode, .dictate)
-        h.model.chooseVoiceButton(.dictate)
-        XCTAssertEqual(h.model.voiceButtonMode, .dictate, "picking the shown mode changes nothing")
+    func testDictationIsOffWhileVoiceModeRuns() {
+        XCTAssertFalse(h.model.dictationDisabled)
         h.model.spokenActive = true
-        h.model.switchVoiceButton()
-        h.model.chooseVoiceButton(.voiceMode)
-        XCTAssertEqual(h.model.voiceButtonMode, .dictate, "voice mode is on, so the button stays")
+        XCTAssertTrue(h.model.dictationDisabled)
+    }
+
+    func testASpokenFailureIsACardWithoutRetry() async {
+        h.model.spokenFailed("ironpet can't use the microphone.")
+        await settle()
+        XCTAssertNil(h.model.voiceRetryItem)
+        guard case .error(let text)? = h.model.items.last?.kind else { return XCTFail("no notice") }
+        XCTAssertEqual(text, "ironpet can't use the microphone.")
     }
 
     func testTheCopyFollowsAStreamingReplyOneMessageAtATime() async throws {

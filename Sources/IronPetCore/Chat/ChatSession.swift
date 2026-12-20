@@ -829,6 +829,12 @@ package final class ChatSession {
     /// Sample conversations for `--render-previews`.
     package enum Preview { case done, approval, markdown, form, rows }
 
+    /// The `.done` sample with its turn still running, for the composer's Stop capsule.
+    package func loadRunningPreview() {
+        loadPreview(.done)
+        state = .running
+    }
+
     package func loadPreview(_ preview: Preview) {
         workspace = URL(fileURLWithPath: "/Users/you/code/demo-app")
         needsWorkspace = false

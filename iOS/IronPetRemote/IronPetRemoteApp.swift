@@ -14,8 +14,8 @@ struct IronPetRemoteApp: App {
         if ProcessInfo.processInfo.arguments.contains("--reset-credentials") {
             store.deleteAll()
             FileOutboxStore.removeAll()
-            // The voice button keeps its mode between launches, so a test that switched it must not leak into the next one.
-            UserDefaults.standard.removeObject(forKey: VoiceButtonMode.defaultsKey)
+            // Older builds kept the voice button mode between launches. Drop the saved value.
+            UserDefaults.standard.removeObject(forKey: LegacyVoiceButton.defaultsKey)
             // The phone's own setup, data and keys start empty too.
             for key in [StandaloneSettings.routingKey, StandaloneSettings.progressKey, StandaloneSettings.answersKey, StandaloneSettings.petKey, StandaloneSettings.petNameKey] { UserDefaults.standard.removeObject(forKey: key) }
             for provider in AgentProvider.allCases { KeychainAgentKeyStore().removeKey(for: provider) }
