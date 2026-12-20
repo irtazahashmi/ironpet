@@ -92,6 +92,8 @@ package protocol DesktopScreen: AnyObject {
     func settle(stopped: @escaping () -> Bool) async -> DesktopSettle.Result
     /// Whether the front window (the working region when one is set) differs between two prints of the display, without the pointer's box
     /// and ironpet's own windows. Nil when there is no picture to compare. A key or scroll turn is judged by this, not by the whole display.
+    /// What the last `openEditStillOpen` looked at, for the Helper log. Empty for a screen that does not trace.
+    var openEditTrace: String { get }
     func windowChanged(first: DesktopPixelPrint?, last: DesktopPixelPrint?) async -> Bool?
     /// The scroll areas of the front window with where each scroll bar sits. Empty when the screen cannot tell.
     func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea]
@@ -114,6 +116,7 @@ package protocol DesktopScreen: AnyObject {
 }
 
 extension DesktopScreen {
+    package var openEditTrace: String { "" }
     package func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea] { [] }
     package var typedIntoSearch: Bool { false }
     package func openEditStillOpen(id: Int?) async -> Bool { false }

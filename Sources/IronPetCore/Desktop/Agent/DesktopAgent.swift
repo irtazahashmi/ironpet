@@ -1332,9 +1332,14 @@ package final class DesktopAgent {
                             turnResults[index].outcome.isError = true
                         }
                         timing.add("done refused", ms: 0, note: "done came in the same message as an action")
-                    } else if !handedOver, let refusal = endGuardRefusal(
-                        summary: done, areas: finishedOutcome == "not_found" ? await screen.scrollAreaStates() : [],
-                        editOpen: finishedOutcome == "done" && hasEdit && !endGuard.openEditRefused ? await screen.openEditStillOpen(id: lastEditID) : false) {
+                    } else if !handedOver, let refusal = await { () async -> String? in
+                        var editOpen = false
+                        if finishedOutcome == "done", hasEdit, !endGuard.openEditRefused {
+                            editOpen = await screen.openEditStillOpen(id: lastEditID)
+                            writeLog("Open edit check: \(editOpen ? "still open" : "not found open"); \(screen.openEditTrace)")
+                        }
+                        return endGuardRefusal(summary: done, areas: finishedOutcome == "not_found" ? await screen.scrollAreaStates() : [], editOpen: editOpen)
+                    }() {
                         // A stated end the screen does not show: partial and failed are refused, and the model goes on.
                         finished = nil
                         finishedOutcome = nil

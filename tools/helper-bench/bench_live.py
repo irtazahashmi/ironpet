@@ -307,9 +307,24 @@ class Live:
         time.sleep(3)
         self.problem = None
         if task["id"] in (16, 17):
+            self.reload_start_page(START_URLS[task["id"]])
             self.problem = self.size_chrome(START_URLS[task["id"]])
 
     problem = None
+
+    def reload_start_page(self, url):
+        """A game left on its game over screen by an earlier run starts again: the page is loaded afresh, so the test gets a new game."""
+        try:
+            for target in cdp.pages(bench_chrome.DEBUG_PORT):
+                if target.get("url", "").startswith(url.split("?")[0]):
+                    page = cdp.Page(target["webSocketDebuggerUrl"])
+                    page.call("Page.navigate", {"url": url})
+                    page.close()
+                    time.sleep(4)
+                    return True
+        except (OSError, RuntimeError, KeyError, ConnectionError, ValueError):
+            pass
+        return False
 
     def size_chrome(self, url):
         """Tests 16 and 17 want Chrome's window to fill the display (CHANGE57). Chrome's own DevTools port sets and reads its bounds, so

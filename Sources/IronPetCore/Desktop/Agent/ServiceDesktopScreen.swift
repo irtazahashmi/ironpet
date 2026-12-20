@@ -159,23 +159,33 @@ package final class ServiceDesktopScreen: DesktopScreen {
         return await service.windowPrintChange(first: first, last: last, region: workingRegion?.rect)
     }
 
+    /// What the last `openEditStillOpen` saw: the id lookup, the front read and the decision. The agent writes it to the Helper log.
+    package private(set) var openEditTrace = ""
+
     package func openEditStillOpen(id: Int?) async -> Bool {
-        guard case .success(let front) = await service.readFront(withActions: false) else { return false }
+        var trace = "id \(id.map(String.init) ?? "none")"
+        defer { openEditTrace = trace }
+        guard case .success(let front) = await service.readFront(withActions: false) else { trace += "; front read failed"; return false }
         let nodes = DesktopSendGuard.preorder(front.tree)
+        trace += "; front read \(front.app.name) / \"\(front.windowTitle)\" with \(nodes.count) nodes"
         let target: AXNode?
         if let id {
             // An element's ref hashes its content, so a value just typed gives the same field a new ref. The field is found again by its
             // role and label, which the edit does not change.
-            guard let old = items[id] else { return false }
+            guard let old = items[id] else { trace += "; id not in the item list"; return false }
             let rendered = DesktopTreeText.render(front.tree, app: front.app.name, window: front.windowTitle, registry: registry)
             let sameKind = rendered.items.values.filter { $0.role == old.role && $0.label == old.label }
+            trace += "; looked for \(old.role) \"\(old.label)\", \(sameKind.count) found"
             let match = sameKind.first { $0.ref == old.ref } ?? sameKind.first
             target = match.flatMap { found in nodes.first { $0.ref == found.ref } }
         } else {
             target = nodes.first { $0.focused && ($0.role == "TextField" || $0.role == "TextArea" || $0.role == "ComboBox" || $0.role == "DateTimeArea") }
+            trace += "; focused field \(target == nil ? "none" : "found")"
         }
-        guard let target else { return false }
-        return DesktopSendGuard.opensEditGuard(app: front.app, ownBundleId: "", windowTitle: front.windowTitle, root: front.tree, target: target)
+        guard let target else { trace += "; field not in the front read"; return false }
+        let open = DesktopSendGuard.opensEditGuard(app: front.app, ownBundleId: "", windowTitle: front.windowTitle, root: front.tree, target: target)
+        trace += "; guard says \(open ? "open" : "not an edit")"
+        return open
     }
 
     package func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea] {

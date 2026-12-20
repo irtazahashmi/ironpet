@@ -57,4 +57,13 @@ final class DesktopDateFieldNameTests: XCTestCase {
         let skill = BundledSkills.all.first { $0.name == "ironpet-desktop" }?.content ?? ""
         XCTAssertTrue(skill.contains("Calendar: in an event's popover, Escape (or Return twice) closes it and keeps the changes; Return once only ends the field you were in. Then read the event back in the calendar view."))
     }
+
+    /// Bench round 12, test 9: a done after a set_value on Calendar's time field was not refused.
+    func testTheOpenEditGuardCoversCalendarsTimeField() {
+        let tree = popover(components: true)
+        let nodes = DesktopSendGuard.preorder(tree)
+        let target = nodes.filter { $0.role == "DateTimeArea" }[1]
+        let calendar = CaptureApp(bundleId: "com.apple.iCal", name: "Calendar", pid: 5)
+        XCTAssertTrue(DesktopSendGuard.opensEditGuard(app: calendar, ownBundleId: "dev.ironpet.bench", windowTitle: "Bench Meeting", root: tree, target: target))
+    }
 }
