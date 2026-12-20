@@ -8,16 +8,17 @@ package final class DesktopTargetApp: @unchecked Sendable { // safe: `previous` 
 
     package init() {}
 
-    /// Call for every app that comes to the front. An ironpet window and an app without a bundle id are ignored.
+    /// Call for every app that comes to the front. An ironpet window, an app without a bundle id and the login window are ignored.
     package func activated(_ app: CaptureApp?, isOwn: Bool) {
-        guard let app, !isOwn, !app.bundleId.isEmpty else { return }
+        guard let app, !isOwn, !app.bundleId.isEmpty, app.bundleId != CaptureFloor.loginWindow else { return }
         lock.lock(); previous = app; lock.unlock()
     }
 
     /// The app to work on. `front` is the app in front now (nil when ironpet is in front), and `isRunning` tells whether the
     /// remembered app still runs.
     package func target(front: CaptureApp?, isRunning: (CaptureApp) -> Bool) -> CaptureApp? {
-        if let front { activated(front, isOwn: false); return front }
+        // The login window shows after a lock and never holds a window to control.
+        if let front, front.bundleId != CaptureFloor.loginWindow { activated(front, isOwn: false); return front }
         lock.lock(); let remembered = previous; lock.unlock()
         guard let remembered, isRunning(remembered) else { return nil }
         return remembered
