@@ -319,8 +319,15 @@ class Live:
                 if target.get("url", "").startswith(url.split("?")[0]):
                     page = cdp.Page(target["webSocketDebuggerUrl"])
                     page.call("Page.navigate", {"url": url})
+                    page.call("Page.bringToFront")
                     page.close()
                     time.sleep(4)
+                    # Chrome keeps a zoom level per site, and an earlier test may have left one. Cmd+0 sets it back to 100 percent.
+                    try:
+                        self.app.key("cmd+0")
+                    except Exception:  # a failed key never loses the run: the zoom only changes the picture
+                        pass
+                    time.sleep(1)
                     return True
         except (OSError, RuntimeError, KeyError, ConnectionError, ValueError):
             pass
