@@ -758,13 +758,15 @@ package enum DashboardRuntime {
                 .map(a => ({ label: String(a.label), tone: __str(a.tone), symbol: __str(a.symbol), action: __action(a.onClick) }));
               return kept.length > 0 ? kept : undefined;
             };
+            // The check circle of a list item. Anything but an object leaves the key out.
+            const __itemCheck = (c) => (c !== null && typeof c === "object" && !Array.isArray(c)) ? { checked: c.checked === true, action: __action(c.onClick) } : undefined;
             globalThis.Column = (children, o) => ({ type: "column", tone: __str(o && o.tone), grow: __grow(o), children: __kids(children) });
             globalThis.Row = (children, o) => ({ type: "row", grow: __grow(o), children: __kids(children) });
             globalThis.Card = (o) => ({ type: "card", grow: __grow(o), text: __str(o.title), caption: __str(o.caption), tone: __str(o.tone), badge: __str(o.badge), action: __action(o.onClick), children: __kids(o.children || []) });
             globalThis.Text = (text, o) => ({ type: "text", grow: __grow(o), text: String(text), style: __str(o && o.style), tone: __str(o && o.tone), tooltip: __tooltip(o && o.tooltip) });
             globalThis.Heading = (text) => ({ type: "text", text: String(text), style: "heading" });
             globalThis.Stat = (o) => ({ type: "stat", grow: __grow(o), label: __str(o.label), value: __str(o.value), caption: __str(o.caption), tone: __str(o.tone), tooltip: __tooltip(o.tooltip) });
-            globalThis.List = (items) => ({ type: "list", children: (items || []).map(i => ({ type: "item", text: __str(i.title), caption: __str(i.caption), badge: __str(i.badge), tone: __str(i.tone), symbol: __str(i.symbol), action: __action(i.onClick), actions: __itemActions(i.actions), tooltip: __tooltip(i.tooltip) })) });
+            globalThis.List = (items) => ({ type: "list", children: (items || []).map(i => ({ type: "item", text: __str(i.title), caption: __str(i.caption), badge: __str(i.badge), tone: __str(i.tone), symbol: __str(i.symbol), action: __action(i.onClick), actions: __itemActions(i.actions), check: __itemCheck(i.check), tooltip: __tooltip(i.tooltip) })) });
             globalThis.Table = (o) => {
               const rows = o.rows || [];
               return { type: "table", grow: __grow(o), columns: (o.columns || []).map(String), rows: rows.map(r => r.map(String)),

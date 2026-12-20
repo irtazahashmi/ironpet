@@ -234,23 +234,38 @@ public struct DashboardNodeView: View {
         }
     }
 
+    /// One list row. A row with a `check` puts the circle before the tappable body, so the circle is its own tap target.
+    @ViewBuilder private func itemContent(_ item: DashboardNode) -> some View {
+        if let check = item.check {
+            HStack(alignment: .top, spacing: 8) {
+                DashboardItemCheckButton(item: item, check: check, scale: scale, onAction: onAction)
+                tap(item.action, itemBody(item).padding(.vertical, 8).padding(.trailing, 10))
+                    .dashboardTooltip(item.tooltip?.node, scale: scale, onAction: onAction)
+            }
+        } else {
+            tap(item.action, itemBody(item).padding(.vertical, 8).padding(.horizontal, 10))
+                .dashboardTooltip(item.tooltip?.node, scale: scale, onAction: onAction)
+        }
+    }
+
+    private func itemBody(_ item: DashboardNode) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            if let symbol = item.symbol { Image(systemName: symbol).font(.system(size: 13 * scale)).foregroundStyle(DashboardColors.tone(item.tone)).frame(width: 18 * scale) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.text ?? "").font(.system(size: 13 * scale, weight: .medium))
+                if let caption = item.caption { Text(caption).font(.system(size: 11 * scale)).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 6)
+            if let badge = item.badge { DashboardBadge(text: badge, tone: item.tone, scale: scale) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
     private var list: some View {
         VStack(spacing: 0) {
             ForEach(Array(kids.enumerated()), id: \.offset) { index, item in
                 if index > 0 { Divider() }
-                itemRow(item, tap(item.action, HStack(alignment: .top, spacing: 8) {
-                    if let symbol = item.symbol { Image(systemName: symbol).font(.system(size: 13 * scale)).foregroundStyle(DashboardColors.tone(item.tone)).frame(width: 18 * scale) }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.text ?? "").font(.system(size: 13 * scale, weight: .medium))
-                        if let caption = item.caption { Text(caption).font(.system(size: 11 * scale)).foregroundStyle(.secondary) }
-                    }
-                    Spacer(minLength: 6)
-                    if let badge = item.badge { DashboardBadge(text: badge, tone: item.tone, scale: scale) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 8)
-                .padding(.horizontal, 10))
-                .dashboardTooltip(item.tooltip?.node, scale: scale, onAction: onAction))
+                itemRow(item, itemContent(item))
             }
         }
         .background(RoundedRectangle(cornerRadius: 10).fill(SharedTheme.card))
@@ -523,7 +538,7 @@ struct DashboardFlex: View {
                 Spacer(minLength: 0)
             } else if grows(child) {
                 view(child).frame(maxWidth: direction == .row ? .infinity : nil, maxHeight: direction == .column ? .infinity : nil, alignment: .topLeading)
-            } else if direction == .row, child.type == "stat" || child.type == "button" {
+            } else if direction == .row, child.type == "stat" || child.type == "button" || child.type == "toggle" {
                 view(child).fixedSize(horizontal: true, vertical: false)
             } else if direction == .row, child.type == "textfield" || child.type == "search" {
                 // An input has a natural width of its own, like a CSS input. In a column it fills the width.
@@ -552,6 +567,66 @@ struct DashboardSheets: View {
     var body: some View {
         ForEach(Array(nodes.enumerated()).filter { $0.element.type == "sheet" }, id: \.offset) { _, child in
             DashboardSheet(node: child, scale: scale, onAction: onAction)
+        }
+    }
+}
+
+/// The optimistic state of a check circle. A tap fills it, because `onAction` gives no signal when the handler ends. It clears when the
+/// item node changes or `timeout` seconds pass, and a tap while it is filled sends nothing. The caller passes the time, so a test needs no clock.
+struct DashboardCheckState: Equatable {
+    static let timeout: TimeInterval = 5
+
+    private(set) var tappedAt: Date?
+
+    func filled(checked: Bool, now: Date) -> Bool {
+        checked || (tappedAt.map { now.timeIntervalSince($0) < Self.timeout } ?? false)
+    }
+
+    /// The handler id to send for a tap, or nil when the circle is filled or has no handler.
+    mutating func tap(checked: Bool, action: String?, now: Date) -> String? {
+        guard !filled(checked: checked, now: now), let action else { return nil }
+        tappedAt = now
+        return action
+    }
+
+    /// The item node changed: the next view shows the real state.
+    mutating func reset() { tappedAt = nil }
+}
+
+/// The check circle of a list item. Rows are keyed by index, so the state clears when the item node changes.
+struct DashboardItemCheckButton: View {
+    let item: DashboardNode
+    let check: DashboardItemCheck
+    let scale: CGFloat
+    let onAction: (String) -> Void
+
+    @State private var state = DashboardCheckState()
+
+    private var filled: Bool { state.filled(checked: check.checked, now: Date()) }
+
+    var body: some View {
+        Button {
+            if let action = state.tap(checked: check.checked, action: check.action, now: Date()) { onAction(action) }
+        } label: {
+            Image(systemName: filled ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 16 * scale))
+                .foregroundStyle(filled ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                .padding(.leading, 10).padding(.vertical, 8)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(check.action == nil)
+        #if os(macOS)
+        .help("Mark done")
+        #endif
+        .accessibilityLabel("Done")
+        .accessibilityIdentifier("dashboard-item-check")
+        .accessibilityAddTraits(filled ? .isSelected : [])
+        .onChange(of: item) { state.reset() }
+        .task(id: state.tappedAt) {
+            guard state.tappedAt != nil else { return }
+            try? await Task.sleep(nanoseconds: UInt64(DashboardCheckState.timeout * 1_000_000_000))
+            if !Task.isCancelled { state.reset() }
         }
     }
 }

@@ -1604,6 +1604,10 @@ enum PreviewRenderer {
         let controls = DashboardNode(type: "column", children: [
             DashboardNode(type: "text", text: "Tasks", style: "heading"),
             DashboardNode(type: "toggle", label: "Show done", value: "true", action: "h0"),
+            DashboardNode(type: "row", children: [
+                DashboardNode(type: "text", text: "Notify me", grow: true),
+                DashboardNode(type: "toggle", label: "On", value: "true", action: "h6"),
+            ]),
             DashboardNode(type: "picker", style: "segmented", label: "Who", value: "Mine", action: "h1", options: ["All", "Mine"]),
             DashboardNode(type: "picker", style: "menu", label: "Sort by", value: "Due date", action: "h2", options: ["Due date", "Title"]),
             DashboardNode(type: "datepicker", label: "Due", value: "2026-12-24", action: "h3"),
@@ -1622,6 +1626,22 @@ enum PreviewRenderer {
                 .padding(16).frame(width: 420, alignment: .leading)
                 .background(Color(nsColor: .windowBackgroundColor))
             render(view, to: dir, "dashboard-controls-\(suffix)", scheme: scheme)
+        }
+        // A list mixing checked, unchecked, symbol and plain items, at the width of the Mac window and of the iPhone.
+        let checks = DashboardNode(type: "column", children: [DashboardNode(type: "list", children: [
+            DashboardNode(type: "item", text: "Write the release notes", caption: "Due today", action: "c0", check: DashboardItemCheck(checked: false, action: "k0")),
+            DashboardNode(type: "item", text: "Review the pull request", tone: "warn", badge: "2 days", action: "c1", check: DashboardItemCheck(checked: true, action: "k1")),
+            DashboardNode(type: "item", text: "Rotate the keys", tone: "info", symbol: "key", check: DashboardItemCheck(checked: false, action: "k2")),
+            DashboardNode(type: "item", text: "Done and symbol", symbol: "star", check: DashboardItemCheck(checked: true, action: "k3")),
+            DashboardNode(type: "item", text: "An item without a check", caption: "Looks as before"),
+        ])])
+        for width: CGFloat in [720, 390] {
+            for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+                let view = DashboardNodeView(node: checks, onAction: { _ in })
+                    .padding(16).frame(width: width, alignment: .leading)
+                    .background(Color(nsColor: .windowBackgroundColor))
+                render(view, to: dir, "dashboard-list-check-\(Int(width))-\(suffix)", scheme: scheme)
+            }
         }
         // A Web node: HTML in a web view, as tall as its content. The web view loads in the background, so the snapshot waits for it.
         let report = DashboardNode(type: "column", children: [DashboardNode(type: "card", text: "Report", children: [DashboardNode(type: "web", html: sampleDashboardHTML)])])
