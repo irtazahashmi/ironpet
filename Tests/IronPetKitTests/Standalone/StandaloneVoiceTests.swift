@@ -202,7 +202,7 @@ final class StandaloneVoiceTests: XCTestCase {
 
 final class SpeechModelSettingsTests: XCTestCase {
     func testTheVoiceSettingsPersist() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "voice-settings-\(UUID().uuidString)"))
+        let defaults = makeTestDefaults("voice-settings").defaults
         let store = PhoneVoiceSettingsStore(defaults: defaults)
         XCTAssertEqual(store.settings, PhoneVoiceSettings(), "the defaults are Parakeet Ultra, spoken replies on, automatic language")
         var changed = store.settings

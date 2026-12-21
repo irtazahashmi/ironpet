@@ -6,13 +6,12 @@ final class ChatAgentPreferenceTests: XCTestCase {
     private var defaults: UserDefaults!
 
     override func setUpWithError() throws {
-        suiteName = "ironpet-chat-agent-\(UUID().uuidString)"
-        defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
-        defaults.removePersistentDomain(forName: suiteName)
+        let made = makeTestDefaults("ironpet-chat-agent")
+        suiteName = made.name
+        defaults = made.defaults
     }
 
     override func tearDownWithError() throws {
-        defaults.removePersistentDomain(forName: suiteName)
         defaults = nil
         suiteName = nil
     }

@@ -8,18 +8,15 @@ final class AgentRegistryTests: XCTestCase {
     private var directory: URL!
     private var file: URL { directory.appendingPathComponent("ironpet.db") }
     private var defaults: UserDefaults!
-    private var suite: String!
 
     override func setUp() async throws {
         try await super.setUp()
         directory = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-agents-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-        suite = "ironpet-agents-\(UUID().uuidString)"
-        defaults = UserDefaults(suiteName: suite)
+        defaults = makeTestDefaults("ironpet-agents").defaults
     }
 
     override func tearDown() async throws {
-        defaults.removePersistentDomain(forName: suite)
         try? FileManager.default.removeItem(at: directory)
         try await super.tearDown()
     }

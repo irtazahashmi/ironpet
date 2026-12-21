@@ -5,15 +5,13 @@ import XCTest
 @MainActor
 final class MacAccentTests: XCTestCase {
     func testMulticolourSendsNothing() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "MacAccentTests.multicolour"))
-        defaults.removePersistentDomain(forName: "MacAccentTests.multicolour")
+        let defaults = makeTestDefaults("MacAccentTests.multicolour").defaults
         XCTAssertNil(MacAccent.current(defaults: defaults), "AppleAccentColor is unset for multicolour, so the phone keeps its blue")
     }
 
     func testAPickedAccentSendsLightAndDarkHex() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "MacAccentTests.picked"))
+        let defaults = makeTestDefaults("MacAccentTests.picked").defaults
         defaults.set(1, forKey: "AppleAccentColor")
-        defer { defaults.removePersistentDomain(forName: "MacAccentTests.picked") }
         let accent = try XCTUnwrap(MacAccent.current(defaults: defaults))
         for value in [accent.light, accent.dark] {
             XCTAssertNotNil(value.range(of: "^#[0-9A-F]{6}$", options: .regularExpression), value)

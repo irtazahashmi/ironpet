@@ -43,9 +43,7 @@ final class OnboardingVoiceStepTests: XCTestCase {
     }
 
     private func models(gate: Gate? = nil) -> OnDeviceVoiceModels {
-        let suite = "ironpet.test.onboardingvoice." + UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let defaults = makeTestDefaults("ironpet.test.onboardingvoice").defaults
         final class Files: @unchecked Sendable { var present: Set<OnDeviceVoiceModels.Kind> = [] }
         let files = Files()
         return OnDeviceVoiceModels(

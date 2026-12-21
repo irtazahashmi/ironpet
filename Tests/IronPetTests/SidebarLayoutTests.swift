@@ -6,10 +6,7 @@ final class SidebarLayoutTests: XCTestCase {
     private let all = IronPetSection.shown(chat: true, transcripts: true, automations: true)
 
     private func defaults() -> UserDefaults {
-        let name = "ironpet-sidebar-layout-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
-        return defaults
+        makeTestDefaults("ironpet-sidebar-layout").defaults
     }
 
     func testTheDefaultLayoutKeepsTodaysOrder() {
@@ -124,10 +121,7 @@ final class SidebarLayoutTests: XCTestCase {
 @MainActor
 final class DashboardOrderTests: XCTestCase {
     private func defaults() -> UserDefaults {
-        let name = "ironpet-dashboard-order-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
-        return defaults
+        makeTestDefaults("ironpet-dashboard-order").defaults
     }
 
     // S3
@@ -164,9 +158,7 @@ final class DashboardOrderTests: XCTestCase {
 final class DashboardOrderPruneTests: XCTestCase {
     // S4
     func testADeletedDashboardLeavesTheSavedOrderAndStaysGoneAfterARestart() {
-        let name = "ironpet-dashboard-prune-\(UUID().uuidString)"
-        let store = UserDefaults(suiteName: name)!
-        store.removePersistentDomain(forName: name)
+        let store = makeTestDefaults("ironpet-dashboard-prune").defaults
         let model = IronPetWindowModel(defaults: store)
         model.moveDashboard("c", before: "a", in: ["a", "b", "c"])
         model.forgetDashboards(["b"])

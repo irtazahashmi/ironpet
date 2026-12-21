@@ -73,7 +73,7 @@ final class IronPetWindowTests: XCTestCase {
     }
 
     @MainActor func testTurningTrackingOffMovesAnOpenAgentsPageToChat() {
-        let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-tracking-\(UUID().uuidString)")!)
+        let model = IronPetWindowModel(defaults: makeTestDefaults("ironpet-tracking").defaults)
         model.section = .agents
         model.agentsTracked = false
         XCTAssertEqual(model.section, .chat)
@@ -413,10 +413,7 @@ final class IronPetWindowTests: XCTestCase {
     // MARK: Collapsible sidebar
 
     private func freshDefaults() -> UserDefaults {
-        let name = "ironpet-sidebar-test-\(UUID().uuidString)"
-        let defaults = UserDefaults(suiteName: name)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: name) }
-        return defaults
+        makeTestDefaults("ironpet-sidebar-test").defaults
     }
 
     func testTheSidebarStartsExpandedAndRemembersCollapsing() {

@@ -15,10 +15,7 @@ private struct FakeEngine: OnDeviceSpeechEngine {
 @MainActor
 final class OnDeviceVoiceModelsTests: XCTestCase {
     private func defaults() -> UserDefaults {
-        let suite = "ironpet.test.ondevice." + UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
-        return defaults
+        makeTestDefaults("ironpet.test.ondevice").defaults
     }
 
     /// A models object whose "files" are two flags, so no test touches the real FluidAudio cache.
@@ -458,9 +455,7 @@ final class WhisperVoiceTests: XCTestCase {
     }
 
     private func models(files: OnDeviceVoiceModelsTests.Box) -> OnDeviceVoiceModels {
-        let suite = "ironpet.test.whisper." + UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let defaults = makeTestDefaults("ironpet.test.whisper").defaults
         return OnDeviceVoiceModels(
             defaults: defaults, engine: nil,
             download: { kind, progress in progress(0.5); files.present.insert(kind) },
@@ -546,9 +541,7 @@ final class WhisperVoiceTests: XCTestCase {
 @MainActor
 final class SupertonicVoiceTests: XCTestCase {
     private func models(files: OnDeviceVoiceModelsTests.Box) -> OnDeviceVoiceModels {
-        let suite = "ironpet.test.supertonic." + UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let defaults = makeTestDefaults("ironpet.test.supertonic").defaults
         return OnDeviceVoiceModels(
             defaults: defaults, engine: nil,
             download: { kind, progress in progress(0.5); files.present.insert(kind) },
@@ -648,9 +641,7 @@ final class SupertonicVoiceTests: XCTestCase {
 final class ModelsPageModelsTests: XCTestCase {
     private func models(files: OnDeviceVoiceModelsTests.Box = OnDeviceVoiceModelsTests.Box(),
                         deleted: DeleteLog = DeleteLog()) -> OnDeviceVoiceModels {
-        let suite = "ironpet.test.modelspage." + UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
-        addTeardownBlock { defaults.removePersistentDomain(forName: suite) }
+        let defaults = makeTestDefaults("ironpet.test.modelspage").defaults
         return OnDeviceVoiceModels(
             defaults: defaults, engine: nil,
             download: { kind, progress in progress(0.5); files.present.insert(kind) },
