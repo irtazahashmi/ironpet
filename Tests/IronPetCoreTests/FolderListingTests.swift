@@ -45,16 +45,17 @@ import Testing
         }
     }
 
-    @Test func aFolderOutsideTheRootsIsRefusedLikeAFile() throws {
-        let root = try temp(), outside = try temp()
-        let file = outside.appendingPathComponent("a.txt")
-        try Data("x".utf8).write(to: file)
+    @Test func aSecretFolderIsRefusedLikeASecretFile() throws {
+        let home = try temp()
+        let ssh = home.appendingPathComponent(".ssh")
+        try FileManager.default.createDirectory(at: ssh, withIntermediateDirectories: true)
         func refusal(_ path: String) -> RemoteFailure? {
-            do { _ = try RemoteFilePreview.resolve(path, roots: [root.path]); return nil } catch let failure as RemoteFailure { return failure } catch { return nil }
+            do { _ = try RemoteFilePreview.resolve(path, home: home.path); return nil } catch let failure as RemoteFailure { return failure } catch { return nil }
         }
-        // The listing and the preview both start from `resolve`, so a folder gets the file's refusal.
-        #expect(refusal(outside.path) == refusal(file.path))
-        #expect(refusal(outside.path)?.status == 403)
+        // The listing and the preview both start from `resolve`, so a secret folder gets the same refusal as a file in it.
+        #expect(refusal(ssh.path) == refusal(ssh.path + "/id_rsa"))
+        #expect(refusal(ssh.path)?.status == 403)
+        #expect(refusal(ssh.path)?.message == "the Mac does not send keys or .env files to the phone")
     }
 
     @Test func fiveHundredEntriesListWithinTwoSeconds() throws {

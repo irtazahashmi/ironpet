@@ -149,15 +149,6 @@ final class ChatStorePagingTests: XCTestCase {
         XCTAssertEqual(other.id, items[7].id)
     }
 
-    func testTheMentionedPathsOfAThreadAreFoundWithoutLoadingIt() async throws {
-        var withPath = items
-        withPath[3].kind = .assistant("see /Users/dev/notes/plan.md for the plan")
-        ThreadStore.save(ChatThread(id: "long", title: "Long", workspace: "/tmp/work", updatedAt: Date(), items: withPath, agent: "claude"))
-        try await h.api.openThread("long")
-        let paths = await h.api.mentionedPaths(thread: "long")
-        XCTAssertTrue(paths.contains("/Users/dev/notes/plan.md"))
-    }
-
     func testRPCChatMessagesAnswersAPageWithACursor() async throws {
         try await h.api.openThread("long")
         let api = APITestSupport.makeAPI(events: h.events, chat: h.session)

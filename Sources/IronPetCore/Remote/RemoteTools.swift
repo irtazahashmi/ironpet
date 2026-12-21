@@ -1,9 +1,9 @@
 import Foundation
 import IronPetKit
 
-/// The one tool the Mac adds for paired devices: it reads a text file inside the folders the Mac already allows for chat previews.
-/// It has no write form. The path check is `RemoteFilePreview.resolve`, so a file outside those folders, a key and a `.env` file are
-/// refused with the preview route's own message.
+/// The one tool the Mac adds for paired devices: it reads a text file inside the folders the chat works in (`ChatPreviewRoots`).
+/// It has no write form. The path check is `RemoteFilePreview.resolve(_:inside:)`, so a file outside those folders is refused,
+/// and a key or a `.env` file is refused with the preview route's own message.
 package enum RemoteFileTool {
     package static let name = "files_read"
 
@@ -19,11 +19,11 @@ package enum RemoteFileTool {
         ]
     }
 
-    /// The text of the file, or the refusal the preview route gives for the same path.
+    /// The text of the file, or a refusal for a path outside the roots or a secret path.
     package static func call(_ arguments: [String: Any], roots: [String]) async -> Result<String, RemoteFailure> {
         guard let path = arguments["path"] as? String, !path.isEmpty else { return .failure(.invalid("path is required")) }
         do {
-            let file = try RemoteFilePreview.resolve(path, roots: roots)
+            let file = try RemoteFilePreview.resolve(path, inside: roots)
             let preview = try await Task.detached { try RemoteFilePreview.read(file) }.value
             guard preview.contentType.hasPrefix("text/"), var text = String(data: preview.data, encoding: .utf8) else {
                 return .failure(RemoteFailure(status: 415, code: "unsupported", message: "files_read reads text files only"))

@@ -90,9 +90,12 @@ import Testing
         #expect(elapsed < 1, "two range reads took \(elapsed) s")
     }
 
-    @Test func aFileOutsideTheRootsIsStillRefused() throws {
-        let root = try temp(), outside = try video()
-        do { _ = try RemoteFilePreview.resolve(outside.path, roots: [root.path]); Issue.record("expected refusal") } catch let failure as RemoteFailure {
+    @Test func aVideoOutsideTheChatFolderResolvesAndAKeyNamedLikeOneIsRefused() throws {
+        let outside = try video()
+        #expect(try RemoteFilePreview.resolve(outside.path) == outside)
+        let dir = try temp()
+        let key = dir.appendingPathComponent("clip.mp4.pem")
+        do { _ = try RemoteFilePreview.resolve(key.path); Issue.record("expected refusal") } catch let failure as RemoteFailure {
             #expect(failure.status == 403)
         }
     }
