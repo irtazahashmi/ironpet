@@ -8,7 +8,17 @@ private struct DashboardInTooltipKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct DashboardTooltipOpenKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
+}
+
 extension EnvironmentValues {
+    /// Opens the tooltip of the element around a node, for a `Button` that holds the touch itself.
+    var dashboardTooltipOpen: (() -> Void)? {
+        get { self[DashboardTooltipOpenKey.self] }
+        set { self[DashboardTooltipOpenKey.self] = newValue }
+    }
+
     /// True inside a tooltip, where a node's own `tooltip` is ignored.
     var dashboardInTooltip: Bool {
         get { self[DashboardInTooltipKey.self] }
@@ -31,6 +41,7 @@ public struct DashboardTooltipContent: View {
     public var body: some View {
         DashboardNodeView(node: node, scale: scale * 0.92, onAction: onAction)
             .environment(\.dashboardInTooltip, true)
+            .environment(\.dashboardTooltipOpen, nil)
             .frame(maxWidth: 280, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
             .padding(10)
@@ -125,8 +136,66 @@ private struct DashboardTipSizePreference: PreferenceKey {
 
 /// The last place a finger touched, kept outside view state so a scroll does not redraw the element.
 private final class DashboardTouchBox {
-    var location: CGPoint = .zero
+    var location: CGPoint?
+    var presented = false
 }
+
+/// A long press that opens a tooltip, with the place of the finger when it is known. The row's tap does not run on release, because a
+/// tap gesture ends when the finger stays down for the press.
+///
+/// From iOS 18 it is a UIKit recogniser that fails when the finger moves more than 10 points before 0.4 s, so a touch that scrolls
+/// is never a long press. Before iOS 18 it is a SwiftUI long press followed by a drag that reads the place. A drag that starts on
+/// touch-down is no option on either, because it keeps the scroll view from taking a vertical drag.
+private struct DashboardLongPress: ViewModifier {
+    let touch: DashboardTouchBox
+    let onPress: (CGPoint?) -> Void
+
+    @ViewBuilder func body(content: Content) -> some View {
+        #if os(iOS)
+        if #available(iOS 18, *) {
+            content.gesture(DashboardLongPressRecognizer(onPress: onPress))
+        } else {
+            legacy(content)
+        }
+        #else
+        legacy(content)
+        #endif
+    }
+
+    private func legacy(_ content: Content) -> some View {
+        content.simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.4, maximumDistance: 10)
+                .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .local))
+                .onChanged { value in
+                    // A press that is still running or was cancelled by a scroll never reaches `onEnded`, so reset here.
+                    guard case .second(true, let drag) = value else { touch.presented = false; return }
+                    if let drag { touch.location = drag.location }
+                    guard !touch.presented else { return }
+                    touch.presented = true
+                    onPress(touch.location)
+                }
+                .onEnded { _ in touch.presented = false; touch.location = nil }
+        )
+    }
+}
+
+#if os(iOS)
+@available(iOS 18, *)
+private struct DashboardLongPressRecognizer: UIGestureRecognizerRepresentable {
+    let onPress: (CGPoint?) -> Void
+
+    func makeUIGestureRecognizer(context: Context) -> UILongPressGestureRecognizer {
+        let recognizer = UILongPressGestureRecognizer()
+        recognizer.minimumPressDuration = 0.4
+        recognizer.allowableMovement = 10
+        return recognizer
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: UILongPressGestureRecognizer, context: Context) {
+        if recognizer.state == .began { onPress(context.converter.localLocation) }
+    }
+}
+#endif
 
 /// Shows the tooltip a `resolve` call finds under the pointer. On the Mac a text-only tooltip follows the pointer and an
 /// interactive one is a popover that the pointer may enter. On the iPhone a long press opens a popover.
@@ -161,9 +230,8 @@ struct DashboardTooltipModifier: ViewModifier {
             }
         #else
         tracked
-            .simultaneousGesture(DragGesture(minimumDistance: 0, coordinateSpace: .local).onChanged { touch.location = $0.location })
-            .simultaneousGesture(LongPressGesture(minimumDuration: 0.4).onEnded { _ in
-                if let target = resolve(touch.location, frame.size) { model.present(target) }
+            .modifier(DashboardLongPress(touch: touch) { point in
+                if let target = resolve(point ?? CGPoint(x: frame.width / 2, y: frame.height / 2), frame.size) { model.present(target) }
             })
             .popover(isPresented: popoverOpen, attachmentAnchor: attachment, arrowEdge: .top) {
                 tip.presentationCompactAdaptation(.popover)
@@ -240,6 +308,7 @@ struct DashboardTooltipped: ViewModifier {
     @ViewBuilder func body(content: Content) -> some View {
         if let tip, !inTooltip {
             content
+                .environment(\.dashboardTooltipOpen, { model.present(DashboardTooltipTarget(key: 0, node: tip, anchor: nil)) })
                 .modifier(DashboardTooltipModifier(model: model, resolve: { _, _ in DashboardTooltipTarget(key: 0, node: tip, anchor: nil) }, scale: scale, onAction: onAction))
                 .accessibilityHint(Text(DashboardTooltip.plainText(tip)))
         } else {

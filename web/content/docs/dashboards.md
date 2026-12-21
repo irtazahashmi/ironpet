@@ -269,7 +269,7 @@ export default {
 };
 ```
 
-- On the Mac, resting the pointer on the element shows the tooltip. On a chart it shows for the bar or point under the pointer, and that bar stays at full colour while the others dim (a line gets a dot on the point). On the iPhone a long press shows the same content in a popover.
+- On the Mac, resting the pointer on the element shows the tooltip. On a chart it shows for the bar or point under the pointer, and that bar stays at full colour while the others dim (a line gets a dot on the point). On the iPhone a long press shows the same content in a popover. A touch that moves before 0.4 seconds scrolls the page and shows nothing, and a long press does not also run the element's own `onClick`.
 - A text-only tooltip follows the pointer. A tooltip with a `Button` that has `onClick`, or a `Markdown` with a link, opens as a popover that the pointer can move into. Clicking the button runs its handler and closes the tooltip, and clicking a link opens it and closes the tooltip.
 - A tooltip may hold `Column`, `Row`, `Text`, `Markdown`, `Image`, `Stat`, `Button`, `Divider` and `Spacer`. The Mac drops anything else (inputs and form controls, `Web`, `Terminal`, `Sheet`, `List`, `Table`, `Chart`, `Card`) and any tooltip inside a tooltip. A tooltip with nothing left is not shown.
 - A chart's points can also be plain numbers. Give `Chart` a `tooltip: (index, value) => ...` function to build the tooltips from the values. A point's own `tooltip` wins over the function. When no `labels` are given, the points' `label` values are the labels.

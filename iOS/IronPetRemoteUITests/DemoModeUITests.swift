@@ -175,14 +175,107 @@ final class DemoModeUITests: XCTestCase {
         XCTAssertTrue(notes.appears(timeout: 10), "the dashboard opens on its list")
         let doneButtons = app.buttons.matching(identifier: "dashboard-item-action-Done")
         XCTAssertFalse(doneButtons.firstMatch.isHittable, "a closed row shows no action")
+        let opened = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Opened '"))
+        XCTAssertEqual(opened.count, 0, "no row has been tapped yet")
         notes.swipeLeft()
         let done = doneButtons.firstMatch
         XCTAssertTrue(done.becomesHittable(timeout: 5), "the swipe reveals Done")
+        XCTAssertEqual(opened.count, 0, "the swipe did not run the row's tap handler (#1131)")
         XCTAssertEqual(doneButtons.allElementsBoundByIndex.filter(\.isHittable).count, 1, "only the swiped row shows Done")
         attach("dashboard-row-open")
         done.tap()
         XCTAssertTrue(app.staticTexts["Done"].appears(timeout: 10), "the action ran and the badge says Done")
         XCTAssertTrue(done.vanishes(timeout: 5), "the row closed and its button went")
+        XCTAssertEqual(opened.count, 0, "Done ran only Done, not the row's tap handler")
+
+        // A finger that touches a row and drags scrolls the dashboard and runs no handler. A tap runs it once (#1131).
+        let target = app.staticTexts["Follow-up 3"]
+        func bringOnScreen(_ element: XCUIElement) {
+            let bar = app.navigationBars.firstMatch
+            var tries = 0
+            while !(element.exists && element.isHittable), tries < 8 {
+                bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 2.5))
+                    .press(forDuration: 0.05, thenDragTo: bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: -1)))
+                tries += 1
+            }
+            XCTAssertTrue(element.exists && element.isHittable, "\(element) is on screen after \(tries) drags")
+        }
+        /// Scrolls to the top, where every row of the list is below the navigation bar and the page can still scroll up.
+        func scrollToTop() {
+            let bar = app.navigationBars.firstMatch
+            for _ in 0..<4 {
+                bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 2))
+                    .press(forDuration: 0.05, thenDragTo: bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 12)))
+            }
+        }
+        /// Touches the middle of `element`, holds for `hold` seconds and drags 300 points up.
+        func drag(_ element: XCUIElement, hold: TimeInterval) {
+            let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            let end = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5 - 300 / max(element.frame.height, 1)))
+            start.press(forDuration: hold, thenDragTo: end)
+        }
+        func total() -> Int {
+            opened.allElementsBoundByIndex.compactMap { Int($0.label.dropFirst("Opened ".count)) }.reduce(0, +)
+        }
+        func assertNoTap(_ context: String) {
+            Thread.sleep(forTimeInterval: 1.5)
+            XCTAssertEqual(total(), 0, "\(context): no handler ran")
+        }
+        bringOnScreen(target)
+        var before = target.frame.minY
+        drag(target, hold: 0.5)
+        XCTAssertLessThan(target.frame.minY, before, "a press and drag scrolls the dashboard")
+        assertNoTap("a press and drag")
+        scrollToTop()
+        bringOnScreen(target)
+        before = target.frame.minY
+        drag(target, hold: 0.05)
+        XCTAssertLessThan(target.frame.minY, before, "a flick scrolls the dashboard")
+        assertNoTap("a flick")
+        bringOnScreen(target)
+        target.tap()
+        XCTAssertTrue(app.staticTexts["Opened 1"].appears(timeout: 10), "a tap runs the row's handler")
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertEqual(total(), 1, "a tap runs it once")
+        attach("dashboard-row-tapped")
+
+        // A long press on a row with a tooltip opens it and does not tap the row. A touch that drags first scrolls and opens none.
+        let tip = app.staticTexts["Two sections are missing."]
+        scrollToTop()
+        bringOnScreen(notes)
+        before = notes.frame.minY
+        drag(notes, hold: 0.1)
+        XCTAssertFalse(tip.exists, "a drag opens no tooltip")
+        XCTAssertLessThan(notes.frame.minY, before, "a drag on a row with a tooltip scrolls")
+        scrollToTop()
+        bringOnScreen(notes)
+        notes.press(forDuration: 1.0)
+        XCTAssertTrue(tip.appears(timeout: 5), "a long press opens the tooltip")
+        XCTAssertEqual(total(), 1, "the long press did not tap the row")
+        XCTAssertEqual(opened.count, 1, "only Follow-up 3 shows a count, so the long-pressed row was not tapped")
+        attach("dashboard-row-tooltip")
+
+        // A row is one button element that holds its texts, so VoiceOver announces it as a button.
+        XCTAssertTrue(app.buttons.containing(.staticText, identifier: "Follow-up 3").firstMatch.exists, "a tappable row is a button for VoiceOver")
+
+        // A toned button with a tooltip: a long press opens the tooltip and does not press the button. A tap presses it once.
+        func tapOutside() {
+            let dismiss = app.otherElements["PopoverDismissRegion"]
+            if dismiss.exists { dismiss.tap() } else { app.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.02)).tap() }
+        }
+        tapOutside()  // closes the row's tooltip
+        let checklist = app.buttons["Open the checklist"]
+        scrollToTop()
+        bringOnScreen(checklist)
+        let buttonTip = app.staticTexts["Shows the full checklist."]
+        checklist.press(forDuration: 1.0)
+        XCTAssertTrue(buttonTip.appears(timeout: 5), "a long press on a button opens its tooltip")
+        XCTAssertTrue(app.staticTexts["Follow-up 3"].exists, "the long press did not press the button, so the list is still shown")
+        tapOutside()
+        XCTAssertTrue(buttonTip.vanishes(timeout: 5), "a tap outside closes the tooltip")
+        bringOnScreen(checklist)
+        checklist.tap()
+        XCTAssertTrue(app.staticTexts["Release notes are a draft. Two sections are missing."].appears(timeout: 10), "a tap presses the button once and opens the detail")
     }
 
     func testEveryTabShowsSampleDataAndTheButtonsAnswer() {

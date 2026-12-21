@@ -145,7 +145,19 @@ public struct DashboardNodeView: View {
     private func tap<V: View>(_ action: String?, _ content: V) -> some View {
         Group {
             if let action {
+                #if os(iOS)
+                // A tap gesture, not a `Button`: a `Button` also runs when the finger lifts after a sideways swipe or a scroll that
+                // started on it, because the gestures of the swipe row and the tooltip around it leave it uncancelled (#1131).
+                content.contentShape(Rectangle())
+                    .onTapGesture { onAction(action) }
+                    // One button element that contains the texts, as the `Button` had. The trait on the container alone keeps the
+                    // texts inside it as texts.
+                    .accessibilityElement(children: .contain)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { onAction(action) }
+                #else
                 Button { onAction(action) } label: { content.contentShape(Rectangle()) }.buttonStyle(.plain)
+                #endif
             } else {
                 content
             }
@@ -281,17 +293,65 @@ public struct DashboardNodeView: View {
     }
 
     @ViewBuilder private var button: some View {
-        if let action = node.action {
-            Button { onAction(action) } label: {
-                HStack(spacing: 5) {
-                    if let symbol = node.symbol { Image(systemName: symbol) }
-                    Text(node.label ?? "")
-                }
-                .font(.system(size: 12 * scale))
-                .lineLimit(1)
+        if let action = node.action { DashboardActionButton(node: node, action: action, scale: scale, onAction: onAction) }
+    }
+}
+
+/// A `button` node. It is its own view so that it reads the tooltip gate of the element around it: a long press that opens the
+/// tooltip must not also press the button when the finger lifts.
+private struct DashboardActionButton: View {
+    let node: DashboardNode
+    let action: String
+    let scale: CGFloat
+    let onAction: (String) -> Void
+    @State private var clock = DashboardPressClock()
+    @Environment(\.dashboardTooltipOpen) private var tooltipOpen
+
+    var body: some View {
+        let _ = clock.open = tooltipOpen
+        Button {
+            if !clock.consumeLongPress() { onAction(action) }
+        } label: {
+            HStack(spacing: 5) {
+                if let symbol = node.symbol { Image(systemName: symbol) }
+                Text(node.label ?? "")
             }
-            .modifier(DashboardButtonStyle(tone: node.tone))
+            .font(.system(size: 12 * scale))
+            .lineLimit(1)
         }
+        .modifier(DashboardButtonStyle(tone: node.tone, clock: clock))
+    }
+}
+
+/// The press of a `button` node on the iPhone. A hold of 0.4 s is a long press: it opens the tooltip of the element around the button
+/// (through `dashboardTooltipOpen`, because the long press recogniser of the tooltip gets no touches that a `Button` has taken) and
+/// the button does not run when the finger lifts. The Mac presses the button however long the click lasts.
+@MainActor
+final class DashboardPressClock {
+    var open: (() -> Void)?
+    private var task: Task<Void, Never>?
+    private(set) var longPressed = false
+
+    func began() {
+        #if os(iOS)
+        longPressed = false
+        guard let open else { return }
+        task?.cancel()
+        task = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.longPressed = true
+            open()
+        }
+        #endif
+    }
+
+    func ended() { task?.cancel() }
+
+    /// True once, for the lift that ends a long press.
+    func consumeLongPress() -> Bool {
+        defer { longPressed = false }
+        return longPressed
     }
 }
 
@@ -300,14 +360,16 @@ public struct DashboardNodeView: View {
 /// ignores `.tint` on `.bordered`.
 private struct DashboardButtonStyle: ViewModifier {
     let tone: String?
+    var clock: DashboardPressClock?
 
     @ViewBuilder func body(content: Content) -> some View {
-        content.buttonStyle(DashboardToneButtonStyle(color: tone == nil ? Color.primary : DashboardColors.tone(tone)))
+        content.buttonStyle(DashboardToneButtonStyle(color: tone == nil ? Color.primary : DashboardColors.tone(tone), clock: clock))
     }
 }
 
 private struct DashboardToneButtonStyle: ButtonStyle {
     let color: Color
+    var clock: DashboardPressClock?
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -318,6 +380,7 @@ private struct DashboardToneButtonStyle: ButtonStyle {
             .background(RoundedRectangle(cornerRadius: 7).fill(color.opacity(configuration.isPressed ? 0.3 : 0.15)))
             .opacity(isEnabled ? 1 : 0.5)
             .contentShape(RoundedRectangle(cornerRadius: 7))
+            .onChange(of: configuration.isPressed) { _, pressed in if pressed { clock?.began() } else { clock?.ended() } }
     }
 }
 
