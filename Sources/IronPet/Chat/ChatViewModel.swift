@@ -59,6 +59,8 @@ final class ChatViewModel: ObservableObject {
     var spokenRecorder: SpokenMessageRecorder?
     /// Starts or ends voice mode, the same as its shortcut. `AppDelegate` sets it.
     var toggleSpoken: () -> Void = {}
+    /// The voice shortcut while voice mode runs: sends what was said so far, or ends voice mode when nothing was said. `AppDelegate` sets it.
+    var pressSpoken: () -> Void = {}
     /// The transcription error that offers Retry, so only that card shows the button.
     @Published private(set) var voiceRetryItem: UUID?
 

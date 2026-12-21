@@ -71,6 +71,22 @@ final class SpokenMessageRecorderTests: XCTestCase {
         await settle()
     }
 
+    func testStartedAtIsSetOnceForTheConversationAndClearedWhenItEnds() async {
+        let begin = Date(timeIntervalSince1970: 1_000)
+        recorder.now = { begin }
+        XCTAssertNil(recorder.startedAt)
+        await listen()
+        XCTAssertEqual(recorder.startedAt, begin)
+        recorder.now = { begin.addingTimeInterval(30) }
+        mic.startTalking()
+        mic.finishTalking("what changed")
+        elapse?()
+        await settle()
+        XCTAssertEqual(recorder.startedAt, begin, "a new message does not restart the clock")
+        recorder.cancel()
+        XCTAssertNil(recorder.startedAt)
+    }
+
     func testPressListensThenASilenceEndedUtteranceIsSentAsOneMessage() async {
         await listen()
         XCTAssertEqual(recorder.state, .listening)

@@ -993,8 +993,12 @@ struct ChatView: View {
         GlassGroup {
             HStack(alignment: .bottom, spacing: 8) {
                 if voiceActive {
-                    VoiceCancelButton(voice: session.voice)
-                } else if !session.spokenInChat {
+                    VoiceCancelButton(help: session.voice.phase == .transcribing ? "Cancel transcription" : "Discard recording",
+                                      action: session.voice.cancel)
+                } else if voiceModeRecorder != nil {
+                    VoiceCancelButton(help: "End voice mode (Esc)", label: "End voice mode", action: session.toggleSpoken)
+                        .accessibilityIdentifier("voice-mode-button")
+                } else {
                     Button(action: chooseFiles) { Image(systemName: SharedSymbols.attach) }
                         .buttonStyle(GlassCircleButtonStyle())
                         .help(session.sessionDevice == nil ? "Attach files" : "Files stay on this Mac: only text goes to another device's chat")
@@ -1002,7 +1006,10 @@ struct ChatView: View {
                 }
                 composerField
                 if voiceActive {
-                    VoiceStopButton(voice: session.voice)
+                    VoiceStopButton(transcribing: session.voice.phase == .transcribing, help: "Stop and transcribe",
+                                    label: "Stop recording", action: session.voice.stop)
+                } else if let recorder = voiceModeRecorder {
+                    VoiceModeStopButton(recorder: recorder, session: session)
                 } else if config.config.voice.enabled {
                     VoiceButton(session: session)
                 }
@@ -1011,13 +1018,15 @@ struct ChatView: View {
     }
 
     private var voiceActive: Bool { session.voice.phase != .idle }
+    /// The recorder while voice mode runs in the open chat. The composer then looks like a voice note recording.
+    private var voiceModeRecorder: SpokenMessageRecorder? { session.spokenInChat ? session.spokenRecorder : nil }
 
     private var composerField: some View {
         SwiftUI.Group {
             if voiceActive {
                 VoiceBar(voice: session.voice)
-            } else if session.spokenInChat, let recorder = session.spokenRecorder {
-                VoiceModeBar(recorder: recorder, trailingInset: Self.trailingInset(for: composerAction))
+            } else if let recorder = voiceModeRecorder {
+                RecorderVoiceBar(recorder: recorder)
             } else {
                 composerInput
             }
@@ -1025,7 +1034,7 @@ struct ChatView: View {
         .padding(4)
         .frame(minHeight: GlassCircleButtonStyle.size)
         .overlay(alignment: .bottomTrailing) {
-            if !voiceActive {
+            if !voiceActive, voiceModeRecorder == nil {
                 inlineSendButton
                     .padding(Self.capsuleInset)
             }
@@ -1034,7 +1043,7 @@ struct ChatView: View {
         .animation(.easeOut(duration: 0.12), value: session.isRunning)
         .chromeGlass(in: RoundedRectangle(cornerRadius: GlassCircleButtonStyle.size / 2, style: .continuous))
         .contentShape(Rectangle())
-        .onTapGesture { if !voiceActive, !session.spokenInChat { inputFocused = true } }
+        .onTapGesture { if !voiceActive, voiceModeRecorder == nil { inputFocused = true } }
         .animation(.easeOut(duration: 0.12), value: inputFocused)
     }
 

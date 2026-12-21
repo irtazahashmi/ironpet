@@ -862,8 +862,8 @@ enum PreviewRenderer {
 
     /// The composer's capsule in each of its states.
     private static func renderComposerCapsule(to dir: URL) {
-        // The composer's capsule: voice mode while the field is empty, Send once there is text, the voice bar while voice mode runs,
-        // and Stop beside End voice mode while a spoken message is answered.
+        // The composer's capsule: voice mode while the field is empty, Send once there is text. While voice mode runs the composer is the
+        // voice note bar: listening, transcribing, and waiting for the reply (which looks like listening).
         let composerConfig = ConfigStore.shared.config
         var voiceOn = composerConfig
         voiceOn.voice.enabled = true
@@ -871,14 +871,15 @@ enum PreviewRenderer {
         defer { ConfigStore.shared.usePreview(composerConfig) }
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
             for (name, typed, spoken, running) in [("empty", "", false, false), ("typed", "summarize the last commit", false, false),
-                                                   ("listening", "", true, false), ("running", "", true, true)] {
+                                                   ("listening", "", true, false), ("running", "", true, true),
+                                                   ("transcribing", "", true, false)] {
                 let session = ChatSession(restore: false)
                 if running { session.loadRunningPreview() } else { session.loadPreview(.done) }
                 let model = Self.chatModel(session)
                 model.input = typed
                 if spoken {
                     let recorder = SpokenMessageRecorder()
-                    recorder.loadPreview(state: running ? .waiting : .listening, heard: "can you check the build on main")
+                    recorder.loadPreview(state: running ? .waiting : name == "transcribing" ? .transcribing : .listening, heard: "can you check the build on main")
                     model.spokenRecorder = recorder
                     model.spokenActive = true
                     model.spokenInChat = true

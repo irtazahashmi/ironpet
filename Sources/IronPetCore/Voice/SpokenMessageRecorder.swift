@@ -16,6 +16,8 @@ package final class SpokenMessageRecorder: ObservableObject {
     @Published package private(set) var state: State = .idle
     /// The last transcribed message, for the pill.
     @Published package private(set) var heard: String?
+    /// When the conversation began, for the elapsed time in the chat. Set once per conversation, not per message, and nil when it ends.
+    @Published package private(set) var startedAt: Date?
 
     /// After something was said, the pause that ends the message. `Config.voiceMode.endPauseSeconds` in the app.
     package var endPauseSeconds: () -> TimeInterval = { ConfigStore.shared.config.voiceMode.endPauseSeconds }
@@ -160,6 +162,7 @@ package final class SpokenMessageRecorder: ObservableObject {
             }
             mic = opened
             heard = nil
+            startedAt = now()
             beginListening()
             watchQuiet()
             onStarted()
@@ -178,6 +181,7 @@ package final class SpokenMessageRecorder: ObservableObject {
         }
         endRequested = false
         heard = message
+        startedAt = now()
         state = .waiting
         turnPending = true
         watchQuiet()
@@ -343,6 +347,11 @@ package final class SpokenMessageRecorder: ObservableObject {
     package func loadPreview(state: State, heard: String? = nil) {
         self.state = state
         self.heard = heard
+        startedAt = now().addingTimeInterval(-12)
+        for index in 0..<120 {
+            idleLevels.record(index % 40 > 24 ? Float(0.25 + 0.5 * abs(sin(Double(index)))) : 0.04)
+            idleLevels.tick()
+        }
     }
 
     private func finish() {
@@ -357,6 +366,7 @@ package final class SpokenMessageRecorder: ObservableObject {
         dropClips()
         sendOnUtterance = false
         turnPending = false
+        startedAt = nil
         state = .idle
         onEnded()
     }
