@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useRelease } from "@/components/ReleaseProvider";
+import { trackEvent } from "@/lib/analytics";
 import type { Release } from "@/lib/release";
 import { site } from "@/lib/site";
 
@@ -32,8 +33,15 @@ export function Footer({ release: initialRelease }: { release: Release }) {
         </div>
         <div>
           <h2>Product</h2>
-          <a href={release.dmgUrl}>Download for Mac</a>
-          <a href={site.appStore}>iPhone app</a>
+          <a
+            href={release.dmgUrl}
+            onClick={() => trackEvent("download_click", { placement: "footer", version: release.version ?? undefined })}
+          >
+            Download for Mac
+          </a>
+          <a href={site.appStore} onClick={() => trackEvent("app_store_click", { placement: "footer" })}>
+            iPhone app
+          </a>
           <Link href="/download/">All install options</Link>
           <Link href="/docs/">Docs</Link>
         </div>
@@ -45,11 +53,18 @@ export function Footer({ release: initialRelease }: { release: Release }) {
           <Link href="/docs/benchmarks/">Benchmarks</Link>
           <Link href="/vs/openai-skydive/">vs OpenAI Skydive</Link>
           <Link href="/vs/codex-pet/">vs Codex Pet</Link>
-          <a href={site.releases}>Release notes</a>
+          <a
+            href={site.releases}
+            onClick={() => trackEvent("outbound_click", { placement: "footer", label: "release_notes" })}
+          >
+            Release notes
+          </a>
         </div>
         <div>
           <h2>Project</h2>
-          <a href={site.repo}>GitHub</a>
+          <a href={site.repo} onClick={() => trackEvent("github_click", { placement: "footer" })}>
+            GitHub
+          </a>
           <a href={site.security}>Security</a>
           <a href={site.license}>License</a>
         </div>

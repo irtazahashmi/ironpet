@@ -53,7 +53,14 @@ jobs:
 
       - name: Build
         working-directory: web
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: ${{ vars.NEXT_PUBLIC_SUPABASE_URL }}
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY }}
         run: |
+          if [[ "${NEXT_PUBLIC_SUPABASE_ANON_KEY:-}" == sb_secret_* ]]; then
+            echo "error: NEXT_PUBLIC_SUPABASE_ANON_KEY must be the publishable/anon key, not a secret key" >&2
+            exit 1
+          fi
           npm ci
           npm run build
 

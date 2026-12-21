@@ -103,7 +103,7 @@ export default async function DownloadPage() {
             Approve agent commands, chat with your pet, use voice mode and clear your Inbox away from your desk. It pairs
             with ironpet on your Mac and talks only to it, over your Wi-Fi or Tailscale.
           </p>
-          <AppStoreBadge />
+          <AppStoreBadge placement="download_page" />
           <p className="download-note">
             Pair it in <strong>Settings → Devices</strong> on your Mac. See <Link href="/docs/iphone/">iPhone</Link>.
           </p>

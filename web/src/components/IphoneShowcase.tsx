@@ -1,5 +1,6 @@
 "use client";
 
+import { trackEvent } from "@/lib/analytics";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AppStoreBadge } from "@/components/AppStoreBadge";
@@ -170,7 +171,10 @@ export function IphoneShowcase() {
             role="tab"
             aria-selected={mode === "paired"}
             className={mode === "paired" ? "is-active" : undefined}
-            onClick={() => setMode("paired")}
+            onClick={() => {
+              trackEvent("demo_interact", { demo: "iphone", item: "paired" });
+              setMode("paired");
+            }}
           >
             Paired with Mac
           </button>
@@ -179,7 +183,10 @@ export function IphoneShowcase() {
             role="tab"
             aria-selected={mode === "standalone"}
             className={mode === "standalone" ? "is-active" : undefined}
-            onClick={() => setMode("standalone")}
+            onClick={() => {
+              trackEvent("demo_interact", { demo: "iphone", item: "standalone" });
+              setMode("standalone");
+            }}
           >
             On-phone agent <span className="iphone-mode-tag">Soon</span>
           </button>

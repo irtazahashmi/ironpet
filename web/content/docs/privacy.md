@@ -80,6 +80,10 @@ Settings → Permissions lists every macOS permission ironpet can use, says what
 
 Allow shows the macOS prompt when macOS will still show it. Once you have refused, or when macOS never says "refused" (Accessibility, Screen Recording and Input Monitoring), Allow opens the matching pane in System Settings. After you change a setting there and switch back to ironpet, the row updates without a restart. Automation shows "Checked when iTerm2 is open" while iTerm2 is not running, because macOS cannot answer for an app that is closed.
 
+## Website analytics
+
+The Mac and iPhone apps send zero analytics. The `ironpet.ai` website records lightweight, cookieless usage events (page path, download and link clicks, interactive demo clicks, referrer hostname, coarse OS/device bucket, and a random per-tab session ID that clears when you close the tab) in a first-party Supabase database so we can see which pages help and how many people download the app. No cookies, IP addresses, or third-party ad trackers are used.
+
 ## Reporting a vulnerability
 
 Use GitHub's **Report a vulnerability** button on the repository's Security tab instead of a public issue.

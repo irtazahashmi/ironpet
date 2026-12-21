@@ -3,12 +3,13 @@
 import { useEffect, useRef, useState } from "react";
 import { AppStoreBadge } from "@/components/AppStoreBadge";
 import { useRelease } from "@/components/ReleaseProvider";
+import { trackEvent } from "@/lib/analytics";
 import type { Release } from "@/lib/release";
 import { site } from "@/lib/site";
 
 const sourceCommand = `git clone ${site.repo}.git\ncd ironpet\n./scripts/install.sh`;
 
-function CopyButton({ value, label }: { value: string; label: string }) {
+function CopyButton({ value, label, commandId }: { value: string; label: string; commandId: string }) {
   const [copied, setCopied] = useState(false);
   const timerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
@@ -19,6 +20,7 @@ function CopyButton({ value, label }: { value: string; label: string }) {
   async function handleCopy() {
     try {
       await navigator.clipboard.writeText(value);
+      trackEvent("copy_command", { command: commandId, placement: "install_section" });
       setCopied(true);
       clearTimeout(timerRef.current);
       timerRef.current = setTimeout(() => setCopied(false), 2000);
@@ -84,7 +86,13 @@ export function InstallSection({ release: initialRelease }: { release: Release }
           </p>
 
           <div className="install-cta-row">
-            <a className="install-primary-btn" href={release.dmgUrl}>
+            <a
+              className="install-primary-btn"
+              href={release.dmgUrl}
+              onClick={() =>
+                trackEvent("download_click", { placement: "install_section", version: release.version ?? undefined })
+              }
+            >
               <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
                 <path
                   d="M8 2v8.5M4.5 7 8 10.5 11.5 7M3 13.5h10"
@@ -125,7 +133,7 @@ export function InstallSection({ release: initialRelease }: { release: Release }
           </p>
 
           <div className="install-cta-row">
-            <AppStoreBadge height={44} />
+            <AppStoreBadge height={44} placement="install_section" />
           </div>
 
           <p className="install-note">No Mac yet? Tap Try the demo in the app to explore with sample data.</p>
@@ -160,7 +168,7 @@ export function InstallSection({ release: initialRelease }: { release: Release }
                 <span />
               </div>
               <span className="install-terminal-label">zsh · Homebrew</span>
-              <CopyButton value={site.brew} label="Homebrew command" />
+              <CopyButton value={site.brew} label="Homebrew command" commandId="homebrew" />
             </div>
             <pre>
               <code>
@@ -200,7 +208,7 @@ export function InstallSection({ release: initialRelease }: { release: Release }
                 <span />
               </div>
               <span className="install-terminal-label">zsh · Build locally</span>
-              <CopyButton value={sourceCommand} label="source install commands" />
+              <CopyButton value={sourceCommand} label="source install commands" commandId="source" />
             </div>
             <pre>
               <code>{sourceCommand}</code>

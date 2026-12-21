@@ -10,6 +10,7 @@
     "prebuild": "npm run sync-assets",
     "build": "next build",
     "start": "npx serve out",
+    "test": "node --test src/lib/analytics.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

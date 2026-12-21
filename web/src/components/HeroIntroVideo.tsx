@@ -1,5 +1,6 @@
 "use client";
 
+import { trackEvent } from "@/lib/analytics";
 import { useEffect, useRef, useState } from "react";
 
 const POSTER_TIME = 14.8;
@@ -88,7 +89,10 @@ export function HeroIntroVideo() {
           poster="/videos/intro.jpg"
           width={1920}
           height={1200}
-          onClick={togglePlay}
+          onClick={() => {
+            trackEvent("demo_interact", { demo: "hero_video", action: "toggle_play" });
+            togglePlay();
+          }}
           aria-label="ironpet desktop preview showing Ghost reading local Memory, asking before sending a reply, and asking before running a Claude Code test command"
         >
           <source src="/videos/intro.mp4" type="video/mp4" />
