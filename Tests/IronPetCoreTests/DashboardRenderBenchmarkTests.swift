@@ -9,7 +9,7 @@ import XCTest
 final class DashboardRenderBenchmarkTests: XCTestCase {
     private var root: URL!
 
-    override func setUpWithError() throws {
+    override func setUp() async throws {
         try XCTSkipUnless(ProcessInfo.processInfo.environment["IRONPET_PERF"] == "1", "set IRONPET_PERF=1 to run the benchmark")
         root = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-render-bench-\(UUID().uuidString)")
     }
