@@ -19,7 +19,7 @@ struct VoiceTranscriptRouter {
         // A short "um" survives the cleanup when its language is unknown, so a message with no real word is empty here.
         let enabled = removesFillers()
         if enabled, !TranscriptCleanup.hasWords(text) { return "" }
-        return TranscriptCleanup.cleanAutomatically(text, enabled: enabled).trimmingCharacters(in: .whitespacesAndNewlines)
+        return SpeechCleanup.clean(text: text, samples: [], removeFillers: enabled).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// The agent whose chat receives the next transcript.

@@ -363,8 +363,8 @@ package final class DesktopAgent {
     /// Drops the actions of a live request that ended before it became one, when nothing is running.
     package func discardUnrecordedActions() { if state == .idle { memoryActions = [] } }
 
-    /// Whisper writes these for silence and noise. They are never requests.
-    package static let phantoms: Set<String> = ["", "thank you", "thanks for watching", "thank you for watching", "you", "bye", "okay"]
+    /// The shared screen for spoken text, on this helper's echo guard.
+    package var speechScreen: AgentSpeechScreen { AgentSpeechScreen(echo: echo) }
 
     package init(screen: DesktopScreen, fastPath: DesktopFastPath = DesktopFastPath()) {
         self.screen = screen
@@ -702,20 +702,17 @@ package final class DesktopAgent {
     private func screenSentence(_ text: String, heardAt: Date?, path: String) -> (arrived: Date, main: DesktopMainAnswer?)? {
         speechInProgress = false
         let arrived = now()
-        // The app's own voice through the speakers is never a request, an interruption or an answer.
-        if echo.isEcho(text, from: (heardAt ?? arrived).addingTimeInterval(-DesktopEchoGuard.lag), to: arrived, path: path) { return nil }
         // An answer to the main agent's question is the one thing "okay" may be. "thank you" and "you" stay blocked: Whisper writes them for silence.
+        // The shared screen drops the app's own voice, a phantom line and a sentence with no word, which is never a request, an interruption or an answer.
         let main = state == .confirming ? nil : mainAnswer(for: text, running: state != .idle)
-        if Self.phantoms.contains(DesktopFastPath.normalize(text)), main == nil {
-            dropped(text, reason: "phantom transcript")
+        switch speechScreen.screen(text, from: (heardAt ?? arrived).addingTimeInterval(-DesktopEchoGuard.lag), to: arrived, path: path, answersQuestion: main != nil) {
+        case .keep: break
+        case .drop(.echo): return nil
+        case .drop(let reason):
+            dropped(text, reason: reason.rawValue)
             return nil
         }
         guard acceptsSentence(text) else { return nil }
-        // A filler or a sound with no word is not talking over the voice.
-        guard TranscriptCleanup.hasWords(text) else {
-            dropped(text, reason: "no words")
-            return nil
-        }
         return (arrived, main)
     }
 
@@ -770,7 +767,7 @@ package final class DesktopAgent {
             switch DesktopAnswer.verdict(text) {
             case .yes:
                 // The question may take seconds to read out, so a yes is judged against everything said since it was asked.
-                if let since = confirmingSince, echo.isEcho(text, from: since, to: arrived, path: "answer") { return .ignored }
+                if let since = confirmingSince, speechScreen.isOwnVoice(text, from: since, to: arrived, path: "answer") { return .ignored }
                 noteMidTask(arrived, "confirmed"); return .answered(true)
             case .no: noteMidTask(arrived, "declined"); return .answered(false)
             case .unclear: noteMidTask(arrived, "ignored, not a clear yes or no"); return .ignored
@@ -829,7 +826,7 @@ package final class DesktopAgent {
             recordGate(text, verdict: nil, outcome: .bypassed(reason))
             return act(on: text, arrived: screened.arrived, main: screened.main)
         }
-        let verdict = await voiceGate.verdict(text)
+        let verdict = await AgentSpeechScreen.verdict(of: voiceGate, text)
         // The helper was closed while the model ran: the sentence no longer starts or answers anything.
         guard !Task.isCancelled else { return .ignored }
         guard verdict.sends else {
@@ -870,7 +867,7 @@ package final class DesktopAgent {
     package func mainAnswer(for text: String, running: Bool = false) -> DesktopMainAnswer? {
         guard DesktopInterrupt.classify(text) == .none else { return nil }
         let normal = DesktopFastPath.normalize(text)
-        if Self.phantoms.contains(normal), normal != "okay" { return nil }
+        if AgentSpeechScreen.phantoms.contains(normal), normal != "okay" { return nil }
         let waiting = mainWaiting()
         let verdict = DesktopAnswer.verdict(text)
         if running, verdict == .unclear { return nil }
@@ -1068,8 +1065,7 @@ package final class DesktopAgent {
     private func execute(_ transcript: String) async -> DesktopAgentResult {
         // A stop that landed between start() and here is not lost.
         if stopped { return DesktopAgentResult(kind: .stopped, path: "stopped", summary: "Stopped.") }
-        let normalized = DesktopFastPath.normalize(transcript)
-        if Self.phantoms.contains(normalized) { return DesktopAgentResult(kind: .ignored, path: "ignored", summary: "Heard no request.") }
+        if AgentSpeechScreen.isPhantom(transcript) { return DesktopAgentResult(kind: .ignored, path: "ignored", summary: "Heard no request.") }
         if locked() { return Self.errorResult(path: "locked", Self.lockedMessage) }
         if let problem = screen.unavailable { return Self.errorResult(path: "error", problem) }
         // A phrase of a rule runs the rule with no model call. Without a matching rule it goes on as any request.

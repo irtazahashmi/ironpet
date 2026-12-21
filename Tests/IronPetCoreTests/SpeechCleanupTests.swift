@@ -78,6 +78,15 @@ final class SpeechCleanupTests: XCTestCase {
         XCTAssertEqual(segments.map(\.text), ["Let us move the review to Thursday afternoon."])
     }
 
+    /// A meeting chunk or a dictation that says "Okay" keeps it: only the agent paths run `AgentSpeechScreen`.
+    func testSpokenOkayThroughTheTranscriberIsKept() async throws {
+        let speech = try fixture("okay")
+        let end = Double(speech.count) / Double(rate)
+        let body = #"{"text":"Okay.","segments":[{"start":0,"end":\#(end),"text":" Okay."}]}"#
+        let segments = try await transcriber(responding: body).transcribeSegments(wav: WAV.encode(speech))
+        XCTAssertEqual(segments.map(\.text), ["Okay."])
+    }
+
     /// S5: real speech is kept in English, in German and as a single short word, with no phrase list involved.
     func testRealSpeechIsKeptInTwoLanguagesAndAsAShortWord() throws {
         for (name, text) in [("speech-en", "Let us move the review to Thursday afternoon."), ("speech-de", "Wir treffen uns am Donnerstag im Büro."),

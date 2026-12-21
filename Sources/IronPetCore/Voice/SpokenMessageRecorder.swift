@@ -35,6 +35,8 @@ package final class SpokenMessageRecorder: ObservableObject {
     package var resumeSpeech: () -> Void = {}
     /// The on-device classifier that tells a request from noise. Without a model, any real word counts as a request.
     package var voiceGate = VoiceGate()
+    /// The app's own spoken line, so it is never heard as the user.
+    package var echo: DesktopEchoGuard = .shared
     /// Called with every decision of the gate: a held reply that stopped or went on, a message that was sent or dropped. A clip that
     /// a newer one replaced reports nothing.
     package var onGateDecision: (VoiceGateDecision) -> Void = { _ in }
@@ -296,10 +298,21 @@ package final class SpokenMessageRecorder: ObservableObject {
             let text = try? await clip.text()
             let stops: Bool
             var verdict: VoiceGateVerdict?
-            if let self, let text { verdict = await voiceGate.verdict(text); stops = VoiceBargeIn.gatedStops(verdictStopsReply: verdict?.stopsReply ?? false) } else { stops = false }
+            var dropReason: AgentSpeechScreen.Reason?
+            if let self, let text {
+                if case .drop(let reason) = screen(text, from: clip.began) {
+                    dropReason = reason
+                    stops = false
+                } else {
+                    verdict = await AgentSpeechScreen.verdict(of: voiceGate, text)
+                    stops = VoiceBargeIn.gatedStops(verdictStopsReply: verdict?.stopsReply ?? false)
+                }
+            } else { stops = false }
             guard let self, current == generation, token == holdToken, holding, state == .listening else { return }
             pendingChecks -= 1
-            if let text, let verdict {
+            if let text, let dropReason {
+                onGateDecision(VoiceGateDecision(at: now(), source: .voiceMode, text: text, verdict: nil, outcome: .replyResumed, reason: dropReason.rawValue))
+            } else if let text, let verdict {
                 onGateDecision(VoiceGateDecision(at: now(), source: .voiceMode, text: text, verdict: verdict, outcome: stops ? .replyStopped : .replyResumed))
             }
             if stops {
@@ -415,13 +428,20 @@ package final class SpokenMessageRecorder: ObservableObject {
     /// The clip the next piece belongs to, started when the user starts talking.
     private func currentClip() -> StreamedClip {
         if let openClip { return openClip }
-        let clip = StreamedClip { [weak self] wav in
+        let clip = StreamedClip(began: now()) { [weak self] wav in
             guard let self else { throw CancellationError() }
             return try await self.transcribe(wav)
         }
         utterances.append(clip)
         openClip = clip
         return clip
+    }
+
+    /// The shared screen over what a clip heard, from when its audio began (with the echo lag) to now.
+    /// A sentence with no word is left to the voice gate, which logs it with its own verdict.
+    private func screen(_ text: String, from began: Date) -> AgentSpeechScreen.Outcome {
+        let outcome = AgentSpeechScreen(echo: echo).screen(text, from: began.addingTimeInterval(-DesktopEchoGuard.lag), to: now(), path: "voice mode")
+        return outcome == .drop(.noWords) ? .keep : outcome
     }
 
     private func dropClips() {
@@ -469,14 +489,20 @@ package final class SpokenMessageRecorder: ObservableObject {
             let text = parts.joined(separator: " ")
             // A held reply stops for a request and goes on otherwise. Without a held reply, only clear noise is dropped.
             let sent: Bool
-            let verdict = await voiceGate.verdict(text)
-            if wasHolding { sent = verdict.stopsReply } else { sent = verdict.sends }
+            let dropReason: AgentSpeechScreen.Reason?
+            if case .drop(let reason) = screen(text, from: clips.first?.began ?? now()) { dropReason = reason } else { dropReason = nil }
+            let verdict = dropReason == nil ? await AgentSpeechScreen.verdict(of: voiceGate, text) : VoiceGateVerdict(basis: .noWords)
+            if dropReason != nil { sent = false } else if wasHolding { sent = verdict.stopsReply } else { sent = verdict.sends }
             guard current == generation else {
                 if wasHolding { resumeSpeech() }
                 return
             }
             let outcome: VoiceGateDecision.Outcome = wasHolding ? (sent ? .replyStopped : .replyResumed) : (sent ? .sent : .dropped)
-            onGateDecision(VoiceGateDecision(at: now(), source: .voiceMode, text: text, verdict: verdict, outcome: outcome))
+            if let dropReason {
+                onGateDecision(VoiceGateDecision(at: now(), source: .voiceMode, text: text, verdict: nil, outcome: wasHolding ? .replyResumed : .dropped, reason: dropReason.rawValue))
+            } else {
+                onGateDecision(VoiceGateDecision(at: now(), source: .voiceMode, text: text, verdict: verdict, outcome: outcome))
+            }
             if wasHolding { if sent { stopSpeech() } else { resumeSpeech() } }
             // The reply used its pauses before this speech began, so no hold was open: a request still stops the reading.
             else if sent, verdict.stopsReply, isSpeaking() { stopSpeech() }

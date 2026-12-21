@@ -257,7 +257,7 @@ final class DesktopAgentController {
         answer.onMessage = { [weak self] text in
             guard let self else { return }
             // The chat's read-aloud can play while a question waits, so a yes that is part of its voice is not an answer.
-            if DesktopAnswer.isYes(text), self.agent.echo.isEcho(text, from: self.askedAt, to: Date(), path: "answer") { return self.resolve(false) }
+            if DesktopAnswer.isYes(text), self.agent.speechScreen.isOwnVoice(text, from: self.askedAt, to: Date(), path: "answer") { return self.resolve(false) }
             self.resolve(DesktopAnswer.isYes(text))
         }
         answer.onEnded = { [weak self] in self?.resolve(false) }
@@ -621,7 +621,7 @@ final class DesktopAgentController {
 
     /// The transcriber for live listening: Parakeet on this Mac, or the speech server with no other engine behind it.
     private func makeTranscriber() -> DesktopLiveTranscribing {
-        guard case .server(let baseURL, let modelName) = engine else { return LiveParakeet() }
+        guard case .server(let baseURL, let modelName) = engine else { return CleanedLiveTranscriber(LiveParakeet()) }
         let key = DesktopSpeechKey.load(picked: APIKeys.live.selectedValue(for: .desktopSpeech), voiceKey: voiceKey)
         let silence = DesktopServerTranscriber.silence(endPause: config().desktopControl.agentEndPauseSeconds)
         return DesktopServerTranscriber(silence: silence, send: { samples in

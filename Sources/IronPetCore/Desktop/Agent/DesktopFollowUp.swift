@@ -27,7 +27,7 @@ package enum DesktopInterrupt {
         let lists = DesktopInterruptWords.current
         guard !lists.isEmpty else { return .none }
         if let kind = match(tokens, lists) { return kind }
-        let cleaned = split(TranscriptCleanup.cleanAutomatically(text, enabled: true))
+        let cleaned = split(SpeechCleanup.clean(text: text, samples: [], removeFillers: true))
         if cleaned != tokens, let kind = match(cleaned, lists) { return kind }
         // "um" is a filler only in English, and a short sentence does not say which language it is, so the cleanup keeps it. In front of
         // a stop or wait word it is the filler.
@@ -285,7 +285,7 @@ package final class DesktopFollowUpListener {
             guard let heard = try? await transcriber.transcribe(samples), !ended else { return }
             // The app's own voice: forget this audio, so it is neither a sentence, an early "stop" nor a barge-in.
             if let echo, !DesktopFastPath.normalize(heard).isEmpty,
-               echo.isEcho(heard, from: now().addingTimeInterval(-audioSeconds - 0.5), to: now(), path: "follow-up") {
+               AgentSpeechScreen(echo: echo).isOwnVoice(heard, from: now().addingTimeInterval(-audioSeconds - 0.5), to: now(), path: "follow-up") {
                 reset()
                 return
             }
@@ -311,7 +311,7 @@ package final class DesktopFollowUpListener {
         let arrived = firstWords ?? now()
         reset()
         // The words may have been decoded after the voice stopped, so the last check goes by when they were first heard.
-        if let echo, echo.isEcho(sentence, from: arrived.addingTimeInterval(-DesktopEchoGuard.lag), to: now(), path: "follow-up end") { return }
+        if let echo, AgentSpeechScreen(echo: echo).isOwnVoice(sentence, from: arrived.addingTimeInterval(-DesktopEchoGuard.lag), to: now(), path: "follow-up end") { return }
         if accepts(sentence) { onSentence(sentence, arrived) }
     }
 
