@@ -158,7 +158,7 @@ export async function VsPage({
           </table>
         </div>
 
-        <div className="download-options" style={{ marginTop: 16 }}>
+        <div className="vs-pick-grid">
           <section className="option option-featured">
             <span className="option-tag">Pick ironpet if</span>
             <h2>You want a free, local companion across every agent</h2>
@@ -180,7 +180,7 @@ export async function VsPage({
           </section>
 
           {extraTitle && extraBody && (
-            <section className="option">
+            <section className="option vs-pick-full">
               <h2>{extraTitle}</h2>
               <p>{extraBody}</p>
             </section>
