@@ -18,18 +18,32 @@ export function Footer({ release: initialRelease }: { release: Release }) {
           </span>
           <p>{site.tagline}</p>
           <p className="footer-fine">Free and open source under the MIT license.</p>
-          <a
-            className="footer-badge"
-            href="https://www.opensourcealternatives.to"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <img
-              src="https://www.opensourcealternatives.to/badge-osa.svg"
-              alt="As seen on Open Source Alternatives"
-              height={28}
-            />
-          </a>
+          <div className="footer-badges">
+            <a
+              className="footer-badge"
+              href="https://www.opensourcealternatives.to"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <img
+                src="https://www.opensourcealternatives.to/badge-osa.svg"
+                alt="As seen on Open Source Alternatives"
+                height={28}
+              />
+            </a>
+            <a
+              className="footer-badge"
+              href="https://worthatap.com/apps/ironpet"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <img
+                src="https://worthatap.com/assets/badges/listed-worthatap.svg"
+                alt="Listed on Worth a Tap"
+                height={28}
+              />
+            </a>
+          </div>
         </div>
         <div>
           <h2>Product</h2>

@@ -1738,10 +1738,16 @@ kbd {
   color: var(--faint) !important;
 }
 
+.footer-badges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
 .footer-badge {
   display: inline-block;
-  margin-top: 8px;
-  justify-self: start;
 }
 
 .footer-badge img {
