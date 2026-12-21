@@ -295,6 +295,8 @@ package final class DashboardsAPI {
     private var recheck: Set<InstanceKey> = []
     /// The last tree written to the change log for each dashboard, so an identical view is not encoded and compared again.
     private var lastLogged: [String: DashboardNode] = [:]
+    /// The view each dashboard has queued for the change log and not heard back about.
+    private var loggingNow: [String: DashboardNode] = [:]
     /// The time limit for each step of an instance, and the shortest timer. Tests shorten them.
     package var stepDeadline = DashboardRuntime.stepDeadline
     package var minTimerMilliseconds = DashboardRuntime.minTimerMilliseconds
@@ -518,6 +520,7 @@ package final class DashboardsAPI {
     package func delete(_ id: String, agent: AgentID? = .default) throws {
         try store.delete(id, agent: agent)
         lastLogged[id] = nil
+        loggingNow[id] = nil
         counts[id] = nil
         hostSummaries[id] = nil
         stopWatching(id)
@@ -931,7 +934,8 @@ package final class DashboardsAPI {
             if let kept = fresh.removeValue(forKey: key), kept.changeCount == instance.changeCount, kept.epoch == epoch, Date().timeIntervalSince(kept.at) < 2 {
                 rendered = kept.rendered
             } else {
-                rendered = try await instance.render(data: store.data(key.id))
+                let saved = store.snapshot(key.id)
+                rendered = try await instance.render(data: saved.data, version: saved.version)
             }
             lastRoots[key] = rendered.root
             let confirm = instance.pendingConfirm.map { DashboardConfirm(id: $0.id, text: $0.text) }
@@ -958,9 +962,11 @@ package final class DashboardsAPI {
         instance.onChange { [weak self] in
             Task { @MainActor in self?.instanceChanged(key) }
         }
-        let data = override ?? store.data(key.id)
+        let saved = store.snapshot(key.id)
+        let data = override ?? saved.data
+        let version = override == nil ? saved.version : nil
         let task = Task { @MainActor in
-            try await instance.start(data: data)
+            try await instance.start(data: data, version: version)
             return instance
         }
         opening[key] = task
@@ -1006,7 +1012,8 @@ package final class DashboardsAPI {
             } else {
                 let at = epoch
                 let count = instance.changeCount
-                if let drawn = try? await instance.render(data: store.data(key.id)), instances[key] === instance {
+                let saved = store.snapshot(key.id)
+                if let drawn = try? await instance.render(data: saved.data, version: saved.version), instances[key] === instance {
                     rendered = drawn
                     shown = Shown(root: drawn.root, canGoBack: drawn.canGoBack, confirm: instance.pendingConfirm.map { DashboardConfirm(id: $0.id, text: $0.text) })
                     fresh[key] = Fresh(rendered: drawn, changeCount: count, epoch: at, at: Date())
@@ -1108,8 +1115,17 @@ package final class DashboardsAPI {
     /// Writes the view to the change log for the Mac's own viewers, unless it is the tree written last. Encoding a large tree costs
     /// more than comparing it.
     private func logView(_ id: String, _ root: DashboardNode) {
-        guard let log = SyncFiles.shared, lastLogged[id] != root else { return }
-        if log.dashboardView(id, root: root) { lastLogged[id] = root }
+        guard let log = SyncFiles.shared, lastLogged[id] != root, loggingNow[id] != root else { return }
+        loggingNow[id] = root
+        log.enqueueDashboardView(id, root: root) { [weak self] logged in
+            Task { @MainActor in
+                guard let self else { return }
+                // A view enqueued after this one reports for itself.
+                guard self.loggingNow[id] == root else { return }
+                self.loggingNow[id] = nil
+                if logged { self.lastLogged[id] = root }
+            }
+        }
     }
 
     /// Asks each Mac that runs a dashboard this Mac only views for its list: the numbers and approvals of those dashboards are the

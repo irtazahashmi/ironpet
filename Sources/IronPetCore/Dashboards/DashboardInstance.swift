@@ -30,6 +30,9 @@ package final class DashboardInstance: @unchecked Sendable {
     private var sandbox: DashboardRuntime.Sandbox?
     private var failureMessage: String?
     private var changeHandler: (@Sendable () -> Void)?
+    /// The version of the data in the context's `__data`, and how many times data was pushed there. Both are read from any thread.
+    private var pushedVersion: Int?
+    private var pushes = 0
 
     package let script: String
     package let allowed: Set<String>
@@ -74,6 +77,13 @@ package final class DashboardInstance: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// How many times `render` put data into the context. A render whose data version is the one already there pushes nothing.
+    package var dataPushes: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return pushes
+    }
+
     package var failure: String? {
         lock.lock()
         defer { lock.unlock() }
@@ -89,7 +99,8 @@ package final class DashboardInstance: @unchecked Sendable {
     // MARK: Entry points
 
     /// Loads the script and runs `init(ctx, cx)` once. Throws when the script does not load or `init` fails.
-    package func start(data: [String: Any]) async throws {
+    /// `version` names `data` (`DashboardStore.snapshot`), so a later `render` with the same version does not send it again.
+    package func start(data: [String: Any], version: Int? = nil) async throws {
         spawnThread()
         try await run { instance in
             let sandbox = try DashboardRuntime.Sandbox(script: instance.script, data: data, allowed: instance.allowed, host: instance.host,
@@ -97,17 +108,31 @@ package final class DashboardInstance: @unchecked Sendable {
                                                        minTimerMilliseconds: instance.minTimerMilliseconds)
             guard sandbox.isClass else { throw Failed(message: "this dashboard is not a class that extends Dashboard") }
             instance.sandbox = sandbox
+            instance.lock.lock()
+            instance.pushedVersion = version
+            instance.lock.unlock()
             _ = try instance.step { try sandbox.evaluate("__start()") }
         }
     }
 
-    /// Draws the view again with the dashboard's current saved data. The instance's fields and timers stay as they are.
-    package func render(data: [String: Any]) async throws -> DashboardRuntime.Rendered {
+    /// Draws the view again with the dashboard's current saved data. The instance's fields and timers stay as they are. `version` names
+    /// `data`: when it is the one the context already holds, the data is not encoded and parsed again. Nil always sends it, which a
+    /// render with data of its own (a screenshot's overlay) needs.
+    package func render(data: [String: Any], version: Int? = nil) async throws -> DashboardRuntime.Rendered {
         try await run { instance in
             guard let sandbox = instance.sandbox else { throw Failed(message: "the dashboard is not running") }
-            let dataText = (try? JSONSerialization.data(withJSONObject: data)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            instance.lock.lock()
+            let current = version != nil && instance.pushedVersion == version
+            instance.lock.unlock()
             let text = try instance.step {
-                _ = try sandbox.evaluate("(globalThis.__data = JSON.parse(\(DashboardRuntime.jsonStringLiteral(dataText))), 'ok')")
+                if !current {
+                    let dataText = (try? JSONSerialization.data(withJSONObject: data)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                    _ = try sandbox.evaluate("(globalThis.__data = JSON.parse(\(DashboardRuntime.jsonStringLiteral(dataText))), 'ok')")
+                    instance.lock.lock()
+                    instance.pushedVersion = version
+                    instance.pushes += 1
+                    instance.lock.unlock()
+                }
                 return try sandbox.evaluate("__render()")
             }
             return try DashboardRuntime.decodeRendered(text, logs: sandbox.logs, allowed: instance.allowed)

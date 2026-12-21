@@ -124,6 +124,7 @@ package final class DashboardStore {
         for gone in dashboards.map(\.id) where !names.contains(gone) {
             list.removeAll { $0.id == gone }
             stamps[gone] = nil
+            storageCache[gone] = nil
             problems[gone] = nil
             // A folder removed by hand must not leave approvals for a later dashboard that reuses the id.
             if approvals[gone] != nil {
@@ -146,6 +147,7 @@ package final class DashboardStore {
             }
             let storageOnly = stamps[id].map { $0[0] == stamp[0] && $0[1] == stamp[1] } ?? false
             stamps[id] = stamp
+            storageCache[id] = nil
             if storageOnly, let current = list.first(where: { $0.id == id }) {
                 if problems[id] == nil { toLog.append(current) }
                 changed.append(id)
@@ -330,7 +332,9 @@ package final class DashboardStore {
         case let object as [String: Any]:
             let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
             if data != (try? Data(contentsOf: paths.storage(id))) { try data.write(to: paths.storage(id), options: .atomic) }
+            storageCache[id] = nil
         default:
+            storageCache[id] = nil
             if FileManager.default.fileExists(atPath: paths.storage(id).path) { try FileManager.default.removeItem(at: paths.storage(id)) }
         }
     }
@@ -338,10 +342,38 @@ package final class DashboardStore {
     // MARK: Storage
 
     /// The dashboard's saved state. Empty when it has none or the file is damaged.
-    package func data(_ id: String) -> [String: Any] {
-        guard let data = try? Data(contentsOf: paths.storage(id)),
-              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [:] }
-        return object
+    package func data(_ id: String) -> [String: Any] { snapshot(id).data }
+
+    /// The saved state with a version that changes whenever `storage.json` does. The parsed state is kept per dashboard and used again
+    /// while the file's modification date and size are the ones it was read at, so a hand edit, a synced write and the store's own
+    /// writes all show up without a second read of an unchanged file.
+    package func snapshot(_ id: String) -> (data: [String: Any], version: Int) {
+        let url = paths.storage(id)
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let stamp = StorageStamp(modified: attributes?[.modificationDate] as? Date, size: attributes?[.size] as? Int)
+        if let cached = storageCache[id], cached.stamp == stamp { return (cached.data, cached.version) }
+        storageReads += 1
+        var object: [String: Any] = [:]
+        if let data = try? Data(contentsOf: url), let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] { object = parsed }
+        nextStorageVersion += 1
+        storageCache[id] = CachedStorage(stamp: stamp, data: object, version: nextStorageVersion)
+        return (object, nextStorageVersion)
+    }
+
+    /// How many times `storage.json` was read. Tests use it to see that an unchanged file is not read again.
+    package private(set) var storageReads = 0
+    private var nextStorageVersion = 0
+    private var storageCache: [String: CachedStorage] = [:]
+
+    private struct StorageStamp: Equatable {
+        var modified: Date?
+        var size: Int?
+    }
+
+    private struct CachedStorage {
+        var stamp: StorageStamp
+        var data: [String: Any]
+        var version: Int
     }
 
     /// Replaces the saved state.
@@ -353,6 +385,7 @@ package final class DashboardStore {
         guard data != (try? Data(contentsOf: paths.storage(id))) else { return }
         logMissed(id)
         try data.write(to: paths.storage(id), options: .atomic)
+        storageCache[id] = nil
         reload(force: false, write: (id, agent))
     }
 

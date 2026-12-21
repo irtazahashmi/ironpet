@@ -28,6 +28,8 @@ package final class SyncFiles: @unchecked Sendable {
 
     package let database: Database
     private let queue = DispatchQueue(label: "ironpet.sync-files", qos: .utility)
+    /// Runs `enqueueDashboardView`, one at a time, so a later view of a dashboard is never written before an earlier one.
+    private let viewQueue = DispatchQueue(label: "ironpet.sync-files.views", qos: .utility)
     private let lock = NSLock()
     /// Held while a meeting folder is read for the log and while one is removed (`removing`).
     private let removal = NSLock()
@@ -311,6 +313,19 @@ package final class SyncFiles: @unchecked Sendable {
             try SyncLog.pruneReplacedDashboards(db, id: id)
         }
     }
+
+    /// `dashboardView` on a background queue, for a caller on the main actor: encoding a tree and the SQLite write both take milliseconds.
+    /// Views run in the order they were enqueued, so the last one for a dashboard is the one that stays logged. `completion` gets the
+    /// result on the queue.
+    package func enqueueDashboardView(_ id: String, root: DashboardNode?, at date: Date = Date(), completion: (@Sendable (Bool) -> Void)? = nil) {
+        viewQueue.async { [self] in
+            let logged = dashboardView(id, root: root, at: date)
+            completion?(logged)
+        }
+    }
+
+    /// Returns when every view enqueued before this call has been written. For tests and for a shutdown.
+    package func waitForDashboardViews() { viewQueue.sync {} }
 
     /// The dashboard fields that hold the last rendered view and when it was rendered. They are written by `dashboardView`, never by
     /// the folder log, and the dashboard's files do not hold them.

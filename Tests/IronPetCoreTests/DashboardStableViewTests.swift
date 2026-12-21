@@ -68,6 +68,7 @@ final class DashboardStableViewTests: XCTestCase {
         let (api, bus) = makeAPI()
         let made = try api.create(CreateDashboardRequest(title: "Counter", script: counter))
         let first = try await api.view(made.id)
+        SyncFiles.shared?.waitForDashboardViews()
         let rows = try database.read { try SyncLog.changes($0) }.count
 
         var events = 0, signals = 0, changes = 0
@@ -86,6 +87,7 @@ final class DashboardStableViewTests: XCTestCase {
         XCTAssertEqual(signals, 0)
         XCTAssertEqual(changes, 0)
         let again = try await api.view(made.id)
+        SyncFiles.shared?.waitForDashboardViews()
         XCTAssertEqual(again.root, first.root, "the tree is the one the client has")
         XCTAssertEqual(try database.read { try SyncLog.changes($0) }.count, rows, "the change log got no new row")
 
@@ -95,6 +97,7 @@ final class DashboardStableViewTests: XCTestCase {
         XCTAssertEqual(events, 1)
         XCTAssertEqual(signals, 1)
         let changed = try await api.view(made.id)
+        SyncFiles.shared?.waitForDashboardViews()
         XCTAssertTrue(texts(try XCTUnwrap(changed.root)).contains("n=1"))
         let logged = try database.read { try SyncLog.changes($0) }.filter { $0.field == "view" }.compactMap(\.value)
         XCTAssertTrue(logged.contains { $0.contains("n=1") }, "a changed view is logged")
