@@ -7,6 +7,20 @@ package protocol DesktopLiveTranscribing: Sendable {
     func transcribe(_ samples: [Float]) async throws -> String
 }
 
+/// A live transcriber behind `SpeechCleanup`: text the audio does not support (a made-up line on silence or room noise) comes back
+/// empty, so the helper never sees it. The check is untimed, against the level of the whole clip.
+package struct CleanedLiveTranscriber: DesktopLiveTranscribing {
+    private let inner: any DesktopLiveTranscribing
+
+    package init(_ inner: any DesktopLiveTranscribing) { self.inner = inner }
+
+    package func transcribe(_ samples: [Float]) async throws -> String {
+        let text = try await inner.transcribe(samples)
+        let pcm = samples.map { Int16(max(-1, min(1, $0)) * Float(Int16.max)) }
+        return SpeechCleanup.clean(text: text, samples: pcm, removeFillers: false)
+    }
+}
+
 /// Holds the actions of a model request that started before the user was certainly done. The request runs, but each tool call waits
 /// in `wait` until the live session releases the gate. A dropped gate ends the wait with false, so those actions never run.
 // @unchecked Sendable: every field is read and written only while holding `lock`.

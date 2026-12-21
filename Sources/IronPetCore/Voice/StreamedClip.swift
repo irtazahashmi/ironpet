@@ -70,7 +70,11 @@ package final class StreamedClip {
     private let transcribe: (Data) async throws -> String
     private var pieces: [(wav: Data, task: Task<String, Error>)] = []
 
-    package init(transcribe: @escaping (Data) async throws -> String) {
+    /// When the clip's first audio came in, for judging what the clip heard against what was playing.
+    package let began: Date
+
+    package init(began: Date = Date(), transcribe: @escaping (Data) async throws -> String) {
+        self.began = began
         self.transcribe = transcribe
     }
 

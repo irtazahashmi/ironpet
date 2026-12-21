@@ -126,7 +126,7 @@ package struct DesktopFastPath {
     /// removed and nothing else changed. Nil without text, and for a sentence that sends, deletes, pays or names a password.
     package func typedText(_ transcript: String) -> String? {
         guard Self.isTypeCommand(transcript) else { return nil }
-        let cleaned = TranscriptCleanup.cleanAutomatically(transcript, enabled: removesFillers()).trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleaned = SpeechCleanup.clean(text: transcript, samples: [], removeFillers: removesFillers()).trimmingCharacters(in: .whitespacesAndNewlines)
         guard cleaned.lowercased().hasPrefix("type") else { return nil }
         var rest = Substring(cleaned.dropFirst(4))
         guard let first = rest.first, first == " " || first == ":" else { return nil }

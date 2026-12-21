@@ -55,7 +55,7 @@ package enum DesktopTriggerSafety {
             || DesktopInterrupt.classify(text, retryActive: true) != .none
             || DesktopFastPath.isAgain(text)
             || DesktopResume.isContinue(text)
-            || DesktopAgent.phantoms.contains(text)
+            || AgentSpeechScreen.isPhantom(text)
             || DesktopFastPath(appExists: { _ in true }).parse(text) != nil
         return taken ? "\"\(text)\" already means something to me, so it cannot be a trigger." : nil
     }
