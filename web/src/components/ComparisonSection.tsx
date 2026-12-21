@@ -147,8 +147,8 @@ const rows: CompareRow[] = [
     aspect: "Open source & privacy",
     ironpet: {
       tone: "yes",
-      headline: "MIT license, zero telemetry",
-      detail: "Inspect every line on GitHub. Zero analytics, and every capability is opt-in.",
+      headline: "MIT license, zero app telemetry",
+      detail: "Inspect every line on GitHub. Zero analytics in the app, and every capability is opt-in.",
     },
     skydive: {
       tone: "no",

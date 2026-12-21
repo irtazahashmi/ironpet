@@ -4,6 +4,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { useRelease } from "@/components/ReleaseProvider";
+import { trackEvent } from "@/lib/analytics";
 import type { Release } from "@/lib/release";
 import { formatStarCount } from "@/lib/releaseShared";
 import { site } from "@/lib/site";
@@ -83,6 +84,7 @@ export function Nav({ release: initialRelease }: { release: Release }) {
             rel="noopener noreferrer"
             aria-label={starAriaLabel}
             title="Star ironpet on GitHub"
+            onClick={() => trackEvent("github_click", { placement: "nav_star" })}
           >
             <svg
               className="nav-star-icon"
@@ -132,7 +134,13 @@ export function Nav({ release: initialRelease }: { release: Release }) {
             </button>
             {downloadOpen && (
               <div className="nav-dropdown">
-                <a href={release.dmgUrl}>
+                <a
+                  href={release.dmgUrl}
+                  onClick={() => {
+                    trackEvent("download_click", { placement: "nav_dropdown", version: release.version ?? undefined });
+                    setDownloadOpen(false);
+                  }}
+                >
                   <strong>Mac (Apple silicon)</strong>
                   <span>{release.version ? `IronPet ${release.version} · Direct DMG` : "Latest DMG"}</span>
                 </a>

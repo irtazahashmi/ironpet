@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import type { ReactNode } from "react";
+import { AnalyticsTracker } from "@/components/AnalyticsTracker";
 import { Footer } from "@/components/Footer";
 import { Nav } from "@/components/Nav";
 import { ReleaseProvider } from "@/components/ReleaseProvider";
@@ -29,6 +30,7 @@ export default async function RootLayout({ children }: { children: ReactNode }) 
           Skip to content
         </a>
         <ReleaseProvider initial={release}>
+          <AnalyticsTracker />
           <Nav release={release} />
           <main id="main">{children}</main>
           <Footer release={release} />

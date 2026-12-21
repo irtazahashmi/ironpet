@@ -74,10 +74,15 @@ export function RepoProofCard({
             </h2>
             <p className="oss-lede">
               Read every line, inspect every safety rule, and run ironpet completely on your own Mac. No vendor cloud,
-              no hidden analytics, and every network call documented in plain English.
+              no hidden app analytics, and every network call documented in plain English.
             </p>
             <div className="oss-actions">
-              <a className="oss-btn is-dark" href={site.repo}>
+              <a
+                className="oss-btn is-dark"
+                href={site.repo}
+                data-track-event="github_click"
+                data-track-placement="repo_proof"
+              >
                 <StarOutlineIcon size={15} />
                 <span>Star on GitHub</span>
                 {starText && (
