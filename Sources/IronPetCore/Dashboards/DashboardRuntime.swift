@@ -182,15 +182,28 @@ package enum DashboardRuntime {
 
     package static func decodeRendered(_ text: String, logs: [String], allowed: Set<String>) throws -> Rendered {
         guard text.utf8.count <= maxTreeBytes else { throw Failure(message: "the view is larger than \(maxTreeBytes / 1024) KiB") }
-        guard let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any], let tree = object["tree"] else {
+        guard let decoded = try? JSONDecoder().decode(RenderedText.self, from: Data(text.utf8)) else {
             throw Failure(message: "the view returned something that is not a component")
         }
-        let treeData = try JSONSerialization.data(withJSONObject: tree)
-        guard let root = try? JSONDecoder().decode(DashboardNode.self, from: treeData) else {
-            throw Failure(message: "the view returned something that is not a component")
+        let root = decoded.tree
+        let reported = decoded.count.flatMap { $0.isFinite ? Int($0) : nil }
+        return Rendered(root: sanitizingTooltips(verifyingTerminals(root, allowed: allowed)), count: reported, logs: logs, canGoBack: decoded.canGoBack ?? false)
+    }
+
+    /// What `__render()` returns: the tree and the two numbers beside it. A wrong type for `count` or `canGoBack` reads as absent.
+    private struct RenderedText: Decodable {
+        var tree: DashboardNode
+        var count: Double?
+        var canGoBack: Bool?
+
+        enum Keys: String, CodingKey { case tree, count, canGoBack }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: Keys.self)
+            tree = try container.decode(DashboardNode.self, forKey: .tree)
+            count = try? container.decode(Double.self, forKey: .count)
+            canGoBack = try? container.decode(Bool.self, forKey: .canGoBack)
         }
-        let reported = (object["count"] as? Double).flatMap { $0.isFinite ? Int($0) : nil }
-        return Rendered(root: sanitizingTooltips(verifyingTerminals(root, allowed: allowed)), count: reported, logs: logs, canGoBack: object["canGoBack"] as? Bool ?? false)
     }
 
     package static func clickBlocking(script: String, data: [String: Any], allowed: Set<String>, host: Host, handler: String, value: String? = nil, deadline: TimeInterval) throws -> Clicked {

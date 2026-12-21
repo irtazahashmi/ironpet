@@ -82,9 +82,10 @@ final class DashboardRenderBenchmarkTests: XCTestCase {
 
         let instance = DashboardInstance(script: script, allowed: [], host: DashboardRuntime.Host(), stepDeadline: 10, minTimerMilliseconds: 50)
         try await instance.start(data: data)
-        let rendered = try await instance.render(data: data)
+        let version = store.snapshot("bench").version
+        let rendered = try await instance.render(data: data, version: version)
 
-        let render = try await timed { _ = try await instance.render(data: data) }
+        let render = try await timed { _ = try await instance.render(data: data, version: version) }
         // A different tree each time, so the log write is never the cheap skip of an identical view.
         var flip = 0
         let logWrite = try await timed {
@@ -94,6 +95,14 @@ final class DashboardRenderBenchmarkTests: XCTestCase {
             _ = log.dashboardView("bench", root: tree)
         }
         let logSkip = try await timed { _ = log.dashboardView("bench", root: rendered.root) }
+        // What the main actor pays for a log write now: the enqueue. The encode and the write run on the log's queue.
+        let enqueue = try await timed {
+            flip += 1
+            var tree = rendered.root
+            tree.text = "queued \(flip)"
+            log.enqueueDashboardView("bench", root: tree)
+        }
+        log.waitForDashboardViews()
         let view = try await timed { _ = try await api.view("bench") }
         api.close("bench")
 
@@ -102,6 +111,7 @@ final class DashboardRenderBenchmarkTests: XCTestCase {
             PERF   DashboardInstance.render (JS + decodeRendered): \(String(format: "%.1f", render))
             PERF   SyncFiles.dashboardView, tree changed:         \(String(format: "%.1f", logWrite))
             PERF   SyncFiles.dashboardView, same tree:            \(String(format: "%.1f", logSkip))
+            PERF   enqueueDashboardView (main thread):            \(String(format: "%.1f", enqueue))
             PERF   DashboardsAPI.view (whole call):              \(String(format: "%.1f", view))
             """)
     }
