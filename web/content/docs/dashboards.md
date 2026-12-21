@@ -69,7 +69,7 @@ export default class extends Dashboard {
 }
 ```
 
-- `init(ctx, cx)` runs once each time the dashboard opens. `render(ctx)` returns the view from `this` and `ctx.data`, and runs again when you call `cx.notify()` and when the saved data changes. A data change keeps the fields and does not run `init` again.
+- `init(ctx, cx)` runs once each time the dashboard opens. `render(ctx)` returns the view from `this` and `ctx.data`, and runs again when you call `cx.notify()` and when the saved data changes. A data change keeps the fields and does not run `init` again. A `cx.notify()` that leaves the view as it was redraws nothing: the Mac window, the iPhone and a Mac that views the dashboard are told only when the view differs.
 - `cx.timer.every(ms, fn)` and `cx.timer.after(ms, fn)` run `fn(cx)`. The shortest interval is 1000 ms, and a smaller value is raised to it. A dashboard may have 50 timers.
 - `cx.spawn(async (cx) => { ... })` runs async work. Host calls such as `ironpet.run`, `ironpet.fetch` and `ironpet.inbox()` can be awaited inside it.
 - Click handlers receive `cx` too. Change fields, then call `cx.notify()`.

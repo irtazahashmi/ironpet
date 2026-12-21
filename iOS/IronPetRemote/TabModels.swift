@@ -19,6 +19,11 @@ final class EventDebouncer {
         }
     }
 
+    /// Drops the read waiting under `key`, for a caller that has just read it itself.
+    func cancel(_ key: String) {
+        pending.removeValue(forKey: key)?.cancel()
+    }
+
     func cancelAll() {
         for task in pending.values { task.cancel() }
         pending = [:]

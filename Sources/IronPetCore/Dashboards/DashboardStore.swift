@@ -33,6 +33,8 @@ package final class DashboardStore {
     }
     /// Where `dashboards.changed` is published for API clients, with the id of the dashboard.
     package weak var events: APIEventBus?
+    /// Per-dashboard signals for the pages that show one dashboard's view.
+    package let viewSignals = DashboardViewSignals()
     package let paths: DashboardPaths
     /// Problems found while reading folders, by dashboard id. Shown beside the dashboard.
     package private(set) var problems: [String: String] = [:]
@@ -164,7 +166,9 @@ package final class DashboardStore {
             changed.append(id)
         }
         list.sort { $0.id < $1.id }
+        let listChanged = Set(list.map(\.id)) != Set(dashboards.map(\.id))
         if list != dashboards { dashboards = list } else if !changed.isEmpty { changes.send() }
+        if listChanged { viewSignals.sendAll() } else { for id in changed { viewSignals.send(id) } }
         for id in changed { events?.publish(.dashboardsChanged, id: id) }
         if force || !changed.isEmpty || !toLog.isEmpty || deletesPending {
             logChanges(toLog, present: Set(names), author: { id in
@@ -398,6 +402,7 @@ package final class DashboardStore {
         approvals[id] = decision
         try writeApprovals()
         changes.send()
+        viewSignals.send(id)
         events?.publish(.dashboardsChanged, id: id)
     }
 
@@ -417,6 +422,7 @@ package final class DashboardStore {
         approvals[id] = decision
         try writeApprovals()
         changes.send()
+        viewSignals.send(id)
         events?.publish(.dashboardsChanged, id: id)
     }
 
@@ -429,6 +435,7 @@ package final class DashboardStore {
         approvals[id] = decision
         try writeApprovals()
         changes.send()
+        viewSignals.send(id)
         events?.publish(.dashboardsChanged, id: id)
     }
 
