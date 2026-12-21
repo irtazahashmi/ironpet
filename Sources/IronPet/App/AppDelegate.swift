@@ -655,6 +655,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             // A tap on the red button ends voice mode and sends nothing, like Esc. Otherwise it starts listening.
             if spoken.recorder.isActive { spoken.recorder.cancel() } else { spoken.press() }
         }
+        chatModel.pressSpoken = { [weak self] in self?.spokenMessages.press() }
         chatModel.voice.isEnabled = { [weak self] in ConfigStore.shared.config.voice.enabled && !(self?.dictation.voice.isBusy ?? false) }
         api.voice.voiceKey = voiceKey
         api.apiKeys = apiKeys

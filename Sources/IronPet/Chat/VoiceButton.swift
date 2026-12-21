@@ -1,7 +1,7 @@
 import IronPetKit
 import SwiftUI
 
-/// The dictation microphone of the chat input: it records a voice note. Voice mode has its own capsule inside the field, and
+/// The dictation microphone of the chat input: it records a voice note. Voice mode shows the same recording bar as a voice note, and
 /// the microphone is off while it runs, because both need the microphone.
 struct VoiceButton: View {
     @ObservedObject var session: ChatViewModel
