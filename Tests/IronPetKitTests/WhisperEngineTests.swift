@@ -50,15 +50,19 @@ final class WhisperEngineTests: XCTestCase {
 
 #if canImport(WhisperKit)
     func testWhisperSegmentsAreTrimmedAndCarryTheDetectedLanguage() {
-        let raw: [(start: Float, end: Float, text: String)] = [(0, 2.5, " Wir treffen uns. "), (2.5, 3, "   "), (3, 2, "Danke")]
+        let raw: [(start: Float, end: Float, text: String, noSpeechProb: Float?, avgLogprob: Float?)] = [
+            (0, 2.5, " Wir treffen uns. ", 0.25, -0.5), (2.5, 3, "   ", 0, 0), (3, 2, "Danke", nil, nil)]
         let segments = WhisperTranscriber.segments(raw, detected: .german)
         XCTAssertEqual(segments.map(\.text), ["Wir treffen uns.", "Danke"])
         XCTAssertEqual(segments.map(\.reportedLanguage), [.german, .german])
         XCTAssertEqual(segments[0].start, 0)
         XCTAssertEqual(segments[0].end, 2.5)
         XCTAssertGreaterThanOrEqual(segments[1].end, segments[1].start, "a segment never ends before it starts")
-        XCTAssertEqual(WhisperTranscriber.segments([(0, 1, "Здраво")], detected: .serbian).first?.text, "Zdravo")
-        XCTAssertEqual(WhisperTranscriber.segments([(0, 1, "Здраво")], detected: .croatian).first?.text, "Здраво", "only Serbian is converted")
+        XCTAssertEqual(segments[0].noSpeechProb, 0.25)
+        XCTAssertEqual(segments[0].avgLogprob, -0.5)
+        XCTAssertNil(segments[1].noSpeechProb)
+        XCTAssertEqual(WhisperTranscriber.segments([(0, 1, "Здраво", nil, nil)], detected: .serbian).first?.text, "Zdravo")
+        XCTAssertEqual(WhisperTranscriber.segments([(0, 1, "Здраво", nil, nil)], detected: .croatian).first?.text, "Здраво", "only Serbian is converted")
     }
 
     func testWhisperIsInTheCatalogWithItsSizeAndTheDefaultStaysParakeet() {

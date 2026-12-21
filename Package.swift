@@ -16,7 +16,7 @@ let kitSpeechDependencies: [Target.Dependency] = [
 let macDependencies: [Package.Dependency] = [
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.3"),
         // Whisper Large v3 Turbo, the second speech-to-text engine. Needs only swift-argument-parser, which resolves to a release that builds on Swift 6.1.
-        .package(url: "https://github.com/argmaxinc/WhisperKit.git", exact: "1.1.1"),
+        .package(url: "https://github.com/argmaxinc/WhisperKit.git", exact: "1.2.0"),
         // Updates itself from the release feed. A prebuilt binary framework, so it adds nothing to the Swift build time.
         // Mac app target only: IronPetCore, the iOS app and the Linux build never see it. scripts/bundle.sh copies it into the app.
         .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.9.6"),

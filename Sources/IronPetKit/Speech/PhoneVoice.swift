@@ -439,5 +439,11 @@ public enum PCMSamples {
         }
     }
 
+    public static func int16(fromPCM16 pcm: Data) -> [Int16] {
+        pcm.withUnsafeBytes { raw in
+            (0..<(raw.count / 2)).map { Int16(littleEndian: raw.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self)) }
+        }
+    }
+
     public static func floats(fromWAV wav: Data) -> [Float] { WAV.samples(of: wav).map { Float($0) / 32768 } }
 }

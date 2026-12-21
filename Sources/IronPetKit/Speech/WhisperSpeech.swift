@@ -134,18 +134,19 @@ public actor WhisperTranscriber: SpeechTranscribing {
             throw OnDeviceSpeechError.failed(error.localizedDescription)
         }
         return results.flatMap { result in
-            Self.segments(result.segments.map { ($0.start, $0.end, $0.text) }, detected: DictationLanguage(code: result.language))
+            Self.segments(result.segments.map { ($0.start, $0.end, $0.text, $0.noSpeechProb, $0.avgLogprob) }, detected: DictationLanguage(code: result.language))
         }
     }
 
     /// Turns Whisper's segments into transcript segments. Empty ones go, and Serbian that Whisper detected is written in Latin script.
-    static func segments(_ raw: [(start: Float, end: Float, text: String)], detected: DictationLanguage? = nil) -> [TimedSegment] {
+    static func segments(_ raw: [(start: Float, end: Float, text: String, noSpeechProb: Float?, avgLogprob: Float?)], detected: DictationLanguage? = nil) -> [TimedSegment] {
         raw.compactMap { piece in
             var text = piece.text.trimmingCharacters(in: .whitespacesAndNewlines)
             // Whisper writes Serbian in Cyrillic, and the app writes it in Latin script.
             if detected == .serbian { text = SerbianScript.latin(text) }
             return text.isEmpty ? nil : TimedSegment(start: Double(piece.start), end: Double(max(piece.start, piece.end)), text: text,
-                                                  reportedLanguage: detected)
+                                                  noSpeechProb: piece.noSpeechProb.map(Double.init),
+                                                  avgLogprob: piece.avgLogprob.map(Double.init), reportedLanguage: detected)
         }
     }
 

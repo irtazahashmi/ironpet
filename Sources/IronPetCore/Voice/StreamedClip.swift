@@ -37,12 +37,12 @@ package struct PieceCutter {
         var best: (start: Int, rms: Double)?
         var start = from
         while start + size <= pending.count {
-            let level = SegmentFilter.rms(pending[start..<start + size])
+            let level = SpeechCleanup.rms(pending[start..<start + size])
             if best == nil || level < best!.rms { best = (start, level) }
             start += stride
         }
         guard let best else { return nil }
-        let overall = SegmentFilter.rms(pending[...])
+        let overall = SpeechCleanup.rms(pending[...])
         let forced = Double(pending.count) / rate >= Self.maxPiece
         guard forced || best.rms < overall * Self.quietShare else { return nil }
         let cut = best.start + size / 2

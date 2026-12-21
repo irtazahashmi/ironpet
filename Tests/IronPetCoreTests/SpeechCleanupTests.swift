@@ -5,7 +5,7 @@ import XCTest
 @testable import IronPetCore
 @testable import IronPetKit
 
-final class SegmentFilterTests: XCTestCase {
+final class SpeechCleanupTests: XCTestCase {
     private let rate = WAV.sampleRate
 
     private func noise(_ seconds: Double, amplitude: Int16) -> [Int16] {
@@ -13,13 +13,15 @@ final class SegmentFilterTests: XCTestCase {
         return (0..<Int(seconds * Double(rate))).map { _ in Int16.random(in: -amplitude...amplitude, using: &generator) }
     }
 
-    /// "Thank you." from `say`, converted to 16 kHz mono (Tests/IronPetTests/Fixtures).
-    private func spokenThankYou() throws -> [Int16] {
-        let url = try XCTUnwrap(Bundle.module.url(forResource: "thank-you", withExtension: "wav", subdirectory: "Fixtures"))
+    /// A `say` recording converted to 16 kHz mono (Tests/IronPetCoreTests/Fixtures).
+    private func fixture(_ name: String) throws -> [Int16] {
+        let url = try XCTUnwrap(Bundle.module.url(forResource: name, withExtension: "wav", subdirectory: "Fixtures"))
         let samples = WAV.samples(of: try Data(contentsOf: url))
         XCTAssertGreaterThan(samples.count, rate / 2)
         return samples
     }
+
+    private func spokenThankYou() throws -> [Int16] { try fixture("thank-you") }
 
     private func transcriber(responding body: String) -> Transcriber {
         StubProtocol.respond = { _ in (200, Data(body.utf8), nil) }
@@ -50,12 +52,62 @@ final class SegmentFilterTests: XCTestCase {
         XCTAssertEqual(segments.first?.start, spokenStart)
     }
 
-    func testQuietStockPhraseIsDroppedButQuietRealSentenceIsKept() {
-        let quiet = noise(5, amplitude: 400) // RMS about 230
-        let stock = TimedSegment(start: 0, end: 5, text: "Thank you.")
-        let sentence = TimedSegment(start: 0, end: 5, text: "Let us move the review to Thursday.")
-        XCTAssertFalse(SegmentFilter.keep(stock, samples: quiet))
-        XCTAssertTrue(SegmentFilter.keep(sentence, samples: quiet))
+    /// S1: the reported line. English speech, then 20 s of room noise, and the server invents a Spanish sign-off over the noise.
+    func testMadeUpSegmentOverRoomNoiseIsDropped() async throws {
+        let speech = try fixture("speech-en")
+        let seconds = Double(speech.count) / Double(rate)
+        let audio = speech + noise(20, amplitude: 600)
+        let body = """
+        {"text":"x","segments":[{"start":0,"end":\(seconds),"text":" Let us move the review to Thursday afternoon."},
+        {"start":\(seconds),"end":\(seconds + 20),"text":" Gracias por ver el video."}]}
+        """
+        let segments = try await transcriber(responding: body).transcribeSegments(wav: WAV.encode(audio))
+        XCTAssertEqual(segments.map(\.text), ["Let us move the review to Thursday afternoon."])
+    }
+
+    /// S2: the same with digital silence as the tail.
+    func testMadeUpSegmentOverDigitalSilenceIsDropped() async throws {
+        let speech = try fixture("speech-en")
+        let seconds = Double(speech.count) / Double(rate)
+        let audio = speech + [Int16](repeating: 0, count: 20 * rate)
+        let body = """
+        {"text":"x","segments":[{"start":0,"end":\(seconds),"text":" Let us move the review to Thursday afternoon."},
+        {"start":\(seconds),"end":\(seconds + 20),"text":" Gracias por ver el video."}]}
+        """
+        let segments = try await transcriber(responding: body).transcribeSegments(wav: WAV.encode(audio))
+        XCTAssertEqual(segments.map(\.text), ["Let us move the review to Thursday afternoon."])
+    }
+
+    /// S5: real speech is kept in English, in German and as a single short word, with no phrase list involved.
+    func testRealSpeechIsKeptInTwoLanguagesAndAsAShortWord() throws {
+        for (name, text) in [("speech-en", "Let us move the review to Thursday afternoon."), ("speech-de", "Wir treffen uns am Donnerstag im Büro."),
+                             ("okay", "Okay."), ("thank-you", "Thank you.")] {
+            let speech = try fixture(name)
+            let segment = TimedSegment(start: 0, end: Double(speech.count) / Double(rate), text: text)
+            XCTAssertEqual(SpeechCleanup.clean([segment], samples: speech, removeFillers: true).map(\.text), [text], name)
+            // The same speech inside a quiet room is kept too.
+            let room = noise(10, amplitude: 60) + speech + noise(10, amplitude: 60)
+            let placed = TimedSegment(start: 10, end: 10 + segment.end, text: text)
+            XCTAssertEqual(SpeechCleanup.clean([placed], samples: room, removeFillers: true).map(\.text), [text], name + " in a room")
+        }
+    }
+
+    /// S3: Whisper's own rule needs both scores. A high no-speech score alone does not drop a confident segment.
+    func testWhisperRuleNeedsBothScores() {
+        let loud = noise(3, amplitude: 5000)
+        func kept(_ noSpeech: Double, _ logprob: Double) -> Bool {
+            !SpeechCleanup.clean([TimedSegment(start: 0, end: 3, text: "Words.", noSpeechProb: noSpeech, avgLogprob: logprob)],
+                                 samples: loud, removeFillers: false).isEmpty
+        }
+        XCTAssertFalse(kept(0.9, -1.4))
+        XCTAssertTrue(kept(0.9, -0.2))
+        XCTAssertTrue(kept(0.1, -1.4))
+    }
+
+    func testTextEntryJudgesTheWholeClip() {
+        XCTAssertEqual(SpeechCleanup.clean(text: " Gracias por ver el video. ", samples: [Int16](repeating: 0, count: rate), removeFillers: true), "")
+        XCTAssertEqual(SpeechCleanup.clean(text: "Um, so I think uh we should go", samples: noise(1, amplitude: 5000), removeFillers: false), "Um, so I think uh we should go")
+        XCTAssertEqual(SpeechCleanup.clean(text: "Hello there.", samples: [], removeFillers: true), "Hello there.")
     }
 
     func testServerNoSpeechProbabilityDropsLowConfidenceSegments() async throws {
@@ -121,7 +173,7 @@ final class SegmentFilterTests: XCTestCase {
         XCTAssertEqual(b, "")
     }
 
-    func testNonWAVAudioIsTranscribedUnfiltered() async throws {
+    func testNonWAVAudioIsTranscribedWithoutSamples() async throws {
         let text = try await transcriber(responding: #"{"text":"Thank you."}"#)
             .transcribe(audio: Data("OggS-not-a-wav".utf8), filename: "v.ogg", mime: "audio/ogg")
         XCTAssertEqual(text, "Thank you.")
