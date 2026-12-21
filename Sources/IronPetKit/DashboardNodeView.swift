@@ -52,6 +52,19 @@ public extension EnvironmentValues {
     }
 }
 
+private struct DashboardLazyListsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+public extension EnvironmentValues {
+    /// True inside a page's `ScrollView`: a `list` then builds only the rows in view. Elsewhere (a picture renderer, a measuring
+    /// host) a lazy stack has no viewport and sizes wrong, so a list stays eager.
+    var dashboardLazyLists: Bool {
+        get { self[DashboardLazyListsKey.self] }
+        set { self[DashboardLazyListsKey.self] = newValue }
+    }
+}
+
 private struct DashboardTerminalKey: EnvironmentKey {
     static let defaultValue: ((DashboardNode) -> AnyView)? = nil
 }
@@ -67,15 +80,27 @@ public extension EnvironmentValues {
 
 /// Draws a dashboard's view tree with native SwiftUI components. The Mac window and the iPhone app both use it, so a dashboard
 /// looks the same in both. `onAction` gets the id of the handler a click should run.
-public struct DashboardNodeView: View {
+public struct DashboardNodeView: View, Equatable {
     public let node: DashboardNode
     public let scale: CGFloat
+    /// True for the top-level view of a page inside a `ScrollView`: a `column` then builds its children when they scroll into view.
+    /// A nested column stays eager, because a lazy stack inside a non-lazy parent gains nothing.
+    public let lazyColumn: Bool
     public let onAction: (String) -> Void
+    @Environment(\.dashboardLazyLists) private var lazyLists
 
-    public init(node: DashboardNode, scale: CGFloat = 1, onAction: @escaping (String) -> Void) {
+    public init(node: DashboardNode, scale: CGFloat = 1, lazyColumn: Bool = false, onAction: @escaping (String) -> Void) {
         self.node = node
         self.scale = scale
+        self.lazyColumn = lazyColumn
         self.onAction = onAction
+    }
+
+    /// Two views are equal when they draw the same node at the same scale. `onAction` is left out: it only forwards an id to the
+    /// host, so a new closure with the same node draws the same thing. SwiftUI skips the body of an unchanged subtree. A new stored
+    /// property that changes what is drawn must be compared here too.
+    public static func == (lhs: DashboardNodeView, rhs: DashboardNodeView) -> Bool {
+        lhs.scale == rhs.scale && lhs.lazyColumn == rhs.lazyColumn && lhs.node == rhs.node
     }
 
     public var body: some View {
@@ -89,7 +114,7 @@ public struct DashboardNodeView: View {
     @ViewBuilder private var content: some View {
         switch node.type {
         case "column":
-            DashboardFlex(node: node, direction: .column, scale: scale, onAction: onAction)
+            DashboardFlex(node: node, direction: .column, scale: scale, lazy: lazyColumn, onAction: onAction)
         case "row":
             // Side by side when they fit, stacked when they do not (a phone).
             ViewThatFits(in: .horizontal) {
@@ -137,8 +162,8 @@ public struct DashboardNodeView: View {
 
     /// The children that draw in the page. A `sheet` child draws nothing there, so it takes no spacing; see `DashboardSheets`.
     private var children: some View {
-        ForEach(Array(kids.enumerated()).filter { $0.element.type != "sheet" }, id: \.offset) { _, child in
-            DashboardNodeView(node: child, scale: scale, onAction: onAction)
+        ForEach(DashboardNodeIDs.identified(kids) { $0.type != "sheet" }) { entry in
+            DashboardNodeView(node: entry.node, scale: scale, onAction: onAction).equatable()
         }
     }
 
@@ -273,11 +298,19 @@ public struct DashboardNodeView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    @ViewBuilder private var listRows: some View {
+        ForEach(DashboardNodeIDs.identified(kids)) { entry in
+            if entry.index > 0 { Divider() }
+            itemRow(entry.node, itemContent(entry.node))
+        }
+    }
+
     private var list: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(kids.enumerated()), id: \.offset) { index, item in
-                if index > 0 { Divider() }
-                itemRow(item, itemContent(item))
+        Group {
+            if lazyLists {
+                LazyVStack(spacing: 0) { listRows }
+            } else {
+                VStack(spacing: 0) { listRows }
             }
         }
         .background(RoundedRectangle(cornerRadius: 10).fill(SharedTheme.card))
@@ -428,8 +461,8 @@ public struct DashboardSheet: View {
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array((node.children ?? []).enumerated()), id: \.offset) { _, child in
-                        DashboardNodeView(node: child, scale: scale, onAction: onAction)
+                    ForEach(DashboardNodeIDs.identified(node.children ?? [])) { entry in
+                        DashboardNodeView(node: entry.node, scale: scale, onAction: onAction).equatable()
                     }
                 }
                 .padding(16)
@@ -439,8 +472,8 @@ public struct DashboardSheet: View {
                 Divider()
                 HStack(spacing: 8) {
                     Spacer(minLength: 0)
-                    ForEach(Array(footer.enumerated()), id: \.offset) { _, child in
-                        DashboardNodeView(node: child, scale: scale, onAction: onAction)
+                    ForEach(DashboardNodeIDs.identified(footer)) { entry in
+                        DashboardNodeView(node: entry.node, scale: scale, onAction: onAction).equatable()
                     }
                 }
                 .padding(.horizontal, 16).padding(.vertical, 12)
@@ -585,18 +618,25 @@ struct DashboardFlex: View {
     let node: DashboardNode
     let direction: Direction
     let scale: CGFloat
+    var lazy = false
     let onAction: (String) -> Void
 
-    var body: some View {
+    @ViewBuilder var body: some View {
         switch direction {
         case .row: HStack(alignment: .top, spacing: 10) { items }
-        case .column: VStack(alignment: .leading, spacing: 12) { items }
+        case .column:
+            if lazy {
+                LazyVStack(alignment: .leading, spacing: 12) { items }
+            } else {
+                VStack(alignment: .leading, spacing: 12) { items }
+            }
         }
     }
 
     private var items: some View {
         // A `sheet` is out of flow, like a CSS `position: fixed` box: no item, so no gap. `DashboardSheets` attaches it.
-        ForEach(Array((node.children ?? []).enumerated()).filter { $0.element.type != "sheet" }, id: \.offset) { _, child in
+        ForEach(DashboardNodeIDs.identified(node.children ?? []) { $0.type != "sheet" }) { entry in
+            let child = entry.node
             if child.type == "spacer" {
                 Spacer(minLength: 0)
             } else if grows(child) {
@@ -616,8 +656,8 @@ struct DashboardFlex: View {
         child.grow ?? (direction == .row && child.type == "stat")
     }
 
-    private func view(_ child: DashboardNode) -> DashboardNodeView {
-        DashboardNodeView(node: child, scale: scale, onAction: onAction)
+    private func view(_ child: DashboardNode) -> EquatableView<DashboardNodeView> {
+        DashboardNodeView(node: child, scale: scale, onAction: onAction).equatable()
     }
 }
 
@@ -628,8 +668,8 @@ struct DashboardSheets: View {
     let onAction: (String) -> Void
 
     var body: some View {
-        ForEach(Array(nodes.enumerated()).filter { $0.element.type == "sheet" }, id: \.offset) { _, child in
-            DashboardSheet(node: child, scale: scale, onAction: onAction)
+        ForEach(DashboardNodeIDs.identified(nodes) { $0.type == "sheet" }) { entry in
+            DashboardSheet(node: entry.node, scale: scale, onAction: onAction)
         }
     }
 }

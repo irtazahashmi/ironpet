@@ -7,6 +7,8 @@ import Foundation
 /// `chart`, `button`, `divider`, `markdown`, `web`, `terminal`, `textfield`, `search`, `sheet`, `image`, `progress`, `toggle`, `picker`, `datepicker`, `stepper`, `slider`. A client draws the types it knows and skips the rest, so a newer Mac can add one.
 public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var type: String
+    /// The identity of this node among its siblings, set by the script's `key` option. A client keeps a node's state with its key when siblings are inserted or removed before it. Nil means the position is the identity. An older client ignores the key.
+    public var key: String?
     /// The content of a `text`, the markdown source of a `markdown`, or the title of a `card`, `chart`, `item` or `sheet`.
     public var text: String?
     /// `title`, `heading`, `caption` or `code` for a `text`.
@@ -82,7 +84,8 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
                 url: String? = nil, path: String? = nil, fraction: Double? = nil,
                 actions: [DashboardItemAction]? = nil, options: [String]? = nil, min: Double? = nil, max: Double? = nil, step: Double? = nil,
                 tooltip: DashboardNode? = nil, tooltips: [DashboardNode?]? = nil, lines: Int? = nil, footer: [DashboardNode]? = nil,
-                check: DashboardItemCheck? = nil) {
+                check: DashboardItemCheck? = nil, key: String? = nil) {
+        self.key = key
         self.lines = lines; self.footer = footer
         self.check = check
         self.tooltip = tooltip.map(DashboardNodeBox.init); self.tooltips = tooltips

@@ -689,6 +689,7 @@ package enum DashboardRuntime {
             // One tooltip per entry, with null where an entry has none. Left out when none of them has one.
             const __tooltips = (list) => list.some(t => t !== undefined && t !== null) ? list.map(t => t === undefined ? null : t) : undefined;
             const __kids = (children) => (Array.isArray(children) ? children : [children]).filter(c => c !== undefined && c !== null && c !== false);
+            const __key = (o) => (o !== null && typeof o === "object" && (typeof o.key === "string" || (typeof o.key === "number" && isFinite(o.key)))) ? String(o.key) : undefined;
             const __grow = (o) => (o && (o.grow === true || o.grow === false)) ? o.grow : undefined;
             // The change and submit handlers of an input get the text first and `cx` second. A click handler gets only `cx`, so
             // `__click` calls every handler as `fn(cx, value)` and this wrapper turns the arguments around. A class dashboard keeps
@@ -766,7 +767,7 @@ package enum DashboardRuntime {
             globalThis.Text = (text, o) => ({ type: "text", grow: __grow(o), text: String(text), style: __str(o && o.style), tone: __str(o && o.tone), tooltip: __tooltip(o && o.tooltip) });
             globalThis.Heading = (text) => ({ type: "text", text: String(text), style: "heading" });
             globalThis.Stat = (o) => ({ type: "stat", grow: __grow(o), label: __str(o.label), value: __str(o.value), caption: __str(o.caption), tone: __str(o.tone), tooltip: __tooltip(o.tooltip) });
-            globalThis.List = (items) => ({ type: "list", children: (items || []).map(i => ({ type: "item", text: __str(i.title), caption: __str(i.caption), badge: __str(i.badge), tone: __str(i.tone), symbol: __str(i.symbol), action: __action(i.onClick), actions: __itemActions(i.actions), check: __itemCheck(i.check), tooltip: __tooltip(i.tooltip) })) });
+            globalThis.List = (items) => ({ type: "list", children: (items || []).map(i => ({ type: "item", text: __str(i.title), caption: __str(i.caption), badge: __str(i.badge), tone: __str(i.tone), symbol: __str(i.symbol), action: __action(i.onClick), actions: __itemActions(i.actions), check: __itemCheck(i.check), tooltip: __tooltip(i.tooltip), key: __key(i) })) });
             globalThis.Table = (o) => {
               const rows = o.rows || [];
               return { type: "table", grow: __grow(o), columns: (o.columns || []).map(String), rows: rows.map(r => r.map(String)),
@@ -837,6 +838,19 @@ package enum DashboardRuntime {
             };
             globalThis.Divider = () => ({ type: "divider" });
             globalThis.Spacer = () => ({ type: "spacer" });
+            // An optional `key` on a component is its identity among its siblings. A client keeps a row's state (a text field's text and
+            // focus) with its key when rows are inserted above it. A key that is not a string or a number is dropped.
+            for (const name of ["Column", "Row", "Card", "Text", "Stat", "Table", "Chart", "Button", "TextField", "Search", "Markdown", "Web", "Terminal", "Image", "Progress", "Toggle", "Picker", "DatePicker", "Stepper", "Slider"]) {
+              const build = globalThis[name];
+              if (typeof build !== "function") continue;
+              const optionsAt = (name === "Column" || name === "Row" || name === "Text") ? 1 : 0;
+              globalThis[name] = (...args) => {
+                const node = build(...args);
+                const key = __key(args[optionsAt]);
+                if (key !== undefined && node !== null && typeof node === "object") node.key = key;
+                return node;
+              };
+            }
             globalThis.Dashboard = class Dashboard {
               init(ctx, cx) {}
               render(ctx) { return Column([]); }

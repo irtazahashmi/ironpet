@@ -246,7 +246,8 @@ final class DemoModeUITests: XCTestCase {
         before = notes.frame.minY
         drag(notes, hold: 0.1)
         XCTAssertFalse(tip.exists, "a drag opens no tooltip")
-        XCTAssertLessThan(notes.frame.minY, before, "a drag on a row with a tooltip scrolls")
+        // A row scrolled far off screen leaves a lazy list, so it may no longer exist.
+        XCTAssertTrue(!notes.exists || notes.frame.minY < before, "a drag on a row with a tooltip scrolls")
         scrollToTop()
         bringOnScreen(notes)
         notes.press(forDuration: 1.0)
