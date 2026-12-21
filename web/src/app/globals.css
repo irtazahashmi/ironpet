@@ -6531,8 +6531,25 @@ kbd {
   color: var(--ink);
 }
 
+.vs-pick-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+  margin-top: 16px;
+}
+
+.vs-pick-grid .option {
+  align-content: start;
+}
+
+.vs-pick-full {
+  grid-column: 1 / -1;
+}
+
 @media (max-width: 900px) {
-  .compare-pillars {
+  .compare-pillars,
+  .vs-pick-grid {
     grid-template-columns: 1fr;
   }
 

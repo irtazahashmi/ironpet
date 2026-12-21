@@ -308,7 +308,9 @@ export function ComparisonSection() {
 
       <p className="compare-footnote">
         Already have a Codex pet you love? Drop your <code>.codex-pet.zip</code> or <code>~/.codex/pets</code> folder
-        into ironpet and bring it right along.
+        into ironpet and bring it right along. Read the full breakdown:{" "}
+        <a href="/vs/openai-skydive/">ironpet vs OpenAI Skydive</a> ·{" "}
+        <a href="/vs/codex-pet/">ironpet vs Codex Pet</a>.
       </p>
     </div>
   );
