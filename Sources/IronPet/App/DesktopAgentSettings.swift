@@ -9,12 +9,13 @@ struct DesktopAgentSettings: View {
     @ObservedObject private var store = SettingsAPI.live
     @ObservedObject private var voiceModels = OnDeviceVoiceModels.shared
     @ObservedObject private var keys = APIKeys.live
+    @ObservedObject private var wake = WakeWordController.shared.listener
 
     private var control: Config.DesktopControl { store.config.desktopControl }
     private var engine: DesktopSTT.Engine { DesktopSTT.engine(for: control) }
 
     /// The text under the Desktop agent section.
-    static let footer = "Press the shortcut, say what to do on screen, and the agent does it in the front window. The microphone stays open until the shortcut, Esc twice or the x. ironpet transcribes on this Mac as you speak, and sends each finished sentence to the agent after the end of message pause, which applies to every request. The model is an Anthropic or OpenAI key from the API key list (with none selected it uses the built-in agent's key), or the ChatGPT plan through the Codex CLI. Leave the model name blank for the default. It asks in a pill before anything that sends, deletes, pays or types a password: say yes or click Yes, and anything else cancels. It never speaks; answers and questions show beside the pet. The companion beside the pet is a flame, star or heart, and flies to where the agent clicks and types. Drag the flame, when no task runs, to give it its own resting spot. Moving the mouse or pressing a key pauses it, the shortcut resumes it, and the shortcut, Esc twice or the x on the helper stops it. It can press the Mac's own keys too: volume, brightness, media, Spotlight and Mission Control."
+    static let footer = "Press the shortcut, or say \"Hey\" and the companion's name if that is on, and say what to do on screen. Words right after the phrase are the first request. The agent does it in the front window. While the phrase is on the microphone stays open waiting for it, so the macOS microphone indicator is on, and the phrase is found on this Mac with the on-device speech model. The microphone stays open until the shortcut, Esc twice or the x. ironpet transcribes on this Mac as you speak, and sends each finished sentence to the agent after the end of message pause, which applies to every request. The model is an Anthropic or OpenAI key from the API key list (with none selected it uses the built-in agent's key), or the ChatGPT plan through the Codex CLI. Leave the model name blank for the default. It asks in a pill before anything that sends, deletes, pays or types a password: say yes or click Yes, and anything else cancels. It never speaks; answers and questions show beside the pet. The companion beside the pet is a flame, star or heart, and flies to where the agent clicks and types. Drag the flame, when no task runs, to give it its own resting spot. Moving the mouse or pressing a key pauses it, the shortcut resumes it, and the shortcut, Esc twice or the x on the helper stops it. It can press the Mac's own keys too: volume, brightness, media, Spotlight and Mission Control."
 
     private func update(_ change: @escaping (inout Config.DesktopControl) -> Void) { store.update { change(&$0.desktopControl) } }
 
@@ -76,6 +77,21 @@ struct DesktopAgentSettings: View {
     private var agentSection: some View {
         Section {
             ShortcutLink(title: "Desktop agent shortcut", id: "desktopAgent", model: model)
+            Toggle("Start by saying \"Hey \(control.companion.displayName)\"",
+                   isOn: Binding(get: { control.wakeWord }, set: { on in update { $0.wakeWord = on } }))
+                .disabled(!store.config.voice.enabled)
+            if control.wakeWord, let line = wake.status.summary(petName: store.config.voiceWakeName, desktopName: store.config.desktopWakeName) {
+                HStack {
+                    Text(line).font(.caption).foregroundStyle(wake.status.isUnavailable ? .orange : .secondary)
+                    if wake.status.isUnavailable {
+                        Button("Try again") { WakeWordController.shared.listener.retry() }
+                    }
+                }
+            }
+            if control.wakeWord, WakePhrase.collides(petName: store.config.voiceWakeName, desktopName: control.companion.displayName) {
+                Text("\(control.companion.displayName) sounds like \(store.config.pet.name), so \"Hey \(control.companion.displayName)\" starts voice mode, not the desktop agent. Rename the pet to change that.")
+                    .font(.caption).foregroundStyle(.orange)
+            }
             Picker("Model", selection: Binding(get: { control.agentProvider }, set: { provider in
                 update { $0.agentProvider = provider; $0.agentModel = "" }
             })) {

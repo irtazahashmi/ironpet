@@ -883,6 +883,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let wake = WakeWordController.shared
         wake.attach(to: controller, quietReason: { [weak controller] in controller?.quietReason() },
                     desktopModeOn: { [weak self] in self?.desktopAgent?.isModeOn == true })
+        wake.onDesktopWake = { [weak self] firstRequest in self?.desktopAgent?.wake(firstRequest: firstRequest) ?? false }
         wake.onBackToWaiting = { [weak self] in
             let name = ConfigStore.shared.config.pet.name
             self?.announcer.automation(AutomationNotice(id: "voice-wake-word", symbol: "ear.fill", tint: .info,
@@ -891,7 +892,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return controller
     }
 
-    /// Opens or closes the microphone that waits for "Hey <pet name>" to follow `voiceMode.wakeWord`.
+    /// Opens or closes the microphone that waits for "Hey <pet name>" or "Hey <companion>", to follow `voiceMode.wakeWord` and
+    /// `desktopControl.wakeWord`.
     private func syncWakeWord() {
         _ = spokenMessages
         WakeWordController.shared.apply(config.config)

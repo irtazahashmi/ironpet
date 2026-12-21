@@ -18,8 +18,47 @@ package enum WakePhrase {
     /// What a speech model writes for "hey", including the short forms it picks when the greeting is quick or soft.
     private static let greetings: Set<String> = ["hey", "hay", "hi", "a", "ay", "heh"]
 
+    /// Which conversation a phrase starts: the pet's voice mode, or the desktop helper's mode.
+    package enum Target: Equatable {
+        case voice, desktop
+    }
+
+    package struct Hit: Equatable {
+        package var target: Target
+        /// What followed the phrase, or "".
+        package var rest: String
+    }
+
     package static func match(_ heard: String, petName: String) -> Match? {
-        let name = words(in: petName).map(\.text)
+        match(heard, name: petName)
+    }
+
+    /// Finds "Hey <name>" at the start of `heard`. `petName` and `desktopName` are the phrases that are on, nil for one that is off.
+    /// When the two names match each other in either direction the desktop phrase is ignored, since one utterance could not tell them
+    /// apart. Otherwise the phrase with more words is checked first, so "Hey Flame Thrower" is not taken for "Hey Flame".
+    package static func detect(_ heard: String, petName: String?, desktopName: String?) -> Hit? {
+        var phrases: [(target: Target, name: String)] = []
+        if let petName { phrases.append((.voice, petName)) }
+        if let desktopName, !collides(petName: petName, desktopName: desktopName) { phrases.append((.desktop, desktopName)) }
+        let ordered = phrases.enumerated().sorted { a, b in
+            let (x, y) = (words(in: a.element.name).count, words(in: b.element.name).count)
+            return x != y ? x > y : a.offset < b.offset
+        }
+        for (_, phrase) in ordered {
+            if let hit = match(heard, name: phrase.name) { return Hit(target: phrase.target, rest: hit.rest) }
+        }
+        return nil
+    }
+
+    /// Whether saying one of the two names would also match the other. Settings shows a caption for it, and `detect` lets voice mode win.
+    package static func collides(petName: String?, desktopName: String?) -> Bool {
+        guard let petName, let desktopName,
+              !words(in: petName).isEmpty, !words(in: desktopName).isEmpty else { return false }
+        return match("Hey \(desktopName)", name: petName) != nil || match("Hey \(petName)", name: desktopName) != nil
+    }
+
+    package static func match(_ heard: String, name: String) -> Match? {
+        let name = words(in: name).map(\.text)
         guard !name.isEmpty else { return nil }
         let spoken = words(in: heard)
         guard spoken.count >= 1 + name.count, greetings.contains(spoken[0].text) else { return nil }
@@ -118,5 +157,18 @@ package enum WakePhrase {
             previous = row
         }
         return previous[b.count]
+    }
+}
+
+extension Config {
+    /// The pet's name when "Hey <pet name>" is on, or nil. Voice notes must be on too, since the conversation transcribes through them.
+    package var voiceWakeName: String? {
+        voiceMode.wakeWord && voice.enabled ? pet.name : nil
+    }
+
+    /// The companion's name when "Hey <companion>" is on, or nil. It has the same conditions as the desktop agent's shortcut (desktop
+    /// control and voice notes on) and its own switch.
+    package var desktopWakeName: String? {
+        desktopControl.wakeWord && desktopControl.enabled && voice.enabled ? desktopControl.companion.displayName : nil
     }
 }

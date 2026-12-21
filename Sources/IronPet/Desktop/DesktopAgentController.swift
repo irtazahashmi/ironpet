@@ -376,6 +376,15 @@ final class DesktopAgentController {
         turnModeOn()
     }
 
+    /// "Hey <companion>" turns desktop mode on the way the shortcut does. Words said in the same breath become the first request, run
+    /// the way a heard request runs, without the voice gate. Returns whether the mode is on afterwards, so the caller can listen for
+    /// the phrase again when it refused (desktop control off, a missing key or speech model).
+    @discardableResult
+    func wake(firstRequest: String) -> Bool {
+        DesktopWake.handle(firstRequest: firstRequest, isOn: { self.mode.isOn }, turnOn: { self.turnModeOn() },
+                           start: { self.startFollowUpRequest($0) })
+    }
+
     /// The shortcut turns desktop mode on. One way to listen: the microphone stays open and every finished sentence goes to the agent after
     /// the end pause. With the speech model still loading the mode turns on and listens the moment it is loaded. With a model that is
     /// missing, downloading or failed, or a server that is not set up, one line says why and the mode stays off.

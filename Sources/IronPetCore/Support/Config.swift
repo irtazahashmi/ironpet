@@ -423,7 +423,9 @@ package struct Config: Codable, Equatable {
                      showStatusLabel: Bool = true, speakReplies: Bool = false, showTaskTime: Bool = false,
                      flameHome: DesktopFlameHome? = nil, saveFramesFolder: String = "",
                      stopWords: [String] = DesktopInterruptWords.defaults.stop, waitWords: [String] = DesktopInterruptWords.defaults.wait,
-                     agentEffort: DesktopEffortLevel = .low, agentEffortMax: DesktopEffortLevel = .high) {
+                     agentEffort: DesktopEffortLevel = .low, agentEffortMax: DesktopEffortLevel = .high,
+                     wakeWord: Bool = false) {
+            self.wakeWord = wakeWord
             self.agentEffort = agentEffort
             self.agentEffortMax = agentEffortMax
             self.stopWords = stopWords
@@ -462,7 +464,12 @@ package struct Config: Codable, Equatable {
             waitWords = try c.decodeIfPresent([String].self, forKey: .waitWords) ?? waitWords
             agentEffort = (try? c.decodeIfPresent(DesktopEffortLevel.self, forKey: .agentEffort)) ?? agentEffort
             agentEffortMax = (try? c.decodeIfPresent(DesktopEffortLevel.self, forKey: .agentEffortMax)) ?? agentEffortMax
+            wakeWord = try c.decodeIfPresent(Bool.self, forKey: .wakeWord) ?? wakeWord
         }
+
+        /// Off by default. On, the microphone stays open and "Hey <companion>" ("Hey Flame") turns desktop mode on, the same as the
+        /// shortcut. What is said right after the phrase becomes the helper's first request. It needs desktop control and voice notes.
+        package var wakeWord = false
 
         /// The shape of the helper beside the pet. A missing or unknown value is `flame`.
         package var companion = DesktopCompanion.flame

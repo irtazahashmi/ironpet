@@ -181,6 +181,7 @@ Turn on **Start by saying "Hey <pet name>"** under **Settings → Voice → Talk
 
 - **Off by default.** It keeps the microphone open while it waits, so the macOS microphone indicator is on. It needs voice notes on, and the on-device speech model downloaded under **Settings → Models**. Without the model, Settings says so and the microphone stays closed.
 - **Nothing leaves the Mac before the phrase.** Your Mac finds the phrase with the on-device speech model. Audio waiting for the phrase is held in memory, never saved and never sent to a server. Only speech that starts with "Hey <name>" wakes the pet. The speech model often writes "hi", "hay" or "a" for "hey", and spells a name the way it sounds ("Bonnie" for "Bunny"), so those count too. The bare name, or the phrase in the middle of a sentence, does nothing. To see what it heard, turn on "Show what the wake word heard" under the toggle, or run `log stream --predicate 'subsystem == "ironpet" AND category == "wake-word"'` (the heard text shows as `<private>` unless you enable private data in the log). It follows a rename of your pet without a restart.
+- **A second phrase for the desktop agent.** With **Start by saying "Hey <companion>"** on under **Settings → Desktop agent**, the same microphone also waits for "Hey Flame" (or Star, or Heart), which turns desktop mode on instead. One microphone listens for both phrases. If the companion's name sounds like the pet's name, the pet's phrase wins. See [Desktop control](/docs/desktop/).
 - **It pauses** during calls, meeting recordings and while the screen is locked, and listens again when they end.
 - **It ends by itself.** After the conversation starts you talk turn after turn without the phrase. When nothing has been said for `voiceMode.silenceSeconds` (20 by default, 5 to 120, not counting the time a reply is being written or read), the conversation ends, a short sound plays and a bubble says your pet is waiting again. Say the phrase to start another.
 
@@ -192,6 +193,7 @@ Turn on **Start by saying "Hey <pet name>"** under **Settings → Voice → Talk
 | Send after a pause | `voiceMode.endPauseSeconds` | Default 2.5, 1 to 10. A spoken message is sent after this long without speech. Shorter pauses keep the message going, and a second press of the shortcut sends it at once |
 | Speak job updates | `voiceMode.speakJobUpdates` | Default on |
 | Start by saying "Hey <pet name>" | `voiceMode.wakeWord` | Default off. Needs voice notes and the on-device speech model |
+| Start by saying "Hey <companion>" | `desktopControl.wakeWord` | Default off. Turns desktop mode on. Needs desktop control and voice notes |
 | End a wake word conversation after | `voiceMode.silenceSeconds` | Default 20, 5 to 120, in `config.json` only. Applies only to conversations the wake word started |
 
 - **The microphone** is open only while listening, with macOS voice processing on. <kbd>Esc</kbd>, the x in the chat or the pill's button ends voice mode. Pressing the shortcut while your pet is speaking stops it and starts listening.
