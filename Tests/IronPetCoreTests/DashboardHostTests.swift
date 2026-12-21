@@ -209,6 +209,7 @@ final class DashboardHostTests: XCTestCase {
         _ = try await api.view("obj")
         _ = try await api.view("cls")
         defer { api.close("cls") }
+        SyncFiles.shared?.waitForDashboardViews()
         let logged = try changes(database).filter { $0.field == "view" }.map(\.recordID)
         XCTAssertEqual(Set(logged), ["obj", "cls"], "S8: a class dashboard's view is logged like an object dashboard's")
 
