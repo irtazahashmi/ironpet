@@ -131,6 +131,21 @@ final class StandaloneVoiceTests: XCTestCase {
         }
     }
 
+    /// #1143 S6: text the engine invents over silence is not sent to the agent, and filler removal still keeps the raw text.
+    func testAVoiceMessageOverSilenceComesBackEmptyAndSendsNothingToTheAgent() async throws {
+        actor Asked { var texts: [String] = []; func add(_ text: String) { texts.append(text) } }
+        let asked = Asked()
+        let channel = LocalVoiceChannel(transcriber: StubTranscriber("Gracias por ver el video."), synthesizer: nil,
+                                        removeFillerWords: { true }, respond: { await asked.add($0); return "" })
+        let events = Task { try await collect(channel, until: isTranscript) }
+        try await speak(Data(count: 2 * 16_000 * 2), id: "s", mode: .send, on: channel, ttsOn: false)
+        let seen = try await events.value
+        guard case .text(let text) = seen.last else { return XCTFail("a transcript arrives") }
+        XCTAssertEqual(VoiceServerMessage.parse(text), .transcript(id: "s", text: ""))
+        let texts = await asked.texts
+        XCTAssertEqual(texts, [])
+    }
+
     /// #928 (S4): text that is only fillers is kept as spoken, so the dictation is not silently empty.
     func testDictationOfOnlyFillersKeepsTheRawText() async throws {
         let channel = LocalVoiceChannel(transcriber: StubTranscriber("Uh, hmm."), synthesizer: nil,

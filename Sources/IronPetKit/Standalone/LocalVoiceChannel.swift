@@ -85,10 +85,13 @@ public final class LocalVoiceChannel: VoiceChannel, @unchecked Sendable {
         let text: String
         do {
             let spoken = try await transcriber.transcribe(samples: PCMSamples.floats(fromPCM16: recording.pcm), prompt: vocabulary.prompt())
-            let segments = TranscriptCleanup.cleanAutomatically(spoken, enabled: removeFillerWords())
+            let samples = PCMSamples.int16(fromPCM16: recording.pcm)
+            let heard = SpeechCleanup.clean(spoken, samples: samples, removeFillers: false)
+            let segments = SpeechCleanup.clean(heard, samples: [], removeFillers: removeFillerWords())
             let cleaned = segments.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines)
-            // Cleanup that removes everything ("uh", "hmm") must not turn something the user said into an empty message.
-            let joined = cleaned.isEmpty ? spoken.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
+            // Filler removal that takes everything ("uh", "hmm") must not turn something the user said into an empty message.
+            // Segments the silence check dropped stay dropped.
+            let joined = cleaned.isEmpty ? heard.map(\.text).joined(separator: " ").trimmingCharacters(in: .whitespacesAndNewlines) : cleaned
             // The same correction the Mac gives a dictation: known terms spelled as the list has them.
             text = await vocabulary.correct(joined)
         } catch {

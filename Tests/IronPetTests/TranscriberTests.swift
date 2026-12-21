@@ -153,7 +153,8 @@ final class VoiceSettingsTests: XCTestCase {
 }
 
 final class MeetingTranscriptionTests: XCTestCase {
-    private let wav = WAV.encode([0, 100, -100, 200])
+    // Loud enough to count as voiced, so the segments the stubs return over it are kept (SpeechCleanup).
+    private let wav = WAV.encode((0..<3 * 16_000).map { Int16(sin(Double($0) * 2 * .pi * 220 / 16_000) * 8_000) })
 
     private func transcriber() -> Transcriber {
         let configuration = URLSessionConfiguration.ephemeral

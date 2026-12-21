@@ -122,6 +122,29 @@ final class StandaloneMeetingTests: XCTestCase {
         }
     }
 
+    /// #1143 S6: a segment the engine invents over silence never reaches the transcript, and the same segment over sound stays.
+    func testMeetingChunkDropsASegmentTheEngineInventedOverSilence() async throws {
+        struct Invented: SpeechTranscribing {
+            func transcribe(samples: [Float]) async throws -> [TimedSegment] {
+                [TimedSegment(start: 5, end: 25, text: "Gracias por ver el video.")]
+            }
+        }
+        for (name, wav, expected) in [("silent", WAV.encode([Int16](repeating: 0, count: 30 * 16_000)), [String]()),
+                                      ("loud", AudioFixture.wav(seconds: 30), ["Gracias por ver el video."])] {
+            let folder = directory.appendingPathComponent("invented-\(name)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            let store = LocalMeetingStore(database: StandaloneDatabase(directory: folder))
+            let processor = LocalMeetingProcessor(directory: folder.appendingPathComponent("work"), meetings: store, transcriber: Invented(), diarizer: nil,
+                                                  makeSummarizer: { nil })
+            let queue = MeetingRecordingQueue(folder: folder.appendingPathComponent("queue"))
+            let recording = try queue.begin()
+            _ = try queue.append(recording.id, wav: wav)
+            queue.stop(recording.id)
+            _ = await queue.drain(using: processor)
+            XCTAssertEqual(store.meetings().first?.lines.map(\.text) ?? [], expected, name)
+        }
+    }
+
     func testAStoppedRecordingBecomesATranscriptWithSpeakerLabelsAndASummary() async throws {
         let transport = ScriptedTransport([summaryReply])
         let routing = ModelRouting(chat: AgentConfig(provider: .anthropic, model: "chat-model"),
