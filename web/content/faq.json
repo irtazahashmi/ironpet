@@ -1,7 +1,7 @@
 [
   {
     "q": "What is ironpet, in plain English?",
-    "a": "ironpet is a personal superhero that lives on your Mac. A small pet (Ghost by default) stays right beside your windows to handle whatever you need: prepping you for calls, remembering people and projects, catching promises from meetings, answering questions about your screen, and running the routine checks you forget."
+    "a": "ironpet is a free, local companion for your coding agents on Mac, iPhone, and Apple Watch. A small pet (Ghost by default) floats beside your windows to watch Claude Code, Cursor, Codex, and Gemini CLI, ask before they edit or run commands, and handle everyday work like meeting notes, memory, voice, and screen help."
   },
   {
     "q": "Do I need to be a developer to use it?",

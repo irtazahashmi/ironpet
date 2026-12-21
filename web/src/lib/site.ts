@@ -1,7 +1,7 @@
 export const site = {
   name: "ironpet",
   url: "https://ironpet.ai",
-  tagline: "Your personal AI superhero on Mac. Remembers your work, captures meetings, and watches coding agents.",
+  tagline: "Run Claude Code, Cursor, Codex, and Gemini CLI from your Mac, iPhone, and Apple Watch.",
   repo: "https://github.com/irtazahashmi/ironpet",
   releases: "https://github.com/irtazahashmi/ironpet/releases",
   security: "https://github.com/irtazahashmi/ironpet/blob/main/SECURITY.md",

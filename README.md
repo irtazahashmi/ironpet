@@ -2,7 +2,7 @@
 
 <h1 align="center">ironpet</h1>
 
-<p align="center"><strong>Your personal superhero, on your Mac and in your pocket.</strong></p>
+<p align="center"><strong>Run your coding agents from Mac, iPhone, and Watch.</strong></p>
 
 <p align="center">
   <a href="https://ironpet.ai/download/"><img src="docs/readme/download-for-mac.png" height="40" alt="Download ironpet for macOS"></a>
@@ -12,7 +12,7 @@
 
 <p align="center"><a href="https://ironpet.ai">Website</a> · <a href="https://ironpet.ai/docs/">Docs</a> · <a href="https://ironpet.ai/docs/iphone/">iPhone app</a> · <a href="https://ironpet.ai/blog/">Blog</a></p>
 
-A little assistant that lives on your device, with a pet that can run your agents. Ghost, a chibi direwolf in a Night's Watch cloak, floats above your windows, remembers what matters, keeps an inbox, reacts to what Cursor and Claude Code are doing, and opens a chat where you can type, dictate or show him your screen at your desk, or from the iPhone app when you're away from it.
+Free, open-source companion for Claude Code, Cursor, Codex, and Gemini CLI. Ghost, a chibi direwolf floating beside your windows, watches every agent session, puts Allow / Deny approvals on your Mac, iPhone, and Apple Watch, and keeps local memory, voice, screen help, and meeting notes on your device.
 
 <p align="center"><a href="https://ironpet.ai/videos/intro.mp4"><img src="docs/readme/intro-video.jpg" width="720" alt="Play the ironpet preview video, 24 seconds"></a></p>
 
