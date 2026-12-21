@@ -323,4 +323,47 @@ final class DashboardHostTests: XCTestCase {
             XCTAssertEqual(error.message, "Runs on Mac A, not reachable")
         }
     }
+
+    // MARK: #1146, an unchanged hosted view
+
+    /// A host client whose view comes from a real class dashboard running in another `DashboardsAPI`.
+    private final class BackedHost: DashboardHostClient, @unchecked Sendable {
+        let api: DashboardsAPI
+        init(api: DashboardsAPI) { self.api = api }
+        func dashboards() async throws -> [RemoteDashboard] { await MainActor.run { api.list() } }
+        func dashboardView(id: String) async throws -> RemoteDashboardView { try await api.view(id, relay: false) }
+        func dashboardClick(id: String, handler: String, value: String?) async throws -> RemoteDashboardClick { RemoteDashboardClick() }
+        func dashboardBack(id: String) async throws -> RemoteDashboardClick { RemoteDashboardClick() }
+        func dashboardAnswer(id: String, confirm: String, yes: Bool) async throws -> Bool { true }
+        func closeDashboard(id: String) async throws {}
+        func approveDashboard(id: String, tokens: [String]) async throws -> RemoteDashboard { try await MainActor.run { try api.summary(id) } }
+        func denyDashboard(id: String, tokens: [String]) async throws -> RemoteDashboard { try await MainActor.run { try api.summary(id) } }
+        func postDashboard(id: String, data: [String: Any]) async throws {}
+    }
+
+    func testAHostedClassDashboardThatChangedNothingSendsNothingOnEveryPoll() async throws {
+        let hostStore = DashboardStore(paths: paths("host"), watch: false)
+        hostStore.node = hostNode
+        let hostAPI = DashboardsAPI(store: hostStore)
+        hostAPI.host = DashboardRuntime.Host()
+        hostAPI.hosting = DashboardHosting(node: { self.hostNode }, name: { _ in "Mac B" }, client: { _ in nil })
+        try hostStore.create(id: "work", manifest: DashboardManifest(title: "Work", icon: "chart.bar", host: hostNode), script: classScript)
+
+        let backed = BackedHost(api: hostAPI)
+        let (api, _) = try viewer(FakeHost(), script: classScript)
+        api.hosting = DashboardHosting(node: { self.thisNode }, name: { _ in "Mac A" }, client: { _ in backed })
+        api.watchInterval = .milliseconds(30)
+        var changes = 0
+        let token = api.changes.observe { changes += 1 }
+        var signals = 0
+        let signal = api.viewChanges("work").observe { signals += 1 }
+        defer { api.close("work"); hostAPI.close("work", relay: false); withExtendedLifetime((token, signal)) {} }
+
+        let first = try await api.view("work")
+        XCTAssertEqual(first.root?.children?.first?.text, "n=0")
+        changes = 0; signals = 0
+        try await Task.sleep(for: .milliseconds(400))
+        XCTAssertEqual(changes, 0, "several polls of a host that changed nothing send no change")
+        XCTAssertEqual(signals, 0)
+    }
 }

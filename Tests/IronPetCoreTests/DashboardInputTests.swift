@@ -119,6 +119,9 @@ final class DashboardInputTests: XCTestCase {
         let made = try api.create(CreateDashboardRequest(title: "Counter", script: script))
         let first = try await api.view(made.id)
         let handler = try XCTUnwrap(find("button", in: try XCTUnwrap(first.root))?.action)
+        // The view must change for the ids to change: a view that draws the same again keeps its ids (#1146).
+        let pressed = try await api.click(DashboardClickRequest(id: made.id, handler: handler))
+        XCTAssertNil(pressed.error)
         _ = try await api.view(made.id)
         let result = try await api.click(DashboardClickRequest(id: made.id, handler: handler))
         XCTAssertNotNil(result.error)

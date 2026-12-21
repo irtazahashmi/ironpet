@@ -53,6 +53,7 @@ final class MockIronPetServer: @unchecked Sendable {
     private var _agents: [RemoteAgent] = MockIronPetServer.sampleAgents
     private var _alerts: [RemoteAlert] = MockIronPetServer.sampleAlerts
     private var _dashboardViews: [String: RemoteDashboardView] = [:]
+    private var _onDashboardClick: ((String) -> Void)?
     private var _today: [String: RemoteToday] = ["brief": MockIronPetServer.sampleBrief, "recap": MockIronPetServer.sampleRecap]
     private var _assetData: [String: Data] = [:]
     private var _assets: [RemoteAsset] = []
@@ -173,6 +174,8 @@ final class MockIronPetServer: @unchecked Sendable {
     var agents: [RemoteAgent] { get { lock.lock(); defer { lock.unlock() }; return _agents } set { lock.lock(); _agents = newValue; lock.unlock() } }
     /// What `GET /v1/dashboards/:id/view` answers, by dashboard id. An id with no entry gets 404. Change it, then `publish` `dashboards.changed`.
     var dashboardViews: [String: RemoteDashboardView] { get { lock.lock(); defer { lock.unlock() }; return _dashboardViews } set { lock.lock(); _dashboardViews = newValue; lock.unlock() } }
+    /// Runs when a `click` request arrives, before the answer. A test publishes `dashboards.changed` from it, as the Mac does for a handler that writes data.
+    var onDashboardClick: ((String) -> Void)? { get { lock.lock(); defer { lock.unlock() }; return _onDashboardClick } set { lock.lock(); _onDashboardClick = newValue; lock.unlock() } }
     var alerts: [RemoteAlert] { get { lock.lock(); defer { lock.unlock() }; return _alerts } set { lock.lock(); _alerts = newValue; lock.unlock() } }
     /// The sheet the Mac serves as `pet.sprite`. Setting a new one changes the manifest, like picking another pet on the Mac.
     func setSprite(_ data: Data) {
@@ -482,7 +485,10 @@ final class MockIronPetServer: @unchecked Sendable {
         case ("dashboards", 4) where get && parts[3] == "view":
             guard let view = dashboardViews[parts[2]] else { fail(connection, 404, "not_found", "no dashboard"); return true }
             respond(connection, 200, view)
-        case ("dashboards", 4) where post && parts[3] == "click": respond(connection, 200, RemoteDashboardClick())
+        case ("dashboards", 4) where post && parts[3] == "click":
+            lock.lock(); let hook = _onDashboardClick; lock.unlock()
+            hook?(parts[2])
+            respond(connection, 200, RemoteDashboardClick())
         case ("dashboards", 4) where post && parts[3] == "back": respond(connection, 200, RemoteDashboardClick())
         case ("dashboards", 4) where post && parts[3] == "answer": respond(connection, 200, Data(#"{"accepted":true}"#.utf8))
         case ("dashboards", 4) where post && (parts[3] == "approve" || parts[3] == "deny"):

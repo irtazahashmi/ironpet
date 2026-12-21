@@ -36,7 +36,8 @@ struct DashboardPage: View {
                 Color.clear
             }
         }
-        .onReceive(dashboards.objectWillChange.debounce(for: .milliseconds(200), scheduler: RunLoop.main)) { _ in generation += 1 }
+        // Only this dashboard's own changes draw it again, not another dashboard's.
+        .onReceive(dashboards.viewChanges(id).objectWillChange.debounce(for: .milliseconds(200), scheduler: RunLoop.main)) { _ in generation += 1 }
         .task(id: "\(id)#\(generation)") { await reload() }
         // A class dashboard's instance, with its timers, runs only while its page is open.
         .onDisappear { dashboards.close(id) }

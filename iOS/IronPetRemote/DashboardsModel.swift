@@ -142,10 +142,14 @@ final class DashboardViewModel: SocketModel {
 
     override func handle(_ event: RemoteEvent) async {
         // The id is the dashboard that changed. An event with no id reads every dashboard again.
-        if event.kind == RemoteEvent.dashboardsChanged, event.id == nil || event.id == id {
+        // While a tap or a back gesture runs, it reads the view itself when the Mac has answered, so the event it caused reads nothing more.
+        if event.kind == RemoteEvent.dashboardsChanged, event.id == nil || event.id == id, reloadsItself == 0 {
             debouncer.run("dashboard-\(id)") { [weak self] in await self?.reload() }
         }
     }
+
+    /// Above zero from a tap's or a back gesture's request until its own reload ends. `handle` ignores `dashboards.changed` then.
+    @ObservationIgnored private var reloadsItself = 0
 
     /// The Mac gets the texts of the fields one at a time, in the order they were typed.
     @ObservationIgnored let values = DashboardValueQueue()
@@ -171,15 +175,20 @@ final class DashboardViewModel: SocketModel {
     /// The back button or the edge swipe on a dashboard that can go back: the Mac runs the script's `back(cx)` and the screen draws the list again.
     func back() async {
         guard canGoBack else { return }
+        reloadsItself += 1
+        defer { reloadsItself -= 1 }
         guard let result = await run({ try await self.client.dashboardBack(id: self.id) }) else { return }
         notice = result.error
         await reload()
+        debouncer.cancel("dashboard-\(id)")
     }
 
     func tap(_ handler: String, value: String? = nil) async {
         // The copy of a view has no Mac behind it. A tap sends no request, changes nothing and says it needs the Mac.
         guard hostNotice == nil else { return }
         guard !showsLocal else { notice = NeedsMac.message; return }
+        reloadsItself += 1
+        defer { reloadsItself -= 1 }
         guard let result = await run({ try await self.client.dashboardClick(id: self.id, handler: handler, value: value) }) else { return }
         notice = result.error
         for effect in result.effects {
@@ -190,5 +199,6 @@ final class DashboardViewModel: SocketModel {
             }
         }
         await reload()
+        debouncer.cancel("dashboard-\(id)")
     }
 }

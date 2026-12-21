@@ -124,4 +124,38 @@ final class DashboardDetailTests: XCTestCase {
         await poll { again().first?.view != nil }
         XCTAssertEqual(again().first?.view?.root?.text, "first")
     }
+
+    /// #1146: a tap whose handler writes data makes the Mac publish `dashboards.changed` for the dashboard. The tap reads the view
+    /// itself afterwards, so the event reads nothing more.
+    func testATapReadsTheViewOnceEvenWhenTheMacPublishesAChangeDuringIt() async throws {
+        let model = DashboardViewModel(id: "d-1", client: client, events: events, onUnauthorized: {})
+        model.start()
+        defer { model.stop() }
+        await poll { model.view != nil }
+        try await Task.sleep(nanoseconds: 600_000_000) // the socket connects and settles
+        let baseline = viewRequests()
+        server.onDashboardClick = { [server] id in
+            server?.dashboardViews = [id: RemoteDashboardView(dashboard: RemoteDashboard(id: id, title: "Build", icon: "hammer"), root: DashboardNode(type: "text", text: "after"))]
+            server?.publish(RemoteEvent.dashboardsChanged, id: id)
+        }
+        await model.tap("g1h0")
+        try await Task.sleep(nanoseconds: 800_000_000)
+        XCTAssertEqual(model.view?.root?.text, "after")
+        XCTAssertEqual(viewRequests(), baseline + 1, "the tap read the view once, and the event it caused read nothing more")
+    }
+
+    func testAChangeNobodyCausedStillReadsTheViewAfterATap() async throws {
+        let model = DashboardViewModel(id: "d-1", client: client, events: events, onUnauthorized: {})
+        model.start()
+        defer { model.stop() }
+        await poll { model.view != nil }
+        try await Task.sleep(nanoseconds: 600_000_000)
+        await model.tap("g1h0")
+        let baseline = viewRequests()
+        server.dashboardViews = ["d-1": page("later")]
+        server.publish(RemoteEvent.dashboardsChanged, id: "d-1")
+        await poll { model.view?.root?.text == "later" }
+        XCTAssertEqual(model.view?.root?.text, "later")
+        XCTAssertEqual(viewRequests(), baseline + 1)
+    }
 }

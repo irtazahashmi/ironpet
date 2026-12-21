@@ -892,6 +892,8 @@ package enum DashboardRuntime {
               return JSON.stringify({ dirty, failure: globalThis.__failure, next: Number(__nextDue()) });
             };
             globalThis.__rendering = false;
+            // The text of the last view a class dashboard returned, with the ids of its generation.
+            let __last;
             globalThis.__render = () => {
               __rendering = true;
               try { return __draw(); } finally { __rendering = false; }
@@ -903,8 +905,6 @@ package enum DashboardRuntime {
               if (cls && globalThis.__instance === undefined) throw new Error("this dashboard keeps state: open it to run it");
               if (cls) {
                 globalThis.__generation += 1;
-                // Keep the input ids of the last 8 renders.
-                for (const id of Object.keys(__inputs)) { if (Number(/^g(\\d+)/.exec(id)[1]) < globalThis.__generation - 8) delete __inputs[id]; }
               }
               const tree = cls ? __instance.render(ctx) : __view().call(__default, ctx);
               if (tree === undefined || tree === null || typeof tree !== "object") throw new Error("the view must return a component such as Column([...])");
@@ -914,7 +914,26 @@ package enum DashboardRuntime {
                 if (typeof c === "number" && isFinite(c)) count = c;
               }
               const canGoBack = cls && typeof __instance.canGoBack === "function" ? !!__instance.canGoBack() : false;
-              return JSON.stringify({ tree, count, canGoBack });
+              const view = { tree, count, canGoBack };
+              if (!cls) return JSON.stringify(view);
+              // A view that is the last one with only its handler ids renumbered is the same view: it keeps the last view's ids, so a client
+              // sees no change. The handlers just registered are the ones its ids name, because they are looked up by position.
+              const gen = globalThis.__generation;
+              const text = JSON.stringify(view);
+              // Only an `action` or `submit` field whose value is an id of this generation is renumbered. A quote inside user text is escaped
+              // in the JSON, so text that looks like an id never matches.
+              const relabeled = __last === undefined ? undefined : text.replace(/"(action|submit)":"g(\\d+)h/g, (m, key, n) => Number(n) === gen ? '"' + key + '":"g' + (gen - 1) + 'h' : m);
+              if (relabeled !== undefined && relabeled === __last) {
+                globalThis.__generation = gen - 1;
+                for (const id of Object.keys(__inputs)) {
+                  if (id.startsWith("g" + gen + "h")) { __inputs["g" + (gen - 1) + id.slice(("g" + gen).length)] = __inputs[id]; delete __inputs[id]; }
+                }
+                return __last;
+              }
+              __last = text;
+              // Keep the input ids of the last 8 renders.
+              for (const id of Object.keys(__inputs)) { if (Number(/^g(\\d+)/.exec(id)[1]) < gen - 8) delete __inputs[id]; }
+              return text;
             };
             // A back gesture. A class without `back(cx)` has nothing to run.
             globalThis.__back = () => {
