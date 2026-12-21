@@ -28,7 +28,7 @@ import Testing
         try "hi".write(to: file, atomically: true, encoding: .utf8)
         let roots = ChatPreviewRoots.compute(folder: a.path, agentId: "claude", home: home.path, extraFolders: [])
         #expect(roots.contains(b.path))
-        #expect(try RemoteFilePreview.resolve(file.path, roots: roots, home: home.path) == file)
+        #expect(try RemoteFilePreview.resolve(file.path, inside: roots, home: home.path) == file)
     }
 
     @Test func projectSettingsAndRelativePathsResolveAgainstTheFolder() throws {
@@ -68,98 +68,104 @@ import Testing
         #expect(roots.contains(Paths.screenshots.path))
     }
 
-    @Test func outsideFilesAreRefusedAndSecretsInExtraFoldersToo() throws {
-        let a = try temp("a"), b = try temp("b"), c = try temp("c")
-        let outside = c.appendingPathComponent("x.md")
-        try "x".write(to: outside, atomically: true, encoding: .utf8)
-        let secret = b.appendingPathComponent("x.pem")
-        try "x".write(to: secret, atomically: true, encoding: .utf8)
-        let env = b.appendingPathComponent(".env")
-        try "x".write(to: env, atomically: true, encoding: .utf8)
-        let roots = [a.path, b.path]
-        do { _ = try RemoteFilePreview.resolve(outside.path, roots: roots); Issue.record("expected refusal") } catch let failure as RemoteFailure {
-            #expect(failure.status == 403)
-            #expect(failure.message == "the Mac only previews files inside the folders its chat works in, or files the chat mentioned")
-        }
-        for file in [secret, env] {
-            do { _ = try RemoteFilePreview.resolve(file.path, roots: roots); Issue.record("expected refusal") } catch let failure as RemoteFailure {
-                #expect(failure.message == "the Mac does not send keys or .env files to the phone")
-            }
-        }
+    private static let secretMessage = "the Mac does not send keys or .env files to the phone"
+
+    private func refusal(_ path: String, home: String = NSHomeDirectory()) -> RemoteFailure? {
+        do { _ = try RemoteFilePreview.resolve(path, home: home); return nil } catch let failure as RemoteFailure { return failure } catch { return nil }
     }
 
-    // MARK: Files a thread mentions
-
-    private func item(_ text: String, user: Bool = false) -> ChatItem {
-        ChatItem(kind: user ? .user(text) : .assistant(text))
+    @Test func aFileOutsideTheChatFolderResolves() throws {
+        let home = try temp("home")
+        let file = home.appendingPathComponent(".local/state/x/REPORT.md")
+        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try "report".write(to: file, atomically: true, encoding: .utf8)
+        #expect(try RemoteFilePreview.resolve(file.path, home: home.path) == file)
+        #expect(try RemoteFilePreview.resolve("~/.local/state/x/REPORT.md", home: home.path) == file)
+        #expect(try String(data: RemoteFilePreview.read(file).data, encoding: .utf8) == "report")
     }
 
-    private func refusal(_ path: String, roots: [String], mentioned: [String]) -> RemoteFailure? {
-        do { _ = try RemoteFilePreview.resolve(path, roots: roots, mentioned: mentioned); return nil } catch let failure as RemoteFailure { return failure } catch { return nil }
-    }
-
-    @Test(.enabled(if: !runsOnWindows, "chat text names files by POSIX path, and the path detector does not read drive letters yet")) func aMentionedPDFOutsideTheRootsResolvesAndReadsAsPDF() throws {
-        let a = try temp("a"), c = try temp("c")
+    @Test func aPDFOutsideTheChatFolderResolvesAndReadsAsPDF() throws {
+        let c = try temp("c")
         let pdf = c.appendingPathComponent("report.pdf")
         try Data("%PDF-1.4\n%%EOF".utf8).write(to: pdf)
-        let mentioned = RemoteFilePreview.mentionedPaths(in: [item("The report is at \(pdf.path).")], home: "/nonexistent")
-        let file = try RemoteFilePreview.resolve(pdf.path, roots: [a.path], mentioned: mentioned)
-        let preview = try RemoteFilePreview.read(file)
+        let preview = try RemoteFilePreview.read(RemoteFilePreview.resolve(pdf.path))
         #expect(preview.contentType == "application/pdf")
         #expect(preview.name == "report.pdf")
     }
 
-    @Test(.enabled(if: !runsOnWindows, "chat text names files by POSIX path, and the path detector does not read drive letters yet")) func userMessagesCountAndTildePathsExpand() throws {
-        let home = try temp("home"), a = try temp("a")
-        let file = home.appendingPathComponent("Docs/a.md")
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try "x".write(to: file, atomically: true, encoding: .utf8)
-        let mentioned = RemoteFilePreview.mentionedPaths(in: [item("see ~/Docs/a.md", user: true)], home: home.path)
-        #expect(try RemoteFilePreview.resolve("~/Docs/a.md", roots: [a.path], mentioned: mentioned, home: home.path) == file)
-    }
-
-    @Test func anUnmentionedFileAndAMissingOneAreRefusedTheSame() throws {
-        let a = try temp("a"), c = try temp("c")
-        let real = c.appendingPathComponent("real.pdf"), missing = c.appendingPathComponent("missing.pdf")
-        try Data("%PDF".utf8).write(to: real)
-        let first = refusal(real.path, roots: [a.path], mentioned: []), second = refusal(missing.path, roots: [a.path], mentioned: [])
-        #expect(first?.status == 403)
-        #expect(first?.status == second?.status)
-        #expect(first?.message == second?.message)
-    }
-
-    @Test func aMentionedFolderOpensNothingBelowIt() throws {
-        let a = try temp("a"), c = try temp("c")
-        let file = c.appendingPathComponent("inside.md")
-        try "x".write(to: file, atomically: true, encoding: .utf8)
-        #expect(refusal(file.path, roots: [a.path], mentioned: [c.path])?.status == 403)
-    }
-
-    @Test func dotDotAndSymlinksAreResolvedBeforeTheMentionMatches() throws {
-        let a = try temp("a"), c = try temp("c"), d = try temp("d")
-        let secretTarget = d.appendingPathComponent("other.md")
-        try "x".write(to: secretTarget, atomically: true, encoding: .utf8)
-        try "x".write(to: c.appendingPathComponent("ok.md"), atomically: true, encoding: .utf8)
-        let link = c.appendingPathComponent("link.md")
-        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: secretTarget)
-        // `..` cannot hop from the mentioned file to another one.
-        #expect(refusal(c.path + "/ok.md/../../" + d.lastPathComponent + "/other.md", roots: [a.path], mentioned: [c.path + "/ok.md"])?.status == 403)
-        // A mentioned link is the file it points to, so only that file opens.
-        #expect(refusal(secretTarget.path, roots: [a.path], mentioned: [link.path]) == nil)
-        #expect(refusal(d.path + "/missing.md", roots: [a.path], mentioned: [link.path])?.status == 403)
-    }
-
-    @Test func mentionedSecretsStayRefused() throws {
-        let a = try temp("a"), c = try temp("c")
-        let ssh = c.appendingPathComponent(".ssh")
+    @Test func secretsAreRefusedWhetherOrTheyExist() throws {
+        let home = try temp("home"), c = try temp("c")
+        let ssh = home.appendingPathComponent(".ssh")
         try FileManager.default.createDirectory(at: ssh, withIntermediateDirectories: true)
-        let paths = [c.appendingPathComponent(".env"), c.appendingPathComponent("server.key"), ssh.appendingPathComponent("config")]
-        for file in paths {
-            try "x".write(to: file, atomically: true, encoding: .utf8)
-            let failure = refusal(file.path, roots: [a.path], mentioned: [file.path])
-            #expect(failure?.status == 403)
-            #expect(failure?.message == "the Mac does not send keys or .env files to the phone")
+        try "x".write(to: ssh.appendingPathComponent("id_ed25519"), atomically: true, encoding: .utf8)
+        try "x".write(to: c.appendingPathComponent(".env"), atomically: true, encoding: .utf8)
+        let paths = [
+            "~/.ssh/id_ed25519", ssh.path + "/id_ed25519", ssh.path + "/missing", "~/.SSH/ID_ED25519", c.path + "/.env", c.path + "/.ENV", c.path + "/.env.local",
+            c.path + "/missing.pem", home.path + "/.aws/credentials", home.path + "/.gnupg/x", home.path + "/.kube/config", home.path + "/.docker/config.json",
+            home.path + "/.ironpet/token", home.path + "/Library/Keychains/login.keychain-db", home.path + "/Library/Keychains/x",
+        ]
+        for path in paths {
+            let failure = refusal(path, home: home.path)
+            #expect(failure?.status == 403, "\(path)")
+            #expect(failure?.code == "forbidden", "\(path)")
+            #expect(failure?.message == Self.secretMessage, "\(path)")
         }
+    }
+
+    @Test func aLinkNamedLikeAnOrdinaryFileThatPointsIntoSshIsRefused() throws {
+        let home = try temp("home"), c = try temp("c")
+        let ssh = home.appendingPathComponent(".ssh")
+        try FileManager.default.createDirectory(at: ssh, withIntermediateDirectories: true)
+        let target = ssh.appendingPathComponent("config")
+        try "Host x".write(to: target, atomically: true, encoding: .utf8)
+        let link = c.appendingPathComponent("notes.txt")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        let failure = refusal(link.path, home: home.path)
+        #expect(failure?.status == 403)
+        #expect(failure?.message == Self.secretMessage)
+    }
+
+    @Test func badPathsAreRefusedAsNotAbsolute() {
+        for path in ["", "   ", "relative/a.md", "a.md", "/tmp/a\0b"] {
+            let failure = refusal(path)
+            #expect(failure?.status == 400, "\(path)")
+            #expect(failure?.message == "a file path must be absolute", "\(path)")
+        }
+    }
+
+    // MARK: The roots variant that `files_read` uses
+
+    private func rootsRefusal(_ path: String, roots: [String]) -> RemoteFailure? {
+        do { _ = try RemoteFilePreview.resolve(path, inside: roots); return nil } catch let failure as RemoteFailure { return failure } catch { return nil }
+    }
+
+    @Test func theRootsVariantRefusesAFileOutsideTheRootsAndAMissingOneAlike() throws {
+        let a = try temp("a"), c = try temp("c")
+        let real = c.appendingPathComponent("real.md"), missing = c.appendingPathComponent("missing.md")
+        try "x".write(to: real, atomically: true, encoding: .utf8)
+        let first = rootsRefusal(real.path, roots: [a.path]), second = rootsRefusal(missing.path, roots: [a.path])
+        #expect(first?.status == 403)
+        #expect(first?.message == "files_read reads only files inside the folders the Mac's chat works in")
+        #expect(first == second)
+    }
+
+    @Test func theRootsVariantOpensAFileInsideARootAndRefusesSecretsThereFirst() throws {
+        let a = try temp("a")
+        let ok = a.appendingPathComponent("ok.md"), env = a.appendingPathComponent(".env")
+        try "x".write(to: ok, atomically: true, encoding: .utf8)
+        try "x".write(to: env, atomically: true, encoding: .utf8)
+        #expect(rootsRefusal(ok.path, roots: [a.path]) == nil)
+        #expect(rootsRefusal(env.path, roots: [a.path])?.message == Self.secretMessage)
+        #expect(rootsRefusal("/etc/hosts", roots: [a.path])?.status == 403)
+    }
+
+    @Test func theRootsVariantResolvesLinksBeforeCheckingTheRoots() throws {
+        let a = try temp("a"), c = try temp("c")
+        let target = c.appendingPathComponent("other.md")
+        try "x".write(to: target, atomically: true, encoding: .utf8)
+        let link = a.appendingPathComponent("link.md")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+        #expect(rootsRefusal(link.path, roots: [a.path])?.status == 403)
     }
 
     @Test func aPDFOverTheLimitOrWithoutTheHeaderIsNotSent() throws {

@@ -340,27 +340,17 @@ package struct RemoteChat {
         return (data, RemoteResources.contentType(url.lastPathComponent), url.lastPathComponent)
     }
 
-    /// The preview of a file a reply named. It may come only from the folders the open chat's agent works in: its folder, the extra folders
-    /// and, for Claude, the directories its settings add. The scratch folder of a general question is not one, and neither are the recent
-    /// folders, which can be as wide as a home folder. See `ChatPreviewRoots` and `RemoteFilePreview`.
-    /// A file the thread named by `thread` mentions is also allowed, by its exact path. A thread that does not exist mentions nothing.
-    package func filePreview(path: String, thread: String? = nil, rangeHeader: String? = nil) async throws -> FilePreview {
-        let file = try await resolvePreview(path: path, thread: thread)
+    /// The preview of a file a reply named. A paired phone can preview any file the Mac user can read, except key, `.env` and credential files.
+    /// See `RemoteFilePreview`.
+    package func filePreview(path: String, rangeHeader: String? = nil) async throws -> FilePreview {
+        let file = try RemoteFilePreview.resolve(path)
         return try await Task.detached { try RemoteFilePreview.read(file, rangeHeader: rangeHeader) }.value
     }
 
-    /// The entries of a folder a reply named, under the same access rules and with the same refusals as `filePreview`.
-    package func folderListing(path: String, thread: String? = nil) async throws -> FolderListing {
-        let folder = try await resolvePreview(path: path, thread: thread)
+    /// The entries of a folder a reply named, under the same refusals as `filePreview`.
+    package func folderListing(path: String) async throws -> FolderListing {
+        let folder = try RemoteFilePreview.resolve(path)
         return try await Task.detached { try RemoteFilePreview.list(folder) }.value
-    }
-
-    private func resolvePreview(path: String, thread: String?) async throws -> URL {
-        let options = await chat.options()
-        let roots = ChatPreviewRoots.compute(folder: options.folder, agentId: options.agent.id)
-        var mentioned: [String] = []
-        if let thread, !thread.isEmpty { mentioned = await chat.mentionedPaths(thread: thread) }
-        return try RemoteFilePreview.resolve(path, roots: roots, mentioned: mentioned)
     }
 
     private static var unknownMessage: RemoteFailure { RemoteFailure(status: 404, code: "not_found", message: "no message with this id") }

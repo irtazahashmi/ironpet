@@ -1,6 +1,6 @@
 import Foundation
 
-/// The folders a chat's agent works in, which is where the phone may preview files from.
+/// The folders a chat's agent works in, which is where a paired device's `files_read` tool may read files from.
 package enum ChatPreviewRoots {
     /// The extra folders IronPet gives every agent as `additionalDirectories`. `ACPBackend` sends this list, so the two cannot drift.
     package static var ironPetExtraFolders: [URL] { [Paths.screenshots] }

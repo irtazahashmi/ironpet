@@ -253,9 +253,9 @@ public final class IronPetClient: @unchecked Sendable {
         try await perform(request("GET", APIPath.chatMessageFile(messageID), query: Self.agentQuery(agentId)))
     }
 
-    /// A file a reply named, from the folder the Mac chat works in: the start of a text file, an image or a PDF. It throws the Mac's reason,
-    /// such as "the Mac only previews files inside the folders its chat works in".
-    /// `thread` names the thread the phone reads the path in, so a file that thread mentions outside those folders is allowed too.
+    /// A file a reply named, anywhere the Mac user can read: the start of a text file, an image or a PDF. It throws the Mac's reason,
+    /// such as "the Mac does not send keys or .env files to the phone".
+    /// `thread` names the thread the phone reads the path in. The Mac ignores it.
     /// `bytes` asks for part of a file with a `Range` header. The Mac honours it for a video only, and answers 206 with the part and the
     /// file's size in `totalBytes`. A video asked for without a range comes back as its first part.
     public func filePreview(path: String, thread: String? = nil, agentId: String? = nil, bytes: Range<Int>? = nil) async throws -> RemoteFilePreview {

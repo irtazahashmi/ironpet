@@ -118,12 +118,12 @@ final class RemoteToolsTests: XCTestCase {
         let reply = try await call(RemoteFileTool.name, ["path": secret.path])
         XCTAssertTrue(isError(reply))
         XCTAssertFalse(text(reply).contains("not for other devices"))
-        var expected = ""
-        do { _ = try RemoteFilePreview.resolve(secret.path, roots: ChatPreviewRoots.compute(folder: project.path, agentId: "claude")) } catch {
-            expected = RemoteFailure(error).message
-        }
-        XCTAssertFalse(expected.isEmpty)
-        XCTAssertEqual(text(reply), expected)
+        XCTAssertEqual(text(reply), "files_read reads only files inside the folders the Mac's chat works in")
+        let inside = project.appendingPathComponent("inside.txt")
+        try "inside text".write(to: inside, atomically: true, encoding: .utf8)
+        let allowed = try await call(RemoteFileTool.name, ["path": inside.path])
+        XCTAssertFalse(isError(allowed))
+        XCTAssertTrue(text(allowed).contains("inside text"))
 
         let key = project.appendingPathComponent("id_rsa")
         try "PRIVATE".write(to: key, atomically: true, encoding: .utf8)

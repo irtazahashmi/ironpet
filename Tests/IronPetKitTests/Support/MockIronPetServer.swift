@@ -229,9 +229,8 @@ final class MockIronPetServer: @unchecked Sendable {
     /// How many times `GET /v1/chat/find` was read.
     var findReads: Int { lock.lock(); defer { lock.unlock() }; return _findReads }
     func setThreadItems(_ items: [RemoteChatItem], for id: String) { lock.lock(); _threadItems[id] = items; lock.unlock() }
-    /// The folder the mock Mac's chat works in. `GET /v1/files/preview` answers for a path inside it, 404 when no file was set for it with
-    /// `setFilePreview`, and 403 for any other path, with the Mac's own wording.
-    static let previewRoot = "/Users/dev/demo-app"
+    /// The folder the mock Mac's chat works in. `GET /v1/files/preview` answers 404 when no file was set for a path with
+    /// `setFilePreview`, and 403 for a key or `.env` path, with the Mac's own wording.
     /// A file the preview route sends for `path`.
     func setFilePreview(_ data: Data, path: String, contentType: String = "text/plain; charset=utf-8", truncated: Bool = false) {
         lock.lock(); _previews[path] = (data, contentType, truncated); lock.unlock()
@@ -777,10 +776,10 @@ extension MockIronPetServer {
                         headers: ["Content-Range": "bytes \(start)-\(end)/\(file.data.count)", "Accept-Ranges": "bytes"])
             } else if let file {
                 respond(connection, 200, file.data, contentType: file.contentType, headers: file.truncated ? ["X-Ironpet-Truncated": "1"] : [:])
-            } else if path.hasPrefix(Self.previewRoot + "/") {
-                fail(connection, 404, "not_found", "there is no such file on the Mac")
+            } else if path.contains("/.ssh/") || path.hasSuffix("/.env") {
+                fail(connection, 403, "forbidden", "the Mac does not send keys or .env files to the phone")
             } else {
-                fail(connection, 403, "forbidden", "the Mac only previews files inside the folders its chat works in")
+                fail(connection, 404, "not_found", "there is no such file on the Mac")
             }
             return true
         }

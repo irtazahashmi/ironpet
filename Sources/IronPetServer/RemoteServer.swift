@@ -1285,15 +1285,15 @@ package final class RemoteServer {
             let id = Self.parameter(context, "id")
             return await self.chatFile(id, context)
         }
-        // A preview of a file a reply named, inside the folders the Mac chat works in or mentioned by the thread in `thread`. The path is in the query, which no log keeps.
+        // A preview of a file a reply named, any file the Mac user can read except keys and `.env` files. The path is in the query, which no log keeps.
         router.get("/v1/files/preview") { [self] request, context in
             let query = Self.query(request)
-            return await self.filePreview(query["path"]?.first ?? "", thread: query["thread"]?.first, agentId: query["agentId"]?.first, range: request.headers[.range], context)
+            return await self.filePreview(query["path"]?.first ?? "", agentId: query["agentId"]?.first, range: request.headers[.range], context)
         }
-        // The entries of a folder, under the access rules of the preview.
+        // The entries of a folder, with the refusals of the preview.
         router.get("/v1/files/list") { [self] request, context in
             let query = Self.query(request)
-            return await self.folderListing(query["path"]?.first ?? "", thread: query["thread"]?.first, agentId: query["agentId"]?.first, context)
+            return await self.folderListing(query["path"]?.first ?? "", agentId: query["agentId"]?.first, context)
         }
         router.get("/v1/chat/threads") { [self] request, context in
             let agent = Self.query(request)["agentId"]?.first
@@ -1558,10 +1558,10 @@ package final class RemoteServer {
         }
     }
 
-    private func filePreview(_ path: String, thread: String?, agentId: String?, range: String?, _ context: RemoteContext) async -> Response {
+    private func filePreview(_ path: String, agentId: String?, range: String?, _ context: RemoteContext) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
         do {
-            let found = try await RemoteChat(api: api, device: device.id, uploads: uploads, agentId: agentId).filePreview(path: path, thread: thread, rangeHeader: range)
+            let found = try await RemoteChat(api: api, device: device.id, uploads: uploads, agentId: agentId).filePreview(path: path, rangeHeader: range)
             var headers: HTTPFields = [.cacheControl: "no-store", .contentType: found.contentType]
             if found.truncated, let name = HTTPField.Name("X-Ironpet-Truncated") { headers[name] = "1" }
             if let part = found.byteRange {
@@ -1575,10 +1575,10 @@ package final class RemoteServer {
         }
     }
 
-    private func folderListing(_ path: String, thread: String?, agentId: String?, _ context: RemoteContext) async -> Response {
+    private func folderListing(_ path: String, agentId: String?, _ context: RemoteContext) async -> Response {
         guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
         do {
-            let listing = try await RemoteChat(api: api, device: device.id, uploads: uploads, agentId: agentId).folderListing(path: path, thread: thread)
+            let listing = try await RemoteChat(api: api, device: device.id, uploads: uploads, agentId: agentId).folderListing(path: path)
             let entries: [[String: Any]] = listing.entries.map { entry in
                 var item: [String: Any] = ["name": entry.name, "kind": entry.isFolder ? "folder" : "file"]
                 if let size = entry.size { item["size"] = size }

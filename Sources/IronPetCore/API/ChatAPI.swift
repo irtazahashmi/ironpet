@@ -866,17 +866,6 @@ package final class ChatAPI {
         return item
     }
 
-    /// The absolute paths the text messages of the open chat or of a saved thread mention. The store streams the thread one chunk at a
-    /// time, so a long one is not held whole.
-    package func mentionedPaths(thread: String?) async -> [String] {
-        let id = thread ?? session.threadID
-        guard let id else { return RemoteFilePreview.mentionedPaths(in: session.items) }
-        session.threadSaver.flush(id: id)
-        var paths: [String] = []
-        ThreadStore.forEach(id) { paths += RemoteFilePreview.mentionedPaths(in: [$0]) }
-        return paths
-    }
-
     /// Every match of `query` in the whole thread, in reading order, found by reading the saved thread a chunk at a time, so a chat
     /// with only its newest page loaded still counts the old messages. The open chat is saved first. Nil `thread` is the open chat.
     /// `messagesOnly` searches what a person or the agent wrote and nothing else, as the phone does; otherwise every row the Mac draws.
