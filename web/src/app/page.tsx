@@ -86,12 +86,12 @@ export default async function Home() {
         <div className="hero-glow" aria-hidden="true" />
         <div className="hero-copy hero-copy-wide">
           <div className="hero-title-row">
-            <h1>Your personal AI superhero.</h1>
+            <h1>Run your coding agents from Mac, iPhone, and Watch.</h1>
             <div id="hero-pet-anchor" className="hero-pet-anchor" aria-hidden="true" />
           </div>
           <p className="lede">
-            The free, open-source AI superhero that remembers your work, captures your meetings, runs quiet background
-            checks, and watches your coding agents. All locally on your Mac, always asking first.
+            Free, open-source companion for Claude Code, Cursor, Codex, and Gemini CLI. Watch every session, approve
+            edits and commands from your desktop or pocket, and keep local memory, voice, and meeting notes on your Mac.
           </p>
           <DownloadButtons
             release={release}

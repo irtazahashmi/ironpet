@@ -9,9 +9,9 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   metadataBase: new URL(site.url),
-  title: { default: "ironpet · Your personal AI superhero", template: "%s · ironpet" },
+  title: { default: "ironpet · Run your coding agents from Mac, iPhone, and Watch", template: "%s · ironpet" },
   description:
-    "The free, open-source AI superhero that remembers your work, captures your meetings, runs quiet background checks, and watches your coding agents. All locally on your Mac, always asking first.",
+    "Free, open-source companion for Claude Code, Cursor, Codex, and Gemini CLI. Watch every session, approve edits and commands from your Mac, iPhone, or Apple Watch, and keep local memory, voice, and meeting notes on your device.",
   icons: { icon: "/icon.png", apple: "/icon.png" },
   openGraph: { siteName: "ironpet", type: "website" },
 };
