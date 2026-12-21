@@ -12,6 +12,12 @@
 
 <p align="center"><a href="https://ironpet.ai">Website</a> · <a href="https://ironpet.ai/docs/">Docs</a> · <a href="https://ironpet.ai/docs/iphone/">iPhone app</a> · <a href="https://ironpet.ai/blog/">Blog</a></p>
 
+<p align="center">
+  <a href="https://www.opensourcealternatives.to"><img src="https://www.opensourcealternatives.to/badge-osa.svg" height="32" alt="As seen on Open Source Alternatives"></a>
+  &nbsp;
+  <a href="https://worthatap.com/apps/ironpet"><img src="https://worthatap.com/assets/badges/listed-worthatap.svg" height="32" alt="Listed on Worth a Tap"></a>
+</p>
+
 Free, open-source companion for Claude Code, Cursor, Codex, and Gemini CLI. Ghost, a chibi direwolf floating beside your windows, watches every agent session, puts Allow / Deny approvals on your Mac, iPhone, and Apple Watch, and keeps local memory, voice, screen help, and meeting notes on your device.
 
 https://github.com/user-attachments/assets/121f912e-99e9-4ba7-a3e0-873916015bea
@@ -103,7 +109,3 @@ swift test       # unit tests
 
 - [FluidAudio](https://github.com/FluidInference/FluidAudio), Apache-2.0. Runs speaker diarization on this Mac.
 - The diarization models FluidAudio downloads on first use: the pyannote speaker-diarization community-1 pipeline and WeSpeaker embeddings, converted to Core ML by FluidInference ([speaker-diarization-coreml](https://huggingface.co/FluidInference/speaker-diarization-coreml)), CC-BY-4.0.
-
----
-
-[![As seen on Open Source Alternatives](https://www.opensourcealternatives.to/badge-osa.svg)](https://www.opensourcealternatives.to)
