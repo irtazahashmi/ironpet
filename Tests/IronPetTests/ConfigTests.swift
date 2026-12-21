@@ -39,6 +39,17 @@ final class ConfigTests: XCTestCase {
         XCTAssertTrue(Config.load(from: file).config.desktopControl.enabled)
     }
 
+    func testDesktopWakePhraseIsOffByDefaultAndAnOldFileLoadsWithoutIt() throws {
+        XCTAssertFalse(Config().desktopControl.wakeWord)
+        try write(#"{"desktopControl":{"enabled":true,"companion":"star"}}"#)
+        let (config, error) = Config.load(from: file)
+        XCTAssertNil(error)
+        XCTAssertFalse(config.desktopControl.wakeWord)
+        XCTAssertEqual(config.desktopControl.companion, .star)
+        try write(#"{"desktopControl":{"wakeWord":true}}"#)
+        XCTAssertTrue(Config.load(from: file).config.desktopControl.wakeWord)
+    }
+
     func testScreenCaptureIsOffByDefaultWithTheScreenshotFallbackOffAndSevenDaysOfHistory() throws {
         let defaults = Config().screenCapture
         XCTAssertFalse(defaults.enabled)

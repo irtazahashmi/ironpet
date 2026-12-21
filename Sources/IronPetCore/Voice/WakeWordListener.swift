@@ -1,7 +1,8 @@
 import Foundation
 import IronPetKit
 
-/// Waits for "Hey <pet name>" with the microphone open and starts a spoken conversation when it hears it.
+/// Waits for "Hey <pet name>" or "Hey <companion>" with the microphone open. The first starts a spoken conversation and the second
+/// turns desktop mode on.
 ///
 /// Everything happens on this Mac. The microphone's own voice-activity cutter finds utterances, and only those go to `transcribe`,
 /// which the app points at the on-device speech model, so a quiet room costs nothing. The audio stays in memory: nothing is
@@ -38,8 +39,11 @@ package final class WakeWordListener: ObservableObject {
     /// Called for every transcribed utterance with whether it opened with the phrase. The app logs it, with the text marked private.
     package var onHeard: (_ text: String, _ matched: Bool) -> Void = { _, _ in }
 
-    /// The pet's name now, read for every utterance so a rename applies without a restart.
-    package var petName: () -> String = { "" }
+    /// The pet's name now, or nil while "Hey <pet name>" is off. Read for every utterance so a rename applies without a restart.
+    package var petName: () -> String? = { nil }
+    /// The desktop companion's name now, or nil while "Hey <companion>" is off. Read for every utterance, so a change of companion
+    /// applies without a restart.
+    package var desktopName: () -> String? = { nil }
     package var microphoneAllowed: () async -> Bool = { false }
     /// Why the pet must not listen ("a call", "a locked screen"), or nil.
     package var quietReason: () -> String? = { nil }
@@ -54,8 +58,9 @@ package final class WakeWordListener: ObservableObject {
     /// Called when an utterance was too long to transcribe, with its length and its peak and average loudness in dB. It carries no
     /// text, since nothing was transcribed. The app logs it.
     package var onDroppedForLength: (_ seconds: TimeInterval, _ peakDB: Double, _ averageDB: Double) -> Void = { _, _, _ in }
-    /// The phrase was heard. `rest` is what came after it in the same breath, or "". The microphone is already closed.
-    package var onWake: (_ rest: String) -> Void = { _ in }
+    /// The phrase was heard. `target` says which one. `rest` is what came after it in the same breath, or "". The microphone is already
+    /// closed. When the target cannot start (desktop mode refuses), the receiver calls `conversationEnded()` to listen again.
+    package var onWake: (_ target: WakePhrase.Target, _ rest: String) -> Void = { _, _ in }
     package var quietCheckInterval: TimeInterval = 2
 
     /// Utterances shorter than this are a cough or a click, and longer ones are a conversation in the room, not a command.
@@ -240,7 +245,7 @@ package final class WakeWordListener: ObservableObject {
 
     /// Wakes the pet when `text` opens with the phrase. Returns whether it did.
     private func heard(_ text: String) -> Bool {
-        let match = WakePhrase.match(text, petName: petName())
+        let match = WakePhrase.detect(text, petName: petName(), desktopName: desktopName())
         lastHeard = text
         onHeard(text, match != nil)
         guard let match else { return false }
@@ -250,7 +255,7 @@ package final class WakeWordListener: ObservableObject {
         quietWatch = nil
         closeMic()
         status = .inConversation
-        onWake(match.rest)
+        onWake(match.target, match.rest)
         return true
     }
 
@@ -292,12 +297,15 @@ package final class WakeWordListener: ObservableObject {
 
 extension WakeWordListener.Status {
     /// One line for Settings, or nil when there is nothing to say.
-    package func summary(petName: String) -> String? {
+    /// `petName` and `desktopName` are the phrases that are on, nil for one that is off.
+    package func summary(petName: String?, desktopName: String? = nil) -> String? {
+        let phrases = [petName, desktopName].compactMap { $0 }.filter { !$0.isEmpty }.map { "\"Hey \($0)\"" }
+        let named = phrases.joined(separator: " or ")
         switch self {
         case .off, .starting: return nil
-        case .waiting: return "Listening for \"Hey \(petName)\"."
+        case .waiting: return "Listening for \(named)."
         case .paused(let reason): return "Paused during \(reason). It listens again when that is over."
-        case .inConversation: return "In a conversation. It listens for \"Hey \(petName)\" again when that ends."
+        case .inConversation: return "In a conversation. It listens for \(named) again when that ends."
         case .unavailable(let message): return message
         }
     }

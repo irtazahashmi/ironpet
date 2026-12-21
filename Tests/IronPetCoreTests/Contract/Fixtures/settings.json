@@ -74,7 +74,8 @@
               "hold up",
               "one second",
               "one sec"
-            ]
+            ],
+            "wakeWord" : false
           },
           "editors" : [
 
@@ -341,7 +342,8 @@
               "hold up",
               "one second",
               "one sec"
-            ]
+            ],
+            "wakeWord" : false
           },
           "editors" : [
 
@@ -605,7 +607,8 @@
               "hold up",
               "one second",
               "one sec"
-            ]
+            ],
+            "wakeWord" : false
           },
           "editors" : [
 
