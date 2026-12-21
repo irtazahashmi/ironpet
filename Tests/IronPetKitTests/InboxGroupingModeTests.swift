@@ -95,9 +95,7 @@ final class InboxGroupingModeTests: XCTestCase {
 
     /// S4: each device keeps its own mode under its own key, and a missing or unknown value is By source.
     func testTheStoreRemembersTheModePerKey() throws {
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: "InboxGroupingModeTests"))
-        defaults.removePersistentDomain(forName: "InboxGroupingModeTests")
-        defer { defaults.removePersistentDomain(forName: "InboxGroupingModeTests") }
+        let defaults = makeTestDefaults("InboxGroupingModeTests").defaults
         let mac = InboxGroupingStore(defaults: defaults, key: InboxGroupingStore.macKey)
         let phone = InboxGroupingStore(defaults: defaults, key: InboxGroupingStore.phoneKey)
         XCTAssertEqual(mac.mode, .source)

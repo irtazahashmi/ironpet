@@ -19,12 +19,15 @@ The [README](README.md) is the overview. Features and every `config.json` key ar
 ```bash
 swift build               # debug build
 swift test                # unit tests: config parsing, shortcuts, hook install/uninstall
+./scripts/clean_test_defaults.sh  # list leftover test plists in ~/Library/Preferences; add --delete to remove them
 # UI tests (windows, rendered views, scroll layout) skip when CI is set, so they run here, not on CI:
 # run them locally before merging chat, window or settings changes.
 ./scripts/install.sh      # release build, install, restart
 ./scripts/screenshots.sh  # render the README screenshots from sample data
 ./scripts/videos.sh       # render the website's clips from sample data
 ```
+
+Tests get their `UserDefaults` suites from `makeTestDefaults` (in `TestDefaults.swift`), never from `UserDefaults(suiteName:)`, so a test run leaves no plist in `~/Library/Preferences`. `TestDefaultsIsolationTests` fails on a direct call.
 
 Check your change in the installed app, not just with `swift build`. Things like global hotkeys, Screen Recording and notifications only behave properly from `/Applications/IronPet.app`, signed with the `ironpet-dev` identity that `install.sh` creates.
 

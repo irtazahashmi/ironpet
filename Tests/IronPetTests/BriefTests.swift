@@ -583,7 +583,7 @@ final class TodaySectionTests: XCTestCase {
     }
 
     func testHidingTodayMovesOffThePage() {
-        let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-tests-\(UUID().uuidString)")!)
+        let model = IronPetWindowModel(defaults: makeTestDefaults("ironpet-tests").defaults)
         model.todayShown = true
         model.section = .today
         model.todayShown = false

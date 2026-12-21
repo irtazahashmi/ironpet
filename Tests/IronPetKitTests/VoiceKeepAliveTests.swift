@@ -71,7 +71,7 @@ final class VoiceKeepAliveTests: XCTestCase {
     }
 
     func testTheSettingPersistsAndOlderSavedSettingsKeepTheirOtherChoices() throws {
-        let defaults = UserDefaults(suiteName: "keep-\(UUID().uuidString)")!
+        let defaults = makeTestDefaults("keep").defaults
         let store = PhoneVoiceSettingsStore(defaults: defaults)
         var settings = store.settings
         settings.keepVoiceReady = .thirtyMinutes

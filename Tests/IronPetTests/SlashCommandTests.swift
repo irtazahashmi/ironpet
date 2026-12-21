@@ -61,7 +61,7 @@ final class SlashCommandTests: XCTestCase {
     }
 
     func testPerAgentCache() {
-        let defaults = UserDefaults(suiteName: "slash-\(UUID().uuidString)")!
+        let defaults = makeTestDefaults("slash").defaults
         SlashCommand.store(list, for: "a", defaults: defaults)
         XCTAssertEqual(SlashCommand.cached(for: "a", defaults: defaults), list)
         XCTAssertTrue(SlashCommand.cached(for: "b", defaults: defaults).isEmpty)

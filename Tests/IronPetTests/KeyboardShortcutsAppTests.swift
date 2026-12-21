@@ -172,7 +172,7 @@ final class KeyboardShortcutsAppTests: XCTestCase {
         actions.dictation = { ran("dictation") }
         actions.openSettings = { ran("settings.\($0 ?? "")") }
         let rows = SidebarRow.rows(sections: [.chat, .agents, .memory], dashboards: [], count: { _ in 0 })
-        return ActionPickerCommands.make(rows: rows, config: config, window: IronPetWindowModel(defaults: UserDefaults(suiteName: UUID().uuidString)!),
+        return ActionPickerCommands.make(rows: rows, config: config, window: IronPetWindowModel(defaults: makeTestDefaults().defaults),
                                          app: actions, chatOpen: true, find: {}, textSize: { _ in })
     }
 
@@ -180,7 +180,7 @@ final class KeyboardShortcutsAppTests: XCTestCase {
         ActionPickerModel(commands: commands, defaults: defaults, dismiss: dismissed)
     }
 
-    private func freshDefaults() -> UserDefaults { UserDefaults(suiteName: "picker-\(UUID().uuidString)")! }
+    private func freshDefaults() -> UserDefaults { makeTestDefaults("picker").defaults }
 
     func testTypingVoiceListsTheVoiceActionsWithTheirShortcuts() {
         let model = pickerModel(commands(), defaults: freshDefaults())

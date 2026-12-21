@@ -302,9 +302,7 @@ final class DictationTests: XCTestCase {
     }
 
     func testBarReturnsToTheDraggedSpotAndSurvivesARestart() throws {
-        let suite = "ironpet-dictation-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = makeTestDefaults("ironpet-dictation").defaults
         XCTAssertNil(DictationBarPosition.load(from: defaults))
         let area = CGRect(x: 0, y: 0, width: 1000, height: 800)
         let size = DictationPill.size

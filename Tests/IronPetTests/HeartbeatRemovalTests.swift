@@ -110,7 +110,7 @@ final class HeartbeatRemovalTests: AutomationTestCase {
     }
 
     func testRunOnceRunsOnlyOnce() throws {
-        let suite = UserDefaults(suiteName: "ironpet-heartbeat-\(UUID().uuidString)")!
+        let suite = makeTestDefaults("ironpet-heartbeat").defaults
         let s = store([heartbeat()])
         HeartbeatRemoval.runOnce(store: s, home: home, defaults: suite)
         XCTAssertTrue(s.automations.isEmpty)
@@ -120,7 +120,7 @@ final class HeartbeatRemovalTests: AutomationTestCase {
     }
 
     func testAnUnreadableAutomationsFileLeavesTheFlagUnsetUntilALaterLaunchSucceeds() throws {
-        let suite = UserDefaults(suiteName: "ironpet-heartbeat-\(UUID().uuidString)")!
+        let suite = makeTestDefaults("ironpet-heartbeat").defaults
         _ = store([heartbeat(), mine()])
         let good = try Data(contentsOf: paths.file)
         try Data("{ not json".utf8).write(to: paths.file)

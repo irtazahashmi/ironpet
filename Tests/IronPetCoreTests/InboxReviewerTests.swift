@@ -381,7 +381,7 @@ final class InboxReviewerTests: XCTestCase {
     // MARK: What the agent may run
 
     func testTheReviewStartsInTheModePickedInTheChat() {
-        let defaults = UserDefaults(suiteName: "inbox-review-mode-\(UUID().uuidString)")!
+        let defaults = makeTestDefaults("inbox-review-mode").defaults
         XCTAssertNil(InboxReviewer.permissionMode(agent: "claude", defaults: defaults))
         defaults.set("auto", forKey: "chatMode.claude")
         XCTAssertEqual(InboxReviewer.permissionMode(agent: "claude", defaults: defaults), "auto")

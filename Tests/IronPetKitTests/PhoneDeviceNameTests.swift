@@ -5,7 +5,7 @@ import XCTest
 final class PhoneDeviceNameTests: XCTestCase {
     private var defaults: UserDefaults!
 
-    override func setUp() { defaults = UserDefaults(suiteName: "phone-device-name-\(UUID().uuidString)") }
+    override func setUp() { defaults = makeTestDefaults("phone-device-name").defaults }
 
     private func name(_ identifier: String = "iPhone17,1") -> PhoneDeviceName { PhoneDeviceName(defaults: defaults, identifier: { identifier }) }
 
