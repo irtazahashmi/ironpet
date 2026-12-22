@@ -47,6 +47,7 @@ package enum SettingsCatalog {
 
     /// Keys whose JSON values are dictionaries or lists treated as atomic leaf settings (not recursed into).
     private static let leafObjectKeys: Set<String> = [
+        "pet.origin",
         "pet.agentOrigins",
         "shortcuts",
         "chat.agentPrograms",
@@ -779,6 +780,16 @@ package enum SettingsCatalog {
             }
         }
 
+        if key == "pet.origin", let dict = value as? [String: Any] {
+            let allowedKeys: Set<String> = ["x", "y"]
+            if let unknown = dict.keys.sorted().first(where: { !allowedKeys.contains($0) }) {
+                throw APIError.invalid("Unknown key \"\(unknown)\" in pet.origin. Allowed keys: x, y.")
+            }
+            guard let x = dict["x"].flatMap(numericValue), x.isFinite, let y = dict["y"].flatMap(numericValue), y.isFinite else {
+                throw APIError.invalid("pet.origin.x and y must be finite numbers.")
+            }
+        }
+
         if key == "desktopControl.flameHome", let dict = value as? [String: Any] {
             let allowedKeys: Set<String> = ["displayID", "x", "y"]
             if let unknown = dict.keys.sorted().first(where: { !allowedKeys.contains($0) }) {
@@ -787,7 +798,7 @@ package enum SettingsCatalog {
             guard let displayID = dict["displayID"] as? String, !displayID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw APIError.invalid("desktopControl.flameHome.displayID must be a non-empty string.")
             }
-            guard let x = numericValue(dict["x"] as Any), x.isFinite, let y = numericValue(dict["y"] as Any), y.isFinite else {
+            guard let x = dict["x"].flatMap(numericValue), x.isFinite, let y = dict["y"].flatMap(numericValue), y.isFinite else {
                 throw APIError.invalid("desktopControl.flameHome.x and y must be finite numbers.")
             }
         }

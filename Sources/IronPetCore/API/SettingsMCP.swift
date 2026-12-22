@@ -110,6 +110,8 @@ package enum SettingsMCP {
         "settings_speakers_forget",
     ]
 
+    package nonisolated static let mutatingNames: Set<String> = names.subtracting(readOnlyNames)
+
     package struct Failure: Error {
         package let message: String
         package init(message: String) { self.message = message }

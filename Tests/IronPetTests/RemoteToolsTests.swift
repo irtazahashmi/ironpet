@@ -73,7 +73,8 @@ final class RemoteToolsTests: XCTestCase {
         let reply = try await h.request("GET", "/v1/tools", token: token)
         XCTAssertEqual(reply.status, 200)
         let names = (reply.json["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
-        XCTAssertEqual(names, MCPEndpoint.tools.compactMap { $0["name"] as? String } + [RemoteFileTool.name])
+        let expected = MCPEndpoint.tools.compactMap { $0["name"] as? String }.filter { !SettingsMCP.mutatingNames.contains($0) } + [RemoteFileTool.name]
+        XCTAssertEqual(names, expected)
         XCTAssertNotNil((reply.json["mac"] as? [String: Any])?["name"] as? String)
         XCTAssertFalse(((reply.json["mac"] as? [String: Any])?["node_id"] as? String ?? "").isEmpty)
 
@@ -274,5 +275,28 @@ final class RemoteToolsTests: XCTestCase {
         guard case .finished(let declined, _) = try await client.decideTool(request, approve: false) else { return XCTFail("expected a result") }
         XCTAssertTrue(declined.isError)
         XCTAssertTrue(ax.performed.isEmpty)
+    }
+
+    func testPairedDevicesOnlySeeReadOnlySettingsToolsAndCannotMutateSettings() async throws {
+        let listed = try await h.request("GET", "/v1/tools", token: token)
+        XCTAssertEqual(listed.status, 200)
+        let names = Set(((listed.json["tools"] as? [[String: Any]]) ?? []).compactMap { $0["name"] as? String })
+        XCTAssertTrue(names.contains("settings_list"))
+        XCTAssertTrue(names.contains("settings_get"))
+        XCTAssertTrue(names.contains("settings_speakers_list"))
+        XCTAssertFalse(names.contains("settings_set"))
+        XCTAssertFalse(names.contains("settings_speakers_rename"))
+        XCTAssertFalse(names.contains("settings_speakers_forget"))
+
+        let read = try await call("settings_get", ["key": "pet.name"])
+        XCTAssertEqual(read.status, 200)
+        XCTAssertEqual((read.json["result"] as? [String: Any])?["isError"] as? Bool, false)
+
+        for blocked in ["settings_set", "settings_speakers_rename", "settings_speakers_forget"] {
+            let reply = try await call(blocked, ["key": "screenCapture.enabled", "value": true])
+            XCTAssertEqual(reply.status, 200)
+            XCTAssertEqual((reply.json["result"] as? [String: Any])?["isError"] as? Bool, true, "\(blocked) must be refused over remote tools")
+        }
+        XCTAssertFalse(h.api.settings.config.screenCapture.enabled)
     }
 }

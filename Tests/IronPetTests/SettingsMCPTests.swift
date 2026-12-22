@@ -173,6 +173,8 @@ final class SettingsMCPTests: XCTestCase {
             ("desktopControl.speech", ["baseUrl": 123]),                        // wrong type in speech object
             ("desktopControl.flameHome", ["bad": true]),                        // malformed flameHome object
             ("desktopControl.flameHome", ["displayID": "", "x": 0.5, "y": 0.5]),// empty displayID
+            ("pet.origin", ["bad": true]),                                      // malformed pet.origin object
+            ("pet.origin", ["x": "nope", "y": 10]),                             // non-numeric pet.origin.x
             ("chat.customImage", "../etc/passwd"),                              // path traversal
             ("chat.customImage", ".hidden.png"),                                // leading dot
             ("memory.reflectModel", "haiku"),                                   // reflectAgent is nil
@@ -409,5 +411,34 @@ final class SettingsMCPTests: XCTestCase {
         )
         if case .success = result { XCTFail("concurrent edit during approval must fail instead of overwriting") }
         XCTAssertTrue(api.settings.config.screenCapture.excludedApps.contains("com.apple.Keychain"))
+    }
+
+    func testPetOriginIsAtomicLeafWhenSet() async throws {
+        let services = makeServices()
+        let setRes = await SettingsMCP.call(
+            "settings_set",
+            ["key": "pet.origin", "value": ["x": 100, "y": 200]],
+            services: services
+        )
+        let setJSON = try XCTUnwrap(try setRes.get() as? [String: Any])
+        let setVal = try XCTUnwrap(setJSON["value"] as? [String: Any])
+        XCTAssertEqual(setVal["x"] as? Double, 100)
+        XCTAssertEqual(setVal["y"] as? Double, 200)
+
+        let getRes = await SettingsMCP.call("settings_get", ["key": "pet.origin"], services: services)
+        let getJSON = try XCTUnwrap(try getRes.get() as? [String: Any])
+        let getVal = try XCTUnwrap(getJSON["value"] as? [String: Any])
+        XCTAssertEqual(getVal["x"] as? Double, 100)
+        XCTAssertEqual(getVal["y"] as? Double, 200)
+
+        let listRes = await SettingsMCP.call("settings_list", [:], services: services)
+        let listJSON = try XCTUnwrap(try listRes.get() as? [String: Any])
+        let sections = try XCTUnwrap(listJSON["sections"] as? [[String: Any]])
+        let petSection = try XCTUnwrap(sections.first { $0["section"] as? String == "pet" })
+        let items = try XCTUnwrap(petSection["settings"] as? [[String: Any]])
+        let keys = Set(items.compactMap { $0["key"] as? String })
+        XCTAssertTrue(keys.contains("pet.origin"))
+        XCTAssertFalse(keys.contains("pet.origin.x"))
+        XCTAssertFalse(keys.contains("pet.origin.y"))
     }
 }
