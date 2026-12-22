@@ -46,6 +46,8 @@ package final class InboxScanner {
     package static let noteAuthor = "Inbox scan"
     /// Most open items the prompt lists.
     static let maxListed = 100
+    /// Most recently closed (done, removed or resolved) items the prompt lists so the scan does not re-add them.
+    static let maxClosedListed = 50
     package static let timeout: TimeInterval = 180
     /// The cursor row of the last screen capture a scan read.
     static let screenKey = "screen"
@@ -275,7 +277,8 @@ package final class InboxScanner {
         }
         let reader = ReflectionReader(agent: input.agent, model: Config.Memory.cheapModels[input.agent])
         let open = Array(store.suggestions.prefix(Self.maxListed))
-        let prompt = Self.prompt(input: input.text, kind: input.kind, open: open, petName: petName(), today: now())
+        let closed = store.recentlyClosed(limit: Self.maxClosedListed)
+        let prompt = Self.prompt(input: input.text, kind: input.kind, open: open, closed: closed, petName: petName(), today: now())
         let answer = await runner(prompt, reader)
         // The switch was turned off while the agent ran.
         guard enabled(job) else {
@@ -315,6 +318,9 @@ package final class InboxScanner {
                 if let same = store.suggestions.first(where: { ActionItems.normalized($0.title) == ActionItems.normalized(draft.title) }) {
                     draft.sameAs = same.id
                     if same.due != nil { draft.due = nil }
+                } else if store.wasClosed(title: draft.title, url: draft.url) {
+                    // Already marked done, removed or resolved in any scope: do not re-add from a later scan.
+                    continue
                 }
                 for filing in store.file(draft, agent: input.source, sourceRef: reference) where filing.change == .added {
                     if let item = filing.item { outcome.added.append(item) }
@@ -327,9 +333,10 @@ package final class InboxScanner {
 
     // MARK: Prompt and answer
 
-    package static func prompt(input: String, kind: String, open: [TaskSuggestion], petName: String, today: Date) -> String {
+    package static func prompt(input: String, kind: String, open: [TaskSuggestion], closed: [ClosedSuggestion] = [], petName: String, today: Date) -> String {
         let day = ISO8601DateFormatter().string(from: today).prefix(10)
         let existing = open.isEmpty ? "(none)" : open.map(listing).joined(separator: "\n")
+        let recentlyDone = closed.isEmpty ? "(none)" : closed.map(closedListing).joined(separator: "\n")
         return """
             You read \(kind). \(petName) keeps the user's Inbox. Find what the user committed to do or must act on, and answer with JSON only.
 
@@ -345,6 +352,10 @@ package final class InboxScanner {
             <inbox>
             \(existing)
             </inbox>
+            - The items below were recently marked done, removed or resolved. Compare by meaning before adding anything: never re-add an item already covered here (even with different wording) unless the text shows genuinely new follow-up work after it was closed:
+            <recently_done>
+            \(recentlyDone)
+            </recently_done>
             - To add information to an open item, answer an update with its id and only what is new: a link the item lacks, a due date (new, or different from the one it has when the text gives a newer date), or a note. A note is one line, for example who asked and why. An update with only the id records that this text covers the item again. Never change a title and never replace a link the item has.
             - Never mark anything done. Checking items against mail, GitHub or other outside sources is a separate step.
             - "url" is an http(s) link. "due" is a date as yyyy-MM-dd, only when the text names one. Today is \(day).
@@ -357,6 +368,11 @@ package final class InboxScanner {
             \(input)
             </text>
             """
+    }
+
+    private static func closedListing(_ item: ClosedSuggestion) -> String {
+        let day = ISO8601DateFormatter().string(from: item.closedAt).prefix(10)
+        return "- \(item.title) (\(item.kind), \(day)) | link: \(item.url?.absoluteString ?? "none")"
     }
 
     /// One open item as a prompt line: its id, title, link, due date, notes and sources.

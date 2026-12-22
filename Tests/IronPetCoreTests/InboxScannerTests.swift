@@ -744,6 +744,51 @@ final class InboxScannerTests: XCTestCase {
         XCTAssertTrue(tasks.inboxScanBubbles)
         XCTAssertEqual(tasks.inboxScanMinutes, 30)
     }
+
+    func testScreenScanPromptIncludesRecentlyDoneItems() async throws {
+        config.inboxScanScreen = true
+        let added = try XCTUnwrap(tasks.suggest(
+            TaskSuggestion.Draft(key: "chat-1", title: "Fix the login bug", url: URL(string: "https://github.com/org/repo/issues/42")),
+            agent: .chat,
+            sourceRef: "chat:1"
+        ).first)
+        try tasks.done(added.id)
+
+        captures = [screen(1, "Slack: Fix the login bug on staging")]
+        answers = [.success(#"{"items":[]}"#)]
+        await scan()
+
+        let prompt = try XCTUnwrap(prompts.first)
+        XCTAssertTrue(prompt.contains("<recently_done>"))
+        XCTAssertTrue(prompt.contains("Fix the login bug (done,"))
+        XCTAssertTrue(prompt.contains("https://github.com/org/repo/issues/42"))
+    }
+
+    func testScreenScanDoesNotReAddTaskMarkedDoneFromAnotherScopeOrMatchingURL() async throws {
+        config.inboxScanScreen = true
+        // Task originally added from chat (different scope than capture) with a URL, then marked done.
+        let added = try XCTUnwrap(tasks.suggest(
+            TaskSuggestion.Draft(key: "chat-2", title: "Fix the login bug", url: URL(string: "https://github.com/org/repo/issues/42")),
+            agent: .chat,
+            sourceRef: "chat:2"
+        ).first)
+        try tasks.done(added.id)
+
+        captures = [screen(1, "GitHub issue #42: Fix the login bug")]
+        answers = [.success(#"{"items":[{"title":"fix  the login bug."},{"title":"Resolve issue 42","url":"https://github.com/org/repo/issues/42/"}]}"#)]
+        await scan()
+
+        XCTAssertEqual(scanner.lastOutcome?.added, [], "done items from any scope must not be re-added by title or URL")
+        XCTAssertTrue(tasks.suggestions.isEmpty)
+    }
+
+    func testUserCanStillManuallyReAddPreviouslyDoneTask() async throws {
+        let first = try tasks.addByHand(title: "Pay rent")
+        try tasks.done(first.id)
+        let second = try tasks.addByHand(title: "Pay rent")
+        XCTAssertEqual(second.title, "Pay rent")
+        XCTAssertEqual(tasks.suggestions.count, 1)
+    }
 }
 
 @MainActor

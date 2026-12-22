@@ -223,6 +223,21 @@ package final class TaskStore {
                 try db.execute("ALTER TABLE task_suggestions ADD COLUMN labels TEXT")
             }
         },
+        // Recently closed items (done, removed or resolved), so inbox scans see what is already finished and never re-add it across scopes.
+        // Numbered above every migration in the app (MeetingStore's 656 is the highest).
+        .init(657, "inbox: closed item history for scan deduplication", sql: """
+            CREATE TABLE IF NOT EXISTS task_suggestion_closed(
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                item TEXT NOT NULL,
+                title TEXT NOT NULL,
+                normalized_title TEXT NOT NULL,
+                url TEXT,
+                closed_at REAL NOT NULL,
+                kind TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS task_suggestion_closed_at ON task_suggestion_closed(closed_at);
+            CREATE INDEX IF NOT EXISTS task_suggestion_closed_title ON task_suggestion_closed(normalized_title);
+            """),
     ]
 
     /// Where the inbox scan stopped in `key` (a chat's id, or `screen`), or nil when it has not read it.
@@ -584,14 +599,14 @@ package final class TaskStore {
     package func done(_ suggestionID: String, by agentID: AgentID? = .default) throws {
         guard let item = suggestions.first(where: { $0.id == suggestionID }) else { throw TaskError(message: "no inbox item \"\(suggestionID)\"") }
         onDone?(item)
-        try removeSuggestion(suggestionID, agentID: agentID)
+        try removeSuggestion(item, closedKind: "done", agentID: agentID)
     }
 
     /// Takes an item off the list because it is wrong or a duplicate. `note` is checked and not kept.
     package func remove(_ suggestionID: String, note: String? = nil, by agentID: AgentID? = .default) throws {
-        guard suggestions.contains(where: { $0.id == suggestionID }) else { throw TaskError(message: "no inbox item \"\(suggestionID)\"") }
+        guard let item = suggestions.first(where: { $0.id == suggestionID }) else { throw TaskError(message: "no inbox item \"\(suggestionID)\"") }
         _ = try note.map { try TaskValidator.notes($0) }
-        try removeSuggestion(suggestionID, agentID: agentID)
+        try removeSuggestion(item, closedKind: "removed", agentID: agentID)
     }
 
     /// Takes an item off the list because its source settled it (the mail was answered, the event passed). The reason and the resolver
@@ -604,7 +619,7 @@ package final class TaskStore {
         let record = ResolvedSuggestion(id: item.id, title: item.title, reason: reason, resolved: now(), created: item.created, due: item.due,
                                         sources: item.sources, resolvedBy: resolver)
         let sources = String(data: (try? JSONEncoder().encode(item.sources)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
-        try removeSuggestion(item.id, agentID: agentID) { db in
+        try removeSuggestion(item, closedKind: "resolved", agentID: agentID) { db in
             try db.execute("""
                 INSERT INTO task_suggestion_resolved(item, title, due, notes, created, resolved, reason, sources, resolved_by)
                 VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -752,12 +767,60 @@ package final class TaskStore {
     /// The scopes of every kind of agent, for resolving an item by the id the agent added it under.
     package var agentScopes: [String] { TaskSource.originKinds.map { "agent:\($0.rawValue)" } }
 
-    /// Deletes an item, its sources and notes, and logs the delete, in one transaction with `before` (the resolved record). `agentID`
-    /// nil is the user in the app.
-    private func removeSuggestion(_ id: String, agentID: AgentID?, before: (Database.Connection) throws -> Void = { _ in }) throws {
+    /// Recently closed items (done, removed or resolved), newest first, deduplicated by normalized title.
+    package func recentlyClosed(limit: Int = 50) -> [ClosedSuggestion] {
+        let rows = (try? database.read { db in
+            try db.rows("""
+                SELECT item, title, normalized_title, url, closed_at, kind
+                FROM task_suggestion_closed
+                ORDER BY closed_at DESC, id DESC
+                LIMIT ?
+                """, [max(limit * 3, limit)])
+        }) ?? []
+        var seen = Set<String>()
+        var result: [ClosedSuggestion] = []
+        result.reserveCapacity(min(rows.count, limit))
+        for row in rows {
+            guard let id = row[0] as? String, let title = row[1] as? String, let normalized = row[2] as? String,
+                  let closedAt = row[4] as? Double, let kind = row[5] as? String else { continue }
+            guard seen.insert(normalized).inserted else { continue }
+            let url = (row[3] as? String).flatMap(URL.init(string:))
+            result.append(ClosedSuggestion(id: id, title: title, url: url, closedAt: Date(timeIntervalSince1970: closedAt), kind: kind))
+            if result.count >= limit { break }
+        }
+        return result
+    }
+
+    /// True when an item with the same normalized title or normalized URL was already marked done, removed or resolved.
+    package func wasClosed(title: String, url: URL? = nil) -> Bool {
+        let normalizedTitle = ActionItems.normalized(title)
+        let normalizedURL = url.map(InboxSource.normalized)
+        return (try? database.read { db in
+            if !normalizedTitle.isEmpty,
+               !(try db.rows("SELECT 1 FROM task_suggestion_closed WHERE normalized_title = ? LIMIT 1", [normalizedTitle])).isEmpty {
+                return true
+            }
+            if let normalizedURL, !normalizedURL.isEmpty,
+               !(try db.rows("SELECT 1 FROM task_suggestion_closed WHERE url = ? LIMIT 1", [normalizedURL])).isEmpty {
+                return true
+            }
+            return false
+        }) ?? false
+    }
+
+    /// Deletes an item, its sources and notes, records its closed tombstone, and logs the delete, in one transaction with `before` (the resolved record).
+    /// `agentID` nil is the user in the app.
+    private func removeSuggestion(_ item: TaskSuggestion, closedKind: String, agentID: AgentID?, before: (Database.Connection) throws -> Void = { _ in }) throws {
+        let id = item.id
         let time = now()
+        let normalizedTitle = ActionItems.normalized(item.title)
+        let closedURL = (item.url ?? item.sources.compactMap(\.url).first).map(InboxSource.normalized)
         try database.write { db in
             try before(db)
+            try db.execute("""
+                INSERT INTO task_suggestion_closed(item, title, normalized_title, url, closed_at, kind)
+                VALUES(?, ?, ?, ?, ?, ?)
+                """, [id, item.title, normalizedTitle, closedURL, time.timeIntervalSince1970, closedKind])
             try db.execute("DELETE FROM task_suggestions WHERE id = ?", [id])
             try db.execute("DELETE FROM task_suggestion_sources WHERE suggestion = ?", [id])
             try db.execute("DELETE FROM task_suggestion_notes WHERE item = ?", [id])
@@ -821,6 +884,7 @@ package final class TaskStore {
                 let cutoff = time.addingTimeInterval(-Double(Self.keepSuggestedKeysDays) * 86_400).timeIntervalSince1970
                 try db.execute("DELETE FROM task_suggestion_keys WHERE at < ?", [cutoff])
                 try db.execute("DELETE FROM task_suggestion_resolved WHERE resolved < ?", [cutoff])
+                try db.execute("DELETE FROM task_suggestion_closed WHERE closed_at < ?", [cutoff])
             }
         } catch {
             NSLog("ironpet: could not prune the inbox: \(error.localizedDescription)")

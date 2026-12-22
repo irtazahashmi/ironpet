@@ -139,6 +139,24 @@ package struct ResolvedSuggestion: Identifiable, Equatable, Codable {
     package var resolverLabel: String { resolvedBy ?? "unknown" }
 }
 
+/// An inbox item that left the list (marked done, removed or resolved), kept briefly so inbox scans do not re-add it.
+package struct ClosedSuggestion: Identifiable, Equatable, Sendable {
+    package let id: String
+    package var title: String
+    package var url: URL?
+    package var closedAt: Date
+    /// `"done"`, `"removed"`, or `"resolved"`.
+    package var kind: String
+
+    package init(id: String, title: String, url: URL? = nil, closedAt: Date, kind: String) {
+        self.id = id
+        self.title = title
+        self.url = url
+        self.closedAt = closedAt
+        self.kind = kind
+    }
+}
+
 /// An inbox item: an action item from a meeting summary, or something a watcher automation or an agent found, that waits until the
 /// user marks it done or removes it. It is text only and never sent to an agent.
 package struct TaskSuggestion: Identifiable, Equatable, Codable {
