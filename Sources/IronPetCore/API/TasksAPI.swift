@@ -164,9 +164,9 @@ package final class TasksAPI {
         try run { try store.addNote(id, text: text, by: by, agent: agent) }
     }
 
-    /// Takes the item off the list. Nothing else is created. `agent` nil is the user, in the app.
-    package func done(_ id: String, agent: AgentID? = .default) throws {
-        try run { try store.done(id, by: agent) }
+    /// Takes the item off the list and records it under Resolved today. `agent` nil is the user, in the app.
+    package func done(_ id: String, agent: AgentID? = .default, resolvedBy: String? = nil) throws {
+        try run { try store.done(id, by: agent, resolvedBy: resolvedBy) }
     }
 
     /// Takes a wrong or duplicate item off the list. `agent` nil is the user, in the app.

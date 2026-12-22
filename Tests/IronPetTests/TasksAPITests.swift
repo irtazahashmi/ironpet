@@ -37,19 +37,25 @@ final class TasksAPITests: XCTestCase {
         XCTAssertEqual(api.tasks.suggestions.map(\.title), ["Another title"], "the same key updates the item")
     }
 
-    func testDoneTakesTheItemOffTheListAndCreatesNothingElse() throws {
+    func testDoneTakesTheItemOffTheListAndAppearsInResolvedToday() throws {
         add("a", "Review the PR")
         let id = try XCTUnwrap(api.tasks.suggestions.first?.id)
-        try api.tasks.done(id)
+        try api.tasks.done(id, agent: nil)
         XCTAssertTrue(api.tasks.suggestions.isEmpty)
+        let resolved = api.tasks.resolvedToday()
+        XCTAssertEqual(resolved.count, 1)
+        XCTAssertEqual(resolved.first?.title, "Review the PR")
+        XCTAssertEqual(resolved.first?.reason, "Marked done")
+        XCTAssertEqual(resolved.first?.resolvedBy, "You")
         XCTAssertThrowsError(try api.tasks.done(id)) { XCTAssertEqual(($0 as? APIError)?.code, .notFound) }
     }
 
-    func testRemoveTakesAWrongItemOffTheList() throws {
+    func testRemoveTakesAWrongItemOffTheListWithoutResolvingIt() throws {
         add("a", "Wrong item")
         let id = try XCTUnwrap(api.tasks.suggestions.first?.id)
         try api.tasks.remove(RemoveSuggestionRequest(id: id, note: "duplicate"))
         XCTAssertTrue(api.tasks.suggestions.isEmpty)
+        XCTAssertTrue(api.tasks.resolvedToday().isEmpty, "removed items do not appear in Resolved today")
         XCTAssertThrowsError(try api.tasks.remove(RemoveSuggestionRequest(id: id))) { XCTAssertEqual(($0 as? APIError)?.code, .notFound) }
     }
 
