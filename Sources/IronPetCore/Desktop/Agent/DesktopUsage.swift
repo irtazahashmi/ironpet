@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// What a provider reported for one model request. A nil count was not reported, which differs from zero.
 package struct DesktopUsage: Equatable, Sendable {
@@ -146,12 +147,23 @@ package protocol DesktopPriceFetching: Sendable {
     func fetch(_ url: URL, etag: String?) async throws -> DesktopPriceResponse
 }
 
-/// The prices the estimated cost uses, from a public file fetched at most once a day and kept on disk for offline use.
+/// The prices the estimated cost uses, from a public file fetched at most once a day and kept in `ironpet.db` (or a file in tests) for offline use.
 package final class DesktopPriceList: @unchecked Sendable { // `table` is touched only under `lock`.
     package static let url = URL(string: "https://models.dev/api.json")!
     package static let interval: TimeInterval = 86_400
 
-    private let file: URL
+    package static let migrations: [Database.Migration] = [
+        .init(654, "usage: cached model price table for desktop helper", sql: """
+            CREATE TABLE IF NOT EXISTS desktop_price_cache (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                payload_json TEXT NOT NULL,
+                updated_at REAL NOT NULL
+            );
+            """),
+    ]
+
+    private let file: URL?
+    private let database: Database?
     private let fetcher: DesktopPriceFetching
     private let now: @Sendable () -> Date
     private let lock = NSLock()
@@ -160,8 +172,38 @@ package final class DesktopPriceList: @unchecked Sendable { // `table` is touche
 
     package init(file: URL, fetcher: DesktopPriceFetching, now: @escaping @Sendable () -> Date = { Date() }) {
         self.file = file
+        self.database = nil
         self.fetcher = fetcher
         self.now = now
+    }
+
+    package init(database: Database, fetcher: DesktopPriceFetching, now: @escaping @Sendable () -> Date = { Date() }) {
+        self.file = nil
+        self.database = database
+        self.fetcher = fetcher
+        self.now = now
+    }
+
+    /// Reads the cached table from `database`, for migration verification.
+    package static func loadTable(from database: Database) -> DesktopPriceTable? {
+        try? database.read { db in
+            let rows = try db.rows("SELECT payload_json FROM desktop_price_cache WHERE id = 1")
+            guard let json = rows.first?.first as? String else { return nil }
+            return try JSONDecoder().decode(DesktopPriceTable.self, from: Data(json.utf8))
+        }
+    }
+
+    /// Writes `table` into `database`, for one-time migration from `desktop-prices.json`.
+    package static func saveTable(_ table: DesktopPriceTable, to database: Database, now: Date = Date()) throws {
+        let data = try JSONEncoder().encode(table)
+        let json = String(data: data, encoding: .utf8) ?? "{}"
+        try database.write { db in
+            try db.execute(
+                "INSERT INTO desktop_price_cache (id, payload_json, updated_at) VALUES (1, ?, ?) " +
+                "ON CONFLICT(id) DO UPDATE SET payload_json = excluded.payload_json, updated_at = excluded.updated_at",
+                [json, now.timeIntervalSince1970]
+            )
+        }
     }
 
     /// The saved price of `model` and the day it is from. Fetches the list first when it was last asked for more than a day ago.
@@ -200,7 +242,14 @@ package final class DesktopPriceList: @unchecked Sendable { // `table` is touche
     private func current() -> DesktopPriceTable {
         lock.withLock {
             if let table { return table }
-            let loaded = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(DesktopPriceTable.self, from: $0) } ?? DesktopPriceTable()
+            let loaded: DesktopPriceTable
+            if let database {
+                loaded = Self.loadTable(from: database) ?? DesktopPriceTable()
+            } else if let file {
+                loaded = (try? Data(contentsOf: file)).flatMap { try? JSONDecoder().decode(DesktopPriceTable.self, from: $0) } ?? DesktopPriceTable()
+            } else {
+                loaded = DesktopPriceTable()
+            }
             table = loaded
             return loaded
         }
@@ -208,8 +257,12 @@ package final class DesktopPriceList: @unchecked Sendable { // `table` is touche
 
     private func save(_ new: DesktopPriceTable) {
         lock.withLock { table = new }
-        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(new) { try? data.write(to: file, options: .atomic) }
+        if let database {
+            try? Self.saveTable(new, to: database, now: now())
+        } else if let file {
+            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if let data = try? JSONEncoder().encode(new) { try? data.write(to: file, options: .atomic) }
+        }
     }
 
     private func refreshIfDue() async {

@@ -110,7 +110,20 @@ package final class MeetingLibrary {
     package func reload() {
         isLoaded = true
         let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
-        let records = folders.compactMap(Self.record).sorted { ($0.date, $0.id) > ($1.date, $1.id) }
+        var byID: [String: MeetingRecord] = [:]
+        if MeetingStore.database != nil {
+            for row in MeetingStore.allRows() {
+                let folder = root.appendingPathComponent(row.id)
+                byID[row.id] = Self.record(from: row, folder: folder)
+            }
+        }
+        for folder in folders {
+            let id = folder.lastPathComponent
+            if byID[id] == nil, let record = Self.record(folder) {
+                byID[id] = record
+            }
+        }
+        let records = byID.values.sorted { ($0.date, $0.id) > ($1.date, $1.id) }
         let labels = deviceLabels(records)
         let elsewhere = elsewhereIDs(records)
         meetings = records.map { record in
@@ -215,7 +228,7 @@ package final class MeetingLibrary {
         guard let meeting = meetings.first(where: { $0.id == id }) else { throw SuggestionError.noMeeting }
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty else { throw SuggestionError.emptyName }
-        let transcript = (try? String(contentsOf: meeting.transcriptURL, encoding: .utf8)) ?? ""
+        let transcript = MeetingStore.readTranscript(meeting.folder) ?? ""
         guard SpeakerRename.hasSpeaker(label, in: transcript) else { throw SuggestionError.notSuggested }
         guard SpeakerRename.renameInFolder(meeting.folder, from: label, to: name) else { throw SuggestionError.failed }
         if let voice = regenerator.speakerVoices[id]?[label] {
@@ -243,11 +256,14 @@ package final class MeetingLibrary {
     package func delete(_ id: String) throws {
         guard let meeting = meetings.first(where: { $0.id == id }) else { return }
         let remove = {
-            #if canImport(Darwin)
-            try FileManager.default.trashItem(at: meeting.folder, resultingItemURL: nil)
-            #else
-            try FileManager.default.removeItem(at: meeting.folder)
-            #endif
+            if MeetingStore.database != nil { MeetingStore.delete(id: id) }
+            if FileManager.default.fileExists(atPath: meeting.folder.path) {
+                #if canImport(Darwin)
+                try FileManager.default.trashItem(at: meeting.folder, resultingItemURL: nil)
+                #else
+                try FileManager.default.removeItem(at: meeting.folder)
+                #endif
+            }
         }
         if let log = SyncFiles.shared { try log.removing(remove) } else { try remove() }
         onDeleted?(meeting.folder)
@@ -255,7 +271,25 @@ package final class MeetingLibrary {
         reload()
     }
 
+    package static func record(from row: MeetingStore.Row, folder: URL) -> MeetingRecord {
+        let hasSummary = row.summary != nil
+        let hasTranscript = row.transcript != nil
+        let preview = (row.summary.map { String($0.prefix(4096)) } ?? row.transcript.map { String($0.prefix(4096)) }).flatMap(firstLine) ?? ""
+        let files = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        let room = row.isRoom || files.contains { MeetingFolderScan.chunkName($0)?.track == .room }
+        return MeetingRecord(
+            folder: folder, date: row.date, preview: preview, hasSummary: hasSummary, hasTranscript: hasTranscript,
+            hasAudio: files.contains { MeetingFolderScan.chunkName($0) != nil }, isRoom: room, title: row.title,
+            hasCompressedAudio: files.contains(MacMeetingAudio.fileName),
+            audioRemoved: files.contains(MacMeetingAudio.removedName) && !files.contains(MacMeetingAudio.fileName)
+                && !files.contains { MeetingFolderScan.chunkName($0) != nil }
+        )
+    }
+
     package static func record(_ folder: URL) -> MeetingRecord? {
+        if MeetingStore.database != nil, let row = MeetingStore.row(id: folder.lastPathComponent) {
+            return record(from: row, folder: folder)
+        }
         guard (try? folder.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true,
               let date = date(folderName: folder.lastPathComponent) else { return nil }
         let summary = folder.appendingPathComponent("summary.md"), transcript = folder.appendingPathComponent("transcript.md")

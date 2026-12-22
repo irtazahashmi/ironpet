@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// Why the store refused a change.
 package enum WritingStyleError: Error, Equatable {
@@ -10,25 +11,55 @@ package enum WritingStyleError: Error, Equatable {
     case deleted
 }
 
-/// The writing rules in `~/.ironpet/writing-style.json`, with tombstones for deleted rules. `WritingStyleAPI` and learning write
-/// through it; the UI reads only through the API. Every call reads the file, so two stores over the same file see each other's writes.
-/// After each write that saved, the store runs the handlers given to `observe`, on the writing thread and outside its lock.
+/// The writing rules in `ironpet.db`, with tombstones for deleted rules and daily learning cursors.
+/// `WritingStyleAPI` and learning write through it; the UI reads only through the API.
+/// After each write that saved, the store runs the handlers given to `observe`, on the writing thread and outside the transaction.
+// @unchecked Sendable: `database` is thread-safe (`Database` serialises writes), and `observers` is guarded by `observerLock`.
 package final class WritingStyleStore: @unchecked Sendable {
-    package init(file: URL) {
-        self.file = file
-    }
+    /// The app's store. Replaced once at launch on the main actor when `ironpet.db` opens.
+    // nonisolated(unsafe): set once at launch on the main actor before concurrent readers start.
+    package nonisolated(unsafe) static var shared: WritingStyleStore = WritingStyleStore()
 
-    /// The app's store. Created on first use, which also runs the one-time profile migration.
-    package static let shared: WritingStyleStore = {
-        let store = WritingStyleStore(file: Paths.root.appendingPathComponent("writing-style.json"))
-        store.migrateVoiceProfiles(from: Paths.root.appendingPathComponent("reply-voice.json"))
-        return store
-    }()
+    package static let migrations: [Database.Migration] = [
+        .init(652, "writing style: rules, tombstones and learning cursors", sql: """
+            CREATE TABLE IF NOT EXISTS writing_rules (
+                id TEXT PRIMARY KEY,
+                text TEXT NOT NULL,
+                scope TEXT NOT NULL,
+                scope_name TEXT,
+                source TEXT NOT NULL,
+                enabled INTEGER NOT NULL,
+                edited INTEGER NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                position INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS writing_rule_tombstones (
+                id TEXT NOT NULL,
+                scope TEXT NOT NULL,
+                text TEXT NOT NULL,
+                deleted_at REAL NOT NULL,
+                PRIMARY KEY (scope, text)
+            );
+            CREATE TABLE IF NOT EXISTS writing_style_state (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
+            """),
+    ]
 
-    package let file: URL
-    private let lock = NSLock()
+    package let database: Database
     private let observerLock = NSLock()
     private var observers: [@Sendable () -> Void] = []
+
+    package init(database: Database) {
+        self.database = database
+    }
+
+    /// An in-memory store, for previews and tests that do not need a file on disk.
+    package convenience init() {
+        self.init(database: Database.open(path: nil, migrations: Self.migrations).database)
+    }
 
     /// Runs `handler` after every write that saved, on the thread that wrote. `WritingStyleAPI` forwards it to its `changes` on the
     /// main actor. Handlers live as long as the store.
@@ -45,25 +76,16 @@ package final class WritingStyleStore: @unchecked Sendable {
         for handler in handlers { handler() }
     }
 
-    private struct Stored: Codable {
-        var version = 1
-        var rules: [WritingRule] = []
-        var deleted: [WritingRuleTombstone] = []
-        /// Set once the edited weekly profiles were turned into rules, so the migration runs once.
-        var migratedProfiles: Bool?
-        /// When the daily learning job last ran.
-        var lastLearned: Date?
-        /// Per scope (`WritingRuleScope.description`), when learning from sent messages last got an answer for it.
-        var learnedSent: [String: Date]?
-        /// Per scope, when learning from draft edits last got an answer for it.
-        var learnedEdits: [String: Date]?
-    }
+    private static let migratedProfilesKey = "migrated_profiles"
+    private static let lastLearnedKey = "last_learned"
+    private static let learnedSentPrefix = "learned_sent:"
+    private static let learnedEditsPrefix = "learned_edits:"
 
     // MARK: Reading
 
     /// Every rule, in the order they were added.
     package func rules() -> [WritingRule] {
-        locked { load().rules }
+        (try? database.read { try Self.loadRules($0) }) ?? []
     }
 
     package func rule(_ id: String) -> WritingRule? {
@@ -76,13 +98,19 @@ package final class WritingStyleStore: @unchecked Sendable {
     }
 
     package func tombstones() -> [WritingRuleTombstone] {
-        locked { load().deleted }
+        (try? database.read { try Self.loadTombstones($0) }) ?? []
     }
 
     /// Whether `text` matches a rule the user deleted in `scope`. Learning drops such a text before it saves anything.
     package func isDeleted(_ text: String, scope: WritingRuleScope) -> Bool {
         let key = WritingStyle.normalised(text)
-        return locked { load().deleted.contains { $0.scope == scope && $0.text == key } }
+        return (try? database.read { db -> Bool in
+            let rows = try db.rows(
+                "SELECT 1 FROM writing_rule_tombstones WHERE scope = ? AND text = ? LIMIT 1",
+                [scope.description, key]
+            )
+            return !rows.isEmpty
+        }) ?? false
     }
 
     // MARK: Changes
@@ -96,18 +124,23 @@ package final class WritingStyleStore: @unchecked Sendable {
         let cleaned = WritingStyle.cleaned(text)
         guard !cleaned.isEmpty else { throw WritingStyleError.empty }
         let key = WritingStyle.normalised(cleaned)
-        return try write { stored in
-            if let existing = stored.rules.first(where: { $0.scope == scope && WritingStyle.normalised($0.text) == key }) {
+        let rule: WritingRule = try database.write { db in
+            let existingRules = try Self.loadRules(db)
+            if let existing = existingRules.first(where: { $0.scope == scope && WritingStyle.normalised($0.text) == key }) {
                 throw WritingStyleError.duplicate(existing)
             }
-            if stored.deleted.contains(where: { $0.scope == scope && $0.text == key }) {
+            let deleted = try Self.loadTombstones(db)
+            if deleted.contains(where: { $0.scope == scope && $0.text == key }) {
                 guard source == .user else { throw WritingStyleError.deleted }
-                stored.deleted.removeAll { $0.scope == scope && $0.text == key }
+                try db.execute("DELETE FROM writing_rule_tombstones WHERE scope = ? AND text = ?", [scope.description, key])
             }
+            let nextPos = try Self.nextPosition(db)
             let rule = WritingRule(text: cleaned, scope: scope, scopeName: scope.isApp ? scopeName : nil, source: source, enabled: enabled, created: now)
-            stored.rules.append(rule)
+            try Self.insertRule(rule, position: nextPos, in: db)
             return rule
         }
+        notify()
+        return rule
     }
 
     /// Changes a rule's text and marks it edited, so learning keeps it as written.
@@ -116,42 +149,67 @@ package final class WritingStyleStore: @unchecked Sendable {
         let cleaned = WritingStyle.cleaned(text)
         guard !cleaned.isEmpty else { throw WritingStyleError.empty }
         let key = WritingStyle.normalised(cleaned)
-        return try change(id) { stored, index in
-            let rule = stored.rules[index]
-            if let other = stored.rules.first(where: { $0.id != id && $0.scope == rule.scope && WritingStyle.normalised($0.text) == key }) {
+        var changed = false
+        let updated: WritingRule = try database.write { db in
+            let existingRules = try Self.loadRules(db)
+            guard var rule = existingRules.first(where: { $0.id == id }) else { throw WritingStyleError.notFound(id) }
+            if let other = existingRules.first(where: { $0.id != id && $0.scope == rule.scope && WritingStyle.normalised($0.text) == key }) {
                 throw WritingStyleError.duplicate(other)
             }
+            let before = rule
             // The first edit of a learned rule remembers the old text as deleted, so learning does not add it back next to the
             // user's wording.
             let oldKey = WritingStyle.normalised(rule.text)
-            if rule.source != .user, !rule.edited, oldKey != key, !stored.deleted.contains(where: { $0.scope == rule.scope && $0.text == oldKey }) {
-                stored.deleted.append(WritingRuleTombstone(id: rule.id, scope: rule.scope, text: oldKey, deleted: now))
+            if rule.source != .user, !rule.edited, oldKey != key {
+                try Self.upsertTombstone(WritingRuleTombstone(id: rule.id, scope: rule.scope, text: oldKey, deleted: now), in: db)
             }
-            stored.rules[index].text = cleaned
-            stored.rules[index].edited = true
-            stored.rules[index].updated = now
+            rule.text = cleaned
+            rule.edited = true
+            rule.updated = now
+            if rule != before {
+                try db.execute(
+                    "UPDATE writing_rules SET text = ?, edited = ?, updated_at = ? WHERE id = ?",
+                    [rule.text, rule.edited ? 1 : 0, rule.updated.timeIntervalSince1970, rule.id]
+                )
+                changed = true
+            }
+            return rule
         }
+        if changed { notify() }
+        return updated
     }
 
     /// Turns a rule on or off. Off keeps it in the list and out of prompts.
     @discardableResult
     package func setEnabled(_ id: String, _ enabled: Bool, now: Date = Date()) throws -> WritingRule {
-        try change(id) { stored, index in
-            guard stored.rules[index].enabled != enabled else { return }
-            stored.rules[index].enabled = enabled
-            stored.rules[index].updated = now
+        var changed = false
+        let updated: WritingRule = try database.write { db in
+            let existingRules = try Self.loadRules(db)
+            guard var rule = existingRules.first(where: { $0.id == id }) else { throw WritingStyleError.notFound(id) }
+            guard rule.enabled != enabled else { return rule }
+            rule.enabled = enabled
+            rule.updated = now
+            try db.execute(
+                "UPDATE writing_rules SET enabled = ?, updated_at = ? WHERE id = ?",
+                [enabled ? 1 : 0, now.timeIntervalSince1970, id]
+            )
+            changed = true
+            return rule
         }
+        if changed { notify() }
+        return updated
     }
 
     /// Deletes a rule and keeps its scope and normalised text as a tombstone, so learning does not add it again.
     package func delete(_ id: String, now: Date = Date()) throws {
-        try write { stored in
-            guard let index = stored.rules.firstIndex(where: { $0.id == id }) else { throw WritingStyleError.notFound(id) }
-            let rule = stored.rules.remove(at: index)
+        try database.write { db in
+            let existingRules = try Self.loadRules(db)
+            guard let rule = existingRules.first(where: { $0.id == id }) else { throw WritingStyleError.notFound(id) }
+            try db.execute("DELETE FROM writing_rules WHERE id = ?", [id])
             let key = WritingStyle.normalised(rule.text)
-            stored.deleted.removeAll { $0.scope == rule.scope && $0.text == key }
-            stored.deleted.append(WritingRuleTombstone(id: rule.id, scope: rule.scope, text: key, deleted: now))
+            try Self.upsertTombstone(WritingRuleTombstone(id: rule.id, scope: rule.scope, text: key, deleted: now), in: db)
         }
+        notify()
     }
 
     /// Replaces the learned rules of one scope with `texts`, in one write. Only rules from `source` that are enabled and not edited are
@@ -164,35 +222,36 @@ package final class WritingStyleStore: @unchecked Sendable {
     package func replaceLearned(_ texts: [String], scope: WritingRuleScope, scopeName: String? = nil, source: WritingRuleSource,
                                 now: Date = Date()) throws -> [WritingRule] {
         var changed = false
-        let result: [WritingRule] = try locked {
-            var stored = load()
-            let before = stored.rules
+        let result: [WritingRule] = try database.write { db in
+            var rules = try Self.loadRules(db)
+            let before = rules
+            let deleted = try Self.loadTombstones(db)
             let replaceable = { (rule: WritingRule) in rule.scope == scope && rule.source == source && rule.enabled && !rule.edited }
             var wanted: [(text: String, key: String)] = []
             for text in texts {
                 let cleaned = WritingStyle.cleaned(text)
                 let key = WritingStyle.normalised(cleaned)
                 guard !cleaned.isEmpty, !wanted.contains(where: { $0.key == key }),
-                      !stored.deleted.contains(where: { $0.scope == scope && $0.text == key }) else { continue }
+                      !deleted.contains(where: { $0.scope == scope && $0.text == key }) else { continue }
                 wanted.append((cleaned, key))
             }
             let keys = Set(wanted.map(\.key))
-            stored.rules.removeAll { replaceable($0) && !keys.contains(WritingStyle.normalised($0.text)) }
+            rules.removeAll { replaceable($0) && !keys.contains(WritingStyle.normalised($0.text)) }
             if source == .edits {
-                for index in stored.rules.indices where stored.rules[index].scope == scope && stored.rules[index].source == .sent
-                    && stored.rules[index].enabled && !stored.rules[index].edited && keys.contains(WritingStyle.normalised(stored.rules[index].text)) {
-                    stored.rules[index].source = .edits
-                    stored.rules[index].updated = now
+                for index in rules.indices where rules[index].scope == scope && rules[index].source == .sent
+                    && rules[index].enabled && !rules[index].edited && keys.contains(WritingStyle.normalised(rules[index].text)) {
+                    rules[index].source = .edits
+                    rules[index].updated = now
                 }
             }
-            for item in wanted where !stored.rules.contains(where: { $0.scope == scope && WritingStyle.normalised($0.text) == item.key }) {
-                stored.rules.append(WritingRule(text: item.text, scope: scope, scopeName: scope.isApp ? scopeName : nil, source: source, created: now))
+            for item in wanted where !rules.contains(where: { $0.scope == scope && WritingStyle.normalised($0.text) == item.key }) {
+                rules.append(WritingRule(text: item.text, scope: scope, scopeName: scope.isApp ? scopeName : nil, source: source, created: now))
             }
-            if stored.rules != before {
-                try save(stored)
+            if rules != before {
+                try Self.replaceAllRules(rules, in: db)
                 changed = true
             }
-            return stored.rules.filter { $0.scope == scope && $0.source == source }
+            return rules.filter { $0.scope == scope && $0.source == source }
         }
         if changed { notify() }
         return result
@@ -202,74 +261,150 @@ package final class WritingStyleStore: @unchecked Sendable {
 
     /// When the daily learning job last ran, or nil before the first run.
     package func lastLearningRun() -> Date? {
-        locked { load().lastLearned }
+        (try? database.read { db -> Date? in
+            guard let raw = try Self.stateValue(Self.lastLearnedKey, in: db), let seconds = Double(raw) else { return nil }
+            return Date(timeIntervalSince1970: seconds)
+        }) ?? nil
     }
 
     /// Records a learning run. No rule changes, so nothing is announced.
     package func setLastLearningRun(_ date: Date) throws {
-        try locked {
-            var stored = load()
-            stored.lastLearned = date
-            try save(stored)
+        try database.write { db in
+            try Self.setStateValue(Self.lastLearnedKey, String(date.timeIntervalSince1970), in: db)
         }
     }
 
     /// Per scope, when learning from sent messages last got an answer for it. A scope missing here was never answered.
     package func sentCursors() -> [WritingRuleScope: Date] {
-        cursors(\.learnedSent)
+        cursors(prefix: Self.learnedSentPrefix)
     }
 
     /// Records that learning from sent messages got an answer for `scope`. No rule changes, so nothing is announced.
     package func setSentCursor(_ scope: WritingRuleScope, _ date: Date) throws {
-        try setCursor(\.learnedSent, scope, date)
+        try setCursor(prefix: Self.learnedSentPrefix, scope, date)
     }
 
     /// Per scope, when learning from draft edits last got an answer for it. A scope missing here was never answered.
     package func editCursors() -> [WritingRuleScope: Date] {
-        cursors(\.learnedEdits)
+        cursors(prefix: Self.learnedEditsPrefix)
     }
 
     /// Records that learning from draft edits got an answer for `scope`. No rule changes, so nothing is announced.
     package func setEditCursor(_ scope: WritingRuleScope, _ date: Date) throws {
-        try setCursor(\.learnedEdits, scope, date)
+        try setCursor(prefix: Self.learnedEditsPrefix, scope, date)
     }
 
-    private func cursors(_ field: KeyPath<Stored, [String: Date]?>) -> [WritingRuleScope: Date] {
-        locked {
+    private func cursors(prefix: String) -> [WritingRuleScope: Date] {
+        (try? database.read { db -> [WritingRuleScope: Date] in
+            let rows = try db.rows("SELECT key, value FROM writing_style_state WHERE key LIKE ?", [prefix + "%"])
             var out: [WritingRuleScope: Date] = [:]
-            for (key, date) in load()[keyPath: field] ?? [:] {
-                if let scope = WritingRuleScope(stored: key) { out[scope] = date }
+            for row in rows {
+                guard let key = row[0] as? String, key.hasPrefix(prefix),
+                      let raw = row[1] as? String, let seconds = Double(raw),
+                      let scope = WritingRuleScope(stored: String(key.dropFirst(prefix.count))) else { continue }
+                out[scope] = Date(timeIntervalSince1970: seconds)
             }
             return out
+        }) ?? [:]
+    }
+
+    private func setCursor(prefix: String, _ scope: WritingRuleScope, _ date: Date) throws {
+        try database.write { db in
+            try Self.setStateValue(prefix + scope.description, String(date.timeIntervalSince1970), in: db)
         }
     }
 
-    private func setCursor(_ field: WritableKeyPath<Stored, [String: Date]?>, _ scope: WritingRuleScope, _ date: Date) throws {
-        try locked {
-            var stored = load()
-            stored[keyPath: field] = (stored[keyPath: field] ?? [:]).merging([scope.description: date]) { _, new in new }
-            try save(stored)
-        }
-    }
-
-    // MARK: Migration
+    // MARK: Legacy migration
 
     /// Turns each edited weekly profile in `reply-voice.json` into one rule for all apps, added by the user, once. Unedited profiles
     /// are dropped: learning writes per-app rules instead. Later runs do nothing, even when the old file changes.
     package func migrateVoiceProfiles(from legacy: URL, now: Date = Date()) {
-        let saved: Bool = locked {
-            var stored = load()
-            guard stored.migratedProfiles != true else { return false }
+        let saved: Bool = (try? database.write { db -> Bool in
+            guard try Self.stateValue(Self.migratedProfilesKey, in: db) != "1" else { return false }
+            var existing = try Self.loadRules(db)
+            var nextPos = try Self.nextPosition(db)
             for profile in Self.editedProfiles(at: legacy) {
                 let text = WritingStyle.cleaned(profile.text)
                 let key = WritingStyle.normalised(text)
-                guard !text.isEmpty, !stored.rules.contains(where: { $0.scope == .all && WritingStyle.normalised($0.text) == key }) else { continue }
-                stored.rules.append(WritingRule(text: text, scope: .all, source: .user, created: profile.updated, updated: now))
+                guard !text.isEmpty, !existing.contains(where: { $0.scope == .all && WritingStyle.normalised($0.text) == key }) else { continue }
+                let rule = WritingRule(text: text, scope: .all, source: .user, created: profile.updated, updated: now)
+                try Self.insertRule(rule, position: nextPos, in: db)
+                existing.append(rule)
+                nextPos += 1
             }
-            stored.migratedProfiles = true
-            return (try? save(stored)) != nil
-        }
+            try Self.setStateValue(Self.migratedProfilesKey, "1", in: db)
+            return true
+        }) ?? false
         if saved { notify() }
+    }
+
+    /// Imports an old `~/.ironpet/writing-style.json` file into the database, preserving ids, dates, tombstones, and cursors.
+    /// Idempotent: skips rules whose id or normalised (scope, text) already exists in the database.
+    @discardableResult
+    package func importLegacyJSON(from url: URL) throws -> Bool {
+        let data = try Data(contentsOf: url)
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let stored: LegacyStored
+        if let decoded = try? decoder.decode(LegacyStored.self, from: data) {
+            stored = decoded
+        } else {
+            let loose = try decoder.decode(LegacyLoose.self, from: data)
+            stored = LegacyStored(
+                rules: (loose.rules ?? []).compactMap(\.value),
+                deleted: (loose.deleted ?? []).compactMap(\.value),
+                migratedProfiles: loose.migratedProfiles,
+                lastLearned: loose.lastLearned,
+                learnedSent: loose.learnedSent,
+                learnedEdits: loose.learnedEdits
+            )
+        }
+        try database.write { db in
+            var existing = try Self.loadRules(db)
+            var nextPos = try Self.nextPosition(db)
+            for rule in stored.rules {
+                let key = WritingStyle.normalised(rule.text)
+                guard !existing.contains(where: { $0.id == rule.id || ($0.scope == rule.scope && WritingStyle.normalised($0.text) == key) }) else { continue }
+                try Self.insertRule(rule, position: nextPos, in: db)
+                existing.append(rule)
+                nextPos += 1
+            }
+            for tombstone in stored.deleted {
+                try Self.upsertTombstone(tombstone, in: db)
+            }
+            if stored.migratedProfiles == true {
+                try Self.setStateValue(Self.migratedProfilesKey, "1", in: db)
+            }
+            if let last = stored.lastLearned {
+                try Self.setStateValue(Self.lastLearnedKey, String(last.timeIntervalSince1970), in: db)
+            }
+            for (scope, date) in stored.learnedSent ?? [:] {
+                try Self.setStateValue(Self.learnedSentPrefix + scope, String(date.timeIntervalSince1970), in: db)
+            }
+            for (scope, date) in stored.learnedEdits ?? [:] {
+                try Self.setStateValue(Self.learnedEditsPrefix + scope, String(date.timeIntervalSince1970), in: db)
+            }
+        }
+        notify()
+        return true
+    }
+
+    private struct LegacyStored: Decodable {
+        var rules: [WritingRule] = []
+        var deleted: [WritingRuleTombstone] = []
+        var migratedProfiles: Bool?
+        var lastLearned: Date?
+        var learnedSent: [String: Date]?
+        var learnedEdits: [String: Date]?
+    }
+
+    private struct LegacyLoose: Decodable {
+        var rules: [Lossy<WritingRule>]?
+        var deleted: [Lossy<WritingRuleTombstone>]?
+        var migratedProfiles: Bool?
+        var lastLearned: Date?
+        var learnedSent: [String: Date]?
+        var learnedEdits: [String: Date]?
     }
 
     private static func editedProfiles(at url: URL) -> [VoiceProfile] {
@@ -281,71 +416,89 @@ package final class WritingStyleStore: @unchecked Sendable {
         return profiles.filter(\.edited).sorted { ($0.language, $0.kind) < ($1.language, $1.kind) }
     }
 
-    // MARK: File
+    // MARK: SQLite helpers
 
-    private func change(_ id: String, _ body: (inout Stored, Int) throws -> Void) throws -> WritingRule {
-        var changed = false
-        let rule: WritingRule = try locked {
-            var stored = load()
-            guard let index = stored.rules.firstIndex(where: { $0.id == id }) else { throw WritingStyleError.notFound(id) }
-            let before = stored.rules[index]
-            try body(&stored, index)
-            if stored.rules[index] != before {
-                try save(stored)
-                changed = true
-            }
-            return stored.rules[index]
+    private static func loadRules(_ db: Database.Connection) throws -> [WritingRule] {
+        let rows = try db.rows(
+            "SELECT id, text, scope, scope_name, source, enabled, edited, created_at, updated_at FROM writing_rules ORDER BY position ASC"
+        )
+        return rows.compactMap { row in
+            guard let id = row[0] as? String,
+                  let text = row[1] as? String,
+                  let scopeRaw = row[2] as? String,
+                  let scope = WritingRuleScope(stored: scopeRaw),
+                  let sourceRaw = row[4] as? String,
+                  let source = WritingRuleSource(rawValue: sourceRaw),
+                  let enabledInt = row[5] as? Int64,
+                  let editedInt = row[6] as? Int64,
+                  let createdAt = row[7] as? Double,
+                  let updatedAt = row[8] as? Double else { return nil }
+            return WritingRule(
+                id: id,
+                text: text,
+                scope: scope,
+                scopeName: row[3] as? String,
+                source: source,
+                enabled: enabledInt != 0,
+                edited: editedInt != 0,
+                created: Date(timeIntervalSince1970: createdAt),
+                updated: Date(timeIntervalSince1970: updatedAt)
+            )
         }
-        if changed { notify() }
-        return rule
     }
 
-    /// Loads, runs `body` and saves under the lock, then notifies observers. Nothing is saved or announced when `body` throws.
-    private func write<T>(_ body: (inout Stored) throws -> T) throws -> T {
-        let result: T = try locked {
-            var stored = load()
-            let result = try body(&stored)
-            try save(stored)
-            return result
+    private static func loadTombstones(_ db: Database.Connection) throws -> [WritingRuleTombstone] {
+        let rows = try db.rows("SELECT id, scope, text, deleted_at FROM writing_rule_tombstones")
+        return rows.compactMap { row in
+            guard let id = row[0] as? String,
+                  let scopeRaw = row[1] as? String,
+                  let scope = WritingRuleScope(stored: scopeRaw),
+                  let text = row[2] as? String,
+                  let deletedAt = row[3] as? Double else { return nil }
+            return WritingRuleTombstone(id: id, scope: scope, text: text, deleted: Date(timeIntervalSince1970: deletedAt))
         }
-        notify()
-        return result
     }
 
-    private func locked<T>(_ body: () throws -> T) rethrows -> T {
-        lock.lock()
-        defer { lock.unlock() }
-        return try body()
+    private static func nextPosition(_ db: Database.Connection) throws -> Int {
+        let rows = try db.rows("SELECT COALESCE(MAX(position), -1) + 1 FROM writing_rules")
+        return Int((rows.first?.first as? Int64) ?? 0)
     }
 
-    /// A file that does not decode reads as empty. Rules that do not decode are skipped one by one, so one bad entry loses only itself.
-    private func load() -> Stored {
-        guard let data = try? Data(contentsOf: file) else { return Stored() }
-        let decoder = JSONDecoder()
-        decoder.dateDecodingStrategy = .iso8601
-        if let stored = try? decoder.decode(Stored.self, from: data) { return stored }
-        struct Loose: Decodable {
-            var rules: [Lossy<WritingRule>]?
-            var deleted: [Lossy<WritingRuleTombstone>]?
-            var migratedProfiles: Bool?
-            var lastLearned: Date?
-            var learnedSent: [String: Date]?
-            var learnedEdits: [String: Date]?
+    private static func insertRule(_ rule: WritingRule, position: Int, in db: Database.Connection) throws {
+        try db.execute(
+            "INSERT INTO writing_rules (id, text, scope, scope_name, source, enabled, edited, created_at, updated_at, position) " +
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            [rule.id, rule.text, rule.scope.description, rule.scopeName, rule.source.rawValue,
+             rule.enabled ? 1 : 0, rule.edited ? 1 : 0, rule.created.timeIntervalSince1970, rule.updated.timeIntervalSince1970, position]
+        )
+    }
+
+    private static func replaceAllRules(_ rules: [WritingRule], in db: Database.Connection) throws {
+        try db.execute("DELETE FROM writing_rules")
+        for (index, rule) in rules.enumerated() {
+            try insertRule(rule, position: index, in: db)
         }
-        guard let loose = try? decoder.decode(Loose.self, from: data) else { return Stored() }
-        return Stored(rules: (loose.rules ?? []).compactMap(\.value), deleted: (loose.deleted ?? []).compactMap(\.value),
-                      migratedProfiles: loose.migratedProfiles, lastLearned: loose.lastLearned, learnedSent: loose.learnedSent,
-                      learnedEdits: loose.learnedEdits)
     }
 
-    private func save(_ stored: Stored) throws {
-        let encoder = JSONEncoder()
-        encoder.dateEncodingStrategy = .iso8601
-        encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
-        let data = try encoder.encode(stored)
-        try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try data.write(to: file, options: .atomic)
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+    private static func upsertTombstone(_ tombstone: WritingRuleTombstone, in db: Database.Connection) throws {
+        try db.execute(
+            "INSERT INTO writing_rule_tombstones (id, scope, text, deleted_at) VALUES (?, ?, ?, ?) " +
+            "ON CONFLICT(scope, text) DO UPDATE SET id = excluded.id, deleted_at = excluded.deleted_at",
+            [tombstone.id, tombstone.scope.description, tombstone.text, tombstone.deleted.timeIntervalSince1970]
+        )
+    }
+
+    private static func stateValue(_ key: String, in db: Database.Connection) throws -> String? {
+        let rows = try db.rows("SELECT value FROM writing_style_state WHERE key = ?", [key])
+        return rows.first?.first as? String
+    }
+
+    private static func setStateValue(_ key: String, _ value: String, in db: Database.Connection) throws {
+        try db.execute(
+            "INSERT INTO writing_style_state (key, value) VALUES (?, ?) " +
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            [key, value]
+        )
     }
 }
 

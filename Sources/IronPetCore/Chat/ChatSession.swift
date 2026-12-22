@@ -821,9 +821,7 @@ package final class ChatSession {
     }
 
     package static func cachedModels(for agent: ACPAgent) -> [ChatModel] {
-        (UserDefaults.standard.array(forKey: "cachedModels.\(agent.id)") as? [[String]] ?? []).compactMap {
-            $0.count == 2 ? ChatModel(id: $0[0], name: $0[1]) : nil
-        }
+        ChatStateStore.shared?.cachedModels(for: agent.id) ?? []
     }
 
     /// Sample conversations for `--render-previews`.
@@ -2038,7 +2036,7 @@ package final class ChatSession {
             saveThread()
         case .models(_, let list):
             models = list
-            UserDefaults.standard.set(list.map { [$0.id, $0.name] }, forKey: "cachedModels.\(agent.id)")
+            try? ChatStateStore.shared?.saveCachedModels(list, for: agent.id)
             if let model, !list.isEmpty, !list.contains(where: { $0.id == model }) { self.model = nil }
             if let voiceModel, !list.isEmpty, !list.contains(where: { $0.id == voiceModel }) { self.voiceModel = nil }
         case .commands(let list):

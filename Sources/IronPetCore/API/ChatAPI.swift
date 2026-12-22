@@ -732,6 +732,19 @@ package final class ChatAPI {
         return ChatSession.cachedModels(for: agent).map { ChatNamedInfo(id: $0.id, name: $0.name) }
     }
 
+    /// The unsent chat draft and its attachment paths, kept in `ironpet.db`.
+    package static func draft() -> ChatStateStore.Draft {
+        ChatStateStore.shared?.draft() ?? ChatStateStore.Draft()
+    }
+
+    package static func saveDraftText(_ text: String) {
+        try? ChatStateStore.shared?.saveDraftText(text)
+    }
+
+    package static func saveDraftAttachments(_ paths: [String]) {
+        try? ChatStateStore.shared?.saveDraftAttachments(paths)
+    }
+
     // MARK: Turns from other clients
 
     /// Hears how the turns of messages sent with an origin go: queued, started, an approval to answer, the answer, a failure.

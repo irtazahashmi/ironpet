@@ -156,8 +156,12 @@
               ]
             }
           },
+          "onboardingDone" : false,
           "openIn" : "auto",
           "pet" : {
+            "agentOrigins" : {
+
+            },
             "name" : "Ghost"
           },
           "reminders" : {
@@ -260,6 +264,7 @@
             "appearance" : "system",
             "autoHide" : false,
             "keepOnTop" : true,
+            "sidebarCollapsed" : false,
             "textSize" : "medium"
           }
         }
@@ -424,8 +429,12 @@
               ]
             }
           },
+          "onboardingDone" : false,
           "openIn" : "auto",
           "pet" : {
+            "agentOrigins" : {
+
+            },
             "name" : "Ghost"
           },
           "reminders" : {
@@ -528,6 +537,7 @@
             "appearance" : "system",
             "autoHide" : false,
             "keepOnTop" : true,
+            "sidebarCollapsed" : false,
             "textSize" : "medium"
           }
         }
@@ -689,8 +699,12 @@
               ]
             }
           },
+          "onboardingDone" : false,
           "openIn" : "auto",
           "pet" : {
+            "agentOrigins" : {
+
+            },
             "name" : "Ghost"
           },
           "reminders" : {
@@ -793,6 +807,7 @@
             "appearance" : "system",
             "autoHide" : false,
             "keepOnTop" : true,
+            "sidebarCollapsed" : false,
             "textSize" : "medium"
           }
         }

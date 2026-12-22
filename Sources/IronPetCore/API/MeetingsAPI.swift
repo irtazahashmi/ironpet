@@ -270,8 +270,11 @@ package final class MeetingsAPI {
     /// The summary or transcript text. Nil when the meeting has no such file yet. The read runs off the main thread.
     package func text(_ request: MeetingTextRequest) async throws -> String? {
         let record = try record(request.id)
-        let url = request.kind == .summary ? record.summaryURL : record.transcriptURL
-        return await Task.detached { try? String(contentsOf: url, encoding: .utf8) }.value
+        let folder = record.folder
+        let isSummary = request.kind == .summary
+        return await Task.detached {
+            isSummary ? MeetingStore.readSummary(folder) : MeetingStore.readTranscript(folder)
+        }.value
     }
 
     // MARK: Notes

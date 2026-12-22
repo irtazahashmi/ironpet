@@ -14,7 +14,7 @@ final class WritingStyleSettingsTests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("writing-settings-\(UUID().uuidString)")
-        store = WritingStyleStore(file: folder.appendingPathComponent("writing-style.json"))
+        store = WritingStyleStore()
         api = WritingStyleAPI(store: store)
         try api.add(AddWritingRuleRequest(text: "Write in English", scope: .all))
         try api.add(AddWritingRuleRequest(text: "No greeting", scope: slack, scopeName: "Slack", source: .sent))

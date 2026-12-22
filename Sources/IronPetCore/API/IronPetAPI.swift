@@ -207,8 +207,7 @@ package final class IronPetAPI {
         stores.config.events = events
         settings = SettingsAPI(store: stores.config)
         prompts = PromptsAPI()
-        writingStyle = WritingStyleAPI(store: stores.writingStyle ?? WritingStyleStore(
-            file: FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-writing-style-\(UUID().uuidString).json")))
+        writingStyle = WritingStyleAPI(store: stores.writingStyle ?? WritingStyleStore())
         pet = PetAPI(settings: settings, assets: stores.petAssets)
         voice = VoiceAPI(speech: stores.speech, settings: settings)
         pet.events = events

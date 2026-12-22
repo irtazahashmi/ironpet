@@ -27,7 +27,7 @@ final class ChatViewModel: ObservableObject {
         set { draft.text = newValue }
     }
     @Published var attachments: [URL] = [] {
-        didSet { if persists { UserDefaults.standard.set(attachments.map(\.path), forKey: Self.attachmentsKey) } }
+        didSet { if persists { ChatAPI.saveDraftAttachments(attachments.map(\.path)) } }
     }
     /// The message the next send answers. One at a time; choosing another replaces it.
     @Published var replyingTo: ChatReply?
@@ -100,8 +100,6 @@ final class ChatViewModel: ObservableObject {
     @Published private(set) var options: ChatOptions
 
     private let persists: Bool
-    private static let draftKey = "chatDraft"
-    private static let attachmentsKey = "chatAttachments"
     private let events: APIEventBus
     private var subscription: APIEventBus.Subscription?
     private var cancellables: Set<AnyCancellable> = []
@@ -498,7 +496,7 @@ final class ChatViewModel: ObservableObject {
             input = result.input
             return
         }
-        if persists { UserDefaults.standard.set(input, forKey: Self.draftKey) }
+        if persists { ChatAPI.saveDraftText(input) }
     }
 
     /// Puts text in the input for the user to review. It is never sent automatically.
@@ -583,12 +581,12 @@ final class ChatViewModel: ObservableObject {
     }
 
     private func restoreDraft() {
-        let defaults = UserDefaults.standard
-        attachments = (defaults.stringArray(forKey: Self.attachmentsKey) ?? [])
+        let saved = ChatAPI.draft()
+        attachments = saved.attachments
             .map(URL.init(fileURLWithPath:))
             .filter { FileManager.default.fileExists(atPath: $0.path) }
         // A draft saved by an older version may be huge; the input's didSet turns it into an attachment.
-        input = defaults.string(forKey: Self.draftKey) ?? ""
+        input = saved.text
     }
 
     // MARK: Sending and stopping
