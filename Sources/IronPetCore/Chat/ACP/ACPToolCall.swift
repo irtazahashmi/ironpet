@@ -133,7 +133,11 @@ package enum ApprovalRules {
                                          "dashboards_list", "dashboards_get", "dashboards_data", "dashboards_screenshot"]).union(plainNamedTools)
 
     /// Tools whose names are plain enough (`memory_forget`, `status_overview`) to belong to another server.
-    package static let plainNamedTools: Set<String> = AssistantMCP.ownTools.union(MemoryMCP.names.subtracting(["memory_merge"])).union(WordListMCP.names).union([RecordMCP.name])
+    package static let plainNamedTools: Set<String> = AssistantMCP.ownTools
+        .union(MemoryMCP.names.subtracting(["memory_merge"]))
+        .union(WordListMCP.names)
+        .union(SettingsMCP.readOnlyNames)
+        .union([RecordMCP.name])
 
     /// Agents that name MCP tools `mcp__<server>__<tool>` must name the ironpet server; others report the bare tool name.
     package static func isOwnTaskTool(server: String?, tool: String) -> Bool {
