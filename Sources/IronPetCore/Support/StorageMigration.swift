@@ -15,6 +15,10 @@ package enum StorageMigration {
         package var migratedCachedModels = 0
         package var migratedWritingStyle = false
         package var migratedReplyVoice = false
+        package var migratedVoices = false
+        package var migratedDesktopPairing = false
+        package var migratedWhisperModels: [String] = []
+        package var migratedDesktopPrices = false
         package var deletedLeftovers: [String] = []
         package var errors: [String] = []
     }
@@ -34,6 +38,8 @@ package enum StorageMigration {
         database: Database,
         chatState: ChatStateStore,
         writingStyle: WritingStyleStore,
+        voiceStore: VoiceStore? = nil,
+        legacyVoicesFile: URL? = nil,
         now: Date = Date(),
         afterCopyHook: ((String) throws -> Void)? = nil
     ) -> Report {
@@ -280,7 +286,152 @@ package enum StorageMigration {
             }
         }
 
+        // 6. PR 2: voices.enc -> known_voices (when Keychain key is already loaded)
+        if let voiceStore {
+            let voicesURL = legacyVoicesFile ?? appSupport?.appendingPathComponent("voices.enc") ?? VoiceStore.defaultURL
+            if fm.fileExists(atPath: voicesURL.path), voiceStore.keyReady() {
+                if migrateVoices(root: root, legacyFile: voicesURL, voiceStore: voiceStore, now: now, afterCopyHook: afterCopyHook) {
+                    report.migratedVoices = true
+                } else {
+                    report.errors.append("voices.enc: migration failed or key unavailable")
+                }
+            }
+        }
+
+        // 7. PR 2: desktop-pairing.json -> sync_peers
+        if let appSupport {
+            let pairingFile = appSupport.appendingPathComponent("desktop-pairing.json")
+            if fm.fileExists(atPath: pairingFile.path) {
+                do {
+                    _ = try backUpItem(at: pairingFile)
+                    struct LegacyPairing: Decodable {
+                        var base_url: String?
+                        var device_id: String?
+                    }
+                    let decoded = try JSONDecoder().decode(LegacyPairing.self, from: Data(contentsOf: pairingFile))
+                    if let deviceID = decoded.device_id, !deviceID.isEmpty {
+                        let existing: Bool = (try? database.read { db in
+                            !(try db.rows("SELECT 1 FROM sync_peers WHERE device_id = ? LIMIT 1", [deviceID])).isEmpty
+                        }) ?? false
+                        if !existing {
+                            let nodeID = "desktop_\(deviceID)"
+                            try database.write { db in
+                                try db.execute(
+                                    "INSERT OR IGNORE INTO sync_peers (node_id, name, kind, direction, device_id, endpoint, pin, created) " +
+                                    "VALUES (?, ?, ?, ?, ?, ?, NULL, ?)",
+                                    [nodeID, "Desktop", "windows", "outbound", deviceID, decoded.base_url, now.timeIntervalSince1970]
+                                )
+                            }
+                        }
+                        try afterCopyHook?("desktop-pairing.json")
+                        let verified: Bool = (try? database.read { db in
+                            !(try db.rows("SELECT 1 FROM sync_peers WHERE device_id = ? LIMIT 1", [deviceID])).isEmpty
+                        }) ?? false
+                        guard verified else { throw MigrationError.verificationFailed("desktop-pairing.json") }
+                    }
+                    try fm.removeItem(at: pairingFile)
+                    report.migratedDesktopPairing = true
+                } catch {
+                    report.errors.append("desktop-pairing.json: \(error.localizedDescription)")
+                }
+            }
+
+            // 8. PR 2: WhisperKit models from Application Support/IronPet -> ~/.ironpet/models/
+            let modelsDir = root.appendingPathComponent("models", isDirectory: true)
+            for folderName in ["WhisperKit", "WhisperKit-large-v3"] {
+                let source = appSupport.appendingPathComponent(folderName, isDirectory: true)
+                guard fm.fileExists(atPath: source.path) else { continue }
+                let dest = modelsDir.appendingPathComponent(folderName, isDirectory: true)
+                do {
+                    try fm.createDirectory(at: modelsDir, withIntermediateDirectories: true)
+                    if !fm.fileExists(atPath: dest.path) {
+                        try fm.copyItem(at: source, to: dest)
+                    }
+                    try afterCopyHook?(folderName)
+                    guard Self.directoriesMatch(source: source, destination: dest) else {
+                        throw MigrationError.verificationFailed(folderName)
+                    }
+                    try fm.removeItem(at: source)
+                    report.migratedWhisperModels.append(folderName)
+                } catch {
+                    report.errors.append("\(folderName): \(error.localizedDescription)")
+                }
+            }
+        }
+
+        // 9. PR 2: desktop-prices.json -> desktop_price_cache
+        let pricesFile = root.appendingPathComponent("desktop-prices.json")
+        if fm.fileExists(atPath: pricesFile.path) {
+            do {
+                _ = try backUpItem(at: pricesFile)
+                let table = try JSONDecoder().decode(DesktopPriceTable.self, from: Data(contentsOf: pricesFile))
+                try DesktopPriceList.saveTable(table, to: database, now: now)
+                try afterCopyHook?("desktop-prices.json")
+                guard DesktopPriceList.loadTable(from: database) == table else {
+                    throw MigrationError.verificationFailed("desktop-prices.json")
+                }
+                try fm.removeItem(at: pricesFile)
+                report.migratedDesktopPrices = true
+            } catch {
+                report.errors.append("desktop-prices.json: \(error.localizedDescription)")
+            }
+        }
+
         return report
+    }
+
+    /// One-time migration of legacy `voices.enc` into `known_voices`. Safe to call from `VoiceKeyProvider.didLoad` once the Keychain
+    /// key becomes available. Backs up `voices.enc`, decrypts and writes into `voiceStore`, verifies every voice id, and deletes the file.
+    @discardableResult
+    package static func migrateVoices(
+        root: URL = Paths.root,
+        legacyFile: URL = VoiceStore.defaultURL,
+        voiceStore: VoiceStore,
+        now: Date = Date(),
+        afterCopyHook: ((String) throws -> Void)? = nil
+    ) -> Bool {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: legacyFile.path) else { return true }
+        guard let key = voiceStore.sealingKey(),
+              let legacyVoices = VoiceStore.readLegacyFile(at: legacyFile, key: key) else { return false }
+        let backupRoot = root.appendingPathComponent(".migration-backup", isDirectory: true)
+            .appendingPathComponent("voices-\(timestamp(now))", isDirectory: true)
+        do {
+            try fm.createDirectory(at: backupRoot, withIntermediateDirectories: true)
+            try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: backupRoot.path)
+            let backupFile = backupRoot.appendingPathComponent(legacyFile.lastPathComponent)
+            if fm.fileExists(atPath: backupFile.path) { try fm.removeItem(at: backupFile) }
+            try fm.copyItem(at: legacyFile, to: backupFile)
+            guard voiceStore.importVoices(legacyVoices) else { return false }
+            try afterCopyHook?("voices.enc")
+            let stored = voiceStore.voices()
+            let expected = legacyVoices.filter { $0.modelId == voiceStore.modelId }
+            for voice in expected {
+                guard stored.contains(where: { $0.id == voice.id && $0.name == voice.name && $0.centroid == voice.centroid }) else {
+                    return false
+                }
+            }
+            try fm.removeItem(at: legacyFile)
+            return true
+        } catch {
+            return false
+        }
+    }
+
+    /// Verifies that every regular file in `source` exists at the same relative path in `destination` with the same byte size.
+    private static func directoriesMatch(source: URL, destination: URL) -> Bool {
+        let fm = FileManager.default
+        guard let enumerator = fm.enumerator(at: source, includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey]) else { return false }
+        let base = source.standardizedFileURL.path
+        for case let file as URL in enumerator {
+            guard let values = try? file.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  values.isRegularFile == true else { continue }
+            let relative = String(file.standardizedFileURL.path.dropFirst(base.count)).trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+            let target = destination.appendingPathComponent(relative)
+            guard let destValues = try? target.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                  destValues.isRegularFile == true, destValues.fileSize == values.fileSize else { return false }
+        }
+        return true
     }
 
     /// Parses `NSStringFromPoint` format `"{123.5, 456}"` without AppKit/Foundation geometry dependencies.

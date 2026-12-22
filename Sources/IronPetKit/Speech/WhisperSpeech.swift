@@ -30,11 +30,19 @@ public struct WhisperModelStore: Sendable {
         }
     }
 
-    /// `Application Support/IronPet/<folder>`. Core ML recompiles a model it cannot find compiled, so the files stay out of Caches.
+    /// On macOS: `~/.ironpet/models/<folder>` (respecting `IRONPET_ROOT`). On iOS: `Application Support/IronPet/<folder>`.
+    /// Core ML recompiles a model it cannot find compiled, so the files stay out of Caches.
     public var root: URL {
         if let rootOverride { return rootOverride }
+        #if os(macOS)
+        let envRoot = ProcessInfo.processInfo.environment["IRONPET_ROOT"]?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let base = (envRoot?.isEmpty == false) ? URL(fileURLWithPath: envRoot!, isDirectory: true)
+            : FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".ironpet", isDirectory: true)
+        return base.appendingPathComponent("models", isDirectory: true).appendingPathComponent(folderName, isDirectory: true)
+        #else
         return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("IronPet", isDirectory: true).appendingPathComponent(folderName, isDirectory: true)
+        #endif
     }
 
     private var hub: HubApiWrapper { HubApiWrapper(downloadBase: root) }

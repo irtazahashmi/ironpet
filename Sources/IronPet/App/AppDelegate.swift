@@ -570,7 +570,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         UsageStore.shared = UsageStore(database: database)
         DesktopUsageReporter.live = DesktopUsageReporter(
             store: { UsageStore.shared },
-            prices: DesktopPriceList(file: Paths.root.appendingPathComponent("desktop-prices.json"), fetcher: URLSessionPriceFetcher()))
+            prices: DesktopPriceList(database: database, fetcher: URLSessionPriceFetcher()))
         // The word list is in the database and syncs. The old word-list.json is read into it once.
         let words = WordListStore(database: database, legacyURL: WordListStore.defaultURL)
         VoiceVocabulary.shared = VoiceVocabulary(wordList: words)
@@ -578,9 +578,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         ChatStateStore.shared = chatState
         let writingStyle = WritingStyleStore(database: database)
         WritingStyleStore.shared = writingStyle
-        // One-time storage cleanup (#1148 PR 1): migrates desktop-settings.json, petOrigin, chatDraft/Attachments,
-        // cachedModels, reply-voice.json, writing-style.json, and removes leftovers after backing up and verifying.
-        let migration = StorageMigration.run(database: database, chatState: chatState, writingStyle: writingStyle)
+        voiceStore?.attach(database: database)
+        // One-time storage cleanup (#1148): migrates legacy files & UserDefaults keys into config.json / ironpet.db,
+        // verifies each migrated item, and deletes the old source and leftovers.
+        let migration = StorageMigration.run(database: database, chatState: chatState, writingStyle: writingStyle, voiceStore: voiceStore)
         if migration.migratedDesktopSettings || migration.migratedPetOrigins > 0 { config.reload() }
         if migration.migratedPetOrigins > 0 { pet.applySavedOrigin() }
         // Chats and meetings are files: the change log logs them as they are saved, and catches up here on any it missed.
@@ -594,7 +595,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if let voiceStore, let voiceKeys {
             let sync = SyncVoices(database: database, store: voiceStore, catchUp: false)
             voiceSync = sync
-            voiceKeys.didLoad = { sync.catchUp(); Task { @MainActor in VoiceVocabulary.shared.wordList.catchUp() } }
+            voiceKeys.didLoad = {
+                _ = StorageMigration.migrateVoices(root: Paths.root, legacyFile: VoiceStore.defaultURL, voiceStore: voiceStore)
+                sync.catchUp()
+                Task { @MainActor in VoiceVocabulary.shared.wordList.catchUp() }
+            }
             if sync.needsCatchUp { voiceKeys.warm(allowingPrompt: false) }
         }
         syncFiles.scheduleCatchUp(threads: ThreadStore.directory, meetings: Paths.meetings)

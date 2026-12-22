@@ -1,4 +1,9 @@
 import XCTest
+#if canImport(CryptoKit)
+import CryptoKit
+#else
+import Crypto
+#endif
 import IronPetKit
 @testable import IronPetCore
 
@@ -236,5 +241,79 @@ final class StorageMigrationTests: XCTestCase {
         XCTAssertNil(StorageMigration.parsePoint("120, 34"))
         XCTAssertNil(StorageMigration.parsePoint("{nan, 10}"))
         XCTAssertNil(StorageMigration.parsePoint("{}"))
+    }
+
+    func testPR2MigratesVoicesPairingModelsAndPrices() throws {
+        // 1. voices.enc -> known_voices (AES-GCM encrypted centroid)
+        let key = SymmetricKey(size: .bits256)
+        let legacyVoicesURL = appSupport.appendingPathComponent("voices.enc")
+        let legacyStore = VoiceStore(url: legacyVoicesURL, key: { key })
+        let enrolled = try XCTUnwrap(legacyStore.enroll(name: "Maya", embedding: [0.6, 0.8], seconds: 45, now: t0))
+        XCTAssertTrue(fm.fileExists(atPath: legacyVoicesURL.path))
+        let dbVoiceStore = VoiceStore(database: database, key: { key })
+
+        // 2. desktop-pairing.json -> sync_peers
+        let pairingURL = appSupport.appendingPathComponent("desktop-pairing.json")
+        try #"{"base_url":"http://127.0.0.1:4242","token":"secret","device_id":"dev-win-1"}"#
+            .data(using: .utf8)!.write(to: pairingURL)
+
+        // 3. WhisperKit model folder -> ~/.ironpet/models/WhisperKit
+        let whisperSrc = appSupport.appendingPathComponent("WhisperKit/models", isDirectory: true)
+        try fm.createDirectory(at: whisperSrc, withIntermediateDirectories: true)
+        try "weights-data".data(using: .utf8)!.write(to: whisperSrc.appendingPathComponent("model.bin"))
+
+        // 4. desktop-prices.json -> desktop_price_cache
+        let pricesURL = root.appendingPathComponent("desktop-prices.json")
+        let expectedTable = DesktopPriceTable(
+            etag: "\"v1\"",
+            checkedAt: t0,
+            date: "2026-12-22",
+            prices: ["anthropic/claude-sonnet-4": DesktopPrice(base: .init(input: 3.0, output: 15.0, cacheRead: 0.3, cacheWrite: 3.75))]
+        )
+        try JSONEncoder().encode(expectedTable).write(to: pricesURL)
+
+        let report = StorageMigration.run(
+            root: root,
+            appSupport: appSupport,
+            defaults: defaults,
+            database: database,
+            chatState: chatState,
+            writingStyle: writingStyle,
+            voiceStore: dbVoiceStore,
+            legacyVoicesFile: legacyVoicesURL,
+            now: t0
+        )
+
+        XCTAssertEqual(report.errors, [])
+        XCTAssertTrue(report.migratedVoices)
+        XCTAssertTrue(report.migratedDesktopPairing)
+        XCTAssertEqual(report.migratedWhisperModels, ["WhisperKit"])
+        XCTAssertTrue(report.migratedDesktopPrices)
+
+        // Verify voices moved, encrypted at rest, and legacy file deleted
+        XCTAssertFalse(fm.fileExists(atPath: legacyVoicesURL.path))
+        XCTAssertEqual(dbVoiceStore.voices().map(\.id), [enrolled.id])
+        XCTAssertEqual(dbVoiceStore.voices().first?.name, "Maya")
+        let rawSealed = try database.read { db -> String? in
+            try db.rows("SELECT centroid_sealed FROM known_voices WHERE id = ?", [enrolled.id]).first?.first as? String
+        }
+        XCTAssertNotNil(rawSealed)
+        XCTAssertFalse(rawSealed?.contains("0.6") ?? true, "centroid must be AES-GCM encrypted, not plain JSON")
+
+        // Verify pairing moved and legacy file deleted
+        XCTAssertFalse(fm.fileExists(atPath: pairingURL.path))
+        let peerCount = try database.read { db -> Int in
+            try db.rows("SELECT device_id, endpoint FROM sync_peers WHERE device_id = ?", ["dev-win-1"]).count
+        }
+        XCTAssertEqual(peerCount, 1)
+
+        // Verify WhisperKit model moved and old folder deleted
+        XCTAssertFalse(fm.fileExists(atPath: appSupport.appendingPathComponent("WhisperKit").path))
+        let movedModel = root.appendingPathComponent("models/WhisperKit/models/model.bin")
+        XCTAssertEqual(try String(contentsOf: movedModel, encoding: .utf8), "weights-data")
+
+        // Verify prices moved and legacy file deleted
+        XCTAssertFalse(fm.fileExists(atPath: pricesURL.path))
+        XCTAssertEqual(DesktopPriceList.loadTable(from: database), expectedTable)
     }
 }

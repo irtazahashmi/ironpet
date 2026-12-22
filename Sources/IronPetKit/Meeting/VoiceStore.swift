@@ -38,11 +38,27 @@ package struct StoredVoice: Codable, Equatable, Identifiable {
     package var modelId: String
 }
 
-/// The voices ironpet has been taught, in its own file in Application Support. The file is AES-GCM encrypted with a key
-/// in the Keychain, so it is useless when copied off the Mac, and it holds no audio and no transcript text.
+/// The voices ironpet has been taught, in `ironpet.db` (`known_voices` table) or, when given a file URL, in an encrypted file.
+/// Each voiceprint centroid is AES-GCM encrypted with a key in the Keychain, so it is useless when copied off the Mac, and holds no
+/// audio and no transcript text.
 package final class VoiceStore {
     /// The embedding model the centroids belong to. A different id makes every stored centroid meaningless.
     package static let currentModelId = "fluidaudio-offline-wespeaker-256-v1"
+
+    package static let migrations: [Database.Migration] = [
+        .init(653, "voices: known speaker metadata with AES-GCM encrypted centroids", sql: """
+            CREATE TABLE IF NOT EXISTS known_voices (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                centroid_sealed TEXT NOT NULL,
+                seconds REAL NOT NULL,
+                confirmed_meetings INTEGER NOT NULL,
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL,
+                model_id TEXT NOT NULL
+            );
+            """),
+    ]
 
     package static let defaultURL: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -53,7 +69,8 @@ package final class VoiceStore {
     /// A store whose key never loads, for owners `AppDelegate` has not wired yet and for tests that do not teach voices.
     package static var unwired: VoiceStore { VoiceStore(url: defaultURL, key: { nil }) }
 
-    private let url: URL
+    private let url: URL?
+    private var database: Database?
     private let key: () -> SymmetricKey?
     private let lock = NSLock()
     package let modelId: String
@@ -82,8 +99,23 @@ package final class VoiceStore {
 
     package init(url: URL, key: @escaping () -> SymmetricKey?, modelId: String = VoiceStore.currentModelId) {
         self.url = url
+        self.database = nil
         self.key = key
         self.modelId = modelId
+    }
+
+    package init(database: Database, key: @escaping () -> SymmetricKey?, modelId: String = VoiceStore.currentModelId) {
+        self.url = nil
+        self.database = database
+        self.key = key
+        self.modelId = modelId
+    }
+
+    /// Switches a pre-launch store to `ironpet.db` once the database opens.
+    package func attach(database: Database) {
+        lock.lock()
+        self.database = database
+        lock.unlock()
     }
 
     /// Voices from the current embedding model. A store written by another model is ignored, and removed on the next write.
@@ -93,8 +125,22 @@ package final class VoiceStore {
         return (read() ?? []).filter { $0.modelId == modelId }
     }
 
-    /// True when a store file exists, readable or not. Settings uses it to keep "Forget all voices" available for a file that cannot be read.
-    package var hasFile: Bool { FileManager.default.fileExists(atPath: url.path) }
+    /// True when stored voices exist (in the database or legacy file), readable or not. Settings uses it to keep "Forget all voices"
+    /// available when the Keychain key is locked.
+    package var hasFile: Bool {
+        lock.lock()
+        let db = database
+        let file = url
+        lock.unlock()
+        if let db {
+            let hasRows = (try? db.read { conn -> Bool in
+                let rows = try conn.rows("SELECT 1 FROM known_voices LIMIT 1")
+                return !rows.isEmpty
+            }) ?? false
+            if hasRows { return true }
+        }
+        return file.map { FileManager.default.fileExists(atPath: $0.path) } ?? false
+    }
 
     package var candidates: [VoiceCandidate] {
         voices().map { VoiceCandidate(id: $0.id, name: $0.name, centroid: $0.centroid) }
@@ -187,10 +233,13 @@ package final class VoiceStore {
         return (old, all[index])
     }
 
-    /// Deletes the file, so nothing is left to recover.
+    /// Deletes all stored voices (and any legacy file), so nothing is left to recover.
     package func forgetAll() {
         lock.lock()
-        try? FileManager.default.removeItem(at: url)
+        if let database {
+            try? database.write { try $0.execute("DELETE FROM known_voices") }
+        }
+        if let url { try? FileManager.default.removeItem(at: url) }
         lock.unlock()
         observer?(.removedAll)
     }
@@ -242,19 +291,76 @@ package final class VoiceStore {
         return outcome
     }
 
-    // MARK: File
+    // MARK: Storage
 
-    /// Nil when a file exists but cannot be decrypted or decoded, so a caller never overwrites it with a shorter list.
-    private func read() -> [StoredVoice]? {
+    /// Reads a legacy `voices.enc` file with `key`, for one-time migration into `known_voices`.
+    package static func readLegacyFile(at url: URL, key: SymmetricKey) -> [StoredVoice]? {
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
-        guard let key = key(), let data = try? Data(contentsOf: url),
+        guard let data = try? Data(contentsOf: url),
               let box = try? AES.GCM.SealedBox(combined: data),
               let plain = try? AES.GCM.open(box, using: key) else { return nil }
         return try? JSONDecoder.iso.decode([StoredVoice].self, from: plain)
     }
 
+    /// Imports `voices` into the store (merging by id, keeping existing rows). Used by one-time migration.
+    package func importVoices(_ incoming: [StoredVoice]) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard var current = read() else { return false }
+        for voice in incoming where !current.contains(where: { $0.id == voice.id }) {
+            current.append(voice)
+        }
+        return write(current)
+    }
+
+    /// Nil when stored voices exist but cannot be decrypted or decoded, so a caller never overwrites them with a shorter list.
+    private func read() -> [StoredVoice]? {
+        if let database { return readDatabase(database) }
+        guard let url else { return [] }
+        guard FileManager.default.fileExists(atPath: url.path) else { return [] }
+        guard let key = key() else { return nil }
+        return Self.readLegacyFile(at: url, key: key)
+    }
+
+    private func readDatabase(_ database: Database) -> [StoredVoice]? {
+        guard let rows = try? database.read({ conn in
+            try conn.rows("SELECT id, name, centroid_sealed, seconds, confirmed_meetings, created_at, updated_at, model_id FROM known_voices")
+        }) else { return nil }
+        if rows.isEmpty { return [] }
+        guard let key = key() else { return nil }
+        var voices: [StoredVoice] = []
+        voices.reserveCapacity(rows.count)
+        for row in rows {
+            guard let id = row[0] as? String,
+                  let name = row[1] as? String,
+                  let sealedBase64 = row[2] as? String,
+                  let sealedData = Data(base64Encoded: sealedBase64),
+                  let box = try? AES.GCM.SealedBox(combined: sealedData),
+                  let plain = try? AES.GCM.open(box, using: key),
+                  let centroid = try? JSONDecoder().decode([Float].self, from: plain),
+                  let seconds = row[3] as? Double,
+                  let meetings = row[4] as? Int64,
+                  let created = row[5] as? Double,
+                  let updated = row[6] as? Double,
+                  let model = row[7] as? String else { return nil }
+            voices.append(StoredVoice(
+                id: id,
+                name: name,
+                centroid: centroid,
+                seconds: seconds,
+                confirmedMeetings: Int(meetings),
+                created: Date(timeIntervalSince1970: created),
+                updated: Date(timeIntervalSince1970: updated),
+                modelId: model
+            ))
+        }
+        return voices
+    }
+
     @discardableResult
     private func write(_ voices: [StoredVoice]) -> Bool {
+        if let database { return writeDatabase(database, voices) }
+        guard let url else { return false }
         if voices.isEmpty {
             try? FileManager.default.removeItem(at: url)
             return true
@@ -271,6 +377,49 @@ package final class VoiceStore {
             return true
         } catch {
             NSLog("ironpet: could not write the voice store: \(error)")
+            return false
+        }
+    }
+
+    private func writeDatabase(_ database: Database, _ voices: [StoredVoice]) -> Bool {
+        if voices.isEmpty {
+            do {
+                try database.write { try $0.execute("DELETE FROM known_voices") }
+                return true
+            } catch {
+                NSLog("ironpet: could not clear known_voices: \(error)")
+                return false
+            }
+        }
+        guard let key = key() else {
+            NSLog("ironpet: could not encrypt the voice store")
+            return false
+        }
+        var rows: [(StoredVoice, String)] = []
+        rows.reserveCapacity(voices.count)
+        for voice in voices {
+            guard let plain = try? JSONEncoder().encode(voice.centroid),
+                  let combined = try? AES.GCM.seal(plain, using: key).combined else {
+                NSLog("ironpet: could not encrypt voice centroid")
+                return false
+            }
+            rows.append((voice, combined.base64EncodedString()))
+        }
+        do {
+            try database.write { db in
+                try db.execute("DELETE FROM known_voices")
+                for (voice, sealed) in rows {
+                    try db.execute(
+                        "INSERT INTO known_voices (id, name, centroid_sealed, seconds, confirmed_meetings, created_at, updated_at, model_id) " +
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                        [voice.id, voice.name, sealed, voice.seconds, voice.confirmedMeetings,
+                         voice.created.timeIntervalSince1970, voice.updated.timeIntervalSince1970, voice.modelId]
+                    )
+                }
+            }
+            return true
+        } catch {
+            NSLog("ironpet: could not write known_voices: \(error)")
             return false
         }
     }
