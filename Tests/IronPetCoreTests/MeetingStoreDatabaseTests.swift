@@ -27,7 +27,7 @@ final class MeetingStoreDatabaseTests: XCTestCase {
     }
 
     @MainActor
-    func testWriteReadRenameNotesSuggestionsAndLibraryWorkInDatabaseWithoutTextFiles() throws {
+    func testWriteReadRenameNotesSuggestionsAndLibraryWorkInDatabaseWithoutTextFiles() async throws {
         let id = "2026-12-22-1000"
         let folder = meetingsDir.appendingPathComponent(id, isDirectory: true)
         let transcript = "# Meeting 2026-12-22 10:00 (Room)\n\n[10:00:05] Speaker 1: Hello team.\n[10:00:12] Speaker 2: Welcome!\n"
