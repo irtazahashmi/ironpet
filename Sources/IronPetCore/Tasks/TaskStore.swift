@@ -595,11 +595,19 @@ package final class TaskStore {
 
     // MARK: Done, remove, resolve
 
-    /// Takes an item off the list because the user (or an agent) is done with it. Nothing else is created.
-    package func done(_ suggestionID: String, by agentID: AgentID? = .default) throws {
+    /// The reason recorded in `task_suggestion_resolved` when an item is marked done.
+    package static let doneReason = "Marked done"
+
+    /// Takes an item off the list because the user (or an agent) is done with it, and records it in `task_suggestion_resolved` so it
+    /// appears under Resolved today. `agentID` nil is the user ("You"); otherwise the agent's name (or `resolvedBy` if given) is stored.
+    package func done(_ suggestionID: String, by agentID: AgentID? = .default, resolvedBy: String? = nil) throws {
         guard let item = suggestions.first(where: { $0.id == suggestionID }) else { throw TaskError(message: "no inbox item \"\(suggestionID)\"") }
         onDone?(item)
-        try removeSuggestion(item, closedKind: "done", agentID: agentID)
+        let resolvedAt = now()
+        try removeSuggestion(item, closedKind: "done", agentID: agentID) { db in
+            let resolver = Self.doneResolver(resolvedBy: resolvedBy, agentID: agentID, db: db)
+            try Self.insertResolved(item, reason: Self.doneReason, resolved: resolvedAt, resolver: resolver, db: db)
+        }
     }
 
     /// Takes an item off the list because it is wrong or a duplicate. `note` is checked and not kept.
@@ -618,15 +626,36 @@ package final class TaskStore {
         let resolver = Self.resolverName(by)
         let record = ResolvedSuggestion(id: item.id, title: item.title, reason: reason, resolved: now(), created: item.created, due: item.due,
                                         sources: item.sources, resolvedBy: resolver)
-        let sources = String(data: (try? JSONEncoder().encode(item.sources)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
         try removeSuggestion(item, closedKind: "resolved", agentID: agentID) { db in
-            try db.execute("""
-                INSERT INTO task_suggestion_resolved(item, title, due, notes, created, resolved, reason, sources, resolved_by)
-                VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, [item.id, item.title, item.due, item.notes, item.created.timeIntervalSince1970, record.resolved.timeIntervalSince1970,
-                      reason, sources, resolver])
+            try Self.insertResolved(item, reason: reason, resolved: record.resolved, resolver: resolver, db: db)
         }
         return record
+    }
+
+    private static func insertResolved(_ item: TaskSuggestion, reason: String, resolved: Date, resolver: String, db: Database.Connection) throws {
+        let sources = String(data: (try? JSONEncoder().encode(item.sources)) ?? Data("[]".utf8), encoding: .utf8) ?? "[]"
+        try db.execute("""
+            INSERT INTO task_suggestion_resolved(item, title, due, notes, created, resolved, reason, sources, resolved_by)
+            VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """, [item.id, item.title, item.due, item.notes, item.created.timeIntervalSince1970, resolved.timeIntervalSince1970,
+                  reason, sources, resolver])
+    }
+
+    private static func doneResolver(resolvedBy: String?, agentID: AgentID?, db: Database.Connection) -> String {
+        if let resolvedBy {
+            let clean = TaskSuggestion.Draft.clean(resolvedBy, limit: 60, newlines: false)
+            if !clean.isEmpty { return clean }
+        }
+        guard let agentID else { return "You" }
+        if let name = Self.agentName(for: agentID, db: db) { return Self.resolverName(name) }
+        return "Agent"
+    }
+
+    private static func agentName(for agentID: AgentID, db: Database.Connection) -> String? {
+        let id = agentID.rawValue.isEmpty ? AgentID.default.rawValue : agentID.rawValue
+        let hasAgents = !((try? db.rows("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'agents'")) ?? []).isEmpty
+        guard hasAgents else { return nil }
+        return (try? db.rows("SELECT name FROM agents WHERE id = ?", [id]))?.first?.first as? String
     }
 
     /// The reason on one line, up to 200 characters.

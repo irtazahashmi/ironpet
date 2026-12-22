@@ -153,7 +153,7 @@ package enum TaskJSON {
                 return .success(["resolved": json(record)])
             case "done":
                 guard let id = args["id"] as? String else { throw TaskError(message: "id is required") }
-                try api.done(id, agent: agent)
+                try api.done(id, agent: agent, resolvedBy: by == "cli" ? "CLI" : nil)
                 return .success(["done": id])
             case "remove":
                 guard let id = args["id"] as? String else { throw TaskError(message: "id is required") }
