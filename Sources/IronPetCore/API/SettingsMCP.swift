@@ -403,9 +403,12 @@ package enum SettingsMCP {
             guard !voices.isEmpty || meetings.hasVoiceFile else {
                 return .failure(Failure(message: "There are no stored voices to forget."))
             }
+            let detail = meetings.voicesLocked
+                ? "An agent wants to permanently delete the locked speaker voiceprint store."
+                : "An agent wants to permanently delete all stored speaker voiceprints (\(voices.count) known)."
             let approval = DesktopApproval(
                 title: "Forget all known voices?",
-                detail: "An agent wants to permanently delete all stored speaker voiceprints (\(voices.count) known)."
+                detail: detail
             )
             let approved = await services.approve(approval)
             guard approved else {

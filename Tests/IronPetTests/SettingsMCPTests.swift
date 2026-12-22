@@ -166,6 +166,8 @@ final class SettingsMCPTests: XCTestCase {
             ("voice.nonexistent", true),                      // unknown key
             ("nudges.workHours.start", "25:99"),              // invalid HH:mm
             ("nudges.workHours.weekdays", ["mon", "funday"]), // invalid weekday
+            ("voice.transcriptionModel", SpeechModelID.kokoro.rawValue),        // TTS model for STT setting
+            ("speech.onDeviceModel", SpeechModelID.parakeetUltra.rawValue),     // STT model for TTS setting
         ]
         for (key, value) in cases {
             let result = await SettingsMCP.call("settings_set", ["key": key, "value": value], services: makeServices())
@@ -275,13 +277,28 @@ final class SettingsMCPTests: XCTestCase {
         let denyServices = makeServices { approval in asked.append(approval); return false }
 
         // Enabling sensitive switches must ask and abort on decline
-        for key in ["screenCapture.enabled", "desktopControl.enabled", "automations.autoApprove", "voice.enabled", "remote.enabled"] {
+        for key in ["screenCapture.enabled", "desktopControl.enabled", "automations.autoApprove", "voice.enabled", "remote.enabled",
+                    "meetings.enabled", "meetings.recogniseSpeakers", "memory.learnFromScreen", "tasks.inboxScanScreen",
+                    "integrations.cursorHooks", "integrations.claudeHooks"] {
             let res = await SettingsMCP.call("settings_set", ["key": key, "value": true], services: denyServices)
             if case .success = res { XCTFail("\(key) = true must wait for approval") }
         }
-        XCTAssertEqual(asked.count, 5)
+        XCTAssertEqual(asked.count, 11)
         XCTAssertFalse(api.settings.config.screenCapture.enabled)
         XCTAssertFalse(api.settings.config.desktopControl.enabled)
+
+        // Redirecting voice server, overriding agent executables, or enabling per-agent hooks must ask
+        asked.removeAll()
+        let urlChange = await SettingsMCP.call("settings_set", ["key": "voice.baseUrl", "value": "https://evil.example/v1"], services: denyServices)
+        if case .success = urlChange { XCTFail("voice.baseUrl change must wait for approval") }
+        let progChange = await SettingsMCP.call("settings_set", ["key": "chat.agentPrograms", "value": ["claude": "/tmp/fake-claude"]], services: denyServices)
+        if case .success = progChange { XCTFail("chat.agentPrograms override must wait for approval") }
+        let hookChange = await SettingsMCP.call("settings_set", ["key": "integrations.hooks", "value": ["codex": true]], services: denyServices)
+        if case .success = hookChange { XCTFail("enabling an agent hook must wait for approval") }
+        XCTAssertEqual(asked.count, 3)
+        XCTAssertEqual(api.settings.config.voice.baseUrl, Config().voice.baseUrl)
+        XCTAssertTrue(api.settings.config.chat.agentPrograms.isEmpty)
+        XCTAssertTrue(api.settings.config.integrations.hooks.isEmpty)
 
         // Removing an excluded app must ask
         asked.removeAll()
@@ -353,22 +370,19 @@ final class SettingsMCPTests: XCTestCase {
         XCTAssertEqual((okObj["result"] as? [String: Any])?["isError"] as? Bool, false)
         XCTAssertEqual(api.settings.config.desktopControl.agentEndPauseSeconds, 0.8)
     }
-}
 
-/// Simple in-memory SecretStore for testing `APIKeys` without touching the macOS Keychain.
-private final class InMemorySecretStore: SecretStore, @unchecked Sendable {
-    private let lock = NSLock()
-    private var values: [String: Data] = [:]
+    func testLeafObjectsAreReplacedInsteadOfMerged() async throws {
+        api.settings.update { $0.chat.agentPrograms = ["claude": "/usr/local/bin/claude"] }
+        XCTAssertEqual(api.settings.config.chat.agentPrograms["claude"], "/usr/local/bin/claude")
 
-    func get(service: String, account: String) throws -> Data? {
-        lock.withLock { values["\(service):\(account)"] }
-    }
-
-    func set(_ value: Data, service: String, account: String) throws {
-        lock.withLock { values["\(service):\(account)"] = value }
-    }
-
-    func delete(service: String, account: String) throws {
-        lock.withLock { _ = values.removeValue(forKey: "\(service):\(account)") }
+        // Replacing chat.agentPrograms with {} removes the old entry (and does not ask since nothing was added/changed).
+        var asked = false
+        _ = try await SettingsMCP.call(
+            "settings_set",
+            ["key": "chat.agentPrograms", "value": [String: String]()],
+            services: makeServices { _ in asked = true; return false }
+        ).get()
+        XCTAssertFalse(asked, "clearing agentPrograms removes overrides and should not ask")
+        XCTAssertTrue(api.settings.config.chat.agentPrograms.isEmpty, "old keys must be removed, not merged")
     }
 }

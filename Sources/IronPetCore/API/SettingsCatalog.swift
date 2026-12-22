@@ -124,7 +124,10 @@ package enum SettingsCatalog {
         // Chat
         "chat.background": Meta(description: "Chat backdrop id: \"default\", a built-in pattern id, or \"custom\"."),
         "chat.customImage": Meta(description: "File name of the custom background image in ~/.ironpet/backgrounds.", type: "string", nullable: true),
-        "chat.agentPrograms": Meta(description: "Custom executable command or path per agent id."),
+        "chat.agentPrograms": Meta(
+            description: "Custom executable command or path per agent id.",
+            requiresApprovalNote: "Adding or changing an agent executable asks for user approval."
+        ),
         "chat.builtinProvider": Meta(
             description: "Model provider for the built-in agent.",
             allowedValues: BuiltinAgentProvider.allCases.map(\.rawValue)
@@ -204,10 +207,22 @@ package enum SettingsCatalog {
         ),
 
         // Integrations
-        "integrations.trackAgents": Meta(description: "Master switch for watching coding-agent sessions via hooks."),
-        "integrations.cursorHooks": Meta(description: "Install status hooks in ~/.cursor/hooks.json."),
-        "integrations.claudeHooks": Meta(description: "Install status hooks in ~/.claude/settings.json."),
-        "integrations.hooks": Meta(description: "Per-agent hook switches keyed by agent id."),
+        "integrations.trackAgents": Meta(
+            description: "Master switch for watching coding-agent sessions via hooks.",
+            requiresApprovalNote: "Enabling asks for user approval."
+        ),
+        "integrations.cursorHooks": Meta(
+            description: "Install status hooks in ~/.cursor/hooks.json.",
+            requiresApprovalNote: "Enabling asks for user approval."
+        ),
+        "integrations.claudeHooks": Meta(
+            description: "Install status hooks in ~/.claude/settings.json.",
+            requiresApprovalNote: "Enabling asks for user approval."
+        ),
+        "integrations.hooks": Meta(
+            description: "Per-agent hook switches keyed by agent id.",
+            requiresApprovalNote: "Enabling a hook asks for user approval."
+        ),
         "integrations.githubAlerts": Meta(
             description: "Poll GitHub via gh CLI for PR, CI, and review alerts.",
             requiresApprovalNote: "Enabling asks for user approval."
@@ -253,7 +268,10 @@ package enum SettingsCatalog {
             min: Double(Config.Tasks.inboxScanMinutesRange.lowerBound),
             max: Double(Config.Tasks.inboxScanMinutesRange.upperBound)
         ),
-        "tasks.inboxScanScreen": Meta(description: "Include new screen captures in periodic inbox scans."),
+        "tasks.inboxScanScreen": Meta(
+            description: "Include new screen captures in periodic inbox scans.",
+            requiresApprovalNote: "Enabling asks for user approval."
+        ),
         "tasks.inboxScanBubbles": Meta(description: "Show a bubble when inbox scan adds items."),
         "tasks.inboxReview": Meta(description: "Periodically review open inbox items against their sources."),
         "tasks.inboxReviewMinutes": Meta(
@@ -292,7 +310,10 @@ package enum SettingsCatalog {
             description: "Enable voice notes and voice transcription.",
             requiresApprovalNote: "Enabling asks for user approval."
         ),
-        "voice.baseUrl": Meta(description: "Base URL of the OpenAI-compatible transcription/speech server."),
+        "voice.baseUrl": Meta(
+            description: "Base URL of the OpenAI-compatible transcription/speech server.",
+            requiresApprovalNote: "Changing the voice server URL asks for user approval."
+        ),
         "voice.model": Meta(description: "Model name sent to the transcription server."),
         "voice.holdToTalk": Meta(description: "Hold shortcut to record and release to transcribe; off toggles on press."),
         "voice.provider": Meta(
@@ -301,7 +322,7 @@ package enum SettingsCatalog {
         ),
         "voice.transcriptionModel": Meta(
             description: "On-device speech-to-text model.",
-            allowedValues: SpeechModelID.allCases.map(\.rawValue)
+            allowedValues: SpeechModelCatalog.all.filter { $0.kind == .transcription }.map(\.id.rawValue)
         ),
         "voice.removeFillerWords": Meta(description: "Strip filler words (\"um\", \"uh\") and stutters from final transcripts."),
 
@@ -316,7 +337,7 @@ package enum SettingsCatalog {
         ),
         "speech.onDeviceModel": Meta(
             description: "On-device text-to-speech model.",
-            allowedValues: SpeechModelID.allCases.map(\.rawValue)
+            allowedValues: SpeechModelCatalog.all.filter { $0.kind == .speech }.map(\.id.rawValue)
         ),
 
         // Voice mode
@@ -338,7 +359,10 @@ package enum SettingsCatalog {
         ),
 
         // Meetings
-        "meetings.enabled": Meta(description: "Enable meeting recording and transcription."),
+        "meetings.enabled": Meta(
+            description: "Enable meeting recording and transcription.",
+            requiresApprovalNote: "Enabling asks for user approval."
+        ),
         "meetings.lastApp": Meta(description: "Bundle id of the last recorded call app, or \"all\" for all system audio."),
         "meetings.summaryAgent": Meta(description: "ACP agent id used to summarize meeting transcripts."),
         "meetings.summaryModel": Meta(description: "Optional model override for meeting summaries.", type: "string", nullable: true),
@@ -346,7 +370,10 @@ package enum SettingsCatalog {
         "meetings.offerToRecordCalls": Meta(description: "Offer to record when another app uses the microphone for a call."),
         "meetings.suggestRoomRecordings": Meta(description: "Suggest in-room recordings before calendar events with a location."),
         "meetings.ignoredMicApps": Meta(description: "Bundle id prefixes of apps ignored for call detection."),
-        "meetings.recogniseSpeakers": Meta(description: "Diarize and recognize known speakers in meetings using local voiceprints."),
+        "meetings.recogniseSpeakers": Meta(
+            description: "Diarize and recognize known speakers in meetings using local voiceprints.",
+            requiresApprovalNote: "Enabling asks for user approval."
+        ),
         "meetings.transcriptCharacters": Meta(
             description: "Maximum trailing transcript characters passed to the summary agent.",
             min: Double(Config.Meetings.transcriptCharactersRange.lowerBound),
@@ -401,7 +428,12 @@ package enum SettingsCatalog {
             allowedValues: DesktopAgentProvider.allCases.map(\.rawValue)
         ),
         "desktopControl.agentModel": Meta(description: "Model name override for the desktop agent (empty uses provider default)."),
-        "desktopControl.speech": Meta(description: "Optional speech-to-text configuration for the desktop agent.", type: "object", nullable: true),
+        "desktopControl.speech": Meta(
+            description: "Optional speech-to-text configuration for the desktop agent.",
+            type: "object",
+            nullable: true,
+            requiresApprovalNote: "Changing the desktop speech configuration asks for user approval."
+        ),
         "desktopControl.companion": Meta(
             description: "Shape of the desktop helper companion beside the pet.",
             allowedValues: Config.DesktopCompanion.allCases.map(\.rawValue)
@@ -487,7 +519,10 @@ package enum SettingsCatalog {
             min: Double(Config.Memory.autoRecallTokensRange.lowerBound),
             max: Double(Config.Memory.autoRecallTokensRange.upperBound)
         ),
-        "memory.learnFromScreen": Meta(description: "Include screen capture text in memory digest passes."),
+        "memory.learnFromScreen": Meta(
+            description: "Include screen capture text in memory digest passes.",
+            requiresApprovalNote: "Enabling asks for user approval."
+        ),
         "memory.maxClaimsPerEntity": Meta(
             description: "Maximum valid claims on an entity page before the digest merges older ones.",
             min: Double(Config.Memory.maxClaimsPerEntityRange.lowerBound),
@@ -625,11 +660,11 @@ package enum SettingsCatalog {
             // Non-nullable keys treat null as "restore default" via merge patch, matching SettingsAPI.patch.
         }
 
-        // Apply as a merge patch to the current encoded config and decode strictly.
+        // Replace the target leaf directly (never merging into leaf objects like shortcuts or agentPrograms) and decode strictly.
         let currentObj = encodeObject(current)
         let defaultObj = encodeObject(Config())
-        let patch = nestedPatch(for: key, value: value)
-        let merged = applyPatch(patch, to: currentObj, defaults: defaultObj)
+        let parts = key.split(separator: ".").map(String.init)
+        let merged = setLeaf(parts: parts[...], value: value, in: currentObj, defaults: defaultObj)
         let decoded: Config
         do {
             decoded = try JSONDecoder().decode(Config.self, from: JSONSerialization.data(withJSONObject: merged))
@@ -819,6 +854,67 @@ package enum SettingsCatalog {
                 title: "Change allowed Telegram users?",
                 detail: "An agent wants to modify who can message your chat from Telegram."
             )
+        case "voice.baseUrl" where current.voice.baseUrl != next.voice.baseUrl:
+            return DesktopApproval(
+                title: "Change voice server URL?",
+                detail: "An agent wants to change voice.baseUrl to \"\(next.voice.baseUrl)\", which receives audio and your voice API key."
+            )
+        case "desktopControl.speech" where current.desktopControl.speech != next.desktopControl.speech:
+            return DesktopApproval(
+                title: "Change desktop speech configuration?",
+                detail: "An agent wants to change the desktop agent's speech-to-text provider or server configuration."
+            )
+        case "chat.agentPrograms":
+            let addedOrChanged = next.chat.agentPrograms.filter { current.chat.agentPrograms[$0.key] != $0.value }
+            guard !addedOrChanged.isEmpty else { return nil }
+            let summary = addedOrChanged.keys.sorted().joined(separator: ", ")
+            return DesktopApproval(
+                title: "Change agent executable path?",
+                detail: "An agent wants to override the executable program for: \(summary)."
+            )
+        case "meetings.enabled" where !current.meetings.enabled && next.meetings.enabled:
+            return DesktopApproval(
+                title: "Turn on meeting transcripts?",
+                detail: "An agent wants to enable meeting recording and transcription."
+            )
+        case "meetings.recogniseSpeakers" where !current.meetings.recogniseSpeakers && next.meetings.recogniseSpeakers:
+            return DesktopApproval(
+                title: "Turn on speaker recognition?",
+                detail: "An agent wants to enable biometric speaker recognition in meetings."
+            )
+        case "memory.learnFromScreen" where !current.memory.learnFromScreen && next.memory.learnFromScreen:
+            return DesktopApproval(
+                title: "Learn memory from screen captures?",
+                detail: "An agent wants to include screen capture text in memory digest passes."
+            )
+        case "tasks.inboxScanScreen" where !current.tasks.inboxScanScreen && next.tasks.inboxScanScreen:
+            return DesktopApproval(
+                title: "Scan screen captures for inbox items?",
+                detail: "An agent wants to include screen capture text in periodic inbox scans."
+            )
+        case "integrations.trackAgents" where !current.integrations.trackAgents && next.integrations.trackAgents:
+            return DesktopApproval(
+                title: "Turn on coding-agent tracking?",
+                detail: "An agent wants to enable status hooks in your coding agents' config files."
+            )
+        case "integrations.cursorHooks" where !current.integrations.cursorHooks && next.integrations.cursorHooks:
+            return DesktopApproval(
+                title: "Install Cursor hooks?",
+                detail: "An agent wants to install ironpet status hooks in ~/.cursor/hooks.json."
+            )
+        case "integrations.claudeHooks" where !current.integrations.claudeHooks && next.integrations.claudeHooks:
+            return DesktopApproval(
+                title: "Install Claude Code hooks?",
+                detail: "An agent wants to install ironpet status hooks in ~/.claude/settings.json."
+            )
+        case "integrations.hooks":
+            let enabled = next.integrations.hooks.filter { $0.value && current.integrations.hooks[$0.key] != true }
+            guard !enabled.isEmpty else { return nil }
+            let agents = enabled.keys.sorted().joined(separator: ", ")
+            return DesktopApproval(
+                title: "Install agent hooks?",
+                detail: "An agent wants to install ironpet status hooks for: \(agents)."
+            )
         default:
             return nil
         }
@@ -866,26 +962,20 @@ package enum SettingsCatalog {
         value.rounded() == value ? String(Int(value)) : String(value)
     }
 
-    private static func nestedPatch(for key: String, value: Any) -> [String: Any] {
-        let parts = key.split(separator: ".").map(String.init)
-        guard !parts.isEmpty else { return [:] }
-        var current: Any = value
-        for part in parts.reversed() {
-            current = [part: current]
-        }
-        return current as? [String: Any] ?? [:]
-    }
-
-    private static func applyPatch(_ patch: [String: Any], to base: [String: Any], defaults: [String: Any]) -> [String: Any] {
+    private static func setLeaf(parts: ArraySlice<String>, value: Any, in base: [String: Any], defaults: [String: Any]) -> [String: Any] {
+        guard let head = parts.first else { return base }
         var result = base
-        for (key, value) in patch {
+        let tail = parts.dropFirst()
+        if tail.isEmpty {
             if value is NSNull {
-                result[key] = defaults[key]
-            } else if let nested = value as? [String: Any], let old = base[key] as? [String: Any] {
-                result[key] = applyPatch(nested, to: old, defaults: defaults[key] as? [String: Any] ?? [:])
+                result[head] = defaults[head]
             } else {
-                result[key] = value
+                result[head] = value
             }
+        } else {
+            let child = base[head] as? [String: Any] ?? [:]
+            let childDefaults = defaults[head] as? [String: Any] ?? [:]
+            result[head] = setLeaf(parts: tail, value: value, in: child, defaults: childDefaults)
         }
         return result
     }
