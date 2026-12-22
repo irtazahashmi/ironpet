@@ -2186,20 +2186,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                               devices: { self?.deviceTools }, composio: { self?.composio },
                               settings: {
                                   guard let self, let api = self.api else { return nil }
-                                  return SettingsMCP.Services(
-                                      settings: api.settings,
-                                      meetings: api.meetings,
-                                      apiKeys: api.apiKeys,
-                                      permissions: api.permissions,
-                                      composio: self.composio,
-                                      writingStyle: api.writingStyle,
-                                      prompts: api.prompts,
-                                      desktop: api.desktop,
-                                      approve: { [weak self] approval in
-                                          if let override = DesktopService.approver { return await override(approval) }
-                                          return await self?.desktopApprovals?.ask(approval) ?? false
-                                      }
-                                  )
+                                  return SettingsMCP.Services(api: api, composio: self.composio) { [weak self] approval in
+                                      if let override = DesktopService.approver { return await override(approval) }
+                                      return await self?.desktopApprovals?.ask(approval) ?? false
+                                  }
                               },
                               respond: respond)
         }

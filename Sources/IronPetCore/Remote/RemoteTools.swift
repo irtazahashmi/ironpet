@@ -213,17 +213,9 @@ package final class RemoteTools {
         if params["arguments"] == nil { params["arguments"] = [String: Any]() }
         let message: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params]
         let body = (try? JSONSerialization.data(withJSONObject: message)) ?? Data()
-        let settingsServices = SettingsMCP.Services(
-            settings: api.settings,
-            meetings: api.meetings,
-            apiKeys: api.apiKeys,
-            permissions: api.permissions,
-            composio: nil,
-            writingStyle: api.writingStyle,
-            prompts: api.prompts,
-            desktop: api.desktop,
-            approve: { approval in await DesktopService.approver?(approval) ?? false }
-        )
+        let settingsServices = SettingsMCP.Services(api: api) { approval in
+            await DesktopService.approver?(approval) ?? false
+        }
         let answer = await MCPEndpoint.handle(
             body, automations: api.automations, tasks: api.tasks, screen: api.screen, desktop: api.desktop, memory: api.memory,
             assistant: api.assistant, caller: nil, jobScope: jobScope, notifications: api.notifications, records: api.records,

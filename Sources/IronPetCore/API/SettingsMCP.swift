@@ -154,6 +154,24 @@ package enum SettingsMCP {
             self.desktop = desktop
             self.approve = approve
         }
+
+        package init(
+            api: IronPetAPI,
+            composio: ComposioAPI? = nil,
+            approve: @escaping @MainActor (DesktopApproval) async -> Bool = { _ in false }
+        ) {
+            self.init(
+                settings: api.settings,
+                meetings: api.meetings,
+                apiKeys: api.apiKeys,
+                permissions: api.permissions,
+                composio: composio,
+                writingStyle: api.writingStyle,
+                prompts: api.prompts,
+                desktop: api.desktop,
+                approve: approve
+            )
+        }
     }
 
     /// Runs one `settings_*` tool call.
@@ -288,8 +306,18 @@ package enum SettingsMCP {
             guard approved else {
                 return .failure(Failure(message: "The user declined changing \(key). Nothing was changed."))
             }
+            // Re-read after awaiting user approval so a concurrent edit to this key is never silently overwritten.
+            let latest = services.settings.get()
+            let latestLeaves = SettingsCatalog.flatten(latest)
+            let latestValue = latestLeaves[key] ?? NSNull()
+            let beforeData = try? JSONSerialization.data(withJSONObject: ["v": previousValue], options: [.sortedKeys])
+            let latestData = try? JSONSerialization.data(withJSONObject: ["v": latestValue], options: [.sortedKeys])
+            if beforeData != latestData {
+                return .failure(Failure(message: "\(key) changed while waiting for approval. Read the latest value and try again."))
+            }
         }
 
+        let liveBefore = services.settings.get()
         do {
             let updated = try services.settings.set(key: key, value: proposedValue)
             let updatedLeaves = SettingsCatalog.flatten(updated)
@@ -298,7 +326,7 @@ package enum SettingsMCP {
                 "key": key,
                 "previousValue": previousValue,
                 "value": newValue,
-                "changed": updated != current,
+                "changed": updated != liveBefore,
             ])
         } catch let error as APIError {
             return .failure(Failure(message: error.message))

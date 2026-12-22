@@ -168,6 +168,15 @@ final class SettingsMCPTests: XCTestCase {
             ("nudges.workHours.weekdays", ["mon", "funday"]), // invalid weekday
             ("voice.transcriptionModel", SpeechModelID.kokoro.rawValue),        // TTS model for STT setting
             ("speech.onDeviceModel", SpeechModelID.parakeetUltra.rawValue),     // STT model for TTS setting
+            ("desktopControl.speech", ["bad": true]),                           // unknown key in speech object
+            ("desktopControl.speech", ["provider": "invalid"]),                 // invalid speech provider
+            ("desktopControl.speech", ["baseUrl": 123]),                        // wrong type in speech object
+            ("desktopControl.flameHome", ["bad": true]),                        // malformed flameHome object
+            ("desktopControl.flameHome", ["displayID": "", "x": 0.5, "y": 0.5]),// empty displayID
+            ("chat.customImage", "../etc/passwd"),                              // path traversal
+            ("chat.customImage", ".hidden.png"),                                // leading dot
+            ("memory.reflectModel", "haiku"),                                   // reflectAgent is nil
+            ("remote.machineName", String(repeating: "a", count: 61)),          // > 60 chars
         ]
         for (key, value) in cases {
             let result = await SettingsMCP.call("settings_set", ["key": key, "value": value], services: makeServices())
@@ -384,5 +393,21 @@ final class SettingsMCPTests: XCTestCase {
         ).get()
         XCTAssertFalse(asked, "clearing agentPrograms removes overrides and should not ask")
         XCTAssertTrue(api.settings.config.chat.agentPrograms.isEmpty, "old keys must be removed, not merged")
+    }
+
+    func testConcurrentEditDuringApprovalFailsWithoutOverwriting() async throws {
+        api.settings.update { $0.screenCapture.excludedApps = ["com.apple.Notes", "com.1password.1password"] }
+        let services = makeServices { [api] _ in
+            // Simulate the user adding another excluded app while the approval bubble is open.
+            api?.settings.update { $0.screenCapture.excludedApps.append("com.apple.Keychain") }
+            return true
+        }
+        let result = await SettingsMCP.call(
+            "settings_set",
+            ["key": "screenCapture.excludedApps", "value": ["com.apple.Notes"]],
+            services: services
+        )
+        if case .success = result { XCTFail("concurrent edit during approval must fail instead of overwriting") }
+        XCTAssertTrue(api.settings.config.screenCapture.excludedApps.contains("com.apple.Keychain"))
     }
 }

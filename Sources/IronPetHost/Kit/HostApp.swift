@@ -278,20 +278,10 @@ package final class HostApp {
                               notifications: { api.notifications }, records: { api.records }, agentRecords: { api.agentRecords },
                               chat: { api.chat }, dashboards: { api.dashboards }, journal: { api.journal }, composio: { composio },
                               settings: {
-                                  SettingsMCP.Services(
-                                      settings: api.settings,
-                                      meetings: api.meetings,
-                                      apiKeys: api.apiKeys,
-                                      permissions: api.permissions,
-                                      composio: composio,
-                                      writingStyle: api.writingStyle,
-                                      prompts: api.prompts,
-                                      desktop: api.desktop,
-                                      approve: { approval in
-                                          if let override = DesktopService.approver { return await override(approval) }
-                                          return false
-                                      }
-                                  )
+                                  SettingsMCP.Services(api: api, composio: composio) { approval in
+                                      if let override = DesktopService.approver { return await override(approval) }
+                                      return false
+                                  }
                               },
                               respond: { continuation.resume(returning: ($0, $1)) })
         }

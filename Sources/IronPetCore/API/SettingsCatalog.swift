@@ -665,6 +665,9 @@ package enum SettingsCatalog {
         let defaultObj = encodeObject(Config())
         let parts = key.split(separator: ".").map(String.init)
         let merged = setLeaf(parts: parts[...], value: value, in: currentObj, defaults: defaultObj)
+        guard JSONSerialization.isValidJSONObject(merged) else {
+            throw APIError.invalid("Invalid JSON value for \(key).")
+        }
         let decoded: Config
         do {
             decoded = try JSONDecoder().decode(Config.self, from: JSONSerialization.data(withJSONObject: merged))
@@ -740,8 +743,52 @@ package enum SettingsCatalog {
                 if let level = DesktopEffortLevel(rawValue: str), level > current.desktopControl.agentEffortMax {
                     throw APIError.invalid("desktopControl.agentEffort (\(str)) cannot exceed desktopControl.agentEffortMax (\(current.desktopControl.agentEffortMax.rawValue)).")
                 }
+            case "chat.customImage":
+                if trimmed.isEmpty || trimmed.contains("/") || trimmed.contains("\\") || trimmed.hasPrefix(".") {
+                    throw APIError.invalid("chat.customImage must be a plain file name in ~/.ironpet/backgrounds (no path separators or leading dot).")
+                }
+            case "memory.reflectModel":
+                if !trimmed.isEmpty, current.memory.reflectAgent == nil {
+                    throw APIError.invalid("Set memory.reflectAgent before setting memory.reflectModel.")
+                }
+            case "remote.machineName":
+                if trimmed.count > 60 {
+                    throw APIError.invalid("remote.machineName must be at most 60 characters.")
+                }
             default:
                 break
+            }
+        }
+
+        if key == "desktopControl.speech", let dict = value as? [String: Any] {
+            let allowedKeys: Set<String> = ["provider", "baseUrl", "model"]
+            if let unknown = dict.keys.sorted().first(where: { !allowedKeys.contains($0) }) {
+                throw APIError.invalid("Unknown key \"\(unknown)\" in desktopControl.speech. Allowed keys: provider, baseUrl, model.")
+            }
+            if let rawProvider = dict["provider"] {
+                guard let providerStr = rawProvider as? String, VoiceProvider(rawValue: providerStr) != nil else {
+                    let allowed = VoiceProvider.allCases.map(\.rawValue).joined(separator: ", ")
+                    throw APIError.invalid("desktopControl.speech.provider must be one of: \(allowed).")
+                }
+            }
+            if let rawBase = dict["baseUrl"], !(rawBase is String) {
+                throw APIError.invalid("desktopControl.speech.baseUrl must be a string.")
+            }
+            if let rawModel = dict["model"], !(rawModel is String) {
+                throw APIError.invalid("desktopControl.speech.model must be a string.")
+            }
+        }
+
+        if key == "desktopControl.flameHome", let dict = value as? [String: Any] {
+            let allowedKeys: Set<String> = ["displayID", "x", "y"]
+            if let unknown = dict.keys.sorted().first(where: { !allowedKeys.contains($0) }) {
+                throw APIError.invalid("Unknown key \"\(unknown)\" in desktopControl.flameHome. Allowed keys: displayID, x, y.")
+            }
+            guard let displayID = dict["displayID"] as? String, !displayID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+                throw APIError.invalid("desktopControl.flameHome.displayID must be a non-empty string.")
+            }
+            guard let x = numericValue(dict["x"] as Any), x.isFinite, let y = numericValue(dict["y"] as Any), y.isFinite else {
+                throw APIError.invalid("desktopControl.flameHome.x and y must be finite numbers.")
             }
         }
 
