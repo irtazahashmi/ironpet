@@ -320,12 +320,19 @@ package final class HostApp {
         try Data(material.key.pemRepresentation.utf8).write(to: key)
     }
 
+    deinit {
+        if ThreadStore.database === database { ThreadStore.database = nil }
+        if MeetingStore.database === database { MeetingStore.database = nil }
+    }
+
     package func stop() async {
         await agentListener?.stop()
         agentListener = nil
         if let port = publishedPort { Self.retirePort(port, in: Paths.portFile) }
         publishedPort = nil
         await server.stop()
+        if ThreadStore.database === database { ThreadStore.database = nil }
+        if MeetingStore.database === database { MeetingStore.database = nil }
     }
 
     /// A link that pairs a client with this host, with a new single-use code, over plain HTTP on 127.0.0.1. Nil while it does not listen.
