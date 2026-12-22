@@ -316,4 +316,56 @@ final class StorageMigrationTests: XCTestCase {
         XCTAssertFalse(fm.fileExists(atPath: pricesURL.path))
         XCTAssertEqual(DesktopPriceList.loadTable(from: database), expectedTable)
     }
+
+    func testPR3MigratesFormat1AndFormat2Threads() throws {
+        let fm = FileManager.default
+        let threadsDir = root.appendingPathComponent("threads", isDirectory: true)
+        let previousDir = ThreadStore.directory
+        let previousDB = ThreadStore.database
+        defer {
+            ThreadStore.directory = previousDir
+            ThreadStore.database = previousDB
+        }
+
+        // Write a format 1 single-file thread and a format 2 chunked thread using file mode.
+        ThreadStore.database = nil
+        ThreadStore.directory = threadsDir
+        try fm.createDirectory(at: threadsDir, withIntermediateDirectories: true)
+
+        let items1 = [ChatSession.Item(kind: .user("hello legacy")), ChatSession.Item(kind: .assistant("hi legacy"))]
+        let t1 = ChatThread(id: "legacy-1", title: "Legacy", workspace: root.path, updatedAt: Date(timeIntervalSince1970: 1_700_000_000), items: items1, agent: "claude")
+        try ThreadStore.encoder.encode(t1).write(to: ThreadStore.legacyFile("legacy-1"))
+
+        let items2 = (0..<65).map { ChatSession.Item(kind: $0 % 2 == 0 ? .user("u\($0)") : .assistant("a\($0)")) }
+        let t2 = ChatThread(id: "chunked-2", title: "Chunked", workspace: root.path, updatedAt: Date(timeIntervalSince1970: 1_700_000_100), items: items2, agent: "codex")
+        ThreadStore.save(t2)
+
+        XCTAssertTrue(fm.fileExists(atPath: threadsDir.path))
+
+        let report = StorageMigration.run(
+            root: root,
+            appSupport: nil,
+            defaults: defaults,
+            database: database,
+            chatState: chatState,
+            writingStyle: writingStyle
+        )
+
+        XCTAssertEqual(report.errors, [])
+        XCTAssertEqual(report.migratedThreads, 2)
+        XCTAssertFalse(fm.fileExists(atPath: threadsDir.path))
+        XCTAssertNotNil(report.backupFolder)
+        if let backup = report.backupFolder {
+            XCTAssertTrue(fm.fileExists(atPath: backup.appendingPathComponent("threads").path))
+        }
+
+        ThreadStore.database = database
+        let loaded1 = try XCTUnwrap(ThreadStore.load("legacy-1"))
+        XCTAssertEqual(loaded1.title, "Legacy")
+        XCTAssertEqual(loaded1.items.map(\.id), items1.map(\.id))
+
+        let loaded2 = try XCTUnwrap(ThreadStore.load("chunked-2"))
+        XCTAssertEqual(loaded2.title, "Chunked")
+        XCTAssertEqual(loaded2.items.map(\.id), items2.map(\.id))
+    }
 }

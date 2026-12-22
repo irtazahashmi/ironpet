@@ -579,6 +579,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let writingStyle = WritingStyleStore(database: database)
         WritingStyleStore.shared = writingStyle
         voiceStore?.attach(database: database)
+        ThreadStore.database = database
         // One-time storage cleanup (#1148): migrates legacy files & UserDefaults keys into config.json / ironpet.db,
         // verifies each migrated item, and deletes the old source and leftovers.
         let migration = StorageMigration.run(database: database, chatState: chatState, writingStyle: writingStyle, voiceStore: voiceStore)

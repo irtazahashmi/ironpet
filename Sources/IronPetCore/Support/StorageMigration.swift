@@ -19,6 +19,7 @@ package enum StorageMigration {
         package var migratedDesktopPairing = false
         package var migratedWhisperModels: [String] = []
         package var migratedDesktopPrices = false
+        package var migratedThreads = 0
         package var deletedLeftovers: [String] = []
         package var errors: [String] = []
     }
@@ -374,6 +375,34 @@ package enum StorageMigration {
                 report.migratedDesktopPrices = true
             } catch {
                 report.errors.append("desktop-prices.json: \(error.localizedDescription)")
+            }
+        }
+
+        // 10. PR 3: threads/ -> chat_threads + chat_thread_items
+        let threadsDir = root.appendingPathComponent("threads", isDirectory: true)
+        if fm.fileExists(atPath: threadsDir.path) {
+            do {
+                _ = try backUpItem(at: threadsDir)
+                let threads = ThreadStore.readAllFromFiles(in: threadsDir)
+                try ThreadStore.importThreads(threads, into: database)
+                try afterCopyHook?("threads")
+                for thread in threads {
+                    guard let stored = ThreadStore.dbHeader(thread.id, in: database),
+                          stored.storedCount == thread.items.count else {
+                        throw MigrationError.verificationFailed("threads/\(thread.id)")
+                    }
+                    let rowCount: Int = (try? database.read { db in
+                        let rows = try db.rows("SELECT COUNT(*) FROM chat_thread_items WHERE thread_id = ?", [thread.id])
+                        return (rows.first?.first as? Int64).map(Int.init) ?? -1
+                    }) ?? -1
+                    guard rowCount == thread.items.count else {
+                        throw MigrationError.verificationFailed("threads/\(thread.id)/items")
+                    }
+                }
+                try fm.removeItem(at: threadsDir)
+                report.migratedThreads = threads.count
+            } catch {
+                report.errors.append("threads: \(error.localizedDescription)")
             }
         }
 

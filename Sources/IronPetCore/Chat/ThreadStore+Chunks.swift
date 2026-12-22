@@ -46,6 +46,21 @@ extension ThreadStore {
     /// Writes `thread`: its header, and its items from `windowStart` on. The saved items before `windowStart` stay as they are, so a chat
     /// that holds only its newest items saves without reading the rest. A thread with `windowStart` 0 replaces every item.
     package static func save(_ thread: ChatThread) {
+        if let database {
+            var reported = thread
+            var removed: [UUID] = []
+            do {
+                let result = try dbSave(thread, in: database)
+                reported.items = result.changed
+                removed = result.removed
+            } catch {
+                NSLog("ironpet: could not save thread \(thread.id) in database: \(error)")
+                return
+            }
+            SyncFiles.shared?.threadInDatabase(reported)
+            didSave?(reported, removed)
+            return
+        }
         var reported = thread
         var removed: [UUID] = []
         lock.lock()
@@ -131,6 +146,10 @@ extension ThreadStore {
 
     /// Deletes a thread's files and what the store remembers of it. The change log's delete is the caller's.
     package static func delete(_ id: String) {
+        if let database {
+            dbDelete(id, in: database)
+            return
+        }
         lock.lock()
         defer { lock.unlock() }
         try? FileManager.default.removeItem(at: legacyFile(id))
@@ -152,6 +171,7 @@ extension ThreadStore {
     /// A thread as its header file holds it, without reading chunks. A thread saved with paging has no items here (`storedCount` is its
     /// count), and one in the old format has them inline. The file is not changed.
     package static func header(_ id: String) -> ChatThread? {
+        if let database { return dbHeader(id, in: database) }
         lock.lock()
         defer { lock.unlock() }
         return readHeaderFile(id)
@@ -171,6 +191,7 @@ extension ThreadStore {
     /// The newest `limit` items of a thread, with its header: `storedCount` items in all, and `windowStart` the index of the first one
     /// returned. With `track`, a chat takes the thread up: the next `save` of its items writes only the chunks that changed.
     package static func tail(_ id: String, limit: Int = pageSize, track: Bool = false) -> ChatThread? {
+        if let database { return dbTail(id, limit: limit, in: database) }
         lock.lock()
         defer { lock.unlock() }
         guard var thread = chunkedHeader(id), let count = thread.storedCount else { return nil }
@@ -186,6 +207,15 @@ extension ThreadStore {
     /// only items it accepts count and come back. Nil when no item has the id `before`, so a client never merges a page it cannot place.
     /// `before` nil starts at the end.
     package static func page(_ id: String, before: UUID?, limit: Int, visible: ((ChatSession.Item) -> Bool)? = nil) -> (items: [ChatSession.Item], hasMore: Bool, start: Int)? {
+        if let database {
+            guard let count = dbHeader(id, in: database)?.storedCount else { return nil }
+            var end = count
+            if let before {
+                guard let idx = dbPosition(of: before, in: id, in: database) else { return nil }
+                end = idx
+            }
+            return dbPage(id, endingAt: end, limit: limit, visible: visible, in: database)
+        }
         lock.lock()
         defer { lock.unlock() }
         guard let count = chunkedHeader(id)?.storedCount else { return nil }
@@ -199,6 +229,7 @@ extension ThreadStore {
 
     /// `page` for the items before position `end` of the thread.
     package static func page(_ id: String, endingAt end: Int, limit: Int, visible: ((ChatSession.Item) -> Bool)? = nil) -> (items: [ChatSession.Item], hasMore: Bool, start: Int)? {
+        if let database { return dbPage(id, endingAt: end, limit: limit, visible: visible, in: database) }
         lock.lock()
         defer { lock.unlock() }
         guard chunkedHeader(id)?.storedCount != nil else { return nil }
@@ -253,6 +284,10 @@ extension ThreadStore {
 
     /// The items at positions `range` of the thread. For a chat window that grows backward to a given item.
     package static func items(_ id: String, from lower: Int, to upper: Int) -> [ChatSession.Item]? {
+        if let database {
+            guard dbHeader(id, in: database) != nil else { return nil }
+            return dbItems(id, from: lower, to: upper, in: database)
+        }
         lock.lock()
         defer { lock.unlock() }
         guard chunkedHeader(id)?.storedCount != nil else { return nil }
@@ -261,6 +296,7 @@ extension ThreadStore {
 
     /// The position of the item in the thread, or nil.
     package static func position(of item: UUID, in id: String) -> Int? {
+        if let database { return dbPosition(of: item, in: id, in: database) }
         lock.lock()
         defer { lock.unlock() }
         guard let count = chunkedHeader(id)?.storedCount else { return nil }
@@ -269,6 +305,7 @@ extension ThreadStore {
 
     /// The ids of the items `matches` accepts, oldest first, over the whole saved thread. One chunk is decoded at a time.
     package static func search(_ id: String, matches: (ChatSession.Item) -> Bool) -> [UUID] {
+        if let database { return dbSearch(id, matches: matches, in: database) }
         lock.lock()
         defer { lock.unlock() }
         guard let count = chunkedHeader(id)?.storedCount, count > 0 else { return [] }
@@ -282,6 +319,7 @@ extension ThreadStore {
 
     /// Calls `body` with every item of the saved thread, oldest first, decoding one chunk at a time.
     package static func forEach(_ id: String, _ body: (ChatSession.Item) -> Void) {
+        if let database { dbForEach(id, in: database, body); return }
         lock.lock()
         defer { lock.unlock() }
         guard let count = chunkedHeader(id)?.storedCount, count > 0 else { return }
@@ -293,6 +331,7 @@ extension ThreadStore {
 
     /// `thread` with every item, for a scan that reads the whole text. A thread in the old format has them already.
     package static func hydrate(_ thread: ChatThread) -> ChatThread {
+        if let database { return dbHydrate(thread, in: database) }
         guard let count = thread.storedCount else { return thread }
         lock.lock()
         defer { lock.unlock() }

@@ -24,7 +24,8 @@ final class MigrationOrderTests: XCTestCase {
          ("SyncLog", SyncLog.migrations), ("SyncPeerStore", SyncPeerStore.migrations),
          ("SyncPeerStore summaries", SyncPeerStore.summaryMigrations), ("WordTerms", WordTerms.migrations),
          ("ChatStateStore", ChatStateStore.migrations), ("WritingStyleStore", WritingStyleStore.migrations),
-         ("VoiceStore", VoiceStore.migrations), ("DesktopPriceList", DesktopPriceList.migrations)]
+         ("VoiceStore", VoiceStore.migrations), ("DesktopPriceList", DesktopPriceList.migrations),
+        ("ThreadStore", ThreadStore.migrations)]
     }
 
     private func columns(_ database: Database) throws -> Set<String> {

@@ -84,6 +84,7 @@ package final class HostApp {
         ChatStateStore.shared = chatState
         let writingStyle = WritingStyleStore(database: database)
         WritingStyleStore.shared = writingStyle
+        ThreadStore.database = database
         let config = ConfigStore.shared
         let migration = StorageMigration.run(defaults: nil, database: database, chatState: chatState, writingStyle: writingStyle)
         if migration.migratedDesktopSettings { config.reload() }
