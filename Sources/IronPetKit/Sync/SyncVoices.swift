@@ -154,7 +154,7 @@ package final class SyncVoices: @unchecked Sendable {
             let merged = try Self.merged(db, id)
             if merged.deleted { removing.append(id) } else if let voice = try voice(db, id, merged.fields) { incoming.append(voice) }
         }
-        guard let outcome = store.applySynced(incoming, removing: removing) else { return }
+        guard let outcome = store.applySynced(incoming, removing: removing, connection: db) else { return }
         try Self.forgetValues(db, removing)
         for voice in outcome.merged { try SyncLog.log(db, Self.snapshot(voice), agent: nil) }
         for id in outcome.dropped { try SyncLog.logDelete(db, SyncLog.voice, id, agent: nil) }
@@ -169,7 +169,7 @@ package final class SyncVoices: @unchecked Sendable {
         guard let database else { return }
         do {
             try database.write { db in
-                for voice in store.voices() where try !Self.deleted(db, voice.id) { try SyncLog.log(db, Self.snapshot(voice), agent: nil) }
+                for voice in store.voices(connection: db) where try !Self.deleted(db, voice.id) { try SyncLog.log(db, Self.snapshot(voice), agent: nil) }
                 let ids = try db.rows("SELECT DISTINCT record_id FROM sync_versions WHERE record_type = ?", [SyncLog.voice]).compactMap { $0[0] as? String }
                 try apply(db, ids)
             }

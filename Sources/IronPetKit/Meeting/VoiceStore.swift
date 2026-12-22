@@ -119,10 +119,11 @@ package final class VoiceStore {
     }
 
     /// Voices from the current embedding model. A store written by another model is ignored, and removed on the next write.
-    package func voices() -> [StoredVoice] {
+    /// Pass `connection` when already inside `database.read` / `database.write` so the call does not re-enter `database.queue`.
+    package func voices(connection: Database.Connection? = nil) -> [StoredVoice] {
         lock.lock()
         defer { lock.unlock() }
-        return (read() ?? []).filter { $0.modelId == modelId }
+        return (read(connection: connection) ?? []).filter { $0.modelId == modelId }
     }
 
     /// True when stored voices exist (in the database or legacy file), readable or not. Settings uses it to keep "Forget all voices"
@@ -258,11 +259,11 @@ package final class VoiceStore {
     /// another embedding model is not stored. Two voices with the same name, one from each device, become one: the one with the lower
     /// id stays, with the centroids weighted by speech seconds (`SpeakerMatcher.merge`), the seconds and meetings added, the earlier
     /// `created` and the later `updated`. Every device picks the same one, so they agree without talking. Nil when the file cannot be
-    /// read or written, which leaves it as it is.
-    package func applySynced(_ incoming: [StoredVoice], removing: [String]) -> SyncOutcome? {
+    /// read or written, which leaves it as it is. Pass `connection` when already inside `database.write` so the call does not re-enter `database.queue`.
+    package func applySynced(_ incoming: [StoredVoice], removing: [String], connection: Database.Connection? = nil) -> SyncOutcome? {
         lock.lock()
         defer { lock.unlock() }
-        guard let stored = read() else {
+        guard let stored = read(connection: connection) else {
             NSLog("ironpet: the voice store cannot be read, so voices from your other devices are not stored yet.")
             return nil
         }
@@ -287,7 +288,7 @@ package final class VoiceStore {
             all.append(keep)
             outcome.merged.append(keep)
         }
-        guard all == stored.filter({ $0.modelId == modelId }) || write(all) else { return nil }
+        guard all == stored.filter({ $0.modelId == modelId }) || write(all, connection: connection) else { return nil }
         return outcome
     }
 
@@ -314,8 +315,11 @@ package final class VoiceStore {
     }
 
     /// Nil when stored voices exist but cannot be decrypted or decoded, so a caller never overwrites them with a shorter list.
-    private func read() -> [StoredVoice]? {
-        if let database { return readDatabase(database) }
+    private func read(connection: Database.Connection? = nil) -> [StoredVoice]? {
+        if let database {
+            if let connection { return readConnection(connection) }
+            return readDatabase(database)
+        }
         guard let url else { return [] }
         guard FileManager.default.fileExists(atPath: url.path) else { return [] }
         guard let key = key() else { return nil }
@@ -326,6 +330,15 @@ package final class VoiceStore {
         guard let rows = try? database.read({ conn in
             try conn.rows("SELECT id, name, centroid_sealed, seconds, confirmed_meetings, created_at, updated_at, model_id FROM known_voices")
         }) else { return nil }
+        return decodeRows(rows)
+    }
+
+    private func readConnection(_ conn: Database.Connection) -> [StoredVoice]? {
+        guard let rows = try? conn.rows("SELECT id, name, centroid_sealed, seconds, confirmed_meetings, created_at, updated_at, model_id FROM known_voices") else { return nil }
+        return decodeRows(rows)
+    }
+
+    private func decodeRows(_ rows: [[Database.Value]]) -> [StoredVoice]? {
         if rows.isEmpty { return [] }
         guard let key = key() else { return nil }
         var voices: [StoredVoice] = []
@@ -358,8 +371,11 @@ package final class VoiceStore {
     }
 
     @discardableResult
-    private func write(_ voices: [StoredVoice]) -> Bool {
-        if let database { return writeDatabase(database, voices) }
+    private func write(_ voices: [StoredVoice], connection: Database.Connection? = nil) -> Bool {
+        if let database {
+            if let connection { return writeConnection(connection, voices) }
+            return writeDatabase(database, voices)
+        }
         guard let url else { return false }
         if voices.isEmpty {
             try? FileManager.default.removeItem(at: url)
@@ -391,9 +407,40 @@ package final class VoiceStore {
                 return false
             }
         }
+        guard let rows = sealRows(voices) else { return false }
+        do {
+            try database.write { db in try writeSealedRows(db, rows) }
+            return true
+        } catch {
+            NSLog("ironpet: could not write known_voices: \(error)")
+            return false
+        }
+    }
+
+    private func writeConnection(_ conn: Database.Connection, _ voices: [StoredVoice]) -> Bool {
+        if voices.isEmpty {
+            do {
+                try conn.execute("DELETE FROM known_voices")
+                return true
+            } catch {
+                NSLog("ironpet: could not clear known_voices: \(error)")
+                return false
+            }
+        }
+        guard let rows = sealRows(voices) else { return false }
+        do {
+            try writeSealedRows(conn, rows)
+            return true
+        } catch {
+            NSLog("ironpet: could not write known_voices: \(error)")
+            return false
+        }
+    }
+
+    private func sealRows(_ voices: [StoredVoice]) -> [(StoredVoice, String)]? {
         guard let key = key() else {
             NSLog("ironpet: could not encrypt the voice store")
-            return false
+            return nil
         }
         var rows: [(StoredVoice, String)] = []
         rows.reserveCapacity(voices.count)
@@ -401,26 +448,22 @@ package final class VoiceStore {
             guard let plain = try? JSONEncoder().encode(voice.centroid),
                   let combined = try? AES.GCM.seal(plain, using: key).combined else {
                 NSLog("ironpet: could not encrypt voice centroid")
-                return false
+                return nil
             }
             rows.append((voice, combined.base64EncodedString()))
         }
-        do {
-            try database.write { db in
-                try db.execute("DELETE FROM known_voices")
-                for (voice, sealed) in rows {
-                    try db.execute(
-                        "INSERT INTO known_voices (id, name, centroid_sealed, seconds, confirmed_meetings, created_at, updated_at, model_id) " +
-                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                        [voice.id, voice.name, sealed, voice.seconds, voice.confirmedMeetings,
-                         voice.created.timeIntervalSince1970, voice.updated.timeIntervalSince1970, voice.modelId]
-                    )
-                }
-            }
-            return true
-        } catch {
-            NSLog("ironpet: could not write known_voices: \(error)")
-            return false
+        return rows
+    }
+
+    private func writeSealedRows(_ db: Database.Connection, _ rows: [(StoredVoice, String)]) throws {
+        try db.execute("DELETE FROM known_voices")
+        for (voice, sealed) in rows {
+            try db.execute(
+                "INSERT INTO known_voices (id, name, centroid_sealed, seconds, confirmed_meetings, created_at, updated_at, model_id) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                [voice.id, voice.name, sealed, voice.seconds, voice.confirmedMeetings,
+                 voice.created.timeIntervalSince1970, voice.updated.timeIntervalSince1970, voice.modelId]
+            )
         }
     }
 }

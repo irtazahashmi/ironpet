@@ -302,6 +302,25 @@ final class SyncVoicesTests: XCTestCase {
         XCTAssertFalse(asked.value)
         withExtendedLifetime(sync) {}
     }
+
+    func testDatabaseBackedVoiceStoreCatchUpAndSyncApplyDoNotDeadlockDatabaseQueue() async throws {
+        let db = try Database(path: nil, migrations: AppMigrations.all)
+        let store = VoiceStore(database: db, key: { [macKey] in macKey })
+        let local = try XCTUnwrap(store.enroll(name: "Ana", embedding: embedding(3), seconds: 20, now: t0))
+
+        // Catching up on startup reads voices and applies synced changes while already inside db.write.
+        let sync = SyncVoices(database: db, store: store)
+        let logged = try db.read { try SyncLog.changes($0) }.filter { $0.recordType == SyncLog.voice }
+        XCTAssertEqual(Set(logged.map(\.recordID)), [local.id])
+
+        // Applying an incoming voice from another device also runs inside db.write.
+        phoneVoices.store.enroll(name: "Ben", embedding: embedding(7), seconds: 12, now: t0)
+        let fromPhone = try phone.database.read { try SyncExchange.page($0, since: [:], limit: 1000).changes }
+        try db.write { try SyncLog.apply($0, fromPhone, now: t0) }
+
+        XCTAssertEqual(names(store), ["Ana", "Ben"])
+        withExtendedLifetime(sync) {}
+    }
 }
 
 private final class LockedFlag: @unchecked Sendable {
