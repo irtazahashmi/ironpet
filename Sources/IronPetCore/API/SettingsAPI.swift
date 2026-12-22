@@ -70,6 +70,16 @@ package final class SettingsAPI {
     /// The same change as `patch`, written as Swift for the Settings pages. It takes the same validation and event.
     package func update(_ change: (inout Config) -> Void) { store.update(change) }
 
+    /// Strictly validates and applies one dotted setting key (e.g. `desktopControl.agentEndPauseSeconds`).
+    /// Rejects invalid types, out-of-range numbers, unknown enums, and unknown keys without changing anything.
+    @discardableResult
+    package func set(key: String, value: Any) throws -> Config {
+        let next = try SettingsCatalog.validate(key: key, value: value, current: store.config)
+        store.update { $0 = next }
+        if let reason = store.error, store.config != next { throw APIError.failed(reason) }
+        return store.config
+    }
+
     /// Picks up a hand edit of `config.json` now instead of at the next check.
     package func reloadIfChanged() { store.reloadIfChanged() }
 

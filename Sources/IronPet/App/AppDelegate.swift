@@ -2183,7 +2183,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                               desktop: { self?.api?.desktop }, memory: { self?.api?.memory }, assistant: { self?.api?.assistant },
                               notifications: { self?.api?.notifications }, records: { self?.api?.records }, agentRecords: { self?.api?.agentRecords },
                               chat: { self?.api?.chat }, dashboards: { self?.api?.dashboards }, journal: { self?.api?.journal },
-                              devices: { self?.deviceTools }, composio: { self?.composio }, respond: respond)
+                              devices: { self?.deviceTools }, composio: { self?.composio },
+                              settings: {
+                                  guard let self, let api = self.api else { return nil }
+                                  return SettingsMCP.Services(api: api, composio: self.composio) { [weak self] approval in
+                                      if let override = DesktopService.approver { return await override(approval) }
+                                      return await self?.desktopApprovals?.ask(approval) ?? false
+                                  }
+                              },
+                              respond: respond)
         }
         try server.start()
         self.server = server

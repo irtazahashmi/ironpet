@@ -108,6 +108,19 @@ final class ApprovalRulesTests: XCTestCase {
         }
     }
 
+    func testSettingsReadToolsAreAllowedAndMutationsAsk() {
+        for tool in ["settings_list", "settings_get", "settings_speakers_list"] {
+            XCTAssertEqual(policy(ACPToolCall(id: "1", title: "mcp__ironpet__\(tool)", kind: "other")), .allow, tool)
+            if case .allow = policy(ACPToolCall(id: "1", title: "mcp__other__\(tool)", kind: "other")) { XCTFail("another server must ask: \(tool)") }
+            if case .allow = policy(ACPToolCall(id: "1", title: tool, kind: "other")) { XCTFail("a bare \(tool) could be another server's") }
+        }
+        for tool in ["settings_set", "settings_speakers_rename", "settings_speakers_forget"] {
+            if case .allow = policy(ACPToolCall(id: "1", title: "mcp__ironpet__\(tool)", kind: "other", rawInput: ["key": "pet.name"])) {
+                XCTFail("\(tool) mutates settings and must ask")
+            }
+        }
+    }
+
     func testMCPNameFromAgentMetadata() {
         let call = ACPToolCall(json: ["toolCallId": "1", "title": "Query", "kind": "other", "_meta": ["claudeCode": ["toolName": "mcp__langfuse__getHealth"]]])
         XCTAssertEqual(call.mcp?.server, "langfuse")

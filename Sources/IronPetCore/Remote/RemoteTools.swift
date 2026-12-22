@@ -125,7 +125,9 @@ package final class RemoteTools {
     }
 
     package static func tools(scope: String?) -> [[String: Any]] {
-        let all = MCPEndpoint.tools + [RemoteFileTool.definition]
+        let all = (MCPEndpoint.tools + [RemoteFileTool.definition]).filter {
+            !SettingsMCP.mutatingNames.contains($0["name"] as? String ?? "")
+        }
         return scope == "job" ? all.filter { !MCPEndpoint.jobOnlyHidden.contains($0["name"] as? String ?? "") } : all
     }
 
@@ -209,14 +211,19 @@ package final class RemoteTools {
             case .failure(let failure): return Self.text(failure.message, isError: true)
             }
         }
+        if SettingsMCP.mutatingNames.contains(name) {
+            return Self.text("\(name) is not available to paired devices; use PATCH /v1/settings for allowed phone settings or change it on the Mac.", isError: true)
+        }
         var params: [String: Any] = ["name": name, "arguments": arguments]
         if params["arguments"] == nil { params["arguments"] = [String: Any]() }
         let message: [String: Any] = ["jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": params]
         let body = (try? JSONSerialization.data(withJSONObject: message)) ?? Data()
+        let settingsServices = SettingsMCP.Services(api: api)
         let answer = await MCPEndpoint.handle(
             body, automations: api.automations, tasks: api.tasks, screen: api.screen, desktop: api.desktop, memory: api.memory,
             assistant: api.assistant, caller: nil, jobScope: jobScope, notifications: api.notifications, records: api.records,
-            agentRecords: api.agentRecords, agent: agent, chat: api.chat, dashboards: api.dashboards, journal: api.journal, author: author)
+            agentRecords: api.agentRecords, agent: agent, chat: api.chat, dashboards: api.dashboards, journal: api.journal,
+            settings: settingsServices, author: author)
         let object = (try? JSONSerialization.jsonObject(with: answer.body)) as? [String: Any] ?? [:]
         if let result = object["result"] as? [String: Any] { return result }
         let error = object["error"] as? [String: Any]

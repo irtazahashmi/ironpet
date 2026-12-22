@@ -444,7 +444,8 @@ final class InboxReviewerTests: XCTestCase {
 
     func testTheReviewKeepsExactlyTheReadOnlyIronpetTools() {
         XCTAssertEqual(MCPEndpoint.reviewTools, ["memory_search", "memory_get", "screen_search", "screen_window", "journal_get", "inbox_get",
-                                                 "automations_get", "automations_history", "jobs_list", "jobs_get", "status_overview", "status_sessions"])
+                                                 "automations_get", "automations_history", "jobs_list", "jobs_get", "status_overview", "status_sessions",
+                                                 "settings_list", "settings_get", "settings_speakers_list"])
         let everything = Set(MCPEndpoint.tools.compactMap { $0["name"] as? String })
         XCTAssertTrue(MCPEndpoint.reviewTools.isSubset(of: everything), "an allowed tool does not exist")
         for tool in everything.subtracting(MCPEndpoint.reviewTools) {
