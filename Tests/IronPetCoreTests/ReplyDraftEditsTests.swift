@@ -16,7 +16,7 @@ final class ReplyDraftEditsTests: XCTestCase {
         super.setUp()
         capture = CaptureFixtures.store()
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("reply-draft-edits-\(UUID().uuidString)")
-        rules = WritingStyleStore(file: folder.appendingPathComponent("writing-style.json"))
+        rules = WritingStyleStore()
     }
 
     override func tearDown() {

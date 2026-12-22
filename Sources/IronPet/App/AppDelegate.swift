@@ -574,6 +574,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // The word list is in the database and syncs. The old word-list.json is read into it once.
         let words = WordListStore(database: database, legacyURL: WordListStore.defaultURL)
         VoiceVocabulary.shared = VoiceVocabulary(wordList: words)
+        let chatState = ChatStateStore(database: database)
+        ChatStateStore.shared = chatState
+        let writingStyle = WritingStyleStore(database: database)
+        WritingStyleStore.shared = writingStyle
+        // One-time storage cleanup (#1148 PR 1): migrates desktop-settings.json, petOrigin, chatDraft/Attachments,
+        // cachedModels, reply-voice.json, writing-style.json, and removes leftovers after backing up and verifying.
+        let migration = StorageMigration.run(database: database, chatState: chatState, writingStyle: writingStyle)
+        if migration.migratedDesktopSettings || migration.migratedPetOrigins > 0 { config.reload() }
+        if migration.migratedPetOrigins > 0 { pet.applySavedOrigin() }
         // Chats and meetings are files: the change log logs them as they are saved, and catches up here on any it missed.
         let syncFiles = SyncFiles(database: database)
         SyncFiles.shared = syncFiles

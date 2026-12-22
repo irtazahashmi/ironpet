@@ -80,7 +80,13 @@ package final class HostApp {
         database = Database.open(path: Paths.root.appendingPathComponent("ironpet.db"), migrations: AppMigrations.all).database
         database.compactHistoryInBackground { try SyncLog.pruneReplacedDashboards($0, limit: 5000) }
         UsageStore.shared = UsageStore(database: database)
+        let chatState = ChatStateStore(database: database)
+        ChatStateStore.shared = chatState
+        let writingStyle = WritingStyleStore(database: database)
+        WritingStyleStore.shared = writingStyle
         let config = ConfigStore.shared
+        let migration = StorageMigration.run(defaults: nil, database: database, chatState: chatState, writingStyle: writingStyle)
+        if migration.migratedDesktopSettings { config.reload() }
         config.events = events
         let chat = ChatSession(restore: false, speech: UnsupportedSpeechOutput())
         chat.spawner = spawner
@@ -102,7 +108,7 @@ package final class HostApp {
             meeting: UnsupportedMeetingRecorder(), meetingLibrary: meetingLibrary, config: config,
             speech: chat.speech, petAssets: HostPetAssets(root: Paths.root, executableFolder: executableFolder),
             usage: UsageStore.shared, nodeID: NodeIdentity.nodeID(in: database), agents: registry, dashboards: DashboardStore(),
-            spawner: spawner), events: events, clients: clients)
+            spawner: spawner, writingStyle: writingStyle), events: events, clients: clients)
         api.session.serverVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
         api.attach(sync: database)
         // The parts of the Mac's app that are data and agent work, so the desktop app's Memory, Timeline and inbox review have a host to ask.

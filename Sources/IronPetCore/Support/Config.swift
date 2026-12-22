@@ -37,7 +37,8 @@ package struct Config: Codable, Equatable {
         journal: Journal = Journal(),
         remote: Remote = Remote(),
         updates: Updates = Updates(),
-        apiKeys: APIKeyList = APIKeyList()
+        apiKeys: APIKeyList = APIKeyList(),
+        onboardingDone: Bool = false
     ) {
         self.pet = pet
         self.chat = chat
@@ -68,18 +69,37 @@ package struct Config: Codable, Equatable {
         self.remote = remote
         self.updates = updates
         self.apiKeys = apiKeys
+        self.onboardingDone = onboardingDone
+    }
+
+    /// A screen point saved in `config.json`, such as a pet window's origin.
+    package struct Point: Codable, Equatable, Sendable {
+        package init(x: Double, y: Double) {
+            self.x = x
+            self.y = y
+        }
+
+        package var x: Double
+        package var y: Double
+        package var isFinite: Bool { x.isFinite && y.isFinite }
     }
 
     package struct Pet: Codable, Equatable {
-        package init(name: String = "Ghost", sprite: String? = nil) {
+        package init(name: String = "Ghost", sprite: String? = nil, origin: Point? = nil, agentOrigins: [String: Point] = [:]) {
             self.name = name
             self.sprite = sprite
+            self.origin = origin
+            self.agentOrigins = agentOrigins
         }
 
         package var name = "Ghost"
         /// Path to a sprite sheet in the Codex pet v2 layout. Unset: `~/.ironpet/pet/spritesheet.png`, else the
         /// bundled Ghost.
         package var sprite: String?
+        /// Saved screen origin of the default pet window. Nil uses the default bottom-right spot.
+        package var origin: Point?
+        /// Saved screen origins of additional agent pets, keyed by agent id.
+        package var agentOrigins: [String: Point] = [:]
     }
 
     /// Global shortcuts like `"cmd+opt+g"`. An empty string turns a shortcut off.
@@ -1130,11 +1150,12 @@ package struct Config: Codable, Equatable {
         }
 
         package init(autoHide: Bool = false, keepOnTop: Bool = true, appearance: String = Window.systemAppearance,
-                     textSize: String = Window.defaultTextSize) {
+                     textSize: String = Window.defaultTextSize, sidebarCollapsed: Bool = false) {
             self.autoHide = autoHide
             self.keepOnTop = keepOnTop
             self.appearance = appearance
             self.textSize = textSize
+            self.sidebarCollapsed = sidebarCollapsed
         }
 
         /// Hide the window when another app becomes active, and bring it back when ironpet is activated again.
@@ -1147,6 +1168,8 @@ package struct Config: Codable, Equatable {
         package var appearance = Window.systemAppearance
         /// `"small"`, `"medium"`, `"large"` or `"extraLarge"`. Scales text in the Mac ironpet window.
         package var textSize = Window.defaultTextSize
+        /// Whether the desktop sidebar is collapsed to icons only.
+        package var sidebarCollapsed = false
 
         package var resolvedTextSize: TextSize { TextSize(rawValue: textSize) ?? .medium }
 
@@ -1189,11 +1212,13 @@ package struct Config: Codable, Equatable {
     package var updates = Updates()
     /// The saved API keys by id and title, and which key each feature uses. The values live in the secret store.
     package var apiKeys = APIKeyList()
+    /// Whether the first-run onboarding has been completed.
+    package var onboardingDone = false
 
     package static let file = Paths.root.appendingPathComponent("config.json")
 
     /// Settings that have no value until set, so the encoded defaults leave them out. `SettingsAPI.patch` accepts these.
-    package static let optionalKeys: Set<String> = ["pet.sprite", "meetings.summaryModel", "chat.customImage", "memory.reflectAgent", "memory.reflectModel", "replyDraft.agent", "replyDraft.model"]
+    package static let optionalKeys: Set<String> = ["pet.sprite", "pet.origin", "meetings.summaryModel", "chat.customImage", "memory.reflectAgent", "memory.reflectModel", "replyDraft.agent", "replyDraft.model"]
 
     /// Reads the file, laying it over the defaults. An unreadable or invalid file gives the defaults plus an error.
     package static func load(from file: URL = Config.file) -> (config: Config, error: String?) {
@@ -1223,6 +1248,8 @@ package struct Config: Codable, Equatable {
         var c = self
         c.pet.name = c.pet.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if c.pet.name.isEmpty { c.pet.name = Pet().name }
+        if let origin = c.pet.origin, !origin.isFinite { c.pet.origin = nil }
+        c.pet.agentOrigins = c.pet.agentOrigins.filter { !$0.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.value.isFinite }
         for path in [\Reminders.water, \Reminders.stretch, \Reminders.eyes] {
             c.reminders[keyPath: path].minutes = max(1, c.reminders[keyPath: path].minutes)
         }
@@ -1443,7 +1470,12 @@ package final class ConfigStore {
         guard persists else { return }
         let current = Self.modificationDate()
         guard current != stamp else { return }
-        stamp = current
+        reload()
+    }
+
+    package func reload() {
+        guard persists else { return }
+        stamp = Self.modificationDate()
         let (loaded, loadError) = Config.load()
         error = loadError
         if loaded != config { config = loaded }

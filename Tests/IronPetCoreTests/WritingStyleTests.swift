@@ -1,21 +1,27 @@
 import XCTest
+import IronPetKit
 @testable import IronPetCore
 
 /// Writing rules: the store and its tombstones, scope resolution, the one-time profile migration, the API and the draft prompt part.
 final class WritingStyleTests: XCTestCase {
     private var folder: URL!
+    private var database: Database!
     private var store: WritingStyleStore!
     private let slack = CaptureApp(bundleId: "com.tinyspeck.slackmacgap", name: "Slack")
     private let safari = CaptureApp(bundleId: "com.apple.Safari", name: "Safari")
     private let t0 = Date(timeIntervalSince1970: 1_800_000_000)
 
-    override func setUp() {
-        super.setUp()
+    override func setUpWithError() throws {
+        try super.setUpWithError()
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("writing-style-\(UUID().uuidString)")
-        store = WritingStyleStore(file: folder.appendingPathComponent("writing-style.json"))
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        database = try Database(path: folder.appendingPathComponent("ironpet.db"), migrations: WritingStyleStore.migrations)
+        store = WritingStyleStore(database: database)
     }
 
     override func tearDown() {
+        store = nil
+        database = nil
         try? FileManager.default.removeItem(at: folder)
         super.tearDown()
     }
@@ -34,9 +40,9 @@ final class WritingStyleTests: XCTestCase {
 
     // MARK: Store
 
-    func testRulesSurviveANewStoreOverTheSameFile() throws {
+    func testRulesSurviveANewStoreOverTheSameDatabase() throws {
         let rule = try store.add("No greeting", scope: slackScope, scopeName: "Slack", source: .sent, now: t0)
-        let again = WritingStyleStore(file: store.file)
+        let again = WritingStyleStore(database: database)
         XCTAssertEqual(again.rules(), [rule])
         XCTAssertEqual(rule.scopeName, "Slack")
         XCTAssertTrue(rule.id.hasPrefix("wr_"))
@@ -44,8 +50,6 @@ final class WritingStyleTests: XCTestCase {
         XCTAssertEqual(rule.updated, t0)
         XCTAssertTrue(rule.enabled)
         XCTAssertFalse(rule.edited)
-        let text = try String(contentsOf: store.file, encoding: .utf8)
-        XCTAssertTrue(text.contains("\"scope\" : \"app:com.tinyspeck.slackmacgap\""), text)
     }
 
     func testEditSetsEditedAndUpdatedAndToggleKeepsTheText() throws {
@@ -204,7 +208,7 @@ final class WritingStyleTests: XCTestCase {
         // A second start, even with a new edited profile in the old file, adds nothing; a deleted migrated rule stays deleted.
         _ = try writeLegacy([VoiceProfile(language: "en", kind: "email", text: "Sign-off: Best", edited: true, updated: t0)])
         try store.delete(try XCTUnwrap(rules.first).id)
-        WritingStyleStore(file: store.file).migrateVoiceProfiles(from: legacy)
+        WritingStyleStore(database: database).migrateVoiceProfiles(from: legacy)
         XCTAssertTrue(store.rules().isEmpty)
     }
 
@@ -251,9 +255,9 @@ final class WritingStyleTests: XCTestCase {
         XCTAssertEqual(changes, 1, "a main-thread write announces at once")
         try store.setEnabled(rule.id, true)
         XCTAssertEqual(changes, 1, "a write that changes nothing announces nothing")
-        let file = store.file
-        try await Task.detached { try WritingStyleStore(file: file).add("x", scope: .all, source: .sent) }.value
-        XCTAssertEqual(changes, 1, "another store over the same file has its own observers")
+        let db = try XCTUnwrap(database)
+        try await Task.detached { try WritingStyleStore(database: db).add("x", scope: .all, source: .sent) }.value
+        XCTAssertEqual(changes, 1, "another store over the same database has its own observers")
         let shared = try XCTUnwrap(store)
         let hop = expectation(description: "a background write reaches the API on the main actor")
         let waiter = api.changes.observe { hop.fulfill() }

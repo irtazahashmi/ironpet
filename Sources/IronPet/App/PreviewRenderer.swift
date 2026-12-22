@@ -573,10 +573,8 @@ enum PreviewRenderer {
         PromptStore.directory = savedFolder
         try? FileManager.default.removeItem(at: promptFolder)
         // Settings → Writing style: made-up rules for Slack, a mail website and all apps, one paused and one edited, unfiltered and
-        // filtered by Slack. The file is in a temp folder.
-        let writingFolder = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-preview-writing-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: writingFolder) }
-        let writingStyle = sampleWritingStyle(file: writingFolder.appendingPathComponent("writing-style.json"))
+        // filtered by Slack.
+        let writingStyle = sampleWritingStyle()
         settingsModel.writingStyle = writingStyle
         let slackScope = WritingRuleScope.app(bundleId: "com.tinyspeck.slackmacgap")
         let runs = sampleReplyRuns()
@@ -1010,9 +1008,9 @@ enum PreviewRenderer {
         ]
     }
 
-    /// Made-up writing rules over a temp file, with two apps and a website in the scope picker.
-    private static func sampleWritingStyle(file: URL) -> WritingStyleAPI {
-        let api = WritingStyleAPI(store: WritingStyleStore(file: file))
+    /// Made-up writing rules in an in-memory store, with two apps and a website in the scope picker.
+    private static func sampleWritingStyle() -> WritingStyleAPI {
+        let api = WritingStyleAPI(store: WritingStyleStore())
         let slack = WritingRuleScope.app(bundleId: "com.tinyspeck.slackmacgap")
         let mail = WritingRuleScope.website("mail.example.com")
         let samples: [(String, WritingRuleScope, String?, WritingRuleSource)] = [

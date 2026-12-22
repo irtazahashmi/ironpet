@@ -17,7 +17,7 @@ final class WritingStyleLearningTests: XCTestCase {
         super.setUp()
         capture = CaptureFixtures.store()
         folder = FileManager.default.temporaryDirectory.appendingPathComponent("writing-style-learning-\(UUID().uuidString)")
-        rules = WritingStyleStore(file: folder.appendingPathComponent("writing-style.json"))
+        rules = WritingStyleStore()
     }
 
     override func tearDown() {

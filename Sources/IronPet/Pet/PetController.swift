@@ -10,7 +10,6 @@ final class PetController: NSObject {
     static let sleepAfter: TimeInterval = 10 * 60
     /// The agent this pet belongs to. Agent 1 keeps the saved position and sprite it always had.
     let agentID: String
-    private var originKey: String { agentID == AgentOwner.defaultID ? "petOrigin" : "petOrigin.\(agentID)" }
     /// The sprite sheet of a pet other than agent 1's. Agent 1's comes from `config.json`.
     private var spritePath: String?
 
@@ -128,9 +127,8 @@ final class PetController: NSObject {
         self.spritePath = sprite
         let size = CGSize(width: Atlas.cell.width * Self.scale, height: Atlas.cell.height * Self.scale)
         let isDefault = agentID == AgentOwner.defaultID
-        let key = isDefault ? "petOrigin" : "petOrigin.\(agentID)"
         let view = PetView(atlas: isDefault ? Atlas.loadDefault() : Atlas.loadDefault(sprite: sprite), size: size)
-        let panel = NSPanel(contentRect: CGRect(origin: Self.savedOrigin(size: size, key: key, offsetX: offsetX), size: size),
+        let panel = NSPanel(contentRect: CGRect(origin: Self.savedOrigin(size: size, agentID: agentID, offsetX: offsetX), size: size),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -639,13 +637,29 @@ final class PetController: NSObject {
         view.run(direction: step > 0 ? 1 : -1)
     }
 
-    private func saveOrigin() {
-        UserDefaults.standard.set(NSStringFromPoint(panel.frame.origin), forKey: originKey)
+    func applySavedOrigin() {
+        let size = panel.frame.size
+        panel.setFrameOrigin(Self.savedOrigin(size: size, agentID: agentID, offsetX: 0))
     }
 
-    private static func savedOrigin(size: CGSize, key: String, offsetX: Double) -> CGPoint {
-        if let saved = UserDefaults.standard.string(forKey: key) {
-            let point = NSPointFromString(saved)
+    private func saveOrigin() {
+        let origin = Config.Point(x: Double(panel.frame.origin.x), y: Double(panel.frame.origin.y))
+        let isDefault = agentID == AgentOwner.defaultID
+        let id = agentID
+        ConfigStore.shared.update { config in
+            if isDefault {
+                config.pet.origin = origin
+            } else {
+                config.pet.agentOrigins[id] = origin
+            }
+        }
+    }
+
+    private static func savedOrigin(size: CGSize, agentID: String, offsetX: Double) -> CGPoint {
+        let pet = ConfigStore.shared.config.pet
+        let saved = agentID == AgentOwner.defaultID ? pet.origin : pet.agentOrigins[agentID]
+        if let saved, saved.isFinite {
+            let point = CGPoint(x: saved.x, y: saved.y)
             if NSScreen.screens.contains(where: { $0.visibleFrame.insetBy(dx: -size.width / 2, dy: -size.height / 2).contains(point) }) {
                 return point
             }
