@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// The background pass that learns from what Ghost saw. Once an hour the digest reads what is new since the last one: each chat's
 /// messages when `memory.reflect` is on, each meeting summary written since when `memory.learnFromMeetings` is on, the screen captures
@@ -350,7 +351,7 @@ package final class MemoryReflector {
                          agent: thread.agent, project: MemoryMCP.project(URL(fileURLWithPath: thread.workspace)), outside: false,
                          incomingDate: incomingDate, cursors: [(key: id, item: last.id.uuidString)])
         case .meeting(let folder, let agent):
-            guard let summary = try? String(contentsOf: folder.appendingPathComponent("summary.md"), encoding: .utf8),
+            guard let summary = MeetingStore.readSummary(folder),
                   !summary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
             let key = "meeting:" + folder.path
             let digest = Self.stamp(summary)

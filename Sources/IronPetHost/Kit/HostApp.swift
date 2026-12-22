@@ -85,6 +85,7 @@ package final class HostApp {
         let writingStyle = WritingStyleStore(database: database)
         WritingStyleStore.shared = writingStyle
         ThreadStore.database = database
+        MeetingStore.database = database
         let config = ConfigStore.shared
         let migration = StorageMigration.run(defaults: nil, database: database, chatState: chatState, writingStyle: writingStyle)
         if migration.migratedDesktopSettings { config.reload() }

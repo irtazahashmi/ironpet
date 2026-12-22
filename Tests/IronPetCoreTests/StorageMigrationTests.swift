@@ -368,4 +368,58 @@ final class StorageMigrationTests: XCTestCase {
         XCTAssertEqual(loaded2.title, "Chunked")
         XCTAssertEqual(loaded2.items.map(\.id), items2.map(\.id))
     }
+
+    func testPR4MigratesMeetingTextAndSpeakersWhileKeepingAudio() throws {
+        let fm = FileManager.default
+        let meetingID = "2026-12-22-1130"
+        let meetingFolder = root.appendingPathComponent("meetings/\(meetingID)", isDirectory: true)
+        try fm.createDirectory(at: meetingFolder, withIntermediateDirectories: true)
+
+        let transcript = "# Meeting 2026-12-22 11:30 (Room)\n\n[11:30:05] Speaker 1: Ship it.\n"
+        let summary = "## Summary\nSpeaker 1 said ship it.\n"
+        let notes = "[11:31:00] Check release notes\n"
+        let suggestionsJSON = #"{"speakers":{"Speaker 1":"Maya"},"title":"Ship Review"}"#
+        let audioURL = meetingFolder.appendingPathComponent("audio.m4a")
+
+        try transcript.write(to: meetingFolder.appendingPathComponent("transcript.md"), atomically: true, encoding: .utf8)
+        try summary.write(to: meetingFolder.appendingPathComponent("summary.md"), atomically: true, encoding: .utf8)
+        try "Launch Sync\n".write(to: meetingFolder.appendingPathComponent("title.txt"), atomically: true, encoding: .utf8)
+        try notes.write(to: meetingFolder.appendingPathComponent("notes.md"), atomically: true, encoding: .utf8)
+        try suggestionsJSON.write(to: meetingFolder.appendingPathComponent("suggestions.json"), atomically: true, encoding: .utf8)
+        try "meeting_abcdef123456\n".write(to: meetingFolder.appendingPathComponent("meeting.id"), atomically: true, encoding: .utf8)
+        try Data("fake-m4a-bytes".utf8).write(to: audioURL)
+
+        let report = StorageMigration.run(
+            root: root,
+            appSupport: nil,
+            defaults: defaults,
+            database: database,
+            chatState: chatState,
+            writingStyle: writingStyle
+        )
+
+        XCTAssertEqual(report.errors, [])
+        XCTAssertEqual(report.migratedMeetings, 1)
+
+        // Text & metadata files deleted from meeting folder, audio.m4a stays untouched!
+        for fileName in ["transcript.md", "summary.md", "title.txt", "notes.md", "suggestions.json", "meeting.id"] {
+            XCTAssertFalse(fm.fileExists(atPath: meetingFolder.appendingPathComponent(fileName).path), "\(fileName) should be removed after migration")
+        }
+        XCTAssertTrue(fm.fileExists(atPath: audioURL.path), "audio.m4a must remain in meetings/<id>/")
+        XCTAssertEqual(try Data(contentsOf: audioURL), Data("fake-m4a-bytes".utf8))
+
+        // Backup preserved
+        let backup = try XCTUnwrap(report.backupFolder)
+        XCTAssertTrue(fm.fileExists(atPath: backup.appendingPathComponent("meetings/\(meetingID)/transcript.md").path))
+
+        // Database holds every migrated field
+        let row = try XCTUnwrap(MeetingStore.row(id: meetingID, in: database))
+        XCTAssertEqual(row.transcript, transcript)
+        XCTAssertEqual(row.summary, summary)
+        XCTAssertEqual(row.title, "Launch Sync")
+        XCTAssertEqual(row.notes, notes)
+        XCTAssertEqual(row.suggestionsJSON, suggestionsJSON)
+        XCTAssertEqual(row.meetingRef, "meeting_abcdef123456")
+        XCTAssertTrue(row.isRoom)
+    }
 }

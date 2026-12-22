@@ -20,6 +20,7 @@ package enum StorageMigration {
         package var migratedWhisperModels: [String] = []
         package var migratedDesktopPrices = false
         package var migratedThreads = 0
+        package var migratedMeetings = 0
         package var deletedLeftovers: [String] = []
         package var errors: [String] = []
     }
@@ -403,6 +404,50 @@ package enum StorageMigration {
                 report.migratedThreads = threads.count
             } catch {
                 report.errors.append("threads: \(error.localizedDescription)")
+            }
+        }
+
+        // 11. PR 4: meetings/<id>/ text & speaker metadata -> meetings table (audio stays as files)
+        let meetingsDir = root.appendingPathComponent("meetings", isDirectory: true)
+        if let folders = try? fm.contentsOfDirectory(at: meetingsDir, includingPropertiesForKeys: [.isDirectoryKey]) {
+            for folder in folders.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                guard (try? folder.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true else { continue }
+                let existingFiles = MeetingStore.migratedFileNames
+                    .map { folder.appendingPathComponent($0) }
+                    .filter { fm.fileExists(atPath: $0.path) }
+                guard !existingFiles.isEmpty else { continue }
+                let id = folder.lastPathComponent
+                do {
+                    let backupFolder = try ensureBackupFolder()
+                    let meetingBackup = backupFolder.appendingPathComponent("meetings", isDirectory: true)
+                        .appendingPathComponent(id, isDirectory: true)
+                    try fm.createDirectory(at: meetingBackup, withIntermediateDirectories: true)
+                    for file in existingFiles {
+                        let dest = meetingBackup.appendingPathComponent(file.lastPathComponent)
+                        if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+                        try fm.copyItem(at: file, to: dest)
+                    }
+                    guard let imported = try MeetingStore.importFolder(folder, into: database, now: now) else { continue }
+                    try afterCopyHook?("meetings/\(id)")
+                    guard let verified = MeetingStore.row(id: id, in: database),
+                          verified.transcript == imported.transcript,
+                          verified.summary == imported.summary,
+                          verified.title == imported.title,
+                          verified.notes == imported.notes,
+                          verified.suggestionsJSON == imported.suggestionsJSON,
+                          verified.meetingRef == imported.meetingRef else {
+                        throw MigrationError.verificationFailed("meetings/\(id)")
+                    }
+                    for file in existingFiles {
+                        try fm.removeItem(at: file)
+                    }
+                    // If no audio or other files remain in the folder, remove the empty folder.
+                    let remaining = (try? fm.contentsOfDirectory(atPath: folder.path)) ?? []
+                    if remaining.isEmpty { try? fm.removeItem(at: folder) }
+                    report.migratedMeetings += 1
+                } catch {
+                    report.errors.append("meetings/\(id): \(error.localizedDescription)")
+                }
             }
         }
 

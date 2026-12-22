@@ -1,12 +1,17 @@
 import Foundation
+import IronPetKit
 
-/// A meeting's public id. The id lives in a marker file inside the meeting's folder, so a database that is rebuilt gets the same id
-/// back, and the folder can be moved with its id. The folder's name stays the meeting's own key, as it always was.
+/// A meeting's public id. The id lives in the `meetings` table when database storage is active (or in `meeting.id`
+/// in file-only test mode), so the folder's name stays the meeting's own key.
 package enum MeetingIdentity {
     package static let markerName = "meeting.id"
 
     /// The id in the folder's marker, without assigning one. Nil for a meeting no log has seen.
     package static func storedRef(folder: URL) -> String? {
+        if MeetingStore.database != nil {
+            let text = MeetingStore.readRef(folder)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text.flatMap { RecordID.parse($0)?.kind == .meeting ? $0 : nil }
+        }
         let text = (try? String(contentsOf: folder.appendingPathComponent(markerName), encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
         return text.flatMap { RecordID.parse($0)?.kind == .meeting ? $0 : nil }
     }
@@ -16,7 +21,12 @@ package enum MeetingIdentity {
     package static func ref(folder: URL, records: RecordRefs) -> String? {
         let key = folder.lastPathComponent
         let marker = folder.appendingPathComponent(markerName)
-        let stored = (try? String(contentsOf: marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let stored: String?
+        if MeetingStore.database != nil {
+            stored = MeetingStore.readRef(folder)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        } else {
+            stored = (try? String(contentsOf: marker, encoding: .utf8))?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         let ref: String?
         if let stored, RecordID.parse(stored)?.kind == .meeting {
             ref = records.adopt(stored, .meeting, key)
@@ -24,7 +34,11 @@ package enum MeetingIdentity {
             ref = records.ref(.meeting, key)
         }
         if let ref, ref != stored {
-            try? (ref + "\n").write(to: marker, atomically: true, encoding: .utf8)
+            if MeetingStore.database != nil {
+                MeetingStore.writeRef(ref, in: folder)
+            } else {
+                try? (ref + "\n").write(to: marker, atomically: true, encoding: .utf8)
+            }
         }
         return ref
     }

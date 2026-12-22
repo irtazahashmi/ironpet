@@ -653,9 +653,9 @@ final class MeetingController: ObservableObject {
         }
         let text = MeetingTranscript.render(startedAt: startedAt, appName: appName, lines: lines, missed: missed)
         do {
-            try text.write(to: folder.appendingPathComponent("transcript.md"), atomically: true, encoding: .utf8)
+            try MeetingStore.writeTranscript(text, in: folder, date: startedAt, isRoom: isRoom)
         } catch {
-            NSLog("ironpet: could not write transcript.md: \(error)")
+            NSLog("ironpet: could not write transcript: \(error)")
         }
     }
 
@@ -833,9 +833,13 @@ final class MeetingController: ObservableObject {
                 // A room meeting's answer ends with a suggested title and speaker names, which go to suggestions.json.
                 let parsed = isRoom ? MeetingSuggestions.parse(text) : (summary: text, suggestions: MeetingSuggestions())
                 let body = parsed.summary.isEmpty ? text : parsed.summary
-                try (body + "\n").write(to: url, atomically: true, encoding: .utf8)
+                if let folder {
+                    try MeetingStore.writeSummary(body + "\n", in: folder, date: startedAt)
+                } else {
+                    try (body + "\n").write(to: url, atomically: true, encoding: .utf8)
+                }
                 if isRoom, let folder {
-                    let transcript = (try? String(contentsOf: folder.appendingPathComponent("transcript.md"), encoding: .utf8)) ?? ""
+                    let transcript = MeetingStore.readTranscript(folder) ?? ""
                     parsed.suggestions.limited(toTranscript: transcript).save(to: folder)
                 }
                 summary = .ready(url)

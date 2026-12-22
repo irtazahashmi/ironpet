@@ -53,6 +53,7 @@ package struct MeetingSuggestions: Codable, Equatable {
     }
 
     package static func load(_ folder: URL) -> MeetingSuggestions {
+        if let dbValue = MeetingStore.readSuggestions(folder) { return dbValue }
         guard let data = try? Data(contentsOf: folder.appendingPathComponent(fileName)),
               let value = try? JSONDecoder().decode(MeetingSuggestions.self, from: data) else { return MeetingSuggestions() }
         return value
@@ -60,6 +61,10 @@ package struct MeetingSuggestions: Codable, Equatable {
 
     /// Writes the file, or removes it when there is nothing left to suggest.
     package func save(to folder: URL) {
+        if MeetingStore.database != nil {
+            MeetingStore.saveSuggestions(self, in: folder)
+            return
+        }
         let url = folder.appendingPathComponent(Self.fileName)
         guard !isEmpty else { try? FileManager.default.removeItem(at: url); return }
         let encoder = JSONEncoder()
@@ -69,6 +74,7 @@ package struct MeetingSuggestions: Codable, Equatable {
 
     /// The accepted title of a meeting, or nil.
     package static func title(in folder: URL) -> String? {
+        if MeetingStore.database != nil { return MeetingStore.readTitle(folder) }
         guard let text = try? String(contentsOf: folder.appendingPathComponent(titleFileName), encoding: .utf8) else { return nil }
         let title = text.trimmingCharacters(in: .whitespacesAndNewlines)
         return title.isEmpty ? nil : title
@@ -76,8 +82,12 @@ package struct MeetingSuggestions: Codable, Equatable {
 
     /// Stores a title for the meeting. An empty title removes it.
     package static func setTitle(_ title: String, in folder: URL) throws {
-        let url = folder.appendingPathComponent(titleFileName)
         let clean = String(clean(title).prefix(maxTitleLength))
+        if MeetingStore.database != nil {
+            try MeetingStore.setTitle(clean.isEmpty ? nil : clean, in: folder)
+            return
+        }
+        let url = folder.appendingPathComponent(titleFileName)
         if clean.isEmpty {
             try? FileManager.default.removeItem(at: url)
         } else {

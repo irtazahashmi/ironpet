@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// A change to Ghost's memory, for `EntityMemoryStore.undo`. No screen offers Undo.
 package struct MemoryChange: Identifiable, Equatable, Codable {
@@ -252,8 +253,8 @@ package final class MemoryIndex: @unchecked Sendable { // `database` serializes 
     private func writeMeeting(_ folder: URL) throws {
         let at = MeetingLibrary.date(folderName: folder.lastPathComponent) ?? Date()
         let title = "Meeting " + folder.lastPathComponent
-        let summary = try? String(contentsOf: folder.appendingPathComponent("summary.md"), encoding: .utf8)
-        let transcript = (try? String(contentsOf: folder.appendingPathComponent("transcript.md"), encoding: .utf8)) ?? ""
+        let summary = MeetingStore.readSummary(folder)
+        let transcript = MeetingStore.readTranscript(folder) ?? ""
         let lines = transcript.components(separatedBy: "\n")
         let chunks = stride(from: 0, to: lines.count, by: Self.transcriptChunkLines).map {
             lines[$0..<min(lines.count, $0 + Self.transcriptChunkLines)].joined(separator: "\n")

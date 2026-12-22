@@ -8,7 +8,10 @@ public enum MeetingNotes {
 
     /// The notes in `folder`, empty when it has none.
     public static func read(_ folder: URL) -> String {
-        (try? String(contentsOf: folder.appendingPathComponent(fileName), encoding: .utf8)) ?? ""
+        if MeetingStore.database != nil {
+            return MeetingStore.readNotes(folder) ?? ""
+        }
+        return (try? String(contentsOf: folder.appendingPathComponent(fileName), encoding: .utf8)) ?? ""
     }
 
     /// Nil for missing or blank notes, which a summary is made without.
@@ -21,6 +24,9 @@ public enum MeetingNotes {
     /// records that they were cleared. Returns false when nothing was written.
     @discardableResult
     public static func save(_ text: String, in folder: URL) throws -> Bool {
+        if MeetingStore.database != nil {
+            return try MeetingStore.saveNotes(text, in: folder)
+        }
         let url = folder.appendingPathComponent(fileName)
         let old = try? String(contentsOf: url, encoding: .utf8)
         guard old != text, old != nil || !text.isEmpty else { return false }
