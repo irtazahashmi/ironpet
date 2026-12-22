@@ -521,7 +521,7 @@ final class RemoteChatTests: XCTestCase {
 
     func testAPhoneChangesTheModelAndTheModeAndTheMacChatAndNextTurnUseThem() async throws {
         defer {
-            UserDefaults.standard.removeObject(forKey: "chatModel.\(chat.agent.id)"); UserDefaults.standard.removeObject(forKey: "cachedModels.\(chat.agent.id)")
+            UserDefaults.standard.removeObject(forKey: "chatModel.\(chat.agent.id)"); UserDefaults.standard.removeObject(forKey: "cachedModels.\(chat.agent.id)"); try? ChatStateStore.shared?.saveCachedModels([], for: chat.agent.id)
             UserDefaults.standard.removeObject(forKey: "chatMode.\(chat.agent.id)")
         }
         try await offerModels()
