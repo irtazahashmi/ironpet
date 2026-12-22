@@ -15,7 +15,9 @@ IronPet keeps all local data under `~/.ironpet` (`%LOCALAPPDATA%\IronPet` on Win
 | User settings, pet origins (`pet.origin`, `pet.agentOrigins`), `window.sidebarCollapsed`, `onboardingDone` | `~/.ironpet/config.json` | Overlaid on defaults; validated and clamped on load. |
 | API keys, local server token, voiceprint encryption key | Keychain | Never written to `~/.ironpet`. |
 | Automations, dashboards, prompts, custom pets | `~/.ironpet/` | Hand-editable files. |
-| Chat draft (`chat_draft`), cached models (`chat_cached_models`), writing rules & cursors (`writing_rules`, `writing_rule_tombstones`, `writing_style_state`), inbox, memory, notifications, activity, usage, screen captures, journal, word list, sync state | `~/.ironpet/ironpet.db` | SQLite in WAL mode with ordered `AppMigrations`. |
+| On-device speech models (WhisperKit) | `~/.ironpet/models/` | Migrated from `~/Library/Application Support/IronPet/`. |
+| Meeting audio (`audio.m4a`, `*.wav`) | `~/.ironpet/meetings/<id>/` | Audio stays as files; transcripts, summaries, notes, titles, and speaker suggestions live in `ironpet.db`. |
+| Chat threads (`chat_threads`, `chat_thread_items`), meetings (`meetings`), known voices (`known_voices`, AES-GCM encrypted centroids), chat draft (`chat_draft`), cached models (`chat_cached_models`), desktop price cache (`desktop_price_cache`), writing rules & cursors (`writing_rules`, `writing_rule_tombstones`, `writing_style_state`), inbox, memory, notifications, activity, usage, screen captures, journal, word list, pairing & sync state | `~/.ironpet/ironpet.db` | SQLite in WAL mode with ordered `AppMigrations` (migrations 651–656). |
 | Scratch workspaces ("No project" chat, reflection/journal/reply-draft runs) | `~/.ironpet/scratch/` | Ephemeral working directories. |
 | One-time pre-migration backups | `~/.ironpet/.migration-backup/` | Created only when migrating legacy files or UserDefaults keys on launch. |
 
