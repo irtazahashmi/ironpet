@@ -994,7 +994,7 @@ package enum SettingsCatalog {
     }
 
     private static func isJSONBool(_ value: Any) -> Bool {
-        #if canImport(CoreFoundation)
+        #if canImport(Darwin)
         guard let num = value as? NSNumber else { return false }
         return CFGetTypeID(num) == CFBooleanGetTypeID()
         #else
