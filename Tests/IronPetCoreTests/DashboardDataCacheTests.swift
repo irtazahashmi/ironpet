@@ -125,7 +125,10 @@ final class DashboardDataCacheTests: XCTestCase {
         let store = try makeStore()
         try store.setData("work", ["n": 1])
         XCTAssertEqual(store.data("work")["n"] as? Int, 1)
-        try Data(#"{"n":2}"#.utf8).write(to: store.paths.storage("work"), options: .atomic)
+        let storage = store.paths.storage("work")
+        try Data(#"{"n":2}"#.utf8).write(to: storage, options: .atomic)
+        // Windows NTFS mtime ticks every ~15.6 ms, so a same-size write right after setData can keep the same timestamp.
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(1)], ofItemAtPath: storage.path)
         store.reload()
         XCTAssertEqual(store.data("work")["n"] as? Int, 2)
     }

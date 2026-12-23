@@ -18,11 +18,17 @@ extension EnvironmentValues {
 
 extension AttributedString {
     /// Links every file path in the text to a preview. The phone cannot tell whether a path exists, so each one is a link, and the Mac
-    /// answers a tap with the file or the reason it will not show it. A markdown link already in the text is left alone.
+    /// answers a tap with the file or the reason it will not show it. A named markdown link to a Mac file gets the same preview link,
+    /// and any other markdown link is left alone.
     func linkingFilePaths(_ enabled: Bool) -> AttributedString {
-        let plain = String(characters)
-        guard enabled, plain.contains("/") else { return self }
+        guard enabled else { return self }
         var result = self
+        for run in runs {
+            guard let target = run.link, let path = ChatFilePaths.path(fromLinkTarget: target), let url = ChatFilePaths.link(forPath: path) else { continue }
+            result[run.range].link = url
+        }
+        let plain = String(result.characters)
+        guard plain.contains("/") else { return result }
         var plainIndex = plain.startIndex
         var resultIndex = result.startIndex
         var offset = 0

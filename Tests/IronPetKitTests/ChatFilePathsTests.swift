@@ -57,4 +57,37 @@ final class ChatFilePathsTests: XCTestCase {
         }
         XCTAssertFalse(RemoteFilePreview(path: "/a/notes.md", contentType: "text/plain", data: Data(), truncated: false).isHTML)
     }
+
+    #if canImport(Darwin)
+    /// The link a named Markdown link `[a](<target>)` gets from `AttributedString(markdown:)`, the way the chat parses it.
+    private func linkTarget(_ target: String) throws -> URL {
+        let text = try AttributedString(markdown: "[a](<\(target)>)", options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))
+        return try XCTUnwrap(text.runs.compactMap(\.link).first, target)
+    }
+
+    func testANamedLinkToAMacFileGivesItsPath() throws {
+        let cases: [(String, String)] = [
+            ("~/Desktop/a.png", "~/Desktop/a.png"),
+            ("file:///Users/x/a%20b.png", "/Users/x/a b.png"),
+            ("/Users/x/a b.png", "/Users/x/a b.png"),
+            ("/Users/x/a%20b.png", "/Users/x/a b.png"),
+            ("/Users/x/%C3%A9t%C3%A9.png", "/Users/x/été.png"),
+            ("/Users/x/main.swift:12", "/Users/x/main.swift"),
+            ("/Users/x/main.swift:12:3", "/Users/x/main.swift"),
+        ]
+        for (target, expected) in cases { XCTAssertEqual(ChatFilePaths.path(fromLinkTarget: try linkTarget(target)), expected, target) }
+    }
+
+    func testANamedLinkToAnythingElseIsNotAFile() throws {
+        for target in ["https://example.com", "mailto:a@b.c", "ironpet://task_9f3c1e", "docs/a.md", "/tmp", "~/", "//host/a/b"] {
+            XCTAssertNil(ChatFilePaths.path(fromLinkTarget: try linkTarget(target)), target)
+        }
+    }
+
+    func testANamedLinkAndThePlainPathMakeTheSamePreviewLink() throws {
+        let named = try XCTUnwrap(ChatFilePaths.path(fromLinkTarget: try linkTarget("/Users/x/gone.png")))
+        let plain = try XCTUnwrap(ChatFilePaths.detect(in: "see /Users/x/gone.png", home: nil).first?.path)
+        XCTAssertEqual(ChatFilePaths.link(forPath: named), ChatFilePaths.link(forPath: plain))
+    }
+    #endif
 }
