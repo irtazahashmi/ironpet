@@ -280,7 +280,17 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
             let paths = changed.compactMap { id in index[id].map { IndexPath(row: $0, section: 0) } }.filter { table.indexPathsForVisibleRows?.contains($0) == true }
             UIView.performWithoutAnimation { table.reloadRows(at: paths, with: .none) }
         }
-        if let anchor { restore(anchor) }
+        if let anchor {
+            restore(anchor)
+            // A visible row that is new in this update has no height yet. It is measured now and the place restored again, so the
+            // rows around the anchor are not estimates when `measureNear` keeps the first visible row.
+            let unmeasured = visibleIDs().filter { heights[$0] == nil }
+            if !unmeasured.isEmpty {
+                for id in unmeasured { heights[id] = measure(id, width: width) }
+                UIView.performWithoutAnimation { table.beginUpdates(); table.endUpdates() }
+                restore(anchor)
+            }
+        }
         measureNear()
         if wasEmpty && !order.isEmpty {
             scrollToEnd()
@@ -467,25 +477,29 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
         let offset: CGFloat
     }
 
-    /// The first visible row that is not the row of an older page, with its place on screen.
-    private func captureAnchor() -> Anchor? {
+    /// The visible rows that are not the row of an older page, each with its place on screen, in the order `restore` tries them. The
+    /// first row that starts on screen comes first, then the row crossing the top edge, then the rest from the top. Nil when none shows.
+    private func captureAnchor() -> [Anchor]? {
         let top = table.contentOffset.y + table.adjustedContentInset.top
-        var crossing: Anchor?
+        var candidates: [Anchor] = []
+        var starting: Int?
         for path in (table.indexPathsForVisibleRows ?? []).sorted() where order.indices.contains(path.row) {
             let id = order[path.row]
             guard !movingRows.contains(id) else { continue }
             let rect = table.rectForRow(at: path)
             guard rect.maxY > top else { continue }
-            let anchor = Anchor(id: id, offset: rect.minY - top)
+            candidates.append(Anchor(id: id, offset: rect.minY - top))
             // The first row that starts on screen does not move when the row above it changes. The one crossing the top edge does.
-            if rect.minY >= top - 0.5 { return anchor }
-            if crossing == nil { crossing = anchor }
+            if starting == nil, rect.minY >= top - 0.5 { starting = candidates.count - 1 }
         }
-        return crossing
+        if let starting, starting > 0 { candidates.insert(candidates.remove(at: starting), at: 0) }
+        return candidates.isEmpty ? nil : candidates
     }
 
-    private func restore(_ anchor: Anchor) {
-        guard let row = index[anchor.id] else { return }
+    /// Puts the first candidate that is still in the list back at its place. A row that left the list in this update, such as a run of
+    /// tool steps that got a new id, hands the place to the next visible row.
+    private func restore(_ anchors: [Anchor]) {
+        guard let anchor = anchors.first(where: { index[$0.id] != nil }), let row = index[anchor.id] else { return }
         let target = table.rectForRow(at: IndexPath(row: row, section: 0)).minY - anchor.offset - table.adjustedContentInset.top
         if abs(table.contentOffset.y - target) > 0.5 { table.contentOffset.y = target }
     }

@@ -329,7 +329,7 @@ private struct Transcript: View {
         groups.grouper.groups.first(where: { group in
             switch group {
             case .item(let item): item.id == id
-            case .tools(let steps): steps.contains { $0.id == id }
+            case .tools(let steps, _): steps.contains { $0.id == id }
             }
         })?.id ?? id
     }
@@ -422,8 +422,8 @@ private struct TranscriptGroupView: View {
 
     var body: some View {
         switch group {
-        case .tools(let steps):
-            ToolStepsRow(steps: steps, expanded: expanded.contains(steps[0].id), onToggle: { toggleExpand(steps[0].id) })
+        case .tools(let steps, let id):
+            ToolStepsRow(steps: steps, expanded: expanded.contains(id), onToggle: { toggleExpand(id) })
         case .item(let item):
             let message = outbox.first(where: { $0.itemID == item.id })
             MessageRow(item: item, photo: item.fileName.flatMap { photos[$0] }, images: images, avatar: avatar, expanded: expanded.contains(item.id),

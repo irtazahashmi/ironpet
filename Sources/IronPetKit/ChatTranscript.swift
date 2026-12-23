@@ -351,18 +351,20 @@ public enum ChatMessageCollapse {
 /// Consecutive tool steps draw as one folded line, and every other item draws alone.
 public enum RemoteTranscriptGroup: Identifiable, Equatable, Sendable {
     case item(RemoteChatItem)
-    case tools([RemoteChatItem])
+    /// A run of tool steps. Its id is the first step's id when the run is made. A run that older steps join keeps the id it had
+    /// (`RemoteTranscriptGrouper`), so the row stays the same row and stays expanded.
+    case tools([RemoteChatItem], id: String)
 
     public var id: String {
         switch self {
         case .item(let item): return item.id
-        case .tools(let items): return items[0].id
+        case .tools(_, let id): return id
         }
     }
 
     public static func make(_ items: [RemoteChatItem]) -> [RemoteTranscriptGroup] {
         ChatToolRuns.split(items, isTool: { $0.kind == "tool" }).map { run in
-            run.isTool ? .tools(run.items) : .item(run.items[0])
+            run.isTool ? .tools(run.items, id: run.items[0].id) : .item(run.items[0])
         }
     }
 }
@@ -412,7 +414,19 @@ public struct RemoteTranscriptGrouper: Sendable {
         let toNew = toOld + (new.count - items.count)
         let region = Array(new[from..<toNew])
         itemsGrouped += region.count
-        groups.replaceSubrange(firstGroup..<lastGroupEnd, with: RemoteTranscriptGroup.make(region))
+        // A run of tool steps that grew at its front or whose first step changed keeps the id of the old run it came from.
+        var oldRuns: [String: String] = [:]
+        for group in groups[firstGroup..<lastGroupEnd] {
+            guard case .tools(let steps, let id) = group else { continue }
+            for step in steps where oldRuns[step.id] == nil { oldRuns[step.id] = id }
+        }
+        // An old id goes to one new run only. A run that split in two leaves the second part with its own first step's id.
+        var claimed = Set<String>()
+        let made = RemoteTranscriptGroup.make(region).map { group -> RemoteTranscriptGroup in
+            guard case .tools(let steps, _) = group, let kept = steps.lazy.compactMap({ oldRuns[$0.id] }).first, claimed.insert(kept).inserted else { return group }
+            return .tools(steps, id: kept)
+        }
+        groups.replaceSubrange(firstGroup..<lastGroupEnd, with: made)
         items = new
         return groups
     }
@@ -423,7 +437,7 @@ extension RemoteTranscriptGroup {
     var count: Int {
         switch self {
         case .item: return 1
-        case .tools(let items): return items.count
+        case .tools(let items, _): return items.count
         }
     }
 }

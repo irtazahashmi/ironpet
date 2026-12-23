@@ -77,6 +77,25 @@ final class ThreadPagingTests: XCTestCase {
         XCTAssertEqual(older.items.map(\.id), (21...70).map { "t-\($0)" })
     }
 
+    // S5 of #1171: the Mac opens the session the phone shows. The older pages stay and the newest page goes after them.
+    func testOpeningTheSessionOnTheMacKeepsTheLoadedOlderPages() async {
+        let model = sessionModel()
+        model.start()
+        defer { model.stop() }
+        await poll { !model.items.isEmpty }
+        await model.loadOlder()
+        XCTAssertEqual(model.items.map(\.id), (21...120).map { "t-\($0)" })
+
+        var chat = server.chat
+        chat.threadID = "th-1"
+        chat.items = (1...130).map { RemoteChatItem(id: "t-\($0)", kind: "user", date: Date(), text: "t\($0)") }
+        server.chat = chat
+        await model.refresh()
+        XCTAssertTrue(model.sessionOpen)
+        XCTAssertEqual(model.items.map(\.id), (21...130).map { "t-\($0)" }, "the older pages stay and the newest page follows them")
+        XCTAssertTrue(model.hasOlderHistory)
+    }
+
     // S6
     func testAMacThatIgnoresTheLimitStillShowsTheThread() async {
         server.threadsIgnoreLimit = true
