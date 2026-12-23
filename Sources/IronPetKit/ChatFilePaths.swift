@@ -118,6 +118,16 @@ public enum ChatFilePaths {
         return components.url
     }
 
+    /// The Mac file a named Markdown link points at, as `AttributedString(markdown:)` parses it, or nil for any other link. Accepts an
+    /// absolute path, a `~/` path and a `file://` URL, and drops a `:line` or `:line:col` suffix. Pure: it never touches the disk.
+    public static func path(fromLinkTarget url: URL) -> String? {
+        guard url.scheme == nil || url.isFileURL, url.host == nil || url.host == "" else { return nil }
+        var path = url.path
+        if let suffix = path.range(of: #":\d+(:\d+)?$"#, options: .regularExpression) { path.removeSubrange(suffix) }
+        guard (path.hasPrefix("/") && !path.hasPrefix("//")) || path.hasPrefix("~/"), path.split(separator: "/").count >= 2 else { return nil }
+        return path
+    }
+
     /// The path a preview link names, or nil for any other URL.
     public static func path(from url: URL) -> String? {
         guard url.scheme == scheme, let components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return nil }
