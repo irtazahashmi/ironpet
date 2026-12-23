@@ -104,8 +104,10 @@ package final class BubblesAPI {
     /// The bubbles for the view that draws them. A bubble with live content has a `contentKind` the view draws itself, so a client that cannot draw it uses `list`.
     package var bubbles: [Bubble] { store.bubbles }
     package var petOnLeft: Bool { store.petOnLeft }
+    package var anchoredToMenuBar: Bool { store.anchoredToMenuBar }
 
     package func setPetOnLeft(_ left: Bool) { if store.petOnLeft != left { store.petOnLeft = left } }
+    package func setAnchoredToMenuBar(_ anchored: Bool) { if store.anchoredToMenuBar != anchored { store.anchoredToMenuBar = anchored } }
 
     package func setHovering(_ on: Bool) { store.setHovering(on) }
 

@@ -1149,10 +1149,12 @@ package struct Config: Codable, Equatable {
             }
         }
 
-        package init(autoHide: Bool = false, keepOnTop: Bool = true, appearance: String = Window.systemAppearance,
+        package init(autoHide: Bool = false, keepOnTop: Bool = true, showPet: Bool = true,
+                     appearance: String = Window.systemAppearance,
                      textSize: String = Window.defaultTextSize, sidebarCollapsed: Bool = false) {
             self.autoHide = autoHide
             self.keepOnTop = keepOnTop
+            self.showPet = showPet
             self.appearance = appearance
             self.textSize = textSize
             self.sidebarCollapsed = sidebarCollapsed
@@ -1164,6 +1166,9 @@ package struct Config: Codable, Equatable {
         /// Keep the pet and its speech bubbles above other apps' windows. On by default. Off, they are normal windows:
         /// other apps can cover them and they stay on their own Space. The chat window is always a normal window.
         package var keepOnTop = true
+        /// Show the floating pet window(s) on screen. On by default. Off enters menu bar mode: pets and Dock icon are
+        /// hidden and IronPet shows a menu bar icon instead.
+        package var showPet = true
         /// `"system"` (follow macOS), `"light"` or `"dark"`. Applied to the whole app, so the pet, its bubbles and the windows follow.
         package var appearance = Window.systemAppearance
         /// `"small"`, `"medium"`, `"large"` or `"extraLarge"`. Scales text in the Mac ironpet window.

@@ -167,6 +167,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var bubblePanel: BubblePanel!
     private var server: EventServer?
     var pet: PetController!
+    let menuBar = MenuBarController()
     private let dockIcon = DockIconController()
     private let meetings = MeetingLibrary()
     private let meeting = MeetingController()
@@ -372,6 +373,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         pet.chatMood = { [weak self] in self?.chat.mood }
         pet.voiceMood = { [weak self] in self?.spokenMessages.recorder.mood }
         pet.onChatToggle = { [weak self] in self?.toggleChat() }
+        pet.windowAnchor = { [weak self] in self?.activeAnchorFrame() ?? .zero }
+        menuBar.onLeftClick = { [weak self] in self?.toggleChat() }
+        menuBar.makeMenu = { [weak self] in self?.makeMenuBarMenu() ?? NSMenu() }
         pet.windowModel.pickerActions = PickerAppActions(
             newChat: { [weak self] in self?.newChat(nil) },
             voiceNote: { [weak self] in
@@ -397,8 +401,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.chat.pruneOldSessions()
             self?.chat.rolloverIfDue()
         }
-        pet.show()
-        dockIcon.update(sprite: config.config.pet.sprite)
+        applyPetVisibility(config.config.window.showPet, initial: true)
 
         wispr.onDictation = { [weak self] text in self?.chatModel.receiveDictation(text) }
         pet.onChatShown = { [weak self] shown in self?.chatShown(shown) }
@@ -525,9 +528,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         timers.append(Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.pet.tick()
-                self.bubblePanel.follow(self.pet.panel.frame)
-                self.desktopAgent?.followPet(self.pet.panel.frame)
+                let showPet = self.config.config.window.showPet
+                if showPet { self.pet.tick() }
+                let anchor = showPet ? self.pet.panel.frame : self.menuBar.anchorFrame
+                self.bubblePanel.follow(anchor, anchoredToMenuBar: !showPet)
+                self.desktopAgent?.followPet(anchor)
                 self.bubblePanel.isSuppressed = self.pet.suppressesBubbles
             }
         })
@@ -619,6 +624,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         activity = log
         let tasks = TaskStore(database: database)
         taskStore = tasks
+        changeTokens.append(tasks.changes.observe { [weak self] in
+            DispatchQueue.main.async { self?.refreshMenuBarState() }
+        })
+        refreshMenuBarState()
         let service = AutomationService(store: store, engine: engine, database: database)
         tasks.onAdded = { [weak service] items in service?.inboxItemsAdded(items) }
         tasks.onDone = { [weak self] item in self?.activity?.record(.taskDone(item)) }
@@ -850,7 +859,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func makeSpokenMessages() -> SpokenMessageController {
         let controller = SpokenMessageController()
         controller.voiceKey = voiceKey
-        controller.petFrame = { [weak self] in self?.pet.panel.frame ?? .zero }
+        controller.petFrame = { [weak self] in self?.activeAnchorFrame() ?? .zero }
         controller.quietReason = { [weak self] in
             guard let self else { return nil }
             if [.recording, .finishing].contains(meeting.phase) { return "a meeting recording" }
@@ -1505,7 +1514,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         })
         controller.voiceKey = voiceKey
         controller.agent.triggers = DesktopTriggerRules(file: Paths.root.appendingPathComponent("desktop-triggers.json"))
-        controller.petFrame = { [weak self] in self?.pet.panel.frame ?? .zero }
+        controller.petFrame = { [weak self] in self?.activeAnchorFrame() ?? .zero }
         controller.openSettings = { [weak self] in self?.showSettings(tab: "desktop") }
         controller.quietReason = { [weak self] in
             if WakeWordController.screenLocked() { return "a locked screen" }
@@ -1535,6 +1544,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     DispatchQueue.main.asyncAfter(deadline: .now() + plan.disappearSeconds - 0.25) { self?.pet.squash() }
                 }
             }
+            self?.refreshMenuBarState()
         }
         controller.onStateChange = { [weak self] in self?.pet.refreshMood() }
         spokenMessages.willStart = { arbiter.acquire(.voice) }
@@ -1710,6 +1720,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         pet.setAgentsTracked(new.integrations.trackAgents)
         if new.review != old.review || new.screenCapture.enabled != old.screenCapture.enabled { syncReview?() }
         if new.window.keepOnTop != old.window.keepOnTop { syncPetsOnTop(new.window.keepOnTop) }
+        if new.window.showPet != old.window.showPet { applyPetVisibility(new.window.showPet, initial: false) }
         syncMenuShortcuts()
         // Voice off ends a recording, not a task the chat started with `desktop_do`, which needs no voice.
         // Either setting off ends desktop mode, which holds the microphone, so nothing listens with its shortcut gone.
@@ -1724,16 +1735,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         syncWakeWord()
         if new.pet.sprite != old.pet.sprite {
             pet.reloadAtlas()
-            dockIcon.update(sprite: new.pet.sprite)
+            if new.window.showPet { dockIcon.update(sprite: new.pet.sprite) }
+            refreshMenuBarState()
+        } else if new.pet.name != old.pet.name {
+            refreshMenuBarState()
         }
         if new.screenCapture != old.screenCapture { capture?.apply(new.screenCapture) }
     }
 
-    /// `window.keepOnTop` applies to every pet and to the bubbles beside them.
+    /// `window.keepOnTop` applies to every pet and to the bubbles beside them; menu bar bubbles always float.
     private func syncPetsOnTop(_ keepOnTop: Bool) {
         pet.syncKeepOnTop()
         agentPets?.pets.values.forEach { $0.controller.syncKeepOnTop() }
-        bubblePanel.setKeepOnTop(keepOnTop)
+        bubblePanel.setKeepOnTop(config.config.window.showPet ? keepOnTop : true)
     }
 
     /// The global shortcuts and what each one does. Registered by `registerHotKeys`, again on every change to them.
@@ -1954,7 +1968,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        pet.show()
+        if config.config.window.showPet {
+            pet.show()
+        } else {
+            showChat()
+        }
         return false
     }
 
@@ -2151,7 +2169,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 let weekdays = self?.automations.store.automations.first { $0.action.digest == kind.rawValue }?.trigger.weekdays
                 return self?.brief?.brief(BriefRequest(kind: kind, weekdays: kind == .brief ? weekdays : nil))
             }
-            control.windowState = { [weak self] in self?.pet.windowState ?? [:] }
+            control.windowState = { [weak self] in
+                guard let self else { return [:] }
+                var state = self.pet.windowState
+                state["showPet"] = self.config.config.window.showPet
+                state["menuBarVisible"] = self.menuBar.isVisible
+                return state
+            }
             control.closeWindow = { [weak self] which in
                 if which == "settings" { self?.settingsWindow.close() } else { self?.pet.closeWindow() }
             }
@@ -2177,6 +2201,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 entry["recentRuns"] = service!.history(a.id, limit: 5)
                 return entry
             })
+            self.refreshMenuBarState()
         }
         server.onAgentAPI = { [weak self] request, respond in
             MCPEndpoint.route(request, automations: { self?.api?.automations }, tasks: { self?.api?.tasks }, screen: { self?.api?.screen },
@@ -2445,7 +2470,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         case .choosing:
             meetingBubbleHidden = false
             removeMeetingBubble()
-            meetingPanel.present(near: pet.panel.frame)
+            meetingPanel.present(near: activeAnchorFrame())
         default:
             meetingPanel.dismiss()
             if !meetingBubbleHidden, !bubbles.bubbles.contains(where: { $0.id == Self.meetingBubbleID }) {
@@ -2668,15 +2693,150 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
 
     func hookMenuItems() -> [NSMenuItem] {
+        let hidePet = NSMenuItem(title: "Hide pet (menu bar mode)", action: #selector(toggleShowPet(_:)), keyEquivalent: "")
         let system = NSMenuItem(title: "Also show macOS notifications", action: #selector(toggleSystemNotifications), keyEquivalent: "")
         system.state = announcer.alsoSystemNotifications ? .on : .off
         let login = NSMenuItem(title: "Launch at login", action: #selector(toggleLoginItem), keyEquivalent: "")
         login.state = LoginItem.isEnabled ? .on : .off
         let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: "")
         ShortcutKeys.bind(settings, to: "app.settings")
-        for item in [system, login, settings] { item.target = self }
-        return [meetingMenuItem(), roomMenuItem(), captureMenuItem(), newDesktopConversationMenuItem(), settings, automationsMenuItem(), integrationsMenuItem(), system, login]
+        for item in [hidePet, system, login, settings] { item.target = self }
+        return [meetingMenuItem(), roomMenuItem(), captureMenuItem(), newDesktopConversationMenuItem(), hidePet, settings, automationsMenuItem(), integrationsMenuItem(), system, login]
             .compactMap { $0 } + versionMenuItems()
+    }
+
+    // MARK: - Menu bar mode
+
+    /// Switches between desktop pet mode (`showPet == true`, Dock icon + floating pet windows) and menu bar mode
+    /// (`showPet == false`, accessory policy + single menu bar icon).
+    private func applyPetVisibility(_ showPet: Bool, initial: Bool) {
+        let desiredPolicy: NSApplication.ActivationPolicy = showPet ? .regular : .accessory
+        if NSApp.activationPolicy() != desiredPolicy {
+            NSApp.setActivationPolicy(desiredPolicy)
+        }
+        menuBar.setVisible(!showPet)
+        if showPet {
+            pet.show()
+            agentPets?.setVisible(true)
+            dockIcon.update(sprite: config.config.pet.sprite, force: !initial)
+            bubblePanel.setKeepOnTop(config.config.window.keepOnTop)
+            bubblePanel.follow(pet.panel.frame, anchoredToMenuBar: false)
+        } else {
+            pet.hide()
+            agentPets?.setVisible(false)
+            refreshMenuBarState()
+            bubblePanel.setKeepOnTop(true)
+            bubblePanel.follow(menuBar.anchorFrame, anchoredToMenuBar: true)
+        }
+    }
+
+    /// Anchor frame for bubbles, the main window, the meeting picker, and the desktop helper.
+    func activeAnchorFrame() -> CGRect {
+        config.config.window.showPet ? pet.panel.frame : menuBar.anchorFrame
+    }
+
+    func refreshMenuBarState() {
+        guard !config.config.window.showPet else { return }
+        let inboxCount = taskStore?.suggestions.count ?? 0
+        let desktopActive = desktopAgent?.isModeOn == true
+        let meetingRecording = meeting.phase == .recording || meeting.phase == .finishing || meeting.phase == .summarizing
+        let state = MenuBarState.make(
+            petName: config.config.pet.name,
+            mood: PetMood(rawValue: pet.state.mood) ?? .idle,
+            badge: pet.state.badge,
+            inboxCount: inboxCount,
+            desktopActive: desktopActive,
+            meetingRecording: meetingRecording
+        )
+        menuBar.update(state: state, sprite: config.config.pet.sprite)
+    }
+
+    @objc private func toggleShowPet(_ sender: Any?) {
+        config.update { $0.window.showPet.toggle() }
+    }
+
+    @objc private func menuBarOpenChat(_ sender: Any?) { showChat() }
+    @objc private func menuBarOpenAgentChat(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        openAgentChat(id)
+    }
+    @objc private func menuBarOpenInbox(_ sender: Any?) { pet.showWindow(.inbox) }
+    @objc private func menuBarOpenAgents(_ sender: Any?) { pet.showWindow(.agents) }
+    @objc private func menuBarOpenAlerts(_ sender: Any?) { pet.showWindow(.alerts) }
+    @objc private func menuBarOpenDashboard(_ sender: NSMenuItem) {
+        guard let id = sender.representedObject as? String else { return }
+        pet.windowModel.open(dashboard: id)
+        pet.showWindow(.dashboard)
+    }
+    @objc private func menuBarCaptureWindow(_ sender: Any?) { captureScreen(region: false) }
+    @objc private func menuBarCaptureRegion(_ sender: Any?) { captureScreen(region: true) }
+    @objc private func menuBarVoiceMode(_ sender: Any?) { spokenMessages.press() }
+
+    private func makeMenuBarMenu() -> NSMenu {
+        let menu = NSMenu()
+        let cfg = config.config
+        let name = cfg.pet.name
+
+        func item(_ title: String, shortcut: String? = nil, action: Selector, represented: Any? = nil) -> NSMenuItem {
+            let label = shortcut.flatMap(Shortcut.display).map { "\(title)  \($0)" } ?? title
+            let entry = NSMenuItem(title: label, action: action, keyEquivalent: "")
+            entry.target = self
+            entry.representedObject = represented
+            return entry
+        }
+
+        menu.addItem(item("Chat with \(name)", shortcut: cfg.hotkeys.chat, action: #selector(menuBarOpenChat(_:))))
+        if let extras = agentPets?.pets.values.sorted(by: { $0.slot.name.localizedCaseInsensitiveCompare($1.slot.name) == .orderedAscending }), !extras.isEmpty {
+            for extra in extras {
+                menu.addItem(item("Chat with \(extra.slot.name)", action: #selector(menuBarOpenAgentChat(_:)), represented: extra.slot.agentID))
+            }
+        }
+
+        menu.addItem(.separator())
+        let inboxCount = taskStore?.suggestions.count ?? 0
+        menu.addItem(item(inboxCount > 0 ? "Inbox (\(inboxCount))" : "Inbox", action: #selector(menuBarOpenInbox(_:))))
+        if cfg.integrations.trackAgents {
+            menu.addItem(item("Agents", action: #selector(menuBarOpenAgents(_:))))
+        }
+        let alertCount = signals.signals.count
+        menu.addItem(item(alertCount > 0 ? "Alerts (\(alertCount))" : "Alerts", action: #selector(menuBarOpenAlerts(_:))))
+        if let dashboards = api?.dashboards.list(), !dashboards.isEmpty {
+            let dashItem = NSMenuItem(title: "Dashboards", action: nil, keyEquivalent: "")
+            let sub = NSMenu()
+            for dashboard in dashboards {
+                sub.addItem(item(dashboard.title, action: #selector(menuBarOpenDashboard(_:)), represented: dashboard.id))
+            }
+            dashItem.submenu = sub
+            menu.addItem(dashItem)
+        }
+
+        menu.addItem(.separator())
+        menu.addItem(item("Ask about front window", shortcut: cfg.hotkeys.captureWindow, action: #selector(menuBarCaptureWindow(_:))))
+        menu.addItem(item("Ask about a region", shortcut: cfg.hotkeys.captureRegion, action: #selector(menuBarCaptureRegion(_:))))
+
+        var contextual: [NSMenuItem] = []
+        if cfg.voice.enabled {
+            contextual.append(item("Voice mode", shortcut: cfg.hotkeys.voiceMode, action: #selector(menuBarVoiceMode(_:))))
+        }
+        if let m = meetingMenuItem() { contextual.append(m) }
+        if let r = roomMenuItem() { contextual.append(r) }
+        if let d = newDesktopConversationMenuItem() { contextual.append(d) }
+        if !contextual.isEmpty {
+            menu.addItem(.separator())
+            contextual.forEach(menu.addItem)
+        }
+
+        menu.addItem(.separator())
+        menu.addItem(item("Show pet on screen", action: #selector(toggleShowPet(_:))))
+        let settings = NSMenuItem(title: "Settings…", action: #selector(showSettings(_:)), keyEquivalent: "")
+        settings.target = self
+        ShortcutKeys.bind(settings, to: "app.settings")
+        menu.addItem(settings)
+        menu.addItem(.separator())
+        let quit = NSMenuItem(title: "Quit ironpet", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        ShortcutKeys.bind(quit, to: "app.quit")
+        menu.addItem(quit)
+        return menu
     }
 
     /// "New conversation" for the desktop agent, shown while it remembers earlier requests.

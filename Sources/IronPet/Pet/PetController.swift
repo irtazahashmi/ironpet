@@ -51,6 +51,8 @@ final class PetController: NSObject {
     /// A voice conversation's mood, which wins over agents, alerts and nudges while it runs.
     var voiceMood: () -> PetMood? = { nil }
     var onChatToggle: (() -> Void)?
+    /// Anchor frame for opening the main window. Nil uses this pet's own panel frame; menu bar mode supplies the status item frame.
+    var windowAnchor: (() -> CGRect)?
     /// Called when the user clicks this pet, so the app can make its agent the active one.
     var onSelected: (() -> Void)?
     /// True while this pet's agent is the active one and more than one pet is on screen.
@@ -172,6 +174,15 @@ final class PetController: NSObject {
     func show() {
         panel.orderFrontRegardless()
         refreshMood()
+    }
+
+    func hide() {
+        if zoomTimer != nil {
+            zoomTimer?.invalidate()
+            zoomTimer = nil
+            panel.setFrameOrigin(zoomHome)
+        }
+        panel.orderOut(nil)
     }
 
     func tick() {
@@ -300,7 +311,7 @@ final class PetController: NSObject {
         }
         if let voice = voiceMood() {
             lastActivity = Date()
-            view.show(voice, badge: 0)
+            shown(voice, badge: 0)
             onRefresh?(view.mood)
             return
         }
@@ -371,7 +382,7 @@ final class PetController: NSObject {
             ?? IronPetSection.needingAttention(agents: agentList, alerts: alertList, tasks: taskList, agentsTracked: tracked)
         settings?.refresh()
         NSApp.activate()
-        window.show(near: panel.frame)
+        window.show(near: windowAnchor?() ?? panel.frame)
         refreshMood()
     }
 

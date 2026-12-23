@@ -24,6 +24,8 @@ package final class BubbleStore {
     package let actions = BubbleActionTable()
     /// Which side of the bubbles the pet is on, so the tail points at him.
     package var petOnLeft = false { willSet { changes.send() } }
+    /// True in menu bar mode, where bubbles drop beneath the menu bar icon with no side speech tail.
+    package var anchoredToMenuBar = false { willSet { changes.send() } }
     private var hovering = false
     package static let limit = 4
     /// Called when a bubble goes away through `dismiss`, whether the user closed it or code did.

@@ -23,6 +23,7 @@ Almost everything in ironpet is one click or one shortcut away. Click your pet (
 | Get a morning brief or evening recap | Open **Automations** (or ask your pet in chat) to schedule a `brief` or `recap` — built from data already on your Mac |
 | Pair an iPhone | **Settings → Devices**: turn on the remote API and scan the QR code in the iPhone app. See [iPhone](/docs/iphone/) |
 | Make your pet do tricks | Right-click your pet → **Actions** (wave, dance, zoomies, nap…) |
+| Hide the pet (menu bar mode) | Right-click your pet → **Hide pet (menu bar mode)** or turn off **Settings → General → App → Show pet on screen**. Left-click the menu bar icon to open Chat; right-click for the menu and **Show pet on screen** |
 
 When you open chat from an everyday app (like Mail, Slack or a browser), you can pick a specific project or choose **No project** for a general question.
 
