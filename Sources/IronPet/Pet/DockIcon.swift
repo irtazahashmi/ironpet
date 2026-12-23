@@ -34,7 +34,7 @@ enum DockIcon {
 
     /// The box around the pixels with alpha above zero. It is in the coordinates `CGContext.draw(_:in:)` uses for an image
     /// of the frame's size, so it can be passed straight to the draw call. Nil when the frame is blank.
-    private static func opaqueBounds(of frame: CGImage) -> CGRect? {
+    static func opaqueBounds(of frame: CGImage) -> CGRect? {
         let width = frame.width, height = frame.height
         guard width > 0, height > 0,
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,

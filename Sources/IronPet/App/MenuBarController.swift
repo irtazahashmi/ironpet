@@ -8,7 +8,11 @@ enum MenuBarIcon {
 
     /// Renders the pet's silhouette as an 18×18pt template image, with an optional corner dot for active states.
     static func render(_ atlas: Atlas, activity: MenuBarState.Activity) -> NSImage? {
-        guard let frame = atlas.frame(.idle, 0), let visible = opaqueBounds(of: frame),
+        render(atlas, showsIndicator: activity.showsIndicator)
+    }
+
+    static func render(_ atlas: Atlas, showsIndicator: Bool) -> NSImage? {
+        guard let frame = atlas.frame(.idle, 0), let visible = DockIcon.opaqueBounds(of: frame),
               let context = CGContext(data: nil, width: pixels, height: pixels, bitsPerComponent: 8, bytesPerRow: 0,
                                       space: CGColorSpaceCreateDeviceRGB(),
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
@@ -24,7 +28,7 @@ enum MenuBarIcon {
         context.setFillColor(CGColor(gray: 0, alpha: 1))
         context.fill(CGRect(x: 0, y: 0, width: pixels, height: pixels))
 
-        if activity.showsIndicator {
+        if showsIndicator {
             let dotRadius: Double = 4.5
             let cutoutRadius: Double = 6.5
             let dotCenter = CGPoint(x: Double(pixels) - dotRadius - 1, y: dotRadius + 1)
@@ -43,56 +47,29 @@ enum MenuBarIcon {
         return image
     }
 
-    static func image(forSprite sprite: String?, activity: MenuBarState.Activity) -> NSImage? {
-        let atlas: Atlas?
+    static func loadAtlas(forSprite sprite: String?) -> Atlas? {
         if let sprite, !sprite.isEmpty {
-            atlas = Atlas.load(URL(fileURLWithPath: (sprite as NSString).expandingTildeInPath))
-        } else {
-            atlas = Atlas.loadDefault(sprite: nil)
+            return Atlas.load(URL(fileURLWithPath: (sprite as NSString).expandingTildeInPath))
         }
-        if let rendered = atlas.flatMap({ render($0, activity: activity) }) {
-            return rendered
-        }
+        return Atlas.loadDefault(sprite: nil)
+    }
+
+    static func fallbackImage(for activity: MenuBarState.Activity) -> NSImage? {
         let fallback = NSImage(systemSymbolName: activity.fallbackSymbol, accessibilityDescription: nil)
         fallback?.isTemplate = true
         return fallback
-    }
-
-    private static func opaqueBounds(of frame: CGImage) -> CGRect? {
-        let width = frame.width, height = frame.height
-        guard width > 0, height > 0,
-              let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-              let data = context.data else { return nil }
-        context.draw(frame, in: CGRect(x: 0, y: 0, width: width, height: height))
-        let bytes = data.assumingMemoryBound(to: UInt8.self)
-        var minX = width, maxX = -1, minY = height, maxY = -1
-        for row in 0..<height {
-            let line = bytes + row * context.bytesPerRow
-            for column in 0..<width where line[column * 4 + 3] != 0 {
-                minX = min(minX, column); maxX = max(maxX, column)
-                minY = min(minY, row); maxY = max(maxY, row)
-            }
-        }
-        guard maxX >= minX, maxY >= minY else { return nil }
-        return CGRect(x: minX, y: height - 1 - maxY, width: maxX - minX + 1, height: maxY - minY + 1)
     }
 }
 
 /// Owns the macOS menu bar `NSStatusItem` shown while menu bar mode (`window.showPet == false`) is active.
 @MainActor
 final class MenuBarController: NSObject {
-    private struct IconKey: Equatable {
-        let sprite: String?
-        let activity: MenuBarState.Activity
-    }
-
     private var statusItem: NSStatusItem?
     private var currentState = MenuBarState(petName: "Ghost", activity: .idle, attentionCount: 0)
     private var currentSprite: String?
-    private var cachedIconKey: IconKey?
-    private var cachedIcon: NSImage?
+    /// Cached template images for `currentSprite`: plain (`false`) and with status dot (`true`), avoiding disk I/O on mood changes.
+    private var cachedSpriteKey: String??
+    private var cachedIcons: [Bool: NSImage] = [:]
     private var appliedState: MenuBarState?
 
     var onLeftClick: (() -> Void)?
@@ -113,7 +90,7 @@ final class MenuBarController: NSObject {
             }
             statusItem = item
             appliedState = nil
-            apply(force: true)
+            apply(forceReload: false)
         } else if let item = statusItem {
             NSStatusBar.system.removeStatusItem(item)
             statusItem = nil
@@ -128,14 +105,16 @@ final class MenuBarController: NSObject {
         currentSprite = normalizedSprite
         guard statusItem != nil else { return }
         if spriteChanged || appliedState != state {
-            apply(force: spriteChanged)
+            apply(forceReload: spriteChanged)
         }
     }
 
     /// Screen frame of the status item button, or a top-right screen fallback if macOS hid the item due to overflow.
     var anchorFrame: CGRect {
-        if let frame = statusItem?.button?.window?.frame, frame.width > 0, frame.height > 0 {
-            return frame
+        if let window = statusItem?.button?.window, window.isVisible,
+           window.frame.width > 0, window.frame.height > 0,
+           NSScreen.screens.contains(where: { $0.frame.intersects(window.frame) }) {
+            return window.frame
         }
         let visible = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 875)
         let fallback = BubblePlacement.fallbackMenuBarAnchor(in: DesktopRect(
@@ -143,14 +122,17 @@ final class MenuBarController: NSObject {
         return CGRect(x: fallback.x, y: fallback.y, width: fallback.width, height: fallback.height)
     }
 
-    private func apply(force: Bool) {
+    private func apply(forceReload: Bool) {
         guard let button = statusItem?.button else { return }
-        let key = IconKey(sprite: currentSprite, activity: currentState.activity)
-        if force || cachedIconKey != key {
-            cachedIconKey = key
-            cachedIcon = MenuBarIcon.image(forSprite: currentSprite, activity: currentState.activity)
+        if forceReload || cachedSpriteKey != .some(currentSprite) {
+            cachedSpriteKey = .some(currentSprite)
+            cachedIcons = [:]
+            if let atlas = MenuBarIcon.loadAtlas(forSprite: currentSprite) {
+                if let plain = MenuBarIcon.render(atlas, showsIndicator: false) { cachedIcons[false] = plain }
+                if let active = MenuBarIcon.render(atlas, showsIndicator: true) { cachedIcons[true] = active }
+            }
         }
-        button.image = cachedIcon
+        button.image = cachedIcons[currentState.activity.showsIndicator] ?? MenuBarIcon.fallbackImage(for: currentState.activity)
         let badge = currentState.badgeText
         button.title = badge.isEmpty ? "" : " \(badge)"
         button.toolTip = currentState.accessibilityLabel

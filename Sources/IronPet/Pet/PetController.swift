@@ -311,7 +311,7 @@ final class PetController: NSObject {
         }
         if let voice = voiceMood() {
             lastActivity = Date()
-            view.show(voice, badge: 0)
+            shown(voice, badge: 0)
             onRefresh?(view.mood)
             return
         }

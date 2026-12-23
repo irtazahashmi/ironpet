@@ -61,7 +61,7 @@ package struct MenuBarState: Equatable, Sendable {
             activity = .recording
         } else if mood == .needsInput || mood == .failed {
             activity = .needsAttention
-        } else if mood == .listening {
+        } else if mood == .listening || mood == .attentive {
             activity = .listening
         } else if desktopActive || mood == .working {
             activity = .working

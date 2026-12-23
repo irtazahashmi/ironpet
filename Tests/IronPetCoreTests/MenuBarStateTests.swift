@@ -37,10 +37,14 @@ final class MenuBarStateTests: XCTestCase {
         XCTAssertEqual(failed.accessibilityLabel, "Ghost — Needs attention")
     }
 
-    func testListeningAndDesktopWorkingStates() {
+    func testListeningAttentiveAndDesktopWorkingStates() {
         let listening = MenuBarState.make(petName: "Ghost", mood: .listening, badge: 0)
         XCTAssertEqual(listening.activity, .listening)
         XCTAssertEqual(listening.accessibilityLabel, "Ghost — Listening")
+
+        let attentive = MenuBarState.make(petName: "Ghost", mood: .attentive, badge: 0)
+        XCTAssertEqual(attentive.activity, .listening)
+        XCTAssertEqual(attentive.accessibilityLabel, "Ghost — Listening")
 
         let desktopWorking = MenuBarState.make(petName: "Ghost", mood: .idle, badge: 0, desktopActive: true)
         XCTAssertEqual(desktopWorking.activity, .working)

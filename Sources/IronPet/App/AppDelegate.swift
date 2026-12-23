@@ -1742,11 +1742,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if new.screenCapture != old.screenCapture { capture?.apply(new.screenCapture) }
     }
 
-    /// `window.keepOnTop` applies to every pet and to the bubbles beside them.
+    /// `window.keepOnTop` applies to every pet and to the bubbles beside them; menu bar bubbles always float.
     private func syncPetsOnTop(_ keepOnTop: Bool) {
         pet.syncKeepOnTop()
         agentPets?.pets.values.forEach { $0.controller.syncKeepOnTop() }
-        bubblePanel.setKeepOnTop(keepOnTop)
+        bubblePanel.setKeepOnTop(config.config.window.showPet ? keepOnTop : true)
     }
 
     /// The global shortcuts and what each one does. Registered by `registerHotKeys`, again on every change to them.
@@ -2718,11 +2718,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             pet.show()
             agentPets?.setVisible(true)
             dockIcon.update(sprite: config.config.pet.sprite, force: !initial)
+            bubblePanel.setKeepOnTop(config.config.window.keepOnTop)
             bubblePanel.follow(pet.panel.frame, anchoredToMenuBar: false)
         } else {
             pet.hide()
             agentPets?.setVisible(false)
             refreshMenuBarState()
+            bubblePanel.setKeepOnTop(true)
             bubblePanel.follow(menuBar.anchorFrame, anchoredToMenuBar: true)
         }
     }
