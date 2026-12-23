@@ -250,15 +250,28 @@ final class AttachPhotoUITests: XCTestCase {
             frame = next
         }
         image.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
-        // Depending on the picker's mode, the photo is added at once or after a tap on Add or Done. The button can take longer than
-        // 2 s to show on a loaded simulator, and a fixed short wait skipped it, so the thumbnail never came. Poll for either outcome.
+        // Stage 1, confirm. Depending on the picker's mode, the photo is added at once or after a tap on Add or Done. The button can take
+        // longer than 2 s to show on a loaded simulator, and a fixed short wait skipped it, so the thumbnail never came. Poll for either
+        // outcome, and tap the button only once: after a stall the first tap has registered even while the picker is still open.
         let thumbnail = any("attachment-thumbnail-0")
         let end = Date().addingTimeInterval(20)
         while Date() < end, !thumbnail.exists {
             if let button = ["Add", "Done"].map({ app.buttons[$0] }).first(where: { $0.exists }) { button.tap(); break }
             Thread.sleep(forTimeInterval: 0.25)
         }
-        XCTAssertTrue(any("attachment-thumbnail-0").appears(timeout: 15), "the picked photo shows in the composer")
+        // Stage 2, the picker closes. The out-of-process picker can stall the simulator after Add: in one CI run an accessibility
+        // query took 10.7 s and the sheet stayed open until about 11.5 s after the tap. 30 s covers that with margin.
+        if !thumbnail.exists {
+            XCTAssertTrue(image.vanishes(timeout: 30), "the photo picker closes after Add")
+        }
+        // Stage 3, the thumbnail. After the picker closed, the photo load, the JPEG conversion and the composer's insert animation took
+        // about 6 s under that stall. 20 s covers it. A failed load shows in the chat error row, which is not a timeout.
+        let loadError = any("chat-error")
+        _ = pollUntil(timeout: 20) { thumbnail.exists || loadError.exists }
+        if !thumbnail.exists, loadError.exists {
+            XCTFail("the app could not load the photo: \(loadError.label)")
+        }
+        XCTAssertTrue(thumbnail.appears(timeout: 1), "the picked photo shows in the composer")
     }
 
     // S1
