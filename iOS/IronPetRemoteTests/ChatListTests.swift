@@ -438,6 +438,17 @@ final class ChatListTests: XCTestCase {
         XCTAssertEqual(c.minY - b.maxY, 10, accuracy: 0.6)
     }
 
+    // A chat above 600 rows is measured near the screen at load. The rest is measured while the list is idle, so a reader who scrolls up
+    // does not reach rows measured under the finger, where the correction that keeps the rows in place is dropped.
+    func testALongChatIsMeasuredAheadOfTheReaderWhileItIsIdle() async throws {
+        let harness = await harness(rows(1...1500))
+        let controller = harness.controller
+        for _ in 0..<40 where controller.measuredRowCount < 1500 { await settle(0.25) }
+        XCTAssertEqual(controller.measuredRowCount, 1500, "every row is measured once the list was idle for a while")
+        let list = try scrollView(harness)
+        XCTAssertEqual(list.contentOffset.y, ChatListHandle.bottomOffset(of: list), accuracy: 1, "measuring ahead did not move the reader")
+    }
+
     // S4: the rows on screen are made again, and never overlap, when the list gets another width or the text another size.
     private final class SizeBox { var size = DynamicTypeSize.large }
 
