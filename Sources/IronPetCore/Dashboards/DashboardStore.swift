@@ -112,7 +112,7 @@ package final class DashboardStore {
     package func reload(force: Bool = false) { reload(force: force, write: nil) }
 
     /// `write` is the dashboard the store just wrote and the agent that wrote it, which the change log records instead of the user.
-    private func reload(force: Bool, write: (id: String, agent: AgentID?)?) {
+    private func reload(force: Bool, write: (id: String, agent: AgentID?, storageOnly: Bool)?) {
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: paths.root.path)) ?? [])
             .filter { DashboardValidator.isID($0) && Self.isDirectory(paths.folder($0)) }.sorted()
         var list = dashboards
@@ -136,8 +136,10 @@ package final class DashboardStore {
         for id in names {
             let stamp = [paths.manifest(id), paths.script(id), paths.storage(id)].map(Self.modificationDate)
             let pending = pendingAuthors.keys.contains(id)
-            guard force || stamps[id] != stamp || pending else { continue }
-            if pending, stamps[id] == stamp, let author = pendingAuthors[id] {
+            // Windows NTFS timestamps tick every ~15.6 ms, so a write right after an earlier one can keep the same stamp.
+            let wroteThis = write?.id == id
+            guard force || wroteThis || stamps[id] != stamp || pending else { continue }
+            if pending, !wroteThis, stamps[id] == stamp, let author = pendingAuthors[id] {
                 retry[id] = author
                 // Only the log missed it: the dashboard itself did not change, so nothing is published.
                 if !force {
@@ -145,7 +147,7 @@ package final class DashboardStore {
                     continue
                 }
             }
-            let storageOnly = stamps[id].map { $0[0] == stamp[0] && $0[1] == stamp[1] } ?? false
+            let storageOnly = wroteThis ? (write?.storageOnly ?? false) : (stamps[id].map { $0[0] == stamp[0] && $0[1] == stamp[1] } ?? false)
             stamps[id] = stamp
             storageCache[id] = nil
             if storageOnly, let current = list.first(where: { $0.id == id }) {
@@ -178,7 +180,7 @@ package final class DashboardStore {
                 if let author = retry[id] { return author }
                 // A folder edited by hand since the failed write is the user's; a missed delete keeps the author of the delete.
                 return names.contains(id) ? nil : self.missedDeletes[id] ?? nil
-            }, write: write)
+            }, write: write.map { ($0.id, $0.agent) })
         }
     }
 
@@ -234,7 +236,7 @@ package final class DashboardStore {
         var manifest = manifest
         if manifest.host == nil { manifest.host = node }
         try write(id: id, manifest: manifest, script: script)
-        reload(force: false, write: (id, agent))
+        reload(force: false, write: (id, agent, false))
         guard let created = dashboard(id) else { throw APIError.failed("the dashboard could not be read back") }
         return created
     }
@@ -249,7 +251,7 @@ package final class DashboardStore {
         if let problem = DashboardValidator.problem(manifest: newManifest, script: newScript) { throw APIError.invalid(problem) }
         logMissed(id)
         try write(id: id, manifest: newManifest, script: newScript)
-        reload(force: false, write: (id, agent))
+        reload(force: false, write: (id, agent, false))
     }
 
     /// Removes the folder, with its storage, and the user's decisions about it.
@@ -260,7 +262,7 @@ package final class DashboardStore {
         try FileManager.default.removeItem(at: paths.folder(id))
         approvals[id] = nil
         try? writeApprovals()
-        reload(force: false, write: (id, agent))
+        reload(force: false, write: (id, agent, false))
     }
 
     /// Logs a change to `id` that the change log missed before the store writes over it, so the new write does not take it over.
@@ -326,16 +328,23 @@ package final class DashboardStore {
         }
         if dashboard(id) != Dashboard(id: id, manifest: decoded, script: script) || manifestData == nil {
             try write(id: id, manifest: decoded, script: script)
+            stamps[id] = nil
         }
         switch record.value("storage") {
         case nil: break
         case let object as [String: Any]:
             let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-            if data != (try? Data(contentsOf: paths.storage(id))) { try data.write(to: paths.storage(id), options: .atomic) }
+            if data != (try? Data(contentsOf: paths.storage(id))) {
+                try data.write(to: paths.storage(id), options: .atomic)
+                stamps[id] = nil
+            }
             storageCache[id] = nil
         default:
             storageCache[id] = nil
-            if FileManager.default.fileExists(atPath: paths.storage(id).path) { try FileManager.default.removeItem(at: paths.storage(id)) }
+            if FileManager.default.fileExists(atPath: paths.storage(id).path) {
+                try FileManager.default.removeItem(at: paths.storage(id))
+                stamps[id] = nil
+            }
         }
     }
 
@@ -386,7 +395,7 @@ package final class DashboardStore {
         logMissed(id)
         try data.write(to: paths.storage(id), options: .atomic)
         storageCache[id] = nil
-        reload(force: false, write: (id, agent))
+        reload(force: false, write: (id, agent, true))
     }
 
     /// Sets the keys in `patch` on the saved state. A key whose value is null is removed. Returns the new state.

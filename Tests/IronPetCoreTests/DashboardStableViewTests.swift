@@ -253,7 +253,10 @@ final class DashboardStableViewTests: XCTestCase {
 
         // A storage.json edited by hand.
         b = 0
-        try Data(#"{"n":3}"#.utf8).write(to: api.store.paths.storage("b"))
+        let storageB = api.store.paths.storage("b")
+        try Data(#"{"n":3}"#.utf8).write(to: storageB)
+        // Windows NTFS mtime ticks every ~15.6 ms, so a same-size write right after setData can keep the same timestamp.
+        try FileManager.default.setAttributes([.modificationDate: Date().addingTimeInterval(1)], ofItemAtPath: storageB.path)
         api.store.reload()
         XCTAssertEqual(a, 0)
         XCTAssertGreaterThan(b, 0)
