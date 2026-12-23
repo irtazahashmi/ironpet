@@ -99,6 +99,9 @@ jobs:
         run: swift build
 
       - name: Unit tests
+        env:
+          # Prints the crashing thread's stack when a test dies with a signal.
+          SWIFT_BACKTRACE: enable=yes,interactive=no
         run: swift test
 
       # A test that crashes the process (a signal, not an assertion) leaves only "unexpected signal code" in the log.
