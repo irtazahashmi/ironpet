@@ -521,7 +521,7 @@ public enum ChatToolSteps {
         }
         let fence = String(repeating: "`", count: longest + 1)
         let needsPadding = text.hasPrefix("`") || text.hasSuffix("`")
-            || (longest > 0 && (text.hasPrefix(" ") || text.hasSuffix(" ")))
+            || (text.hasPrefix(" ") && text.hasSuffix(" ") && text.contains(where: { $0 != " " }))
         return needsPadding ? "\(fence) \(text) \(fence)" : "\(fence)\(text)\(fence)"
     }
 

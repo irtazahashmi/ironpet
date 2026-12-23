@@ -134,6 +134,8 @@ final class ChatTranscriptTests: XCTestCase {
         XCTAssertEqual(ChatToolSteps.inlineCode("echo `date`"), "`` echo `date` ``")
         XCTAssertEqual(String(ChatMarkdown.inline("Ran \(ChatToolSteps.inlineCode("echo `date`"))").characters), "Ran echo `date`")
         XCTAssertEqual(ChatToolSteps.inlineCode("printf ``hi``"), "``` printf ``hi`` ```")
+        XCTAssertEqual(ChatToolSteps.inlineCode(" foo "), "`  foo  `")
+        XCTAssertEqual(String(ChatMarkdown.inline(ChatToolSteps.inlineCode(" foo ")).characters), " foo ")
         let multiline = "Ran `for n in 1 2; do\n  echo $n\ndone`"
         XCTAssertEqual(String(ChatToolSteps.inline(multiline).characters), "Ran for n in 1 2; do\n  echo $n\ndone")
     }

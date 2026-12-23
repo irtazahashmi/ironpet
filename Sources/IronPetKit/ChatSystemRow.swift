@@ -279,6 +279,7 @@ public struct ChatToolStepRow: View {
     @State private var expanded: Bool
     @State private var isTruncated = false
     @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if canImport(AppKit)
     @State private var cursorPushed = false
     #endif
@@ -314,6 +315,10 @@ public struct ChatToolStepRow: View {
                     hovering = inside
                     setCursor(pointing: inside)
                 }
+                .onDisappear {
+                    hovering = false
+                    setCursor(pointing: false)
+                }
                 .accessibilityHint("Shows the full command")
                 #if canImport(AppKit)
                 .help("Show full command")
@@ -327,7 +332,7 @@ public struct ChatToolStepRow: View {
         .padding(.horizontal, 10)
         .padding(.vertical, 6)
         .modifier(OptionalAccessibilityID(stepIdentifier))
-        .onChange(of: expanded) { _, nowExpanded in
+        .onChange(of: isExpanded) { _, nowExpanded in
             if nowExpanded {
                 hovering = false
                 setCursor(pointing: false)
@@ -378,10 +383,16 @@ public struct ChatToolStepRow: View {
                             .rotationEffect(.degrees(90))
                             .foregroundStyle(.secondary)
                             .padding(.top, 2 * scale)
+                            #if os(iOS)
+                            .frame(minWidth: 44, minHeight: 44, alignment: .topTrailing)
+                            #else
                             .frame(width: 20, height: 20, alignment: .topTrailing)
+                            #endif
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
+                    .onHover { setCursor(pointing: $0) }
+                    .onDisappear { setCursor(pointing: false) }
                     .accessibilityLabel("Collapse command")
                     #if canImport(AppKit)
                     .help("Collapse command")
@@ -424,7 +435,11 @@ public struct ChatToolStepRow: View {
     }
 
     private func toggle() {
-        withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
+        if reduceMotion {
+            expanded.toggle()
+        } else {
+            withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
+        }
     }
 
     private func setCursor(pointing: Bool) {
