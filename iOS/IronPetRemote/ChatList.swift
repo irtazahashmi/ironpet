@@ -86,6 +86,8 @@ private final class ChatRowCell: UITableViewCell {
 private final class ChatTableView: UITableView {
     var willLayout: (() -> Void)?
     var didLayout: (() -> Void)?
+    /// Called after a VoiceOver page scroll moved the offset, so the owner can treat it as the reader's own scroll.
+    var didPageScroll: (() -> Void)?
 
     /// A table lists every row in its accessibility tree, built or not: a chat of 300 messages gave XCUI 2296 elements, and one query
     /// took 13 s. The collection view this list replaces listed only the cells it had built (154 elements, 0.08 s), and so does this
@@ -116,6 +118,7 @@ private final class ChatTableView: UITableView {
         }
         guard abs(target - contentOffset.y) > 0.5 else { return false }
         setContentOffset(CGPoint(x: contentOffset.x, y: target), animated: false)
+        didPageScroll?()
         UIAccessibility.post(notification: .pageScrolled, argument: nil)
         return true
     }
@@ -218,6 +221,7 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
         table.register(ChatRowCell.self, forCellReuseIdentifier: "row")
         table.willLayout = { [weak self] in self?.willLayout() }
         table.didLayout = { [weak self] in self?.didLayout() }
+        table.didPageScroll = { [weak self] in self?.measure(userDriven: true) }
         view.addSubview(table)
         NSLayoutConstraint.activate([
             table.topAnchor.constraint(equalTo: view.topAnchor),
@@ -259,7 +263,7 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
             return old != new
         }
         let following = handle.follow.pinned && followsEnd
-        let anchor = (!wasEmpty && !following) ? captureAnchor() : nil
+        let anchor = (!wasEmpty && !following) ? captureAnchor(changed: Set(changed)) : nil
         let visibleBefore = Set(visibleIDs())
         if contextChanged { heights.removeAll() }
         for id in changed { heights[id] = nil }
@@ -479,10 +483,11 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
 
     /// The visible rows that are not the row of an older page, each with its place on screen, in the order `restore` tries them. The
     /// first row that starts on screen comes first, then the row crossing the top edge, then the rest from the top. Nil when none shows.
-    private func captureAnchor() -> [Anchor]? {
+    private func captureAnchor(changed: Set<String> = []) -> [Anchor]? {
         let top = table.contentOffset.y + table.adjustedContentInset.top
         var candidates: [Anchor] = []
         var starting: Int?
+        var crossing: Int?
         for path in (table.indexPathsForVisibleRows ?? []).sorted() where order.indices.contains(path.row) {
             let id = order[path.row]
             guard !movingRows.contains(id) else { continue }
@@ -491,8 +496,12 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
             candidates.append(Anchor(id: id, offset: rect.minY - top))
             // The first row that starts on screen does not move when the row above it changes. The one crossing the top edge does.
             if starting == nil, rect.minY >= top - 0.5 { starting = candidates.count - 1 }
+            if crossing == nil, rect.minY < top - 0.5 { crossing = candidates.count - 1 }
         }
-        if let starting, starting > 0 { candidates.insert(candidates.remove(at: starting), at: 0) }
+        // A row that crosses the top edge and changes in this update (streamed text) grows at its end, so its top is the place to keep.
+        if let crossing, changed.contains(candidates[crossing].id) {
+            if crossing > 0 { candidates.insert(candidates.remove(at: crossing), at: 0) }
+        } else if let starting, starting > 0 { candidates.insert(candidates.remove(at: starting), at: 0) }
         return candidates.isEmpty ? nil : candidates
     }
 
