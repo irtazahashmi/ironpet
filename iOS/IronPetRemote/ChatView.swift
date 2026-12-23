@@ -380,10 +380,10 @@ private struct Transcript: View {
         }
         .onChange(of: contentKey) {
             // A message this phone just sent always jumps to the end. Streamed text follows only while the reader is at the end.
-            let last = model.items.last
-            let readerSent = last?.id != lastItemID && last?.kind == "user" && last?.origin == "ios"
+            let last = model.displayItems.last
+            let sentByReader = ChatModel.readerSent(previousLastID: lastItemID, last: last)
             lastItemID = last?.id
-            handle.follow.contentArrived(readerSent: readerSent)
+            handle.follow.contentArrived(readerSent: sentByReader)
             pinned = handle.follow.pinned
             newBelow = handle.follow.newBelow
             if handle.follow.pinned, !find.isOpen { handle.scrollToEnd() }

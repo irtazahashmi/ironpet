@@ -319,6 +319,13 @@ final class ChatModel: SocketModel {
     /// each one appears once whichever arrives first: the answer to the send or the pushed item.
     var displayItems: [RemoteChatItem] { items + unconfirmed().map(\.item) }
 
+    /// True when the reader just sent a message: the last display item is new and still a local pending copy. The Mac's echo replaces the
+    /// pending id with its own, so it is not new-and-pending, and a message from the Mac or an automation never is.
+    static func readerSent(previousLastID: String?, last: RemoteChatItem?) -> Bool {
+        guard let last else { return false }
+        return last.id != previousLastID && OutgoingMessage.isPending(last.id)
+    }
+
     /// True while a sent message waits for the Mac, so the transcript shows the typing row before the Mac says it is running.
     var awaitingReply: Bool { unconfirmed().contains { !$0.isFailed && !$0.isWaiting } }
 

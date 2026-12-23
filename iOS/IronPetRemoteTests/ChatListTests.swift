@@ -123,6 +123,45 @@ final class ChatListTests: XCTestCase {
         XCTAssertLessThan(list.contentOffset.y, atEnd - 100, "a page scroll up moved the list up")
     }
 
+    // VoiceOver pages up from the end: the list stays where the page scroll put it, and paging down to the end pins again.
+    func testAPageScrollUpFromTheEndLeavesTheEndAndPagingDownPinsAgain() async throws {
+        let harness = await harness(rows(1...150))
+        let list = try scrollView(harness)
+        XCTAssertTrue(harness.handle.follow.pinned)
+        let atEnd = list.contentOffset.y
+        XCTAssertTrue(list.accessibilityScroll(.up))
+        let placed = list.contentOffset.y
+        XCTAssertLessThan(placed, atEnd - 100)
+        XCTAssertFalse(harness.handle.follow.pinned, "paging up unpins at once")
+        await settle(0.6)
+        XCTAssertEqual(list.contentOffset.y, placed, accuracy: 1, "the next layout leaves the list where the page scroll put it")
+        XCTAssertFalse(harness.handle.follow.pinned)
+        for _ in 0..<5 where list.accessibilityScroll(.down) { await settle(0.3) }
+        XCTAssertEqual(list.contentOffset.y, ChatListHandle.bottomOffset(of: list), accuracy: 1.5)
+        XCTAssertTrue(harness.handle.follow.pinned, "paging down to the end pins again")
+    }
+
+    // Text streaming into a reply that crosses the top edge keeps the reply's top in place, with or without a row below it.
+    func testAReplyThatGrowsUnderTheReaderKeepsItsTopWithAndWithoutARowBelow() async throws {
+        for below in [true, false] {
+            var all = rows(1...29) + [TestRow(id: "r30", text: "tall" + String(repeating: "x", count: 41))]
+            if below { all.append(TestRow(id: "r99", text: "Queued")) }
+            let harness = await harness(all)
+            let list = try scrollView(harness)
+            list.contentOffset.y -= 60
+            harness.handle.follow.leftTheEnd()
+            await settle(0.4)
+            let top = try XCTUnwrap(harness.model.frames["r30"]).minY
+            XCTAssertLessThan(top, 100, "the reply crosses the top edge (below row: \(below))")
+            for chunk in 1...3 {
+                harness.model.rows[29].text = "tall" + String(repeating: "x", count: 41 + 3 * chunk)
+                await settle(0.3)
+                let now = try XCTUnwrap(harness.model.frames["r30"]).minY
+                XCTAssertEqual(now, top, accuracy: 1, "the reply's top stays after chunk \(chunk) (below row: \(below))")
+            }
+        }
+    }
+
     // S9: the list follows the end while a reply streams, and stops when the reader scrolls up.
     func testTheListFollowsTheEndWhileAReplyStreamsAndStopsWhenTheReaderScrollsUp() async throws {
         let harness = await harness(rows(1...30))
