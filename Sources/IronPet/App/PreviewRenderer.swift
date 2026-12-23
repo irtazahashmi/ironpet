@@ -2220,7 +2220,7 @@ enum PreviewRenderer {
         ConfigStore.shared.usePreview(config)
     }
 
-    /// The reply hotkey's overlay: the animation on a message field (and the mark without a frame) and a message, in both appearances.
+    /// Tool call rows in chat: running header, short row, collapsed long command, and expanded single-line and multiline commands.
     private static func renderToolStepRows(to dir: URL) {
         let short = "Ran `npm test`"
         let long = #"Ran `gh issue list --repo irtazahashmi/ironpet --state open --limit 50 --json number,title,assignees | jq -r '.[] | "\(.number)\t\(.title)"'`"#
@@ -2268,6 +2268,7 @@ enum PreviewRenderer {
         }
     }
 
+    /// The reply hotkey's overlay: the animation on a message field (and the mark without a frame) and a message, in both appearances.
     private static func renderReplyDraft(to dir: URL) {
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             let backdrop = scheme == .dark ? Color(white: 0.12) : Color(white: 0.94)
