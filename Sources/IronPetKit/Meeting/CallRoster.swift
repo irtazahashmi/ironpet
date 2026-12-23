@@ -4,7 +4,11 @@ import Foundation
 /// Only roles that can carry a participant tile or a control are given a description, so no other text reaches the parser.
 package struct CallNode: Equatable {
     package init(role: String, identifier: String? = nil, description: String? = nil, x: Double = 0, y: Double = 0,
-                 width: Double = 0, height: Double = 0, children: [CallNode] = []) {
+                 width: Double = 0, height: Double = 0, children: [CallNode] = [], title: String? = nil, value: String? = nil,
+                 domClasses: [String] = []) {
+        self.title = title
+        self.value = value
+        self.domClasses = domClasses
         self.role = role
         self.identifier = identifier
         self.description = description
@@ -24,6 +28,12 @@ package struct CallNode: Equatable {
     package var width: Double
     package var height: Double
     package var children: [CallNode]
+    /// `AXTitle`, kept only for the controls and tiles a parser asks for.
+    package var title: String?
+    /// `AXValue`, kept only for a tile's name label, and only when the tile's title does not give the name.
+    package var value: String?
+    /// The web page's CSS classes for the element (`AXDOMClassList`), kept only for the groups inside a tile.
+    package var domClasses: [String]
 
     package var frame: CallFrame { CallFrame(x: x, y: y, width: width, height: height) }
 }
@@ -61,11 +71,16 @@ package struct CallTile: Equatable {
 /// What one read of a call window shows: the participant tiles and who the local user is.
 /// The roster keeps names, microphone state and tile sizes, and nothing else from the window.
 package struct CallRoster: Equatable {
-    package init(tiles: [CallTile], localName: String?, windowFrame: CallFrame? = nil) {
+    package init(tiles: [CallTile], localName: String?, windowFrame: CallFrame? = nil, markedSpeakers: [String]? = nil) {
         self.tiles = tiles
         self.localName = localName
         self.windowFrame = windowFrame
+        self.markedSpeakers = markedSpeakers
     }
+
+    /// The names of the tiles the app marks as speaking, for an app that marks the speaker in its window (Teams). Nil for an app
+    /// that does not, where the speaker is worked out from tile size, microphone state and a frame check.
+    package var markedSpeakers: [String]?
 
     package var tiles: [CallTile]
     /// The name the app shows for the user of this Mac. Nil when the window does not say.
@@ -93,6 +108,11 @@ package struct CallRoster: Equatable {
     /// A framed tile wins over the single-unmuted rule. Without one, or with one that names the local user or no known tile, the
     /// single-unmuted rule applies.
     package func activeSpeaker(framed: String?) -> String? {
+        if let marked = markedSpeakers {
+            // One marked person who is not the user. Two different people marked, or none, name no one.
+            guard let local = localName, !tiles.isEmpty, Set(marked).count == 1, let name = marked.first, name != local else { return nil }
+            return name
+        }
         guard let local = localName, !tiles.isEmpty else { return nil }
         var others = tiles
         var large: CallTile?
