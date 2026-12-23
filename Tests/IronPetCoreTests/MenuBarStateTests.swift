@@ -49,6 +49,12 @@ final class MenuBarStateTests: XCTestCase {
         let desktopWorking = MenuBarState.make(petName: "Ghost", mood: .idle, badge: 0, desktopActive: true)
         XCTAssertEqual(desktopWorking.activity, .working)
         XCTAssertEqual(desktopWorking.accessibilityLabel, "Ghost — Working")
+
+        let workingSessions = MenuBarState.make(petName: "Ghost", mood: .working, badge: 2)
+        XCTAssertEqual(workingSessions.activity, .working)
+        XCTAssertEqual(workingSessions.attentionCount, 0)
+        XCTAssertEqual(workingSessions.badgeText, "")
+        XCTAssertEqual(workingSessions.accessibilityLabel, "Ghost — Working")
     }
 
     func testInboxCountPromotesIdleToNeedsAttentionAndCapsAt99Plus() {
@@ -56,7 +62,7 @@ final class MenuBarStateTests: XCTestCase {
         XCTAssertEqual(inbox.activity, .needsAttention)
         XCTAssertEqual(inbox.badgeText, "4")
 
-        let huge = MenuBarState.make(petName: "", mood: .idle, badge: 60, inboxCount: 55)
+        let huge = MenuBarState.make(petName: "", mood: .needsInput, badge: 60, inboxCount: 55)
         XCTAssertEqual(huge.badgeText, "99+")
         XCTAssertEqual(huge.accessibilityLabel, "IronPet — 115 items need attention")
     }

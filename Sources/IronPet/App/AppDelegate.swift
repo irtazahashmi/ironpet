@@ -2755,7 +2755,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         config.update { $0.window.showPet.toggle() }
     }
 
-    @objc private func menuBarOpenChat(_ sender: Any?) { toggleChat() }
+    @objc private func menuBarOpenChat(_ sender: Any?) { showChat() }
     @objc private func menuBarOpenAgentChat(_ sender: NSMenuItem) {
         guard let id = sender.representedObject as? String else { return }
         openAgentChat(id)
@@ -2798,7 +2798,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if cfg.integrations.trackAgents {
             menu.addItem(item("Agents", action: #selector(menuBarOpenAgents(_:))))
         }
-        let alertCount = signals.summary?.count ?? 0
+        let alertCount = signals.signals.count
         menu.addItem(item(alertCount > 0 ? "Alerts (\(alertCount))" : "Alerts", action: #selector(menuBarOpenAlerts(_:))))
         if let dashboards = api?.dashboards.list(), !dashboards.isEmpty {
             let dashItem = NSMenuItem(title: "Dashboards", action: nil, keyEquivalent: "")

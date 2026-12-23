@@ -55,7 +55,8 @@ package struct MenuBarState: Equatable, Sendable {
         desktopActive: Bool = false,
         meetingRecording: Bool = false
     ) -> MenuBarState {
-        let totalAttention = max(0, badge) + max(0, inboxCount)
+        let moodAttention = [.needsInput, .failed, .done].contains(mood) ? max(0, badge) : 0
+        let totalAttention = moodAttention + max(0, inboxCount)
         let activity: Activity
         if meetingRecording {
             activity = .recording
