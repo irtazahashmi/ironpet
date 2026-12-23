@@ -170,6 +170,7 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
     private let sizing = UIHostingController(rootView: AnyView(EmptyView()))
     private var measuredWidth: CGFloat = 0
     private var measuring = false
+    private var aheadScheduled = false
     private var settingUp = false
     private var pendingFits: Set<Double> = []
     private var published = TranscriptFollowState()
@@ -471,6 +472,57 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
             }
             if let anchor { restore(anchor) }
         }
+        scheduleMeasuringAhead()
+    }
+
+    /// Rows per run-loop turn that `measureAhead` measures, about 30 ms.
+    private static var aheadBatch: Int { 30 }
+
+    /// A chat above `measureAllUpTo` rows is measured only near the screen, so a reader who scrolls up reaches rows nobody measured. Their
+    /// heights come in while the finger drags, the offset correction that keeps the rows in place is dropped on the next touch move, and the
+    /// content jumps. So while the list is idle the rest of the rows are measured too, a batch per run-loop turn, nearest the reader first.
+    /// The corrections land while nothing moves the list, and a reader who drags finds the rows measured.
+    private func scheduleMeasuringAhead() {
+        guard order.count > Self.measureAllUpTo, !aheadScheduled, unmeasuredRowsRemain else { return }
+        aheadScheduled = true
+        DispatchQueue.main.async { [weak self] in self?.measureAhead() }
+    }
+
+    private var unmeasuredRowsRemain: Bool { heights.count < order.count }
+
+    private var touchMovesList: Bool { table.isTracking || table.isDragging || table.isDecelerating }
+
+    private func measureAhead() {
+        aheadScheduled = false
+        // A touch, a drag or a coast stops it. A touch that ends without a drag calls no delegate method, so it looks again shortly.
+        if touchMovesList, unmeasuredRowsRemain, !aheadScheduled {
+            aheadScheduled = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.measureAhead() }
+            return
+        }
+        guard !measuring, !settingUp, table.window != nil, table.bounds.width > 0, abs(contentWidth - measuredWidth) <= 0.5 else { return }
+        let topRow = table.indexPathsForVisibleRows?.map(\.row).min() ?? max(order.count - 1, 0)
+        var batch: [String] = []
+        var distance = 0
+        while batch.count < Self.aheadBatch, distance < order.count {
+            // Nearest first, above the reader before below on a tie, since the reader scrolls up.
+            for row in [topRow - distance, topRow + distance] where order.indices.contains(row) && heights[order[row]] == nil && batch.count < Self.aheadBatch {
+                batch.append(order[row])
+            }
+            distance += 1
+        }
+        guard !batch.isEmpty else { return }
+        measuring = true
+        defer { measuring = false }
+        let width = contentWidth
+        for id in batch { heights[id] = measure(id, width: width) }
+        let anchor = captureAnchor()
+        UIView.performWithoutAnimation {
+            table.beginUpdates()
+            table.endUpdates()
+        }
+        if let anchor { restore(anchor) }
+        scheduleMeasuringAhead()
     }
 
     // MARK: Keeping the reader's place
@@ -628,9 +680,17 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
         DispatchQueue.main.async { [weak self] in self?.onFollowChange(state) }
     }
 
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { scheduleFit(after: [0.3]) }
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        scheduleFit(after: [0.3])
+        scheduleMeasuringAhead()
+    }
 
-    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) { if !willDecelerate { scheduleFit(after: [0.3]) } }
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) {
+        if !willDecelerate {
+            scheduleFit(after: [0.3])
+            scheduleMeasuringAhead()
+        }
+    }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
         // Only the reader's own scrolling takes the list off the end. The list moves itself too, to the end, to a match and to the
@@ -646,6 +706,9 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
         frame.size.height -= Self.gap
         return frame
     }
+
+    /// How many rows have a measured height, for tests.
+    var measuredRowCount: Int { heights.count }
 
     /// Every built row's frame, for tests.
     func builtFrames() -> [String: CGRect] {
