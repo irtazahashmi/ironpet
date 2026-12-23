@@ -45,6 +45,7 @@ final class ChatFileLinksUITests: XCTestCase {
             RemoteChatItem(id: "m-2", kind: "assistant", date: Date(), text: "/Users/dev/demo-app/src/auth/login.ts:42 is where it fails."),
             RemoteChatItem(id: "m-6", kind: "assistant", date: Date(), text: "/Users/dev/demo-app/docs/guide.pdf is the guide."),
             RemoteChatItem(id: "m-7", kind: "assistant", date: Date(), text: "/Users/dev/demo-app/README.md is the readme."),
+            RemoteChatItem(id: "m-10", kind: "assistant", date: Date(), text: "[Screen 1](/Users/dev/demo-app/screen-1.png) is the design."),
         ]
         if video {
             server.chat.items += [
@@ -62,6 +63,11 @@ final class ChatFileLinksUITests: XCTestCase {
         }
         server.setFilePreview(pdf, path: "/Users/dev/demo-app/docs/guide.pdf", contentType: "application/pdf")
         server.setFilePreview(Data("# Readme title\n\n- first item\n- second item\n\nSee [the site](https://example.com).\n\n```swift\nlet x = 1\n```\n".utf8), path: "/Users/dev/demo-app/README.md")
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 64, height: 64)).pngData { context in
+            UIColor.systemTeal.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 64, height: 64))
+        }
+        server.setFilePreview(png, path: "/Users/dev/demo-app/screen-1.png", contentType: "image/png")
         if let clip = try? Self.makeMP4(seconds: 3) { server.setFilePreview(clip, path: "/Users/dev/demo-app/demo.mp4", contentType: "video/mp4") }
         // Bytes that are not a video: the Mac sends them as one, and the player fails to open them.
         server.setFilePreview(Data(repeating: 7, count: 4096), path: "/Users/dev/demo-app/broken.mp4", contentType: "video/mp4")
@@ -103,6 +109,13 @@ final class ChatFileLinksUITests: XCTestCase {
         attach("file-8-markdown-source")
         toggle.tap()
         XCTAssertTrue(app.staticTexts["Readme title"].appears(timeout: 5))
+        app.buttons["file-preview-done"].tap()
+
+        // A named link to a file opens the same preview as a bare path.
+        tapPath(in: "m-10", "Screen 1")
+        XCTAssertTrue(app.images["file-preview-image"].appears(timeout: 10) || app.otherElements["file-preview-image"].appears(timeout: 5))
+        XCTAssertTrue(server.previewRequests.contains("/Users/dev/demo-app/screen-1.png"), "\(server.previewRequests)")
+        attach("file-10-named-link")
     }
 
     /// A small H.264 clip of a colour that changes each frame, so the player has something to show.
