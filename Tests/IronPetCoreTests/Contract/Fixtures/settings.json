@@ -264,6 +264,7 @@
             "appearance" : "system",
             "autoHide" : false,
             "keepOnTop" : true,
+            "showPet" : true,
             "sidebarCollapsed" : false,
             "textSize" : "medium"
           }
@@ -537,6 +538,7 @@
             "appearance" : "system",
             "autoHide" : false,
             "keepOnTop" : true,
+            "showPet" : true,
             "sidebarCollapsed" : false,
             "textSize" : "medium"
           }
@@ -807,6 +809,7 @@
             "appearance" : "system",
             "autoHide" : false,
             "keepOnTop" : true,
+            "showPet" : true,
             "sidebarCollapsed" : false,
             "textSize" : "medium"
           }
