@@ -1713,26 +1713,22 @@ private struct ToolSteps: View {
     }
 
     var body: some View {
-        ChatSystemRow(expanded: expanded, scale: textScale, label: Text(LocalizedStringKey(headerText)),
+        ChatSystemRow(expanded: expanded, scale: textScale, label: Text(ChatMarkdown.inline(headerText)),
                       toggle: { withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() } },
                       icon: { ChatToolRunIcon(ChatToolSteps.state(steps.map { ($0.summary, $0.ok) })) },
                       detail: {
             ChatStepList(count: steps.count) { index in
                 let step = steps[index]
-                HStack(spacing: 6) {
-                    ChatStepIcon(step.ok)
-                    stepText(step)
-                        .lineLimit(1).truncationMode(.middle)
-                        .textSelection(.enabled)
-                    Spacer(minLength: 0)
-                    if let label = step.ranOn {
-                        Text(label).lineLimit(1).foregroundStyle(.tertiary)
-                    }
-                }
-                .scaledFont(11.5)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 6)
+                let hasCurrentMatch = finds.first(where: { $0.0 == step.id })?.1.current != nil
+                ChatToolStepRow(
+                    ok: step.ok,
+                    preview: stepText(step, singleLine: true),
+                    full: stepText(step, singleLine: false),
+                    hasNewlines: step.summary.contains(where: \.isNewline),
+                    ranOn: step.ranOn,
+                    scale: textScale,
+                    forceExpanded: hasCurrentMatch
+                )
             }
         })
         .help(expanded ? "Hide steps" : "Show steps")
@@ -1749,9 +1745,11 @@ private struct ToolSteps: View {
         }
     }
 
-    private func stepText(_ step: (id: UUID, summary: String, ok: Bool?, ranOn: String?)) -> Text {
-        guard let find = finds.first(where: { $0.0 == step.id })?.1 else { return Text(LocalizedStringKey(step.summary)) }
-        return ChatFind.text(ChatMarkdown.inlineWithPathLinks(step.summary), segment: 0, find: find)
+    private func stepText(_ step: (id: UUID, summary: String, ok: Bool?, ranOn: String?), singleLine: Bool) -> Text {
+        let source = singleLine ? ChatToolSteps.singleLine(step.summary) : step.summary
+        let rendered = ChatToolSteps.inline(source)
+        guard let find = finds.first(where: { $0.0 == step.id })?.1 else { return Text(rendered) }
+        return ChatFind.text(FilePathLinks.link(rendered), segment: 0, find: find)
     }
 
     /// The running step while one is in flight, otherwise a count per kind of step.

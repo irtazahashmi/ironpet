@@ -142,6 +142,15 @@ final class ApprovalRulesTests: XCTestCase {
 
     func testToolSummaries() {
         XCTAssertEqual(shell("npm test").summary, "Ran `npm test`")
+        XCTAssertEqual(shell("   \n  ").summary, "Ran `a command`")
+        let long = #"gh issue list --repo irtazahashmi/ironpet --state open --limit 50 --json number,title,assignees | jq -r '.[] | "\(.number)\t\(.title)"'"#
+        XCTAssertGreaterThan(long.count, 120)
+        XCTAssertEqual(shell(long).summary, "Ran `\(long)`")
+        let multiline = "for n in 1150 1148; do\n  gh issue edit $n --remove-label on-hold\ndone"
+        XCTAssertEqual(shell(multiline).summary, "Ran `\(multiline)`")
+        XCTAssertEqual(shell("echo `date`").summary, "Ran `` echo `date` ``")
+        let huge = String(repeating: "x", count: ACPToolCall.maxCommandSummaryCharacters + 50)
+        XCTAssertEqual(shell(huge).summary, "Ran `\(String(repeating: "x", count: ACPToolCall.maxCommandSummaryCharacters))…`")
         XCTAssertEqual(ACPToolCall(id: "1", title: "", kind: "read", paths: ["/a/b/c.ts"]).summary, "Read c.ts")
         XCTAssertEqual(ACPToolCall(id: "1", title: "", kind: "edit", paths: ["/a/b/c.ts"]).summary, "Edited c.ts")
         XCTAssertEqual(ACPToolCall(id: "1", title: "Do the thing", kind: "other").summary, "Do the thing")

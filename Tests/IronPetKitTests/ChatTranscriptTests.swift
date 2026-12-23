@@ -126,6 +126,18 @@ final class ChatTranscriptTests: XCTestCase {
         XCTAssertEqual(ChatToolSteps.state([tool("1", "Ran `a`", ok: false)]), .failed)
     }
 
+    func testSingleLineAndInlineCodePreserveCommands() {
+        XCTAssertEqual(ChatToolSteps.singleLine("Ran `echo a\necho b\r\necho c`"), "Ran `echo a echo b echo c`")
+        XCTAssertEqual(ChatToolSteps.header([tool("1", "Ran `for n in 1 2; do\n  echo $n\ndone`", ok: nil)], expanded: false),
+                       "Ran `for n in 1 2; do   echo $n done`")
+        XCTAssertEqual(ChatToolSteps.inlineCode("npm test"), "`npm test`")
+        XCTAssertEqual(ChatToolSteps.inlineCode("echo `date`"), "`` echo `date` ``")
+        XCTAssertEqual(String(ChatMarkdown.inline("Ran \(ChatToolSteps.inlineCode("echo `date`"))").characters), "Ran echo `date`")
+        XCTAssertEqual(ChatToolSteps.inlineCode("printf ``hi``"), "``` printf ``hi`` ```")
+        let multiline = "Ran `for n in 1 2; do\n  echo $n\ndone`"
+        XCTAssertEqual(String(ChatToolSteps.inline(multiline).characters), "Ran for n in 1 2; do\n  echo $n\ndone")
+    }
+
     // MARK: Notices and wire
 
     func testANoticeSplitsIntoLabelAndDetail() {

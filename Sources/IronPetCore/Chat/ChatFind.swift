@@ -54,7 +54,7 @@ package enum ChatFind {
 
     /// A tool summary as drawn: its inline markdown without the markers.
     package static func displayed(_ markdown: String) -> String {
-        String(ChatMarkdown.inline(markdown).characters)
+        String(ChatToolSteps.inline(markdown).characters)
     }
 
     /// Every match across the transcript in reading order.

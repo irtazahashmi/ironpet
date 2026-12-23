@@ -1997,11 +1997,12 @@ package final class ChatSession {
     }
 
     private static func presentTense(_ summary: String) -> String {
+        let line = ChatToolSteps.singleLine(summary)
         for (past, present) in [("Ran ", "Running "), ("Edited ", "Editing "), ("Read ", "Reading "),
-                                ("Deleted ", "Deleting "), ("Searched ", "Searching ")] where summary.hasPrefix(past) {
-            return present + summary.dropFirst(past.count)
+                                ("Deleted ", "Deleting "), ("Searched ", "Searching ")] where line.hasPrefix(past) {
+            return present + line.dropFirst(past.count)
         }
-        return summary
+        return line
     }
 
     private func ask(title: String, detail: String, options: [PermissionOption] = [], respond: @escaping (ApprovalDecision) -> Void) {

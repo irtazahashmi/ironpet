@@ -46,6 +46,11 @@ enum PreviewRenderer {
             renderReplyDraft(to: dir)
             return
         }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1,
+           arguments[onlyIndex + 1] == "tool-steps" {
+            renderToolStepRows(to: dir)
+            return
+        }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "speakers" {
             var on = config
             on.meetings.recogniseSpeakers = true
@@ -169,6 +174,7 @@ enum PreviewRenderer {
         renderSeveralAgents(to: dir, spriteA: sprite, spriteB: spriteB)
         renderSessionDevices(to: dir)
         renderReplyDraft(to: dir)
+        renderToolStepRows(to: dir)
         renderWeeklyReview(to: dir, config: config)
         for (file, preview) in [("chat", ChatSession.Preview.done), ("chat-approval", .approval), ("chat-markdown", .markdown), ("chat-form", .form), ("chat-rows", .rows)] {
             let session = ChatSession(restore: false)
@@ -2215,6 +2221,53 @@ enum PreviewRenderer {
     }
 
     /// The reply hotkey's overlay: the animation on a message field (and the mark without a frame) and a message, in both appearances.
+    private static func renderToolStepRows(to dir: URL) {
+        let short = "Ran `npm test`"
+        let long = #"Ran `gh issue list --repo irtazahashmi/ironpet --state open --limit 50 --json number,title,assignees | jq -r '.[] | "\(.number)\t\(.title)"'`"#
+        let multiline = """
+            Ran `for n in 1150 1148 1145; do
+              gh issue edit $n --remove-label on-hold >/dev/null && echo "updated $n"
+            done`
+            """
+        let samples: [(ok: Bool?, text: String, expanded: Bool, ranOn: String?)] = [
+            (true, short, false, nil),
+            (true, long, false, nil),
+            (true, long, true, nil),
+            (true, multiline, true, "Ran on Mac Studio"),
+        ]
+        for (suffix, scheme) in [("-dark", ColorScheme.dark), ("-light", .light)] {
+            let view = VStack(alignment: .leading, spacing: 14) {
+                ChatSystemRow(expanded: false, scale: 1,
+                              label: Text(ChatMarkdown.inline(ChatToolSteps.singleLine(long))),
+                              toggle: {},
+                              icon: { ChatToolRunIcon(.running) },
+                              detail: { EmptyView() })
+                ChatSystemRow(expanded: true, scale: 1,
+                              label: Text("Ran 4 commands"),
+                              toggle: {},
+                              icon: { ChatToolRunIcon(.done) },
+                              detail: {
+                    ChatStepList(count: samples.count) { index in
+                        let sample = samples[index]
+                        ChatToolStepRow(
+                            ok: sample.ok,
+                            preview: Text(ChatToolSteps.inline(ChatToolSteps.singleLine(sample.text))),
+                            full: Text(ChatToolSteps.inline(sample.text)),
+                            hasNewlines: sample.text.contains(where: \.isNewline),
+                            ranOn: sample.ranOn,
+                            scale: 1,
+                            initialExpanded: sample.expanded
+                        )
+                    }
+                })
+            }
+            .padding(16)
+            .frame(width: 440, alignment: .leading)
+            .panel()
+            render(view, to: dir, "chat-tool-steps" + suffix, scheme: scheme)
+        }
+    }
+
     private static func renderReplyDraft(to dir: URL) {
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             let backdrop = scheme == .dark ? Color(white: 0.12) : Color(white: 0.94)
