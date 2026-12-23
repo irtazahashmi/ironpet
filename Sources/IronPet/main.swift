@@ -78,5 +78,6 @@ case .running(let pid):
 let app = NSApplication.shared
 let delegate = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegate
-app.setActivationPolicy(.regular)
+let showPet = MainActor.assumeIsolated { ConfigStore.shared.config.window.showPet }
+app.setActivationPolicy(showPet ? .regular : .accessory)
 app.run()

@@ -456,8 +456,11 @@ private struct GeneralSettings: View {
                 PermissionStatusLines(model: model, page: .general)
                 Toggle("Auto-hide chat when not in focus", isOn: Binding(
                     get: { store.config.window.autoHide }, set: { on in store.update { $0.window.autoHide = on } }))
+                Toggle("Show pet on screen", isOn: Binding(
+                    get: { store.config.window.showPet }, set: { on in store.update { $0.window.showPet = on } }))
                 Toggle("Keep pet always on top", isOn: Binding(
                     get: { store.config.window.keepOnTop }, set: { on in store.update { $0.window.keepOnTop = on } }))
+                    .disabled(!store.config.window.showPet)
             }
             if let updates = model.updates { UpdatesSection(updates: updates) }
             Section {

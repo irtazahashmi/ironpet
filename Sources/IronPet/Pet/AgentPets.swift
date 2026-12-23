@@ -19,6 +19,7 @@ final class AgentPets {
     private let make: (PetSlot, ChatSession, ChatViewModel) -> PetController
     private let events: APIEventBus
     private(set) var pets: [String: Pet] = [:]
+    private var petsVisible = true
     private var tokens: [ChangeToken] = []
     private var syncPending = false
     /// Called after the pets on screen changed, so the app can move the active highlight.
@@ -85,9 +86,21 @@ final class AgentPets {
             let controller = make(slot, session, model)
             controller.agentName = slot.name
             pets[slot.agentID] = Pet(controller: controller, chat: model, session: session, slot: slot)
-            controller.show()
+            if petsVisible { controller.show() }
         }
         onChanged?()
+    }
+
+    /// Shows or hides every extra agent's pet window without closing its chat or losing its saved origin.
+    func setVisible(_ visible: Bool) {
+        petsVisible = visible
+        for pet in pets.values {
+            if visible {
+                pet.controller.show()
+            } else {
+                pet.controller.hide()
+            }
+        }
     }
 
     private func remove(_ id: String) {

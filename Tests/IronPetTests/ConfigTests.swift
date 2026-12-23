@@ -632,4 +632,20 @@ extension ConfigTests {
         XCTAssertNil(clean.pet.origin)
         XCTAssertEqual(clean.pet.agentOrigins, ["ok": Config.Point(x: 3, y: 4)])
     }
+
+    func testWindowShowPetDefaultAndDecode() throws {
+        XCTAssertTrue(Config().window.showPet)
+
+        try write(#"{"window":{"showPet":false}}"#)
+        let (loaded, error) = Config.load(from: file)
+        XCTAssertNil(error)
+        XCTAssertFalse(loaded.window.showPet)
+        XCTAssertTrue(loaded.window.keepOnTop)
+
+        try write(#"{"window":{"autoHide":true}}"#)
+        let (partial, partialError) = Config.load(from: file)
+        XCTAssertNil(partialError)
+        XCTAssertTrue(partial.window.showPet)
+        XCTAssertTrue(partial.window.autoHide)
+    }
 }

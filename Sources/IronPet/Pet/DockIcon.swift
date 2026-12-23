@@ -81,10 +81,10 @@ final class DockIconController {
         self.set = set
     }
 
-    /// Renders and sets the icon for `sprite`. The same value as last time does nothing.
-    func update(sprite: String?) {
+    /// Renders and sets the icon for `sprite`. The same value as last time does nothing unless `force` is true.
+    func update(sprite: String?, force: Bool = false) {
         let key = sprite?.isEmpty == true ? nil : sprite
-        if let applied, applied == key { return }
+        if !force, let applied, applied == key { return }
         applied = .some(key)
         set(load(key))
     }
