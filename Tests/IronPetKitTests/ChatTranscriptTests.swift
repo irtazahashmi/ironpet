@@ -108,7 +108,7 @@ final class ChatTranscriptTests: XCTestCase {
                      RemoteChatItem(id: "a", kind: "assistant", text: "done"), tool("t3", "Ran `pwd`", ok: nil)]
         let groups = RemoteTranscriptGroup.make(items)
         XCTAssertEqual(groups.map(\.id), ["u", "t1", "a", "t3"])
-        guard case .tools(let steps) = groups[1] else { return XCTFail("a run of tools") }
+        guard case .tools(let steps, _) = groups[1] else { return XCTFail("a run of tools") }
         XCTAssertEqual(steps.map(\.id), ["t1", "t2"])
     }
 
@@ -197,7 +197,22 @@ final class RemoteTranscriptGrouperTests: XCTestCase {
     }
 
     private func check(_ grouper: inout RemoteTranscriptGrouper, _ items: [RemoteChatItem], file: StaticString = #filePath, line: UInt = #line) {
-        XCTAssertEqual(grouper.update(items), RemoteTranscriptGroup.make(items), file: file, line: line)
+        let groups = grouper.update(items)
+        let expected = RemoteTranscriptGroup.make(items)
+        // The same groups of the same items. A run of tool steps may keep the id of the run it grew from.
+        func shape(_ groups: [RemoteTranscriptGroup]) -> [[RemoteChatItem]] {
+            groups.map { group in
+                switch group {
+                case .item(let item): return [item]
+                case .tools(let steps, _): return steps
+                }
+            }
+        }
+        XCTAssertEqual(shape(groups), shape(expected), file: file, line: line)
+        XCTAssertEqual(Set(groups.map(\.id)).count, groups.count, "every group has its own id", file: file, line: line)
+        for (group, made) in zip(groups, expected) {
+            if case .item = group { XCTAssertEqual(group.id, made.id, file: file, line: line) }
+        }
     }
 
     func testAStreamedReplyRegroupsOnlyTheEnd() {
@@ -231,8 +246,22 @@ final class RemoteTranscriptGrouperTests: XCTestCase {
         check(&grouper, newer)
         check(&grouper, older + newer)
         XCTAssertEqual(grouper.groups.count, 3)
+        // The run of items 4 and 5 grew at its front, and keeps the id it had, so a row that was expanded stays expanded.
+        XCTAssertEqual(grouper.groups[1].id, "i4")
+        guard case .tools(let steps, _) = grouper.groups[1] else { return XCTFail("a run of tools") }
+        XCTAssertEqual(steps.map(\.id), ["i2", "i3", "i4", "i5"])
         check(&grouper, older + newer + [item(7, "tool")])
         check(&grouper, older + newer + [item(7, "tool"), item(8, "tool")])
+    }
+
+    func testARunThatSplitsGivesItsIdToOnePartOnly() {
+        var grouper = RemoteTranscriptGrouper()
+        let items = [item(1, "user"), item(2, "tool"), item(3, "tool"), item(4, "tool"), item(5, "assistant")]
+        check(&grouper, items)
+        var edited = items
+        edited[2].kind = "assistant"
+        check(&grouper, edited)
+        XCTAssertEqual(grouper.groups.count, 5)
     }
 
     func testAnEditInTheMiddleAndAReplacementMatchTheFullGrouping() {

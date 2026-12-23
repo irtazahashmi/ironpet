@@ -175,6 +175,80 @@ final class ChatListTests: XCTestCase {
         }
     }
 
+    // S6 of #1171: when the row the list keeps in place leaves the list in an update, the next visible row takes over.
+    func testTheNextVisibleRowKeepsItsPlaceWhenTheAnchorRowGoesAway() async throws {
+        let harness = await harness(rows(1...400))
+        harness.handle.scroll(toRow: "r200")
+        await settle(0.6)
+        let before = visible(harness)
+        XCTAssertGreaterThan(before.count, 5)
+        let watched = before[3]
+        // The rows at the top of the screen get other ids, and 30 rows go in above them.
+        var next = harness.model.rows
+        for entry in before.prefix(3) {
+            let index = try XCTUnwrap(next.firstIndex { $0.id == entry.id })
+            next[index] = TestRow(id: "rx\(entry.id)", text: next[index].text)
+        }
+        harness.model.rows = (1...30).map { TestRow(id: "p\($0)", text: "Older \($0)") } + next
+        await settle(0.6)
+        let after = try XCTUnwrap(harness.model.frames[watched.id])
+        XCTAssertEqual(after.minY, watched.frame.minY, accuracy: 1, "\(watched.id) stays where the reader sees it")
+    }
+
+    // S1 of #1171: an older page whose last step joins the first loaded row, a folded run of tool steps, moves nothing on screen and
+    // loads once.
+    enum GroupRow: Identifiable, Equatable {
+        case older
+        case group(RemoteTranscriptGroup)
+        var id: String {
+            switch self {
+            case .older: return "older"
+            case .group(let group): return group.id
+            }
+        }
+    }
+
+    func testAnOlderPageThatJoinsAFoldedToolRunKeepsTheMessageOnScreen() async throws {
+        func item(_ number: Int) -> RemoteChatItem {
+            RemoteChatItem(id: "i\(number)", kind: [50, 51].contains(number) ? "tool" : "user", date: Date(), text: "Message \(number)")
+        }
+        var grouper = RemoteTranscriptGrouper()
+        func rows(_ range: ClosedRange<Int>) -> [GroupRow] { [.older] + grouper.update(range.map(item)).map(GroupRow.group) }
+        func cell(_ row: GroupRow) -> AnyView {
+            switch row {
+            case .older: return AnyView(Color.clear.frame(height: 40))
+            case .group(.tools): return AnyView(Color.gray.frame(height: 36))
+            case .group(.item): return AnyView(Color.blue.frame(height: 90))
+            }
+        }
+        let handle = ChatListHandle()
+        let controller = ChatListController<GroupRow, AnyView>(handle: handle)
+        controller.movingRows = ["older"]
+        var shown: [String] = []
+        controller.onWillShow = { shown.append($0) }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        controller.safeInsets = UIEdgeInsets(top: 100, left: 0, bottom: 120, right: 0)
+        func push(_ rows: [GroupRow]) {
+            controller.update(rows: rows, context: 0, environment: EnvironmentValues(), content: cell)
+            controller.view.layoutIfNeeded()
+        }
+        push(rows(51...100))
+        await settle()
+        handle.scroll(toRow: "older")
+        await settle(0.8)
+        XCTAssertEqual(shown.filter { $0 == "older" }.count, 1, "the reader reached the top")
+        let below = try XCTUnwrap(controller.builtFrames()["i52"], "the first message after the run is on screen")
+
+        push(rows(1...100))
+        await settle(0.8)
+        let after = try XCTUnwrap(controller.builtFrames()["i52"], "the message is still built")
+        XCTAssertEqual(after.minY, below.minY, accuracy: 1, "the message stays where the reader sees it")
+        XCTAssertEqual(shown.filter { $0 == "older" }.count, 1, "exactly one page loads")
+        XCTAssertEqual(grouper.groups.first(where: { $0.id == "i51" }).map { _ in true }, true, "the run keeps its id")
+    }
+
     // S9: a row that changes in place keeps the reader's place (#915).
     func testRowsChangedInPlaceDoNotMoveTheRowsTheReaderSees() async throws {
         let harness = await harness(rows(1...400))
