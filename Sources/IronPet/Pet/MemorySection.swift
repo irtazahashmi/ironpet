@@ -324,8 +324,8 @@ struct MemorySection: View {
     /// Hidden buttons that carry the keyboard shortcuts: ⌘F, ⌘[ and Esc.
     private var shortcuts: some View {
         ZStack {
-            Button("Search") { model.requestSearchFocus() }.keyboardShortcut("f", modifiers: .command)
-            Button("Back") { model.back() }.keyboardShortcut("[", modifiers: .command).disabled(!model.nav.isOpen)
+            Button("Search") { model.requestSearchFocus() }.catalogShortcut("memory.search")
+            Button("Back") { model.back() }.catalogShortcut("memory.back").disabled(!model.nav.isOpen)
             if !model.isEditing, model.nav.isOpen || !model.query.isEmpty {
                 Button("Escape") { model.escape() }.keyboardShortcut(.cancelAction)
             }
@@ -759,7 +759,7 @@ private struct MemoryDetailView: View {
                             .controlSize(.small)
                             .buttonStyle(.borderedProminent)
                             .disabled(!isMe && renameDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                            .keyboardShortcut(.return, modifiers: .command)
+                            .catalogShortcut("editors.save")
                     }
                     if let renameError {
                         Text(renameError).scaledFont(.caption).foregroundStyle(.red)
@@ -1210,7 +1210,7 @@ private struct FactInlineEditor: View {
                     .controlSize(.small)
                     .buttonStyle(.borderedProminent)
                     .disabled(draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .keyboardShortcut(.return, modifiers: .command)
+                    .catalogShortcut("editors.save")
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)

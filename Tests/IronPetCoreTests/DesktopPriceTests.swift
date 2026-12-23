@@ -20,6 +20,23 @@ final class DesktopPriceTests: XCTestCase {
         return ["cost": cost]
     }
 
+    // MARK: Saved date
+
+    func testTheSavedDateIsReportedOnlyForAModelWithASavedPrice() throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("prices-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("desktop-prices.json")
+        let list = DesktopPriceList(file: url, fetcher: NeverFetcher())
+        XCTAssertNil(list.savedDate(provider: "anthropic", model: "claude-x"))
+        let saved = #"{"checkedAt": 1, "date": "2026-12-19", "prices": {"anthropic/claude-x": {"base": {"input": 2, "output": 10}, "tiers": []}}}"#
+        try Data(saved.utf8).write(to: url)
+        let fresh = DesktopPriceList(file: url, fetcher: NeverFetcher())
+        XCTAssertEqual(fresh.savedDate(provider: "anthropic", model: "claude-x"), "2026-12-19")
+        XCTAssertEqual(fresh.savedDate(provider: "anthropic", model: "claude-x-20260101"), "2026-12-19")
+        XCTAssertNil(fresh.savedDate(provider: "anthropic", model: "claude-y"))
+    }
+
     // MARK: Parser
 
     func testANormalModelIsParsedPerMillionTokens() throws {
@@ -218,4 +235,9 @@ final class DesktopPriceTests: XCTestCase {
         XCTAssertEqual(DesktopPriceList.day(Date(timeIntervalSince1970: 86_399)), "1970-01-01")
         XCTAssertEqual(DesktopPriceList.day(Date(timeIntervalSince1970: 86_400)), "1970-01-02")
     }
+}
+
+
+private struct NeverFetcher: DesktopPriceFetching {
+    func fetch(_ url: URL, etag: String?) async throws -> DesktopPriceResponse { throw URLError(.notConnectedToInternet) }
 }

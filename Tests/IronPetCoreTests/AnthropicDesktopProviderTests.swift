@@ -65,14 +65,15 @@ final class AnthropicDesktopProviderTests: XCTestCase {
     // MARK: The request
 
     func testTheRequestUsesHaikuWithThinkingOffLowEffortAndEagerToolStreaming() throws {
-        let body = try provider(FakeTransport()).body(history: [.user("hello")], system: "be quick", tools: DesktopAgentTools.all)
+        let body = try provider(FakeTransport(), model: "claude-haiku-5-5").body(history: [.user("hello")], screen: DesktopScreenBlock(text: ""), system: "be quick", tools: DesktopAgentTools.all)
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
         XCTAssertEqual(json["model"] as? String, "claude-haiku-5-5")
         XCTAssertEqual(json["stream"] as? Bool, true)
         XCTAssertEqual((json["thinking"] as? [String: Any])?["type"] as? String, "disabled")
         XCTAssertEqual((json["output_config"] as? [String: Any])?["effort"] as? String, "low")
         let tools = try XCTUnwrap(json["tools"] as? [[String: Any]])
-        XCTAssertEqual(tools.count, 29, "the prototype's 14 tools, wait_for_reply, list_windows, read_window, focus_window, menu_bar, ask_main_agent, hand_over, hover, show_menu, draw, steps, read_text, edit_text, capture and trigger_rule")
+        XCTAssertEqual(tools.count, 32, "the prototype's 14 tools, system_key, wait, element_at, list_windows, read_window, focus_window, menu_bar, ask_main_agent, hand_over, hover, show_menu, draw, steps, read_text, edit_text, capture, trigger_rule and set_effort")
+        XCTAssertEqual(DesktopAgentTools.tools(effort: false).count, 31, "a model that cannot change effort gets all but set_effort")
         XCTAssertTrue(tools.allSatisfy { $0["eager_input_streaming"] as? Bool == true })
         let system = try XCTUnwrap((json["system"] as? [[String: Any]])?.first)
         XCTAssertEqual(system["text"] as? String, "be quick")
@@ -80,48 +81,117 @@ final class AnthropicDesktopProviderTests: XCTestCase {
     }
 
     func testAnotherModelGetsNoThinkingSetting() throws {
-        let body = try provider(FakeTransport(), model: "claude-sonnet-5-5").body(history: [.user("hi")], system: "s", tools: [])
+        let body = try provider(FakeTransport(), model: "claude-sonnet-5-5").body(history: [.user("hi")], screen: DesktopScreenBlock(text: ""), system: "s", tools: [])
         let json = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
         XCTAssertNil(json["thinking"])
         XCTAssertEqual(json["model"] as? String, "claude-sonnet-5-5")
     }
 
-    func testTheHistoryBecomesMessages() throws {
-        let press = DesktopToolCall(id: "t1", name: "press", args: ["id": 4])
-        let history: [DesktopMessage] = [
-            .user("go"), .assistant(text: "", calls: [press]),
-            .results([.init(call: press, outcome: DesktopToolResult(text: "pressed [4]", isError: false))], screen: "Frontmost app: A", image: Data([1, 2])),
-        ]
-        let messages = AnthropicDesktopProvider.wire(history)
-        XCTAssertEqual(messages.map { $0["role"] as? String }, ["user", "assistant", "user"])
-        let use = try XCTUnwrap((messages[1]["content"] as? [[String: Any]])?.first)
-        XCTAssertEqual(use["type"] as? String, "tool_use")
-        XCTAssertEqual(use["id"] as? String, "t1")
-        let result = try XCTUnwrap((messages[2]["content"] as? [[String: Any]])?.first)
-        XCTAssertEqual(result["tool_use_id"] as? String, "t1")
-        let parts = try XCTUnwrap(result["content"] as? [[String: Any]])
-        XCTAssertEqual(parts.map { $0["type"] as? String }, ["text"], "the result holds only its text and the new screen")
-        XCTAssertTrue((parts[0]["text"] as? String ?? "").contains("New screen:\nFrontmost app: A"))
-        let content = try XCTUnwrap(messages[2]["content"] as? [[String: Any]])
-        XCTAssertEqual(content.map { $0["type"] as? String }, ["tool_result", "image", "text"], "the screenshot follows the results")
-        XCTAssertTrue((content[2]["text"] as? String ?? "").contains("click_at and drag pixels refer to it"))
+    private func decoded(_ body: Data) throws -> [String: Any] {
+        try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
     }
 
-    func testAnErrorResultDropsItsOwnImage() throws {
+    private func count(of key: String, in data: Data) -> Int {
+        String(decoding: data, as: UTF8.self).components(separatedBy: "\"\(key)\"").count - 1
+    }
+
+    // S130
+    func testTheHistoryIsTextAndTheScreenFollowsAfterTheLastResult() async throws {
+        let open = DesktopToolCall(id: "t1", name: "open_url", args: ["url": "https://youtube.com"])
+        let history: [DesktopMessage] = [
+            .user("Open YouTube"), .assistant(text: "", calls: [open]),
+            .results([.init(call: open, outcome: DesktopToolResult(text: "opened https://youtube.com"))], note: ""),
+        ]
+        let screen = DesktopScreenBlock(text: "New screen:\nFrontmost app: Chrome",
+                                        picture: DesktopPicture(data: Data([1, 2]), mediaType: "image/jpeg", width: 4, height: 2))
+        let body = try provider(FakeTransport()).body(history: history, screen: screen, system: "s", tools: [])
+        let json = try decoded(body)
+        let system = try XCTUnwrap(json["system"] as? [[String: Any]])
+        XCTAssertEqual(system.count, 1)
+        XCTAssertNotNil(system[0]["cache_control"])
+        XCTAssertFalse(((json["tools"] as? [[String: Any]]) ?? []).contains { $0["cache_control"] != nil }, "no tool carries cache_control")
+        let messages = try XCTUnwrap(json["messages"] as? [[String: Any]])
+        XCTAssertEqual(messages.map { $0["role"] as? String }, ["user", "assistant", "user"])
+        let blocks = try XCTUnwrap(messages[2]["content"] as? [[String: Any]])
+        XCTAssertEqual(blocks.map { $0["type"] as? String }, ["tool_result", "text", "image"])
+        XCTAssertNotNil(blocks[0]["cache_control"], "the breakpoint sits on the last block of the stored history")
+        XCTAssertNil(blocks[1]["cache_control"])
+        XCTAssertNil(blocks[2]["cache_control"])
+        XCTAssertEqual((blocks[1]["text"] as? String), "New screen:\nFrontmost app: Chrome")
+        XCTAssertEqual(((blocks[2]["source"] as? [String: Any])?["media_type"] as? String), "image/jpeg")
+        XCTAssertEqual(count(of: "cache_control", in: body), 2, "two breakpoints: the system text and the history")
+        let tail = String(decoding: body, as: UTF8.self)
+        XCTAssertTrue(tail.range(of: "\"image\"", options: .backwards)!.lowerBound > tail.range(of: "\"tool_result\"", options: .backwards)!.lowerBound)
+    }
+
+    // S131
+    func testTheFirstRequestAlreadyHasTheSecondBreakpoint() async throws {
+        let screen = DesktopScreenBlock(text: "Screen:\nA", picture: DesktopPicture(data: Data([1]), mediaType: "image/jpeg"))
+        let body = try provider(FakeTransport()).body(history: [.user("Open YouTube")], screen: screen, system: "s", tools: [])
+        let messages = try XCTUnwrap(try decoded(body)["messages"] as? [[String: Any]])
+        XCTAssertEqual(messages.count, 1)
+        let blocks = try XCTUnwrap(messages[0]["content"] as? [[String: Any]])
+        XCTAssertEqual(blocks.map { $0["type"] as? String }, ["text", "text", "image"])
+        XCTAssertEqual(blocks[0]["text"] as? String, "Open YouTube")
+        XCTAssertNotNil(blocks[0]["cache_control"])
+        XCTAssertEqual(count(of: "cache_control", in: body), 2)
+    }
+
+    // S132
+    func testTwoStepsShareTheirBytesAndKeyOrderDoesNotMatter() async throws {
+        let first = DesktopToolCall(id: "a", name: "press", args: ["id": 4, "mode": "x", "zeta": 1])
+        let second = DesktopToolCall(id: "b", name: "press", args: ["zeta": 1, "mode": "x", "id": 4])
+        let stepN: [DesktopMessage] = [.user("go"), .assistant(text: "", calls: [first]),
+                                       .results([.init(call: first, outcome: DesktopToolResult(text: "ok"))], note: "")]
+        let stepN1 = stepN + [.assistant(text: "", calls: [second]), .results([.init(call: second, outcome: DesktopToolResult(text: "ok"))], note: "")]
+        func stripped(_ body: Data) throws -> (tools: Data, system: Data, prefix: Data) {
+            var json = try decoded(body)
+            var messages = try XCTUnwrap(json["messages"] as? [[String: Any]])
+            func clean(_ value: Any) -> Any {
+                if var dict = value as? [String: Any] { dict["cache_control"] = nil; return dict.mapValues(clean) }
+                if let list = value as? [Any] { return list.map(clean) }
+                return value
+            }
+            messages = messages.map { clean($0) as! [String: Any] }
+            let screenless = messages.prefix(stepN.count).enumerated().map { index, message -> [String: Any] in
+                guard index == stepN.count - 1, var blocks = message["content"] as? [[String: Any]] else { return message }
+                blocks = blocks.filter { ($0["type"] as? String) == "tool_result" }
+                var copy = message
+                copy["content"] = blocks
+                return copy
+            }
+            json["system"] = clean(json["system"]!)
+            let opts: JSONSerialization.WritingOptions = [.sortedKeys]
+            return (try JSONSerialization.data(withJSONObject: json["tools"] ?? [], options: opts),
+                    try JSONSerialization.data(withJSONObject: json["system"]!, options: opts),
+                    try JSONSerialization.data(withJSONObject: screenless, options: opts))
+        }
+        let p = provider(FakeTransport())
+        let bodyN = try p.body(history: stepN, screen: DesktopScreenBlock(text: "screen 1", picture: DesktopPicture(data: Data([1]), mediaType: "image/jpeg")), system: "s", tools: DesktopAgentTools.all)
+        let bodyN1 = try p.body(history: stepN1, screen: DesktopScreenBlock(text: "screen 2", picture: DesktopPicture(data: Data([2]), mediaType: "image/jpeg")), system: "s", tools: DesktopAgentTools.all)
+        let a = try stripped(bodyN), b = try stripped(bodyN1)
+        XCTAssertEqual(a.tools, b.tools)
+        XCTAssertEqual(a.system, b.system)
+        XCTAssertEqual(a.prefix, b.prefix, "messages of step N are byte-identical in step N+1")
+        let again = try p.body(history: stepN, screen: DesktopScreenBlock(text: "screen 1", picture: DesktopPicture(data: Data([1]), mediaType: "image/jpeg")), system: "s", tools: DesktopAgentTools.all)
+        XCTAssertEqual(bodyN, again, "the same input gives the same bytes")
+        let reordered = try p.body(history: [.user("go"), .assistant(text: "", calls: [second])], screen: DesktopScreenBlock(text: ""), system: "s", tools: [])
+        let original = try p.body(history: [.user("go"), .assistant(text: "", calls: [first])], screen: DesktopScreenBlock(text: ""), system: "s", tools: [])
+        XCTAssertEqual(String(decoding: reordered, as: UTF8.self).replacingOccurrences(of: "\"b\"", with: "\"a\""), String(decoding: original, as: UTF8.self))
+    }
+
+    // S134
+    func testAnErrorResultIsMarkedAndTheScreenStillFollows() async throws {
         let call = DesktopToolCall(id: "t1", name: "press")
-        let failed = DesktopToolResult(text: "error: gone", image: Data([9]), isError: true)
-        let messages = AnthropicDesktopProvider.wire([.results([.init(call: call, outcome: failed)], screen: "s", image: Data([1]))])
-        let content = try XCTUnwrap(messages[0]["content"] as? [[String: Any]])
-        XCTAssertEqual(content.map { $0["type"] as? String }, ["tool_result", "image", "text"])
+        let history: [DesktopMessage] = [.user("go"), .assistant(text: "", calls: [call]),
+                                         .results([.init(call: call, outcome: DesktopToolResult(text: "error: gone", image: Data([9]), isError: true))], note: "")]
+        let body = try provider(FakeTransport()).body(history: history, screen: DesktopScreenBlock(text: "screen", picture: DesktopPicture(data: Data([1]), mediaType: "image/jpeg")), system: "s", tools: [])
+        let messages = try XCTUnwrap(try decoded(body)["messages"] as? [[String: Any]])
+        let content = try XCTUnwrap(messages[2]["content"] as? [[String: Any]])
+        XCTAssertEqual(content.map { $0["type"] as? String }, ["tool_result", "text", "image"])
         XCTAssertEqual(content[0]["is_error"] as? Bool, true)
         let parts = try XCTUnwrap(content[0]["content"] as? [[String: Any]])
-        XCTAssertEqual(parts.map { $0["type"] as? String }, ["text"], "the error's own image is dropped")
-    }
-
-    func testAnErrorResultIsMarked() throws {
-        let call = DesktopToolCall(id: "t1", name: "press")
-        let messages = AnthropicDesktopProvider.wire([.results([.init(call: call, outcome: DesktopToolResult(text: "error: gone", isError: true))], screen: "s", image: nil)])
-        XCTAssertEqual((messages[0]["content"] as? [[String: Any]])?.first?["is_error"] as? Bool, true)
+        XCTAssertEqual(parts.map { $0["type"] as? String }, ["text"], "the error's result holds text only")
     }
 
     // MARK: The stream
@@ -129,13 +199,13 @@ final class AnthropicDesktopProviderTests: XCTestCase {
     func testWaitForReplyRunsOnlyAfterTheStreamEndsAndHoldsTheCallsAfterIt() async throws {
         let transport = FakeTransport()
         transport.batches = [
-            toolCall(index: 0, id: "a", name: "type_text", json: #"{"text": "status?"}"#) + toolCall(index: 1, id: "b", name: "wait_for_reply", json: "{}")
+            toolCall(index: 0, id: "a", name: "type_text", json: #"{"text": "status?"}"#) + toolCall(index: 1, id: "b", name: "wait", json: "{}")
                 + toolCall(index: 2, id: "c", name: "done", json: #"{"summary": "x"}"#),
             end(),
         ]
         let ran = LockedBox<[String]>([])
         let turn = Task {
-            try await self.provider(transport).turn(history: [.user("go")], system: "s", tools: DesktopAgentTools.all) { call in
+            try await self.provider(transport).turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: DesktopAgentTools.all) { call in
                 ran.append(call.name)
                 return DesktopToolResult(text: "ok")
             }
@@ -145,8 +215,8 @@ final class AnthropicDesktopProviderTests: XCTestCase {
         XCTAssertEqual(ran.value, ["type_text"], "the wait and the call after it do not run while the stream is open")
         transport.release()
         let result = try await turn.value
-        XCTAssertEqual(ran.value, ["type_text", "wait_for_reply", "done"], "in the model's order, after the stream ended")
-        XCTAssertEqual(result.calls.map(\.name), ["type_text", "wait_for_reply", "done"])
+        XCTAssertEqual(ran.value, ["type_text", "wait", "done"], "in the model's order, after the stream ended")
+        XCTAssertEqual(result.calls.map(\.name), ["type_text", "wait", "done"])
         XCTAssertEqual(result.stopReason, "tool_use")
     }
 
@@ -155,7 +225,7 @@ final class AnthropicDesktopProviderTests: XCTestCase {
         transport.batches = [toolCall(index: 0, id: "a", name: "press", json: #"{"id": 7}"#), toolCall(index: 1, id: "b", name: "done", json: #"{"summary": "ok"}"#) + end()]
         let ran = LockedBox<[String]>([])
         let turn = Task {
-            try await self.provider(transport).turn(history: [.user("go")], system: "s", tools: DesktopAgentTools.all) { call in
+            try await self.provider(transport).turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: DesktopAgentTools.all) { call in
                 ran.append(call.name)
                 return DesktopToolResult(text: "ok")
             }
@@ -179,7 +249,7 @@ final class AnthropicDesktopProviderTests: XCTestCase {
             data(["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": "Hello"]]),
             data(["type": "content_block_stop", "index": 0]),
         ] + toolCall(index: 1, id: "a", name: "press", json: #"{"id": "#) + end()]
-        let result = try await provider(transport).turn(history: [.user("go")], system: "s", tools: []) { _ in DesktopToolResult(text: "ok") }
+        let result = try await provider(transport).turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: []) { _ in DesktopToolResult(text: "ok") }
         XCTAssertEqual(result.text, "Hello")
         XCTAssertEqual(result.calls.first?.malformed, true)
     }
@@ -187,7 +257,7 @@ final class AnthropicDesktopProviderTests: XCTestCase {
     func testTheRequestCarriesTheKeyAndVersionHeaders() async throws {
         let transport = FakeTransport()
         transport.batches = [end("end_turn")]
-        _ = try await provider(transport).turn(history: [.user("go")], system: "s", tools: []) { _ in DesktopToolResult(text: "") }
+        _ = try await provider(transport).turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: []) { _ in DesktopToolResult(text: "") }
         let request = try XCTUnwrap(transport.requests.first)
         XCTAssertEqual(request.url.absoluteString, "https://api.anthropic.com/v1/messages")
         XCTAssertEqual(request.headers["x-api-key"], "sk-ant-test")
@@ -199,7 +269,7 @@ final class AnthropicDesktopProviderTests: XCTestCase {
         transport.status = 401
         transport.batches = [[#"{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}"#]]
         do {
-            _ = try await provider(transport).turn(history: [.user("go")], system: "s", tools: []) { _ in DesktopToolResult(text: "") }
+            _ = try await provider(transport).turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: []) { _ in DesktopToolResult(text: "") }
             XCTFail("expected an error")
         } catch {
             XCTAssertEqual(error.localizedDescription, "Anthropic HTTP 401: invalid x-api-key")
@@ -210,7 +280,7 @@ final class AnthropicDesktopProviderTests: XCTestCase {
     func testAMissingKeyThrowsBeforeAnyRequest() async {
         let transport = FakeTransport()
         do {
-            _ = try await provider(transport, key: nil).turn(history: [.user("go")], system: "s", tools: []) { _ in DesktopToolResult(text: "") }
+            _ = try await provider(transport, key: nil).turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: []) { _ in DesktopToolResult(text: "") }
             XCTFail("expected an error")
         } catch {
             XCTAssertTrue(transport.requests.isEmpty)
@@ -221,7 +291,7 @@ final class AnthropicDesktopProviderTests: XCTestCase {
         let transport = FakeTransport()
         transport.batches = [[data(["type": "error", "error": ["type": "overloaded_error", "message": "Overloaded"]])]]
         do {
-            _ = try await provider(transport).turn(history: [.user("go")], system: "s", tools: []) { _ in DesktopToolResult(text: "") }
+            _ = try await provider(transport).turn(history: [.user("go")], screen: DesktopScreenBlock(text: ""), system: "s", tools: []) { _ in DesktopToolResult(text: "") }
             XCTFail("expected an error")
         } catch {
             XCTAssertEqual(error.localizedDescription, "Anthropic: Overloaded")

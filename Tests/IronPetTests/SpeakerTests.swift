@@ -283,10 +283,7 @@ final class MeetingSpeakerTableTests: XCTestCase {
 @MainActor
 final class SpeakerModelsTests: XCTestCase {
     private func defaults() -> UserDefaults {
-        let name = "ironpet-test-\(UUID().uuidString)"
-        let d = UserDefaults(suiteName: name)!
-        d.removePersistentDomain(forName: name)
-        return d
+        makeTestDefaults("ironpet-test").defaults
     }
 
     func testFirstToggleDownloadsOnceAndReportsProgress() async {

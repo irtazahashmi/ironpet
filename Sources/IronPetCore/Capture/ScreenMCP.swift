@@ -53,6 +53,10 @@ package enum ScreenMCP {
         /// The privacy rules refused the window: an excluded app, a password manager, a private window, a denied or unreadable address.
         /// Not a text match, so a message can change without losing the flag.
         var refusedByPrivacy = false
+        /// Helper log lines for what happened on the way (a dropped screen frame, a window that could not be read).
+        var log: [String] = []
+        /// What was measured about the picture, when a picture was tried.
+        var frame: DesktopFrameFacts?
     }
 
     package static func row(_ capture: StoredCapture, _ calendar: Calendar, ref: String? = nil) -> [String: Any] {

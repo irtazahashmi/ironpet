@@ -200,6 +200,7 @@ package enum ThreadStore {
     /// Every thread, newest first. With `agent`, only the threads that agent owns. A thread has no items unless `items` is true: a list
     /// of threads reads each header only, and a scan that reads the text asks for them.
     package static func all(agent: String? = nil, items withItems: Bool = false) -> [ChatThread] {
+        if let database { return dbAll(agent: agent, items: withItems, in: database) }
         return headerFiles()
             .compactMap { (try? Data(contentsOf: $0)).flatMap { try? decoder.decode(ChatThread.self, from: $0) } }
             .filter { thread in agent.map { thread.ownerAgentID == AgentOwner.id($0) } ?? true }
@@ -251,6 +252,9 @@ package enum ThreadStore {
     /// Logs the delete of a thread whose files `delete` removed. The log holds a thread by the path it was logged from: the single file of
     /// the old format until the thread is split, then its header.
     package static func logRemoval(_ id: String, in log: SyncFiles? = SyncFiles.shared, agent: AgentID = .default) {
+        if database != nil {
+            log?.removedThread(id, agent: agent)
+        }
         log?.removed(legacyFile(id), agent: agent)
         log?.removed(file(id), agent: agent)
     }

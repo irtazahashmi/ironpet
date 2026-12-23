@@ -14,7 +14,7 @@ package enum MeetingDuration {
             seconds[track, default: 0] += Double(max(0, size.intValue - 44)) / Double(WAV.sampleRate * 2)
         }
         if let longest = seconds.values.max(), longest > 0 { return longest.rounded() }
-        guard let text = try? String(contentsOf: folder.appendingPathComponent("transcript.md"), encoding: .utf8) else { return nil }
+        guard let text = MeetingStore.readTranscript(folder) else { return nil }
         return fromTranscript(text)
     }
 

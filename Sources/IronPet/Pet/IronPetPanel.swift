@@ -22,6 +22,8 @@ final class IronPetPanel: NSPanel {
     private let model: IronPetWindowModel
     private let session: ChatViewModel?
     private var observers: [NSObjectProtocol] = []
+    /// Builds the SwiftUI content again after `releaseContent()`.
+    private var makeHost: () -> NSViewController = { NSViewController() }
 
     init<Content: View>(model: IronPetWindowModel, session: ChatViewModel?, content: Content) {
         self.model = model
@@ -42,11 +44,17 @@ final class IronPetPanel: NSPanel {
         isMovableByWindowBackground = true
         hasShadow = true
         minSize = Self.minimumSize
-        let host = NSHostingController(rootView: content.ignoresSafeArea())
-        host.sizingOptions = []
-        contentViewController = host
+        let rootView = content.ignoresSafeArea()
+        makeHost = {
+            let host = NSHostingController(rootView: rootView)
+            host.sizingOptions = []
+            return host
+        }
+        contentViewController = makeHost()
         setContentSize(Self.savedSize)
         centerWindowButtons()
+        model.findInChat = { [weak self] in self?.revealFind() }
+        OwnWindowRegistry.shared.register(self, name: DesktopOwnWindows.label, role: .covering, hide: { [weak self] in self?.autoHide() })
         let center = NotificationCenter.default
         observers = [
             // AppKit puts the title bar back to its normal height on resize and on becoming key.
@@ -90,7 +98,7 @@ final class IronPetPanel: NSPanel {
     }
 
     /// Hides the window like Esc does, keeping its section, chat, draft and frame, and remembers to bring it back.
-    private func autoHide() {
+    func autoHide() {
         close()
         autoHidden = true
     }
@@ -166,19 +174,25 @@ final class IronPetPanel: NSPanel {
     /// Intercepts ⌘V when the pasteboard holds an image or text over the paste limit; other text paste stays with the field.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        if flags == .command, event.charactersIgnoringModifiers == "v", attachPaste() { return true }
-        if onChat, flags == .command, event.charactersIgnoringModifiers == "f", isKeyWindow {
-            revealFind()
-            return true
+        let characters = event.charactersIgnoringModifiers
+        if !ShortcutKeys.suspended, let action = PanelShortcuts.action(characters: characters, flags: flags,
+                                                                      config: SettingsAPI.live.config, onChat: onChat) {
+            switch action {
+            case .paste: if attachPaste() { return true }
+            case .find: if isKeyWindow { revealFind(); return true }
+            case .actionPicker: if isKeyWindow { model.toggleActionPicker(); return true }
+            case .toggleSidebar, .sidebarRow: if isKeyWindow, runSidebarShortcut(flags: flags, characters: characters) { return true }
+            case .textBigger: if isKeyWindow, runTextSizeShortcut(flags: flags, characters: characters) { return true }
+            }
         }
-        if isKeyWindow, runSidebarShortcut(flags: flags, characters: event.charactersIgnoringModifiers) { return true }
-        if isKeyWindow, runTextSizeShortcut(flags: flags, characters: event.charactersIgnoringModifiers) { return true }
         return super.performKeyEquivalent(with: event)
     }
 
-    /// Unshifted ⌘= also increases text size on US keyboards so users don't have to hold Shift for ⌘+.
+    /// The key of "Make text bigger" also increases the text size without Shift, so on US keyboards ⌘= works as well as ⌘+. It follows
+    /// the row in Settings → Keyboard shortcuts.
     func runTextSizeShortcut(flags: NSEvent.ModifierFlags, characters: String?, settings: SettingsAPI? = nil) -> Bool {
-        guard flags == .command, characters == "=" else { return false }
+        let config = (settings ?? .live).config
+        guard PanelShortcuts.action(characters: characters, flags: flags, config: config, onChat: false) == .textBigger else { return false }
         TextSizeMenu.increase(settings)
         return true
     }
@@ -193,21 +207,52 @@ final class IronPetPanel: NSPanel {
         return true
     }
 
-    /// ⌃⌘S collapses or expands the sidebar; ⌘1 to ⌘9 select the Nth row, in either state. Returns whether it handled the key.
+    /// ⌃⌘S collapses or expands the sidebar; ⌘1 to ⌘9 select the Nth row, in either state. Both follow Settings → Keyboard shortcuts.
+    /// Returns whether it handled the key.
     func runSidebarShortcut(flags: NSEvent.ModifierFlags, characters: String?) -> Bool {
-        if flags == [.command, .control], characters == "s" {
+        let config = SettingsAPI.live.config
+        switch PanelShortcuts.action(characters: characters, flags: flags, config: config, onChat: false) {
+        case .toggleSidebar:
             model.toggleSidebar()
             return true
-        }
-        if flags == .command, let target = IronPetSection.forShortcut(characters, in: sidebarSections) {
+        case .sidebarRow:
+            guard let target = IronPetSection.forShortcut(characters, pressed: KeyCombo.Modifiers(flags),
+                                                          configured: KeyboardShortcuts.sidebarModifiers(in: config), in: sidebarSections)
+            else { return false }
             model.section = target
             return true
+        default:
+            return false
         }
-        return false
     }
 
-    /// On Chat, Esc stops a running turn first, like the stop button; only an idle chat closes.
+    /// The keys of "Stop the reply, or close the window" when they are not Esc, so Esc no longer does it and the new keys do.
+    private var customStopKeys: KeyCombo? {
+        guard let combo = KeyboardShortcuts.combo(for: "chat.stopOrClose", in: SettingsAPI.live.config) else { return nil }
+        return combo == KeyCombo(modifiers: [], key: "escape") ? nil : combo
+    }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, isKeyWindow, !ShortcutKeys.suspended, let keys = customStopKeys, keys.matches(event) {
+            stopOrClose()
+            return
+        }
+        super.sendEvent(event)
+    }
+
+    /// Esc, unless Settings → Keyboard shortcuts moved it to other keys or turned it off.
     override func cancelOperation(_ sender: Any?) {
+        if model.actionPickerOpen {
+            model.actionPickerOpen = false
+            return
+        }
+        guard !ShortcutKeys.suspended, KeyboardShortcuts.combo(for: "chat.stopOrClose", in: SettingsAPI.live.config)
+            == KeyCombo(modifiers: [], key: "escape") else { return }
+        stopOrClose()
+    }
+
+    /// On Chat, the key stops a running turn first, like the stop button; only an idle chat closes.
+    private func stopOrClose() {
         guard onChat, let session else { return close() }
         if session.dismissSlash() { return }
         if session.findOpen {
@@ -228,6 +273,35 @@ final class IronPetPanel: NSPanel {
         guard wasVisible else { return }
         onVisibilityChange?(false)
         onClose?()
+        // A closed window keeps its whole view graph and layer backing stores otherwise (tens of megabytes). The models
+        // behind it (chat, draft, section, size) live outside it, so opening it again rebuilds the same state.
+        // Auto-hide keeps it (it sets `autoHidden` right after `close()`), so view state such as scroll position survives.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.autoHidden else { return }
+            self.releaseContent()
+        }
+    }
+
+    /// Drops the SwiftUI content of a window that is not on screen. `restoreContent()` puts it back.
+    func releaseContent() {
+        guard !isVisible, !isMiniaturized, contentViewController != nil else { return }
+        let saved = frame
+        contentViewController = nil
+        setFrame(saved, display: false)
+    }
+
+    /// Builds the content again when the window was closed and released it.
+    func restoreContent() {
+        guard contentViewController == nil else { return }
+        let saved = frame
+        contentViewController = makeHost()
+        setFrame(saved, display: false)
+        centerWindowButtons()
+    }
+
+    override func makeKeyAndOrderFront(_ sender: Any?) {
+        restoreContent()
+        super.makeKeyAndOrderFront(sender)
     }
 
     /// Below the pet when there is room, otherwise above it; always clamped to the pet's screen, and no larger than it

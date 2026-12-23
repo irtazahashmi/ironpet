@@ -279,6 +279,55 @@ final class MicRecoveryTests: XCTestCase {
         }
         XCTAssertNotNil(notices.first)
         XCTAssertLessThanOrEqual(engines.all.count, EngineMicSource.maxRebuilds + 1)
+        XCTAssertFalse(notices.first?.contains("Siri") ?? true, "no interruption happened, so the limit does not blame a call or Siri")
+    }
+
+    // S6 (#1080)
+    func testARebuildThatFailsAfterAnInterruptionNamesACallOrSiri() async throws {
+        let session = FakeSession(), engines = Engines()
+        let mic = source(session, engines)
+        let notices = Notices()
+        mic.onFailure = { notices.add($0) }
+        let stream = try await mic.start()
+        defer { withExtendedLifetime(stream) {} }
+        interruption(.began)
+        await until("the engine to stop") { engines.all[0].stops >= 1 }
+        session.failNext([NSError(domain: NSOSStatusErrorDomain, code: EngineMicSource.hardwareUnspecified)])
+        interruption(.ended)
+        await until("the notice") { notices.first != nil }
+        XCTAssertTrue(notices.first?.contains("call or Siri") ?? false, "got \(notices.all)")
+    }
+
+    // S6 (#1080)
+    func testARebuildThatFailsWithNoInterruptionDoesNotNameACallOrSiri() async throws {
+        let session = FakeSession(), engines = Engines()
+        let mic = source(session, engines)
+        let notices = Notices()
+        mic.onFailure = { notices.add($0) }
+        let stream = try await mic.start()
+        defer { withExtendedLifetime(stream) {} }
+        session.failNext([NSError(domain: NSOSStatusErrorDomain, code: EngineMicSource.hardwareUnspecified)])
+        center.post(name: .AVAudioEngineConfigurationChange, object: nil)
+        await until("the notice") { notices.first != nil }
+        XCTAssertFalse(notices.first?.contains("Siri") ?? true, "got \(notices.all)")
+        XCTAssertFalse(notices.first?.contains("call") ?? true, "got \(notices.all)")
+    }
+
+    // S6 (#1080)
+    func testAnInterruptionBeforeTheLastStartDoesNotBlameTheNextOne() async throws {
+        let session = FakeSession(), engines = Engines()
+        let mic = source(session, engines)
+        _ = try await mic.start()
+        interruption(.began)
+        await until("the engine to stop") { engines.all[0].stops >= 1 }
+        mic.stop()
+        session.failNext([NSError(domain: NSOSStatusErrorDomain, code: EngineMicSource.hardwareUnspecified)])
+        do {
+            _ = try await mic.start()
+            XCTFail("activation failed")
+        } catch let error as MicError {
+            guard case .unavailable = error else { return XCTFail("got \(error)") }
+        }
     }
 
     // S2
@@ -353,8 +402,9 @@ final class MicRecoveryTests: XCTestCase {
             defer { withExtendedLifetime(stream) {} }
             XCTFail("activation failed")
         } catch let error as MicError {
-            guard case .interrupted = error else { return XCTFail("got \(error)") }
+            guard case .unavailable = error else { return XCTFail("got \(error)") }
             XCTAssertFalse(error.localizedDescription.contains("2003329396"))
+            XCTAssertFalse(error.localizedDescription.contains("Siri"), "no interruption happened, so no call or Siri is named")
         } catch {
             XCTFail("\(error)")
         }
@@ -372,7 +422,8 @@ final class MicRecoveryTests: XCTestCase {
             defer { withExtendedLifetime(stream) {} }
             XCTFail("the engine did not start")
         } catch let error as MicError {
-            guard case .interrupted = error else { return XCTFail("got \(error)") }
+            guard case .unavailable = error else { return XCTFail("got \(error)") }
+            XCTAssertFalse(error.localizedDescription.contains("Siri"))
         } catch {
             XCTFail("\(error)")
         }

@@ -232,6 +232,9 @@ package final class DashboardsAPI {
     /// Fires before anything this API reads changes.
     package let changes = ChangeSignal()
     package let store: DashboardStore
+    /// Fires when the view of dashboard `id` may differ, not for a change to another dashboard. A dashboard added or removed fires
+    /// every id. A page that shows one dashboard listens to this and not to `changes`.
+    package func viewChanges(_ id: String) -> ChangeSignal { store.viewSignals.signal(id) }
     package var sources: Sources
     /// The host a script gets. Tests replace it.
     package var host: DashboardRuntime.Host?
@@ -269,8 +272,31 @@ package final class DashboardsAPI {
     private var clickGates: [InstanceKey: ConfirmGate] = [:]
     /// The last tree each open class dashboard drew, to show beside a question while its script waits and cannot draw.
     private var lastRoots: [InstanceKey: DashboardNode] = [:]
-    /// How often each screenshot instance asked to draw again.
-    private var changeCounts: [InstanceKey: Int] = [:]
+    /// Everything the client shows of the last view each open class dashboard handed out, to tell a `cx.notify()` that changed
+    /// nothing from one that did.
+    private struct Shown: Equatable {
+        var root: DashboardNode?
+        var canGoBack: Bool
+        var confirm: DashboardConfirm?
+    }
+    private var lastShown: [InstanceKey: Shown] = [:]
+    /// The view drawn to find out whether a `cx.notify()` changed anything, kept for the `view()` that follows it. It is used once,
+    /// and only while the instance and the data it drew from are as they were.
+    private struct Fresh {
+        var rendered: DashboardRuntime.Rendered
+        var changeCount: Int
+        var epoch: Int
+        var at: Date
+    }
+    private var fresh: [InstanceKey: Fresh] = [:]
+    /// Counts what a render reads: the store and the sources. A kept view from an older count is not used.
+    private var epoch = 0
+    private var checking: Set<InstanceKey> = []
+    private var recheck: Set<InstanceKey> = []
+    /// The last tree written to the change log for each dashboard, so an identical view is not encoded and compared again.
+    private var lastLogged: [String: DashboardNode] = [:]
+    /// The view each dashboard has queued for the change log and not heard back about.
+    private var loggingNow: [String: DashboardNode] = [:]
     /// The time limit for each step of an instance, and the shortest timer. Tests shorten them.
     package var stepDeadline = DashboardRuntime.stepDeadline
     package var minTimerMilliseconds = DashboardRuntime.minTimerMilliseconds
@@ -279,6 +305,7 @@ package final class DashboardsAPI {
         self.store = store
         self.sources = sources
         forwarding = [store.changes.observe { [weak self] in
+            self?.epoch += 1
             self?.changes.send()
             self?.scheduleCounts()
         }]
@@ -492,6 +519,8 @@ package final class DashboardsAPI {
     /// `agent` is logged as the one that deleted it; nil is the user, from the dashboard's menu.
     package func delete(_ id: String, agent: AgentID? = .default) throws {
         try store.delete(id, agent: agent)
+        lastLogged[id] = nil
+        loggingNow[id] = nil
         counts[id] = nil
         hostSummaries[id] = nil
         stopWatching(id)
@@ -544,6 +573,7 @@ package final class DashboardsAPI {
             let updated = approving ? try await client.approveDashboard(id: id, tokens: shown) : try await client.denyDashboard(id: id, tokens: shown)
             hostSummaries[id] = updated
             changes.send()
+            store.viewSignals.send(id)
         } catch ClientError.api(let status, _, let message) where status == 409 {
             throw APIError.conflict(message)
         } catch ClientError.api(_, _, let message) {
@@ -630,7 +660,7 @@ package final class DashboardsAPI {
         do {
             let rendered = try await DashboardRuntime.render(script: dashboard.script, data: store.data(id), allowed: store.allowed(id), host: runtimeHost())
             if let reported = rendered.count, counts[id] != max(0, reported) { counts[id] = max(0, reported) }
-            SyncFiles.shared?.dashboardView(id, root: rendered.root)
+            logView(id, rendered.root)
             return RemoteDashboardView(dashboard: summary(store.dashboard(id) ?? dashboard), root: rendered.root, updated: Date(),
                                        confirm: pendingConfirm(InstanceKey(id: id, session: session)))
         } catch {
@@ -685,8 +715,10 @@ package final class DashboardsAPI {
         guard !Task.isCancelled, watchers[id] != nil else { return }
         let before = watched[id]
         watched[id] = next
-        if before?.root != next?.root || before?.confirm != next?.confirm || before?.error != next?.error || (before == nil) != (next == nil) {
+        if before?.root != next?.root || before?.confirm != next?.confirm || before?.error != next?.error || before?.canGoBack != next?.canGoBack
+            || (before == nil) != (next == nil) {
             changes.send()
+            store.viewSignals.send(id)
             store.events?.publish(.dashboardsChanged, id: id)
         }
     }
@@ -745,6 +777,8 @@ package final class DashboardsAPI {
                 guard let instance = instances[InstanceKey(id: request.id, session: session)], !instance.isClosed else {
                     return RemoteDashboardClick(error: "this dashboard is not open")
                 }
+                // A handler may change state without `cx.notify()`, so a view kept from an earlier check is no longer current.
+                fresh[InstanceKey(id: request.id, session: session)] = nil
                 clicked = try await instance.click(handler: request.handler, value: request.value)
             } else {
                 let key = InstanceKey(id: request.id, session: session)
@@ -791,6 +825,7 @@ package final class DashboardsAPI {
             }
         }
         guard let instance = instances[InstanceKey(id: id, session: session)], !instance.isClosed else { return RemoteDashboardClick() }
+        fresh[InstanceKey(id: id, session: session)] = nil
         do { try await instance.back() } catch { return RemoteDashboardClick(error: error.localizedDescription) }
         return RemoteDashboardClick()
     }
@@ -800,7 +835,8 @@ package final class DashboardsAPI {
     nonisolated package static let screenshotPrefix = "screenshot-"
     /// Draws a tree to a PNG. The Mac attaches it; every other host leaves it nil and the tool answers that screenshots are not available.
     package var pictureRenderer: (@MainActor (DashboardPictureRequest) async throws -> DashboardPicture)?
-    /// A screenshot of a class dashboard is taken once it has not asked to draw again for `screenshotQuiet`, or after `screenshotLimit`.
+    /// A screenshot of a class dashboard is taken once it has not asked to draw again for `screenshotQuiet` and no timer is overdue, or
+    /// after `screenshotLimit`. A timer due later does not hold the picture.
     package var screenshotQuiet: Duration = .milliseconds(500)
     package var screenshotLimit: Duration = .seconds(3)
 
@@ -824,7 +860,7 @@ package final class DashboardsAPI {
             defer { discard(key) }
             let instance = try await instance(for: dashboard, key: key, data: merged)
             if let failure = instance.failure { throw APIError.invalid(failure) }
-            var seen = changeCounts[key] ?? 0
+            var seen = instance.changeCount
             var rendered = try await instance.render(data: merged)
             let clock = ContinuousClock()
             let started = clock.now
@@ -832,12 +868,12 @@ package final class DashboardsAPI {
             while clock.now - started < screenshotLimit, instance.pendingConfirm == nil {
                 try await Task.sleep(for: .milliseconds(25))
                 if let failure = instance.failure { throw APIError.invalid(failure) }
-                let count = changeCounts[key] ?? 0
+                let count = instance.changeCount
                 if count != seen {
                     seen = count
                     lastChange = clock.now
                     rendered = try await instance.render(data: merged)
-                } else if clock.now - lastChange >= screenshotQuiet {
+                } else if clock.now - lastChange >= screenshotQuiet, !instance.hasOverdueTimer {
                     break
                 }
             }
@@ -894,13 +930,20 @@ package final class DashboardsAPI {
                 // The script waits for the answer and cannot draw, so the client gets the last view with the question.
                 return RemoteDashboardView(dashboard: info, root: lastRoots[key], updated: Date(), confirm: DashboardConfirm(id: question.id, text: question.text))
             }
-            let rendered = try await instance.render(data: store.data(key.id))
+            let rendered: DashboardRuntime.Rendered
+            if let kept = fresh.removeValue(forKey: key), kept.changeCount == instance.changeCount, kept.epoch == epoch, Date().timeIntervalSince(kept.at) < 2 {
+                rendered = kept.rendered
+            } else {
+                let saved = store.snapshot(key.id)
+                rendered = try await instance.render(data: saved.data, version: saved.version)
+            }
             lastRoots[key] = rendered.root
+            let confirm = instance.pendingConfirm.map { DashboardConfirm(id: $0.id, text: $0.text) }
+            lastShown[key] = Shown(root: rendered.root, canGoBack: rendered.canGoBack, confirm: confirm)
             // Viewers show this view read-only when they cannot reach this Mac, as for an object-form dashboard.
-            SyncFiles.shared?.dashboardView(key.id, root: rendered.root)
+            logView(key.id, rendered.root)
             return RemoteDashboardView(dashboard: summary(store.dashboard(key.id) ?? dashboard), root: rendered.root, updated: Date(),
-                                       confirm: instance.pendingConfirm.map { DashboardConfirm(id: $0.id, text: $0.text) },
-                                       canGoBack: rendered.canGoBack ? true : nil)
+                                       confirm: confirm, canGoBack: rendered.canGoBack ? true : nil)
         } catch {
             discard(key)
             return RemoteDashboardView(dashboard: info, error: error.localizedDescription, updated: Date())
@@ -919,9 +962,11 @@ package final class DashboardsAPI {
         instance.onChange { [weak self] in
             Task { @MainActor in self?.instanceChanged(key) }
         }
-        let data = override ?? store.data(key.id)
+        let saved = store.snapshot(key.id)
+        let data = override ?? saved.data
+        let version = override == nil ? saved.version : nil
         let task = Task { @MainActor in
-            try await instance.start(data: data)
+            try await instance.start(data: data, version: version)
             return instance
         }
         opening[key] = task
@@ -944,18 +989,53 @@ package final class DashboardsAPI {
     /// `cx.notify()` ran, or the instance failed: every client that has this dashboard open asks for the view again.
     private func instanceChanged(_ key: InstanceKey) {
         guard instances[key] != nil else { return }
-        // A screenshot's instance is nobody's window: it only counts the change, so the picture waits for the dashboard to settle.
-        if key.session.hasPrefix(Self.screenshotPrefix) {
-            changeCounts[key, default: 0] += 1
-            return
+        // A screenshot's instance is nobody's window: it counts its own changes (`DashboardInstance.changeCount`), so nothing is sent.
+        if key.session.hasPrefix(Self.screenshotPrefix) { return }
+        // The script drew again. Clients are told only when the view they would get differs from the one they have.
+        guard checking.insert(key).inserted else { recheck.insert(key); return }
+        Task { @MainActor in
+            repeat {
+                recheck.remove(key)
+                await publishIfViewChanged(key)
+            } while recheck.contains(key)
+            checking.remove(key)
+        }
+    }
+
+    private func publishIfViewChanged(_ key: InstanceKey) async {
+        guard let instance = instances[key] else { return }
+        var shown: Shown?
+        var rendered: DashboardRuntime.Rendered?
+        if instance.failure == nil {
+            if let question = instance.pendingConfirm {
+                shown = Shown(root: lastRoots[key], canGoBack: lastShown[key]?.canGoBack ?? false, confirm: DashboardConfirm(id: question.id, text: question.text))
+            } else {
+                let at = epoch
+                let count = instance.changeCount
+                let saved = store.snapshot(key.id)
+                if let drawn = try? await instance.render(data: saved.data, version: saved.version), instances[key] === instance {
+                    rendered = drawn
+                    shown = Shown(root: drawn.root, canGoBack: drawn.canGoBack, confirm: instance.pendingConfirm.map { DashboardConfirm(id: $0.id, text: $0.text) })
+                    fresh[key] = Fresh(rendered: drawn, changeCount: count, epoch: at, at: Date())
+                }
+            }
+        }
+        guard instances[key] === instance else { return }
+        // A failure, and a view that could not be drawn, are always news.
+        if let shown, lastShown[key] == shown { return }
+        if let shown {
+            lastShown[key] = shown
+            if let rendered { lastRoots[key] = rendered.root }
         }
         changes.send()
+        store.viewSignals.send(key.id)
         store.events?.publish(.dashboardsChanged, id: key.id)
     }
 
     /// A question appeared for an object-form dashboard's click, or went away.
     private func confirmChanged(_ key: InstanceKey) {
         changes.send()
+        store.viewSignals.send(key.id)
         store.events?.publish(.dashboardsChanged, id: key.id)
     }
 
@@ -968,7 +1048,8 @@ package final class DashboardsAPI {
         if opening[key] != nil { closedWhileOpening.insert(key) }
         instances.removeValue(forKey: key)?.close()
         lastRoots[key] = nil
-        changeCounts[key] = nil
+        lastShown[key] = nil
+        fresh[key] = nil
         // A click waiting on a question resolves it false and finishes.
         clickGates[key]?.close()
     }
@@ -999,9 +1080,13 @@ package final class DashboardsAPI {
     /// the view once more, and a class dashboard gets `render(ctx)` again. A change that leaves a count as it was still redraws.
     package func sourceChanged(_ name: String) {
         scheduleCounts()
+        epoch += 1
         let readers = store.dashboards.filter { runsHere($0.id) && store.allowed($0.id).contains("read:\(name)") }
         if !readers.isEmpty { changes.send() }
-        for dashboard in readers { store.events?.publish(.dashboardsChanged, id: dashboard.id) }
+        for dashboard in readers {
+            store.viewSignals.send(dashboard.id)
+            store.events?.publish(.dashboardsChanged, id: dashboard.id)
+        }
     }
 
     /// Reads the number each counting dashboard reports. A script's `count` needs a run, so this works in the background and the
@@ -1022,9 +1107,25 @@ package final class DashboardsAPI {
                                                                     host: runtimeHost(), deadline: 10) else { continue }
             let value = rendered.count.map { max(0, $0) }
             if counts[dashboard.id] != value { counts[dashboard.id] = value }
-            SyncFiles.shared?.dashboardView(dashboard.id, root: rendered.root)
+            logView(dashboard.id, rendered.root)
         }
         for gone in counts.keys where store.dashboard(gone) == nil { counts[gone] = nil }
+    }
+
+    /// Writes the view to the change log for the Mac's own viewers, unless it is the tree written last. Encoding a large tree costs
+    /// more than comparing it.
+    private func logView(_ id: String, _ root: DashboardNode) {
+        guard let log = SyncFiles.shared, lastLogged[id] != root, loggingNow[id] != root else { return }
+        loggingNow[id] = root
+        log.enqueueDashboardView(id, root: root) { [weak self] logged in
+            Task { @MainActor in
+                guard let self else { return }
+                // A view enqueued after this one reports for itself.
+                guard self.loggingNow[id] == root else { return }
+                self.loggingNow[id] = nil
+                if logged { self.lastLogged[id] = root }
+            }
+        }
     }
 
     /// Asks each Mac that runs a dashboard this Mac only views for its list: the numbers and approvals of those dashboards are the
@@ -1043,6 +1144,7 @@ package final class DashboardsAPI {
             for summary in list where host.ids.contains(summary.id) && hostSummaries[summary.id] != summary {
                 hostSummaries[summary.id] = summary
                 counts[summary.id] = summary.count
+                store.viewSignals.send(summary.id)
                 changed = true
             }
             if changed { changes.send() }

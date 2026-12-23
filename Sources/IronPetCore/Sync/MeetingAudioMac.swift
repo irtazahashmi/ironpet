@@ -87,7 +87,7 @@ package final class MacMeetingAudio: MeetingAudioExpiring, @unchecked Sendable {
     /// not listed: its chunks are what the transcript is made from, and the recording being made now is not finished.
     package func expirable() -> [MeetingAudioItem] {
         meetings().compactMap { folder, ref, started in
-            guard !isActive(folder), exists(folder.appendingPathComponent("transcript.md")) else { return nil }
+            guard !isActive(folder), MeetingStore.hasTranscript(folder) else { return nil }
             guard exists(folder.appendingPathComponent(Self.fileName)) || !MeetingAudioChunks.groups(in: folder).isEmpty else { return nil }
             return MeetingAudioItem(ref: ref, startedAt: started)
         }

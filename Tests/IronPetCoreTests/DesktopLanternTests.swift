@@ -1,7 +1,7 @@
 import XCTest
 @testable import IronPetCore
 
-/// The "Lantern" look, as logic: the flame, the pet's reaction, step titles, the highlight plan, the flight, the capsule and its placement.
+/// The "Lantern" look, as logic: the avatar's looks, the pet's reaction, step titles, the highlight plan, the flight, the card and its placement.
 @MainActor
 final class DesktopLanternTests: XCTestCase {
     private func call(_ name: String, _ args: [String: Any] = [:]) -> DesktopToolCall { DesktopToolCall(name: name, args: args) }
@@ -30,17 +30,65 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertEqual(DesktopPetReaction.row(for: .failed, has: { $0 == .idle }), .idle)
     }
 
-    // MARK: S108, the flame
+    // MARK: S3, S4 and S10, the avatar's looks
 
-    func testTheFlameFollowsTheStateAndTheMic() async {
-        XCTAssertEqual(DesktopLantern.flame(presence: .idle, micOpen: false, level: 0).mode, .hidden)
-        XCTAssertEqual(DesktopLantern.flame(presence: .listening, micOpen: true, level: 0.7), DesktopFlame(.follow, height: 0.7))
-        XCTAssertEqual(DesktopLantern.flame(presence: .gotIt, micOpen: true, level: 0.9).mode, .still, "stands still at Got it")
-        XCTAssertEqual(DesktopLantern.flame(presence: .typing, micOpen: true, level: 0).mode, .low, "low while the mic is open")
-        XCTAssertEqual(DesktopLantern.flame(presence: .typing, micOpen: true, level: 0.6).mode, .follow, "follows him when he talks mid-task")
-        XCTAssertEqual(DesktopLantern.flame(presence: .typing, micOpen: false, level: 0).mode, .steady)
-        XCTAssertEqual(DesktopLantern.flame(presence: .paused, micOpen: true, level: 0).mode, .blue)
-        XCTAssertEqual(DesktopLantern.flame(presence: .failed, micOpen: true, level: 0.5).mode, .out)
+    func testEveryLookIsReachableFromTheState() async {
+        func look(_ presence: DesktopPresence, thinking: Bool = false, result: DesktopAvatarLook.Result? = nil, modeOn: Bool = true, mic: Bool = false, level: Double = 0) -> DesktopAvatarLook {
+            DesktopAvatarLook.look(presence: presence, agentThinking: thinking, result: result, modeOn: modeOn, micOpen: mic, level: level)
+        }
+        XCTAssertEqual(look(.idle, modeOn: false), .off)
+        XCTAssertEqual(look(.idle), .listening)
+        XCTAssertEqual(look(.listening, mic: true, level: 0.5), .hearing)
+        XCTAssertEqual(look(.gotIt), .gotIt)
+        XCTAssertEqual(look(.activated), .gotIt)
+        XCTAssertEqual(look(.onTheWay, thinking: true), .thinking)
+        XCTAssertEqual(look(.onTheWay), .actingClick)
+        XCTAssertEqual(look(.clicking), .actingClick)
+        XCTAssertEqual(look(.dragging), .actingClick)
+        XCTAssertEqual(look(.typing), .actingTyping)
+        XCTAssertEqual(look(.asking), .asking)
+        XCTAssertEqual(look(.finished, result: .done), .done)
+        XCTAssertEqual(look(.failed, result: .failed), .failed)
+        XCTAssertEqual(look(.finished, result: .stopped), .stopped)
+        XCTAssertEqual(Set(DesktopAvatarLook.allCases).count, 11)
+        // Every presence maps to one look and a spoken correction keeps the working look.
+        for presence in DesktopPresence.allCases { _ = look(presence, mic: true, level: 0.5) }
+        XCTAssertEqual(look(.correction), .actingClick)
+        XCTAssertEqual(look(.changingCourse, mic: true, level: 0.9), .actingClick, "the ring shows he was heard, the look stays")
+    }
+
+    func testPausedAndAnythingElseAndTheEndOfATaskWithAnOpenMicShowListening() async {
+        XCTAssertEqual(DesktopAvatarLook.look(presence: .paused, agentThinking: false, result: nil, modeOn: true, micOpen: true), .listening)
+        XCTAssertEqual(DesktopAvatarLook.look(presence: .anythingElse, agentThinking: false, result: .done, modeOn: true, micOpen: true), .listening,
+                       "after the Done play, an open mic shows Listening with no countdown ring")
+        XCTAssertEqual(DesktopAvatarLook.look(presence: .finished, agentThinking: false, result: .handedOver, modeOn: true, micOpen: true), .listening, "Passed to X")
+        XCTAssertEqual(DesktopAvatarLook.look(presence: .finished, agentThinking: false, result: .done, modeOn: true, micOpen: false), .done)
+        XCTAssertEqual(DesktopPresence.derive(mode: .finished, starting: false, gotIt: false, step: nil, micOpen: true, playingDone: true), .finished)
+    }
+
+    func testOnlyTheRingFollowsTheVoice() async {
+        let quiet = DesktopAvatarRing.make(level: 0, reduceMotion: false), mid = DesktopAvatarRing.make(level: 0.5, reduceMotion: false)
+        let loud = DesktopAvatarRing.make(level: 1, reduceMotion: false)
+        XCTAssertLessThan(quiet.scale, mid.scale)
+        XCTAssertLessThan(mid.scale, loud.scale)
+        XCTAssertLessThan(quiet.opacity, mid.opacity)
+        XCTAssertLessThan(mid.opacity, loud.opacity)
+        XCTAssertGreaterThan(quiet.pulsePeriod, mid.pulsePeriod, "louder pulses faster")
+        XCTAssertGreaterThan(mid.pulsePeriod, loud.pulsePeriod)
+        let calm = DesktopAvatarRing.make(level: 0, reduceMotion: true), shouting = DesktopAvatarRing.make(level: 1, reduceMotion: true)
+        XCTAssertEqual(calm.scale, shouting.scale, "Reduce Motion changes brightness only")
+        XCTAssertEqual(shouting.pulsePeriod, 0)
+        XCTAssertLessThan(calm.opacity, shouting.opacity)
+    }
+
+    func testTheAppearAndDisappearDurations() async {
+        let plan = DesktopMotionPlan.make(reduceMotion: false), reduced = DesktopMotionPlan.make(reduceMotion: true)
+        XCTAssertEqual(plan.appearSeconds, 1.1)
+        XCTAssertEqual(plan.disappearSeconds, 0.8)
+        XCTAssertTrue(plan.squashesPet)
+        XCTAssertEqual(reduced.appearSeconds, 0.15)
+        XCTAssertEqual(reduced.disappearSeconds, 0.15)
+        XCTAssertFalse(reduced.squashesPet)
     }
 
     func testTheLevelMapping() async {
@@ -52,7 +100,7 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertGreaterThan(speech, 0.5)
     }
 
-    func testTheFlameRisesFastAndFallsSlowly() async {
+    func testTheLevelRisesFastAndFallsSlowly() async {
         var smoother = DesktopLevelSmoother()
         smoother.add(1, seconds: 0.1)
         let risen = smoother.value
@@ -66,7 +114,7 @@ final class DesktopLanternTests: XCTestCase {
     func testStepTitlesAreDerivedFromTheCall() async {
         XCTAssertEqual(DesktopStepTitle.title(for: call("open_app", ["name": "Calendar"])), "Opening Calendar")
         XCTAssertEqual(DesktopStepTitle.title(for: call("open_url", ["url": "https://www.apple.com/mac/?x=1"])), "Opening apple.com")
-        XCTAssertEqual(DesktopStepTitle.title(for: call("press", ["id": 4]), label: "Save"), "Pressing \u{201C}Save\u{201D}")
+        XCTAssertEqual(DesktopStepTitle.title(for: call("press", ["id": 4]), label: "Save"), "Clicking \u{201C}Save\u{201D}")
         XCTAssertEqual(DesktopStepTitle.title(for: call("scroll", ["direction": "up"])), "Scrolling up")
         XCTAssertEqual(DesktopStepTitle.title(for: call("key", ["combo": "cmd+t"])), "Pressing cmd+t")
     }
@@ -101,7 +149,7 @@ final class DesktopLanternTests: XCTestCase {
         let target = DesktopTarget(point: frame.center, label: "Save", frame: frame)
         let plan = DesktopHighlightPlan.plan(call: call("press", ["id": 1]), target: target, frame: frame)
         XCTAssertEqual(plan?.shape, .outline(frame))
-        XCTAssertEqual(plan?.label, "Pressing \u{201C}Save\u{201D}")
+        XCTAssertEqual(plan?.label, "Clicking \u{201C}Save\u{201D}")
         XCTAssertEqual(plan?.effect, .click, "a click gets a ripple and sparks")
     }
 
@@ -153,97 +201,103 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertEqual(DesktopFlight.sequence(for: click), [.fly(to: DesktopPoint(x: 5, y: 5)), .ripple(at: DesktopPoint(x: 5, y: 5)), .returnHome])
     }
 
-    // MARK: S111, the capsule
+    // MARK: S5, S6 and S7, the card
 
-    func testTheCapsuleStatesMatchTheSheet() async {
-        let listening = DesktopCapsule.make(presence: .listening, title: "Listening", detail: "Put the harbour walk on Saturday", micOpen: true)
-        XCTAssertEqual(listening.icon, .flame)
-        XCTAssertTrue(listening.showsStop)
-        XCTAssertEqual(listening.micRow, "Say what to do", "listening has the mic row with its flames; the words are the detail")
-
-        let working = DesktopCapsule.make(presence: .typing, title: "Moving it to Saturday at 10", detail: "Put the harbour walk on Saturday", micOpen: true)
-        XCTAssertEqual(working.micRow, DesktopCapsule.micOpenText)
-        let hearing = DesktopCapsule.make(presence: .typing, title: "Moving it", heard: "No, make it Sunday", micOpen: true)
-        XCTAssertEqual(hearing.micRow, "\u{201C}No, make it Sunday\u{201D}")
-        XCTAssertTrue(hearing.micHeard)
-
-        let asking = DesktopCapsule.make(presence: .asking, title: "Send this to Nora?", countdown: 0.4)
-        XCTAssertEqual(asking.buttons.map(\.title), ["Yes", "No"])
-        XCTAssertEqual(asking.countdown, 0.4)
-
-        let paused = DesktopCapsule.make(presence: .paused, title: "Paused. You have the mouse", micOpen: true)
-        XCTAssertEqual(paused.icon, .blue)
-        XCTAssertEqual(paused.buttons.map(\.title), ["Carry on", "Stop"])
-        XCTAssertFalse(paused.showsStop)
-
-        let done = DesktopCapsule.make(presence: .anythingElse, title: "Harbour walk is on Sunday", micOpen: true, countdown: 0.3)
-        XCTAssertEqual(done.buttons.map(\.title), ["Done"])
-        XCTAssertEqual(done.micRow, "Anything else? Just say it")
-
-        let failed = DesktopCapsule.make(presence: .failed, title: "I couldn't find the Send button", canRetry: true)
-        XCTAssertEqual(failed.icon, .warning)
-        XCTAssertEqual(failed.buttons.map(\.title), ["Try again", "Close"])
+    func testAnApprovalHasYesAndNoAndASendingStepSaysYesSend() async {
+        XCTAssertEqual(DesktopCard.approval("Pay \u{20AC}42.10 at shop.example?").buttons.map(\.title), ["Yes", "No"])
+        XCTAssertEqual(DesktopCard.approval("Send this to Nora?").buttons.map(\.title), ["Yes, send", "No"])
+        XCTAssertEqual(DesktopCard.approval("Send this to Nora?").hint, "Or say yes or no.")
+        XCTAssertEqual(DesktopCard.fadeSeconds, 0.2)
+        XCTAssertEqual(DesktopCard.questionFontSize, 16)
+        XCTAssertNil(DesktopCard.approval("Send it?").lifetime, "an approval stays until it is answered")
     }
 
-    func testAStepIsTheTitleWhileWorkingAndTheActionIsTheDetail() async {
-        for presence in [DesktopPresence.onTheWay, .clicking, .typing, .dragging, .changingCourse] {
-            let working = DesktopCapsule.make(presence: presence, title: "Pressing \u{201C}Add butter\u{201D}", detail: "put these in the cart", step: "3 of 8: butter")
-            XCTAssertEqual(working.title, "3 of 8: butter", "\(presence)")
-            XCTAssertEqual(working.detail, "Pressing \u{201C}Add butter\u{201D}", "\(presence)")
-        }
-        let plain = DesktopCapsule.make(presence: .clicking, title: "Pressing \u{201C}Add butter\u{201D}", detail: "put one thing in the cart")
-        XCTAssertEqual(plain.title, "Pressing \u{201C}Add butter\u{201D}", "without steps it looks as today")
-        XCTAssertEqual(plain.detail, "put one thing in the cart")
-        let empty = DesktopCapsule.make(presence: .clicking, title: "Pressing", detail: "x", step: "")
-        XCTAssertEqual(empty.title, "Pressing")
-        // A question and the paused state keep their titles, and the question may use two lines so a total is never cut.
-        let asking = DesktopCapsule.make(presence: .asking, title: "Pay \u{20AC}42.10 at shop.example?", step: "8 of 8: pay")
-        XCTAssertEqual(asking.title, "Pay \u{20AC}42.10 at shop.example?")
-        XCTAssertEqual(asking.titleLines, 2)
-        let paused = DesktopCapsule.make(presence: .paused, title: "Paused. You have the mouse", step: "3 of 8: butter")
-        XCTAssertEqual(paused.title, "Paused. You have the mouse")
-        XCTAssertEqual(plain.titleLines, 1)
-        XCTAssertEqual(plain.detailLines, 2)
+    func testAClarifyingQuestionHasNoButtons() async {
+        let card = DesktopCard.question("Which Nora?")
+        XCTAssertEqual(card.kind, .question)
+        XCTAssertTrue(card.buttons.isEmpty)
+        XCTAssertTrue(DesktopCard.asksBack("I found two. Which Nora?"))
+        XCTAssertTrue(DesktopCard.asksBack("Which one?  "))
+        XCTAssertFalse(DesktopCard.asksBack("Done."))
     }
 
-    func testTheEndOfATaskHasFourLinesOfDetailAndAFailedOneOffersContinue() async {
-        XCTAssertEqual(DesktopCapsule.make(presence: .finished, title: "Done").detailLines, 4)
-        XCTAssertEqual(DesktopCapsule.make(presence: .anythingElse, title: "Done").detailLines, 4)
-        let failed = DesktopCapsule.make(presence: .failed, title: "Stuck at 4 of 8: butter", detail: "I stopped because...", canRetry: true, canResume: true)
-        XCTAssertEqual(failed.detailLines, 4)
-        XCTAssertEqual(failed.buttons.map(\.title), ["Continue", "Close"])
-        let micFailed = DesktopCapsule.make(presence: .failed, title: "x", micOpen: true, canRetry: true, canResume: true)
-        XCTAssertEqual(micFailed.micRow, "or say continue")
-        XCTAssertEqual(DesktopCapsule.make(presence: .failed, title: "x", canRetry: true).buttons.map(\.title), ["Try again", "Close"])
+    func testAFailureCardShowsTheReasonAndOffersSettingsOnlyWhenSomethingIsMissing() async {
+        let plain = DesktopCard.failure("I couldn't find the Send button", offersSettings: false)
+        XCTAssertEqual(plain.text, "I couldn't find the Send button")
+        XCTAssertTrue(plain.buttons.isEmpty)
+        XCTAssertFalse(plain.offersSettings)
+        let missing = DesktopCard.failure("There is no Anthropic key.", offersSettings: true)
+        XCTAssertEqual(missing.buttons.map(\.title), ["Open Settings"])
+        XCTAssertTrue(missing.offersSettings)
+        XCTAssertEqual(missing.lifetime, 6)
+        XCTAssertEqual(DesktopCard.failureSeconds, 6)
+    }
+
+    func testSettingsAreOfferedForAMissingKeyPermissionOrSpeechSetup() async {
+        let key = "There is no Anthropic key. Add one in Settings, under the built-in agent."
+        func needs(_ reason: String) -> Bool { DesktopCard.needsSettings(reason, missingKey: key) }
+        XCTAssertTrue(needs(key))
+        XCTAssertTrue(needs("ironpet can't use the microphone. Allow it under System Settings \u{2192} Privacy & Security \u{2192} Microphone, then try again."))
+        XCTAssertTrue(needs("ironpet has no Accessibility access. The user allows it in System Settings > Privacy & Security > Accessibility."))
+        XCTAssertTrue(needs("ironpet has no Screen Recording access. The user allows it in System Settings > Privacy & Security > Screen Recording."))
+        XCTAssertTrue(needs(DesktopSTT.problem(.server(baseURL: "", model: ""), parakeet: .ready)!))
+        XCTAssertTrue(needs(DesktopSTT.problem(.device, parakeet: .missing)!))
+        XCTAssertFalse(needs("I couldn't find the Send button"))
+        XCTAssertFalse(needs("The desktop agent is busy."))
+    }
+
+    func testTheEndOfARequestHoldsItsLookBrieflyAndAFailureAsLongAsItsCard() async {
+        XCTAssertEqual(DesktopAvatarHold.seconds(.done), 1.4)
+        XCTAssertEqual(DesktopAvatarHold.seconds(.stopped), 1)
+        XCTAssertEqual(DesktopAvatarHold.seconds(.failed), DesktopCard.failureSeconds)
+        XCTAssertEqual(DesktopAvatarHold.seconds(.handedOver), 0)
     }
 
     func testACorrectionStrikesTheOldWordAndMarksTheNewOne() async {
         let fix = DesktopCorrection.make(request: "Put the harbour walk on Saturday at ten", correction: "No, make it Sunday")
-        XCTAssertEqual(fix, DesktopCapsule.Correction(struck: "Saturday", inserted: "Sunday", request: "Put the harbour walk on Saturday at ten"))
-        XCTAssertEqual(fix?.parts?.before, "Put the harbour walk on ")
-        XCTAssertEqual(fix?.parts?.after, " at ten")
+        XCTAssertEqual(fix, DesktopCorrection.Swap(struck: "Saturday", inserted: "Sunday", request: "Put the harbour walk on Saturday at ten"))
         XCTAssertNil(DesktopCorrection.make(request: "Open Safari", correction: "No, make it Sunday"), "nothing to strike")
         XCTAssertNil(DesktopCorrection.make(request: "Put it on Saturday", correction: "and tell Nora"), "not a correction")
     }
 
-    func testTheCapsuleSitsBesideThePetNeverOverTheTargetAndOnScreen() async {
+    func testTheCardSitsBesideTheAvatarNeverOverTheTargetAndOnScreen() async {
         let screen = DesktopRect(x: 0, y: 0, width: 1440, height: 900)
         let pet = DesktopRect(x: 1300, y: 40, width: 120, height: 120)
         let size = (width: 340.0, height: 110.0)
-        let frame = DesktopCapsulePlacement.frame(size: size, pet: pet, target: nil, screens: [screen])
-        XCTAssertEqual(frame.x + frame.width, pet.x - DesktopCapsulePlacement.gap, accuracy: 0.5, "beside the pet, on its left because the right edge is too close")
+        let frame = DesktopCardPlacement.frame(size: size, anchor: pet, target: nil, screens: [screen])
+        XCTAssertEqual(frame.x + frame.width, pet.x - DesktopCardPlacement.gap, accuracy: 0.5, "beside the pet, on its left because the right edge is too close")
         XCTAssertGreaterThanOrEqual(frame.x, 8)
         XCTAssertLessThanOrEqual(frame.x + frame.width, 1440 - 8)
 
         let target = DesktopRect(x: frame.x, y: frame.y, width: 200, height: 60)
-        let moved = DesktopCapsulePlacement.frame(size: size, pet: pet, target: target, screens: [screen])
-        XCTAssertEqual(DesktopCapsulePlacement.overlap(moved, target), 0, "never covers the target")
+        let moved = DesktopCardPlacement.frame(size: size, anchor: pet, target: target, screens: [screen])
+        XCTAssertEqual(DesktopCardPlacement.overlap(moved, target), 0, "never covers the target")
     }
 
-    func testTheCapsuleStaysOnTheSecondDisplayWithThePet() async {
+    // S77
+    func testTheCardOpensOnTheHelpersSideAndNeverOverThePet() async {
+        let screen = DesktopRect(x: 0, y: 0, width: 1440, height: 900)
+        let pet = DesktopRect(x: 1100, y: 200, width: 120, height: 120)
+        let helper = DesktopRect(x: 1076, y: 198, width: 40, height: 40)
+        let size = (width: 340.0, height: 110.0)
+        let left = DesktopCardPlacement.frame(size: size, anchor: helper, target: nil, screens: [screen], side: .left, pet: pet)
+        XCTAssertEqual(left.x + left.width, helper.x - DesktopCardPlacement.gap, accuracy: 0.5, "left of the helper")
+        XCTAssertEqual(DesktopCardPlacement.overlap(left, pet), 0)
+        // With no room on the helper's side the card goes elsewhere, never over the pet.
+        let cramped = DesktopRect(x: 0, y: 0, width: 520, height: 900)
+        let tight = DesktopCardPlacement.frame(size: size, anchor: DesktopRect(x: 340, y: 198, width: 40, height: 40), target: nil,
+                                               screens: [cramped], side: .right, pet: DesktopRect(x: 220, y: 200, width: 120, height: 120))
+        XCTAssertEqual(DesktopCardPlacement.overlap(tight, DesktopRect(x: 220, y: 200, width: 120, height: 120)), 0)
+        // The defaults keep today's result.
+        let anchor = DesktopRect(x: 300, y: 300, width: 40, height: 40)
+        XCTAssertEqual(DesktopCardPlacement.frame(size: size, anchor: anchor, target: nil, screens: [screen]),
+                       DesktopCardPlacement.frame(size: size, anchor: anchor, target: nil, screens: [screen], side: .right, pet: nil))
+    }
+
+    func testTheCardStaysOnTheSecondDisplayWithTheAvatar() async {
         let main = DesktopRect(x: 0, y: 0, width: 1440, height: 900), second = DesktopRect(x: 1440, y: 0, width: 1920, height: 1080)
         let pet = DesktopRect(x: 3200, y: 900, width: 120, height: 120)
-        let frame = DesktopCapsulePlacement.frame(size: (340, 110), pet: pet, target: nil, screens: [main, second])
+        let frame = DesktopCardPlacement.frame(size: (340, 110), anchor: pet, target: nil, screens: [main, second])
         XCTAssertGreaterThanOrEqual(frame.x, second.x)
         XCTAssertLessThanOrEqual(frame.x + frame.width, second.x + second.width)
         XCTAssertLessThanOrEqual(frame.y + frame.height, second.y + second.height)
@@ -280,7 +334,7 @@ final class DesktopLanternTests: XCTestCase {
         let result = await agent.run(transcript: "go", timing: DesktopTiming())
         XCTAssertEqual(result.kind, .done)
         XCTAssertEqual(screen.performed.map(\.name), ["press"])
-        XCTAssertTrue(titles.contains("Pressing \u{201C}Cancel\u{201D}"), "\(titles)")
+        XCTAssertTrue(titles.contains("Clicking \u{201C}Cancel\u{201D}"), "\(titles)")
         XCTAssertEqual(shown.compactMap { $0 }.first?.shape, .outline(DesktopRect(x: 50, y: 60, width: 100, height: 30)))
         XCTAssertNil(shown.last ?? nil, "the highlight is cleared when the request ends")
     }
@@ -309,5 +363,18 @@ final class DesktopLanternTests: XCTestCase {
         XCTAssertEqual(DesktopPresence.derive(mode: .finished, starting: false, gotIt: false, step: nil, micOpen: true), .anythingElse)
         XCTAssertEqual(DesktopPresence.derive(mode: .finished, starting: false, gotIt: false, step: nil, micOpen: false), .finished)
         XCTAssertEqual(DesktopPresence.derive(mode: .failed, starting: false, gotIt: false, step: nil, micOpen: true), .failed)
+    }
+}
+
+// MARK: The companion beside the pet
+
+final class DesktopCompanionTests: XCTestCase {
+    func testTheCompanionDecodesWithAFlameDefault() throws {
+        func decode(_ json: String) throws -> Config.DesktopControl { try JSONDecoder().decode(Config.DesktopControl.self, from: Data(json.utf8)) }
+        XCTAssertEqual(try decode("{}").companion, .flame)
+        XCTAssertEqual(try decode(#"{"companion":"heart"}"#).companion, .heart)
+        XCTAssertEqual(try decode(#"{"companion":"star"}"#).companion, .star)
+        XCTAssertEqual(try decode(#"{"companion":"unicorn"}"#).companion, .flame)
+        XCTAssertEqual(try decode(#"{"companion":7}"#).companion, .flame)
     }
 }

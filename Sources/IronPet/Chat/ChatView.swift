@@ -312,8 +312,8 @@ struct ChatView: View {
             } else {
                 hint(SharedSymbols.microphoneActive, keys: ["fn"], "talk")
             }
-            hint("macwindow", keys: ["⇧⌥⌘G"], "window")
-            hint("crop", keys: ["⌃⌥⌘G"], "region")
+            if let windowKey = ShortcutKeys.label("captureWindow") { hint("macwindow", keys: [windowKey], "window") }
+            if let regionKey = ShortcutKeys.label("captureRegion") { hint("crop", keys: [regionKey], "region") }
         }
         .scaledFont(10.5)
         .foregroundStyle(.secondary)
@@ -818,6 +818,7 @@ struct ChatView: View {
                            onCorrect: { correction = WordCorrection(heard: SelectionProbe.selectedText() ?? "") },
                            onHoverChange: { hoverChanged(item.id, $0) },
                            source: item.origin, sender: item.sender, answeredBy: item.answeredBy, find: highlights[item.id],
+                           fromHelper: item.isFromHelper,
                            expanded: expandedMessages.contains(item.id),
                            onToggleExpand: { if !expandedMessages.insert(item.id).inserted { expandedMessages.remove(item.id) } })
             case .screenshot(let path):
@@ -895,7 +896,7 @@ struct ChatView: View {
                     }
                     .buttonStyle(.borderedProminent)
                     .pointerCursor()
-                    .keyboardShortcut(.return, modifiers: .command)
+                    .catalogShortcut("chat.allow")
                     Button { session.decide(approval, allow: false) } label: {
                         Label("Deny", systemImage: SharedSymbols.deny).frame(minWidth: 70)
                     }
@@ -982,13 +983,21 @@ struct ChatView: View {
         .onChange(of: session.voice.phase) { _, phase in
             if phase == .idle { inputFocused = true }
         }
+        .onChange(of: session.spokenInChat) { _, inChat in
+            // The field comes back in this same pass, so focus it on the next run loop.
+            if !inChat { DispatchQueue.main.async { inputFocused = true } }
+        }
     }
 
     private var composerBar: some View {
         GlassGroup {
             HStack(alignment: .bottom, spacing: 8) {
                 if voiceActive {
-                    VoiceCancelButton(voice: session.voice)
+                    VoiceCancelButton(help: session.voice.phase == .transcribing ? "Cancel transcription" : "Discard recording",
+                                      action: session.voice.cancel)
+                } else if voiceModeRecorder != nil {
+                    VoiceCancelButton(help: "End voice mode (Esc)", label: "End voice mode", action: session.toggleSpoken)
+                        .accessibilityIdentifier("voice-mode-button")
                 } else {
                     Button(action: chooseFiles) { Image(systemName: SharedSymbols.attach) }
                         .buttonStyle(GlassCircleButtonStyle())
@@ -997,7 +1006,10 @@ struct ChatView: View {
                 }
                 composerField
                 if voiceActive {
-                    VoiceStopButton(voice: session.voice)
+                    VoiceStopButton(transcribing: session.voice.phase == .transcribing, help: "Stop and transcribe",
+                                    label: "Stop recording", action: session.voice.stop)
+                } else if let recorder = voiceModeRecorder {
+                    VoiceModeStopButton(recorder: recorder, session: session)
                 } else if config.config.voice.enabled {
                     VoiceButton(session: session)
                 }
@@ -1006,11 +1018,15 @@ struct ChatView: View {
     }
 
     private var voiceActive: Bool { session.voice.phase != .idle }
+    /// The recorder while voice mode runs in the open chat. The composer then looks like a voice note recording.
+    private var voiceModeRecorder: SpokenMessageRecorder? { session.spokenInChat ? session.spokenRecorder : nil }
 
     private var composerField: some View {
         SwiftUI.Group {
             if voiceActive {
                 VoiceBar(voice: session.voice)
+            } else if let recorder = voiceModeRecorder {
+                RecorderVoiceBar(recorder: recorder)
             } else {
                 composerInput
             }
@@ -1018,7 +1034,7 @@ struct ChatView: View {
         .padding(4)
         .frame(minHeight: GlassCircleButtonStyle.size)
         .overlay(alignment: .bottomTrailing) {
-            if !voiceActive {
+            if !voiceActive, voiceModeRecorder == nil {
                 inlineSendButton
                     .padding(Self.capsuleInset)
             }
@@ -1027,7 +1043,7 @@ struct ChatView: View {
         .animation(.easeOut(duration: 0.12), value: session.isRunning)
         .chromeGlass(in: RoundedRectangle(cornerRadius: GlassCircleButtonStyle.size / 2, style: .continuous))
         .contentShape(Rectangle())
-        .onTapGesture { if !voiceActive { inputFocused = true } }
+        .onTapGesture { if !voiceActive, voiceModeRecorder == nil { inputFocused = true } }
         .animation(.easeOut(duration: 0.12), value: inputFocused)
     }
 
@@ -1038,18 +1054,59 @@ struct ChatView: View {
     /// Width the capsule takes at the field's trailing edge, so text wraps before it.
     private static let inlineSendWidth: CGFloat = capsuleWidth + capsuleInset
 
-    /// The capsule at the field's bottom-right corner: Stop while a turn runs and nothing is typed, otherwise Send (grey when empty).
+    private var composerAction: ComposerAction {
+        // The voice bar replaces the field, so a draft left over cannot hide the End capsule.
+        ComposerAction.current(canSend: session.canSend && !session.spokenInChat, running: session.isRunning, voiceAvailable: config.config.voice.enabled,
+                               voiceModeOn: session.spokenActive, voiceIdle: session.voice.phase == .idle)
+    }
+
+    /// Width the capsules take at the field's trailing edge. Stop and End voice mode together need two.
+    private static func trailingInset(for action: ComposerAction) -> CGFloat {
+        action == .stopAndEndVoiceMode ? 2 * capsuleWidth + 4 + capsuleInset : inlineSendWidth
+    }
+
+    /// What the capsule at the field's bottom-right corner does now: Stop while a turn runs and nothing is typed, Send once there is
+    /// something to send, otherwise voice mode (or a disabled Send when voice notes are off). The same rules as the iPhone's.
     @ViewBuilder
     private var inlineSendButton: some View {
-        if session.isRunning, !session.canSend {
-            capsuleButton(SharedSymbols.stop, fill: .red, foreground: .white, help: "Stop (Esc)", action: session.stop)
-        } else {
-            capsuleButton(SharedSymbols.send, fill: session.canSend ? Color.accentColor : Color.primary.opacity(0.1),
-                          foreground: session.canSend ? .white : Color.secondary,
+        switch composerAction {
+        case .stop:
+            stopCapsule
+        case .send:
+            capsuleButton(SharedSymbols.send, fill: Color.accentColor, foreground: .white,
                           help: session.isRunning ? "Queue (Enter)" : "Send (Enter)", action: session.send)
-                .disabled(!session.canSend)
-                .accessibilityLabel("Send")
+                .accessibilityLabel("Send").accessibilityIdentifier("send-button")
+        case .startVoiceMode:
+            capsuleButton("waveform", fill: Color.primary.opacity(0.1), foreground: .primary, help: "Start voice mode",
+                          action: session.toggleSpoken)
+                .accessibilityLabel("Voice mode").accessibilityIdentifier("voice-mode-button")
+        case .endVoiceMode:
+            endVoiceModeCapsule(symbol: SharedSymbols.stop)
+        case .stopAndEndVoiceMode:
+            HStack(spacing: 4) {
+                stopCapsule
+                endVoiceModeCapsule(symbol: "waveform")
+            }
+        case .voiceModeBusy:
+            capsuleButton("waveform", fill: Color.primary.opacity(0.1), foreground: .secondary, help: "Voice mode", action: {})
+                .disabled(true)
+                .accessibilityLabel("Voice mode").accessibilityIdentifier("voice-mode-button")
+        case .sendDisabled:
+            capsuleButton(SharedSymbols.send, fill: Color.primary.opacity(0.1), foreground: .secondary, help: "Send (Enter)", action: {})
+                .disabled(true)
+                .accessibilityLabel("Send").accessibilityIdentifier("send-button")
         }
+    }
+
+    private var stopCapsule: some View {
+        capsuleButton(SharedSymbols.stop, fill: .red, foreground: .white,
+                      help: session.spokenActive ? "Stop" : "Stop (Esc)", action: session.stop)
+            .accessibilityLabel("Stop").accessibilityIdentifier("stop-button")
+    }
+
+    private func endVoiceModeCapsule(symbol: String) -> some View {
+        capsuleButton(symbol, fill: .red, foreground: .white, help: "End voice mode (Esc)", action: session.toggleSpoken)
+            .accessibilityLabel("End voice mode").accessibilityIdentifier("voice-mode-button")
     }
 
     private var composerInput: some View {
@@ -1141,7 +1198,7 @@ struct ChatView: View {
                     // The system focus ring is a rectangle; inside the rounded field it showed as a line at each end.
                     .focusEffectDisabled()
                     .padding(.leading, 10)
-                    .padding(.trailing, voiceActive ? 10 : Self.inlineSendWidth)
+                    .padding(.trailing, voiceActive ? 10 : Self.trailingInset(for: composerAction))
                     .padding(.vertical, 5)
             }
         }
@@ -1462,6 +1519,8 @@ private struct UserBubble: View {
     /// The model that answered this turn, when it was not the chat model.
     var answeredBy: String?
     var find: ChatFind.RowHighlight?
+    /// The desktop helper heard this and handed it to the chat. The text is still the user's words.
+    var fromHelper = false
     @ObservedObject private var paths = PathCache.shared
     @Environment(\.textScale) private var textScale
     /// Whether the user expanded this message. ChatView owns it, because a lazy row scrolled out of view
@@ -1503,6 +1562,10 @@ private struct UserBubble: View {
             }
             HStack(spacing: 4) {
                 ReplyButton(visible: hovering, action: onReply)
+                if fromHelper {
+                    Image(systemName: "cursorarrow.motionlines").scaledFont(9)
+                    Text("From the desktop helper").scaledFont(10)
+                }
                 if source == ChatOrigin.telegramClient {
                     Image(systemName: SharedSymbols.sourceTelegram).scaledFont(9)
                     Text("Telegram").scaledFont(10)
@@ -1535,7 +1598,8 @@ private struct UserBubble: View {
                 if let date { Text(timeFormatter.string(from: date)).scaledFont(10) }
             }
             .foregroundStyle(.tertiary)
-            .help(source == ChatOrigin.telegramClient ? "Sent from Telegram" : source == ChatOrigin.automationClient ? "Sent by an automation"
+            .help(fromHelper ? "The desktop helper heard this and handed it to the chat. The words are yours, as transcribed."
+                  : source == ChatOrigin.telegramClient ? "Sent from Telegram" : source == ChatOrigin.automationClient ? "Sent by an automation"
                   : source == ChatOrigin.jobClient ? "Sent to a background job" : source == ChatOrigin.voiceClient ? "Said in voice mode"
                   : source == ChatOrigin.dashboardClient ? "Sent by a dashboard"
                   : source == ChatOrigin.desktopClient ? "Asked by the desktop agent while it works on your Mac"
@@ -1948,7 +2012,7 @@ struct PetAvatar: View {
         if let cache, cache.sprite == sprite { return cache.image }
         var image: NSImage?
         if let frame = Atlas.loadDefault(sprite: sprite)?.rows.first?.first,
-           let face = frame.cropping(to: CGRect(x: 34, y: 36, width: 124, height: 112)) {
+           let face = Atlas.detachedCopy(of: frame, cropping: CGRect(x: 34, y: 36, width: 124, height: 112)) {
             image = NSImage(cgImage: face, size: NSSize(width: 124, height: 112))
         }
         cache = (sprite, image)
@@ -2146,7 +2210,7 @@ private struct AllowShortcut: ViewModifier {
     let active: Bool
 
     func body(content: Content) -> some View {
-        if active { content.keyboardShortcut(.return, modifiers: .command) } else { content }
+        if active { content.catalogShortcut("chat.allow") } else { content }
     }
 }
 

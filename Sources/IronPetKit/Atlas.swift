@@ -54,6 +54,23 @@ public struct Atlas: @unchecked Sendable {
         look = (9..<11).flatMap { r in (0..<8).compactMap { cell(r, $0) } }
     }
 
+    /// A copy of `image` (or of the `rect` part of it) in a bitmap of its own. `CGImage.cropping(to:)` shares the source's
+    /// pixels, so a cropped icon or avatar keeps the whole decoded sheet (16 MB for the bundled one) alive. Use this for
+    /// a frame that outlives its atlas.
+    public static func detachedCopy(of image: CGImage, cropping rect: CGRect? = nil) -> CGImage? {
+        guard let part = rect.map({ image.cropping(to: $0) }) ?? image,
+              let source = part.dataProvider?.data else { return nil }
+        // Copies the bytes as they are, so the pixels stay exactly the sheet's (the sheet is not premultiplied, and
+        // redrawing it into a bitmap would round the translucent edges).
+        let bytes = Data(referencing: source as NSData)
+        let rowBytes = bytes.count >= part.bytesPerRow * part.height ? part.bytesPerRow : bytes.count / max(part.height, 1)
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData) else { return nil }
+        return CGImage(width: part.width, height: part.height, bitsPerComponent: part.bitsPerComponent,
+                       bitsPerPixel: part.bitsPerPixel, bytesPerRow: rowBytes,
+                       space: part.colorSpace ?? CGColorSpaceCreateDeviceRGB(), bitmapInfo: part.bitmapInfo, provider: provider,
+                       decode: nil, shouldInterpolate: part.shouldInterpolate, intent: part.renderingIntent)
+    }
+
     public func has(_ row: AtlasRow) -> Bool {
         row.index < rows.count && !rows[row.index].isEmpty
     }

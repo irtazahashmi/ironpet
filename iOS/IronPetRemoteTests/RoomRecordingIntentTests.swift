@@ -42,7 +42,8 @@ private final class CountingActivity: RecordingActivityControlling {
     var shows = true
     var onStart: () -> Void = {}
     func start(startedAt: Date) -> LiveActivityStart { starts += 1; onStart(); return shows ? .shown : .disabled }
-    func update(_ content: MeetingRecordingAttributes.ContentState) {}
+    private(set) var updates: [MeetingRecordingAttributes.ContentState] = []
+    func update(_ content: MeetingRecordingAttributes.ContentState) { updates.append(content) }
     func end(_ content: MeetingRecordingAttributes.ContentState) {}
 }
 
@@ -61,7 +62,8 @@ private final class HangingMic: MicSource {
 @MainActor
 private final class FakeActivity: RecordingActivityControlling {
     func start(startedAt: Date) -> LiveActivityStart { .shown }
-    func update(_ content: MeetingRecordingAttributes.ContentState) {}
+    private(set) var updates: [MeetingRecordingAttributes.ContentState] = []
+    func update(_ content: MeetingRecordingAttributes.ContentState) { updates.append(content) }
     func end(_ content: MeetingRecordingAttributes.ContentState) {}
 }
 
@@ -236,6 +238,24 @@ final class RoomRecordingIntentTests: XCTestCase {
         _ = await RecordingLaunch.shared.toggle()
         try await wait { recorder.state == .idle }
         XCTAssertEqual(queue.pending.first { $0.id == id }?.stopped, true, "the recording is closed and waits for the upload")
+    }
+
+    // S2: the Action button and Control Center stop the recording, and the activity gets a phase other than recording.
+    func testStoppingFromTheActionButtonOrControlShowsANonRecordingPhase() async throws {
+        for useSet in [false, true] {
+            let queue = MeetingRecordingQueue(folder: dir.appendingPathComponent("recordings-\(useSet)"))
+            let mic = ScriptedMic()
+            let activity = FakeActivity()
+            let recorder = MeetingRecorder(queue: queue, makeSource: { mic }, activity: activity, control: state(), schedule: { _, _ in }, isInBackground: { false })
+            RecordingLaunch.shared.recorder = recorder
+            _ = await RecordingLaunch.shared.toggle()
+            try await wait { recorder.state == .recording }
+            mic.emit(Data(repeating: 3, count: 32_000))
+            if useSet { _ = await RecordingLaunch.shared.set(false) } else { _ = await RecordingLaunch.shared.toggle() }
+            try await wait { recorder.state == .idle }
+            XCTAssertNotNil(activity.updates.last)
+            XCTAssertNotEqual(activity.updates.last?.phase, .recording)
+        }
     }
 
     // S1, S2: the tabs went away while the recording ran. The press must stop it and not wait for the tabs.

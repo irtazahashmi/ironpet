@@ -11,15 +11,16 @@ final class ChatSteeringTests: XCTestCase {
     private var deliver: [(AgentEvent) -> Void] = []
     /// What the agent received through steering, in order.
     private var steered: [String] = []
+    private var steeredModels: [String?] = []
     private var outcome: ACPBackend.SteerOutcome = .delivered
 
     override func setUp() async throws {
         TestMemory.isolate()
         h = ChatHarness(); session = h.session
-        turns = []; deliver = []; steered = []; outcome = .delivered
+        turns = []; deliver = []; steered = []; steeredModels = []; outcome = .delivered
         session.workspace = FileManager.default.temporaryDirectory
         session.turnRunner = { [unowned self] turn, onEvent in turns.append(turn); deliver.append(onEvent) }
-        session.steerRunner = { [unowned self] turn in steered.append(turn.prompt); return outcome }
+        session.steerRunner = { [unowned self] turn in steered.append(turn.prompt); steeredModels.append(turn.model); return outcome }
     }
 
     private func settle() async { for _ in 0..<8 { await Task.yield() } }
@@ -50,6 +51,60 @@ final class ChatSteeringTests: XCTestCase {
         XCTAssertTrue(session.queue.isEmpty)
         XCTAssertEqual(userTexts, ["first", "also check the tests"])
         XCTAssertEqual(turns.count, 1, "no second turn starts")
+    }
+
+    func testSpokenMessageOnAnotherModelGoesIntoTheRunningTurnOnItsModel() async {
+        session.model = "main-model"
+        session.voiceModel = "voice-model"
+        await type("first")
+        XCTAssertEqual(turns.last?.model, "main-model")
+        _ = session.submitLocal("also the tests", files: [], reply: nil, spoken: true)
+        await waitUntil("the spoken message steered") { steered.count == 1 }
+        XCTAssertEqual(steeredModels, ["main-model"], "a running turn cannot switch to the voice model")
+        XCTAssertTrue(session.queue.isEmpty)
+        XCTAssertEqual(userTexts, ["first", "also the tests"])
+        XCTAssertEqual(turns.count, 1)
+    }
+
+    func testSpokenMessageWaitsForTheTurnEndOnAnAgentThatDoesNotSteer() async {
+        session.model = "main-model"
+        session.voiceModel = "voice-model"
+        session.steerRunner = nil
+        await type("first")
+        _ = session.submitLocal("also the tests", files: [], reply: nil, spoken: true)
+        await settle()
+        XCTAssertEqual(session.queue.map(\.text), ["also the tests"])
+        deliver[0](.finished(error: nil))
+        await settle()
+        XCTAssertEqual(turns.count, 2)
+        XCTAssertEqual(turns.last?.model, "voice-model", "the next turn starts on the voice model")
+    }
+
+    func testVoiceModeIsToldTheTurnEndedOnlyOnceTheQueuedSpokenMessageHasRun() async {
+        var ended: [Bool] = []
+        session.onSpokenTurnEnded = { ended.append($0) }
+        session.steerRunner = nil
+        await type("first")
+        _ = session.submitLocal("second", files: [], reply: nil, spoken: true)
+        deliver[0](.finished(error: nil))
+        await settle()
+        XCTAssertEqual(ended, [], "the queued message started a turn, so voice mode keeps listening")
+        deliver[1](.finished(error: nil))
+        await settle()
+        XCTAssertEqual(ended, [false])
+    }
+
+    func testSpokenMessageStaysQueuedWhenTheSteerIsRefused() async {
+        session.voiceModel = "voice-model"
+        outcome = .failed("nope")
+        await type("first")
+        _ = session.submitLocal("also the tests", files: [], reply: nil, spoken: true)
+        await waitUntil("the steer was tried") { steered.count == 1 }
+        await settle()
+        XCTAssertEqual(session.queue.map(\.text), ["also the tests"])
+        deliver[0](.finished(error: nil))
+        await settle()
+        XCTAssertEqual(turns.count, 2)
     }
 
     func testFiveMessagesWithTheThirdRemovedBeforeDeliveryArriveInOrder() async {
@@ -199,5 +254,50 @@ final class ChatSteeringTests: XCTestCase {
         deliver[1](.assistant("Answer."))
         XCTAssertEqual(assistantTexts, ["Its workt", "Answer."])
         XCTAssertEqual(session.items.last.map { if case .assistant = $0.kind { true } else { false } }, true)
+    }
+
+    // MARK: Client ids
+
+    private let clientA = "3f2b8c1e-5a4d-4e6f-9b7a-1c2d3e4f5a6b"
+
+    func testASteeredMessageIsNotSteeredQueuedOrStartedAgain() async {
+        await type("first")
+        let phone = ChatOrigin(client: "ios", ref: "phone-1")
+        session.submit("from the phone", from: phone, clientID: clientA)
+        await settle()
+        XCTAssertEqual(steered, ["from the phone"])
+        let again = session.submit("from the phone", from: phone, clientID: clientA)
+        await settle()
+        XCTAssertEqual(again, .duplicate(waiting: false))
+        deliver[0](.finished(error: nil))
+        await settle()
+        session.submit("from the phone", from: phone, clientID: clientA)
+        await settle()
+        XCTAssertEqual(steered, ["from the phone"])
+        XCTAssertTrue(session.queue.isEmpty)
+        XCTAssertEqual(turns.count, 1)
+        XCTAssertEqual(userTexts.filter { $0 == "from the phone" }.count, 1)
+    }
+
+    func testAMessageThatWasNotSteeredStillRunsAtTheTurnEnd() async {
+        for refused in [ACPBackend.SteerOutcome.notRunning, .failed("nope")] {
+            setUpAgain()
+            outcome = refused
+            await type("first")
+            session.submit("from the phone", from: ChatOrigin(client: "ios", ref: "phone-1"), clientID: clientA)
+            await settle()
+            deliver[0](.finished(error: nil))
+            await settle()
+            XCTAssertEqual(turns.count, 2, "\(refused)")
+            XCTAssertEqual(userTexts.filter { $0 == "from the phone" }.count, 1, "\(refused)")
+        }
+    }
+
+    private func setUpAgain() {
+        h = ChatHarness(); session = h.session
+        turns = []; deliver = []; steered = []
+        session.workspace = FileManager.default.temporaryDirectory
+        session.turnRunner = { [unowned self] turn, onEvent in turns.append(turn); deliver.append(onEvent) }
+        session.steerRunner = { [unowned self] turn in steered.append(turn.prompt); return outcome }
     }
 }

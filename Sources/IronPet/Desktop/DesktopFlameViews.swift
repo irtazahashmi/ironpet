@@ -1,8 +1,9 @@
 import AppKit
+import CoreGraphics
+import IronPetCore
 import SwiftUI
 
-/// The flame of the Lantern look as vector shapes: orange outside, a yellow core. One drawing serves the lantern, the capsule, the flying
-/// flame and the progress bar.
+/// The flame as a vector shape: orange outside, a yellow core. One drawing serves the avatar and the flying flame.
 struct FlameShape: Shape {
     func path(in rect: CGRect) -> Path {
         var path = Path()
@@ -21,79 +22,107 @@ struct FlameShape: Shape {
 }
 
 struct TwoToneFlame: View {
-    var blue = false
-
     var body: some View {
         ZStack(alignment: .bottom) {
-            FlameShape().fill(LinearGradient(colors: blue ? [Color(red: 0.55, green: 0.75, blue: 1), Color(red: 0.2, green: 0.4, blue: 0.95)]
-                                                          : [Color(red: 1, green: 0.62, blue: 0.2), Color(red: 0.93, green: 0.36, blue: 0.1)],
+            FlameShape().fill(LinearGradient(colors: [Color(red: 1, green: 0.62, blue: 0.2), Color(red: 0.93, green: 0.36, blue: 0.1)],
                                              startPoint: .top, endPoint: .bottom))
-            FlameShape().fill(blue ? Color(red: 0.85, green: 0.93, blue: 1) : Color(red: 1, green: 0.9, blue: 0.45))
+            FlameShape().fill(Color(red: 1, green: 0.9, blue: 0.45))
                 .scaleEffect(0.5, anchor: .bottom).padding(.bottom, 1)
         }
     }
 }
 
-/// Small flames that follow the voice: each stands at its own fraction of the level, so the row ripples with no timer.
-struct FlameRow: View {
-    var level: Double
-    var count = 6
-    var size: CGFloat = 14
-    private static let factors: [Double] = [0.55, 0.9, 0.7, 1.0, 0.62, 0.85]
-
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 2) {
-            ForEach(0..<count, id: \.self) { index in
-                let height = 0.3 + 0.7 * min(1, level * Self.factors[index % Self.factors.count] * 1.2)
-                TwoToneFlame().frame(width: size * 0.55, height: size * height)
-            }
+struct StarShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let center = CGPoint(x: rect.midX, y: rect.midY + rect.height * 0.04)
+        let outer = min(rect.width, rect.height) * 0.54, inner = outer * 0.45
+        for index in 0..<10 {
+            let radius = index.isMultiple(of: 2) ? outer : inner
+            let angle = CGFloat(-Double.pi / 2 + Double(index) * Double.pi / 5)
+            let point = CGPoint(x: center.x + radius * CoreGraphics.cos(angle), y: center.y + radius * CoreGraphics.sin(angle))
+            if index == 0 { path.move(to: point) } else { path.addLine(to: point) }
         }
-        .frame(height: size, alignment: .bottom)
-        .accessibilityHidden(true)
+        path.closeSubpath()
+        return path
     }
 }
 
-/// A lantern drawn with shapes: handle, cap, glass, base, with the flame inside.
-struct LanternDrawing: View {
-    var flameHeight: Double
-    var lit: Bool
-    var blue = false
-    @Environment(\.colorScheme) private var scheme
+struct HeartShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        let w = rect.width, h = rect.height
+        path.move(to: CGPoint(x: rect.minX + w * 0.5, y: rect.maxY))
+        path.addCurve(to: CGPoint(x: rect.minX, y: rect.minY + h * 0.3),
+                      control1: CGPoint(x: rect.minX + w * 0.2, y: rect.minY + h * 0.82), control2: CGPoint(x: rect.minX, y: rect.minY + h * 0.58))
+        path.addCurve(to: CGPoint(x: rect.minX + w * 0.5, y: rect.minY + h * 0.22),
+                      control1: CGPoint(x: rect.minX, y: rect.minY - h * 0.02), control2: CGPoint(x: rect.minX + w * 0.42, y: rect.minY))
+        path.addCurve(to: CGPoint(x: rect.maxX, y: rect.minY + h * 0.3),
+                      control1: CGPoint(x: rect.minX + w * 0.58, y: rect.minY), control2: CGPoint(x: rect.maxX, y: rect.minY - h * 0.02))
+        path.addCurve(to: CGPoint(x: rect.minX + w * 0.5, y: rect.maxY),
+                      control1: CGPoint(x: rect.maxX, y: rect.minY + h * 0.58), control2: CGPoint(x: rect.minX + w * 0.8, y: rect.minY + h * 0.82))
+        path.closeSubpath()
+        return path
+    }
+}
+
+/// The helper's companion in the chosen shape, with the flame's two tones: orange outside, a yellow core.
+struct TwoToneCompanion: View {
+    var companion: Config.DesktopCompanion
 
     var body: some View {
-        // Dark metal on a light wallpaper, light metal on a dark one, and a thin outline of the other tone so it reads on any background.
-        let metal = scheme == .dark ? Color(white: 0.86) : Color(white: 0.2)
-        ZStack {
-            // Handle
-            Path { path in
-                path.move(to: CGPoint(x: 11, y: 9))
-                path.addCurve(to: CGPoint(x: 25, y: 9), control1: CGPoint(x: 11, y: -1), control2: CGPoint(x: 25, y: -1))
-            }.stroke(metal, style: StrokeStyle(lineWidth: 2, lineCap: .round))
-            // Cap
-            Path { path in
-                path.move(to: CGPoint(x: 9, y: 14)); path.addLine(to: CGPoint(x: 13, y: 8)); path.addLine(to: CGPoint(x: 23, y: 8))
-                path.addLine(to: CGPoint(x: 27, y: 14)); path.closeSubpath()
-            }.fill(metal)
-            // Glass
-            RoundedRectangle(cornerRadius: 4, style: .continuous).fill(Color(red: 1, green: 0.85, blue: 0.5).opacity(lit ? 0.35 : 0.12))
-                .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(metal, lineWidth: 1.5))
-                .frame(width: 20, height: 20).position(x: 18, y: 24)
-            if lit {
-                TwoToneFlame(blue: blue).frame(width: 10, height: 6 + 11 * flameHeight)
-                    .shadow(color: (blue ? Color.blue : Color.orange).opacity(0.8), radius: 3 + 4 * flameHeight)
-                    .position(x: 18, y: 30 - (6 + 11 * flameHeight) / 2 + 4)
-            }
-            // Base
-            RoundedRectangle(cornerRadius: 2, style: .continuous).fill(metal).frame(width: 24, height: 5).position(x: 18, y: 37)
+        switch companion {
+        case .flame: TwoToneFlame()
+        case .star: tones(StarShape())
+        case .heart: tones(HeartShape())
         }
-        .frame(width: 36, height: 42)
+    }
+
+    private func tones<S: Shape>(_ shape: S) -> some View {
+        ZStack {
+            shape.fill(LinearGradient(colors: [Color(red: 1, green: 0.62, blue: 0.2), Color(red: 0.93, green: 0.36, blue: 0.1)],
+                                      startPoint: .top, endPoint: .bottom))
+            shape.fill(Color(red: 1, green: 0.9, blue: 0.45)).scaleEffect(0.5)
+        }
+    }
+}
+
+/// The avatar's body: the companion in the chosen shape at one fixed size, lit, or an unlit grey outline when it failed. The body never
+/// follows the voice.
+struct AvatarBody: View {
+    var companion: Config.DesktopCompanion
+    var look: DesktopAvatarLook
+
+    /// The body's size. One value for every look.
+    static func size(_ companion: Config.DesktopCompanion) -> CGSize {
+        companion == .flame ? CGSize(width: 16, height: 24) : CGSize(width: 22, height: 22)
+    }
+
+    var body: some View {
+        let size = Self.size(companion)
+        if look == .failed {
+            outline.frame(width: size.width, height: size.height)
+        } else {
+            TwoToneCompanion(companion: companion).frame(width: size.width, height: size.height)
+                .shadow(color: Color.orange.opacity(0.8), radius: 5)
+        }
+    }
+
+    @ViewBuilder
+    private var outline: some View {
+        let style = StrokeStyle(lineWidth: 1.5)
+        switch companion {
+        case .flame: FlameShape().stroke(Color.gray.opacity(0.7), style: style)
+        case .star: StarShape().stroke(Color.gray.opacity(0.7), style: style)
+        case .heart: HeartShape().stroke(Color.gray.opacity(0.7), style: style)
+        }
     }
 }
 
 extension NSImage {
-    /// The two-tone flame as an image, for the overlay's Core Animation layers.
-    @MainActor static func flame(size: CGSize) -> NSImage? {
-        let renderer = ImageRenderer(content: TwoToneFlame().frame(width: size.width, height: size.height))
+    /// The two-tone companion (a flame unless told otherwise) as an image, for the overlay's Core Animation layers.
+    @MainActor static func flame(size: CGSize, companion: Config.DesktopCompanion = .flame) -> NSImage? {
+        let renderer = ImageRenderer(content: TwoToneCompanion(companion: companion).frame(width: size.width, height: size.height))
         renderer.scale = 2
         return renderer.nsImage
     }

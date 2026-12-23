@@ -24,7 +24,13 @@ extension ThreadStore {
             guard let chat = log.chat(id) else { continue }
             let url = file(id)
             if chat.deleted {
-                guard FileManager.default.fileExists(atPath: url.path) || FileManager.default.fileExists(atPath: legacyFile(id).path) else { continue }
+                let exists: Bool
+                if ThreadStore.database != nil {
+                    exists = header(id) != nil
+                } else {
+                    exists = FileManager.default.fileExists(atPath: url.path) || FileManager.default.fileExists(atPath: legacyFile(id).path)
+                }
+                guard exists else { continue }
                 delete(id)
                 // The log has the delete already; this drops the file's stamp.
                 logRemoval(id, in: log)

@@ -37,8 +37,8 @@ enum PreviewRenderer {
         let atlas = Atlas.loadDefault(sprite: sprite)
         let name = config.pet.name
 
-        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "desktop-capture" {
-            renderDesktopCapture(to: dir)
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "desktop-avatar" {
+            renderDesktopAvatar(to: dir)
             return
         }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1,
@@ -59,7 +59,62 @@ enum PreviewRenderer {
         // The notes of a meeting: in the recording bubble, empty and typed, and on the meeting's page.
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "meeting-notes" {
             renderMeetingNotes(to: dir)
+            renderMeetingBubble(to: dir)
             return
+        }
+        // The one flame at a target with the end card beside it, near the right edge, and at rest by the pet at its first show (S344).
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "one-flame" {
+            renderOneFlame(to: dir)
+            return
+        }
+        // The label under the flame at rest and by the pointer, and the Show status row, light and dark.
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "status-label" {
+            renderStatusLabel(to: dir)
+            renderStatusLabelAtRest(to: dir)
+            renderStatusLabelPlacement(to: dir)
+            for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+                for (name, on) in [("on", true), ("off", false)] {
+                    render(Form { Section { DesktopStatusLabelRow(isOn: .constant(on)) } }.formStyle(.grouped).frame(width: 560, height: 130).panel(), to: dir,
+                           "settings-status-label-\(name)" + suffix, scheme: scheme)
+                    render(Form { Section { DesktopTaskTimeRow(isOn: .constant(on)) } }.formStyle(.grouped).frame(width: 560, height: 130).panel(), to: dir,
+                           "settings-task-time-\(name)" + suffix, scheme: scheme)
+                    render(Form { Section { DesktopFrameSavingRow(folder: on ? "/Users/Shared/pr1092-frames" : "") { _ in } } }.formStyle(.grouped).frame(width: 560, height: 190).panel(), to: dir,
+                           "settings-save-frames-\(name)" + suffix, scheme: scheme)
+                    render(Form { Section { DesktopFlameResetRow(hasSavedSpot: on, reset: {}) } }.formStyle(.grouped).frame(width: 560, height: 130).panel(), to: dir,
+                           "settings-flame-reset-\(on ? "saved" : "none")" + suffix, scheme: scheme)
+                    render(Form { Section { DesktopInterruptWordsRow(stop: on ? DesktopInterruptWords.defaults.stop : DesktopInterruptWords.defaults.stop + ["enough"],
+                                                                   wait: DesktopInterruptWords.defaults.wait,
+                                                                   notes: on ? [] : ["\u{2018}pause\u{2019} is in both lists; it counts as a stop word."]) { _, _ in } } }
+                        .formStyle(.grouped).frame(width: 560, height: 330).panel(), to: dir,
+                           "settings-interrupt-words-\(on ? "defaults" : "note")" + suffix, scheme: scheme)
+                    render(Form { Section { DesktopSpeakRepliesRow(isOn: .constant(on)) } }.formStyle(.grouped).frame(width: 560, height: 130).panel(), to: dir,
+                           "settings-speak-replies-\(name)" + suffix, scheme: scheme)
+                }
+            }
+            return
+        }
+        // The end of message pause row and the footer of Settings → Desktop agent, which no longer has the old listening-mode toggle.
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "desktop-end-pause" {
+            for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+                render(Form {
+                    Section {
+                        DesktopEndPauseRow(seconds: Config.DesktopControl.defaultAgentEndPauseSeconds) { _ in }
+                    } header: {
+                        Text("Desktop agent")
+                    } footer: {
+                        Text(DesktopAgentSettings.footer).font(.caption).foregroundStyle(.secondary)
+                    }
+                }.formStyle(.grouped).frame(width: 560, height: 330).panel(), to: dir, "settings-desktop-end-pause" + suffix, scheme: scheme)
+            }
+        }
+        // The Money limit per task row of Settings → Desktop agent, on and off.
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "task-limit" {
+            for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+                for (name, limit) in [("on", DesktopTaskLimit()), ("off", DesktopTaskLimit(enabled: false, dollars: 25))] {
+                    render(Form { Section { DesktopTaskLimitRow(limit: limit) { _ in } } }.formStyle(.grouped).frame(width: 560, height: 190).panel(), to: dir,
+                           "settings-task-limit-\(name)" + suffix, scheme: scheme)
+                }
+            }
         }
         // The Keep recordings row of the meeting settings, at its default (30 days) with no change log behind it.
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "keep-recordings" {
@@ -78,12 +133,21 @@ enum PreviewRenderer {
             renderDashboardBack(to: dir)
             return
         }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "dashboard-tooltips" {
+            renderDashboardTooltips(to: dir)
+            return
+        }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "dashboard-examples" {
             renderDashboardExamples(to: dir)
             return
         }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "review" {
             renderWeeklyReview(to: dir, config: config)
+            return
+        }
+
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "composer" {
+            renderComposerCapsule(to: dir)
             return
         }
 
@@ -121,6 +185,7 @@ enum PreviewRenderer {
             model.voice.loadPreview()
             render(ChatView(session: model).frame(width: 520, height: 640).panel(), to: dir, "chat-voice-recording" + suffix, scheme: scheme)
         }
+        renderComposerCapsule(to: dir)
         // The dictation bar over another app, in two accent colours and both appearances.
         for (accent, color) in [("pink", Color.pink), ("blue", Color.blue), ("green", Color.green)] {
             for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
@@ -154,18 +219,14 @@ enum PreviewRenderer {
             model.input = "summarize this"
             render(ChatView(session: model).frame(width: 520, height: 640).panel(), to: dir, "chat-selection-context" + suffix, scheme: scheme)
         }
-        // A request the desktop agent handed over: the chip names the window without text, and the pill says where the request went.
+        // A request the desktop agent handed over: the chip names the window without text.
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
             let session = ChatSession(restore: false)
             session.loadPreview(.done)
             session.items.append(ChatSession.Item(kind: .user("check my email"), origin: ChatSession.voiceOrigin,
-                                                  selection: FrontSelection.handover(text: nil, appName: "Mail", windowTitle: "Inbox", note: nil)))
+                                                  selection: FrontSelection.handover(text: nil, appName: "Mail", windowTitle: "Inbox", note: nil),
+                                                  handover: ChatHandover(reason: "needs an answer", note: nil)))
             render(ChatView(session: Self.chatModel(session)).frame(width: 520, height: 640).panel(), to: dir, "chat-handover-chip" + suffix, scheme: scheme)
-            let pill = DesktopAgentPillModel()
-            pill.mode = .finished
-            pill.presence = .finished
-            pill.title = "Passed to Ghost"
-            render(DesktopAgentPillView(model: pill).padding(16), to: dir, "desktop-pill-passed" + suffix, scheme: scheme)
         }
         // A ~60 KB crash log pasted into the chat: over the paste limits, so the input shows an attachment chip.
         let pasted = ChatSession(restore: false)
@@ -512,10 +573,8 @@ enum PreviewRenderer {
         PromptStore.directory = savedFolder
         try? FileManager.default.removeItem(at: promptFolder)
         // Settings → Writing style: made-up rules for Slack, a mail website and all apps, one paused and one edited, unfiltered and
-        // filtered by Slack. The file is in a temp folder.
-        let writingFolder = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-preview-writing-\(UUID().uuidString)")
-        defer { try? FileManager.default.removeItem(at: writingFolder) }
-        let writingStyle = sampleWritingStyle(file: writingFolder.appendingPathComponent("writing-style.json"))
+        // filtered by Slack.
+        let writingStyle = sampleWritingStyle()
         settingsModel.writingStyle = writingStyle
         let slackScope = WritingRuleScope.app(bundleId: "com.tinyspeck.slackmacgap")
         let runs = sampleReplyRuns()
@@ -576,9 +635,90 @@ enum PreviewRenderer {
                    to: dir, "settings-voice-supertonic" + suffix, scheme: scheme)
             render(RatingsLegendView().padding(16).frame(width: 340).panel(), to: dir, "settings-voice-legend" + suffix, scheme: scheme)
         }
+        // The desktop helper's log window, with and without requests.
+        let logRows = [
+            DesktopHelperLog.Row(id: "0", source: "Spoken", time: "2:30 PM", ago: "11 min ago", words: "play chess until the game ends",
+                                 actions: ["move the pawn to e4", "Compacted the earlier steps (about 61,000 tokens to 2,400)", "wait 20 s: woke on change"],
+                                 steps: [DesktopStepRecord(step: 41, firstToken: 0.6, model: 1.3, actions: 0.3, settle: 0.45, picture: 0.07,
+                                                           usage: DesktopUsage(input: 700, output: 90, cacheRead: 8_200, cacheWrite: 650)).line],
+                                 cost: "Cost so far about $0.08 (estimate)", ending: "Running for 11 min", answer: nil),
+            DesktopHelperLog.Row(id: "1", source: "Spoken", time: "2:41 PM", ago: "just now", words: "close the tab", actions: [], ending: "Running", answer: nil),
+            DesktopHelperLog.Row(id: "2", source: "Spoken", time: "2:40 PM", ago: "1 min ago", words: "why did the build fail",
+                                 actions: ["passed the request to Bunny: needs an answer"], ending: "Handed over to Bunny", answer: "Passed to Bunny"),
+            DesktopHelperLog.Row(id: "d1", source: "Spoken", time: "2:39 PM", ago: "2 min ago", words: "Mm-hmm.", actions: [],
+                                 ending: "Dropped by the voice gate (noise 0.97)", answer: nil),
+            DesktopHelperLog.Row(id: "3", source: "Sent by the main agent", time: "2:36 PM", ago: "5 min ago", words: "click Merge in the open PR",
+                                 actions: ["press \"Merge\""],
+                                 steps: [DesktopStepRecord(step: 1, firstToken: 0.62, model: 1.9, actions: 0.4, settle: 0.45, picture: 0.07,
+                                                           usage: DesktopUsage(input: 1_820, output: 96, cacheRead: 0, cacheWrite: 7_410)).line,
+                                         DesktopStepRecord(step: 2, firstToken: 0.58, model: 1.21, actions: 0.31, settle: 0.42, picture: 0.06,
+                                                           usage: DesktopUsage(input: 640, output: 85, cacheRead: 7_912, cacheWrite: 702)).line],
+                                 ending: "Failed", answer: "No Merge button."),
+            DesktopHelperLog.Row(id: "d2", source: "Spoken", time: "2:33 PM", ago: "8 min ago", words: "Bon appétit", actions: [],
+                                 ending: "Dropped by the voice gate (noise 0.91)", answer: nil),
+            DesktopHelperLog.Row(id: "4", source: "Spoken", time: "2:29 PM", ago: "12 min ago", words: "open Calendar",
+                                 actions: ["open_app \"Calendar\"", "press \"Today\""], ending: "Done", answer: "Opened.")]
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(HelperLogView(model: HelperLogModel(rows: logRows)).frame(width: 640, height: 520).panel(), to: dir, "helper-log" + suffix, scheme: scheme)
+            render(HelperLogView(model: HelperLogModel()).frame(width: 640, height: 240).panel(), to: dir, "helper-log-empty" + suffix, scheme: scheme)
+        }
+        // Settings → Models: nothing downloaded, one download running, and everything downloaded with Whisper chosen.
+        let modelsSuite = UserDefaults(suiteName: "ironpet.preview.models")!
+        func modelsPage(_ states: [OnDeviceVoiceModels.Kind: OnDeviceVoiceModels.State]) -> ModelsSettings {
+            let models = OnDeviceVoiceModels(defaults: modelsSuite, engine: nil, download: { _, _ in }, filesPresent: { _ in true },
+                                             deleteFiles: { _ in }, bytesOnDisk: Self.sampleBytes)
+            models.setStatesForPreview(states)
+            return ModelsSettings(model: settingsModel, models: models)
+        }
+        let nothing = Dictionary(uniqueKeysWithValues: OnDeviceVoiceModels.Kind.allCases.map { ($0, OnDeviceVoiceModels.State.notDownloaded) })
+        var downloading = nothing
+        downloading[.whisper] = .downloading(fraction: 0.42)
+        let everything = Dictionary(uniqueKeysWithValues: OnDeviceVoiceModels.Kind.allCases.map { ($0, OnDeviceVoiceModels.State.ready) })
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            ConfigStore.shared.usePreview(whisperOn)
+            render(modelsPage(nothing).frame(width: 640, height: 1500).panel(), to: dir, "models-none" + suffix, scheme: scheme)
+            render(modelsPage(downloading).frame(width: 640, height: 1500).panel(), to: dir, "models-downloading" + suffix, scheme: scheme)
+            render(modelsPage(everything).frame(width: 640, height: 1500).panel(), to: dir, "models-in-use" + suffix, scheme: scheme)
+        }
+        // Settings → Permissions with one permission in each state.
+        settingsModel.permissions = PermissionsAPI(probe: SamplePermissionProbe(), opener: UnsupportedURLOpener(), appInfo: UnsupportedAppInfo())
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(PermissionsSettings(model: settingsModel).frame(width: 560, height: 760).panel(), to: dir, "settings-permissions" + suffix, scheme: scheme)
+        }
+        // Voice with the microphone denied: the status line under the switches.
+        settingsModel.permissions = PermissionsAPI(probe: SamplePermissionProbe(microphone: .denied), opener: UnsupportedURLOpener(), appInfo: UnsupportedAppInfo())
+        settingsModel.permissionRows = [PermissionRow(permission: .microphone, status: .denied)]
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(VoiceSettings(model: settingsModel).frame(width: 560, height: 520).panel(), to: dir, "settings-voice-microphone-denied" + suffix, scheme: scheme)
+        }
+        // Settings → Keyboard shortcuts with a few changed rows, a macOS warning and a switched off one, and the picker open on "voice".
+        var customKeys = patterned
+        customKeys.voice.enabled = true
+        KeyboardShortcuts.set("app.newChat", "cmd+shift+n", in: &customKeys)
+        KeyboardShortcuts.set("dictation", "ctrl+opt+k", in: &customKeys)
+        KeyboardShortcuts.set("captureWindow", "cmd+space", in: &customKeys)
+        KeyboardShortcuts.set("window.sidebarRow", "ctrl+opt", in: &customKeys)
+        KeyboardShortcuts.set("memory.back", "", in: &customKeys)
+        ConfigStore.shared.usePreview(customKeys)
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(KeyboardShortcutsSettings(model: settingsModel).frame(width: 560, height: 2600).panel(), to: dir, "settings-shortcuts" + suffix, scheme: scheme)
+            render(Form {
+                Section("Shortcuts") {
+                    ShortcutLink(title: "Open chat", id: "chat", model: settingsModel)
+                    ShortcutLink(title: "Ask about front window", id: "captureWindow", model: settingsModel)
+                    ShortcutLink(title: "Copy version", id: "copyVersion", model: settingsModel)
+                }
+            }.formStyle(.grouped).frame(width: 560, height: 220).panel(), to: dir, "settings-shortcuts-link" + suffix, scheme: scheme)
+            let rows = SidebarRow.rows(sections: [.chat, .agents, .memory, .inbox], dashboards: [], count: { _ in 0 })
+            let commands = ActionPickerCommands.make(rows: rows, config: customKeys, window: IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard),
+                                                     app: PickerAppActions(), chatOpen: true, find: {}, textSize: { _ in })
+            let picker = ActionPickerModel(commands: commands, defaults: UserDefaults(suiteName: "ironpet-previews-picker") ?? .standard, dismiss: {})
+            picker.query = "voice"
+            render(ZStack { ChatBackdrop(); ActionPickerView(model: picker) }.frame(width: 720, height: 420).panel(), to: dir, "action-picker" + suffix, scheme: scheme)
+        }
         // The whole Settings window over the chat background.
         ConfigStore.shared.usePreview(patterned)
-        for tab in ["general", "screen", "writing"] {
+        for tab in ["general", "screen", "writing", "desktop"] {
             settingsModel.tab = tab
             for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
                 render(SettingsView(model: settingsModel).frame(height: 600), to: dir, "settings-window-\(tab)" + suffix, scheme: scheme)
@@ -651,7 +791,7 @@ enum PreviewRenderer {
             AppDelegate.desktopApprovalNotice(DesktopApproval(title: "press Return in Notes", detail: "The agent asked the Mac Studio to send the note.", runsOn: "Mac Studio"), decide: { _ in }),
             dismiss: {}, open: nil)
         render(PetScene(atlas: atlas, row: .waiting, frame: 0, bubbles: [remoteApproval]), to: dir, "approval-runs-on")
-        renderDesktopCapture(to: dir)
+        renderDesktopAvatar(to: dir)
         let water = AutomationMigration.reminders[0]
         let reminder = BubbleDraft(id: "reminder", symbol: water.symbol, tint: .cyan, title: water.title,
                               subtitle: "Your agent is still working, good moment for it.", body: water.body,
@@ -716,6 +856,35 @@ enum PreviewRenderer {
         board.clearContents()
         board.setString(text, forType: .string)
         return board
+    }
+
+    /// The composer's capsule in each of its states.
+    private static func renderComposerCapsule(to dir: URL) {
+        // The composer's capsule: voice mode while the field is empty, Send once there is text. While voice mode runs the composer is the
+        // voice note bar: listening, transcribing, and waiting for the reply (which looks like listening).
+        let composerConfig = ConfigStore.shared.config
+        var voiceOn = composerConfig
+        voiceOn.voice.enabled = true
+        ConfigStore.shared.usePreview(voiceOn)
+        defer { ConfigStore.shared.usePreview(composerConfig) }
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            for (name, typed, spoken, running) in [("empty", "", false, false), ("typed", "summarize the last commit", false, false),
+                                                   ("listening", "", true, false), ("running", "", true, true),
+                                                   ("transcribing", "", true, false)] {
+                let session = ChatSession(restore: false)
+                if running { session.loadRunningPreview() } else { session.loadPreview(.done) }
+                let model = Self.chatModel(session)
+                model.input = typed
+                if spoken {
+                    let recorder = SpokenMessageRecorder()
+                    recorder.loadPreview(state: running ? .waiting : name == "transcribing" ? .transcribing : .listening, heard: "can you check the build on main")
+                    model.spokenRecorder = recorder
+                    model.spokenActive = true
+                    model.spokenInChat = true
+                }
+                render(ChatView(session: model).frame(width: 520, height: 640).panel(), to: dir, "chat-composer-\(name)" + suffix, scheme: scheme)
+            }
+        }
     }
 
     /// The built-in agent's download card: the size before it starts, the progress, a checksum failure and no network.
@@ -839,9 +1008,9 @@ enum PreviewRenderer {
         ]
     }
 
-    /// Made-up writing rules over a temp file, with two apps and a website in the scope picker.
-    private static func sampleWritingStyle(file: URL) -> WritingStyleAPI {
-        let api = WritingStyleAPI(store: WritingStyleStore(file: file))
+    /// Made-up writing rules in an in-memory store, with two apps and a website in the scope picker.
+    private static func sampleWritingStyle() -> WritingStyleAPI {
+        let api = WritingStyleAPI(store: WritingStyleStore())
         let slack = WritingRuleScope.app(bundleId: "com.tinyspeck.slackmacgap")
         let mail = WritingRuleScope.website("mail.example.com")
         let samples: [(String, WritingRuleScope, String?, WritingRuleSource)] = [
@@ -872,6 +1041,132 @@ enum PreviewRenderer {
         <table style="border-collapse:collapse;width:100%"><tr><td>Build</td><td>passed</td></tr><tr><td>Tests</td><td>passed</td></tr><tr><td>Sign</td><td>waiting</td></tr></table>
         """
 
+    /// The one label under the flame on a light and a dark backdrop: at rest by the pet (no flame drawn), beside the pointer with a short
+    /// action text, and with a text cut at 28 characters. Drawn by the overlay's own layers.
+    private static func renderStatusLabel(to dir: URL) {
+        let cases: [(String, String, Bool)] = [
+            ("rest", "Listening", false),
+            ("pointer", "Clicking \u{201C}Send\u{201D}", true),
+            ("cut", DesktopStatusLabel.cut("Clicking \u{201C}Save and continue to the next page\u{201D}"), true),
+        ]
+        for dark in [false, true] {
+            for (name, text, flame) in cases {
+                let size = CGSize(width: 320, height: 120)
+                let canvas = DesktopOverlayCanvas(frame: CGRect(origin: .zero, size: size))
+                canvas.still = true
+                let center = CGPoint(x: 160, y: 80)
+                if flame { canvas.drawStillFlame(at: center) } else { canvas.anchor = center }
+                let width = DesktopOverlayCanvas.statusWidth(of: text)
+                let anchor = canvas.statusAnchor ?? center
+                canvas.setStatus(text, frame: CGRect(x: anchor.x - width / 2, y: anchor.y - 14 - 6 - DesktopOverlayCanvas.statusHeight,
+                                                     width: width, height: DesktopOverlayCanvas.statusHeight))
+                guard let context = CGContext(data: nil, width: 640, height: 240, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
+                context.setFillColor(dark ? CGColor(gray: 0.11, alpha: 1) : CGColor(gray: 0.95, alpha: 1))
+                context.fill(CGRect(x: 0, y: 0, width: 640, height: 240))
+                context.scaleBy(x: 2, y: 2)
+                canvas.layer?.render(in: context)
+                guard let image = context.makeImage() else { continue }
+                let file = dir.appendingPathComponent("desktop-status-label-\(name)" + (dark ? "" : "-light") + ".png")
+                try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: file)
+                print("wrote \(file.path)")
+            }
+        }
+    }
+
+    /// The helper's avatar in its Listening look at rest, with "Listening" hanging from its resting point. The flame is not in flight.
+    /// The second picture is the first frame after mode on: the ring is on and the label comes from `DesktopStatusModel` (S292).
+    private static func renderStatusLabelAtRest(to dir: URL) {
+        for (dark, ringOn) in [(false, false), (true, false), (false, true), (true, true)] {
+            let scheme: ColorScheme = dark ? .dark : .light
+            let model = avatarModel(look: .listening, companion: .flame)
+            model.micLive = ringOn
+            let text = DesktopStatusModel.make(look: model.look, step: nil, modeOn: true, setting: true) ?? "Listening"
+            guard let avatar = snapshot(DesktopAvatarView(model: model, time: 0.3).frame(width: 90, height: 90).clipped(), scheme: scheme),
+                  let avatarImage = avatar.cgImage else { continue }
+            let size = CGSize(width: 320, height: 160)
+            let canvas = DesktopOverlayCanvas(frame: CGRect(origin: .zero, size: size))
+            canvas.still = true
+            let anchor = CGPoint(x: 160, y: 66)
+            canvas.anchor = anchor
+            let width = DesktopOverlayCanvas.statusWidth(of: text)
+            canvas.setStatus(text, frame: CGRect(x: anchor.x - width / 2, y: anchor.y - 14 - 6 - DesktopOverlayCanvas.statusHeight,
+                                                        width: width, height: DesktopOverlayCanvas.statusHeight))
+            guard let context = CGContext(data: nil, width: 640, height: 320, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
+            context.setFillColor(dark ? CGColor(gray: 0.11, alpha: 1) : CGColor(gray: 0.95, alpha: 1))
+            context.fill(CGRect(x: 0, y: 0, width: 640, height: 320))
+            context.scaleBy(x: 2, y: 2)
+            context.draw(avatarImage, in: CGRect(x: 115, y: 66, width: 90, height: 90))
+            canvas.layer?.render(in: context)
+            guard let image = context.makeImage() else { continue }
+            let file = dir.appendingPathComponent("desktop-status-label-" + (ringOn ? "first-frame" : "at-rest") + "-avatar" + (dark ? "" : "-light") + ".png")
+            try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: file)
+            print("wrote \(file.path)")
+        }
+    }
+
+    /// The label under the flame at the left edge, the middle and the right edge of a display, light and dark: always centred under the
+    /// flame, sliding only sideways at an edge (S311).
+    private static func renderStatusLabelPlacement(to dir: URL) {
+        let displayRect = DesktopRect(x: 0, y: 0, width: 360, height: 120)
+        for dark in [false, true] {
+            for (name, flameX) in [("left", 14.0), ("middle", 180.0), ("right", 346.0)] {
+                let canvas = DesktopOverlayCanvas(frame: CGRect(x: 0, y: 0, width: displayRect.width, height: displayRect.height))
+                canvas.still = true
+                let text = "Clicking \u{201C}Send\u{201D}"
+                let flame = DesktopRect(x: flameX - 12, y: 30, width: 24, height: 28)
+                let size = DesktopPoint(x: Double(DesktopOverlayCanvas.statusWidth(of: text)), y: Double(DesktopOverlayCanvas.statusHeight))
+                let frame = DesktopStatusPlacement.frame(flame: flame, size: size, display: displayRect)
+                canvas.anchor = CGPoint(x: flameX, y: displayRect.height - 44)
+                canvas.setStatus(text, frame: CGRect(x: frame.x, y: displayRect.height - frame.y - frame.height, width: frame.width, height: frame.height))
+                guard let context = CGContext(data: nil, width: 720, height: 240, bitsPerComponent: 8, bytesPerRow: 0,
+                                              space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { continue }
+                context.setFillColor(dark ? CGColor(gray: 0.11, alpha: 1) : CGColor(gray: 0.95, alpha: 1))
+                context.fill(CGRect(x: 0, y: 0, width: 720, height: 240))
+                context.scaleBy(x: 2, y: 2)
+                canvas.layer?.render(in: context)
+                guard let image = context.makeImage() else { continue }
+                let file = dir.appendingPathComponent("desktop-status-label-placement-\(name)" + (dark ? "" : "-light") + ".png")
+                try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?.write(to: file)
+                print("wrote \(file.path)")
+            }
+        }
+    }
+
+    /// The one flame (the avatar) on a display backdrop: at an action with the end card beside it on the side facing the middle, near the
+    /// right edge with the card on the left, and at rest beside the pet at the first show.
+    private static func renderOneFlame(to dir: URL) {
+        let size = CGSize(width: 520, height: 200)
+        func scene(look: DesktopAvatarLook, flameX: CGFloat, card: DesktopCard?, cardOnLeft: Bool, pet: Bool, scheme: ColorScheme) -> some View {
+            ZStack(alignment: .topLeading) {
+                Rectangle().fill(scheme == .dark ? Color(white: 0.16) : Color(white: 0.93)).frame(width: size.width, height: size.height)
+                if pet {
+                    RoundedRectangle(cornerRadius: 18).fill(Color.gray.opacity(0.5)).frame(width: 90, height: 100).offset(x: flameX - 130, y: 70)
+                }
+                if let flame = snapshot(DesktopAvatarView(model: avatarModel(look: look, companion: .flame), time: 0.3).frame(width: 90, height: 90).clipped(), scheme: scheme)?.cgImage {
+                    Image(decorative: flame, scale: 2).frame(width: 90, height: 90).offset(x: flameX - 45, y: 56)
+                }
+                if let card {
+                    if cardOnLeft {
+                        HStack { Spacer(minLength: 0); DesktopCardView(card: card).fixedSize() }.frame(width: flameX - 53).offset(y: 64)
+                    } else {
+                        DesktopCardView(card: card).fixedSize().offset(x: flameX + 53, y: 64)
+                    }
+                }
+            }
+            .frame(width: size.width, height: size.height)
+        }
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(scene(look: .done, flameX: 150, card: .notice("Opened Calendar"), cardOnLeft: false, pet: false, scheme: scheme), to: dir,
+                   "desktop-one-flame-at-target" + suffix, scheme: scheme)
+            render(scene(look: .done, flameX: 470, card: .notice("Opened Calendar"), cardOnLeft: true, pet: false, scheme: scheme), to: dir,
+                   "desktop-one-flame-right-edge" + suffix, scheme: scheme)
+            render(scene(look: .listening, flameX: 220, card: nil, cardOnLeft: false, pet: true, scheme: scheme), to: dir,
+                   "desktop-one-flame-at-rest" + suffix, scheme: scheme)
+        }
+    }
+
     private static func render(_ view: some View, to dir: URL, _ name: String, scheme: ColorScheme = .dark) {
         guard let rep = snapshot(view, scheme: scheme) else { return }
         let file = dir.appendingPathComponent("\(name).png")
@@ -879,50 +1174,115 @@ enum PreviewRenderer {
         print("wrote \(file.path)")
     }
 
-    /// The desktop agent's pill after a `capture`, and after a refused one. The picture is a made-up bar chart.
-    private static func renderDesktopCapture(to dir: URL) {
-        let chart = NSImage(size: NSSize(width: 640, height: 360), flipped: false) { rect in
-            NSColor(white: 0.97, alpha: 1).setFill()
-            rect.fill()
-            let heights: [CGFloat] = [0.35, 0.5, 0.42, 0.7, 0.62, 0.88]
-            for (index, value) in heights.enumerated() {
-                NSColor.systemBlue.setFill()
-                let left: CGFloat = 40 + CGFloat(index) * 100
-                let height: CGFloat = 290 * value
-                NSRect(x: left, y: 30, width: 70, height: height).fill()
-            }
-            return true
-        }
-        guard let tiff = chart.tiffRepresentation, let png = NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:]) else { return }
+    /// The helper's avatar in each of its 11 looks and each of its three shapes, and the three cards, light and dark.
+    private static func renderDesktopAvatar(to dir: URL) {
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
-            let model = DesktopAgentPillModel()
-            model.mode = .working
-            model.presence = .onTheWay
-            model.title = "Pasting the chart"
-            model.detail = "Attach the chart to the email to Leah"
-            model.captured = DesktopCapturePreview(thumbnail: png, line: "Captured the chart")
-            render(DesktopAgentPillView(model: model).padding(16), to: dir, "desktop-capture" + suffix, scheme: scheme)
-            let recording = DesktopAgentPillModel()
-            recording.mode = .working
-            recording.presence = .onTheWay
-            recording.title = "Recording 3 s\u{2026}"
-            recording.detail = "Attach a recording of the chart to the email to Leah"
-            render(DesktopAgentPillView(model: recording).padding(16), to: dir, "desktop-recording" + suffix, scheme: scheme)
-            let recorded = DesktopAgentPillModel()
-            recorded.mode = .working
-            recorded.presence = .onTheWay
-            recorded.title = "Pasting the recording"
-            recorded.detail = "Attach a recording of the chart to the email to Leah"
-            recorded.captured = DesktopCapturePreview(thumbnail: png, line: DesktopCaptureText.recordedLine(seconds: 3, label: "the chart"))
-            render(DesktopAgentPillView(model: recorded).padding(16), to: dir, "desktop-recorded" + suffix, scheme: scheme)
-            let refused = DesktopAgentPillModel()
-            refused.mode = .working
-            refused.presence = .onTheWay
-            refused.title = "Capturing the window"
-            refused.detail = "Attach the window to the email to Leah"
-            refused.captured = DesktopCapturePreview(thumbnail: nil, line: DesktopCaptureText.refusal("a private browser window is in that area, so nothing was captured."))
-            render(DesktopAgentPillView(model: refused).padding(16), to: dir, "desktop-capture-refused" + suffix, scheme: scheme)
+            for companion in Config.DesktopCompanion.allCases {
+                for look in DesktopAvatarLook.allCases where look != .off {
+                    let model = avatarModel(look: look, companion: companion)
+                    render(DesktopAvatarView(model: model, time: 0.3).frame(width: 90, height: 90).clipped().background(Color.gray.opacity(0.25)),
+                           to: dir, "desktop-avatar-\(companion.rawValue)-\(look.rawValue)" + suffix, scheme: scheme)
+                }
+            }
+            // The pointer rests on the helper: the x shows and the avatar holds its resting pose, also while it thinks.
+            for companion in Config.DesktopCompanion.allCases {
+                for look in [DesktopAvatarLook.listening, .thinking] {
+                    let model = avatarModel(look: look, companion: companion)
+                    model.closeHovered = true
+                    render(DesktopAvatarView(model: model, time: 0.3).frame(width: 90, height: 90).clipped().background(Color.gray.opacity(0.25)),
+                           to: dir, "desktop-avatar-\(companion.rawValue)-\(look.rawValue)-hovered" + suffix, scheme: scheme)
+                }
+            }
+            // The thinking pulse at its two ends: full opacity at t = 0 and 80 % at t = 0.8, in the same place.
+            for (name, time) in [("full", 0.0), ("low", 0.8)] {
+                let model = avatarModel(look: .thinking, companion: .flame)
+                render(DesktopAvatarView(model: model, time: time).frame(width: 90, height: 90).clipped().background(Color.gray.opacity(0.25)),
+                       to: dir, "desktop-avatar-thinking-pulse-\(name)" + suffix, scheme: scheme)
+            }
+            // The helper rests on either side of the pet, and the x sits on its outer top corner.
+            for side in [DesktopHelperSide.left, .right] {
+                let model = avatarModel(look: .listening, companion: .flame)
+                model.closeHovered = true
+                model.side = side
+                render(DesktopAvatarView(model: model, time: 0.3).frame(width: 90, height: 90).clipped().background(Color.gray.opacity(0.25)),
+                       to: dir, "desktop-avatar-hovered-\(side.rawValue)" + suffix, scheme: scheme)
+            }
+            let cards: [(String, DesktopCard)] = [("approval", .approval("Send this to Nora?")), ("question", .question("Which Nora do you mean?")),
+                                                  ("failure", .failure("There is no Anthropic key. Add one in Settings, under the built-in agent.", offersSettings: true))]
+            for (name, card) in cards {
+                render(DesktopCardView(card: card).padding(16), to: dir, "desktop-card-\(name)" + suffix, scheme: scheme)
+                render(DesktopCardView(card: card, closeHovered: true).padding(16), to: dir, "desktop-card-\(name)-hovered" + suffix, scheme: scheme)
+            }
+            // The notice at the end of a request, with the x showing.
+            let opened = "Opened YouTube."
+            let notices: [(String, DesktopRequestOutcome)] = [
+                ("answer", DesktopRequestOutcome(reason: .done(.done), check: .passed, summary: "Read the calendar.", answer: "Your next gym session is Tuesday at 18:00.")),
+                ("partial", DesktopRequestOutcome(reason: .done(.partial), check: .passed,
+                                                  summary: "Opened YouTube in the default profile, not Work. Only one Chrome profile is signed in.")),
+                ("not-checked", DesktopRequestOutcome(reason: .done(.done), check: .notRun, summary: opened)),
+                ("not-done", DesktopRequestOutcome(reason: .done(.done), check: .failed, summary: "The YouTube page did not open.")),
+                ("wrong-result", DesktopRequestOutcome(reason: .done(.wrongResult), check: .failed, summary: "It opened Maps, not Mail.")),
+                ("not-found", DesktopRequestOutcome(reason: .done(.notFound), check: .failed, summary: "There is no Merge button.")),
+                ("failed", DesktopRequestOutcome(reason: .done(.failed), check: .failed, summary: "The Save button did nothing.")),
+                ("stopped-esc", DesktopRequestOutcome(reason: .stopped(by: .esc))),
+                ("no-progress", DesktopRequestOutcome(reason: .noProgress(why: "the same click ran three times."), summary: "2 of 5 done.")),
+                ("error", DesktopRequestOutcome(reason: .error(message: "The key is missing."))),
+                ("money-limit", DesktopRequestOutcome(reason: .moneyLimit(10))),
+                ("fast-unchecked", DesktopRequestOutcome(reason: .fastCommand, check: .notRun, summary: "Copied.")),
+                ("fast-failed", DesktopRequestOutcome(reason: .fastCommand, check: .failed, summary: "the page did not move.")),
+            ]
+            for (name, outcome) in notices {
+                // Part BB: an end with nothing to say has no card, so there is no picture of it.
+                guard let notice = DesktopEndNotice.notice(for: outcome) else { continue }
+                let card: DesktopCard = notice.kind == .failure ? .failure(notice.text, offersSettings: false) : .notice(notice.text)
+                let file = ["answer", "partial"].contains(name) ? "desktop-card-\(name == "answer" ? "answer" : "notice-\(name)")" : "desktop-card-end-\(name)"
+                render(DesktopCardView(card: card, closeHovered: notice.closable).padding(16), to: dir, file + suffix, scheme: scheme)
+            }
+            // The chip of the running task, which shows by the helper on either side and always has its x.
+            let chipTask = DesktopTask(text: "play chess until the game ends", startedAt: Date(timeIntervalSince1970: 0))
+            let chip = DesktopTaskChip.make(task: chipTask, now: Date(timeIntervalSince1970: 12 * 60), showTime: true)
+            let chipNoTime = DesktopTaskChip.make(task: chipTask, now: Date(timeIntervalSince1970: 12 * 60), showTime: false)
+            render(DesktopCardView(card: chip.card).padding(16), to: dir, "desktop-task-chip" + suffix, scheme: scheme)
+            render(DesktopCardView(card: chipNoTime.card).padding(16), to: dir, "desktop-task-chip-no-time" + suffix, scheme: scheme)
+            for side in [DesktopHelperSide.left, .right] {
+                let model = avatarModel(look: .listening, companion: .flame)
+                model.side = side
+                let avatar = DesktopAvatarView(model: model, time: 0.3).frame(width: 90, height: 90).clipped()
+                for (name, shown) in [("", chip), ("-no-time", chipNoTime)] {
+                    let chipView = DesktopCardView(card: shown.card)
+                    render(HStack(spacing: 6) { if side == .left { chipView; avatar } else { avatar; chipView } }.padding(16).background(Color.gray.opacity(0.25)),
+                           to: dir, "desktop-task-chip\(name)-\(side.rawValue)" + suffix, scheme: scheme)
+                }
+            }
+            let longTask = DesktopTask(text: "find the cheapest flight to Lisbon next week and tell me when the price changes", startedAt: Date(timeIntervalSince1970: 0))
+            render(DesktopCardView(card: DesktopTaskChip.make(task: longTask, now: Date(timeIntervalSince1970: 75 * 60), showTime: true).card).padding(16),
+                   to: dir, "desktop-task-chip-long" + suffix, scheme: scheme)
+            let off = DesktopEndNotice.make(for: .modeOff(.call(apps: ["com.google.Chrome"]), taskRunning: true))
+            render(DesktopCardView(card: .notice(off.text), closeHovered: off.closable).padding(16),
+                   to: dir, "desktop-card-notice-mode-off" + suffix, scheme: scheme)
         }
+    }
+
+    /// A model whose state shows `look`.
+    static func avatarModel(look: DesktopAvatarLook, companion: Config.DesktopCompanion) -> DesktopAvatarModel {
+        let model = DesktopAvatarModel()
+        model.companion = companion
+        model.modeOn = true
+        model.presentation = .popped
+        switch look {
+        case .off: model.modeOn = false
+        case .listening: model.presence = .idle
+        case .hearing: model.presence = .listening; model.micLive = true; model.level = 0.6
+        case .gotIt: model.presence = .gotIt; model.micLive = true; model.level = 0.3
+        case .thinking: model.presence = .onTheWay; model.thinking = true; model.petHead = CGPoint(x: 100, y: 74)
+        case .actingClick: model.presence = .clicking; model.micLive = true; model.level = 0.4
+        case .actingTyping: model.presence = .typing; model.micLive = true; model.level = 0.5
+        case .asking: model.presence = .asking; model.micLive = true; model.level = 0.2
+        case .done: model.presence = .finished; model.result = .done
+        case .failed: model.presence = .failed; model.result = .failed
+        case .stopped: model.presence = .finished; model.result = .stopped
+        }
+        return model
     }
 
     /// A chat with every kind of background work, built from made-up events the way the adapter reports them.
@@ -1243,6 +1603,10 @@ enum PreviewRenderer {
         let controls = DashboardNode(type: "column", children: [
             DashboardNode(type: "text", text: "Tasks", style: "heading"),
             DashboardNode(type: "toggle", label: "Show done", value: "true", action: "h0"),
+            DashboardNode(type: "row", children: [
+                DashboardNode(type: "text", text: "Notify me", grow: true),
+                DashboardNode(type: "toggle", label: "On", value: "true", action: "h6"),
+            ]),
             DashboardNode(type: "picker", style: "segmented", label: "Who", value: "Mine", action: "h1", options: ["All", "Mine"]),
             DashboardNode(type: "picker", style: "menu", label: "Sort by", value: "Due date", action: "h2", options: ["Due date", "Title"]),
             DashboardNode(type: "datepicker", label: "Due", value: "2026-12-24", action: "h3"),
@@ -1262,6 +1626,22 @@ enum PreviewRenderer {
                 .background(Color(nsColor: .windowBackgroundColor))
             render(view, to: dir, "dashboard-controls-\(suffix)", scheme: scheme)
         }
+        // A list mixing checked, unchecked, symbol and plain items, at the width of the Mac window and of the iPhone.
+        let checks = DashboardNode(type: "column", children: [DashboardNode(type: "list", children: [
+            DashboardNode(type: "item", text: "Write the release notes", caption: "Due today", action: "c0", check: DashboardItemCheck(checked: false, action: "k0")),
+            DashboardNode(type: "item", text: "Review the pull request", tone: "warn", badge: "2 days", action: "c1", check: DashboardItemCheck(checked: true, action: "k1")),
+            DashboardNode(type: "item", text: "Rotate the keys", tone: "info", symbol: "key", check: DashboardItemCheck(checked: false, action: "k2")),
+            DashboardNode(type: "item", text: "Done and symbol", symbol: "star", check: DashboardItemCheck(checked: true, action: "k3")),
+            DashboardNode(type: "item", text: "An item without a check", caption: "Looks as before"),
+        ])])
+        for width: CGFloat in [720, 390] {
+            for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+                let view = DashboardNodeView(node: checks, onAction: { _ in })
+                    .padding(16).frame(width: width, alignment: .leading)
+                    .background(Color(nsColor: .windowBackgroundColor))
+                render(view, to: dir, "dashboard-list-check-\(Int(width))-\(suffix)", scheme: scheme)
+            }
+        }
         // A Web node: HTML in a web view, as tall as its content. The web view loads in the background, so the snapshot waits for it.
         let report = DashboardNode(type: "column", children: [DashboardNode(type: "card", text: "Report", children: [DashboardNode(type: "web", html: sampleDashboardHTML)])])
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
@@ -1278,7 +1658,18 @@ enum PreviewRenderer {
             DashboardNode(type: "text", text: "Beta", style: "heading"),
             DashboardNode(type: "stat", label: "Open", value: "4", tone: "warn"),
             DashboardNode(type: "button", label: "Delete", action: "g1h1"),
+            DashboardNode(type: "textfield", placeholder: "Note", submit: "g1h2", lines: 4),
+        ] + (1...12).map { DashboardNode(type: "text", text: "Long content line \($0) that makes the sheet scroll.") },
+        footer: [DashboardNode(type: "button", label: "Cancel", action: "g1h3"), DashboardNode(type: "button", label: "Send", tone: "good", action: "g1h4")])
+        // A plain and a toned button in one row are the same height.
+        let buttons = DashboardNode(type: "row", children: [
+            DashboardNode(type: "button", label: "Plain", action: "b0"),
+            DashboardNode(type: "button", label: "Good", tone: "good", action: "b1"),
         ])
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            render(DashboardNodeView(node: buttons, onAction: { _ in }).padding(16).background(Color(nsColor: .windowBackgroundColor)),
+                   to: dir, "dashboard-buttons-\(suffix)", scheme: scheme)
+        }
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             render(DashboardSheet(node: sheet, scale: 1, onAction: { _ in }).content.background(Color(nsColor: .windowBackgroundColor)),
                    to: dir, "dashboard-sheet-\(suffix)", scheme: scheme)
@@ -1334,6 +1725,50 @@ enum PreviewRenderer {
             settle()
         }
         api.close("release")
+    }
+
+    /// A bar chart with its third bar hovered and that bar's tooltip, light and dark. Drawn with `ImageRenderer`, so no window opens. The
+    /// tooltip sits where the Mac puts it, below and right of the pointer.
+    private static func renderDashboardTooltips(to dir: URL) {
+        let tip = DashboardNode(type: "column", children: [
+            DashboardNode(type: "row", children: [
+                DashboardNode(type: "image", tone: "info", symbol: "dollarsign.circle"),
+                DashboardNode(type: "text", text: "$629", tone: "good"),
+            ]),
+            DashboardNode(type: "text", text: "Wed 16 Dec, 3 runs", style: "caption"),
+        ])
+        let points: [Double] = [412, 380, 629, 301, 455]
+        let days = ["Mon", "Tue", "Wed", "Thu", "Fri"]
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            let view = ZStack(alignment: .topLeading) {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Cost per day").font(.system(size: 12, weight: .semibold))
+                    DashboardChartPlot(points: points, bars: true, highlight: 2)
+                        .frame(height: 90)
+                        .foregroundStyle(DashboardColors.tone("info"))
+                    HStack { ForEach(days, id: \.self) { Text($0).font(.system(size: 10)).foregroundStyle(.secondary).frame(maxWidth: .infinity) } }
+                }
+                .padding(12)
+                .frame(width: 320, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 10).fill(SharedTheme.card))
+                DashboardTooltipContent(node: tip, onAction: { _ in })
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.15)))
+                    .shadow(color: .black.opacity(0.25), radius: 6, y: 2)
+                    .fixedSize()
+                    .offset(x: 170, y: 90)
+            }
+            .padding(16).frame(width: 360, height: 220, alignment: .topLeading)
+            .background(SharedTheme.window)
+            .environment(\.colorScheme, scheme)
+            let renderer = ImageRenderer(content: view)
+            renderer.scale = 2
+            guard let image = renderer.nsImage, let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
+                  let png = rep.representation(using: .png, properties: [:]) else { continue }
+            let file = dir.appendingPathComponent("dashboard-tooltips-\(suffix).png")
+            try? png.write(to: file)
+            print("wrote \(file.path)")
+        }
     }
 
     /// The Inbox and Alerts examples from `web/content/docs/dashboards.md` (read from the working directory, so run it from the repo root),
@@ -1923,7 +2358,7 @@ enum PreviewRenderer {
         return root
     }
 
-    /// Settings → Desktop agent → Triggers with three rules and with none, and the pill while a rule that sends counts down, light and dark.
+    /// Settings → Desktop agent → Triggers with three rules and with none, light and dark.
     private static func renderDesktopTriggers(to dir: URL) {
         func api(_ rules: [DesktopTriggerRule]) -> DesktopAPI {
             let desktop = DesktopAPI(service: DesktopService(DesktopService.Dependencies(privacy: CapturePrivacy())),
@@ -1938,18 +2373,42 @@ enum PreviewRenderer {
             DesktopTriggerRule(trigger: .phrase("save it"), action: .key("cmd+s"), app: "com.apple.Notes", appName: "Notes", lasts: .always, sends: false, enabled: false),
             DesktopTriggerRule(trigger: .phrase("next song"), action: .press("Next"), app: nil, appName: "any app", lasts: .always, sends: false),
         ]
-        let model = DesktopAgentPillModel()
-        model.mode = .working
-        model.presence = .onTheWay
-        model.title = "Sending\u{2026}"
-        model.detail = "ship it"
-        model.countdown = 0.45
         for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
             render(Form { DesktopTriggerSettings(desktop: api(rules)) }.formStyle(.grouped).frame(width: 560, height: 250).panel(), to: dir,
                    "settings-desktop-triggers" + suffix, scheme: scheme)
             render(Form { DesktopTriggerSettings(desktop: api([])) }.formStyle(.grouped).frame(width: 560, height: 170).panel(), to: dir,
                    "settings-desktop-triggers-empty" + suffix, scheme: scheme)
-            render(DesktopAgentPillView(model: model).padding(16), to: dir, "desktop-pill-sending" + suffix, scheme: scheme)
+        }
+    }
+
+    /// The recording bubble: compact, expanded with notes and a waiting chunk, and a note being typed.
+    private static func renderMeetingBubble(to dir: URL) {
+        let root = sampleMeetings()
+        let folder = root.appendingPathComponent("2026-11-16-0930")
+        let lines = [
+            MeetingLine(track: .them, start: 60, text: "So the refund goes back to the original card.", speaker: "Speaker 2"),
+            MeetingLine(track: .them, start: 118, text: "The account credit is removed on the same day.", speaker: "Speaker 2"),
+            MeetingLine(track: .them, start: 210, text: "Agreed. And for the refunds already in the queue, how long does it take until the customer sees the money?", speaker: "Speaker 1"),
+            MeetingLine(track: .them, start: 227, text: "Three to five days on the card. So the refund goes back to the original card, and the account credit is removed on the same day.", speaker: "Speaker 2"),
+        ]
+        let controller = MeetingController()
+        controller.loadPreviewRecording(folder: folder, appName: "Zoom", lines: lines, waiting: true)
+        let library = MeetingLibrary(root: root)
+        library.reload()
+        let api = MeetingsAPI(recorder: controller, library: library)
+        let started = MeetingTimeline.secondsOfDay(controller.startedAt ?? Date())
+        let stamp = { (elapsed: Int) -> String in
+            let t = (started + elapsed) % 86_400
+            return String(format: "[%02d:%02d:%02d]", t / 3600, t % 3600 / 60, t % 60)
+        }
+        try? FileManager.default.removeItem(at: folder.appendingPathComponent(MeetingNotes.fileName))
+        try? MeetingNotes.save("\(stamp(204)) Ask finance for the double-charge numbers per month", in: folder)
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            render(MeetingView(controller: api, embedded: true).padding(12).frame(width: 300).panel(), to: dir, "meeting-bubble-compact" + suffix, scheme: scheme)
+            render(MeetingView(controller: api, embedded: true, expanded: true).padding(12).frame(width: 300).panel(), to: dir,
+                   "meeting-bubble-expanded" + suffix, scheme: scheme)
+            render(MeetingView(controller: api, embedded: true, draft: "Send the deck to Ana").padding(12).frame(width: 300).panel(), to: dir,
+                   "meeting-bubble-typing" + suffix, scheme: scheme)
         }
     }
 
@@ -2289,4 +2748,22 @@ private struct PreviewSessionClient: RemoteSessionClient {
     func openChat(etag: String?, agentId: String?) async throws -> ChatRead { .notModified }
     func stop(agentId: String?) async throws {}
     func image(_ image: SyncedImage) async throws -> Data { throw ClientError.timedOut }
+}
+
+/// Sample statuses for the Permissions preview: one in each state, and Automation with iTerm2 closed.
+private struct SamplePermissionProbe: PermissionProbe {
+    var microphone = PermissionStatus.notDetermined
+    func isApplicable(_ permission: SystemPermission) -> Bool { true }
+    func status(_ permission: SystemPermission) async -> PermissionStatus {
+        switch permission {
+        case .accessibility: .granted
+        case .screenRecording: .denied
+        case .microphone: microphone
+        case .inputMonitoring: .restricted
+        case .notifications: .granted
+        case .calendars: .denied
+        case .automationITerm: .unavailable
+        }
+    }
+    func request(_ permission: SystemPermission) async {}
 }

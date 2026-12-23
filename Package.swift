@@ -16,7 +16,7 @@ let kitSpeechDependencies: [Target.Dependency] = [
 let macDependencies: [Package.Dependency] = [
         .package(url: "https://github.com/FluidInference/FluidAudio.git", exact: "0.18.3"),
         // Whisper Large v3 Turbo, the second speech-to-text engine. Needs only swift-argument-parser, which resolves to a release that builds on Swift 6.1.
-        .package(url: "https://github.com/argmaxinc/WhisperKit.git", exact: "1.1.1"),
+        .package(url: "https://github.com/argmaxinc/WhisperKit.git", exact: "1.2.0"),
         // Updates itself from the release feed. A prebuilt binary framework, so it adds nothing to the Swift build time.
         // Mac app target only: IronPetCore, the iOS app and the Linux build never see it. scripts/bundle.sh copies it into the app.
         .package(url: "https://github.com/sparkle-project/Sparkle.git", exact: "2.9.6"),
@@ -29,6 +29,10 @@ let macTargets: [Target] = [
         .target(name: "IronPetObjC", path: "Sources/IronPetObjC"),
         .executableTarget(name: "IronPet", dependencies: ["IronPetCore", "IronPetKit", "IronPetServer", "IronPetObjC", .product(name: "JMESPath", package: "jmespath.swift"), .product(name: "QuickJS", package: "QuickJS-Swift"), .product(name: "FluidAudio", package: "FluidAudio"), .product(name: "NIOCore", package: "swift-nio"), .product(name: "NIOPosix", package: "swift-nio"), .product(name: "NIOTransportServices", package: "swift-nio-transport-services"), .product(name: "Sparkle", package: "Sparkle"), .product(name: "SwiftTerm", package: "SwiftTerm")], path: "Sources/IronPet"),
         .testTarget(name: "IronPetTests", dependencies: ["IronPet", "IronPetCore", "IronPetServer"], path: "Tests/IronPetTests"),
+        // A small tool that sends one drag the twelve ways of the drag experiment, for a Mac where ironpet is not installed. It is built into
+        // DragProbe.app by tools/drag-probe/build.sh and is never part of the ironpet app.
+        .executableTarget(name: "DragProbe", dependencies: ["IronPetCore"], path: "tools/drag-probe/Sources/DragProbe"),
+        .testTarget(name: "DragProbeTests", dependencies: ["DragProbe", "IronPetCore"], path: "tools/drag-probe/Tests/DragProbeTests"),
 ]
 #endif
 

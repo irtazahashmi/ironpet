@@ -106,10 +106,54 @@ final class DashboardScreenshotTests: XCTestCase {
             }
             """
         api.minTimerMilliseconds = 10
+        api.screenshotLimit = .seconds(5)
         let made = try api.create(CreateDashboardRequest(title: "Async", script: script))
         let shown = try await api.snapshotView(made.id)
         let drawn = texts(try XCTUnwrap(shown.root))
         XCTAssertTrue(drawn.contains("loaded"), "\(drawn)")
+        XCTAssertEqual(api.openInstances, 0)
+    }
+
+    func testTheScreenshotWaitsForAnOverdueTimerThatRunsLong() async throws {
+        let api = makeAPI()
+        let script = """
+            export default class extends Dashboard {
+              init(ctx, cx) {
+                this.label = "loading";
+                cx.timer.after(10, (cx) => {
+                  const end = Date.now() + 250; while (Date.now() < end) {}
+                  this.label = "loaded"; cx.notify();
+                });
+              }
+              render(ctx) { return Column([Heading(this.label)]); }
+            }
+            """
+        api.minTimerMilliseconds = 10
+        api.screenshotQuiet = .milliseconds(100)
+        api.screenshotLimit = .seconds(5)
+        api.stepDeadline = 2
+        let made = try api.create(CreateDashboardRequest(title: "Slow", script: script))
+        let shown = try await api.snapshotView(made.id)
+        let drawn = texts(try XCTUnwrap(shown.root))
+        XCTAssertTrue(drawn.contains("loaded"), "\(drawn)")
+        XCTAssertEqual(api.openInstances, 0)
+    }
+
+    func testTheScreenshotDoesNotWaitForATimerDueLater() async throws {
+        let api = makeAPI()
+        let script = """
+            export default class extends Dashboard {
+              init(ctx, cx) { cx.timer.every(3000, (cx) => {}); }
+              render(ctx) { return Column([Heading("steady")]); }
+            }
+            """
+        api.minTimerMilliseconds = 10
+        api.screenshotQuiet = .milliseconds(100)
+        api.screenshotLimit = .seconds(5)
+        let made = try api.create(CreateDashboardRequest(title: "Every", script: script))
+        let started = ContinuousClock.now
+        _ = try await api.snapshotView(made.id)
+        XCTAssertLessThan(ContinuousClock.now - started, .seconds(1))
         XCTAssertEqual(api.openInstances, 0)
     }
 

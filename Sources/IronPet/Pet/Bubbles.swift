@@ -27,12 +27,14 @@ struct BubbleStackView: View {
     static let tailFromBottom: CGFloat = padding + 20
 
     var body: some View {
-        VStack(alignment: api.petOnLeft ? .leading : .trailing, spacing: 8) {
+        let alignment: HorizontalAlignment = api.anchoredToMenuBar ? .trailing : (api.petOnLeft ? .leading : .trailing)
+        let insertionAnchor: UnitPoint = api.anchoredToMenuBar ? .top : (api.petOnLeft ? .bottomLeading : .bottomTrailing)
+        VStack(alignment: alignment, spacing: 8) {
             ForEach(api.bubbles) { bubble in
-                BubbleView(bubble: bubble,
-                           tail: bubble.id == api.bubbles.last?.id ? (api.petOnLeft ? .leading : .trailing) : nil,
-                           api: api, meetings: meetings)
-                    .transition(.asymmetric(insertion: .scale(scale: 0.85, anchor: api.petOnLeft ? .bottomLeading : .bottomTrailing)
+                let tail: HorizontalEdge? = api.anchoredToMenuBar ? nil
+                    : (bubble.id == api.bubbles.last?.id ? (api.petOnLeft ? .leading : .trailing) : nil)
+                BubbleView(bubble: bubble, tail: tail, api: api, meetings: meetings)
+                    .transition(.asymmetric(insertion: .scale(scale: 0.85, anchor: insertionAnchor)
                                                 .combined(with: .opacity),
                                             removal: .opacity))
             }
@@ -40,6 +42,19 @@ struct BubbleStackView: View {
         .padding(Self.padding)
         .animation(.spring(duration: 0.3, bounce: 0.25), value: api.bubbles.map(\.id))
         .onHover { api.setHovering($0) }
+    }
+}
+
+/// The meeting bubble. It watches the meeting itself, to show the hide button only in phases that have no × of their own.
+private struct MeetingBubbleContent<Close: View>: View {
+    @ObservedObject var controller: MeetingsAPI
+    let closeButton: Close
+
+    var body: some View {
+        MeetingView(controller: controller, embedded: true).overlay(alignment: .topTrailing) {
+            // While recording, the header's × ends the recording, so a second one would be ambiguous.
+            if controller.phase != .recording { closeButton }
+        }
     }
 }
 
@@ -55,7 +70,7 @@ private struct BubbleView: View {
     var body: some View {
         Group {
             if bubble.contentKind == .meeting, let controller = meetings() {
-                MeetingView(controller: controller, embedded: true).overlay(alignment: .topTrailing) { closeButton }
+                MeetingBubbleContent(controller: controller, closeButton: closeButton)
             } else {
                 standard
             }

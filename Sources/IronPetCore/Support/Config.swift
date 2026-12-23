@@ -15,6 +15,7 @@ package struct Config: Codable, Equatable {
         openIn: String = "auto",
         editors: [Editor] = [],
         hotkeys: Hotkeys = Hotkeys(),
+        shortcuts: [String: String] = [:],
         reminders: Reminders = Reminders(),
         nudges: Nudges = Nudges(),
         integrations: Integrations = Integrations(),
@@ -36,7 +37,8 @@ package struct Config: Codable, Equatable {
         journal: Journal = Journal(),
         remote: Remote = Remote(),
         updates: Updates = Updates(),
-        apiKeys: APIKeyList = APIKeyList()
+        apiKeys: APIKeyList = APIKeyList(),
+        onboardingDone: Bool = false
     ) {
         self.pet = pet
         self.chat = chat
@@ -44,6 +46,7 @@ package struct Config: Codable, Equatable {
         self.openIn = openIn
         self.editors = editors
         self.hotkeys = hotkeys
+        self.shortcuts = shortcuts
         self.reminders = reminders
         self.nudges = nudges
         self.integrations = integrations
@@ -66,18 +69,37 @@ package struct Config: Codable, Equatable {
         self.remote = remote
         self.updates = updates
         self.apiKeys = apiKeys
+        self.onboardingDone = onboardingDone
+    }
+
+    /// A screen point saved in `config.json`, such as a pet window's origin.
+    package struct Point: Codable, Equatable, Sendable {
+        package init(x: Double, y: Double) {
+            self.x = x
+            self.y = y
+        }
+
+        package var x: Double
+        package var y: Double
+        package var isFinite: Bool { x.isFinite && y.isFinite }
     }
 
     package struct Pet: Codable, Equatable {
-        package init(name: String = "Ghost", sprite: String? = nil) {
+        package init(name: String = "Ghost", sprite: String? = nil, origin: Point? = nil, agentOrigins: [String: Point] = [:]) {
             self.name = name
             self.sprite = sprite
+            self.origin = origin
+            self.agentOrigins = agentOrigins
         }
 
         package var name = "Ghost"
         /// Path to a sprite sheet in the Codex pet v2 layout. Unset: `~/.ironpet/pet/spritesheet.png`, else the
         /// bundled Ghost.
         package var sprite: String?
+        /// Saved screen origin of the default pet window. Nil uses the default bottom-right spot.
+        package var origin: Point?
+        /// Saved screen origins of additional agent pets, keyed by agent id.
+        package var agentOrigins: [String: Point] = [:]
     }
 
     /// Global shortcuts like `"cmd+opt+g"`. An empty string turns a shortcut off.
@@ -404,12 +426,38 @@ package struct Config: Codable, Equatable {
         }
     }
 
+    /// The shape of the desktop helper's companion beside the pet. The Mac UI draws it.
+    package enum DesktopCompanion: String, Codable, CaseIterable, Equatable, Identifiable {
+        case flame, star, heart
+
+        package var id: String { rawValue }
+        package var displayName: String { rawValue.capitalized }
+    }
+
     /// Desktop control: agents you run in ironpet read and operate other apps through Accessibility (the `desktop_*` MCP tools). Off by
     /// default. Actions on elements that say send, pay, delete, submit or buy always wait for your approval.
     package struct DesktopControl: Codable, Equatable {
         package init(enabled: Bool = false, agentEndPauseSeconds: Double = DesktopControl.defaultAgentEndPauseSeconds,
-                     agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "", actWhileTalking: Bool = true) {
-            self.actWhileTalking = actWhileTalking
+                     agentProvider: DesktopAgentProvider = .anthropic, agentModel: String = "",
+                     companion: DesktopCompanion = .flame, elementList: Bool = true, taskLimit: DesktopTaskLimit = DesktopTaskLimit(),
+                     showStatusLabel: Bool = true, speakReplies: Bool = false, showTaskTime: Bool = false,
+                     flameHome: DesktopFlameHome? = nil, saveFramesFolder: String = "",
+                     stopWords: [String] = DesktopInterruptWords.defaults.stop, waitWords: [String] = DesktopInterruptWords.defaults.wait,
+                     agentEffort: DesktopEffortLevel = .low, agentEffortMax: DesktopEffortLevel = .high,
+                     wakeWord: Bool = false) {
+            self.wakeWord = wakeWord
+            self.agentEffort = agentEffort
+            self.agentEffortMax = agentEffortMax
+            self.stopWords = stopWords
+            self.waitWords = waitWords
+            self.saveFramesFolder = saveFramesFolder
+            self.flameHome = flameHome
+            self.showTaskTime = showTaskTime
+            self.speakReplies = speakReplies
+            self.showStatusLabel = showStatusLabel
+            self.taskLimit = taskLimit
+            self.companion = companion
+            self.elementList = elementList
             self.enabled = enabled
             self.agentEndPauseSeconds = agentEndPauseSeconds
             self.agentProvider = agentProvider
@@ -423,11 +471,32 @@ package struct Config: Codable, Equatable {
             agentEndPauseSeconds = try c.decodeIfPresent(Double.self, forKey: .agentEndPauseSeconds) ?? agentEndPauseSeconds
             agentProvider = (try? c.decodeIfPresent(DesktopAgentProvider.self, forKey: .agentProvider)) ?? agentProvider
             agentModel = try c.decodeIfPresent(String.self, forKey: .agentModel) ?? agentModel
-            actWhileTalking = try c.decodeIfPresent(Bool.self, forKey: .actWhileTalking) ?? actWhileTalking
             speech = try? c.decodeIfPresent(DesktopSpeechChoice.self, forKey: .speech)
+            companion = (try? c.decodeIfPresent(DesktopCompanion.self, forKey: .companion)) ?? companion
+            elementList = try c.decodeIfPresent(Bool.self, forKey: .elementList) ?? elementList
+            taskLimit = (try? c.decodeIfPresent(DesktopTaskLimit.self, forKey: .taskLimit)) ?? taskLimit
+            showStatusLabel = try c.decodeIfPresent(Bool.self, forKey: .showStatusLabel) ?? showStatusLabel
+            speakReplies = try c.decodeIfPresent(Bool.self, forKey: .speakReplies) ?? speakReplies
+            showTaskTime = try c.decodeIfPresent(Bool.self, forKey: .showTaskTime) ?? showTaskTime
+            flameHome = try? c.decodeIfPresent(DesktopFlameHome.self, forKey: .flameHome)
+            saveFramesFolder = try c.decodeIfPresent(String.self, forKey: .saveFramesFolder) ?? saveFramesFolder
+            stopWords = try c.decodeIfPresent([String].self, forKey: .stopWords) ?? stopWords
+            waitWords = try c.decodeIfPresent([String].self, forKey: .waitWords) ?? waitWords
+            agentEffort = (try? c.decodeIfPresent(DesktopEffortLevel.self, forKey: .agentEffort)) ?? agentEffort
+            agentEffortMax = (try? c.decodeIfPresent(DesktopEffortLevel.self, forKey: .agentEffortMax)) ?? agentEffortMax
+            wakeWord = try c.decodeIfPresent(Bool.self, forKey: .wakeWord) ?? wakeWord
         }
 
-        // The desktop agent never speaks. Config files from before that hold `speakReplies`; the key is ignored.
+        /// Off by default. On, the microphone stays open and "Hey <companion>" ("Hey Flame") turns desktop mode on, the same as the
+        /// shortcut. What is said right after the phrase becomes the helper's first request. It needs desktop control and voice notes.
+        package var wakeWord = false
+
+        /// The shape of the helper beside the pet. A missing or unknown value is `flame`.
+        package var companion = DesktopCompanion.flame
+
+        /// Off by default: the helper's end notices, the dollar notice and its questions, and the main agent's reply to a request the helper
+        /// handed over, show as text and are not read aloud. On, they are spoken too. A voice-mode reply is not affected.
+        package var speakReplies = false
         /// Where the desktop agent's speech-to-text runs. Nil keeps the earlier behaviour (Parakeet on this Mac for live listening).
         package var speech: DesktopSpeechChoice?
 
@@ -436,20 +505,41 @@ package struct Config: Codable, Equatable {
         package var agentProvider = DesktopAgentProvider.anthropic
         /// The model for `agentProvider`. Empty means that provider's default (`DesktopAgentProvider.defaultModel`).
         package var agentModel = ""
-        /// Act while the user talks: the desktop agent transcribes on the Mac with Parakeet as the words come, runs finished commands
-        /// that are easy to undo during speech, and starts the model request at the first short pause. Off, or while Parakeet is not
-        /// loaded, the agent records the request and waits out `agentEndPauseSeconds`.
-        package var actWhileTalking = true
+        /// Each step sends the model a list of the front window's elements (id, role, label, centre in picture pixels) with the picture.
+        /// Off, the picture goes alone and the elements stay available through `read_window` and `element_at`.
+        package var elementList = true
+        /// A task stops when its estimated cost reaches this amount. On at $10.00 by default; an old config without the key keeps that.
+        package var taskLimit = DesktopTaskLimit()
+        /// A few words under the flame say what the helper is doing, the action texts included. Off hides them all; cards and notices show either way.
+        package var showStatusLabel = true
+        /// Off by default: the task chip by the flame shows the task text only. On, it also shows how long the task has run ("under 1 min",
+        /// "12 min"). Nothing else changes: chat times, the Helper log and the model's clock line are not affected.
+        package var showTaskTime = false
+        /// Where he dragged the flame to rest (part AR): a display and fractions of its visible frame. Nil rests beside the pet. The helper's
+        /// Settings row "Reset flame position" clears it.
+        package var flameHome: DesktopFlameHome?
+        /// For troubleshooting: the folder where the helper saves each picture it sends to its model, with a JSON of the picture's facts. Empty
+        /// is off. The environment variable `IRONPET_SAVE_FRAMES` wins when it is set. The pictures show the screen, with private windows and
+        /// password fields already hidden.
+        package var saveFramesFolder = ""
+        /// The words that stop a running request, and the words that pause it, when he says them first in a sentence. An empty list turns
+        /// that interrupt off. A missing key keeps the defaults; the lists are cleaned by `sanitized()` (`DesktopInterruptWords.parse`).
+        package var stopWords = DesktopInterruptWords.defaults.stop
+        package var waitWords = DesktopInterruptWords.defaults.wait
+        /// How hard the helper's model thinks (part BA): the level a request starts at, and the highest level the model may set for itself
+        /// with `set_effort`. A start above the maximum is clamped to it, and lowering the maximum below the start lowers the start with it.
+        package var agentEffort = DesktopEffortLevel.low
+        package var agentEffortMax = DesktopEffortLevel.high
         /// The model the next request uses: `agentModel`, or the provider's default when it is blank.
         package var effectiveAgentModel: String {
             let model = agentModel.trimmingCharacters(in: .whitespacesAndNewlines)
             return model.isEmpty ? agentProvider.defaultModel : model
         }
-        /// The desktop agent's shortcut ends a recorded request after this long without speech. Shorter than a chat message's
-        /// `voiceMode.endPauseSeconds`, because a command is one short sentence and every second counts.
+        /// A sentence of the desktop agent is over after this long without new words, for every request, the first one included. The
+        /// default is the pause under 1.2 s with the lowest split rate of hesitant requests in the measurement in `tools/helper-bench/end_pause.py`.
         package var agentEndPauseSeconds = DesktopControl.defaultAgentEndPauseSeconds
 
-        package static let defaultAgentEndPauseSeconds = 0.9
+        package static let defaultAgentEndPauseSeconds = 1.1
         package static let agentEndPauseRange = 0.3...5.0
     }
 
@@ -1059,12 +1149,15 @@ package struct Config: Codable, Equatable {
             }
         }
 
-        package init(autoHide: Bool = false, keepOnTop: Bool = true, appearance: String = Window.systemAppearance,
-                     textSize: String = Window.defaultTextSize) {
+        package init(autoHide: Bool = false, keepOnTop: Bool = true, showPet: Bool = true,
+                     appearance: String = Window.systemAppearance,
+                     textSize: String = Window.defaultTextSize, sidebarCollapsed: Bool = false) {
             self.autoHide = autoHide
             self.keepOnTop = keepOnTop
+            self.showPet = showPet
             self.appearance = appearance
             self.textSize = textSize
+            self.sidebarCollapsed = sidebarCollapsed
         }
 
         /// Hide the window when another app becomes active, and bring it back when ironpet is activated again.
@@ -1073,10 +1166,15 @@ package struct Config: Codable, Equatable {
         /// Keep the pet and its speech bubbles above other apps' windows. On by default. Off, they are normal windows:
         /// other apps can cover them and they stay on their own Space. The chat window is always a normal window.
         package var keepOnTop = true
+        /// Show the floating pet window(s) on screen. On by default. Off enters menu bar mode: pets and Dock icon are
+        /// hidden and IronPet shows a menu bar icon instead.
+        package var showPet = true
         /// `"system"` (follow macOS), `"light"` or `"dark"`. Applied to the whole app, so the pet, its bubbles and the windows follow.
         package var appearance = Window.systemAppearance
         /// `"small"`, `"medium"`, `"large"` or `"extraLarge"`. Scales text in the Mac ironpet window.
         package var textSize = Window.defaultTextSize
+        /// Whether the desktop sidebar is collapsed to icons only.
+        package var sidebarCollapsed = false
 
         package var resolvedTextSize: TextSize { TextSize(rawValue: textSize) ?? .medium }
 
@@ -1093,6 +1191,9 @@ package struct Config: Codable, Equatable {
     package var openIn = "auto"
     package var editors: [Editor] = []
     package var hotkeys = Hotkeys()
+    /// Keyboard shortcuts other than the global ones in `hotkeys`, by catalogue id (see `KeyboardShortcuts`). Only the ones the user
+    /// changed. An empty string turns a shortcut off.
+    package var shortcuts: [String: String] = [:]
     package var reminders = Reminders()
     package var nudges = Nudges()
     package var integrations = Integrations()
@@ -1116,11 +1217,13 @@ package struct Config: Codable, Equatable {
     package var updates = Updates()
     /// The saved API keys by id and title, and which key each feature uses. The values live in the secret store.
     package var apiKeys = APIKeyList()
+    /// Whether the first-run onboarding has been completed.
+    package var onboardingDone = false
 
     package static let file = Paths.root.appendingPathComponent("config.json")
 
     /// Settings that have no value until set, so the encoded defaults leave them out. `SettingsAPI.patch` accepts these.
-    package static let optionalKeys: Set<String> = ["pet.sprite", "meetings.summaryModel", "chat.customImage", "memory.reflectAgent", "memory.reflectModel", "replyDraft.agent", "replyDraft.model"]
+    package static let optionalKeys: Set<String> = ["pet.sprite", "pet.origin", "meetings.summaryModel", "chat.customImage", "memory.reflectAgent", "memory.reflectModel", "replyDraft.agent", "replyDraft.model"]
 
     /// Reads the file, laying it over the defaults. An unreadable or invalid file gives the defaults plus an error.
     package static func load(from file: URL = Config.file) -> (config: Config, error: String?) {
@@ -1150,6 +1253,8 @@ package struct Config: Codable, Equatable {
         var c = self
         c.pet.name = c.pet.name.trimmingCharacters(in: .whitespacesAndNewlines)
         if c.pet.name.isEmpty { c.pet.name = Pet().name }
+        if let origin = c.pet.origin, !origin.isFinite { c.pet.origin = nil }
+        c.pet.agentOrigins = c.pet.agentOrigins.filter { !$0.key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && $0.value.isFinite }
         for path in [\Reminders.water, \Reminders.stretch, \Reminders.eyes] {
             c.reminders[keyPath: path].minutes = max(1, c.reminders[keyPath: path].minutes)
         }
@@ -1213,6 +1318,7 @@ package struct Config: Codable, Equatable {
         c.speech.speed = c.speech.speed.isFinite
             ? min(Speech.speedRange.upperBound, max(Speech.speedRange.lowerBound, c.speech.speed)) : Speech.defaultSpeed
         if c.hotkeys.voiceMode == Hotkeys.previousVoiceMode { c.hotkeys.voiceMode = Hotkeys.defaultVoiceMode }
+        c.shortcuts = KeyboardShortcuts.sanitized(c.shortcuts)
         c.voiceMode.silenceSeconds = min(VoiceMode.silenceRange.upperBound, max(VoiceMode.silenceRange.lowerBound, c.voiceMode.silenceSeconds))
         c.voiceMode.endPauseSeconds = c.voiceMode.endPauseSeconds.isFinite
             ? min(VoiceMode.endPauseRange.upperBound, max(VoiceMode.endPauseRange.lowerBound, c.voiceMode.endPauseSeconds)) : VoiceMode.defaultEndPauseSeconds
@@ -1220,6 +1326,10 @@ package struct Config: Codable, Equatable {
             ? min(DesktopControl.agentEndPauseRange.upperBound, max(DesktopControl.agentEndPauseRange.lowerBound, c.desktopControl.agentEndPauseSeconds))
             : DesktopControl.defaultAgentEndPauseSeconds
         c.desktopControl.agentModel = c.desktopControl.agentModel.trimmingCharacters(in: .whitespacesAndNewlines)
+        let interrupts = DesktopInterruptWords.resolve(stopEntries: c.desktopControl.stopWords, waitEntries: c.desktopControl.waitWords).lists
+        c.desktopControl.stopWords = interrupts.stop
+        c.desktopControl.waitWords = interrupts.wait
+        c.desktopControl.agentEffort = min(c.desktopControl.agentEffort, c.desktopControl.agentEffortMax)
         if c.meetings.summaryModel?.trimmingCharacters(in: .whitespaces).isEmpty == true { c.meetings.summaryModel = nil }
         c.meetings.ignoredMicApps = MicIgnoreList.normalized(c.meetings.ignoredMicApps)
         c.screenCapture.retentionDays = min(365, max(1, c.screenCapture.retentionDays))
@@ -1247,6 +1357,15 @@ package struct Config: Codable, Equatable {
     /// Keys added after a file was written that take an older key's value instead of the default. Meetings used to be read under
     /// `memory.reflect`, so a file without `memory.learnFromMeetings` keeps the choice the user made for both.
     static func migrated(_ user: [String: Any]) -> [String: Any] {
+        var user = user
+        // The Act while I talk setting is gone, and every saved file holds the old default end pause of 0.9 s. A file that still has the
+        // setting is from before the change: it loses the key, and a pause left at 0.9 s follows the new default. Another value is the
+        // user's choice and stays. Once the key is gone this does not run again, so a 0.9 s chosen later is kept.
+        if var desktop = user["desktopControl"] as? [String: Any], desktop["actWhileTalking"] != nil {
+            desktop["actWhileTalking"] = nil
+            if let pause = (desktop["agentEndPauseSeconds"] as? NSNumber)?.doubleValue, abs(pause - 0.9) < 1e-9 { desktop["agentEndPauseSeconds"] = nil }
+            user["desktopControl"] = desktop
+        }
         guard var memory = user["memory"] as? [String: Any], memory["learnFromMeetings"] == nil, let reflect = memory["reflect"] as? Bool else {
             return user
         }
@@ -1356,7 +1475,12 @@ package final class ConfigStore {
         guard persists else { return }
         let current = Self.modificationDate()
         guard current != stamp else { return }
-        stamp = current
+        reload()
+    }
+
+    package func reload() {
+        guard persists else { return }
+        stamp = Self.modificationDate()
         let (loaded, loadError) = Config.load()
         error = loadError
         if loaded != config { config = loaded }

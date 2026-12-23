@@ -36,6 +36,7 @@ final class SpokenMessageRecorderTests: XCTestCase {
 
     override func setUp() async throws {
         recorder = SpokenMessageRecorder()
+        recorder.echo = DesktopEchoGuard()
         mic = FakeMic()
         messages = []
         failures = []
@@ -59,11 +60,32 @@ final class SpokenMessageRecorderTests: XCTestCase {
         recorder.onEnded = { [unowned self] in ended += 1 }
     }
 
-    private func settle() async { for _ in 0..<20 { await Task.yield() } }
+    /// Lets the tasks the recorder started run, including the voice gate's hop off the main actor.
+    private func settle() async {
+        for _ in 0..<20 { await Task.yield() }
+        try? await Task.sleep(for: .milliseconds(20))
+        for _ in 0..<20 { await Task.yield() }
+    }
 
     private func listen() async {
         recorder.press()
         await settle()
+    }
+
+    func testStartedAtIsSetOnceForTheConversationAndClearedWhenItEnds() async {
+        let begin = Date(timeIntervalSince1970: 1_000)
+        recorder.now = { begin }
+        XCTAssertNil(recorder.startedAt)
+        await listen()
+        XCTAssertEqual(recorder.startedAt, begin)
+        recorder.now = { begin.addingTimeInterval(30) }
+        mic.startTalking()
+        mic.finishTalking("what changed")
+        elapse?()
+        await settle()
+        XCTAssertEqual(recorder.startedAt, begin, "a new message does not restart the clock")
+        recorder.cancel()
+        XCTAssertNil(recorder.startedAt)
     }
 
     func testPressListensThenASilenceEndedUtteranceIsSentAsOneMessage() async {
@@ -116,15 +138,15 @@ final class SpokenMessageRecorderTests: XCTestCase {
 
     // MARK: Desktop agent (S6)
 
-    func testTheDesktopAgentEndsTheMessageAfterNineTenthsOfASecondByDefault() async {
+    func testTheDesktopAgentEndsTheMessageAfterTheMeasuredDefaultPause() async {
         let desktop = Config.DesktopControl()
-        XCTAssertEqual(desktop.agentEndPauseSeconds, 0.9, "the default is not chat's 2.5 s")
+        XCTAssertEqual(desktop.agentEndPauseSeconds, 1.1, "the measured default is not chat's 2.5 s")
         recorder.endPauseSeconds = { desktop.agentEndPauseSeconds }
         await listen()
         mic.startTalking()
         mic.finishTalking("scroll down")
         await settle()
-        XCTAssertEqual(sleeps.last, 0.9)
+        XCTAssertEqual(sleeps.last, 1.1)
         elapse?()
         await settle()
         XCTAssertEqual(messages, ["scroll down"])
@@ -162,7 +184,7 @@ final class SpokenMessageRecorderTests: XCTestCase {
         config.desktopControl.agentEndPauseSeconds = 99
         XCTAssertEqual(config.sanitized().desktopControl.agentEndPauseSeconds, 5)
         config.desktopControl.agentEndPauseSeconds = .nan
-        XCTAssertEqual(config.sanitized().desktopControl.agentEndPauseSeconds, 0.9)
+        XCTAssertEqual(config.sanitized().desktopControl.agentEndPauseSeconds, 1.1)
     }
 
     func testTheDesktopShortcutDoesNotClashWithAnotherDefault() {
@@ -195,7 +217,7 @@ final class SpokenMessageRecorderTests: XCTestCase {
         try #"{"desktopControl":{"enabled":true},"hotkeys":{"chat":"cmd+opt+h"}}"#.write(to: file, atomically: true, encoding: .utf8)
         let loaded = Config.load(from: file).config
         XCTAssertTrue(loaded.desktopControl.enabled)
-        XCTAssertEqual(loaded.desktopControl.agentEndPauseSeconds, 0.9)
+        XCTAssertEqual(loaded.desktopControl.agentEndPauseSeconds, 1.1)
         XCTAssertEqual(loaded.hotkeys.desktopAgent, "ctrl+opt+d")
     }
 
@@ -365,6 +387,17 @@ final class SpokenMessageRecorderTests: XCTestCase {
         XCTAssertEqual(messages, ["first", "second"], "both go out in the order spoken, before the turn ends")
     }
 
+    func testThreeMessagesDuringOneRunningTurnArriveInOrderAndListeningGoesOn() async {
+        await listen()
+        for text in ["one", "two", "three"] {
+            await say(text)
+            XCTAssertEqual(recorder.state, .listening, "still listening after \(text)")
+        }
+        XCTAssertEqual(messages, ["one", "two", "three"])
+        XCTAssertEqual(ended, 0)
+        XCTAssertEqual(mic.startCount, 4)
+    }
+
     func testTheMicrophoneStaysOpenWhileThePetReads() async {
         recorder.isSpeaking = { true }
         await listen()
@@ -387,38 +420,55 @@ final class SpokenMessageRecorderTests: XCTestCase {
         XCTAssertEqual(mic.stopCount, stopsBefore, "the microphone stays open")
     }
 
-    func testThePetStartingToReadWhileTheUserTalksStopsTheReading() async {
+    func testThePetStartingToReadWhileTheUserTalksPausesTheReading() async {
         var speaking = false
-        var stops = 0
-        recorder.isSpeaking = { speaking }
-        recorder.stopSpeech = { stops += 1; speaking = false }
+        let counts = Counts()
+        wire(counts, speaking: { speaking }, stops: { speaking = false })
         await listen()
         await say("first")
         mic.startTalking()
         speaking = true
         recorder.speechEnded()
-        XCTAssertEqual(stops, 1, "the user has the floor")
+        XCTAssertEqual(counts.pauses, 1, "the reading waits for the words")
+        XCTAssertEqual(counts.stops, 0)
         XCTAssertEqual(recorder.state, .listening)
         mic.finishTalking("and also")
         await settle()
+        XCTAssertEqual(counts.stops, 1, "a real word stops it")
         elapse?()
         await settle()
         XCTAssertEqual(messages, ["first", "and also"])
     }
 
-    // MARK: Barge-in
-
-    func testTheUserSpeakingOverTheReplyStopsItAndTheirWordsAreTheNextMessage() async {
-        var speaking = true
-        var stops = 0
-        recorder.isSpeaking = { speaking }
-        recorder.stopSpeech = { stops += 1; speaking = false }
+    func testThePetStartingToReadWhileTheUserMakesANoiseResumesTheReading() async {
+        var speaking = false
+        let counts = Counts()
+        wire(counts, speaking: { speaking }, stops: { speaking = false })
         await listen()
         mic.startTalking()
-        XCTAssertEqual(stops, 1, "playback stops on the first voiced event")
+        speaking = true
+        recorder.speechEnded()
+        mic.finishTalking("uh")
+        await settle()
+        XCTAssertEqual([counts.pauses, counts.resumes, counts.stops], [1, 1, 0])
+        XCTAssertEqual(recorder.state, .listening)
+    }
+
+    // MARK: Barge-in
+
+    func testTheUserSpeakingOverTheReplyPausesItAndTheirWordsStopItAndAreTheNextMessage() async {
+        var speaking = true
+        let counts = Counts()
+        wire(counts, speaking: { speaking }, stops: { speaking = false })
+        await listen()
+        mic.startTalking()
+        XCTAssertEqual(counts.pauses, 1, "playback pauses on the first voiced event")
+        XCTAssertEqual(counts.stops, 0)
         XCTAssertFalse(mic.playback)
         mic.finishTalking("stop, I meant tomorrow")
         await settle()
+        XCTAssertEqual(counts.stops, 1)
+        XCTAssertEqual(counts.resumes, 0)
         elapse?()
         await settle()
         XCTAssertEqual(messages, ["stop, I meant tomorrow"])
@@ -426,19 +476,86 @@ final class SpokenMessageRecorderTests: XCTestCase {
 
     func testBargeInDuringAStreamedReplyStopsOnceAndKeepsListening() async {
         var speaking = true
-        var stops = 0
-        recorder.isSpeaking = { speaking }
-        recorder.stopSpeech = { stops += 1; speaking = false }
+        let counts = Counts()
+        wire(counts, speaking: { speaking }, stops: { speaking = false })
         await listen()
         await say("first")
         mic.startTalking()
-        XCTAssertEqual(stops, 1)
+        XCTAssertEqual(counts.pauses, 1)
         mic.finishTalking("never mind")
         await settle()
         elapse?()
         await settle()
         XCTAssertEqual(messages, ["first", "never mind"], "queued, in the order spoken, while the first turn runs")
-        XCTAssertEqual(stops, 1)
+        XCTAssertEqual(counts.stops, 1)
+    }
+
+    // MARK: The shared agent speech screen
+
+    private func sayWithLinePlaying(_ heard: String) async {
+        let echo = DesktopEchoGuard()
+        echo.began("The build finished with two warnings.")
+        recorder.echo = echo
+        await listen()
+        mic.startTalking()
+        mic.finishTalking(heard)
+        await settle()
+        elapse?()
+        await settle()
+    }
+
+    func testTheAppsOwnLineHeardByTheMicIsNotSent() async {
+        await sayWithLinePlaying("The build finished with two warnings.")
+        XCTAssertEqual(messages, [])
+    }
+
+    func testMostOfTheAppsOwnLineIsNotSent() async {
+        await sayWithLinePlaying("build finished with two warnings")
+        XCTAssertEqual(messages, [])
+    }
+
+    func testRealSpeechWhileALinePlaysIsSent() async {
+        await sayWithLinePlaying("move the review to Thursday")
+        XCTAssertEqual(messages, ["move the review to Thursday"])
+    }
+
+    func testAPhantomTranscriptIsDroppedAndLogged() async {
+        var decisions: [VoiceGateDecision] = []
+        recorder.onGateDecision = { decisions.append($0) }
+        await sayWithLinePlaying("okay")
+        XCTAssertEqual(messages, [])
+        XCTAssertEqual(decisions.last?.reason, "phantom transcript")
+        XCTAssertEqual(decisions.last?.outcome, .dropped)
+    }
+
+    func testTheAppsOwnLineHeardWhileItIsReadingDoesNotStopTheReply() async {
+        var speaking = true
+        let counts = Counts()
+        wire(counts, speaking: { speaking }, stops: { speaking = false })
+        let echo = DesktopEchoGuard()
+        echo.began("The build finished with two warnings.")
+        recorder.echo = echo
+        await listen()
+        mic.startTalking()
+        mic.finishTalking("The build finished with two warnings.")
+        await settle()
+        XCTAssertEqual(counts.stops, 0)
+        XCTAssertEqual(counts.resumes, 1)
+        XCTAssertEqual(messages, [])
+    }
+
+    func testAStopWordStillStopsTheReplyWhileALinePlays() async {
+        var speaking = true
+        let counts = Counts()
+        wire(counts, speaking: { speaking }, stops: { speaking = false })
+        let echo = DesktopEchoGuard()
+        echo.began("The build finished with two warnings.")
+        recorder.echo = echo
+        await listen()
+        mic.startTalking()
+        mic.finishTalking("stop")
+        await settle()
+        XCTAssertEqual(counts.stops, 1)
     }
 
     func testSpeechWithNoReplyPlayingStopsNothing() async {
@@ -457,11 +574,11 @@ final class SpokenMessageRecorderTests: XCTestCase {
         await say("first")
         mic.startTalking()
         recorder.turnEnded(failed: false)
-        mic.finishTalking("second")
+        mic.finishTalking("second please")
         await settle()
         elapse?()
         await settle()
-        XCTAssertEqual(messages, ["first", "second"], "speech during the running turn is not lost")
+        XCTAssertEqual(messages, ["first", "second please"], "speech during the running turn is not lost")
     }
 
     func testTheTurnEndingWhileListeningKeepsListening() async {
@@ -525,16 +642,300 @@ final class SpokenMessageRecorderTests: XCTestCase {
         XCTAssertTrue(failures.first?.contains("server down") == true)
     }
 
-    func testAnEmptyTranscriptSendsNothing() async {
-        recorder.transcribe = { _ in "  " }
+    func testATranscriptWithNoWordSendsNothingAndKeepsListening() async {
+        for transcript in ["  ", "Um.", "uh, um"] {
+            recorder.transcribe = { _ in transcript }
+            await listen()
+            mic.startTalking()
+            mic.finishTalking("hello")
+            await settle()
+            elapse?()
+            await settle()
+            XCTAssertEqual(messages, [])
+            XCTAssertEqual(failures, [], "no bubble")
+            XCTAssertEqual(recorder.state, .listening, "voice mode still listens after \"\(transcript)\"")
+            recorder.cancel()
+        }
+    }
+
+    // MARK: A sound over the reply
+
+    private final class Counts { var pauses = 0, resumes = 0, stops = 0 }
+
+    private func wire(_ counts: Counts, speaking: @escaping () -> Bool, stops: @escaping () -> Void = {}) {
+        recorder.isSpeaking = speaking
+        recorder.pauseSpeech = { counts.pauses += 1 }
+        recorder.resumeSpeech = { counts.resumes += 1 }
+        recorder.stopSpeech = { counts.stops += 1; stops() }
+    }
+
+    func testADiscardedSoundOverTheReplyPausesAndResumesIt() async {
+        let counts = Counts()
+        wire(counts, speaking: { true })
+        await listen()
+        mic.startTalking()
+        mic.onEvent?(.discarded)
+        await settle()
+        XCTAssertEqual([counts.pauses, counts.resumes, counts.stops], [1, 1, 0])
+        XCTAssertEqual(recorder.state, .listening)
+        XCTAssertTrue(messages.isEmpty)
+        XCTAssertTrue(mic.playback, "the bar for speech is raised again while the pet reads")
+    }
+
+    func testFillerOnlyUtterancesOverTheReplyLetItContinue() async {
+        for filler in ["um", "Uh, um.", "ähm", "hmm", "."] {
+            var speaking = false
+            let counts = Counts()
+            wire(counts, speaking: { speaking })
+            recorder.cancel()
+            // A new reply starts its own count.
+            recorder.speechEnded()
+            speaking = true
+            recorder.speechEnded()
+            await listen()
+            mic.startTalking()
+            mic.finishTalking(filler)
+            await settle()
+            elapse?()
+            await settle()
+            XCTAssertEqual([counts.pauses, counts.resumes, counts.stops], [1, 1, 0], "\"\(filler)\"")
+            XCTAssertEqual(messages, [])
+            XCTAssertEqual(recorder.state, .listening)
+        }
+    }
+
+    func testAnEmptyTranscriptOverTheReplyLetsItContinue() async {
+        let counts = Counts()
+        wire(counts, speaking: { true })
+        await listen()
+        mic.startTalking()
+        mic.finishTalking("")
+        await settle()
+        XCTAssertEqual([counts.pauses, counts.resumes, counts.stops], [1, 1, 0])
+    }
+
+    func testARealWordOverTheReplyStopsItOnceAndIsSentAfterTheEndPause() async {
+        for words in ["um, stop reading", "wait", "the the microphone"] {
+            var speaking = true
+            let counts = Counts()
+            wire(counts, speaking: { speaking }, stops: { speaking = false })
+            messages = []
+            recorder.cancel()
+            await listen()
+            mic.startTalking()
+            mic.finishTalking(words)
+            await settle()
+            XCTAssertEqual(counts.stops, 1, words)
+            XCTAssertEqual(messages, [], "not before the end pause")
+            elapse?()
+            await settle()
+            XCTAssertEqual(messages, [words])
+            XCTAssertEqual(counts.resumes, 0)
+        }
+    }
+
+    func testTranscriptionFailingWhileTheReplyIsPausedResumesIt() async {
+        struct Down: Error {}
+        let counts = Counts()
+        wire(counts, speaking: { true })
+        recorder.transcribe = { _ in throw Down() }
         await listen()
         mic.startTalking()
         mic.finishTalking("hello")
         await settle()
+        XCTAssertEqual([counts.pauses, counts.resumes, counts.stops], [1, 1, 0])
+        XCTAssertEqual(recorder.state, .listening)
+    }
+
+    func testOneReplyPausesAtMostSelfPauseLimitTimesAndANewReplyStartsAgain() async {
+        var speaking = true
+        let counts = Counts()
+        wire(counts, speaking: { speaking })
+        await listen()
+        for _ in 0..<(DesktopVoiceCut.selfPauseLimit + 2) {
+            mic.startTalking()
+            mic.onEvent?(.discarded)
+            await settle()
+        }
+        XCTAssertEqual(counts.pauses, DesktopVoiceCut.selfPauseLimit)
+        XCTAssertEqual(counts.resumes, DesktopVoiceCut.selfPauseLimit)
+        speaking = false
+        recorder.speechEnded()
+        speaking = true
+        recorder.speechEnded()
+        mic.startTalking()
+        XCTAssertEqual(counts.pauses, DesktopVoiceCut.selfPauseLimit + 1, "a new reply counts from zero")
+    }
+
+    func testARequestAfterTheSelfPausesAreUsedStillStopsTheReply() async {
+        var speaking = true
+        let counts = Counts()
+        _ = gated([0.95, 0.03, 0.02])
+        wire(counts, speaking: { speaking }, stops: { speaking = false })
+        await listen()
+        for _ in 0..<(DesktopVoiceCut.selfPauseLimit + 1) {
+            mic.startTalking()
+            mic.onEvent?(.discarded)
+            await settle()
+        }
+        XCTAssertEqual(counts.stops, 0)
+        mic.startTalking()
+        mic.finishTalking("stop reading")
+        await settle()
+        elapse?()
+        await settle()
+        XCTAssertEqual(counts.stops, 1)
+    }
+
+    // MARK: The voice gate
+
+    private final class StubGate: VoiceGateClassifier, @unchecked Sendable {
+        var probs: [Float]
+        var calls = 0
+        init(_ probs: [Float]) { self.probs = probs }
+        func probabilities(for tokens: VoiceGateTokens) async throws -> [Float] { calls += 1; return probs }
+    }
+
+    private func gated(_ probs: [Float]) -> StubGate {
+        let stub = StubGate(probs)
+        recorder.voiceGate = VoiceGate(classifier: stub)
+        return stub
+    }
+
+    func testFillerOnlyUtterancesNeverReachTheClassifier() async {
+        let stub = gated([0.99, 0.0, 0.01])
+        let counts = Counts()
+        wire(counts, speaking: { true })
+        await listen()
+        mic.startTalking()
+        mic.finishTalking("Uh, um.")
+        await settle()
+        XCTAssertEqual(stub.calls, 0)
+        XCTAssertEqual([counts.resumes, counts.stops], [1, 0])
+    }
+
+    func testACommandOrQuestionOverTheReplyStopsItAndIsSent() async {
+        for probs: [Float] in [[0.95, 0.03, 0.02], [0.03, 0.95, 0.02]] {
+            var speaking = true
+            let counts = Counts()
+            _ = gated(probs)
+            wire(counts, speaking: { speaking }, stops: { speaking = false })
+            messages = []
+            recorder.cancel()
+            recorder.speechEnded()
+            await listen()
+            mic.startTalking()
+            mic.finishTalking("um, stop reading")
+            await settle()
+            XCTAssertEqual(counts.stops, 1)
+            elapse?()
+            await settle()
+            XCTAssertEqual(messages, ["um, stop reading"])
+        }
+    }
+
+    func testNoiseOrAnUnsureAnswerOverTheReplyLetsItContinue() async {
+        for probs: [Float] in [[0.02, 0.03, 0.95], [0.80, 0.10, 0.10]] {
+            let counts = Counts()
+            _ = gated(probs)
+            wire(counts, speaking: { true })
+            messages = []
+            recorder.cancel()
+            recorder.speechEnded()
+            await listen()
+            mic.startTalking()
+            mic.finishTalking("the weather is nice today")
+            await settle()
+            elapse?()
+            await settle()
+            XCTAssertEqual([counts.pauses, counts.resumes, counts.stops], [1, 1, 0])
+            XCTAssertEqual(messages, [])
+        }
+    }
+
+    func testAMessageThePetIsNotReadingIsDroppedOnlyForClearNoise() async {
+        let cases: [([Float], Bool)] = [([0.02, 0.03, 0.95], false), ([0.2, 0.1, 0.7], true), ([0.95, 0.03, 0.02], true),
+                                        ([0.4, 0.3, 0.3], true)]
+        for (probs, sent) in cases {
+            _ = gated(probs)
+            messages = []
+            failures = []
+            recorder.cancel()
+            await listen()
+            mic.startTalking()
+            mic.finishTalking("the weather is nice today")
+            await settle()
+            elapse?()
+            await settle()
+            XCTAssertEqual(messages.count, sent ? 1 : 0, "\(probs)")
+            XCTAssertEqual(failures, [])
+            XCTAssertEqual(recorder.state, .listening)
+        }
+    }
+
+    // S68
+    func testEveryDecisionOfTheGateIsReportedOnce() async {
+        var decisions: [VoiceGateDecision] = []
+        recorder.onGateDecision = { decisions.append($0) }
+        // The pet reads: noise lets the reply go on, a command stops it.
+        for (probs, text, outcome) in [([0.02, 0.03, 0.95] as [Float], "the weather is nice", VoiceGateDecision.Outcome.replyResumed),
+                                       ([0.95, 0.03, 0.02], "stop reading", .replyStopped)] {
+            var speaking = true
+            let counts = Counts()
+            _ = gated(probs)
+            wire(counts, speaking: { speaking }, stops: { speaking = false })
+            messages = []
+            decisions = []
+            recorder.cancel()
+            recorder.speechEnded()
+            await listen()
+            mic.startTalking()
+            mic.finishTalking(text)
+            await settle()
+            elapse?()
+            await settle()
+            XCTAssertEqual(decisions.filter { $0.source == .voiceMode && $0.outcome == outcome }.count, 1, "\(text): \(decisions)")
+            XCTAssertEqual(decisions.first?.text, text)
+        }
+        // The pet is quiet: noise 0.95 is dropped, 0.60 is sent.
+        for (probs, outcome) in [([0.02, 0.03, 0.95] as [Float], VoiceGateDecision.Outcome.dropped), ([0.20, 0.20, 0.60], .sent)] {
+            _ = gated(probs)
+            wire(Counts(), speaking: { false })
+            decisions = []
+            recorder.cancel()
+            await listen()
+            mic.startTalking()
+            mic.finishTalking("the weather is nice")
+            await settle()
+            elapse?()
+            await settle()
+            XCTAssertEqual(decisions.map(\.outcome), [outcome], "\(probs)")
+            XCTAssertEqual(decisions.first?.verdict?.label, probs[2] > 0.9 || probs[2] == 0.60 ? .noise : nil)
+        }
+    }
+
+    func testWithoutAModelARealWordStopsTheReply() async {
+        var speaking = true
+        let counts = Counts()
+        wire(counts, speaking: { speaking }, stops: { speaking = false })
+        await listen()
+        mic.startTalking()
+        mic.finishTalking("stop reading")
+        await settle()
+        XCTAssertEqual(counts.stops, 1)
+    }
+
+    func testAMessageThatEndsWithoutAWordWhileThePetIsQuietKeepsListening() async {
+        recorder.transcribe = { _ in "mm" }
+        await listen()
+        mic.startTalking()
+        mic.finishTalking("x")
+        await settle()
         elapse?()
         await settle()
         XCTAssertEqual(messages, [])
-        XCTAssertEqual(failures, ["I didn't catch that."])
+        XCTAssertEqual(failures, [])
+        XCTAssertEqual(recorder.state, .listening)
     }
 
     func testPressWhileTranscribingDoesNothing() async {
@@ -576,5 +977,21 @@ final class SpokenMessageRecorderTests: XCTestCase {
         XCTAssertEqual(SpokenMessageController.update(for: job), "Fix the test is done. Two files changed.")
         job.state = .running
         XCTAssertNil(SpokenMessageController.update(for: job))
+    }
+
+    /// S102: a handed-over request is answered by the chat's spoken turn. The recorder is idle then, so the turn's end and the
+    /// reply being read cannot make `voiceModeActive()` true and turn desktop mode off.
+    func testAHandedOverSpokenTurnLeavesAnIdleRecorderIdle() async {
+        XCTAssertFalse(recorder.isActive)
+        recorder.speechEnded()
+        recorder.turnEnded(failed: false)
+        XCTAssertFalse(recorder.isActive, "the reply is read, the turn ends")
+        recorder.speechEnded()
+        recorder.turnEnded(failed: false)
+        await settle()
+        XCTAssertFalse(recorder.isActive)
+        XCTAssertFalse(mic.started, "no microphone was opened")
+        XCTAssertEqual(started, 0)
+        XCTAssertEqual(ended, 0)
     }
 }

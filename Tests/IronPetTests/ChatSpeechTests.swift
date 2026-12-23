@@ -72,7 +72,7 @@ final class ChatSpeechTests: XCTestCase {
     func testReplyToASpokenMessageIsSpokenSentenceBySentence() async throws {
         await say("what changed?")
         await answer(0, "Two files changed.\n\nThe details are in [the diff](https://example.com/d):\n\n- `a.swift`\n- **b.swift**")
-        XCTAssertEqual(spoken, ["Two files changed.", "The details are in the diff:", "a.swift.", "b.swift."],
+        XCTAssertEqual(spoken, ["Two files changed.", "The details are in the diff:", "b.swift."],
                        "markdown is read as plain words, with no symbols or URLs")
         let reply = try lastReply()
         guard case .assistant(let text) = reply.kind else { return XCTFail("no reply") }

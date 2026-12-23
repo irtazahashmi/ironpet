@@ -118,6 +118,8 @@ final class EngineMicSource: MicSource, @unchecked Sendable {
     private let makeEngine: () -> MicEngine
     private let requestPermission: () async -> Bool
     private let center: NotificationCenter
+    /// True while a call owns the audio session. Shared by default, injected by a test.
+    private let callHold: CallHold
     /// How long a rebuild waits after a configuration change, so a burst of them causes one rebuild.
     private let rebuildDelay: Duration
     /// How long a running engine may deliver no buffer before the source rebuilds it. A render failure of the voice processing
@@ -132,6 +134,8 @@ final class EngineMicSource: MicSource, @unchecked Sendable {
     private var rebuilds: [ContinuousClock.Instant] = []
     private var lastBuffer = ContinuousClock.now
     private var watchdog: Task<Void, Never>?
+    /// True when an interruption began since `start()`. Only then may a failure say that a call or Siri took the microphone.
+    private var interruptedSinceStart = false
     var onFailure: (@Sendable (String) -> Void)?
     var onInterrupted: (@Sendable (String) -> Void)?
 
@@ -141,6 +145,7 @@ final class EngineMicSource: MicSource, @unchecked Sendable {
         makeEngine: @escaping () -> MicEngine = { SystemMicEngine() },
         requestPermission: @escaping () async -> Bool = { await AVAudioApplication.requestRecordPermission() },
         center: NotificationCenter = .default,
+        callHold: CallHold = SystemMicSession.callHold,
         rebuildDelay: Duration = .milliseconds(300),
         silenceTimeout: Duration = .seconds(2)
     ) {
@@ -149,6 +154,7 @@ final class EngineMicSource: MicSource, @unchecked Sendable {
         self.makeEngine = makeEngine
         self.requestPermission = requestPermission
         self.center = center
+        self.callHold = callHold
         self.rebuildDelay = rebuildDelay
         self.silenceTimeout = silenceTimeout
     }
@@ -161,13 +167,14 @@ final class EngineMicSource: MicSource, @unchecked Sendable {
 
     func start() async throws -> AsyncStream<Data> {
         guard await requestPermission() else { throw MicError.denied }
+        locked { interruptedSinceStart = false }
         do {
             try await session.activate(voiceProcessing: voiceProcessing)
             MicLog.activation(nil, voiceProcessing: voiceProcessing)
         } catch {
             let nsError = error as NSError
             MicLog.activation(nsError, voiceProcessing: voiceProcessing)
-            throw Self.micError(forActivation: nsError)
+            throw plain(Self.micError(forActivation: nsError))
         }
         let (stream, continuation) = AsyncStream<Data>.makeStream()
         locked { self.continuation = continuation }
@@ -177,12 +184,19 @@ final class EngineMicSource: MicSource, @unchecked Sendable {
         } catch {
             locked { self.continuation = nil }
             releaseSession()
-            throw Self.micError(forStart: error)
+            throw plain(Self.micError(forStart: error))
         }
         locked { state = .running }
         observeFailures()
         startWatchdog()
         return stream
+    }
+
+    /// The message names a call or Siri only when iOS interrupted the session since `start()`. A failure with no interruption behind it
+    /// (a media services reset, a hardware error, a rebuild that kept failing) says that the audio system failed.
+    private func plain(_ error: MicError) -> MicError {
+        guard case .interrupted = error, !locked({ interruptedSinceStart }) else { return error }
+        return .unavailable("the audio system stopped")
     }
 
     /// The error of an engine start as the user reads it. A 0 Hz input means the session was not active or had no input route.
@@ -299,6 +313,7 @@ final class EngineMicSource: MicSource, @unchecked Sendable {
 
     /// A call or Siri took the session. The engine stops and the stream stays open until the interruption ends.
     private func interruptionBegan() {
+        locked { interruptedSinceStart = true }
         let wasActive = locked { () -> Bool in
             guard state == .running || state == .rebuilding else { return false }
             state = .interrupted
@@ -315,7 +330,7 @@ final class EngineMicSource: MicSource, @unchecked Sendable {
         let waiting = locked { state == .interrupted }
         guard waiting else { return }
         // A call keeps the session for the whole of voice mode, so Siri or another app that took the microphone hands it back to the call.
-        guard shouldResume || SystemMicSession.callHold.isHeld else { return die(MicError.interrupted) }
+        guard shouldResume || callHold.isHeld else { return die(MicError.interrupted) }
         scheduleRebuild(after: .zero, resumingInterruption: true)
     }
 
@@ -347,7 +362,7 @@ final class EngineMicSource: MicSource, @unchecked Sendable {
         }
         guard allowed else {
             MicLog.engine.error("too many rebuilds, giving up")
-            return die(MicError.interrupted)
+            return die(MicError.unavailable("it kept stopping"))
         }
         do {
             try await session.activate(voiceProcessing: voiceProcessing)
@@ -382,7 +397,7 @@ final class EngineMicSource: MicSource, @unchecked Sendable {
         let finish = locked { continuation }
         teardown()
         finish?.finish()
-        onFailure?(error.errorDescription ?? "The microphone stopped.")
+        onFailure?(plain(error).errorDescription ?? "The microphone stopped.")
     }
 
     func stop() {

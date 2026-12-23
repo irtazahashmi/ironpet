@@ -4,7 +4,7 @@ import IronPetCore
 import os
 import IronPetKit
 
-/// The Mac side of "Hey <pet name>": it gives `WakeWordListener` a plain microphone, the on-device speech model, and the checks
+/// The Mac side of "Hey <pet name>" and "Hey <companion>": it gives `WakeWordListener` a plain microphone, the on-device speech model, and the checks
 /// for a call, a meeting recording and a locked screen, and starts a spoken conversation in the primary chat when the phrase is
 /// heard. The conversation is the one the shortcut starts, except that it ends by itself after `voiceMode.silenceSeconds`
 /// with nothing said, plays a short sound, and goes back to waiting.
@@ -19,6 +19,9 @@ final class WakeWordController {
     /// is whatever was said in the room; the match result and the status are public.
     private static let logger = Logger(subsystem: "ironpet", category: "wake-word")
 
+    /// Turns desktop mode on for "Hey <companion>" with what followed as the first request. Returns whether the mode is on afterwards.
+    /// The app sets it to the desktop agent's `wake(firstRequest:)`.
+    var onDesktopWake: (_ firstRequest: String) -> Bool = { _ in false }
     /// Called when a conversation ended for lack of speech, to show the pet is waiting again.
     var onBackToWaiting: () -> Void = {}
     /// The sound that marks it. Tests replace it.
@@ -30,14 +33,16 @@ final class WakeWordController {
     private init() {}
 
     /// Connects the listener to the spoken conversation. `quietReason` is the one the conversation uses for calls and meetings.
-    func attach(to spoken: SpokenMessageController, quietReason: @escaping () -> String?) {
+    func attach(to spoken: SpokenMessageController, quietReason: @escaping () -> String?, desktopModeOn: @escaping () -> Bool = { false }) {
         self.spoken = spoken
-        listener.petName = { ConfigStore.shared.config.pet.name }
+        listener.petName = { ConfigStore.shared.config.voiceWakeName }
+        listener.desktopName = { ConfigStore.shared.config.desktopWakeName }
         listener.microphoneAllowed = { await VoiceController.microphoneAllowed() }
         listener.makeMic = { Self.makeWakeMic() }
         listener.quietReason = { Self.screenLocked() ? "a locked screen" : quietReason() }
         listener.unavailableReason = { Self.speechModelProblem() }
-        listener.conversationActive = { [weak spoken] in spoken?.recorder.isActive ?? false }
+        // Desktop mode holds the microphone too, so a Settings toggle of the wake phrase while it is on must not open a second one.
+        listener.conversationActive = { [weak spoken] in (spoken?.recorder.isActive ?? false) || desktopModeOn() }
         listener.transcribe = { wav in
             let engine = try OnDeviceSpeech.shared.requireEngine()
             // Always Parakeet, whatever dictation uses: an always-listening Whisper would hold its memory and compute all day.
@@ -54,7 +59,7 @@ final class WakeWordController {
         listener.onStatusChange = { status in
             Self.logger.notice("status \(Self.describe(status), privacy: .public)")
         }
-        listener.onWake = { [weak self] rest in self?.woke(rest: rest) }
+        listener.onWake = { [weak self] target, rest in self?.woke(target, rest: rest) }
         // A mic that gave up never hears another configuration change. A new default input (a headset reconnecting) is the cue to try again.
         inputWatcher = DefaultInputWatcher { [weak self] in
             Task { @MainActor in self?.defaultInputChanged() }
@@ -93,9 +98,10 @@ final class WakeWordController {
         return "level \(db(level)), noise floor \(db(noiseFloor)), start threshold \(db(startLevel))"
     }
 
-    /// Follows `Config.voiceMode.wakeWord`. Voice notes must be on too, since the conversation sends and transcribes through them.
+    /// Follows `Config.voiceMode.wakeWord` and `Config.desktopControl.wakeWord`. Voice notes must be on too, since both transcribe
+    /// through them. The microphone is open when either phrase is on.
     func apply(_ config: Config) {
-        listener.setEnabled(config.voiceMode.wakeWord && config.voice.enabled)
+        listener.setEnabled(config.voiceWakeName != nil || config.desktopWakeName != nil)
     }
 
     /// Opens the microphone again if it failed. Does nothing while listening, paused or off.
@@ -115,7 +121,16 @@ final class WakeWordController {
         }
     }
 
-    private func woke(rest: String) {
+    private func woke(_ target: WakePhrase.Target, rest: String) {
+        switch target {
+        case .voice: wokeVoice(rest: rest)
+        case .desktop:
+            // The listener closed its microphone before this call. When desktop mode refuses to start nothing else reopens it.
+            if !onDesktopWake(rest) { listener.conversationEnded() }
+        }
+    }
+
+    private func wokeVoice(rest: String) {
         guard let spoken else { return }
         // This conversation ends on its own; one started with the shortcut does not.
         spoken.recorder.idleLimit = TimeInterval(ConfigStore.shared.config.voiceMode.silenceSeconds)

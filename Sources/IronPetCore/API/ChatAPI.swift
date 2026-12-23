@@ -112,7 +112,10 @@ package struct ChatUpload: Codable, Equatable {
 /// A message for the open chat.
 package struct SendChatRequest: Codable, Equatable {
     package init(text: String, origin: ChatOrigin? = nil, files: [URL] = [], uploads: [ChatUpload] = [], reply: ChatReply? = nil,
-                 selection: FrontSelection? = nil, agentId: String? = nil, spoken: Bool? = nil, voiceInput: Bool? = nil) {
+                 selection: FrontSelection? = nil, agentId: String? = nil, spoken: Bool? = nil, voiceInput: Bool? = nil, clientID: String? = nil,
+                 handover: ChatHandover? = nil) {
+        self.clientID = clientID
+        self.handover = handover
         self.voiceInput = voiceInput
         self.agentId = agentId
         self.spoken = spoken
@@ -142,6 +145,10 @@ package struct SendChatRequest: Codable, Equatable {
     package var spoken: Bool?
     /// The text came from a voice note or dictation. Its reply is not read aloud, but the turn runs on the voice model.
     package var voiceInput: Bool?
+    /// The id the sending client made for this message, a UUID. A repeat of it, queued or already handed to the agent, adds nothing.
+    package var clientID: String?
+    /// The desktop helper heard the text and handed it over. The text stays the user's words. Only the Mac's own input takes it.
+    package var handover: ChatHandover?
 }
 
 package enum ChatSendOutcome: String, Codable {
@@ -725,6 +732,19 @@ package final class ChatAPI {
         return ChatSession.cachedModels(for: agent).map { ChatNamedInfo(id: $0.id, name: $0.name) }
     }
 
+    /// The unsent chat draft and its attachment paths, kept in `ironpet.db`.
+    package static func draft() -> ChatStateStore.Draft {
+        ChatStateStore.shared?.draft() ?? ChatStateStore.Draft()
+    }
+
+    package static func saveDraftText(_ text: String) {
+        try? ChatStateStore.shared?.saveDraftText(text)
+    }
+
+    package static func saveDraftAttachments(_ paths: [String]) {
+        try? ChatStateStore.shared?.saveDraftAttachments(paths)
+    }
+
     // MARK: Turns from other clients
 
     /// Hears how the turns of messages sent with an origin go: queued, started, an approval to answer, the answer, a failure.
@@ -857,17 +877,6 @@ package final class ChatAPI {
             throw APIError.notFound("no message with id \"\(id.uuidString)\"")
         }
         return item
-    }
-
-    /// The absolute paths the text messages of the open chat or of a saved thread mention. The store streams the thread one chunk at a
-    /// time, so a long one is not held whole.
-    package func mentionedPaths(thread: String?) async -> [String] {
-        let id = thread ?? session.threadID
-        guard let id else { return RemoteFilePreview.mentionedPaths(in: session.items) }
-        session.threadSaver.flush(id: id)
-        var paths: [String] = []
-        ThreadStore.forEach(id) { paths += RemoteFilePreview.mentionedPaths(in: [$0]) }
-        return paths
     }
 
     /// Every match of `query` in the whole thread, in reading order, found by reading the saved thread a chunk at a time, so a chat
@@ -1020,16 +1029,19 @@ package final class ChatAPI {
         guard let origin = request.origin else {
             return ChatSendResult(outcome: Self.outcome(session.submitLocal(text, files: files, reply: request.reply,
                                                                             selection: request.selection, spoken: request.spoken == true,
-                                                                            voiceInput: request.voiceInput == true)))
+                                                                            voiceInput: request.voiceInput == true, handover: request.handover)))
         }
         // A thread of another device runs no turn here: `submit` tells the sender it failed, and nothing was sent.
         guard session.isLocalThread else {
             session.submit(text, from: origin, files: files)
             return ChatSendResult(outcome: .ignored)
         }
-        let before = session.queue.count
-        session.submit(text, from: origin, files: files, reply: request.reply, readAloud: request.spoken == true, voiceInput: request.voiceInput == true)
-        return ChatSendResult(outcome: session.queue.count > before ? .queued : .sent)
+        let submitted = session.submit(text, from: origin, files: files, reply: request.reply, readAloud: request.spoken == true,
+                                       voiceInput: request.voiceInput == true, clientID: request.clientID)
+        switch submitted {
+        case .queued, .duplicate(waiting: true): return ChatSendResult(outcome: .queued)
+        case .sent, .duplicate(waiting: false): return ChatSendResult(outcome: .sent)
+        }
     }
 
     /// Stops the running turn and answers what it cancelled. Queued messages that were typed on the Mac come back as a draft.

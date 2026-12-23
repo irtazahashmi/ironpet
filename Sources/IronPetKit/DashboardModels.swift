@@ -7,6 +7,8 @@ import Foundation
 /// `chart`, `button`, `divider`, `markdown`, `web`, `terminal`, `textfield`, `search`, `sheet`, `image`, `progress`, `toggle`, `picker`, `datepicker`, `stepper`, `slider`. A client draws the types it knows and skips the rest, so a newer Mac can add one.
 public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var type: String
+    /// The identity of this node among its siblings, set by the script's `key` option. A client keeps a node's state with its key when siblings are inserted or removed before it. Nil means the position is the identity. An older client ignores the key.
+    public var key: String?
     /// The content of a `text`, the markdown source of a `markdown`, or the title of a `card`, `chart`, `item` or `sheet`.
     public var text: String?
     /// `title`, `heading`, `caption` or `code` for a `text`.
@@ -56,6 +58,8 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var fraction: Double?
     /// The actions of an `item`: a swipe on the iPhone, the right-click menu on the Mac. Nil or empty means none. An older client ignores the key.
     public var actions: [DashboardItemAction]?
+    /// The check circle of an `item`, drawn before its symbol and title as its own tap target. Nil means none. An older client ignores the key.
+    public var check: DashboardItemCheck?
     /// The choices of a `picker`. Its `style` is `menu` or `segmented`.
     public var options: [String]?
     /// The limits of a `stepper` or `slider`, and the size of one step. Nil means no limit, or, for `step`, a continuous `slider`.
@@ -64,13 +68,27 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var min: Double?
     public var max: Double?
     public var step: Double?
+    /// What shows when the pointer rests on the node (a long press on the iPhone). Allowed on `stat`, `button`, `text`, `image` and `item`. The Mac keeps only `column`, `row`, `text`, `markdown`, `image`, `stat`, `button`, `divider` and `spacer` inside it. An older client ignores the key.
+    public var tooltip: DashboardNodeBox?
+    /// One tooltip per `chart` point or `table` row, in order, with nil where an entry has none. An older client ignores the key.
+    public var tooltips: [DashboardNode?]?
+    /// For a `textfield`: the number of lines it shows when empty, from 1 to 20. Nil is a one-line field. Return submits, Option-Return inserts a newline on the Mac.
+    public var lines: Int?
+    /// For a `sheet`: nodes pinned below the scrolling `children`, at the bottom right, usually buttons. Nil means no footer.
+    public var footer: [DashboardNode]?
 
     public init(type: String, text: String? = nil, style: String? = nil, label: String? = nil, value: String? = nil, caption: String? = nil,
                 tone: String? = nil, badge: String? = nil, symbol: String? = nil, columns: [String]? = nil, rows: [[String]]? = nil,
                 points: [Double]? = nil, labels: [String]? = nil, chart: String? = nil, action: String? = nil, children: [DashboardNode]? = nil, placeholder: String? = nil, submit: String? = nil, grow: Bool? = nil, html: String? = nil, height: Double? = nil,
                 command: [String]? = nil, approved: Bool? = nil,
                 url: String? = nil, path: String? = nil, fraction: Double? = nil,
-                actions: [DashboardItemAction]? = nil, options: [String]? = nil, min: Double? = nil, max: Double? = nil, step: Double? = nil) {
+                actions: [DashboardItemAction]? = nil, options: [String]? = nil, min: Double? = nil, max: Double? = nil, step: Double? = nil,
+                tooltip: DashboardNode? = nil, tooltips: [DashboardNode?]? = nil, lines: Int? = nil, footer: [DashboardNode]? = nil,
+                check: DashboardItemCheck? = nil, key: String? = nil) {
+        self.key = key
+        self.lines = lines; self.footer = footer
+        self.check = check
+        self.tooltip = tooltip.map(DashboardNodeBox.init); self.tooltips = tooltips
         self.actions = actions
         self.options = options; self.min = min; self.max = max; self.step = step
         self.type = type; self.text = text; self.style = style; self.label = label; self.value = value; self.caption = caption
@@ -79,6 +97,26 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
         self.html = html; self.height = height; self.command = command; self.approved = approved
         self.url = url; self.path = path; self.fraction = fraction
     }
+}
+
+/// A node held by another node. `DashboardNode` is a struct and cannot contain itself, so a tooltip sits in this box. It encodes as
+/// the plain node object, so the wire key `tooltip` holds `{...}`.
+public final class DashboardNodeBox: Codable, Equatable, Hashable, Sendable {
+    public let node: DashboardNode
+
+    public init(_ node: DashboardNode) { self.node = node }
+
+    public convenience init(from decoder: Decoder) throws {
+        self.init(try decoder.singleValueContainer().decode(DashboardNode.self))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(node)
+    }
+
+    public static func == (lhs: DashboardNodeBox, rhs: DashboardNodeBox) -> Bool { lhs.node == rhs.node }
+    public func hash(into hasher: inout Hasher) { hasher.combine(node) }
 }
 
 /// One action of an `item`. `action` is the id of the handler a client sends to `dashboards.click`.
@@ -92,6 +130,16 @@ public struct DashboardItemAction: Codable, Equatable, Hashable, Sendable {
 
     public init(label: String, tone: String? = nil, symbol: String? = nil, action: String? = nil) {
         self.label = label; self.tone = tone; self.symbol = symbol; self.action = action
+    }
+}
+
+/// The check circle of an `item`. `action` is the id of the handler a client sends to `dashboards.click` when the circle is tapped.
+public struct DashboardItemCheck: Codable, Equatable, Hashable, Sendable {
+    public var checked: Bool
+    public var action: String?
+
+    public init(checked: Bool, action: String? = nil) {
+        self.checked = checked; self.action = action
     }
 }
 

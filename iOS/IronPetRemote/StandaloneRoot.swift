@@ -212,6 +212,14 @@ extension ChatModel {
         voice.hasComposerContent = { [weak self] in self?.hasComposerContent ?? false }
         voice.hasEarlierMessages = { [weak self] in self?.hasEarlierMessages ?? false }
         voice.replyText = { [weak self] id in self?.items.first { $0.id == id }?.text }
+        voice.missedReplies = { [weak self] in
+            guard let self else { return (false, []) }
+            await self.reload()
+            let items = self.items
+            let lastUser = items.lastIndex { $0.kind == "user" }
+            let after = lastUser.map { items[items.index(after: $0)...] } ?? items[...]
+            return (self.running, after.filter { $0.kind == "assistant" }.map(\.id))
+        }
         isVoiceMode = { [weak voice] in voice?.voiceModeOn ?? false }
         resendVoice = { [weak voice] in await voice?.resend($0) }
         transcribeSaved = { [weak voice] in await voice?.transcribeSaved($0, $1) ?? .unreachable }

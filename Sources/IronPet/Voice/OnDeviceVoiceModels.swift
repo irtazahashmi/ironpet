@@ -238,6 +238,9 @@ final class OnDeviceVoiceModels: ObservableObject {
         for task in tasks.values { task.cancel() }
     }
 
+    /// Stops the running download of one model, as the Cancel button on its row does.
+    func cancel(_ kind: Kind) { tasks[kind]?.cancel() }
+
     /// Deletes both models and frees their disk space. Voice then shows as not set up.
     func removeAll() async {
         cancel()
@@ -256,17 +259,24 @@ final class OnDeviceVoiceModels: ObservableObject {
     }
 
     /// Deletes Whisper's files after its loaded copy is dropped. Parakeet and Kokoro stay.
-    func removeWhisper() async { await removeOptional(.whisper) }
-    func removeWhisperLargeV3() async { await removeOptional(.whisperLargeV3) }
+    func removeWhisper() async { await remove(.whisper) }
+    func removeWhisperLargeV3() async { await remove(.whisperLargeV3) }
 
     /// Deletes Supertonic-3's files after its loaded copy is dropped. Kokoro stays, and so does the user's choice of model.
-    func removeSupertonic() async { await removeOptional(.supertonic) }
+    func removeSupertonic() async { await remove(.supertonic) }
 
-    private func removeOptional(_ kind: Kind) async {
-        precondition(kind.isOptional)
+    /// Deletes one model's files after its loaded copy is dropped. Nothing else changes: the user's choice keeps naming the model, so
+    /// the pickers say that no model is set and voice fails with "not set up" until it is downloaded again or another is picked.
+    /// Parakeet and Kokoro are what voice needs to run, so deleting either also takes the engine away.
+    func remove(_ kind: Kind) async {
         tasks[kind]?.cancel()
         if let task = tasks[kind] { await task.value }
-        if kind.isWhisper { await engine?.unloadTranscribers() } else { await engine?.unloadSpeakers() }
+        if kind.isOptional {
+            if kind.isWhisper { await engine?.unloadTranscribers() } else { await engine?.unloadSpeakers() }
+        } else {
+            OnDeviceSpeech.shared.engine = nil
+            await engine?.unload()
+        }
         defaults.set(false, forKey: Self.readyKey(kind))
         do {
             try deleteFiles(kind)
@@ -305,6 +315,23 @@ final class OnDeviceVoiceModels: ObservableObject {
     func speechChoices(chosen: SpeechModelID) -> [SpeechModelID] {
         [SpeechModelID.kokoro, .supertonic3].filter { id in
             id == chosen || state(id == .kokoro ? .speech : .supertonic) == .ready
+        }
+    }
+
+    /// The speech-to-text models the picker offers: the downloaded ones, and the chosen one so the picker always shows it. Parakeet comes
+    /// first. A chosen model that is not downloaded stays chosen, and dictation then fails with "not set up".
+    func transcriptionChoices(chosen: SpeechModelID) -> [SpeechModelID] {
+        [SpeechModelID.parakeetUltra, .whisperTurbo, .whisperLargeV3].filter { id in
+            id == chosen || state(Self.kind(of: id)) == .ready
+        }
+    }
+
+    /// The state of the model a choice names.
+    func state(of model: SpeechModelID) -> State {
+        switch model {
+        case .kokoro: state(.speech)
+        case .supertonic3: state(.supertonic)
+        default: state(Self.kind(of: model))
         }
     }
 

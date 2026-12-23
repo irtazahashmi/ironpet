@@ -147,8 +147,8 @@ const rows: CompareRow[] = [
     aspect: "Open source & privacy",
     ironpet: {
       tone: "yes",
-      headline: "MIT license, zero telemetry",
-      detail: "Inspect every line on GitHub. Zero analytics, and every capability is opt-in.",
+      headline: "MIT license, zero app telemetry",
+      detail: "Inspect every line on GitHub. Zero analytics in the app, and every capability is opt-in.",
     },
     skydive: {
       tone: "no",
@@ -308,7 +308,9 @@ export function ComparisonSection() {
 
       <p className="compare-footnote">
         Already have a Codex pet you love? Drop your <code>.codex-pet.zip</code> or <code>~/.codex/pets</code> folder
-        into ironpet and bring it right along.
+        into ironpet and bring it right along. Read the full breakdown:{" "}
+        <a href="/vs/openai-skydive/">ironpet vs OpenAI Skydive</a> ·{" "}
+        <a href="/vs/codex-pet/">ironpet vs Codex Pet</a>.
       </p>
     </div>
   );

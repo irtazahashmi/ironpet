@@ -1,8 +1,9 @@
 import AppKit
 import IronPetCore
 
-/// The second flame and the outline of the "Lantern" look. One borderless panel over all displays draws them: it ignores the mouse, never
-/// takes focus, is left out of screenshots and capture, and is hidden (no timers, no display link) whenever nothing is shown.
+/// The outline and the label of the "Lantern" look. The flame itself is the avatar panel (`DesktopFlamePosition`), so this overlay draws none.
+/// One borderless panel over all displays draws them: it ignores the mouse, never takes focus, is left out of screenshots and capture,
+/// and is hidden (no timers, no display link) whenever nothing is shown.
 @MainActor
 final class DesktopMarker {
     private(set) var panel: NSPanel?
@@ -10,13 +11,24 @@ final class DesktopMarker {
     private var origin = CGPoint.zero
     private var mainHeight: CGFloat { NSScreen.screens.first?.frame.height ?? 0 }
     private var reduceMotion: Bool { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion }
-    /// True while the flame or an outline is showing, so clearing a drawing does not hide the Lantern.
+    /// True while an outline is showing.
     private(set) var lanternShown = false
-    var reduceMotionNow: Bool { reduceMotion }
+    /// The one label under the flame (`DesktopStatusLabel`). Nil hides it.
+    private var statusText: String?
+    /// Told with the text each time the label is drawn, and with nil when it is taken down. A label that cannot be drawn yet says nothing.
+    var onStatusDrawn: ((String?) -> Void)?
+    /// Where the label was last drawn, in the canvas's coordinates.
+    private(set) var statusFrame: CGRect?
+    /// Where the label was last drawn, in Cocoa screen coordinates (origin bottom left), for the cards and the chip to keep clear of.
+    var statusScreenFrame: CGRect? { statusFrame?.offsetBy(dx: origin.x, dy: origin.y) }
 
-    func ensurePanelForDrawing() -> NSPanel { ensurePanel() }
-    func localRect(_ rect: DesktopRect) -> CGRect { local(rect) }
-    func localPoint(_ point: DesktopPoint) -> CGPoint { local(point) }
+    /// Where the one flame is (AppKit screen coordinates): the label hangs under it. Nil with no flame to hang from.
+    private var flame: CGPoint?
+
+    func setFlame(at point: CGPoint?) {
+        flame = point
+        updateStatus()
+    }
 
     /// Window numbers of this overlay, for the capture filter.
     var windowNumber: Int? { panel.flatMap { $0.windowNumber > 0 ? $0.windowNumber : nil } }
@@ -34,8 +46,11 @@ final class DesktopMarker {
         panel.hasShadow = false
         panel.level = .screenSaver
         panel.ignoresMouseEvents = true
+        OwnWindowRegistry.shared.register(panel, name: "flame overlay", role: .passThrough)
         panel.isReleasedWhenClosed = false
         panel.sharingType = .none
+        // An NSPanel hides when the app deactivates by default. The label and the flame stay up whichever app is in front.
+        panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
         canvas.frame = CGRect(origin: .zero, size: union.size)
         canvas.autoresizingMask = [.width, .height]
@@ -53,13 +68,40 @@ final class DesktopMarker {
         CGRect(x: rect.x - origin.x, y: mainHeight - rect.y - rect.height - origin.y, width: rect.width, height: rect.height)
     }
 
-    /// Flies the flame to a point (accessibility coordinates). Nothing waits for it.
-    func move(to point: DesktopPoint?) {
-        guard let point else { return }
+    /// Sets the words under the flame, or hides them. The label is the existing one in the overlay, so it never takes a click.
+    func setStatus(_ text: String?) {
+        statusText = text.flatMap { $0.isEmpty ? nil : $0 }
+        updateStatus()
+    }
+
+    /// Places the label under the one flame wherever it is: at its rest by the pet, beside the pointer or where it stayed.
+    private func updateStatus() {
+        guard let text = statusText else {
+            canvas.setStatus(nil, frame: nil)
+            if statusFrame != nil {
+                statusFrame = nil
+                onStatusDrawn?(nil)
+            }
+            if !lanternShown { panel?.orderOut(nil) }
+            return
+        }
         let panel = ensurePanel()
-        lanternShown = true
-        canvas.flyFlame(to: local(point), duration: reduceMotion ? 0 : 0.2, fade: reduceMotion)
+        canvas.anchor = flame.map { CGPoint(x: $0.x - origin.x, y: $0.y - origin.y) }
+        guard let anchor = canvas.statusAnchor else {
+            canvas.setStatus(nil, frame: nil)
+            return
+        }
+        // The flame in global top-left points, 24 x 28 around its anchor.
+        let center = DesktopPoint(x: Double(anchor.x + origin.x), y: Double(mainHeight - anchor.y - origin.y))
+        let flame = DesktopRect(x: center.x - 12, y: center.y - 14, width: 24, height: 28)
+        let screens = NSScreen.screens.map { DesktopRect(x: $0.frame.minX, y: mainHeight - $0.frame.maxY, width: $0.frame.width, height: $0.frame.height) }
+        let display = screens.first { $0.contains(center) } ?? screens.first ?? DesktopRect(x: 0, y: 0, width: 1440, height: 900)
+        let size = DesktopPoint(x: Double(DesktopOverlayCanvas.statusWidth(of: text)), y: Double(DesktopOverlayCanvas.statusHeight))
+        let frame = DesktopStatusPlacement.frame(flame: flame, size: size, display: display)
+        canvas.setStatus(text, frame: local(frame))
+        statusFrame = local(frame)
         if !panel.isVisible { panel.orderFrontRegardless() }
+        onStatusDrawn?(text)
     }
 
     /// Draws the outline, label and effect for the next action, or clears them.
@@ -73,17 +115,18 @@ final class DesktopMarker {
             }
         }
         lanternShown = true
-        canvas.show(shape(highlight.shape), label: highlight.label, drop: highlight.drop.map(shape), effect: highlight.effect, calm: reduceMotion)
+        canvas.show(shape(highlight.shape), drop: highlight.drop.map(shape), effect: highlight.effect, calm: reduceMotion)
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
 
     private func clear() { canvas.clearHighlight() }
 
+    /// Takes the outline down and the overlay with it, unless the label still shows.
     func hide() {
         canvas.reset()
         lanternShown = false
-        // A drawing outlives the request: it stays until its own rules clear it.
-        if !canvas.hasDrawing { panel?.orderOut(nil) }
+        updateStatus()
+        if statusText == nil { panel?.orderOut(nil) }
     }
 }
 
@@ -99,9 +142,10 @@ final class DesktopOverlayCanvas: NSView {
     private let dropOutline = CAShapeLayer()
     private let label = CATextLayer()
     private let labelBack = CALayer()
+    /// A flame for pictures made without the avatar panel (previews and tests). The marker never shows it.
     private let flame = CALayer()
-    private var trail: [CALayer] = []
-    private var flamePoint: CGPoint?
+    /// Where the one flame is, in this canvas's coordinates. The label hangs under it.
+    var anchor: CGPoint?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -121,7 +165,10 @@ final class DesktopOverlayCanvas: NSView {
         dropOutline.lineDashPattern = [6, 4]
         dropOutline.fillColor = nil
         outline.lineDashPattern = nil
-        labelBack.backgroundColor = NSColor(white: 0.1, alpha: 0.92).cgColor
+        // Black at 85 % with a 1 pt white border at 20 %, and 12 pt semibold white text.
+        labelBack.backgroundColor = NSColor.black.withAlphaComponent(0.85).cgColor
+        labelBack.borderColor = NSColor.white.withAlphaComponent(0.2).cgColor
+        labelBack.borderWidth = 1
         labelBack.cornerRadius = 7
         labelBack.opacity = 0
         label.font = NSFont.systemFont(ofSize: 12, weight: .semibold)
@@ -172,7 +219,7 @@ final class DesktopOverlayCanvas: NSView {
         }
     }
 
-    func show(_ shape: Shape, label text: String, drop: Shape?, effect: DesktopHighlight.Effect, calm: Bool) {
+    func show(_ shape: Shape, drop: Shape?, effect: DesktopHighlight.Effect, calm: Bool) {
         let (path, frame) = path(for: shape)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -185,21 +232,61 @@ final class DesktopOverlayCanvas: NSView {
             dropOutline.opacity = 0
         }
         if effect == .drag { outline.lineDashPattern = [6, 4]; outline.fillColor = nil } else { outline.lineDashPattern = nil; outline.fillColor = orange.withAlphaComponent(0.10).cgColor }
-        let width = min(260, CGFloat(text.count) * 7 + 18)
         applyScale()
-        label.string = text
-        label.frame = CGRect(x: 9, y: 4, width: width - 18, height: 16)
-        labelBack.bounds = CGRect(x: 0, y: 0, width: width, height: 24)
-        // Right of the target when it fits, else below it, so the label never covers the outline.
-        if frame.maxX + 8 + width + 4 <= bounds.width {
-            labelBack.position = CGPoint(x: frame.maxX + 8 + width / 2, y: min(frame.midY, bounds.height - 16))
-        } else {
-            let x = min(max(frame.minX + width / 2, width / 2 + 4), bounds.width - width / 2 - 4)
-            labelBack.position = CGPoint(x: x, y: frame.minY >= 36 ? frame.minY - 18 : frame.maxY + 18)
-        }
-        labelBack.opacity = text.isEmpty ? 0 : 1
         CATransaction.commit()
         if effect == .click { ripple(at: CGPoint(x: frame.midX, y: frame.midY), calm: calm) }
+    }
+
+    static let statusHeight: CGFloat = 24
+
+    /// The pill's width for a text: the measured width of the text and 9 pt of padding on each side.
+    static func statusWidth(of text: String) -> CGFloat {
+        let width = (text as NSString).size(withAttributes: [.font: NSFont.systemFont(ofSize: 12, weight: .semibold)]).width
+        return ceil(width) + 18
+    }
+
+    /// Where the label hangs from: the flame's centre. Nil with no flame.
+    var statusAnchor: CGPoint? { anchor }
+
+    /// Draws the label in `frame` (canvas coordinates), or hides it. It is one static-text element for VoiceOver and never announces.
+    func setStatus(_ text: String?, frame: CGRect?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard let text, let frame else {
+            labelBack.opacity = 0
+            labelElement = nil
+            return
+        }
+        applyScale()
+        label.string = text
+        label.frame = CGRect(x: 9, y: 4, width: frame.width - 18, height: 16)
+        labelBack.bounds = CGRect(x: 0, y: 0, width: frame.width, height: frame.height)
+        labelBack.position = CGPoint(x: frame.midX, y: frame.midY)
+        labelBack.opacity = 1
+        // The canvas is as large as the display. If it were the element, the system's hit test would answer ironpet at every point of
+        // the display while the label shows, and a click on another app would be refused as "in ironpet". The label is a child element
+        // with its own frame, and the canvas is never an element.
+        let element = NSAccessibilityElement()
+        element.setAccessibilityRole(.staticText)
+        element.setAccessibilityLabel("Desktop helper status")
+        element.setAccessibilityValue(text)
+        element.setAccessibilityParent(self)
+        element.setAccessibilityFrame(NSAccessibility.screenRect(fromView: self, rect: frame))
+        labelElement = element
+    }
+
+    /// The label's own Accessibility element, or nil while no label shows.
+    private(set) var labelElement: NSAccessibilityElement?
+
+    override func isAccessibilityElement() -> Bool { false }
+
+    override func accessibilityChildren() -> [Any]? { labelElement.map { [$0] } ?? [] }
+
+    /// Only the label answers a hit test, so no other point of the display lands on the canvas.
+    override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        guard let labelElement, labelElement.accessibilityFrame().contains(point) else { return nil }
+        return labelElement
     }
 
     private func ripple(at point: CGPoint, calm: Bool) {
@@ -272,63 +359,14 @@ final class DesktopOverlayCanvas: NSView {
         }
     }
 
-    /// Flies the flame, leaving a short ember trail. With Reduce Motion it fades in at the new place.
-    func flyFlame(to point: CGPoint, duration: Double, fade: Bool) {
-        // The flame rests on the corner of the target, not on top of it.
-        let rest = CGPoint(x: point.x + 14, y: point.y + 14)
-        let start = flamePoint ?? rest
-        flamePoint = rest
+    /// Draws a flame at `center` for a picture, and hangs the label from it. The helper's own flame is the avatar panel.
+    func drawStillFlame(at center: CGPoint) {
+        anchor = center
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        flame.position = rest
+        flame.position = center
         flame.opacity = 1
         CATransaction.commit()
-        if fade {
-            let appear = CABasicAnimation(keyPath: "opacity")
-            appear.fromValue = 0
-            appear.toValue = 1
-            appear.duration = 0.15
-            flame.add(appear, forKey: "appear")
-            return
-        }
-        let fly = CABasicAnimation(keyPath: "position")
-        fly.fromValue = start
-        fly.toValue = rest
-        fly.duration = duration
-        fly.timingFunction = CAMediaTimingFunction(name: .easeOut)
-        flame.add(fly, forKey: "fly")
-        guard start != rest else { return }
-        if still {
-            for index in 1...4 {
-                let ember = CALayer()
-                ember.backgroundColor = orange.withAlphaComponent(0.85 - 0.15 * CGFloat(index)).cgColor
-                ember.bounds = CGRect(x: 0, y: 0, width: 6 - CGFloat(index) * 0.8, height: 6 - CGFloat(index) * 0.8)
-                ember.cornerRadius = 3
-                ember.position = CGPoint(x: rest.x + (start.x - rest.x) * CGFloat(index) / 5, y: rest.y + (start.y - rest.y) * CGFloat(index) / 5)
-                layer?.addSublayer(ember)
-            }
-            return
-        }
-        for index in 1...3 {
-            let ember = CALayer()
-            ember.backgroundColor = orange.cgColor
-            ember.bounds = CGRect(x: 0, y: 0, width: 5, height: 5)
-            ember.cornerRadius = 2.5
-            let at = CGPoint(x: start.x + (rest.x - start.x) * CGFloat(index) / 4, y: start.y + (rest.y - start.y) * CGFloat(index) / 4)
-            ember.position = at
-            layer?.addSublayer(ember)
-            CATransaction.begin()
-            CATransaction.setCompletionBlock { ember.removeFromSuperlayer() }
-            let out = CABasicAnimation(keyPath: "opacity")
-            out.fromValue = 0.8
-            out.toValue = 0
-            out.duration = 0.4
-            out.beginTime = CACurrentMediaTime() + duration * Double(index) / 4
-            out.fillMode = .backwards
-            ember.opacity = 0
-            ember.add(out, forKey: "ember")
-            CATransaction.commit()
-        }
     }
 
     func clearHighlight() {
@@ -337,15 +375,14 @@ final class DesktopOverlayCanvas: NSView {
         out.fromValue = 1
         out.toValue = 0
         out.duration = 0.15
-        for item in [outline, dropOutline, labelBack] { item.opacity = 0; item.add(out, forKey: "out") }
+        for item in [outline, dropOutline] { item.opacity = 0; item.add(out, forKey: "out") }
         CATransaction.commit()
     }
 
     func reset() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for item in [outline, dropOutline, labelBack, flame] { item.opacity = 0; item.removeAllAnimations() }
-        flamePoint = nil
+        for item in [outline, dropOutline, flame] { item.opacity = 0; item.removeAllAnimations() }
         CATransaction.commit()
     }
 }

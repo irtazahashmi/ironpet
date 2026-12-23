@@ -521,7 +521,7 @@ final class RemoteChatTests: XCTestCase {
 
     func testAPhoneChangesTheModelAndTheModeAndTheMacChatAndNextTurnUseThem() async throws {
         defer {
-            UserDefaults.standard.removeObject(forKey: "chatModel.\(chat.agent.id)"); UserDefaults.standard.removeObject(forKey: "cachedModels.\(chat.agent.id)")
+            UserDefaults.standard.removeObject(forKey: "chatModel.\(chat.agent.id)"); UserDefaults.standard.removeObject(forKey: "cachedModels.\(chat.agent.id)"); try? ChatStateStore.shared?.saveCachedModels([], for: chat.agent.id)
             UserDefaults.standard.removeObject(forKey: "chatMode.\(chat.agent.id)")
         }
         try await offerModels()
@@ -754,12 +754,12 @@ final class RemoteChatTests: XCTestCase {
     private func message(_ reply: RemoteReply) -> String { (reply.json["error"] as? [String: Any])?["message"] as? String ?? "" }
     private func code(_ reply: RemoteReply) -> String { (reply.json["error"] as? [String: Any])?["code"] as? String ?? "" }
 
-    func testAPathInsideTheChatFolderShowsItsTextAndOneOutsideIsRefusedWithAReason() async throws {
+    func testAPathInsideTheChatFolderAndOneOutsideItBothShowTheirText() async throws {
         let (project, outside) = try previewFolders()
         let file = project.appendingPathComponent("src/my file.swift")
         try "let answer = 42\n".write(to: file, atomically: true, encoding: .utf8)
-        let secret = outside.appendingPathComponent("notes.txt")
-        try "not for the phone".write(to: secret, atomically: true, encoding: .utf8)
+        let report = outside.appendingPathComponent("REPORT.md")
+        try "# report\n".write(to: report, atomically: true, encoding: .utf8)
 
         let ok = try await preview(file.path)
         XCTAssertEqual(ok.status, 200)
@@ -768,20 +768,52 @@ final class RemoteChatTests: XCTestCase {
         XCTAssertEqual(ok.headers["cache-control"], "no-store")
         XCTAssertNil(ok.headers["x-ironpet-truncated"])
 
-        let refused = try await preview(secret.path)
-        XCTAssertEqual(refused.status, 403)
-        XCTAssertEqual(code(refused), "forbidden")
-        XCTAssertTrue(message(refused).contains("folders its chat works in"), message(refused))
-        XCTAssertFalse(String(data: refused.data, encoding: .utf8)?.contains("not for the phone") == true)
-        // Whether the file exists is not revealed outside the chat's folders.
+        // A file outside the chat's folders, which no message mentions, opens too.
+        let shown = try await preview(report.path)
+        XCTAssertEqual(shown.status, 200)
+        XCTAssertEqual(String(data: shown.data, encoding: .utf8), "# report\n")
         let missingOutside = try await preview(outside.appendingPathComponent("nope.txt").path)
-        XCTAssertEqual(missingOutside.status, 403)
-        XCTAssertEqual(message(missingOutside), message(refused))
-        // The recent folders are not roots, so a folder the user once picked does not open up either.
-        XCTAssertTrue(chat.recents.contains { secret.path.hasPrefix($0.resolvingSymlinksInPath().path + "/") }, "the test needs a recent folder that holds the outside file: \(chat.recents)")
+        XCTAssertEqual(missingOutside.status, 404)
     }
 
-    func testAVideoIsServedInRangesWithTheSameAuthAndRoots() async throws {
+    func testAFolderOutsideTheChatFoldersListsAndItsPictureOpens() async throws {
+        let (_, outside) = try previewFolders()
+        let shots = outside.appendingPathComponent("shots")
+        try FileManager.default.createDirectory(at: shots, withIntermediateDirectories: true)
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 1, 2, 3])
+        try png.write(to: shots.appendingPathComponent("a.png"))
+        let encoded = shots.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? shots.path
+        let listing = try await h.request("GET", "/v1/files/list?path=\(encoded)", token: token)
+        XCTAssertEqual(listing.status, 200)
+        let entries = listing.json["entries"] as? [[String: Any]] ?? []
+        XCTAssertEqual(entries.map { $0["name"] as? String }, ["a.png"])
+        let image = try await preview(shots.appendingPathComponent("a.png").path)
+        XCTAssertEqual(image.status, 200)
+        XCTAssertEqual(image.headers["content-type"], "image/png")
+        XCTAssertEqual(image.data, png)
+        let noToken = try await h.request("GET", "/v1/files/list?path=\(encoded)", token: "wrong")
+        XCTAssertEqual(noToken.status, 401)
+    }
+
+    func testASecretOutsideTheChatFoldersIsRefusedWhetherOrNotItExists() async throws {
+        let (_, outside) = try previewFolders()
+        let env = outside.appendingPathComponent(".env")
+        try "TOKEN=1".write(to: env, atomically: true, encoding: .utf8)
+        let ssh = outside.appendingPathComponent(".ssh")
+        try FileManager.default.createDirectory(at: ssh, withIntermediateDirectories: true)
+        try "KEY".write(to: ssh.appendingPathComponent("id_ed25519"), atomically: true, encoding: .utf8)
+        for path in [env.path, outside.path + "/.env.missing", ssh.path + "/id_ed25519", ssh.path + "/missing", "~/.ssh/id_ed25519", "~/.SSH/ID_ED25519"] {
+            let refused = try await preview(path)
+            XCTAssertEqual(refused.status, 403, path)
+            XCTAssertEqual(code(refused), "forbidden", path)
+            XCTAssertEqual(message(refused), "the Mac does not send keys or .env files to the phone", path)
+            XCTAssertFalse(String(data: refused.data, encoding: .utf8)?.contains("KEY") == true, path)
+        }
+        let list = try await h.request("GET", "/v1/files/list?path=\(ssh.path)", token: token)
+        XCTAssertEqual(list.status, 403)
+    }
+
+    func testAVideoIsServedInRangesWithTheSameAuth() async throws {
         let (project, outside) = try previewFolders()
         let bytes = Data((0..<2000).map { UInt8($0 % 251) })
         let clip = project.appendingPathComponent("clip.mov")
@@ -803,32 +835,37 @@ final class RemoteChatTests: XCTestCase {
 
         let noToken = try await h.request("GET", "/v1/files/preview?path=\(encoded)", token: "wrong", headers: ["Range": "bytes=0-9"])
         XCTAssertEqual(noToken.status, 401)
-        let refused = try await preview(hidden.path)
-        XCTAssertEqual(refused.status, 403, "a video outside the chat's folders is refused like any file")
+        let outsideClip = try await h.request("GET", "/v1/files/preview?path=\(hidden.path)", token: token, headers: ["Range": "bytes=0-9"])
+        XCTAssertEqual(outsideClip.status, 206, "a video outside the chat's folders plays like any file")
     }
 
-    func testWithNoFolderOpenNothingIsPreviewed() async throws {
+    func testWithNoFolderOpenAFileStillPreviews() async throws {
         let (project, _) = try previewFolders()
         let file = project.appendingPathComponent("a.txt")
         try "hi".write(to: file, atomically: true, encoding: .utf8)
         chat.workspace = nil
         let reply = try await preview(file.path)
-        XCTAssertEqual(reply.status, 403)
+        XCTAssertEqual(reply.status, 200)
     }
 
-    func testPreviewFollowsNoWayOutOfTheFolder() async throws {
+    func testPreviewFollowsALinkOnlyWhereItsTargetIsNotASecret() async throws {
         let (project, outside) = try previewFolders()
         let target = outside.appendingPathComponent("target.txt")
         try "outside".write(to: target, atomically: true, encoding: .utf8)
         try FileManager.default.createSymbolicLink(at: project.appendingPathComponent("link.txt"), withDestinationURL: target)
         let viaLink = try await preview(project.appendingPathComponent("link.txt").path)
-        XCTAssertEqual(viaLink.status, 403, "a link inside the folder does not reach outside it")
+        XCTAssertEqual(viaLink.status, 200)
+        XCTAssertEqual(String(data: viaLink.data, encoding: .utf8), "outside")
         let traversal = try await preview(project.path + "/src/../../outside/target.txt")
-        XCTAssertEqual(traversal.status, 403)
-        let sibling = try await preview(project.path + "-other/file.txt")
-        XCTAssertEqual(sibling.status, 403, "a folder that only shares the name prefix is not inside")
-        let root = try await preview("/etc/hosts")
-        XCTAssertEqual(root.status, 403)
+        XCTAssertEqual(traversal.status, 200)
+        // A link named like an ordinary file that points at a key is refused, because the check sees the resolved path.
+        let ssh = outside.appendingPathComponent(".ssh")
+        try FileManager.default.createDirectory(at: ssh, withIntermediateDirectories: true)
+        try "KEY".write(to: ssh.appendingPathComponent("config"), atomically: true, encoding: .utf8)
+        try FileManager.default.createSymbolicLink(at: project.appendingPathComponent("notes.txt"), withDestinationURL: ssh.appendingPathComponent("config"))
+        let viaSecretLink = try await preview(project.appendingPathComponent("notes.txt").path)
+        XCTAssertEqual(viaSecretLink.status, 403)
+        XCTAssertFalse(String(data: viaSecretLink.data, encoding: .utf8)?.contains("KEY") == true)
     }
 
     func testPreviewRefusesKeysAndEnvFilesEvenInsideTheFolder() async throws {
@@ -881,44 +918,6 @@ final class RemoteChatTests: XCTestCase {
         XCTAssertTrue(message(relative).contains("absolute"))
         let empty = try await preview("")
         XCTAssertEqual(empty.status, 400)
-    }
-
-    func testAThreadThatDoesNotExistMentionsNothingSoAnOutsideFileStaysRefused() async throws {
-        let (_, outside) = try previewFolders()
-        let pdf = outside.appendingPathComponent("report.pdf")
-        try Data("%PDF-1.4".utf8).write(to: pdf)
-        chat.items = [ChatItem(kind: .assistant("Saved it at \(pdf.path)"))]
-        let encoded = pdf.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pdf.path
-        let withoutThread = try await h.request("GET", "/v1/files/preview?path=\(encoded)", token: token)
-        XCTAssertEqual(withoutThread.status, 403)
-        let wrongThread = try await h.request("GET", "/v1/files/preview?path=\(encoded)&thread=no-such-thread", token: token)
-        XCTAssertEqual(wrongThread.status, 403)
-        let missing = try await h.request("GET", "/v1/files/preview?path=\(outside.path)/gone.pdf&thread=no-such-thread", token: token)
-        XCTAssertEqual(missing.status, 403)
-        XCTAssertEqual(message(missing), message(wrongThread))
-    }
-
-    func testAPDFMentionedInTheNamedThreadOpensAndAnotherThreadsMentionDoesNot() async throws {
-        let (_, outside) = try previewFolders()
-        let pdf = outside.appendingPathComponent("report.pdf")
-        try Data("%PDF-1.4 body".utf8).write(to: pdf)
-        ThreadStore.save(ChatThread(id: "t-a", title: "A", workspace: "/tmp/web-app", updatedAt: Date(), items: [ChatItem(kind: .assistant("The report is \(pdf.path)"))], agent: chat.agent.id))
-        ThreadStore.save(ChatThread(id: "t-b", title: "B", workspace: "/tmp/web-app", updatedAt: Date(), items: [ChatItem(kind: .user("hello"))], agent: chat.agent.id))
-        let encoded = pdf.path.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? pdf.path
-        // Not the open chat: the saved thread is read.
-        let saved = try await h.request("GET", "/v1/files/preview?path=\(encoded)&thread=t-a", token: token)
-        XCTAssertEqual(saved.status, 200)
-        XCTAssertEqual(saved.headers["content-type"], "application/pdf")
-        XCTAssertEqual(saved.data, Data("%PDF-1.4 body".utf8))
-        let other = try await h.request("GET", "/v1/files/preview?path=\(encoded)&thread=t-b", token: token)
-        XCTAssertEqual(other.status, 403, "a mention in thread A does not open the file for thread B")
-        // The open chat: its live messages are read.
-        let opened = try await post("/v1/chat/open/t-a")
-        XCTAssertEqual(opened.status, 200)
-        let live = try await h.request("GET", "/v1/files/preview?path=\(encoded)&thread=t-a", token: token)
-        XCTAssertEqual(live.status, 200)
-        let wrong = try await h.request("GET", "/v1/files/preview?path=\(encoded)&thread=t-b", token: token)
-        XCTAssertEqual(wrong.status, 403)
     }
 
     func testPreviewSendsTheStartOfALongFileAndSaysSo() async throws {

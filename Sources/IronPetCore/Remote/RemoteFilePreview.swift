@@ -28,9 +28,8 @@ package struct FolderListing: Equatable {
     package var entries: [FolderEntry]
 }
 
-/// What the phone may read through `GET /v1/files/preview`. A path is allowed inside the folders the open chat works in, or when a message of the thread the phone names mentions that exact file.
-/// The check runs on the path after `~`, `..` and symbolic links are resolved, so a link inside a folder cannot reach outside it. A mentioned folder opens nothing below it.
-/// Key and `.env` files are refused even when mentioned, because they hold secrets and no preview needs them.
+/// What the phone may read through `GET /v1/files/preview`. A paired phone can preview any file the Mac user can read, except key, `.env` and credential files.
+/// The secret check runs on the path after `~`, `..` and symbolic links are resolved, so a link named like an ordinary file that points into `~/.ssh` is refused too.
 package enum RemoteFilePreview {
     /// The most bytes of a text file the route sends. A phone shows a file, it does not edit one.
     package static let maxTextBytes = 256 * 1024
@@ -48,38 +47,33 @@ package enum RemoteFilePreview {
     private static let secretNames: Set<String> = [".netrc", ".npmrc", ".pypirc", ".git-credentials", "credentials", "credentials.json"]
     private static let secretPrefixes = ["id_rsa", "id_ed25519", "id_ecdsa", "id_dsa"]
 
-    /// The absolute paths the text messages of a thread mention, found with the detection the chat uses to make paths tappable. `~/` is expanded to `home`.
-    package static func mentionedPaths(in items: [ChatItem], home: String = NSHomeDirectory()) -> [String] {
-        var paths: [String] = []
-        for item in items {
-            switch item.kind {
-            case .user(let text), .assistant(let text): paths += ChatFilePaths.detect(in: text, home: home).map(\.path)
-            default: break
-            }
-        }
-        return paths
-    }
-
     private static func canonical(_ path: String) -> URL {
         URL(fileURLWithPath: path).standardizedFileURL.resolvingSymlinksInPath()
     }
 
-    /// The file `raw` names, if it is inside one of `roots` or equal to one of `mentioned`. Nothing about other files is revealed: a missing file and an
-    /// existing one are both refused alike.
-    package static func resolve(_ raw: String, roots: [String], mentioned: [String] = [], home: String = NSHomeDirectory()) throws -> URL {
+    /// The file `raw` names, with `~`, `..` and symbolic links resolved. The path must be absolute or start with `~/`. A key, a `.env` file or a path
+    /// inside a folder that holds secrets is refused whether or not the file exists, before any file is opened.
+    package static func resolve(_ raw: String, home: String = NSHomeDirectory()) throws -> URL {
         var path = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         if path.hasPrefix("~/") { path = home + path.dropFirst() }
         guard isAbsolutePath(path), !path.contains("\0") else { throw RemoteFailure.invalid("a file path must be absolute") }
         let file = canonical(path)
+        if isSecret(file) {
+            throw RemoteFailure(status: 403, code: "forbidden", message: "the Mac does not send keys or .env files to the phone")
+        }
+        return file
+    }
+
+    /// Like `resolve`, and the file must also be inside one of `roots`, which `files_read` takes from `ChatPreviewRoots`. A secret path gets the
+    /// secret message first. A missing file and an existing one outside the roots are refused alike.
+    package static func resolve(_ raw: String, inside roots: [String], home: String = NSHomeDirectory()) throws -> URL {
+        let file = try resolve(raw, home: home)
         let inside = roots.contains { root in
             let base = canonical(root).path
             return !ChatPreviewRoots.isFilesystemRoot(base) && (file.path == base || file.path.hasPrefix(base + "/"))
         }
-        guard inside || mentioned.contains(where: { canonical($0).path == file.path }) else {
-            throw RemoteFailure(status: 403, code: "forbidden", message: "the Mac only previews files inside the folders its chat works in, or files the chat mentioned")
-        }
-        if isSecret(file) {
-            throw RemoteFailure(status: 403, code: "forbidden", message: "the Mac does not send keys or .env files to the phone")
+        guard inside else {
+            throw RemoteFailure(status: 403, code: "forbidden", message: "files_read reads only files inside the folders the Mac's chat works in")
         }
         return file
     }

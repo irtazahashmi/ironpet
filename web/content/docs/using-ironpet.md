@@ -18,12 +18,36 @@ Almost everything in ironpet is one click or one shortcut away. Click your pet (
 | Approve an action | Click **Allow** or press <kbd>⌘↩</kbd> on the bubble card |
 | Move your pet | Drag it anywhere on your screen — it stays right where you leave it |
 | Open Settings | <kbd>⌘,</kbd>, the Settings row in the sidebar, right-click your pet → **Settings…**, or the Dock icon |
+| Run any action from the keyboard | <kbd>⇧⌘P</kbd> in the ironpet window opens the action picker. See [Keyboard shortcuts](#keyboard-shortcuts) |
 | Change text size | **View** menu (<kbd>⌘+</kbd>, <kbd>⌘-</kbd>, <kbd>⌘0</kbd>; <kbd>⌘=</kbd> in the ironpet window) or **Settings → General → App → Text size** |
 | Get a morning brief or evening recap | Open **Automations** (or ask your pet in chat) to schedule a `brief` or `recap` — built from data already on your Mac |
 | Pair an iPhone | **Settings → Devices**: turn on the remote API and scan the QR code in the iPhone app. See [iPhone](/docs/iphone/) |
 | Make your pet do tricks | Right-click your pet → **Actions** (wave, dance, zoomies, nap…) |
+| Hide the pet (menu bar mode) | Right-click your pet → **Hide pet (menu bar mode)** or turn off **Settings → General → App → Show pet on screen**. Left-click the menu bar icon to open Chat; right-click for the menu and **Show pet on screen** |
 
 When you open chat from an everyday app (like Mail, Slack or a browser), you can pick a specific project or choose **No project** for a general question.
+
+## Keyboard shortcuts
+
+**Settings → Keyboard shortcuts** lists every ironpet shortcut with what it does and its current keys. The rows sit in groups by where the shortcut works:
+
+- **Anywhere.** The ten global shortcuts: open chat, ask about the front window or a region, fill this field, copy version, voice note, dictation, spoken message, meeting and desktop agent.
+- **While listening.** Keys held only while ironpet records, such as <kbd>Return</kbd> to stop a voice note and <kbd>Esc</kbd> to cancel one.
+- **Any IronPet window.** Settings, Quit, Close, New chat, the text size keys and the Edit menu.
+- **Main window.** The action picker, the sidebar row keys and show or hide the sidebar.
+- **Chat, Memory, Dashboard and Editors.** Find in chat, allow a request, search and back in Memory, back on a dashboard, and save or send in an editor.
+
+Click a row's keys, then press the new keys. **Cancel** stops recording, and <kbd>Esc</kbd> is a key like any other on rows that allow it. The ✕ turns a shortcut off ("Off"). **Reset** appears on a row that differs from its default and restores it. **Reset all shortcuts…** asks first, then restores every row.
+
+ironpet refuses keys that another shortcut already uses in an overlapping place, and says which one: "⌥⌘G is already used by Open chat". Chat, Memory and Dashboard never show together, so the same keys can do one thing in each. Letters, digits and punctuation need <kbd>⌘</kbd>, <kbd>⌥</kbd> or <kbd>⌃</kbd>. Return, Esc, Tab and the arrows can stand alone, except in Anywhere rows. A global shortcut that macOS already uses, such as <kbd>⌘Space</kbd> for Spotlight, is saved and shows a warning. The typing keys of the chat box, such as <kbd>Return</kbd> to send, are listed but cannot be changed.
+
+**Go to sidebar row 1 to 9** stores only the modifiers: choose <kbd>⌃⌥</kbd> and <kbd>⌃⌥2</kbd> opens the second row. The Voice, General, Meetings and Desktop agent pages show their own shortcuts with a **Change in Keyboard shortcuts** link that opens this page on that row. Shortcuts of features that are off stay listed, with the feature named under them.
+
+### The action picker
+
+Press <kbd>⇧⌘P</kbd> in the ironpet window and type. The picker lists the actions that match, with their shortcuts on the right: go to a section or dashboard, new chat, find in chat, voice note, spoken message, dictation, ask about the front window or a region, meetings, the desktop agent, the text size, open Settings or one of its pages, copy version, check for updates and About. Actions of a feature that is off are left out. <kbd>↑</kbd> and <kbd>↓</kbd> move, <kbd>Return</kbd> runs the selected row and <kbd>Esc</kbd> closes the picker without running anything. With no text typed, the last actions you ran come first, and a recent action ranks above another match of equal score. The picker works only in the ironpet window. Rebind or turn it off under **Action picker** in the Main window group.
+
+The keys are stored in `shortcuts` in `config.json`. See [Configuration](/docs/configuration/#shortcuts).
 
 ## Fill this field
 
@@ -65,7 +89,7 @@ Each rule shows where it applies and where it came from: Added by you, Learned f
 
 **Add Rule…** asks for the text and where it applies: all apps, an app or website from the list, or Another website, where you type a host such as `mail.example.com`. When the list is filtered, the new rule starts with that app or website.
 
-Change or clear the shortcut in **Settings → General → Shortcuts → Fill this field**. It needs Accessibility access.
+Change or clear the shortcut in **Settings → Keyboard shortcuts → Fill this field**. It needs Accessibility access.
 
 ## Inside the ironpet window
 
@@ -104,4 +128,4 @@ Ask your pet for a small personal app in plain English — *"build a board of wh
 
 ## Settings
 
-Press <kbd>⌘,</kbd> to open Settings in its own window: General, Memory, Inbox, Prompts, Writing style, Automations, Integrations, Voice, Meetings, Usage, Screen and Devices. Everything is stored locally in `~/.ironpet/config.json`; see [Configuration](/docs/configuration/).
+Press <kbd>⌘,</kbd> to open Settings in its own window: General, Permissions, Memory, Inbox, Prompts, Writing style, Automations, Integrations, Voice, Meetings, Usage, Screen and Devices. Everything is stored locally in `~/.ironpet/config.json`; see [Configuration](/docs/configuration/).

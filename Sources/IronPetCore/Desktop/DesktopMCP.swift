@@ -30,6 +30,10 @@ package enum DesktopMCP {
                 + "the user's words, the actions it took, how it ended (running, done, failed, stopped, declined) and its answer. The request running now comes first, with the actions so far. "
                 + "Use it before you give the helper a step, or when the user asks what it did. It holds no typed text, web address queries or password field names, and it changes nothing.",
              "inputSchema": ["type": "object", "properties": ["limit": ["type": "integer", "minimum": 1, "maximum": 20, "description": "How many requests, 1 to 20. Default 10"]]]],
+            ["name": "desktop_helper_stop",
+             "description": "Stop ironpet's desktop agent, turn desktop mode off and hide its helper, the same as the user clicking the helper's x. "
+                + "Call it only when the user asked in their latest message to stop the desktop agent or close the helper. It changes nothing in other apps.",
+             "inputSchema": ["type": "object", "properties": [String: Any]()]],
             ["name": "desktop_snapshot",
              "description": "Read an app's window live. Returns an outline, one element per line: its role, its text, the number of children and a ref on every element. "
                 + "With root (a ref): the outline of that subtree, deeper. With role (such as button, textfield, row): the elements with that role, optionally only those whose text contains text. "
@@ -64,8 +68,8 @@ package enum DesktopMCP {
              "inputSchema": ["type": "object", "properties": ["ref": ref], "required": ["ref"]]],
             ["name": "desktop_key",
              "description": "Press a key or key combo in an app, as the keyboard would: return, tab, escape, space, delete, the arrows, home, end, pageup, pagedown, f1 to f12, a letter, digit or punctuation key, "
-                + "with modifiers cmd, shift, opt and ctrl joined by \"+\", such as \"cmd+l\" or \"shift+tab\". The key goes to the app's focused element, so focus the right one first with desktop_focus. "
-                + "The app's window is raised if it is not in front. Cmd+Tab and Cmd+backtick are the exception: they go to the whole system and switch apps or windows, so read the screen after them. For text use desktop_type: this tool sends one key at a time. Cmd+Return, Cmd+Q and Cmd+W always wait for the user's approval.\n\n" + guide,
+                + "with modifiers cmd, shift, opt and ctrl joined by \"+\", such as \"cmd+l\" or \"shift+tab\". The key goes to the front app's focused element, so focus the right one first with desktop_focus. f1 to f12 are function keys for that app and never change volume, brightness or media. "
+                + "The app is brought to the front first and the key goes through the real keyboard path, so system shortcuts such as Cmd+Tab (which switches apps, so read the screen after it) work too. For text use desktop_type: this tool sends one key at a time. Cmd+Return, Cmd+Q and Cmd+W always wait for the user's approval.\n\n" + guide,
              "inputSchema": ["type": "object",
                              "properties": ["app": text("The app, by name or bundle id"), "key": text("Such as return, escape, cmd+l, shift+tab, cmd+shift+t"),
                                             "window": text("A part of the window title. Default: the focused window")],
@@ -73,8 +77,8 @@ package enum DesktopMCP {
             ["name": "desktop_click",
              "description": "Click with the mouse, for controls that ignore desktop_press, such as the drop-downs and pickers of web pages. Aim with ref (from desktop_snapshot or desktop_find: "
                 + "the centre of that element) or with app, optional window and x, y (points from the window's top-left corner; a point outside the window is refused). "
-                + "Prefer desktop_press when the element has a press action. The click goes to the app's process, and the app's window is raised if it is not in front. "
-                + "The result gives the screen point and says whether the real pointer moved. A click on something that says send, pay, delete, submit or buy waits for the user's approval.\n\n" + guide,
+                + "Prefer desktop_press when the element has a press action. The app is brought to the front, the real pointer moves to the point, clicks, and goes back. "
+                + "The result gives the screen point. A click on something that says send, pay, delete, submit or buy waits for the user's approval.\n\n" + guide,
              "inputSchema": ["type": "object",
                              "properties": ["ref": ref, "app": text("The app, by name or bundle id. With x and y, instead of ref"),
                                             "window": text("A part of the window title. Default: the focused window"),
@@ -85,7 +89,7 @@ package enum DesktopMCP {
             ["name": "desktop_scroll",
              "description": "Scroll with the mouse wheel over an element (ref: its centre) or over app and window, at the window's centre or at x, y (points from the window's top-left corner). "
                 + "direction is up, down, left or right. amount is in lines, default \(DesktopMouse.defaultScrollLines), at most \(DesktopMouse.maxScrollLines). "
-                + "Use it for lists that load items as they come into view. Refs may be stale afterwards: take a new desktop_snapshot.\n\n" + guide,
+                + "It moves the real pointer over the point, scrolls, and puts the pointer back. Use it for lists that load items as they come into view. Refs may be stale afterwards: take a new desktop_snapshot.\n\n" + guide,
              "inputSchema": ["type": "object",
                              "properties": ["ref": ref, "app": text("The app, by name or bundle id. Instead of ref"), "window": text("A part of the window title. Default: the focused window"),
                                             "x": ["type": "number", "description": "Points from the window's left edge. Default: the centre"],
@@ -99,7 +103,8 @@ package enum DesktopMCP {
              "inputSchema": ["type": "object",
                              "properties": ["url": text("A full address, such as https://example.com/path"), "browser": text("The browser, by name or bundle id. Default: the frontmost browser"),
                                             "tab": ["type": "string", "enum": ["new", "current"], "description": "new opens a tab (default). current reuses the front tab"],
-                                            "window": text("A browser window by its title, when several are open (two browser profiles). Several matches are refused with the list")],
+                                            "window": text("A browser window by its title, when several are open (two browser profiles). Several matches are refused with the list"),
+                                            "profile": text("A browser profile by its name, or \"other\" for the profile not in front (Chrome, Brave, Edge)")],
                              "required": ["url"]]],
             ["name": "desktop_select",
              "description": "Select an item. With text: pick the option with that text inside the element, such as an item of a popup button or combo box (it is opened for you), a row of a list, table or outline, a tab or a radio button. "

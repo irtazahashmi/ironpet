@@ -5,7 +5,7 @@ section: Features
 order: 13
 ---
 
-Meeting transcripts record your microphone and one app's audio, transcribe them, and write a summary with decisions and action items. They're off by default. They reuse the voice setup from **Settings → Voice**: the models on this Mac, or the transcription server (`voice.baseUrl`, `voice.model` and the key in the Keychain); see [Voice notes](/docs/voice/#voice-notes).
+Meeting transcripts record your microphone and one app's audio, transcribe them, and write a summary with decisions and action items. They're off by default. They reuse the voice setup from **Settings → Voice**: the models on this Mac, or the transcription server (`voice.baseUrl`, `voice.model` and the key in the Keychain); see [Voice notes](/docs/voice/#voice-notes). On this Mac, **Settings → Meetings** shows the same **Speech to text model** picker as Voice, because dictation, voice notes, voice mode and meetings share one model. Speaker labels have a status line with a **Manage models** link. Downloads and Delete are on **Settings → Models**.
 
 Turn them on under **Settings → Meetings**. The switch turns on only after the voice server passes the same test as **Test connection**.
 
@@ -17,7 +17,9 @@ Recording people without their consent is illegal in many places. The first meet
 
 Choose **Start meeting transcript…** from your pet's menu, or press the meeting shortcut if you set one. A small panel asks which app to record. A running Zoom, Teams, Webex, Slack or FaceTime is preselected, then your last choice, then a running browser. **All system audio** is always offered, and ironpet's own sound is always left out. The first time, macOS asks for Microphone and Screen & System Audio Recording access.
 
-While recording, a bubble next to your pet shows a recording dot, the elapsed time, a live level for Me (your microphone) and Them (the app), the last few transcript lines, and **Stop** and **Cancel**. Cancel asks first, then deletes the meeting folder. If you close the bubble (the × on hover), your pet shows a red **Recording** button until the meeting ends. Click it to show the bubble again.
+While recording, a compact bubble next to your pet shows a red dot, the app name, a level meter for Me (your microphone) and Them (the app) with the elapsed time, and the newest timeline entry. The chevron expands the bubble into one timeline of the speakers' turns and your notes in time order. Lines from one speaker join into a paragraph, and a grey "transcribing…" line ends the timeline while chunks wait.
+
+The × in the bubble's header asks **End this recording?** with three buttons. **Save** stops and keeps the recording, **Continue Recording** closes the alert, and **Discard** stops and deletes the meeting folder with everything transcribed so far. The bubble has no hide button while recording. After you stop, the hide × shows on hover again, and a hidden bubble leaves a red **Recording** or progress button on your pet that shows it again.
 
 The bubble also has a field for your notes; see [Notes](#notes).
 
@@ -56,11 +58,11 @@ The recordings are yours, so ironpet never deletes them. Remove a folder when yo
 
 ### Server trouble
 
-A chunk that fails to transcribe stays on disk and is retried with a growing delay while recording continues. The panel shows how many are waiting. A chunk that still fails when you stop gets a line like `[14:02:00–14:04:05] (not transcribed: <reason>)`. **Retry** in the panel tries it again.
+A chunk that fails to transcribe stays on disk and is retried with a growing delay while recording continues. The timeline ends with "transcribing…" while chunks wait, and the transcribing bubble shows how many. A chunk that still fails when you stop gets a line like `[14:02:00–14:04:05] (not transcribed: <reason>)`. **Retry** in the panel tries it again.
 
 ## Notes
 
-Type what mattered to you while a meeting records: in the recording bubble on the Mac, or on the Meetings screen while the iPhone records. The text is saved as you type, so it is still there if ironpet or the app quits before you stop. On the Mac it is `notes.md` in the meeting's folder. Return adds a line. It does not press **Stop**, and the field takes the keyboard only when you click it.
+Type what mattered to you while a meeting records: in the recording bubble on the Mac, or on the Meetings screen while the iPhone records. On the iPhone the text is saved as you type, so it is still there if the app quits before you stop. On the Mac the bubble has a one-line field, and a note you have not sent is not saved. Return or the arrow button adds the note with the time of day as a `[HH:mm:ss] text` line in `notes.md` in the meeting's folder, and the note appears in the timeline as "Note m:ss". The arrow stays grey while the field is empty. The field takes the keyboard only when you click it.
 
 The summary is built around your notes. It covers each of them, keeps their order and wording where it can, and takes the details from the transcript. A long transcript is shortened for the summary agent, your notes never are. A meeting without notes is summarised as it always was.
 
@@ -83,7 +85,7 @@ The Transcripts section of the ironpet window lists past meetings with their sum
 After the summary of a room recording or an imported file, the summary agent also proposes a title and a name for each voice that someone addresses or introduces by name in the transcript. A voice nobody names gets no suggestion, and a call meeting is not asked for either. Open the meeting in the Transcripts section. A **Suggestions** card shows the title and each name in a text field. Change the text if the agent got it wrong, then press **Use**. **Dismiss** drops them all.
 
 - An accepted title is saved as `title.txt` in the meeting folder and replaces the date as the row heading on the Mac. The date moves to a line under it. The iPhone Meetings list shows the title too, with the date underneath.
-- An accepted name replaces `Speaker 2` in every line of `transcript.md` and in `summary.md`, and stores the voice in the voice store when **Recognise speakers in meetings** is on and the voice has enough speech. This is the same step as naming a speaker right after a meeting. The voice data stays in memory, so after you quit ironpet the lines are still renamed but the voice is not stored.
+- An accepted name replaces `Speaker 2` in every line of `transcript.md` and in `summary.md`, and stores the voice in the voice store when **Recognise speakers in meetings** is on and the voice has enough speech. This is the same step as naming a speaker right after a meeting. Labeling a speaker also ensures a `person` page for them in Memory (linked to the meeting) and re-queues the updated summary for reflection when **Learn from meetings** is on. The voice data stays in memory, so after you quit ironpet the lines are still renamed but the voice is not stored.
 - Suggestions wait in `suggestions.json` in the meeting folder until you accept or dismiss them. **Regenerate** replaces them and keeps a title you accepted.
 - The instruction that asks for them is the prompt `meeting-suggestions` in Settings → Prompts.
 
@@ -152,7 +154,7 @@ With **Suggest recording room meetings** on (Settings → Meetings), your pet re
 - A Zoom, Teams, Google Meet, Webex, Whereby, GoTo, BlueJeans, Chime, Jitsi, FaceTime, Skype or similar link in the location, the URL or the notes means the event is a call, so there is no room suggestion. The call offer for the microphone is unchanged.
 - An event with no location, and an all-day event, gets no suggestion.
 - Each event is suggested once. Dismissing or ignoring the bubble does not bring it back. No suggestion appears while a meeting is being set up, recorded or wrapped up.
-- macOS asks for calendar access when you turn the setting on, and the setting stays off if you refuse. ironpet reads titles, times, locations, URLs and notes, changes nothing in your calendar, and keeps none of it.
+- macOS asks for calendar access when you turn the setting on, and the setting stays off if you refuse, and Settings → Meetings shows "Calendars: not allowed" with a link to Settings → Permissions. The same page shows a line for Microphone, Screen & System Audio Recording or Accessibility while one is not allowed. ironpet reads titles, times, locations, URLs and notes, changes nothing in your calendar, and keeps none of it.
 
 ## Settings
 
@@ -168,7 +170,7 @@ With **Suggest recording room meetings** on (Settings → Meetings), your pet re
 | Recognise speakers in meetings | `meetings.recogniseSpeakers` | Default off. See [Recognising speakers](#recognising-speakers) |
 | Transcript length | `meetings.transcriptCharacters` | Default 300,000, from 20,000 to 2,000,000. The summary reads the last this many characters. A longer transcript is cut at the start, and the summary says so |
 | Keep recordings | none, synced between devices | 7 days, 30 days, 90 days or Forever. Default 30 days. Stored in the sync log rather than `config.json`. See [Keep recordings](#keep-recordings) |
-| Start or stop shortcut | `hotkeys.meeting` | No default. Registered only while meetings are on |
+| Start or stop shortcut | `hotkeys.meeting` | No default. Registered only while meetings are on. Set it in **Settings → Keyboard shortcuts** |
 | Last recorded app | `meetings.lastApp` | Written by ironpet: a bundle id, or `"all"` |
 
 ## Recognising speakers

@@ -23,6 +23,7 @@ final class MeetingPanel: NSPanel {
         hasShadow = true
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        OwnWindowRegistry.shared.register(self, name: DesktopOwnWindows.label, role: .covering)
         hidesOnDeactivate = false
         isReleasedWhenClosed = false
         isMovableByWindowBackground = true
@@ -75,8 +76,20 @@ struct MeetingView: View {
     /// In the pet's bubble, which supplies the padding, width and background.
     var embedded = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var notes = ""
+    /// What is typed in the note field and not sent yet.
+    @State private var draft: String
+    /// The text of `notes.md`, read again when a note is added or the notes change elsewhere.
+    @State private var notesText = ""
+    @State private var expanded: Bool
     @FocusState private var notesFocused: Bool
+
+    /// `expanded` and `draft` are the view's own state. Previews set them to render the expanded timeline and a note being typed.
+    init(controller: MeetingsAPI, embedded: Bool = false, expanded: Bool = false, draft: String = "") {
+        self.controller = controller
+        self.embedded = embedded
+        _expanded = State(initialValue: expanded)
+        _draft = State(initialValue: draft)
+    }
 
     var body: some View {
         if embedded { content } else { content.padding(16).frame(width: 340, alignment: .leading)
@@ -96,19 +109,45 @@ struct MeetingView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onAppear { notes = controller.recordingNotes }
+        .onAppear { notesText = controller.recordingNotes }
         // The meeting's page or another device may have changed the notes, and a new recording starts empty.
-        .onChange(of: controller.notesRevision) { notes = controller.recordingNotes }
-        .onChange(of: controller.recordingFolder) { notes = controller.recordingNotes }
+        .onChange(of: controller.notesRevision) { notesText = controller.recordingNotes }
+        .onChange(of: controller.recordingFolder) { notesText = controller.recordingNotes; draft = "" }
     }
 
+    /// One line. Return or the arrow adds it to the notes with the time of day, and the timeline shows it.
     private var notesField: some View {
-        let folder = controller.recordingFolder
-        return MeetingNotesEditor(text: Binding(get: { notes }, set: { notes = $0; controller.saveRecordingNotes($0, in: folder) }),
-                                  focused: $notesFocused)
-            .frame(height: 72)
-            // AppKit hands a new window's first text view the keyboard. Only a click may do that here.
-            .onAppear { DispatchQueue.main.async { notesFocused = false } }
+        HStack(spacing: 6) {
+            TextField("Add a note", text: $draft)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .focused($notesFocused)
+                .onSubmit(sendNote)
+                .accessibilityLabel("Meeting note")
+            Button(action: sendNote) {
+                Image(systemName: "arrow.up").font(.system(size: 10, weight: .bold))
+                    .frame(width: 20, height: 20)
+                    .foregroundStyle(canSend ? Color.white : Color.secondary)
+                    .background(Circle().fill(canSend ? Color.accentColor : Color.primary.opacity(0.12)))
+            }
+            .buttonStyle(.plain)
+            .disabled(!canSend)
+            .accessibilityLabel("Add note")
+        }
+        .padding(.leading, 10).padding(.trailing, 5).padding(.vertical, 5)
+        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).stroke(notesFocused ? Color.accentColor : Color.primary.opacity(0.1), lineWidth: notesFocused ? 1.5 : 1))
+        // AppKit hands a new window's first text field the keyboard. Only a click may do that here.
+        .onAppear { DispatchQueue.main.async { notesFocused = false } }
+    }
+
+    private var canSend: Bool { MeetingNotes.canSend(draft) }
+
+    private func sendNote() {
+        guard canSend else { return }
+        controller.addRecordingNote(draft, in: controller.recordingFolder)
+        draft = ""
+        notesText = controller.recordingNotes
     }
 
     // MARK: Picker
@@ -155,48 +194,136 @@ struct MeetingView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 RecordingDot(reduceMotion: reduceMotion)
-                Text("Recording").font(.system(size: 13, weight: .semibold))
-                Text(controller.appName).font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+                Text(controller.appName).font(.system(size: 13, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 4)
-                Elapsed(since: controller.startedAt)
-            }
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Recording \(controller.appName)")
-            VStack(spacing: 6) {
-                if controller.isRoom {
-                    trackRow("Room", levels: controller.myLevels)
-                } else {
-                    trackRow("Me", levels: controller.myLevels)
-                    trackRow("Them", levels: controller.theirLevels)
+                Button { controller.confirmEnd() } label: {
+                    Image(systemName: SharedSymbols.deny).font(.system(size: 11, weight: .bold)).frame(width: 18, height: 18)
                 }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.secondary)
+                .help("End the recording")
+                .accessibilityLabel("End recording")
             }
-            chunkStatus
-            lines
+            .accessibilityElement(children: .contain)
+            levelRow
+            timelineBox
             notesField
             if let notice = controller.notice {
                 Text(notice).font(.caption).foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
-            HStack {
-                Button("Cancel") { controller.confirmDiscard() }
-                Spacer()
-                Button { try? controller.stopRecording() } label: {
-                    Label("Stop", systemImage: SharedSymbols.stop)
-                }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-                // Return adds a line while the notes have the keyboard.
-                .keyboardShortcut(notesFocused ? nil : .defaultAction)
-            }
         }
     }
 
-    private func trackRow(_ name: String, levels: LevelBuffer) -> some View {
-        HStack(spacing: 8) {
-            Text(name).font(.system(size: 11, weight: .medium)).foregroundStyle(.secondary).frame(width: 34, alignment: .leading)
-            LevelBars(levels: levels, reduceMotion: reduceMotion).frame(height: 18)
+    /// One meter for both tracks, with the timer on top of its faded right end.
+    private var levelRow: some View {
+        LevelBars(levels: controller.isRoom ? [controller.myLevels] : [controller.myLevels, controller.theirLevels], reduceMotion: reduceMotion)
+            .frame(height: 20)
+            .overlay(alignment: .trailing) { Elapsed(since: controller.startedAt) }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Audio level")
+    }
+
+    private var entries: [MeetingTimelineEntry] {
+        MeetingTimeline.entries(lines: controller.lines, notes: notesText,
+                                startOfDay: MeetingTimeline.secondsOfDay(controller.startedAt ?? Date()))
+    }
+
+    private var timelineBox: some View {
+        let entries = entries
+        return ZStack(alignment: .topTrailing) {
+            if expanded {
+                expandedTimeline(entries)
+            } else {
+                compactEntry(entries)
+            }
+            Button { withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { expanded.toggle() } } label: {
+                Image(systemName: expanded ? "chevron.up" : "chevron.down").font(.system(size: 10, weight: .semibold)).frame(width: 22, height: 22)
+                    .background(expanded ? Color.primary.opacity(0.08) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(.secondary)
+            .help(expanded ? "Show the newest entry only" : "Show the timeline")
+            .accessibilityLabel(expanded ? "Collapse timeline" : "Expand timeline")
+            .padding(expanded ? 4 : 0)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(name) audio level")
+        .padding(expanded ? 0 : 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder private func compactEntry(_ entries: [MeetingTimelineEntry]) -> some View {
+        Group {
+            switch MeetingTimeline.compact(entries) {
+            case .turn(let label, _, let text)?:
+                (Text(label + ": ").fontWeight(.semibold).foregroundColor(.secondary) + Text(text))
+            case .note(let start, let text)?:
+                (Text("Note \(MeetingTimeline.format(start)): ").fontWeight(.semibold).foregroundColor(.accentColor) + Text(text))
+            case nil:
+                Text("Transcript lines appear here as each chunk finishes.").foregroundStyle(.tertiary)
+            }
+        }
+        .font(.system(size: 12))
+        .lineLimit(2)
+        .multilineTextAlignment(.leading)
+        .padding(.trailing, 26)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private func expandedTimeline(_ entries: [MeetingTimelineEntry]) -> some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if entries.isEmpty {
+                        Text("Transcript lines appear here as each chunk finishes.").font(.system(size: 12)).foregroundStyle(.tertiary)
+                    }
+                    ForEach(Array(entries.enumerated()), id: \.offset) { index, entry in
+                        timelineEntry(entry).id(index)
+                    }
+                    if controller.counts.waiting > 0 {
+                        Text("transcribing…").font(.system(size: 12).italic()).foregroundStyle(.tertiary).id("waiting")
+                    }
+                }
+                .padding(8)
+                .padding(.trailing, 22)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(maxHeight: 260)
+            .fixedSize(horizontal: false, vertical: true)
+            .onAppear { scrollToEnd(proxy, entries.count) }
+            .onChange(of: entries.count) { scrollToEnd(proxy, entries.count) }
+            .onChange(of: controller.counts.waiting) { scrollToEnd(proxy, entries.count) }
+        }
+    }
+
+    private func scrollToEnd(_ proxy: ScrollViewProxy, _ count: Int) {
+        guard count > 0 else { return }
+        if controller.counts.waiting > 0 { proxy.scrollTo("waiting", anchor: .bottom) } else { proxy.scrollTo(count - 1, anchor: .bottom) }
+    }
+
+    @ViewBuilder private func timelineEntry(_ entry: MeetingTimelineEntry) -> some View {
+        switch entry {
+        case .turn(let label, let start, let text):
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text(label).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+                    Text(MeetingTimeline.format(start)).font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary)
+                }
+                Text(text).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+            }
+        case .note(let start, let text):
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 6) {
+                    Text("Note").font(.system(size: 11, weight: .semibold)).foregroundStyle(Color.accentColor)
+                    Text(MeetingTimeline.format(start)).font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary)
+                }
+                Text(text).font(.system(size: 12)).fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.vertical, 6).padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.accentColor.opacity(0.14), in: RoundedRectangle(cornerRadius: 6))
+            .overlay(alignment: .leading) { Rectangle().fill(Color.accentColor).frame(width: 3) }
+            .clipShape(RoundedRectangle(cornerRadius: 6))
+        }
     }
 
     @ViewBuilder private var chunkStatus: some View {
@@ -331,17 +458,11 @@ private struct Elapsed: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.5)) { context in
-            Text(Self.format(Int(max(0, context.date.timeIntervalSince(since ?? context.date)))))
+            Text(MeetingTimeline.format(Int(max(0, context.date.timeIntervalSince(since ?? context.date)))))
                 .font(.system(size: 12, design: .monospaced))
                 .monospacedDigit()
                 .foregroundStyle(.primary)
         }
-    }
-
-    static func format(_ seconds: Int) -> String {
-        seconds >= 3600
-            ? String(format: "%d:%02d:%02d", seconds / 3600, seconds % 3600 / 60, seconds % 60)
-            : String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 }
 
@@ -358,9 +479,9 @@ private struct RecordingDot: View {
     }
 }
 
-/// Small scrolling bars for one track, drawn from its level buffer on the display's own timeline.
+/// Small scrolling bars, drawn from the level buffers on the display's own timeline. With two buffers each bar is the louder of them.
 private struct LevelBars: View {
-    let levels: LevelBuffer
+    let levels: [LevelBuffer]
     let reduceMotion: Bool
 
     private static let barWidth: CGFloat = 2.5
@@ -373,14 +494,17 @@ private struct LevelBars: View {
                 _ = timeline.date
                 let pitch = Self.barWidth + Self.gap
                 let count = Int(size.width / pitch) + 2
-                let (bars, phase) = levels.recent(count)
+                let recent = levels.map { $0.recent(count) }
+                let phase = recent.first?.phase ?? 0
+                let bars = (0..<count).map { index in recent.map { $0.bars[index] }.max() ?? 0 }
                 let shift = reduceMotion ? 0 : CGFloat(phase) * pitch
                 for (index, level) in bars.enumerated() {
                     let x = size.width - CGFloat(bars.count - index) * pitch - shift + pitch
                     guard x > -pitch, x < size.width else { continue }
                     let height = max(Self.barWidth, CGFloat(level) * size.height)
                     let rect = CGRect(x: x, y: (size.height - height) / 2, width: Self.barWidth, height: height)
-                    let fade = min(1, max(0.15, x / (size.width * 0.35)))
+                    // Opaque on the left half, fading to 15% under the timer at the right edge.
+                    let fade = min(1, max(0.15, (size.width - x) / (size.width * 0.5)))
                     context.fill(Path(roundedRect: rect, cornerRadius: Self.barWidth / 2),
                                  with: .color(.accentColor.opacity(fade)))
                 }

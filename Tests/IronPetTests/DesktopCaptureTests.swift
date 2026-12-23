@@ -335,7 +335,7 @@ final class DesktopCaptureTests: XCTestCase {
         for target in [DesktopCaptureRequest.Target.front(app: "com.example.notes"), .element(ref: ref), .window(listing)] {
             let failure = refusal(await capture(target))
             XCTAssertTrue(failure.refused)
-            XCTAssertTrue(failure.message.hasPrefix("ironpet does not read or act on"), failure.message)
+            XCTAssertTrue(failure.message.hasSuffix("is excluded in Settings > Screen."), failure.message)
         }
         XCTAssertEqual(capturer.calls, 0)
     }
@@ -351,7 +351,7 @@ final class DesktopCaptureTests: XCTestCase {
         ax.app = CaptureApp(bundleId: "com.google.Chrome", name: "Browser", pid: 4242)
         ax.windowTitle = "News (Incognito)"
         let failure = refusal(await capture(.front(app: "com.google.Chrome")))
-        XCTAssertEqual(failure.message, "ironpet does not read or act on a private browser window.")
+        XCTAssertEqual(failure.message, "This is a private browser window; the helper does not read it.")
         XCTAssertEqual(capturer.calls, 0)
     }
 
@@ -460,19 +460,6 @@ final class DesktopCaptureTests: XCTestCase {
         XCTAssertEqual(clipboard.restores, 0, "the agent may paste after the capture, so nothing is restored yet")
         await screen.finish()
         XCTAssertEqual(clipboard.restores, 1)
-    }
-
-    // MARK: S10 the pill
-
-    func testThePillModelHoldsTheCaptureAndDrawsItAtMost120PointsWide() {
-        let model = DesktopAgentPillModel()
-        XCTAssertNil(model.captured)
-        model.captured = DesktopCapturePreview(thumbnail: Data([1]), line: "Captured the chart")
-        XCTAssertEqual(model.captured?.line, "Captured the chart")
-        model.captured = nil
-        XCTAssertNil(model.captured)
-        XCTAssertEqual(DesktopAgentPillModel.thumbnailSize(pixelWidth: 800, pixelHeight: 400), CGSize(width: 120, height: 60))
-        XCTAssertEqual(DesktopAgentPillModel.thumbnailSize(pixelWidth: 60, pixelHeight: 30), CGSize(width: 60, height: 30))
     }
 
     // MARK: The Mac adapters

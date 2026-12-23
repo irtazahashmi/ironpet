@@ -57,6 +57,8 @@ package struct AXNode: Equatable, Sendable {
     package var actions: [String] = []
     /// A static text the user can select, such as a calendar day. Set with `actions`, false otherwise.
     package var selectable = false
+    /// For a date or time field: what it edits, "date", "time" or "date and time", from `AXDateTimeComponents`. Nil when the app does not say.
+    package var dateParts: String?
     package var children: [AXNode] = []
     /// The subtree hash `CaptureTree` gave this node. Empty for a node that came straight from the source.
     package var ref = ""

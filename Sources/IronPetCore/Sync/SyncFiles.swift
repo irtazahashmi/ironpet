@@ -28,6 +28,8 @@ package final class SyncFiles: @unchecked Sendable {
 
     package let database: Database
     private let queue = DispatchQueue(label: "ironpet.sync-files", qos: .utility)
+    /// Runs `enqueueDashboardView`, one at a time, so a later view of a dashboard is never written before an earlier one.
+    private let viewQueue = DispatchQueue(label: "ironpet.sync-files.views", qos: .utility)
     private let lock = NSLock()
     /// Held while a meeting folder is read for the log and while one is removed (`removing`).
     private let removal = NSLock()
@@ -54,6 +56,47 @@ package final class SyncFiles: @unchecked Sendable {
         guard thread.isOwned(by: nodeID) else { return remember(path: path, id: thread.id, stamp: stamp) }
         record(Self.snapshot(thread, node: nodeID), path: path, stamp: thread.streaming == nil ? stamp : Self.unlogged, recheck: nil,
                agent: AgentID(thread.ownerAgentID))
+    }
+
+    /// Logs a DB-backed thread (`ThreadStore.database != nil`) into the change log.
+    package func threadInDatabase(_ thread: ChatThread) {
+        let path = Self.dbThreadPath(thread.id)
+        let stamp = ThreadStore.dbStamp(thread)
+        guard thread.isOwned(by: nodeID) else { return remember(path: path, id: thread.id, stamp: stamp) }
+        recordInDatabase(Self.snapshot(thread, node: nodeID), path: path, stamp: thread.streaming == nil ? stamp : Self.unlogged,
+                         agent: AgentID(thread.ownerAgentID))
+    }
+
+    /// Logs the delete of a DB-backed thread.
+    package func removedThread(_ id: String, agent: AgentID = .default) {
+        let path = Self.dbThreadPath(id)
+        do {
+            try database.write { db in
+                guard let row = try db.rows("SELECT record_type, record_id FROM sync_files WHERE path = ?", [path]).first,
+                      let type = row[0] as? String, let recordID = row[1] as? String else { return }
+                try SyncLog.logDelete(db, type, recordID, agent: agent)
+                try db.execute("DELETE FROM sync_files WHERE path = ?", [path])
+            }
+        } catch {
+            NSLog("ironpet: could not log a removed thread in the change log: \(error.localizedDescription)")
+        }
+    }
+
+    static func dbThreadPath(_ id: String) -> String { "db://chat_threads/\(id)" }
+
+    private func recordInDatabase(_ record: SyncLog.Snapshot, path: String, stamp: String, agent: AgentID) {
+        do {
+            try database.write { db in
+                try SyncLog.log(db, record, agent: agent)
+                guard (try? db.rows("SELECT 1 FROM sync_clock WHERE id = 1"))?.isEmpty == false else { return }
+                try db.execute("""
+                    INSERT INTO sync_files (path, record_type, record_id, stamp) VALUES (?, ?, ?, ?)
+                    ON CONFLICT(path) DO UPDATE SET record_type = excluded.record_type, record_id = excluded.record_id, stamp = excluded.stamp
+                """, [path, record.type, record.id, stamp])
+            }
+        } catch {
+            NSLog("ironpet: could not log \(record.type) \(record.id) in the change log: \(error.localizedDescription)")
+        }
     }
 
     /// The stamp of a file whose latest text is not all logged yet. No file has it, so the next catch-up reads the file again.
@@ -311,6 +354,19 @@ package final class SyncFiles: @unchecked Sendable {
             try SyncLog.pruneReplacedDashboards(db, id: id)
         }
     }
+
+    /// `dashboardView` on a background queue, for a caller on the main actor: encoding a tree and the SQLite write both take milliseconds.
+    /// Views run in the order they were enqueued, so the last one for a dashboard is the one that stays logged. `completion` gets the
+    /// result on the queue.
+    package func enqueueDashboardView(_ id: String, root: DashboardNode?, at date: Date = Date(), completion: (@Sendable (Bool) -> Void)? = nil) {
+        viewQueue.async { [self] in
+            let logged = dashboardView(id, root: root, at: date)
+            completion?(logged)
+        }
+    }
+
+    /// Returns when every view enqueued before this call has been written. For tests and for a shutdown.
+    package func waitForDashboardViews() { viewQueue.sync {} }
 
     /// The dashboard fields that hold the last rendered view and when it was rendered. They are written by `dashboardView`, never by
     /// the folder log, and the dashboard's files do not hold them.
@@ -613,6 +669,27 @@ package final class SyncFiles: @unchecked Sendable {
     package func wait() { queue.sync {} }
 
     package func catchUpThreads(_ directory: URL) {
+        if let db = ThreadStore.database {
+            let known = stamps(SyncLog.chatThread)
+            let node = nodeID
+            let headers = ThreadStore.dbAll(agent: nil, items: false, in: db)
+            let livePaths = Set(headers.map { Self.dbThreadPath($0.id) })
+            for header in headers {
+                let path = Self.dbThreadPath(header.id)
+                let stamp = ThreadStore.dbStamp(header)
+                guard known[path] != stamp else { continue }
+                guard header.isOwned(by: node) else {
+                    remember(path: path, id: header.id, stamp: stamp)
+                    continue
+                }
+                let full = ThreadStore.dbHydrate(header, in: db)
+                recordInDatabase(Self.snapshot(full, node: node), path: path, stamp: stamp, agent: AgentID(full.ownerAgentID))
+            }
+            for row in records(SyncLog.chatThread) where row.path.hasPrefix("db://chat_threads/") && !livePaths.contains(row.path) {
+                removedThread(row.id)
+            }
+            return
+        }
         // A folder that cannot be read says nothing about which threads are gone.
         guard (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) != nil else { return }
         let known = stamps(SyncLog.chatThread)

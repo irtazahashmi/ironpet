@@ -3,15 +3,28 @@ import XCTest
 @testable import IronPetCore
 
 /// A system-wide key sequence the tests can read, which can also change the front app the way the system would.
-final class FakePoster: DesktopSystemKeyPoster {
-    var sent: [[DesktopSystemKeyEvent]] = []
+final class FakePoster: DesktopKeyPoster {
+    var sent: [[DesktopKeyEvent]] = []
     var works = true
     var onPost: (() -> Void)?
-    func post(_ events: [DesktopSystemKeyEvent]) -> Bool {
+    func post(_ events: [DesktopKeyEvent]) -> Bool {
         guard works else { return false }
         sent.append(events)
         onPost?()
         return true
+    }
+    var typedText: [String] = []
+    func type(_ text: String) -> Bool { typedText.append(text); return works }
+}
+
+/// A scripted output volume: each read returns the next value, and the last one repeats.
+final class FakeVolumeReader: DesktopVolumeReader {
+    var reads: [DesktopOutputVolume?]
+    private(set) var readCount = 0
+    init(_ reads: [DesktopOutputVolume?]) { self.reads = reads }
+    func outputVolume() -> DesktopOutputVolume? {
+        defer { readCount += 1 }
+        return reads[min(readCount, reads.count - 1)]
     }
 }
 
@@ -220,7 +233,7 @@ final class DesktopFocusWindowTests: XCTestCase {
 
     func testCmdTabIsSentSystemWideAsFourMarkedEventsNotToTheApp() async throws {
         let poster = FakePoster()
-        ax.systemKeyPoster = poster
+        ax.keyPoster = poster
         let result = await run("key", keyStroke("cmd+tab"))
         XCTAssertFalse(result.isError, result.text)
         XCTAssertEqual(poster.sent.count, 1)
@@ -233,22 +246,21 @@ final class DesktopFocusWindowTests: XCTestCase {
 
     func testCmdBacktickIsSystemWideToo() async {
         let poster = FakePoster()
-        ax.systemKeyPoster = poster
+        ax.keyPoster = poster
         _ = await run("key", keyStroke("cmd+`"))
         XCTAssertEqual(poster.sent.first?.map(\.keyCode), [55, 50, 50, 55])
     }
 
-    func testEveryOtherComboStaysWithTheOneApp() async {
+    func testEveryComboGoesToTheSystemAsOneSequenceAfterTheAppIsInFront() async {
         let poster = FakePoster()
-        ax.systemKeyPoster = poster
+        ax.keyPoster = poster
         for combo in ["cmd+t", "ctrl+tab", "cmd+shift+tab", "tab", "cmd+l"] { _ = await run("key", keyStroke(combo)) }
-        XCTAssertTrue(poster.sent.isEmpty)
-        XCTAssertEqual(ax.posted.count, 5)
-        XCTAssertTrue(ax.posted.allSatisfy { $0.1 == 4242 || $0.1 == 100 || $0.1 == 200 })
+        XCTAssertEqual(poster.sent.count, 5)
+        XCTAssertTrue(ax.posted.isEmpty, "no key went to one process")
     }
 
     func testWithoutAPosterTheSwitchIsAnErrorNeverASilentPress() async {
-        ax.systemKeyPoster = nil
+        ax.keyPoster = nil
         let result = await run("key", keyStroke("cmd+tab"))
         XCTAssertTrue(result.isError)
         XCTAssertTrue(result.text.contains("focus_window"), result.text)
@@ -258,14 +270,14 @@ final class DesktopFocusWindowTests: XCTestCase {
     func testAFailedPostIsAnErrorToo() async {
         let poster = FakePoster()
         poster.works = false
-        ax.systemKeyPoster = poster
+        ax.keyPoster = poster
         let result = await run("key", keyStroke("cmd+tab"))
         XCTAssertTrue(result.isError)
     }
 
     func testTheNextActionReadsTheFrontAppFirstAndWorksOnTheNewOne() async {
         let poster = FakePoster()
-        ax.systemKeyPoster = poster
+        ax.keyPoster = poster
         let next = FakeEl(AXNode(role: "Window", title: "Todo"), [FakeEl(AXNode(role: "Button", title: "Add"), actions: ["AXPress"])])
         let notes = CaptureApp(bundleId: "com.example.notes", name: "Notes", pid: 7)
         ax.otherApps.append((notes, [DesktopWindowInfo(title: "Todo", windowID: 50, focused: true, element: next)]))
@@ -279,7 +291,7 @@ final class DesktopFocusWindowTests: XCTestCase {
 
     func testAnExcludedNewFrontAppIsRefusedForTheNextAction() async {
         let poster = FakePoster()
-        ax.systemKeyPoster = poster
+        ax.keyPoster = poster
         let notes = CaptureApp(bundleId: "com.example.secret", name: "Secret", pid: 8)
         ax.otherApps.append((notes, [DesktopWindowInfo(title: "Private notes", windowID: 51, focused: true, element: FakeEl(AXNode(role: "Window", title: "Private notes")))]))
         privacy.setExcluded(["com.example.secret"])

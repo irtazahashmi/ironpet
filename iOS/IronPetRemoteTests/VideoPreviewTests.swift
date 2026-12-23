@@ -17,9 +17,9 @@ import Testing
     }
 
     @Test func theMacsReasonWinsOverThePlayersGenericFailure() {
-        let fetch = ClientError.api(status: 403, code: "forbidden", message: "the Mac only previews files inside the folders its chat works in")
+        let fetch = ClientError.api(status: 403, code: "forbidden", message: "the Mac does not send keys or .env files to the phone")
         let player = NSError(domain: AVFoundationErrorDomain, code: AVError.unknown.rawValue)
-        #expect(VideoFailure.message(playerError: player, fetchError: fetch) == "The Mac only previews files inside the folders its chat works in")
+        #expect(VideoFailure.message(playerError: player, fetchError: fetch) == "The Mac does not send keys or .env files to the phone")
         #expect(VideoFailure.message(playerError: player, fetchError: nil) == "The video could not be played.")
     }
 

@@ -42,9 +42,10 @@ on:
 permissions:
   contents: read
 
+# A newer push cancels the older run on the same ref: a PR's older run, the older run on a feat/271-* branch, or the older main run when a newer commit lands on main.
 concurrency:
-  group: windows-${{ github.event_name == 'push' && github.sha || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   windows:

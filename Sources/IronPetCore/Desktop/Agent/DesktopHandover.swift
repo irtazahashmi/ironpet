@@ -40,11 +40,14 @@ package struct DesktopHandoverRequest: Equatable, Sendable {
     package var context: DesktopHandoverContext?
     /// The actions that already ran, so the main agent does not repeat them. Nil when none did.
     package var note: String?
+    /// The helper's one-line reason for handing over. Nil when it gave none.
+    package var reason: String?
 
-    package init(words: String, context: DesktopHandoverContext? = nil, note: String? = nil) {
+    package init(words: String, context: DesktopHandoverContext? = nil, note: String? = nil, reason: String? = nil) {
         self.words = words
         self.context = context
         self.note = note
+        self.reason = reason
     }
 }
 

@@ -14,8 +14,8 @@ struct IronPetRemoteApp: App {
         if ProcessInfo.processInfo.arguments.contains("--reset-credentials") {
             store.deleteAll()
             FileOutboxStore.removeAll()
-            // The voice button keeps its mode between launches, so a test that switched it must not leak into the next one.
-            UserDefaults.standard.removeObject(forKey: VoiceButtonMode.defaultsKey)
+            // Older builds kept the voice button mode between launches. Drop the saved value.
+            UserDefaults.standard.removeObject(forKey: LegacyVoiceButton.defaultsKey)
             // The phone's own setup, data and keys start empty too.
             for key in [StandaloneSettings.routingKey, StandaloneSettings.progressKey, StandaloneSettings.answersKey, StandaloneSettings.petKey, StandaloneSettings.petNameKey] { UserDefaults.standard.removeObject(forKey: key) }
             for provider in AgentProvider.allCases { KeychainAgentKeyStore().removeKey(for: provider) }
@@ -28,6 +28,8 @@ struct IronPetRemoteApp: App {
         let phone = PhoneCore(model: model)
         _model = State(initialValue: model)
         _phone = State(initialValue: phone)
+        // A recording activity from an earlier process would show a recording that is gone. This runs before any `start`.
+        RecordingActivity.endLeftovers()
         // The Action button can start a recording in the background, with no tabs. The recorder is the phone's own, whether a Mac is
         // paired or not. The closure holds the model and the phone, so it works before any view exists.
         RecordingLaunch.shared.installFallback(isDemo: { model.phase == .demo }, phone: { phone.agent.meetingsModel.recorder })
@@ -112,6 +114,7 @@ struct RootView: View {
         // A Mac paired or removed in Settings, or a token renewed, gets its loop started or stopped here.
         .onChange(of: model.syncDevices) { _, devices in phone.sync.follow(devices); phone.toolLinks.follow(devices) }
         .onChange(of: scenePhase) { _, next in
+            phone.voice.sceneChanged("\(next)")
             switch next {
             case .active: phone.sync.start(); phone.toolLinks.start(); phone.voice.warmModels()
             case .background: phone.sync.stop(); phone.toolLinks.stop()

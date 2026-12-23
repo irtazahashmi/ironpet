@@ -146,7 +146,11 @@ final class DashboardClassTests: XCTestCase {
         let made = try api.create(CreateDashboardRequest(title: "List", script: listScript))
         let first = try await api.view(made.id)
         let handler = try XCTUnwrap(actions(try XCTUnwrap(first.root)).first { $0.label == "Alpha" }?.action)
-        _ = try await api.view(made.id)
+        // The view must change for the ids to change: a view that draws the same again keeps its ids (#1146).
+        let opened = try await api.click(DashboardClickRequest(id: made.id, handler: handler))
+        XCTAssertNil(opened.error)
+        let detail = try await api.view(made.id)
+        XCTAssertTrue(texts(try XCTUnwrap(detail.root)).contains("Detail a"))
         let result = try await api.click(DashboardClickRequest(id: made.id, handler: handler))
         XCTAssertNotNil(result.error)
         api.close(made.id)

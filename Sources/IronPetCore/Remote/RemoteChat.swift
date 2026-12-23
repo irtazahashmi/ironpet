@@ -340,27 +340,17 @@ package struct RemoteChat {
         return (data, RemoteResources.contentType(url.lastPathComponent), url.lastPathComponent)
     }
 
-    /// The preview of a file a reply named. It may come only from the folders the open chat's agent works in: its folder, the extra folders
-    /// and, for Claude, the directories its settings add. The scratch folder of a general question is not one, and neither are the recent
-    /// folders, which can be as wide as a home folder. See `ChatPreviewRoots` and `RemoteFilePreview`.
-    /// A file the thread named by `thread` mentions is also allowed, by its exact path. A thread that does not exist mentions nothing.
-    package func filePreview(path: String, thread: String? = nil, rangeHeader: String? = nil) async throws -> FilePreview {
-        let file = try await resolvePreview(path: path, thread: thread)
+    /// The preview of a file a reply named. A paired phone can preview any file the Mac user can read, except key, `.env` and credential files.
+    /// See `RemoteFilePreview`.
+    package func filePreview(path: String, rangeHeader: String? = nil) async throws -> FilePreview {
+        let file = try RemoteFilePreview.resolve(path)
         return try await Task.detached { try RemoteFilePreview.read(file, rangeHeader: rangeHeader) }.value
     }
 
-    /// The entries of a folder a reply named, under the same access rules and with the same refusals as `filePreview`.
-    package func folderListing(path: String, thread: String? = nil) async throws -> FolderListing {
-        let folder = try await resolvePreview(path: path, thread: thread)
+    /// The entries of a folder a reply named, under the same refusals as `filePreview`.
+    package func folderListing(path: String) async throws -> FolderListing {
+        let folder = try RemoteFilePreview.resolve(path)
         return try await Task.detached { try RemoteFilePreview.list(folder) }.value
-    }
-
-    private func resolvePreview(path: String, thread: String?) async throws -> URL {
-        let options = await chat.options()
-        let roots = ChatPreviewRoots.compute(folder: options.folder, agentId: options.agent.id)
-        var mentioned: [String] = []
-        if let thread, !thread.isEmpty { mentioned = await chat.mentionedPaths(thread: thread) }
-        return try RemoteFilePreview.resolve(path, roots: roots, mentioned: mentioned)
     }
 
     private static var unknownMessage: RemoteFailure { RemoteFailure(status: 404, code: "not_found", message: "no message with this id") }
@@ -414,7 +404,7 @@ package struct RemoteChat {
 
     /// `{text, upload_ids?, reply?: {item_id, selection_text?}, spoken?, voice_input?}`. `voice_input` marks text the user dictated. `spoken` marks a voice mode message the phone sends itself: its
     /// reply is brief and the phone's voice socket reads it to the phone as it streams in.
-    package func send(_ body: [String: Any]) async throws -> [String: Any] {
+    package func send(_ body: [String: Any], clientID: String? = nil) async throws -> [String: Any] {
         let text = (body["text"] as? String ?? "")
         let ids = body["upload_ids"] as? [String] ?? []
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !ids.isEmpty else { throw RemoteFailure.invalid("the message is empty") }
@@ -425,7 +415,7 @@ package struct RemoteChat {
         }
         let files = try uploads.files(ids, device: device)
         let result = try await chat.send(SendChatRequest(text: text, origin: origin, files: files, reply: reply, spoken: body["spoken"] as? Bool == true ? true : nil,
-                                                                       voiceInput: body["voice_input"] as? Bool == true ? true : nil))
+                                                                       voiceInput: body["voice_input"] as? Bool == true ? true : nil, clientID: clientID))
         uploads.forget(ids)
         return ["outcome": Self.name(result.outcome)]
     }
@@ -439,7 +429,7 @@ package struct RemoteChat {
 
     /// Sends `body` and builds the ack for it.
     private func deliver(clientID: String, _ body: [String: Any]) async throws -> RemoteSendAck {
-        let outcome = try await send(body)["outcome"] as? String ?? ChatSendOutcome.sent.rawValue
+        let outcome = try await send(body, clientID: clientID)["outcome"] as? String ?? ChatSendOutcome.sent.rawValue
         // A message that started a turn is the newest user item. A queued one has no item until its turn comes.
         let itemID = outcome == ChatSendOutcome.sent.rawValue
             ? (try? await chat.messages(limit: 5))?.items.last { if case .user = $0.kind { true } else { false } }?.id.uuidString : nil

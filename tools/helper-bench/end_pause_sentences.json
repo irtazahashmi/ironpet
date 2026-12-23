@@ -1,0 +1,19 @@
+{
+  "gaps": [0.3, 0.5, 0.7, 0.9, 1.2],
+  "voices": {
+    "en": ["Samantha", "Daniel"],
+    "de": ["Anna", "Eddy (German (Germany))"]
+  },
+  "short": {
+    "en": ["open Calendar", "scroll down", "scroll up", "open Notes", "go back", "close the window", "stop", "take a screenshot", "open Safari", "click the blue button"],
+    "de": ["öffne den Kalender", "nach unten scrollen", "nach oben scrollen", "öffne Notizen", "geh zurück", "schließe das Fenster", "stopp", "mach einen Screenshot", "öffne Safari", "klicke auf den blauen Knopf"]
+  },
+  "hesitation": {
+    "en": ["open the mail from|Anna", "add a meeting with|Tom tomorrow at three", "move the file to|the Downloads folder", "scroll down|and then click the blue button",
+           "create a new note|called shopping list", "search for|the weather in Berlin", "open Safari and|go to apple dot com", "close the window|and open Notes",
+           "set the volume to|fifty percent", "click on|the second item", "open the calendar|and show me tomorrow", "type|hello world in the name field"],
+    "de": ["öffne die Mail von|Anna", "füge einen Termin mit|Tom morgen um drei hinzu", "verschiebe die Datei in|den Downloads Ordner", "scrolle nach unten|und klicke dann auf den blauen Knopf",
+           "erstelle eine neue Notiz|mit dem Namen Einkaufsliste", "suche nach|dem Wetter in Berlin", "öffne Safari und|gehe zu apple punkt de", "schließe das Fenster|und öffne Notizen",
+           "stelle die Lautstärke auf|fünfzig Prozent", "klicke auf|den zweiten Eintrag", "öffne den Kalender|und zeige mir morgen", "schreibe|Hallo Welt in das Namensfeld"]
+  }
+}

@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { rows, sheet, type Row } from "@/components/ghost/atlas";
+import { trackEvent } from "@/lib/analytics";
 
 type UseCaseId =
   | "prep"
@@ -396,7 +397,10 @@ export function UseCaseShowcase() {
                   type="button"
                   className={`showcase-tab${isActive ? " is-active" : ""}`}
                   aria-pressed={isActive}
-                  onClick={() => selectCase(item.id)}
+                  onClick={() => {
+                    trackEvent("demo_interact", { demo: "use_cases", item: item.id });
+                    selectCase(item.id);
+                  }}
                 >
                   <span className="showcase-num" aria-hidden="true">
                     {item.num}

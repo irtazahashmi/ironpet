@@ -95,7 +95,7 @@ package struct Transcriber {
                     removeFillerWords: voice.removeFillerWords)
     }
 
-    /// A voice note. Asks for timed segments and drops the ones the audio does not support (see `SegmentFilter`), so
+    /// A voice note. Asks for timed segments and drops the ones the audio does not support (see `SpeechCleanup`), so
     /// silence does not come back as "Thank you.". Falls back to plain `json` the same way `transcribeSegments` does.
     package func transcribe(wav: Data) async throws -> String {
         let segments = try await segments(of: wav, filename: "voice-note.wav", mime: "audio/wav")
@@ -103,8 +103,8 @@ package struct Transcriber {
     }
 
     /// Any audio file the server can read, such as a Telegram voice message (OGG/Opus). `mime` is the file's type.
-    /// The silence filter needs the samples, which only a 16-bit PCM WAV gives. Other formats are sent as plain
-    /// `json` and transcribed unfiltered.
+    /// The voice-activity check needs the samples, which only a 16-bit PCM WAV gives. Other formats still get Whisper's
+    /// own no-speech rule from the server's scores, and the filler cleanup.
     package func transcribe(audio: Data, filename: String, mime: String) async throws -> String {
         if onDevice != nil, WAV.samples(of: audio).isEmpty {
             throw OnDeviceSpeechError.unsupported("On-device voice reads WAV audio only. Convert \(filename) to WAV first.")
@@ -112,11 +112,8 @@ package struct Transcriber {
         if !WAV.samples(of: audio).isEmpty {
             return Self.joined(try await segments(of: audio, filename: filename, mime: mime))
         }
-        let data = try await send(wav: audio, format: "json", filename: filename, mime: mime)
-        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-              let text = object["text"] as? String else { throw TranscriptionError.malformedResponse }
-        let reported = (object["language"] as? String).flatMap { DictationLanguage(code: $0) }
-        return TranscriptCleanup.cleanAutomatically(text.trimmingCharacters(in: .whitespacesAndNewlines), reported: reported, enabled: removeFillerWords)
+        let data = try await sendPreferringSegments(wav: audio, filename: filename, mime: mime)
+        return Self.joined(SpeechCleanup.clean(try Self.parseSegments(data), samples: [], removeFillers: removeFillerWords))
     }
 
     /// Runs the on-device model and applies the same silence checks as the server path.
@@ -124,25 +121,14 @@ package struct Transcriber {
         let engine = try onDevice.requireEngine()
         let samples = WAV.floatSamples(of: wav)
         guard !samples.isEmpty else { return [] }
-        return cleaned(SegmentFilter.filter(try await engine.transcribe(samples: samples, model: onDeviceModel), wav: wav))
-    }
-
-    /// The language comes from the engine or the text, never from a setting (`TranscriptLanguage`).
-    private func cleaned(_ segments: [TimedSegment]) -> [TimedSegment] {
-        TranscriptCleanup.cleanAutomatically(segments, enabled: removeFillerWords)
+        return SpeechCleanup.clean(try await engine.transcribe(samples: samples, model: onDeviceModel),
+                                   samples: WAV.samples(of: wav), removeFillers: removeFillerWords)
     }
 
     private func segments(of wav: Data, filename: String, mime: String) async throws -> [TimedSegment] {
         if let onDevice { return try await localSegments(of: wav, onDevice: onDevice) }
         let data = try await sendPreferringSegments(wav: wav, filename: filename, mime: mime)
-        var kept = SegmentFilter.filter(try Self.parseSegments(data), wav: wav)
-        // A text-only answer is one untimed segment that the filter cannot check, so check the whole clip.
-        let samples = WAV.samples(of: wav)
-        if kept.count == 1, kept[0].end <= kept[0].start, !samples.isEmpty,
-           SegmentFilter.rms(samples[...]) < SegmentFilter.silentRMS {
-            kept = []
-        }
-        return cleaned(kept)
+        return SpeechCleanup.clean(try Self.parseSegments(data), samples: WAV.samples(of: wav), removeFillers: removeFillerWords)
     }
 
     private static func joined(_ segments: [TimedSegment]) -> String {
@@ -167,7 +153,7 @@ package struct Transcriber {
             segments = try await localSegments(of: wav, onDevice: onDevice)
         } else {
             let data = try await sendPreferringSegments(wav: wav, filename: "meeting.wav", mime: "audio/wav")
-            segments = cleaned(SegmentFilter.filter(try Self.parseSegments(data), wav: wav))
+            segments = SpeechCleanup.clean(try Self.parseSegments(data), samples: WAV.samples(of: wav), removeFillers: removeFillerWords)
         }
         return await corrected(segments)
     }

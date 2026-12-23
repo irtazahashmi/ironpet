@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { trackEvent } from "@/lib/analytics";
 import {
   RELEASE_API_URL,
   REPO_API_URL,
@@ -109,7 +110,11 @@ export function useRelease(fallback: Release): Release {
 export function ReleaseDownloadButton({ initial }: { initial: Release }) {
   const release = useRelease(initial);
   return (
-    <a className="button primary" href={release.dmgUrl}>
+    <a
+      className="button primary"
+      href={release.dmgUrl}
+      onClick={() => trackEvent("download_click", { placement: "download_page", version: release.version ?? undefined })}
+    >
       {release.version ? `Download IronPet ${release.version}` : "Download the latest DMG"}
     </a>
   );
@@ -117,5 +122,12 @@ export function ReleaseDownloadButton({ initial }: { initial: Release }) {
 
 export function ReleaseNotesLink({ initial, label }: { initial: Release; label: string }) {
   const release = useRelease(initial);
-  return <a href={release.notesUrl}>{label}</a>;
+  return (
+    <a
+      href={release.notesUrl}
+      onClick={() => trackEvent("outbound_click", { placement: "download_page", label: "release_notes" })}
+    >
+      {label}
+    </a>
+  );
 }

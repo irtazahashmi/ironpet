@@ -65,9 +65,9 @@ package protocol DesktopScreen: AnyObject {
     func reset()
     /// Reads the front window. Element ids stay the same for the whole request.
     func readTree() async -> DesktopTree
-    /// The text lines of a window, for watching a reply. Reads `app` (a name from an earlier read), or the app in front for nil. Nil
-    /// when the window cannot be read.
-    func readLines(app: String?) async -> DesktopLines?
+    /// One sample of the whole screen for a wait: a small grey print of the display, or the front window's elements when no picture can be
+    /// taken. Nil when nothing can be read.
+    func readChange() async -> DesktopChangeSnapshot?
     /// What `call` would touch, read before it runs.
     func target(of call: DesktopToolCall) async -> DesktopTarget
     /// Runs `call`. `approved` says the user already said yes, so the screen must not ask again. `ask` is how the screen asks for
@@ -88,6 +88,52 @@ package protocol DesktopScreen: AnyObject {
     func performForRule(_ call: DesktopToolCall, consent: @escaping @Sendable (DesktopApproval) -> Bool) async -> DesktopToolResult
     /// The request was stopped: a recording under way ends and its file is deleted.
     func cancelRecording()
+    /// Waits until the screen settles after a turn's actions (`DesktopSettle`), once per turn. A screen with no frames gives `.noSource`.
+    func settle(stopped: @escaping () -> Bool) async -> DesktopSettle.Result
+    /// Whether the front window (the working region when one is set) differs between two prints of the display, without the pointer's box
+    /// and ironpet's own windows. Nil when there is no picture to compare. A key or scroll turn is judged by this, not by the whole display.
+    /// What the last `openEditStillOpen` looked at, for the Helper log. Empty for a screen that does not trace.
+    var openEditTrace: String { get }
+    /// After `openEditStillOpen` said yes: which field and app, as the start of the refusal. Empty when not known.
+    var openEditCause: String { get }
+    /// The app note (`DesktopAppNotes`) for the app of that field, or empty.
+    var openEditNote: String { get }
+    /// The app note for the app in front now, or empty.
+    func frontAppNote() async -> String
+    /// What the last `windowChanged` compared, for the Helper log.
+    var windowTrace: String { get }
+    func windowChanged(first: DesktopPixelPrint?, last: DesktopPixelPrint?) async -> Bool?
+    /// The scroll areas of the front window with where each scroll bar sits. Empty when the screen cannot tell.
+    func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea]
+    /// Whether the field the last edit went into (`id`, or the focused field when nil) is still on screen and is one that waits for its
+    /// edit to be committed. False for a search field, an address bar, a message field and the apps `DesktopSendGuard` leaves alone.
+    func openEditStillOpen(id: Int?) async -> Bool
+    /// Whether text went into a search field since the request began.
+    var typedIntoSearch: Bool { get }
+    /// The screen block of now: the text with the element list and the picture of the display that holds the front window. `after` is
+    /// how the settle ended, nil for the first request of a task. `tree` is the fresh read of the front window.
+    func screenBlock(after: DesktopSettle.Outcome?, tree: DesktopTree) async -> DesktopScreenBlock
+    /// The front app, window and tree lines of now, for the line that says what a step changed. `print` is the settle's print.
+    func frontState(tree: DesktopTree, print: DesktopPixelPrint?) async -> DesktopStepChange.State
+    /// An action of the task finished at `time`. A picture taken after it must be newer than this.
+    func actionFinished(at time: Date)
+    /// The working region goes: a redirect replaced the task (part AY).
+    func clearWorkingRegion()
+    /// The image limit of the model that reads the next picture, and whether a very large display may be cut in tiles (part AZ).
+    func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool)
+}
+
+extension DesktopScreen {
+    package var openEditTrace: String { "" }
+    package var openEditCause: String { "" }
+    package var openEditNote: String { "" }
+    package func frontAppNote() async -> String { "" }
+    package var windowTrace: String { "" }
+    package func scrollAreaStates() async -> [DesktopEndGuard.ScrollArea] { [] }
+    package var typedIntoSearch: Bool { false }
+    package func openEditStillOpen(id: Int?) async -> Bool { false }
+    package func clearWorkingRegion() {}
+    package func setPictureLimit(_ limit: DesktopImageLimit, tiles: Bool) {}
 }
 
 package enum DesktopFoundControl: Equatable {
@@ -110,6 +156,18 @@ package struct DesktopFrontProbe: Equatable {
 }
 
 extension DesktopScreen {
+    package func windowChanged(first: DesktopPixelPrint?, last: DesktopPixelPrint?) async -> Bool? { nil }
+    package func settle(stopped: @escaping () -> Bool) async -> DesktopSettle.Result {
+        DesktopSettle.Result(outcome: .noSource, first: nil, last: nil, elapsed: 0)
+    }
+    package func screenBlock(after: DesktopSettle.Outcome?, tree: DesktopTree) async -> DesktopScreenBlock {
+        DesktopScreenBlock(text: (after == nil ? "Screen:\n" : "New screen:\n") + tree.shown)
+    }
+    package func frontState(tree: DesktopTree, print: DesktopPixelPrint?) async -> DesktopStepChange.State {
+        DesktopStepChange.State(app: "", window: "", lines: tree.shown.split(separator: "\n", omittingEmptySubsequences: false).map(String.init), print: print)
+    }
+    package func readChange() async -> DesktopChangeSnapshot? { nil }
+    package func actionFinished(at time: Date) {}
     /// The request ended. A screen that opened something (a menu) closes it.
     package func finish() async {}
     package func userTookMouse() {}

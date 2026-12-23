@@ -33,6 +33,8 @@ package final class DashboardStore {
     }
     /// Where `dashboards.changed` is published for API clients, with the id of the dashboard.
     package weak var events: APIEventBus?
+    /// Per-dashboard signals for the pages that show one dashboard's view.
+    package let viewSignals = DashboardViewSignals()
     package let paths: DashboardPaths
     /// Problems found while reading folders, by dashboard id. Shown beside the dashboard.
     package private(set) var problems: [String: String] = [:]
@@ -110,7 +112,7 @@ package final class DashboardStore {
     package func reload(force: Bool = false) { reload(force: force, write: nil) }
 
     /// `write` is the dashboard the store just wrote and the agent that wrote it, which the change log records instead of the user.
-    private func reload(force: Bool, write: (id: String, agent: AgentID?)?) {
+    private func reload(force: Bool, write: (id: String, agent: AgentID?, storageOnly: Bool)?) {
         let names = ((try? FileManager.default.contentsOfDirectory(atPath: paths.root.path)) ?? [])
             .filter { DashboardValidator.isID($0) && Self.isDirectory(paths.folder($0)) }.sorted()
         var list = dashboards
@@ -122,6 +124,7 @@ package final class DashboardStore {
         for gone in dashboards.map(\.id) where !names.contains(gone) {
             list.removeAll { $0.id == gone }
             stamps[gone] = nil
+            storageCache[gone] = nil
             problems[gone] = nil
             // A folder removed by hand must not leave approvals for a later dashboard that reuses the id.
             if approvals[gone] != nil {
@@ -133,8 +136,10 @@ package final class DashboardStore {
         for id in names {
             let stamp = [paths.manifest(id), paths.script(id), paths.storage(id)].map(Self.modificationDate)
             let pending = pendingAuthors.keys.contains(id)
-            guard force || stamps[id] != stamp || pending else { continue }
-            if pending, stamps[id] == stamp, let author = pendingAuthors[id] {
+            // Windows NTFS timestamps tick every ~15.6 ms, so a write right after an earlier one can keep the same stamp.
+            let wroteThis = write?.id == id
+            guard force || wroteThis || stamps[id] != stamp || pending else { continue }
+            if pending, !wroteThis, stamps[id] == stamp, let author = pendingAuthors[id] {
                 retry[id] = author
                 // Only the log missed it: the dashboard itself did not change, so nothing is published.
                 if !force {
@@ -142,8 +147,9 @@ package final class DashboardStore {
                     continue
                 }
             }
-            let storageOnly = stamps[id].map { $0[0] == stamp[0] && $0[1] == stamp[1] } ?? false
+            let storageOnly = wroteThis ? (write?.storageOnly ?? false) : (stamps[id].map { $0[0] == stamp[0] && $0[1] == stamp[1] } ?? false)
             stamps[id] = stamp
+            storageCache[id] = nil
             if storageOnly, let current = list.first(where: { $0.id == id }) {
                 if problems[id] == nil { toLog.append(current) }
                 changed.append(id)
@@ -164,7 +170,9 @@ package final class DashboardStore {
             changed.append(id)
         }
         list.sort { $0.id < $1.id }
+        let listChanged = Set(list.map(\.id)) != Set(dashboards.map(\.id))
         if list != dashboards { dashboards = list } else if !changed.isEmpty { changes.send() }
+        if listChanged { viewSignals.sendAll() } else { for id in changed { viewSignals.send(id) } }
         for id in changed { events?.publish(.dashboardsChanged, id: id) }
         if force || !changed.isEmpty || !toLog.isEmpty || deletesPending {
             logChanges(toLog, present: Set(names), author: { id in
@@ -172,7 +180,7 @@ package final class DashboardStore {
                 if let author = retry[id] { return author }
                 // A folder edited by hand since the failed write is the user's; a missed delete keeps the author of the delete.
                 return names.contains(id) ? nil : self.missedDeletes[id] ?? nil
-            }, write: write)
+            }, write: write.map { ($0.id, $0.agent) })
         }
     }
 
@@ -228,7 +236,7 @@ package final class DashboardStore {
         var manifest = manifest
         if manifest.host == nil { manifest.host = node }
         try write(id: id, manifest: manifest, script: script)
-        reload(force: false, write: (id, agent))
+        reload(force: false, write: (id, agent, false))
         guard let created = dashboard(id) else { throw APIError.failed("the dashboard could not be read back") }
         return created
     }
@@ -243,7 +251,7 @@ package final class DashboardStore {
         if let problem = DashboardValidator.problem(manifest: newManifest, script: newScript) { throw APIError.invalid(problem) }
         logMissed(id)
         try write(id: id, manifest: newManifest, script: newScript)
-        reload(force: false, write: (id, agent))
+        reload(force: false, write: (id, agent, false))
     }
 
     /// Removes the folder, with its storage, and the user's decisions about it.
@@ -254,7 +262,7 @@ package final class DashboardStore {
         try FileManager.default.removeItem(at: paths.folder(id))
         approvals[id] = nil
         try? writeApprovals()
-        reload(force: false, write: (id, agent))
+        reload(force: false, write: (id, agent, false))
     }
 
     /// Logs a change to `id` that the change log missed before the store writes over it, so the new write does not take it over.
@@ -320,24 +328,61 @@ package final class DashboardStore {
         }
         if dashboard(id) != Dashboard(id: id, manifest: decoded, script: script) || manifestData == nil {
             try write(id: id, manifest: decoded, script: script)
+            stamps[id] = nil
         }
         switch record.value("storage") {
         case nil: break
         case let object as [String: Any]:
             let data = try JSONSerialization.data(withJSONObject: object, options: [.sortedKeys])
-            if data != (try? Data(contentsOf: paths.storage(id))) { try data.write(to: paths.storage(id), options: .atomic) }
+            if data != (try? Data(contentsOf: paths.storage(id))) {
+                try data.write(to: paths.storage(id), options: .atomic)
+                stamps[id] = nil
+            }
+            storageCache[id] = nil
         default:
-            if FileManager.default.fileExists(atPath: paths.storage(id).path) { try FileManager.default.removeItem(at: paths.storage(id)) }
+            storageCache[id] = nil
+            if FileManager.default.fileExists(atPath: paths.storage(id).path) {
+                try FileManager.default.removeItem(at: paths.storage(id))
+                stamps[id] = nil
+            }
         }
     }
 
     // MARK: Storage
 
     /// The dashboard's saved state. Empty when it has none or the file is damaged.
-    package func data(_ id: String) -> [String: Any] {
-        guard let data = try? Data(contentsOf: paths.storage(id)),
-              let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [:] }
-        return object
+    package func data(_ id: String) -> [String: Any] { snapshot(id).data }
+
+    /// The saved state with a version that changes whenever `storage.json` does. The parsed state is kept per dashboard and used again
+    /// while the file's modification date and size are the ones it was read at, so a hand edit, a synced write and the store's own
+    /// writes all show up without a second read of an unchanged file.
+    package func snapshot(_ id: String) -> (data: [String: Any], version: Int) {
+        let url = paths.storage(id)
+        let attributes = try? FileManager.default.attributesOfItem(atPath: url.path)
+        let stamp = StorageStamp(modified: attributes?[.modificationDate] as? Date, size: attributes?[.size] as? Int)
+        if let cached = storageCache[id], cached.stamp == stamp { return (cached.data, cached.version) }
+        storageReads += 1
+        var object: [String: Any] = [:]
+        if let data = try? Data(contentsOf: url), let parsed = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] { object = parsed }
+        nextStorageVersion += 1
+        storageCache[id] = CachedStorage(stamp: stamp, data: object, version: nextStorageVersion)
+        return (object, nextStorageVersion)
+    }
+
+    /// How many times `storage.json` was read. Tests use it to see that an unchanged file is not read again.
+    package private(set) var storageReads = 0
+    private var nextStorageVersion = 0
+    private var storageCache: [String: CachedStorage] = [:]
+
+    private struct StorageStamp: Equatable {
+        var modified: Date?
+        var size: Int?
+    }
+
+    private struct CachedStorage {
+        var stamp: StorageStamp
+        var data: [String: Any]
+        var version: Int
     }
 
     /// Replaces the saved state.
@@ -349,7 +394,8 @@ package final class DashboardStore {
         guard data != (try? Data(contentsOf: paths.storage(id))) else { return }
         logMissed(id)
         try data.write(to: paths.storage(id), options: .atomic)
-        reload(force: false, write: (id, agent))
+        storageCache[id] = nil
+        reload(force: false, write: (id, agent, true))
     }
 
     /// Sets the keys in `patch` on the saved state. A key whose value is null is removed. Returns the new state.
@@ -398,6 +444,7 @@ package final class DashboardStore {
         approvals[id] = decision
         try writeApprovals()
         changes.send()
+        viewSignals.send(id)
         events?.publish(.dashboardsChanged, id: id)
     }
 
@@ -417,6 +464,7 @@ package final class DashboardStore {
         approvals[id] = decision
         try writeApprovals()
         changes.send()
+        viewSignals.send(id)
         events?.publish(.dashboardsChanged, id: id)
     }
 
@@ -429,6 +477,7 @@ package final class DashboardStore {
         approvals[id] = decision
         try writeApprovals()
         changes.send()
+        viewSignals.send(id)
         events?.publish(.dashboardsChanged, id: id)
     }
 

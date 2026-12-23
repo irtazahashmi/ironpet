@@ -329,7 +329,7 @@ private struct Transcript: View {
         groups.grouper.groups.first(where: { group in
             switch group {
             case .item(let item): item.id == id
-            case .tools(let steps): steps.contains { $0.id == id }
+            case .tools(let steps, _): steps.contains { $0.id == id }
             }
         })?.id ?? id
     }
@@ -380,10 +380,10 @@ private struct Transcript: View {
         }
         .onChange(of: contentKey) {
             // A message this phone just sent always jumps to the end. Streamed text follows only while the reader is at the end.
-            let last = model.items.last
-            let readerSent = last?.id != lastItemID && last?.kind == "user" && last?.origin == "ios"
+            let last = model.displayItems.last
+            let sentByReader = ChatModel.readerSent(previousLastID: lastItemID, last: last)
             lastItemID = last?.id
-            handle.follow.contentArrived(readerSent: readerSent)
+            handle.follow.contentArrived(readerSent: sentByReader)
             pinned = handle.follow.pinned
             newBelow = handle.follow.newBelow
             if handle.follow.pinned, !find.isOpen { handle.scrollToEnd() }
@@ -422,8 +422,8 @@ private struct TranscriptGroupView: View {
 
     var body: some View {
         switch group {
-        case .tools(let steps):
-            ToolStepsRow(steps: steps, expanded: expanded.contains(steps[0].id), onToggle: { toggleExpand(steps[0].id) })
+        case .tools(let steps, let id):
+            ToolStepsRow(steps: steps, expanded: expanded.contains(id), onToggle: { toggleExpand(id) })
         case .item(let item):
             let message = outbox.first(where: { $0.itemID == item.id })
             MessageRow(item: item, photo: item.fileName.flatMap { photos[$0] }, images: images, avatar: avatar, expanded: expanded.contains(item.id),
@@ -946,21 +946,6 @@ private struct FormCard: View {
 }
 
 // MARK: Composer
-
-/// The one button inside the composer field. Kept apart from the view so the guards can be tested.
-enum ComposerAction: Equatable {
-    case stop, send, startVoiceMode, endVoiceMode, stopAndEndVoiceMode, voiceModeBusy, sendDisabled
-
-    /// `canSend` already excludes a send in progress and whitespace-only text. `voiceIdle` is false while a recording or upload runs.
-    static func current(canSend: Bool, running: Bool, voiceAvailable: Bool, voiceModeOn: Bool, voiceIdle: Bool) -> ComposerAction {
-        if canSend { return .send }
-        // A spoken message starts a turn, so voice mode and a running turn overlap. Both stay reachable, as with the two buttons before.
-        if voiceAvailable, voiceModeOn { return running ? .stopAndEndVoiceMode : .endVoiceMode }
-        if running { return .stop }
-        guard voiceAvailable else { return .sendDisabled }
-        return voiceIdle ? .startVoiceMode : .voiceModeBusy
-    }
-}
 
 private struct Composer: View {
     @Environment(\.macAccent) private var macAccent

@@ -55,9 +55,7 @@ final class ZOnDeviceVoiceIntegrationTests: XCTestCase {
 
     func testRealModelsDownloadResumeTranscribeSpeakAndRemove() async throws {
         guard ProcessInfo.processInfo.environment["IRONPET_REAL_MODELS"] == "1" else { throw XCTSkip("Set IRONPET_REAL_MODELS=1 to download the models.") }
-        let suite = "ironpet.test.real." + UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = makeTestDefaults("ironpet.test.real").defaults
         let engine = FluidSpeechEngine()
         let models = OnDeviceVoiceModels(defaults: defaults, engine: engine)
         XCTAssertEqual(models.totalBytesOnDisk, 0, "start from a Mac without the models")

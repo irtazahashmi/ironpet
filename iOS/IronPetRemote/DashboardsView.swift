@@ -64,8 +64,9 @@ struct DashboardDetailView: View {
                         Label(error, systemImage: "exclamationmark.triangle.fill").foregroundStyle(.orange).font(.footnote)
                     }
                 } else if let root = model.view?.root {
-                    DashboardNodeView(node: root) { handler in Task { await model.tap(handler) } }
+                    DashboardNodeView(node: root, lazyColumn: true) { handler in Task { await model.tap(handler) } }
                         .onDashboardValue { event in model.values.enqueue(event) { await model.tap($0.action, value: $0.value) } }
+                        .environment(\.dashboardLazyLists, true)
                         .environment(\.dashboardMarkdown) { AnyView(MarkdownBody(text: $0)) }
                         .environment(\.dashboardTerminal) { [id = model.id, client = model.client, channel = terminalChannel] node in
                             AnyView(PhoneTerminalCard(dashboard: id, node: node, client: client, makeChannel: channel))

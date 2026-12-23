@@ -11,6 +11,7 @@ final class BubblePanel {
     private let store: BubbleStore
     private let host: NSHostingView<BubbleStackView>
     private var anchor: CGRect = .zero
+    private var anchoredToMenuBar = false
     private var changeToken: ChangeToken?
     private var timer: Timer?
 
@@ -25,6 +26,7 @@ final class BubblePanel {
         window.canBecomeKeyWhen = { [weak store] in store?.bubbles.contains { $0.contentKind == .meeting } ?? false }
         window.becomesKeyOnlyIfNeeded = true
         panel = window
+        OwnWindowRegistry.shared.register(window, name: "bubbles", role: .passThrough)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -52,9 +54,10 @@ final class BubblePanel {
     /// Bubbles follow the pet's `window.keepOnTop`.
     func setKeepOnTop(_ keepOnTop: Bool) { PetController.applyKeepOnTop(keepOnTop, to: panel) }
 
-    func follow(_ petFrame: CGRect) {
-        guard petFrame != anchor else { return }
-        anchor = petFrame
+    func follow(_ targetFrame: CGRect, anchoredToMenuBar: Bool = false) {
+        guard targetFrame != anchor || anchoredToMenuBar != self.anchoredToMenuBar else { return }
+        anchor = targetFrame
+        self.anchoredToMenuBar = anchoredToMenuBar
         update()
     }
 
@@ -64,15 +67,17 @@ final class BubblePanel {
             return
         }
         let screen = NSScreen.screens.first { $0.frame.intersects(anchor) }?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
-        let petOnLeft = anchor.midX < screen.midX
-        if store.petOnLeft != petOnLeft { store.petOnLeft = petOnLeft }
         let size = host.fittingSize
-        // The tail tip sits `tailFromBottom` above the panel's bottom edge; aim it at the pet's head.
-        var origin = CGPoint(x: petOnLeft ? anchor.maxX - 22 : anchor.minX - size.width + 22,
-                             y: anchor.minY + anchor.height * 0.62 - BubbleStackView.tailFromBottom)
-        origin.x = min(max(origin.x, screen.minX), screen.maxX - size.width)
-        origin.y = min(max(origin.y, screen.minY), screen.maxY - size.height)
-        panel.setFrame(CGRect(origin: origin, size: size), display: true)
+        let rect = DesktopRect(x: anchor.origin.x, y: anchor.origin.y, width: anchor.width, height: anchor.height)
+        let placed = BubblePlacement.place(
+            anchor: anchoredToMenuBar ? .menuBar(rect) : .pet(rect),
+            size: (Double(size.width), Double(size.height)),
+            screen: DesktopRect(x: screen.origin.x, y: screen.origin.y, width: screen.width, height: screen.height),
+            tailFromBottom: Double(BubbleStackView.tailFromBottom)
+        )
+        if store.petOnLeft != placed.petOnLeft { store.petOnLeft = placed.petOnLeft }
+        if store.anchoredToMenuBar != placed.anchoredToMenuBar { store.anchoredToMenuBar = placed.anchoredToMenuBar }
+        panel.setFrame(CGRect(origin: CGPoint(x: placed.originX, y: placed.originY), size: size), display: true)
         panel.orderFrontRegardless()
     }
 }

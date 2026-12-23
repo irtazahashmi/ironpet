@@ -499,6 +499,7 @@ impl SettingsView {
             SettingsTab::Usage => self.usage_page(cx),
             SettingsTab::Screen => self.screen_page(cx),
             SettingsTab::General => self.general_page(cx),
+            SettingsTab::Permissions => self.permissions_page(cx),
             SettingsTab::Devices => {
                 let mut sections = self.devices_page(cx);
                 sections.push(self.host_group(cx));
@@ -1710,6 +1711,41 @@ impl SettingsView {
                 .child(div().text_size(px(12.0)).min_w(px(56.0)).flex().justify_end().child(format!("{value} {unit}")))
                 .child(stepper(id("stepper", key), self.pages.form.is_enabled(key), up, down)),
         )
+    }
+
+    /// What the system lets ironpet do, each with the button that opens the system page where the person changes it.
+    fn permissions_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        use ironpet_shell_core::permissions::Status;
+        let p = ui::palette();
+        let page = self.permissions.page();
+        let mut sections = Vec::new();
+        if !page.rows.is_empty() {
+            let mut rows = Vec::new();
+            for (ix, row) in page.rows.iter().enumerate() {
+                let mut control = div().flex().items_center().gap_2();
+                if let Some(status) = row.status {
+                    let colour = match status {
+                        Status::Allowed => p.good,
+                        Status::NotAllowed => p.bad,
+                        Status::Unknown => p.muted,
+                    };
+                    control = control.child(pill(status.text(), colour));
+                }
+                if let Some(button_spec) = &row.button {
+                    let url = button_spec.url;
+                    control = control.child(
+                        button(("open-permission", ix), button_spec.label, p.text)
+                            .on_click(cx.listener(move |_, _, _, _| crate::paste::open_system_settings(url))),
+                    );
+                }
+                rows.push(line(row.label, None, control));
+            }
+            sections.push(group(None, rows, None));
+        }
+        for note in page.notes {
+            sections.push(muted(note));
+        }
+        sections
     }
 
     /// General: the pets, the chat background, the paste limits, the agent the chat uses and the app's own settings.
@@ -3426,6 +3462,21 @@ impl SettingsView {
                 Some(VOICE_NOTE.to_string()),
             ),
         ];
+        if let Some(text) = self.permissions.voice_line() {
+            let p = ui::palette();
+            sections.insert(
+                0,
+                group(
+                    None,
+                    vec![pressable(
+                        "microphone-status",
+                        line(text, None, div().flex().items_center().gap_1().text_size(px(12.0)).text_color(rgb(p.bad)).child("Open Permissions")),
+                        cx.listener(|this, _, _, cx| this.open_tab(SettingsTab::Permissions, cx)),
+                    )],
+                    None,
+                ),
+            );
+        }
         sections.push(self.speech_group(cx));
         sections.push(self.spoken_group(cx));
         sections.push(self.words_group(cx));

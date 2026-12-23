@@ -1,0 +1,13 @@
+{
+ "expect": "fail",
+ "observed": {
+  "after_stop": {
+   "card": "none",
+   "flameAtHome": true,
+   "listening": true,
+   "running": false
+  },
+  "idle_after_s": 2.0
+ },
+ "task": 25
+}

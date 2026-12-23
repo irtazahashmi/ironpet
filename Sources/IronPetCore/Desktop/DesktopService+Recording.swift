@@ -53,7 +53,7 @@ extension DesktopService {
     }
 
     private func recordNote(_ outcome: DesktopActionRecord.Outcome, _ run: Running?, _ note: String) {
-        deps.record(DesktopActionRecord(at: deps.now(), app: run?.aim.appName ?? "", window: run?.aim.windowTitle ?? "", role: "", name: "",
+        emit(DesktopActionRecord(at: deps.now(), app: run?.aim.appName ?? "", window: run?.aim.windowTitle ?? "", role: "", name: "",
                                         action: "capture", outcome: outcome, note: note))
     }
 

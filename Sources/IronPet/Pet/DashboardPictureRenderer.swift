@@ -68,6 +68,6 @@ enum DashboardPictureRenderer {
     }
 
     private static func hasWeb(_ node: DashboardNode) -> Bool {
-        node.type == "web" || (node.children ?? []).contains(where: hasWeb)
+        node.type == "web" || (node.children ?? []).contains(where: hasWeb) || (node.footer ?? []).contains(where: hasWeb)
     }
 }

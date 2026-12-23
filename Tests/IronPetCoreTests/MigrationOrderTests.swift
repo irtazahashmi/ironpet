@@ -22,7 +22,10 @@ final class MigrationOrderTests: XCTestCase {
          ("MemoryIndex", MemoryIndex.migrations), ("NotificationStore", NotificationStore.migrations), ("RemoteStore", RemoteStore.migrations),
          ("RecordRefs", RecordRefs.migrations), ("NodeIdentity", NodeIdentity.migrations), ("AgentRegistry", AgentRegistry.migrations), ("JournalStore", JournalStore.migrations),
          ("SyncLog", SyncLog.migrations), ("SyncPeerStore", SyncPeerStore.migrations),
-         ("SyncPeerStore summaries", SyncPeerStore.summaryMigrations), ("WordTerms", WordTerms.migrations)]
+         ("SyncPeerStore summaries", SyncPeerStore.summaryMigrations), ("WordTerms", WordTerms.migrations),
+         ("ChatStateStore", ChatStateStore.migrations), ("WritingStyleStore", WritingStyleStore.migrations),
+         ("VoiceStore", VoiceStore.migrations), ("DesktopPriceList", DesktopPriceList.migrations),
+        ("ThreadStore", ThreadStore.migrations), ("MeetingStore", MeetingStore.migrations)]
     }
 
     private func columns(_ database: Database) throws -> Set<String> {

@@ -36,7 +36,8 @@ struct DashboardPage: View {
                 Color.clear
             }
         }
-        .onReceive(dashboards.objectWillChange.debounce(for: .milliseconds(200), scheduler: RunLoop.main)) { _ in generation += 1 }
+        // Only this dashboard's own changes draw it again, not another dashboard's.
+        .onReceive(dashboards.viewChanges(id).objectWillChange.debounce(for: .milliseconds(200), scheduler: RunLoop.main)) { _ in generation += 1 }
         .task(id: "\(id)#\(generation)") { await reload() }
         // A class dashboard's instance, with its timers, runs only while its page is open.
         .onDisappear { dashboards.close(id) }
@@ -50,7 +51,8 @@ struct DashboardPage: View {
                 if let error = view?.error {
                     errorCard(error)
                 } else if let root = view?.root {
-                    DashboardNodeView(node: root, scale: textScale, onAction: click)
+                    DashboardNodeView(node: root, scale: textScale, lazyColumn: true, onAction: click)
+                        .environment(\.dashboardLazyLists, true)
                         .environment(\.dashboardLocalImage) { path in localImage(path) }
                         .onDashboardValue { event in values.enqueue(event) { await send($0) } }
                         .environment(\.dashboardMarkdown) { AnyView(MarkdownView(text: $0)) }
@@ -89,14 +91,14 @@ struct DashboardPage: View {
         if gate.showsChevron {
             Button { goBack() } label: { Image(systemName: "chevron.left").frame(width: 22, height: 22) }
                 .buttonStyle(.borderless)
-                .help("Back (⌘[)")
+                .help(ShortcutKeys.label("dashboard.back").map { "Back (\($0))" } ?? "Back")
                 .accessibilityLabel("Back")
         }
     }
 
     /// ⌘[ runs the script's `back(cx)` while it can go back. Without that it does nothing here.
     private var backShortcut: some View {
-        Button("Back") { goBack() }.keyboardShortcut("[", modifiers: .command).disabled(!gate.fires(for: .commandBracket))
+        Button("Back") { goBack() }.catalogShortcut("dashboard.back").disabled(!gate.fires(for: .commandBracket))
             .opacity(0).frame(width: 0, height: 0).accessibilityHidden(true)
     }
 
@@ -252,9 +254,11 @@ struct DashboardPage: View {
         }
     }
 
+    private static let imageCache = DashboardImageCache()
+
     /// The picture of an `Image({ path })`, read from the dashboard's folder.
     private func localImage(_ path: String) -> Image? {
-        guard let file = dashboards.imageFile(id, path: path), let image = NSImage(contentsOf: file) else { return nil }
+        guard let file = dashboards.imageFile(id, path: path), let image = Self.imageCache.image(at: file) else { return nil }
         return Image(nsImage: image)
     }
 

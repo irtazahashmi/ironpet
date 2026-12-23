@@ -55,21 +55,46 @@ final class SettingsModel: ObservableObject {
     var updates: UpdateController?
     /// Opens the execution log window, for one automation or all of them.
     var showLogs: (String?) -> Void = { _ in }
+    /// Opens the desktop helper's log window.
+    var showHelperLog: () -> Void = {}
     /// Settings → Inbox → "Review all now": starts an inbox review of every open item.
     var reviewInboxNow: () -> Void = {}
     /// Sends what the user wants to the chat, for the agent to create the automation.
     var createWithAgent: (String) -> Void = { _ in }
     /// Shortcut config strings that failed to register (taken by another app or invalid).
     @Published var failedHotKeys: Set<String> = []
+    /// The row of the Keyboard shortcuts page to scroll to, set by the "Change in Keyboard shortcuts" links. The page clears it.
+    @Published var focusShortcut: String?
     @Published var launchAtLogin = LoginItem.isEnabled
     let pets = PetGalleryModel()
     private let announcer: Announcer
     let telegram: TelegramBridge
     /// The remote API, set once the app has built it.
     var remote: RemoteController?
+    /// Settings → Permissions, built with the platform. Nil in preview renders that set none.
+    var permissions: PermissionsAPI?
+    /// The latest statuses the pages' permission lines read, merged from each page's own refresh.
+    @Published var permissionRows: [PermissionRow] = []
+    /// The permission row the Permissions page scrolls to, then clears. Set it through `showPermission`.
+    @Published var permissionFocus: SystemPermission?
     /// The selected page's tag, kept so the window reopens on it. Tests set it to screenshot a page.
     @Published var tab = UserDefaults.standard.string(forKey: "settingsTab").flatMap { SettingsView.page($0)?.tag } ?? "general" {
         didSet { UserDefaults.standard.set(tab, forKey: "settingsTab") }
+    }
+
+    /// Reads these statuses again and keeps them for the pages' status lines.
+    func refreshPermissionLines(_ wanted: [SystemPermission]) async {
+        guard let api = permissions, !wanted.isEmpty else { return }
+        let fresh = await api.refresh(wanted)
+        var rows = permissionRows.filter { old in !wanted.contains(old.permission) }
+        rows.append(contentsOf: fresh)
+        if rows != permissionRows { permissionRows = rows }
+    }
+
+    /// Opens the Permissions page on this permission's row.
+    func showPermission(_ permission: SystemPermission) {
+        tab = "permissions"
+        permissionFocus = permission
     }
 
     init(actions: Actions, announcer: Announcer, telegram: TelegramBridge) {
@@ -101,12 +126,18 @@ final class SettingsModel: ObservableObject {
 final class SettingsWindow {
     private var window: NSWindow?
     private let model: SettingsModel
+    /// Where the window was when it closed. The window and its SwiftUI pages are released on close (they hold tens of
+    /// megabytes of view graph and layer memory) and built again on open, at this frame.
+    private var closedFrame: NSRect?
+    private var closingWindow: NSWindow?
 
     init(model: SettingsModel) {
         self.model = model
     }
 
     var windowNumber: Int { window?.windowNumber ?? 0 }
+
+    func close() { window?.close() }
 
     /// Draws the window's own contents to a PNG, for tests; needs no screen-recording permission.
     func snapshot(to url: URL) -> Bool {
@@ -128,6 +159,7 @@ final class SettingsWindow {
 
     func show() {
         model.refresh()
+        if window != nil, window === closingWindow { window = nil } // reopened before the release below ran
         if window == nil {
             // A fixed SwiftUI height plus the hosting controller's auto sizing both set the window height,
             // which logs "AttributeGraph: cycle detected" on tab switches. Only the width stays in SwiftUI.
@@ -135,9 +167,10 @@ final class SettingsWindow {
             host.sizingOptions = []
             let window = NSWindow(contentViewController: host)
             Self.configure(window)
+            OwnWindowRegistry.shared.register(window, name: DesktopOwnWindows.label, role: .covering)
             window.isReleasedWhenClosed = false
             window.setContentSize(NSSize(width: SettingsView.width, height: 600))
-            window.center()
+            if let closedFrame { window.setFrame(closedFrame, display: false) } else { window.center() }
             self.window = window
             let center = NotificationCenter.default
             observers = [
@@ -145,7 +178,7 @@ final class SettingsWindow {
                     MainActor.assumeIsolated { self?.syncGalleryActivity() }
                 },
                 center.addObserver(forName: NSWindow.willCloseNotification, object: window, queue: .main) { [weak self] _ in
-                    MainActor.assumeIsolated { self?.model.pets.setWindowShown(false) }
+                    MainActor.assumeIsolated { self?.windowClosed() }
                 },
             ]
         }
@@ -155,6 +188,23 @@ final class SettingsWindow {
     }
 
     private var observers: [NSObjectProtocol] = []
+
+    /// Drops the window, so its pages and their layers are freed. `show()` builds them again.
+    private func windowClosed() {
+        model.pets.setWindowShown(false)
+        guard let closing = window else { return }
+        closedFrame = closing.frame
+        closingWindow = closing
+        observers.forEach(NotificationCenter.default.removeObserver)
+        observers = []
+        // After AppKit finishes closing it; releasing a window inside its own willClose crashes.
+        DispatchQueue.main.async { [weak self] in
+            closing.contentViewController = nil
+            if self?.window === closing { self?.window = nil }
+            if self?.closingWindow === closing { self?.closingWindow = nil }
+        }
+    }
+
     /// Pauses the pet previews while the window is minimized or covered.
     private func syncGalleryActivity() {
         guard let window else { return }
@@ -171,6 +221,8 @@ struct SettingsView: View {
 
     static let pages = [
         Page(tag: "general", title: "General", symbol: SharedSymbols.settings),
+        Page(tag: "shortcuts", title: "Keyboard shortcuts", symbol: "keyboard"),
+        Page(tag: "permissions", title: "Permissions", symbol: "lock.shield"),
         Page(tag: "memory", title: "Memory", symbol: SharedSymbols.memory),
         Page(tag: "inbox", title: "Inbox", symbol: "tray"),
         Page(tag: "prompts", title: "Prompts", symbol: "text.bubble"),
@@ -180,6 +232,7 @@ struct SettingsView: View {
         Page(tag: "connections", title: "Connections", symbol: "link"),
         Page(tag: "keys", title: "API keys", symbol: "key"),
         Page(tag: "voice", title: "Voice", symbol: SharedSymbols.microphone),
+        Page(tag: "models", title: "Models", symbol: "square.stack.3d.down.right"),
         Page(tag: "meetings", title: "Meetings", symbol: "person.2.wave.2"),
         Page(tag: "usage", title: "Usage", symbol: "chart.bar"),
         Page(tag: "screen", title: "Screen", symbol: SharedSymbols.screen),
@@ -237,6 +290,8 @@ struct SettingsView: View {
 
     @ViewBuilder private var content: some View {
         switch model.tab {
+        case "shortcuts": KeyboardShortcutsSettings(model: model)
+        case "permissions": PermissionsSettings(model: model)
         case "memory": MemorySettings(model: model)
         case "inbox": InboxSettings(model: model)
         case "prompts": PromptsSettings(model: model)
@@ -246,6 +301,7 @@ struct SettingsView: View {
         case "keys": APIKeysSettings()
         case "integrations": IntegrationsSettings(telegram: model.telegram)
         case "voice": VoiceSettings(model: model)
+        case "models": ModelsSettings(model: model)
         case "meetings": MeetingSettings(model: model)
         case "usage": UsageSettings()
         case "screen": ScreenSettings(model: model)
@@ -374,12 +430,12 @@ private struct GeneralSettings: View {
             BuiltinAgentSection()
             AgentProgramsSection(spawner: model.platform.processes)
             Section("Shortcuts") {
-                ShortcutRow(title: "Open chat", path: \.chat, model: model)
-                ShortcutRow(title: "Ask about front window", path: \.captureWindow, model: model)
-                ShortcutRow(title: "Ask about a region", path: \.captureRegion, model: model)
-                ShortcutRow(title: "Fill this field", path: \.replyDraft, model: model)
+                ShortcutLink(title: "Open chat", id: "chat", model: model)
+                ShortcutLink(title: "Ask about front window", id: "captureWindow", model: model)
+                ShortcutLink(title: "Ask about a region", id: "captureRegion", model: model)
+                ShortcutLink(title: "Fill this field", id: "replyDraft", model: model)
                 ReplyDraftPickers(spawner: model.platform.processes)
-                ShortcutRow(title: "Copy version", path: \.copyVersion, model: model)
+                ShortcutLink(title: "Copy version", id: "copyVersion", model: model)
             }
             Section("App") {
                 Picker("Appearance", selection: Binding(
@@ -397,10 +453,14 @@ private struct GeneralSettings: View {
                 Toggle("Launch at login", isOn: Binding(get: { model.launchAtLogin }, set: model.setLaunchAtLogin))
                 Toggle("Also show macOS notifications", isOn: Binding(get: { model.alsoSystemNotifications },
                                                                       set: { model.alsoSystemNotifications = $0 }))
+                PermissionStatusLines(model: model, page: .general)
                 Toggle("Auto-hide chat when not in focus", isOn: Binding(
                     get: { store.config.window.autoHide }, set: { on in store.update { $0.window.autoHide = on } }))
+                Toggle("Show pet on screen", isOn: Binding(
+                    get: { store.config.window.showPet }, set: { on in store.update { $0.window.showPet = on } }))
                 Toggle("Keep pet always on top", isOn: Binding(
                     get: { store.config.window.keepOnTop }, set: { on in store.update { $0.window.keepOnTop = on } }))
+                    .disabled(!store.config.window.showPet)
             }
             if let updates = model.updates { UpdatesSection(updates: updates) }
             Section {
@@ -440,6 +500,7 @@ private struct GeneralSettings: View {
             SkillsSettings()
         }
         .formStyle(.grouped)
+        .permissionStatusRefresh(model, page: .general)
     }
 
     /// Agents found on this Mac, plus any already watched, so a switch never disappears while it is on.
@@ -455,87 +516,6 @@ private struct GeneralSettings: View {
             choices.append(OpenTarget(name: Editors.appName(saved) ?? saved, bundleID: saved))
         }
         return choices
-    }
-}
-
-struct ShortcutRow: View {
-    let title: String
-    let path: WritableKeyPath<Config.Hotkeys, String>
-    /// Offers Fn (globe) hold-to-talk as a choice. Only the dictation shortcut has it.
-    var allowsFn = false
-    @ObservedObject var model: SettingsModel
-    @ObservedObject private var store = SettingsAPI.live
-    @State private var recording = false
-    @State private var monitor: Any?
-    @State private var message: String?
-
-    private var value: String { store.config.hotkeys[keyPath: path] }
-    private var isFn: Bool { allowsFn && value.lowercased() == FnDictationTrigger.configValue }
-
-    var body: some View {
-        LabeledContent(title) {
-            VStack(alignment: .trailing, spacing: 2) {
-                HStack {
-                    Button(action: toggleRecording) {
-                        Text(recording ? "Type shortcut…" : isFn ? "Fn" : Shortcut.display(value) ?? (value.isEmpty ? "Off" : "Invalid"))
-                            .frame(minWidth: 110)
-                    }
-                    if allowsFn && !isFn && !recording {
-                        Button("Use Fn") { store.update { $0.hotkeys[keyPath: path] = FnDictationTrigger.configValue } }
-                            .help("Hold Fn to talk, release to type. Needs Input Monitoring.")
-                    }
-                    if !value.isEmpty && !recording {
-                        Button { store.update { $0.hotkeys[keyPath: path] = "" } } label: { Image(systemName: SharedSymbols.removeAttachment) }
-                            .buttonStyle(.borderless)
-                            .help("Turn this shortcut off")
-                    }
-                }
-                if let message {
-                    Text(message).font(.caption).foregroundStyle(.orange)
-                } else if model.failedHotKeys.contains(value) {
-                    Text("In use by another app; pick another.").font(.caption).foregroundStyle(.orange)
-                } else if !value.isEmpty, !isFn, Shortcut(value) == nil {
-                    Text("Can't read \"\(value)\" in config.json.").font(.caption).foregroundStyle(.orange)
-                }
-            }
-        }
-        .onDisappear(perform: stopRecording)
-    }
-
-    private func toggleRecording() {
-        recording ? stopRecording() : startRecording()
-    }
-
-    private func startRecording() {
-        message = nil
-        recording = true
-        model.actions.suspendHotKeys(true)
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.keyCode == 53 { // Escape
-                stopRecording()
-                return nil
-            }
-            guard let shortcut = Shortcut(event: event) else {
-                message = Shortcut.rejection(keyCode: Int(event.keyCode), modifierFlags: event.modifierFlags)
-                return nil
-            }
-            let others = [\Config.Hotkeys.chat, \.captureWindow, \.captureRegion, \.voice, \.dictation, \.meeting, \.voiceMode, \.copyVersion, \.replyDraft, \.desktopAgent].filter { $0 != path }
-            if others.contains(where: { Shortcut(store.config.hotkeys[keyPath: $0]) == shortcut }) {
-                message = "\(shortcut.display) is already used for another action."
-                return nil
-            }
-            store.update { $0.hotkeys[keyPath: path] = shortcut.text }
-            stopRecording()
-            return nil
-        }
-    }
-
-    private func stopRecording() {
-        guard recording else { return }
-        recording = false
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
-        model.actions.suspendHotKeys(false)
     }
 }
 
@@ -558,24 +538,25 @@ struct VoiceSettings: View {
                 Toggle("Voice notes", isOn: Binding(get: { store.config.voice.enabled },
                                                     set: { on in store.update { $0.voice.enabled = on } }))
                 Group {
-                    ShortcutRow(title: "Voice shortcut", path: \.voice, model: model)
-                    ShortcutRow(title: "Dictation shortcut", path: \.dictation, allowsFn: true, model: model)
+                    ShortcutLink(title: "Voice shortcut", id: "voice", model: model)
+                    ShortcutLink(title: "Dictation shortcut", id: "dictation", model: model)
                     Toggle("Hold to talk", isOn: Binding(get: { store.config.voice.holdToTalk },
                                                          set: { on in store.update { $0.voice.holdToTalk = on } }))
                     Toggle("Remove filler words", isOn: Binding(get: { store.config.voice.removeFillerWords },
                                                                 set: { on in store.update { $0.voice.removeFillerWords = on } }))
                 }
                 .disabled(!store.config.voice.enabled)
+                PermissionStatusLines(model: model, page: .voice)
             } header: {
                 Text("Talk to \(name)")
             } footer: {
-                Text("Hold the shortcut or the chat's microphone button, speak, and let go. The text lands in the chat box, or is sent at once when \"Send voice notes automatically\" is on in the chat's menu. With Hold to talk off, press once to start and again to stop. Esc cancels. Remove filler words takes \"um\", \"uh\" and stutters out of the text.\n\nThe dictation shortcut works in any app: press it, speak, and press it again (or Enter) to type the transcript where the cursor is. Esc cancels and types nothing. Text goes in through Accessibility. When the app has no Accessibility text field, as in many terminals, ironpet pastes it with Cmd+V and puts your clipboard back afterwards. Password fields never get text. When the app does not read the paste, the transcript stays on the clipboard. It needs Accessibility and Microphone access.\n\nChoose Use Fn to hold the Fn (globe) key to talk and let go to type; a quick tap starts dictation and a second tap stops it. Fn is read through Input Monitoring, which macOS asks for only when you choose Fn. ironpet only listens for Fn and never blocks it, so Fn with another key and the emoji picker keep working. Turn the Globe key's own action off in System Settings > Keyboard if it opens the emoji picker on a tap.")
+                Text("Hold the shortcut or the chat's microphone button, speak, and let go. The text lands in the chat box, or is sent at once when \"Send voice notes automatically\" is on in the chat's menu. With Hold to talk off, press once to start and again to stop. Esc cancels. Remove filler words takes \"um\", \"uh\" and stutters out of the text.\n\nThe dictation shortcut works in any app: press it, speak, and press it again (or Enter) to type the transcript where the cursor is. Esc cancels and types nothing. Text goes in through Accessibility. When the app has no Accessibility text field, as in many terminals, ironpet pastes it with Cmd+V and puts your clipboard back afterwards. Password fields never get text. When the app does not read the paste, the transcript stays on the clipboard. It needs Accessibility and Microphone access.\n\nChoose Fn for dictation in Settings → Keyboard shortcuts to hold the Fn (globe) key to talk and let go to type; a quick tap starts dictation and a second tap stops it. Fn is read through Input Monitoring, which macOS asks for only when you choose Fn. ironpet only listens for Fn and never blocks it, so Fn with another key and the emoji picker keep working. Turn the Globe key's own action off in System Settings > Keyboard if it opens the emoji picker on a tap.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             SpokenReplySettings(voiceAPI: model.voice)
             SpokenMessageSettings(model: model)
             WordListSection()
-            OnDeviceVoiceSection()
+            OnDeviceVoiceSection(settings: model)
             if OnDeviceVoiceSection.showsServer(provider: store.config.voice.provider) {
             Section {
                 TextField("Base URL", text: $baseUrl)
@@ -610,6 +591,7 @@ struct VoiceSettings: View {
             }
         }
         .formStyle(.grouped)
+        .permissionStatusRefresh(model, page: .voice)
     }
 
     private func saveServer() {
@@ -741,7 +723,7 @@ private struct SpokenMessageSettings: View {
 
     var body: some View {
         Section {
-            ShortcutRow(title: "Spoken message shortcut", path: \.voiceMode, model: model)
+            ShortcutLink(title: "Spoken message shortcut", id: "voiceMode", model: model)
             Toggle("Start by saying \"Hey \(store.config.pet.name)\"", isOn: Binding(get: { settings.wakeWord },
                                                                                   set: { on in store.update { $0.voiceMode.wakeWord = on } }))
                 .disabled(!store.config.voice.enabled)
@@ -769,7 +751,7 @@ private struct SpokenMessageSettings: View {
         } header: {
             Text("Talk to the chat")
         } footer: {
-            Text("Hey \(store.config.pet.name) starts the same conversation without the shortcut. The microphone stays open while it waits, so the macOS microphone indicator is on. The phrase is found on this Mac with the on-device speech model, which needs to be downloaded under Speech models, and nothing is saved or sent anywhere before it. It ends after \(settings.silenceSeconds) s with nothing said, plays a short sound and listens for the phrase again. It pauses during calls, meeting recordings and a locked screen, and needs voice notes on. Press the shortcut and talk. When you stop, or press it again, what you said is sent to the chat as a message, in the same conversation as the messages you type. After the reply, and after \(store.config.pet.name) has read it aloud, it listens again until you press Esc or the pill's button. The microphone is off while the reply is written and read, and pressing the shortcut while \(store.config.pet.name) speaks stops it and listens. It needs voice notes on, since the same server transcribes it, and it doesn't listen during calls and meeting recordings. Control+Shift+V is Paste and Match Style in many apps; choose another shortcut here if that matters to you. Jobs the chat starts while a reply is being read aloud say when they are done, failed or need an OK, unless no speech model is set.")
+            Text("Hey \(store.config.pet.name) starts the same conversation without the shortcut. The microphone stays open while it waits, so the macOS microphone indicator is on. The phrase is found on this Mac with the on-device speech model, which needs to be downloaded in Settings → Models, and nothing is saved or sent anywhere before it. It ends after \(settings.silenceSeconds) s with nothing said, plays a short sound and listens for the phrase again. It pauses during calls, meeting recordings and a locked screen, and needs voice notes on. Press the shortcut and talk. When you stop, or press it again, what you said is sent to the chat as a message, in the same conversation as the messages you type. After the reply, and after \(store.config.pet.name) has read it aloud, it listens again until you press Esc or the pill's button. The microphone is off while the reply is written and read, and pressing the shortcut while \(store.config.pet.name) speaks stops it and listens. It needs voice notes on, since the same server transcribes it, and it doesn't listen during calls and meeting recordings. Control+Shift+V is Paste and Match Style in many apps; choose another shortcut here if that matters to you. Jobs the chat starts while a reply is being read aloud say when they are done, failed or need an OK, unless no speech model is set.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -805,7 +787,8 @@ private struct MeetingSettings: View {
     @ObservedObject private var store = SettingsAPI.live
     @State private var testing = false
     @State private var enableError: String?
-    @State private var roomError: String?
+    /// True after macOS refused calendar access when the user turned room suggestions on, so the Calendars line stays in view.
+    @State private var roomRefused = false
     @State private var installedAgents: [ACPAgent] = []
 
     private var meetings: Config.Meetings { store.config.meetings }
@@ -828,6 +811,7 @@ private struct MeetingSettings: View {
             Section {
                 Toggle("Meeting transcripts", isOn: Binding(get: { meetings.enabled }, set: setEnabled))
                     .disabled(testing)
+                PermissionStatusLines(model: model, page: .meetings, only: [.microphone, .screenRecording, .accessibility])
                 if testing {
                     HStack { ProgressView().controlSize(.small); Text("Testing the voice server…").font(.caption) }
                 }
@@ -837,6 +821,16 @@ private struct MeetingSettings: View {
             } footer: {
                 Text("Off by default. Turning it on needs a voice server under Settings → Voice that passes Test connection. When on, \"Start meeting transcript\" appears in the pet's menu. It records your microphone as Me and one app's audio as Them, sends both to that server in chunks, and keeps the audio and transcript in ~/.ironpet/meetings. macOS asks for Screen & System Audio Recording the first time you start one. \"Record meeting in the room\" in the same menu records only your microphone, like a voice recorder, and tells the speakers apart by voice, so it needs no Screen & System Audio Recording access. Tell everyone on the call or in the room.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            if store.config.voice.provider == .onDevice {
+                Section {
+                    ModelPicker(purpose: .speechToText, page: "meetings", settings: model)
+                } header: {
+                    Text("Transcription model")
+                } footer: {
+                    Text("Meetings use the same speech-to-text model as dictation, voice notes and voice mode, so changing it here changes it there. Downloads and the full list are under Models.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             Section {
                 Toggle("Offer to record calls", isOn: Binding(
@@ -849,15 +843,13 @@ private struct MeetingSettings: View {
             Section {
                 Toggle("Suggest recording room meetings", isOn: Binding(get: { meetings.suggestRoomRecordings }, set: setRoomSuggestions))
                     .disabled(!meetings.enabled)
-                if let roomError {
-                    Text(roomError).font(.caption).foregroundStyle(.red).textSelection(.enabled)
-                }
+                PermissionStatusLines(model: model, page: .meetings, alsoShow: roomRefused ? [.calendars] : [], only: [.calendars])
             } footer: {
                 Text("Off by default. Turning it on asks macOS for access to your calendar. About 5 minutes before an event that has a location and no Zoom, Teams, Meet or other call link, Ghost asks whether to record it in the room, and names the meeting after the event. IronPet reads event titles, locations, links and notes on this Mac only, and changes nothing in your calendar. Nothing is recorded until you click Record in the room.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             MicIgnoreSection()
-            SpeakerSettings(meetings: model.meeting)
+            SpeakerSettings(meetings: model.meeting, settings: model)
             if let meeting = model.meeting { KeepRecordingsSection(meetings: meeting) }
             Section("Summary") {
                 Toggle("Summarize automatically when a meeting ends", isOn: Binding(
@@ -885,7 +877,7 @@ private struct MeetingSettings: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
-                ShortcutRow(title: "Start or stop", path: \.meeting, model: model)
+                ShortcutLink(title: "Start or stop", id: "meeting", model: model)
             } footer: {
                 Text("No shortcut is set by default, and none is registered while meeting transcripts are off. Pressing it starts the app picker, or stops a meeting that is recording.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -898,6 +890,7 @@ private struct MeetingSettings: View {
             }
         }
         .formStyle(.grouped)
+        .permissionStatusRefresh(model, page: .meetings, alsoShow: roomRefused ? [.calendars] : [])
         .task { installedAgents = await ACPProbe.installed(spawner: model.platform.processes) }
     }
 
@@ -918,7 +911,7 @@ private struct MeetingSettings: View {
 
     /// Turning room suggestions on asks for calendar access, and stays off when the user refuses.
     private func setRoomSuggestions(_ on: Bool) {
-        roomError = nil
+        roomRefused = false
         guard on else {
             store.update { $0.meetings.suggestRoomRecordings = false }
             return
@@ -927,7 +920,7 @@ private struct MeetingSettings: View {
             if await EventKitCalendar.requestAccess() {
                 store.update { $0.meetings.suggestRoomRecordings = true }
             } else {
-                roomError = "Not turned on. Allow ironpet under System Settings → Privacy & Security → Calendars, then try again."
+                roomRefused = true
             }
         }
     }
@@ -961,6 +954,8 @@ struct SpeakerSettings: View {
     let meetings: MeetingsAPI?
     /// For `--render-previews`: shows the locked notice with no store behind it.
     var previewLocked = false
+    /// For the "Manage models" link. Nil in preview renders.
+    var settings: SettingsModel?
     @ObservedObject private var store = SettingsAPI.live
     @ObservedObject private var models = SpeakerModels.shared
     @State private var voices: [StoredVoice] = []
@@ -976,6 +971,7 @@ struct SpeakerSettings: View {
                 get: { store.config.meetings.recogniseSpeakers }, set: setEnabled))
             if store.config.meetings.recogniseSpeakers {
                 status
+                ManageModelsButton(page: "meetings", settings: settings)
             }
             if locked {
                 HStack {

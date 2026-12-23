@@ -34,7 +34,7 @@ enum DockIcon {
 
     /// The box around the pixels with alpha above zero. It is in the coordinates `CGContext.draw(_:in:)` uses for an image
     /// of the frame's size, so it can be passed straight to the draw call. Nil when the frame is blank.
-    private static func opaqueBounds(of frame: CGImage) -> CGRect? {
+    static func opaqueBounds(of frame: CGImage) -> CGRect? {
         let width = frame.width, height = frame.height
         guard width > 0, height > 0,
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
@@ -81,10 +81,10 @@ final class DockIconController {
         self.set = set
     }
 
-    /// Renders and sets the icon for `sprite`. The same value as last time does nothing.
-    func update(sprite: String?) {
+    /// Renders and sets the icon for `sprite`. The same value as last time does nothing unless `force` is true.
+    func update(sprite: String?, force: Bool = false) {
         let key = sprite?.isEmpty == true ? nil : sprite
-        if let applied, applied == key { return }
+        if !force, let applied, applied == key { return }
         applied = .some(key)
         set(load(key))
     }

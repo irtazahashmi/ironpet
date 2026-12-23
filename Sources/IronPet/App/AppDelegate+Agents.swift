@@ -33,6 +33,7 @@ extension AppDelegate {
             self!.makeAgentPet(slot, session, model)
         }
         pets.onChanged = { [weak self] in self?.refreshActiveHighlight() }
+        pets.setVisible(ConfigStore.shared.config.window.showPet)
         agentPets = pets
         let supervisor = AgentSupervisor(registry: registry, launcher: api.chats)
         self.supervisor = supervisor
@@ -45,6 +46,8 @@ extension AppDelegate {
     private func makeAgentSession(_ id: String) -> ChatSession {
         let session = ChatSession(restore: true, speech: chat.speech, agentID: id)
         session.speaksReplies = { [weak self] in self?.api.chats.speaksReplies(id) ?? true }
+        session.speakHandoverReplies = { ConfigStore.shared.config.desktopControl.speakReplies }
+        session.onHandoverReply = { [weak self] text in self?.desktopAgent?.showHandoverReply(text) }
         session.spawner = platform.processes
         session.onSpokenTurnEnded = { [weak self] failed in self?.spokenMessages.turnEnded(failed: failed) }
         session.onAttention = { [weak self, weak session] title in
@@ -85,6 +88,10 @@ extension AppDelegate {
         model.agentRecords = { [weak self] in self?.api.agentRecords?.registry.list() ?? [] }
         model.onPickAgent = { [weak self] id in self?.openAgentChat(id) }
         controller.onSelected = { [weak self] in self?.selectAgent(slot.agentID) }
+        controller.windowAnchor = { [weak self, weak controller] in
+            guard let self else { return controller?.panel.frame ?? .zero }
+            return ConfigStore.shared.config.window.showPet ? (controller?.panel.frame ?? .zero) : self.menuBar.anchorFrame
+        }
         controller.chat = session
         controller.chatModel = model
         controller.tasks = api.tasks

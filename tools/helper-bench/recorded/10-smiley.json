@@ -1,0 +1,38 @@
+{
+ "expect": "pass",
+ "observed": {
+  "excalidraw": {
+   "elements": [
+    {
+     "height": 300,
+     "type": "ellipse",
+     "width": 300,
+     "x": 0,
+     "y": 0
+    },
+    {
+     "height": 30,
+     "type": "ellipse",
+     "width": 30,
+     "x": 80,
+     "y": 80
+    },
+    {
+     "height": 30,
+     "type": "ellipse",
+     "width": 30,
+     "x": 190,
+     "y": 80
+    },
+    {
+     "height": 30,
+     "type": "line",
+     "width": 120,
+     "x": 90,
+     "y": 190
+    }
+   ]
+  }
+ },
+ "task": 10
+}

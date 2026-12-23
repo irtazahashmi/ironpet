@@ -142,12 +142,12 @@ final class ClientTests: XCTestCase {
     func testFilePreviewThrowsTheMacsReasonForAPathItRefuses() async throws {
         let client = paired()
         do {
-            _ = try await client.filePreview(path: "/etc/hosts")
+            _ = try await client.filePreview(path: "/Users/dev/.ssh/id_ed25519")
             XCTFail("expected a refusal")
         } catch ClientError.api(let status, let code, let message) {
             XCTAssertEqual(status, 403)
             XCTAssertEqual(code, "forbidden")
-            XCTAssertEqual(message, "the Mac only previews files inside the folders its chat works in")
+            XCTAssertEqual(message, "the Mac does not send keys or .env files to the phone")
         }
         do {
             _ = try await client.filePreview(path: "/Users/dev/demo-app/gone.swift")

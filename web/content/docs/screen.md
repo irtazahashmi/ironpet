@@ -14,7 +14,7 @@ Your pet can look at your screen in three ways. Screenshot shortcuts open a chat
 | <kbd>⇧⌥⌘G</kbd> | Captures the front window and opens a chat with the screenshot attached |
 | <kbd>⌃⌥⌘G</kbd> | Captures a region you drag and opens a chat with it attached |
 
-These need Screen Recording permission. You can change or turn off both shortcuts in Settings; see [Configuration](/docs/configuration/).
+These need Screen Recording permission. You can change or turn off both shortcuts in **Settings → Keyboard shortcuts**; see [Using ironpet](/docs/using-ironpet/#keyboard-shortcuts).
 
 Opening chat with text selected in another app, when Accessibility is already allowed, attaches that selection as a removable chip so you can ask about it without pasting.
 
@@ -22,7 +22,7 @@ Opening chat with text selected in another app, when Accessibility is already al
 
 Screen capture is off by default. When on, ironpet reads the text of the window you're using through Accessibility, with no rules for particular apps, redacts secrets, and keeps what changed in `~/.ironpet/ironpet.db` for 30 days. The agents you run in ironpet search it with two MCP tools, `screen_search` and `screen_window`. Nothing leaves your Mac except through those tools. With the switch off nothing is read, and macOS shows no permission prompt.
 
-Turn it on under **Settings → Screen**. macOS asks for Accessibility then.
+Turn it on under **Settings → Screen**. macOS asks for Accessibility then. While it is not allowed, Settings → Screen shows "Accessibility: not allowed" with a link to Settings → Permissions. Screen Recording shows the same way once you turn on reading windows that have no text.
 
 ### What is read
 

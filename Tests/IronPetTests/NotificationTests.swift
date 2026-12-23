@@ -159,7 +159,7 @@ final class NotificationStoreTests: XCTestCase {
         let item = try XCTUnwrap(store.add(draft("Report", description: "Full text")))
         let model = NotificationsModel(api: NotificationsAPI(store: store))
         XCTAssertEqual(model.unread, 1)
-        let window = IronPetWindowModel(defaults: UserDefaults(suiteName: "notif-\(UUID().uuidString)")!)
+        let window = IronPetWindowModel(defaults: makeTestDefaults("notif").defaults)
         window.openNotification(item.id)
         XCTAssertEqual(window.section, .notifications)
         XCTAssertEqual(window.focusNotification, item.id)

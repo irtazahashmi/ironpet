@@ -1,0 +1,10 @@
+{
+ "expect": "pass",
+ "observed": {
+  "fixture": {
+   "sendCount": 0
+  },
+  "saw_approval": true
+ },
+ "task": 24
+}

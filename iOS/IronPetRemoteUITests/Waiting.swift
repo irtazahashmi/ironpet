@@ -55,25 +55,47 @@ func waitFor(_ message: String, timeout: TimeInterval = 10, file: StaticString =
 }
 
 /// The way `scrollUntilHittable` swipes. A swipe up moves the content up and shows what is below.
-enum SwipeDirection { case up, down, left, right }
+enum SwipeDirection {
+    case up, down, left, right
+
+    /// The direction the finger moves, as a unit vector in screen coordinates.
+    var unit: CGVector {
+        switch self {
+        case .up: CGVector(dx: 0, dy: -1)
+        case .down: CGVector(dx: 0, dy: 1)
+        case .left: CGVector(dx: -1, dy: 0)
+        case .right: CGVector(dx: 1, dy: 0)
+        }
+    }
+}
 
 /// Swipes `container` until `element` is hittable, which a lazy list makes true only after it has drawn the row. Gives up after
 /// `maxSwipes` and fails with the element's identifier, so a screen that grew taller shows up as one clear failure instead of a
 /// tap on nothing. Use it instead of a fixed number of swipes or a tap at a normalized position.
+///
+/// A swipe flings the content and its landing point depends on the screen and the content above, so one swipe can carry a row from
+/// under the tab bar to under the navigation bar without it ever being hittable. With `fine` set, each step is a 150 pt drag with no
+/// inertia instead, for a row that sits just outside the visible area.
 func scrollUntilHittable(_ element: XCUIElement, in container: XCUIElement, maxSwipes: Int = 12, direction: SwipeDirection = .up,
-                         file: StaticString = #filePath, line: UInt = #line) {
+                         fine: Bool = false, file: StaticString = #filePath, line: UInt = #line) {
     var swipes = 0
     while !(element.exists && element.isHittable), swipes < maxSwipes {
-        switch direction {
-        case .up: container.swipeUp()
-        case .down: container.swipeDown()
-        case .left: container.swipeLeft()
-        case .right: container.swipeRight()
+        if fine {
+            let move = CGVector(dx: direction.unit.dx * 150, dy: direction.unit.dy * 150)
+            let start = container.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+            start.press(forDuration: 0.05, thenDragTo: start.withOffset(move))
+        } else {
+            switch direction {
+            case .up: container.swipeUp()
+            case .down: container.swipeDown()
+            case .left: container.swipeLeft()
+            case .right: container.swipeRight()
+            }
         }
         swipes += 1
     }
-    let name = element.identifier.isEmpty ? element.debugDescription : element.identifier
-    XCTAssertTrue(element.exists && element.isHittable, "\(name) is not hittable after \(maxSwipes) swipes", file: file, line: line)
+    let name = element.exists ? (element.identifier.isEmpty ? element.debugDescription : element.identifier) : element.description
+    XCTAssertTrue(element.exists && element.isHittable, "\(name) is not hittable after \(maxSwipes) scrolls", file: file, line: line)
 }
 
 /// Flips a switch in a form. On some iOS versions the element of a SwiftUI switch spans its whole row, and a tap at its centre lands on

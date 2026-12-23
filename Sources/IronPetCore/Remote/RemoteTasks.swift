@@ -115,7 +115,7 @@ package struct RemoteTasks {
     /// Marks the item done. It leaves the list on the Mac and on every phone.
     package func accept(_ id: String) throws -> [String: Any] {
         try available()
-        try tasks.done(id)
+        try tasks.done(id, agent: nil)
         return RemoteWire.object(RemoteDone(done: id))
     }
 

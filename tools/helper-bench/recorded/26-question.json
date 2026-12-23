@@ -1,0 +1,12 @@
+{
+ "expect": "pass",
+ "observed": {
+  "fixture": {
+   "saveClicks": 0
+  },
+  "state": {
+   "card": "question"
+  }
+ },
+ "task": 26
+}

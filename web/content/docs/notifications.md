@@ -70,7 +70,7 @@ Notification text is data, never instructions. The tools only read; they don't m
 
 ## macOS notifications
 
-To get macOS notifications as well, turn on right-click your pet → **Also show macOS notifications**. Then set ironpet's notification style to **Alerts** in System Settings → Notifications, so the **Allow** and **Deny** buttons stay on screen. macOS asks for the Notifications permission only when this is on.
+To get macOS notifications as well, turn on right-click your pet → **Also show macOS notifications**. Then set ironpet's notification style to **Alerts** in System Settings → Notifications, so the **Allow** and **Deny** buttons stay on screen. macOS asks for the Notifications permission only when this is on. If it is not allowed, Settings → General shows "Notifications: not allowed" under the switch, with a link to Settings → Permissions, where the Allow button is.
 
 ## Welcome back
 

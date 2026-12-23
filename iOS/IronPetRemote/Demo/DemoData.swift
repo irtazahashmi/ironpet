@@ -334,7 +334,17 @@ enum DemoData {
         capabilities: [RemoteDashboardCapability(kind: "run", title: "Run commands", detail: "herdr-app do agent.focus. Runs as you, without a shell.")],
         pendingTokens: ["run:herdr-app do agent.focus"], decided: false)
 
-    static func dashboardView(checked: Bool, detail: Bool = false, now: Date) -> RemoteDashboardView {
+    /// A checklist row that opens on tap, swipes to Done and counts its taps in the caption. The UI test reads the count.
+    private static func row(_ id: String, _ text: String, badge: String, symbol: String, taps: [String: Int], tooltip: DashboardNode? = nil) -> DashboardNode {
+        DashboardNode(type: "item", text: text, caption: taps["row-\(id)"].map { "Opened \($0)" }, badge: badge, symbol: symbol,
+                      action: "row-\(id)", actions: [done(id)], tooltip: tooltip)
+    }
+
+    private static func done(_ id: String) -> DashboardItemAction {
+        DashboardItemAction(label: "Done", symbol: "checkmark.circle", action: "done-\(id)")
+    }
+
+    static func dashboardView(checked: Bool, detail: Bool = false, notesDone: Bool = false, taps: [String: Int] = [:], now: Date) -> RemoteDashboardView {
         // The checklist's detail state, like a class dashboard that says `canGoBack()`. The system back gesture leaves it for the list.
         if detail {
             let root = DashboardNode(type: "column", children: [DashboardNode(type: "text", text: "Release notes are a draft. Two sections are missing.")])
@@ -347,12 +357,13 @@ enum DemoData {
             ]),
             DashboardNode(type: "card", text: "Checklist", children: [
                 DashboardNode(type: "list", children: [
-                    DashboardNode(type: "item", text: "Release notes", badge: "Draft", symbol: "doc.text"),
-                    DashboardNode(type: "item", text: "Checkout test", badge: checked ? "Fixed" : "Flaky", symbol: checked ? "checkmark.circle" : "exclamationmark.triangle"),
-                    DashboardNode(type: "item", text: "Staging certificate", badge: "9 days", symbol: "lock"),
-                ]),
+                    row("notes", "Release notes", badge: notesDone ? "Done" : "Draft", symbol: "doc.text", taps: taps,
+                        tooltip: DashboardNode(type: "text", text: "Two sections are missing.")),
+                    row("checkout", "Checkout test", badge: checked ? "Fixed" : "Flaky", symbol: checked ? "checkmark.circle" : "exclamationmark.triangle", taps: taps),
+                    row("certificate", "Staging certificate", badge: "9 days", symbol: "lock", taps: taps),
+                ] + (1...8).map { row("extra\($0)", "Follow-up \($0)", badge: "Open", symbol: "circle", taps: taps) }),
             ]),
-            DashboardNode(type: "button", label: "Open the checklist", symbol: "list.bullet", action: "detail"),
+            DashboardNode(type: "button", label: "Open the checklist", tone: "info", symbol: "list.bullet", action: "detail", tooltip: DashboardNode(type: "text", text: "Shows the full checklist.")),
             DashboardNode(type: "button", label: "Ask Ghost for a status", symbol: "bubble.left", action: "ask"),
             DashboardNode(type: "terminal", height: 240, command: ["demo-agent"], approved: true),
         ])

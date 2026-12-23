@@ -319,6 +319,13 @@ final class ChatModel: SocketModel {
     /// each one appears once whichever arrives first: the answer to the send or the pushed item.
     var displayItems: [RemoteChatItem] { items + unconfirmed().map(\.item) }
 
+    /// True when the reader just sent a message: the last display item is new and still a local pending copy. The Mac's echo replaces the
+    /// pending id with its own, so it is not new-and-pending, and a message from the Mac or an automation never is.
+    static func readerSent(previousLastID: String?, last: RemoteChatItem?) -> Bool {
+        guard let last else { return false }
+        return last.id != previousLastID && OutgoingMessage.isPending(last.id)
+    }
+
     /// True while a sent message waits for the Mac, so the transcript shows the typing row before the Mac says it is running.
     var awaitingReply: Bool { unconfirmed().contains { !$0.isFailed && !$0.isWaiting } }
 
@@ -428,8 +435,11 @@ final class ChatModel: SocketModel {
         switch result {
         case .notModified: break
         case .snapshot(let fresh, let newETag):
+            let bridge = await messagesBetweenLoadedAndNewest(fresh)
+            // The read of the gap took time, and a newer answer may have been taken meanwhile.
+            guard ticket > takenTicket else { return true }
             takenTicket = ticket
-            adopt(fresh, etag: newETag)
+            adopt(fresh, etag: newETag, bridge: bridge)
             keepMessagesFromEvents(since: startedAt)
         }
         lastRead = ContinuousClock.now
@@ -447,12 +457,13 @@ final class ChatModel: SocketModel {
         else { return false }
         if case .snapshot(let fresh, let newETag) = result {
             if fresh.threadID == id {
-                if !sessionOpen { items = [] }
                 sessionOpen = true
                 cursor = nil
                 var page = fresh
                 page.delta = nil
-                adopt(page, etag: newETag)
+                // The pages loaded from the thread route stay: the same message has the same id on both routes.
+                let bridge = await messagesBetweenLoadedAndNewest(page)
+                adopt(page, etag: newETag, bridge: bridge)
                 cursor = nil
             } else {
                 sessionOpen = false
@@ -520,17 +531,37 @@ final class ChatModel: SocketModel {
 
     /// Takes the newest page the Mac answered. It replaces the newest messages, keeps the older pages already loaded, and is saved with
     /// its ETag for the next launch.
-    private func adopt(_ fresh: RemoteChatSnapshot, etag newETag: String?) {
+    /// `bridge` holds the messages between the loaded pages and the newest page, starting with a message that is already loaded.
+    private func adopt(_ fresh: RemoteChatSnapshot, etag newETag: String?, bridge: [RemoteChatItem] = []) {
         if fresh.delta == true { return adoptDelta(fresh, etag: newETag) }
         snapshot = fresh
         if let epoch = fresh.epoch, let seq = fresh.seq { cursor = (epoch, seq) } else { cursor = nil }
         // The messages before the page's first one stay, since they were loaded on scroll. Only a read with none loaded takes `hasMore`.
-        let older = fresh.items.first.flatMap { first in items.firstIndex { $0.id == first.id } } ?? 0
-        items = Array(items.prefix(older)) + fresh.items
+        // A bridge that no longer starts at a loaded message (the chat changed during the read) is left out, so the newest page replaces the messages after the overlap.
+        let page = bridge.first.flatMap { first in items.contains { $0.id == first.id } } == true ? bridge + fresh.items : fresh.items
+        let older = page.first.flatMap { first in items.firstIndex { $0.id == first.id } } ?? 0
+        items = Array(items.prefix(older)) + page
         if older == 0 { hasOlderHistory = fresh.hasMore ?? false }
         fullReads += 1
         etag = newETag
         cache?.save(SavedChat(etag: newETag, snapshot: Self.savable(fresh), hasOlderHistory: fresh.hasMore ?? false))
+    }
+
+    /// The messages that lie between the pages loaded so far and the newest page, when the newest page shares no message with them. A
+    /// chat that moved on by more than a page while the reader was away, or a session that the Mac opened, gives such a page. Without
+    /// these messages the loaded pages would be dropped, and the reader's place with them. Empty when there is no gap, or when the Mac
+    /// cannot say (an older Mac answers 404), and the page then replaces the messages after the overlap. The first message is one
+    /// that is already loaded, so `adopt` finds where the pages join.
+    private func messagesBetweenLoadedAndNewest(_ fresh: RemoteChatSnapshot) async -> [RemoteChatItem] {
+        guard fresh.delta != true, let last = items.last?.id, let first = fresh.items.first?.id else { return [] }
+        let loaded = Set(items.map(\.id))
+        guard !fresh.items.contains(where: { loaded.contains($0.id) }) else { return [] }
+        guard let page = await read(retriesTimeouts: false, { try await self.client.chatAround(through: last, before: first, thread: nil, agentId: self.agentId) }) else { return [] }
+        let newest = Set(fresh.items.map(\.id))
+        let gap = page.items.filter { !newest.contains($0.id) }
+        // Without a loaded message at its start, the gap does not join the pages.
+        guard let head = gap.first, loaded.contains(head.id) else { return [] }
+        return gap
     }
 
     /// Takes the messages that changed after the cursor: a known id is replaced where it is, a new one goes at the end. The rest of the

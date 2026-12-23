@@ -42,8 +42,10 @@ final class StandaloneCompactionSizeTests: XCTestCase {
         }
         while replaced() != 3 && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
         XCTAssertEqual(replaced(), 3)
-        // A write returns once the vacuum that follows the prune is done.
-        _ = try? phone.database.write { _ in }
+        // The prune and the vacuum are separate writes, so the vacuum is done only once the mode changes.
+        func mode() -> Int64? { try? phone.database.write { try $0.rows("PRAGMA auto_vacuum").first?.first as? Int64 } }
+        while mode() != Database.incrementalAutoVacuum && Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+        XCTAssertEqual(mode(), Database.incrementalAutoVacuum)
         phone.database.checkpoint()
         XCTAssertLessThan(diskBytes(url), big / 10)
         let reopened = try Database(path: url, migrations: StandaloneDatabase.migrations)

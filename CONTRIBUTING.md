@@ -19,12 +19,15 @@ The [README](README.md) is the overview. Features and every `config.json` key ar
 ```bash
 swift build               # debug build
 swift test                # unit tests: config parsing, shortcuts, hook install/uninstall
+./scripts/clean_test_defaults.sh  # list leftover test plists in ~/Library/Preferences; add --delete to remove them
 # UI tests (windows, rendered views, scroll layout) skip when CI is set, so they run here, not on CI:
 # run them locally before merging chat, window or settings changes.
 ./scripts/install.sh      # release build, install, restart
 ./scripts/screenshots.sh  # render the README screenshots from sample data
 ./scripts/videos.sh       # render the website's clips from sample data
 ```
+
+Tests get their `UserDefaults` suites from `makeTestDefaults` (in `TestDefaults.swift`), never from `UserDefaults(suiteName:)`, so a test run leaves no plist in `~/Library/Preferences`. `TestDefaultsIsolationTests` fails on a direct call.
 
 Check your change in the installed app, not just with `swift build`. Things like global hotkeys, Screen Recording and notifications only behave properly from `/Applications/IronPet.app`, signed with the `ironpet-dev` identity that `install.sh` creates.
 
@@ -46,6 +49,7 @@ Merging a change to `web/` does not publish it. To update ironpet.ai, open Actio
 - Create a **GitHub environment** named `website`, limited to the branch `main`, with no required reviewers, before the first run (a workflow that names a missing environment creates it with no restrictions).
 - Create a Netlify personal access token (Netlify → User settings → Applications → Personal access tokens) and add it with `gh secret set NETLIFY_AUTH_TOKEN --env website`.
 - Optionally, in Netlify's Project configuration → Build & deploy → Continuous deployment, choose **Stop builds**, so Netlify doesn't even start the builds it would skip.
+- For website analytics on `ironpet.ai`, run `web/supabase/website_analytics.sql` in your Supabase project's SQL Editor, then add `NEXT_PUBLIC_SUPABASE_URL` (environment variable) and `NEXT_PUBLIC_SUPABASE_ANON_KEY` (environment secret) to the `website` GitHub Actions environment (or `web/.env.local` for local testing). When unset, analytics silently no-ops.
 
 The homepage clips in `web/public/videos/` (an MP4 and a JPEG poster each) are committed too. `./scripts/videos.sh` renders them with `IronPet --render-videos` from the same sample data as the screenshots: the window clips open a real ironpet window on screen and record it as its sample stores change, so leave the Mac alone for the minute it takes. `./scripts/videos.sh chat agents` renders only those clips. Re-render a clip when the view it shows changes.
 

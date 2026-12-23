@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type PointerEvent } from "react";
 import { cellPosition, lookIndex, lookRow, rows, type Row } from "@/components/ghost/atlas";
+import { trackEvent } from "@/lib/analytics";
 
 type StateId = "idle" | "working" | "waiting" | "done" | "alert" | "break";
 
@@ -251,7 +252,10 @@ export function CompanionStates() {
               type="button"
               className={`companion-item${isActive ? " is-active" : ""}`}
               aria-pressed={isActive}
-              onClick={() => selectState(state.id)}
+              onClick={() => {
+                trackEvent("demo_interact", { demo: "companion_states", item: state.id });
+                selectState(state.id);
+              }}
             >
               <span className={`companion-item-dot is-${state.statusTone}`} aria-hidden="true" />
               <span className="companion-item-text">

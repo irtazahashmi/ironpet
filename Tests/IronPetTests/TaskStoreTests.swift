@@ -65,12 +65,53 @@ final class TaskStoreTests: XCTestCase {
     func testDoneAndRemoveTakeItemsOffTheList() throws {
         store.suggest([("One", nil, nil), ("Two", nil, nil), ("Three", nil, nil)], meeting: meeting)
         changes = 0
-        try store.done(id("Two"))
+        try store.done(id("Two"), by: nil)
         XCTAssertEqual(store.suggestions.map(\.title), ["One", "Three"])
         try store.remove(id("One"), note: "wrong")
         XCTAssertEqual(store.suggestions.map(\.title), ["Three"])
         XCTAssertEqual(changes, 2)
         XCTAssertEqual(makeStore().suggestions.map(\.title), ["Three"], "the removal is stored")
+    }
+
+    func testDoneRecordsResolvedRowAndRemoveDoesNot() throws {
+        let url = URL(string: "https://example.com/pr/42")!
+        var item = draft("pr-42", "Review PR 42", url: url)
+        item.due = "2026-11-20"
+        item.notes = "Check edge cases"
+        store.suggest([item], automation: "gh", name: "GitHub")
+        store.suggest([("Dismiss me", nil, nil)], meeting: meeting)
+
+        clock = clock.addingTimeInterval(300)
+        try store.done(id("Review PR 42"), by: nil)
+        try store.remove(id("Dismiss me"), note: "duplicate")
+
+        let records = store.resolved()
+        XCTAssertEqual(records.count, 1, "only Done writes a resolved row, not Remove")
+        let record = try XCTUnwrap(records.first)
+        XCTAssertEqual(record.title, "Review PR 42")
+        XCTAssertEqual(record.reason, "Marked done")
+        XCTAssertEqual(record.resolvedBy, "You")
+        XCTAssertEqual(record.resolved, clock)
+        XCTAssertEqual(record.due, "2026-11-20")
+        XCTAssertEqual(record.sources.first?.url, url)
+    }
+
+    func testDoneByAnAgentRecordsTheAgentsName() throws {
+        let registry = AgentRegistry(database: database)
+        let custom = try registry.create(name: "Scout", agentCli: "cursor")
+        store.suggest([("From default", nil, nil), ("From custom", nil, nil), ("From unknown", nil, nil)], meeting: meeting)
+
+        try store.done(id("From default"), by: .default)
+        clock = clock.addingTimeInterval(10)
+        try store.done(id("From custom"), by: AgentID(custom.id))
+        clock = clock.addingTimeInterval(10)
+        try store.done(id("From unknown"), by: AgentID("agent_missing"))
+
+        let byTitle = Dictionary(uniqueKeysWithValues: store.resolved().map { ($0.title, $0) })
+        XCTAssertEqual(byTitle["From default"]?.resolvedBy, "Ghost")
+        XCTAssertEqual(byTitle["From default"]?.reason, "Marked done")
+        XCTAssertEqual(byTitle["From custom"]?.resolvedBy, "Scout")
+        XCTAssertEqual(byTitle["From unknown"]?.resolvedBy, "Agent")
     }
 
     func testDoneAndRemoveOfAnUnknownItemThrowAndChangeNothing() {
@@ -195,8 +236,8 @@ final class TaskStoreTests: XCTestCase {
     func testNoTwoMigrationsShareAVersionAndTheNewOneComesAfterEveryOldOne() {
         let versions = AppMigrations.all.map(\.version)
         XCTAssertEqual(versions.count, Set(versions).count)
-        XCTAssertEqual(TaskStore.migrations.map(\.version).max(), 635)
-        XCTAssertEqual(AppMigrations.latestVersion, 650)
+        XCTAssertEqual(TaskStore.migrations.map(\.version).max(), 657)
+        XCTAssertEqual(AppMigrations.latestVersion, 657)
     }
 
     // MARK: Migration 590 (S1)
@@ -239,6 +280,6 @@ final class TaskStoreTests: XCTestCase {
 
     func testAFreshDatabaseHasNoTaskTables() throws {
         let tables = try database.read { try $0.rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'task%'") }.compactMap { $0[0] as? String }
-        XCTAssertEqual(Set(tables), ["task_suggestions", "task_suggestion_keys", "task_suggestion_sources", "task_suggestion_resolved", "task_suggestion_notes"])
+        XCTAssertEqual(Set(tables), ["task_suggestions", "task_suggestion_keys", "task_suggestion_sources", "task_suggestion_resolved", "task_suggestion_notes", "task_suggestion_closed"])
     }
 }

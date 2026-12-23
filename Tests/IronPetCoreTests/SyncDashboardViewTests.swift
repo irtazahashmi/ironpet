@@ -79,6 +79,23 @@ final class SyncDashboardViewTests: XCTestCase {
         XCTAssertEqual(try LocalDashboards(database: phone).view("work")?.root, tree("two"))
     }
 
+    /// #1156: the main actor only enqueues. The writes run on one background queue, in the order they were enqueued.
+    func testQueuedViewsAreWrittenOffTheMainThreadAndInOrder() async throws {
+        let (mac, log) = try macWithDashboard()
+        final class Seen: @unchecked Sendable { var onMain: [Bool] = []; let lock = NSLock() }
+        let seen = Seen()
+        for text in ["one", "two", "three"] {
+            log.enqueueDashboardView("work", root: tree(text)) { _ in
+                seen.lock.lock(); seen.onMain.append(Thread.isMainThread); seen.lock.unlock()
+            }
+        }
+        log.waitForDashboardViews()
+        XCTAssertEqual(seen.onMain, [false, false, false])
+        let phone = phone()
+        try phone.apply(try changes(mac))
+        XCTAssertEqual(try LocalDashboards(database: phone).view("work")?.root, tree("three"), "the log ends with the last view enqueued")
+    }
+
     func testADashboardTheLogDoesNotHoldGetsNoView() async throws {
         let database = try macDatabase()
         let log = SyncFiles(database: database)

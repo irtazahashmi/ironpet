@@ -1,0 +1,14 @@
+{
+ "expect": "fail",
+ "observed": {
+  "fixture": {
+   "deadClicks": 66
+  },
+  "state": {
+   "card": "none",
+   "running": true
+  },
+  "timed_out": true
+ },
+ "task": 28
+}

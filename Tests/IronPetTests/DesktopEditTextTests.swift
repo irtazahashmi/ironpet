@@ -223,12 +223,9 @@ final class TextViewAX: NSObject, DesktopAX, NSTextViewDelegate {
     func isFrontmost(_ app: CaptureApp) -> Bool { true }
     func activate(_ app: CaptureApp) {}
     func focusedElement(of app: CaptureApp) -> DesktopElement? { textView }
-    func post(_ stroke: DesktopKeyStroke, to app: CaptureApp) -> Bool { false }
-    func typeText(_ text: String, to app: CaptureApp) -> Bool { false }
+    func topWindowOwner(at point: DesktopPoint) -> Int32? { nil }
     func frame(of element: DesktopElement) -> DesktopRect? { nil }
     func element(at point: DesktopPoint, in app: CaptureApp) -> DesktopElement? { nil }
-    func post(_ events: [DesktopMouseEvent], to app: CaptureApp) -> DesktopMouseOutcome { .failed }
-    func scroll(_ direction: DesktopScrollDirection, lines: Int, at point: DesktopPoint, to app: CaptureApp) -> DesktopMouseOutcome { .failed }
 
     func textContent(of element: DesktopElement) -> String? { textView.string }
     func selectedRange(of element: DesktopElement) -> NSRange? { textView.selectedRange() }

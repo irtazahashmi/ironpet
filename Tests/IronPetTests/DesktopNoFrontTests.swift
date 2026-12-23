@@ -10,9 +10,9 @@ final class ScriptedProvider: DesktopModelProvider, @unchecked Sendable {
 
     init(_ script: [[DesktopToolCall]]) { self.script = script }
 
-    func turn(history: [DesktopMessage], system: String, tools: [DesktopToolDef],
+    func turn(history: [DesktopMessage], screen: DesktopScreenBlock, system: String, tools: [DesktopToolDef],
               run: @escaping @Sendable (DesktopToolCall) async -> DesktopToolResult) async throws -> DesktopTurn {
-        if case .user(let text)? = history.first { firstMessage = text }
+        if case .user(let text)? = history.first { firstMessage = text + "\n" + screen.text }
         let index = history.filter { if case .assistant = $0 { return true } else { return false } }.count
         var calls = index < script.count ? script[index] : []
         for number in calls.indices {

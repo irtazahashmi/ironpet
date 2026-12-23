@@ -39,6 +39,17 @@ final class ConfigTests: XCTestCase {
         XCTAssertTrue(Config.load(from: file).config.desktopControl.enabled)
     }
 
+    func testDesktopWakePhraseIsOffByDefaultAndAnOldFileLoadsWithoutIt() throws {
+        XCTAssertFalse(Config().desktopControl.wakeWord)
+        try write(#"{"desktopControl":{"enabled":true,"companion":"star"}}"#)
+        let (config, error) = Config.load(from: file)
+        XCTAssertNil(error)
+        XCTAssertFalse(config.desktopControl.wakeWord)
+        XCTAssertEqual(config.desktopControl.companion, .star)
+        try write(#"{"desktopControl":{"wakeWord":true}}"#)
+        XCTAssertTrue(Config.load(from: file).config.desktopControl.wakeWord)
+    }
+
     func testScreenCaptureIsOffByDefaultWithTheScreenshotFallbackOffAndSevenDaysOfHistory() throws {
         let defaults = Config().screenCapture
         XCTAssertFalse(defaults.enabled)
@@ -597,5 +608,44 @@ extension ConfigTests {
 
         try write(#"{"memory":{"autoRecallTokens":99999}}"#)
         XCTAssertEqual(Config.load(from: file).config.memory.autoRecallTokens, Config.Memory.autoRecallTokensRange.upperBound)
+    }
+
+    func testStorageCleanupSettingsDefaultsDecodeAndSanitizing() throws {
+        let defaults = Config()
+        XCTAssertNil(defaults.pet.origin)
+        XCTAssertEqual(defaults.pet.agentOrigins, [:])
+        XCTAssertFalse(defaults.window.sidebarCollapsed)
+        XCTAssertFalse(defaults.onboardingDone)
+
+        try write(#"{"pet":{"origin":{"x":120.5,"y":340},"agentOrigins":{"agent-2":{"x":50,"y":60}}},"window":{"sidebarCollapsed":true},"onboardingDone":true}"#)
+        let (loaded, error) = Config.load(from: file)
+        XCTAssertNil(error)
+        XCTAssertEqual(loaded.pet.origin, Config.Point(x: 120.5, y: 340))
+        XCTAssertEqual(loaded.pet.agentOrigins, ["agent-2": Config.Point(x: 50, y: 60)])
+        XCTAssertTrue(loaded.window.sidebarCollapsed)
+        XCTAssertTrue(loaded.onboardingDone)
+
+        var bad = Config()
+        bad.pet.origin = Config.Point(x: .nan, y: 10)
+        bad.pet.agentOrigins = ["": Config.Point(x: 1, y: 2), "ok": Config.Point(x: 3, y: 4), "inf": Config.Point(x: .infinity, y: 0)]
+        let clean = bad.sanitized()
+        XCTAssertNil(clean.pet.origin)
+        XCTAssertEqual(clean.pet.agentOrigins, ["ok": Config.Point(x: 3, y: 4)])
+    }
+
+    func testWindowShowPetDefaultAndDecode() throws {
+        XCTAssertTrue(Config().window.showPet)
+
+        try write(#"{"window":{"showPet":false}}"#)
+        let (loaded, error) = Config.load(from: file)
+        XCTAssertNil(error)
+        XCTAssertFalse(loaded.window.showPet)
+        XCTAssertTrue(loaded.window.keepOnTop)
+
+        try write(#"{"window":{"autoHide":true}}"#)
+        let (partial, partialError) = Config.load(from: file)
+        XCTAssertNil(partialError)
+        XCTAssertTrue(partial.window.showPet)
+        XCTAssertTrue(partial.window.autoHide)
     }
 }

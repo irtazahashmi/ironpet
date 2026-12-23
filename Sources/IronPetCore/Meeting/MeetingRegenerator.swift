@@ -109,7 +109,7 @@ package enum MeetingFolderScan {
         // The folder name only knows the minute. The files know the second, which keeps the clock times of a new
         // transcript equal to the old one. A time outside that minute means the files were copied, so it is ignored.
         let exact = firstWritten.min().flatMap { $0 >= minute && $0 < minute.addingTimeInterval(60) ? $0 : nil }
-        let old = try? String(contentsOf: folder.appendingPathComponent("transcript.md"), encoding: .utf8)
+        let old = MeetingStore.readTranscript(folder)
         return Result(chunks: chunks, startedAt: exact ?? minute, appName: appName(fromTranscript: old))
     }
 
@@ -222,7 +222,7 @@ package final class MeetingRegenerator {
 
     private func rebuild(_ meeting: MeetingRecord, mode: RegenerationMode, appName: String?) async throws -> MeetingReplacement {
         let folder = meeting.folder
-        let previous = try? String(contentsOf: folder.appendingPathComponent("summary.md"), encoding: .utf8)
+        let previous = MeetingStore.readSummary(folder)
         var transcript: String?
         var voices: MeetingSpeakerTable?
         let text: String
@@ -236,7 +236,7 @@ package final class MeetingRegenerator {
             text = MeetingTranscript.render(startedAt: found.startedAt, appName: appName ?? found.appName, lines: lines)
             transcript = text
         case .summaryOnly:
-            guard let existing = try? String(contentsOf: folder.appendingPathComponent("transcript.md"), encoding: .utf8),
+            guard let existing = MeetingStore.readTranscript(folder),
                   !existing.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw RegenerationError(message: "This meeting has no transcript to summarise.")
             }
@@ -313,6 +313,15 @@ package final class MeetingRegenerator {
     /// Writes the new files next to the old ones, then swaps. When a swap fails, the ones already made are undone.
     package nonisolated static func replace(in folder: URL, transcript: String?, summary: String,
                                     move: (URL, URL) throws -> Void = { try FileManager.default.moveItem(at: $0, to: $1) }) throws {
+        if MeetingStore.database != nil {
+            if let transcript {
+                if let old = MeetingStore.readTranscript(folder) { try MeetingStore.writeTranscriptPrev(old, in: folder) }
+                try MeetingStore.writeTranscript(transcript, in: folder)
+            }
+            if let old = MeetingStore.readSummary(folder) { try MeetingStore.writeSummaryPrev(old, in: folder) }
+            try MeetingStore.writeSummary(summary, in: folder)
+            return
+        }
         let fm = FileManager.default
         var parts: [(name: String, text: String)] = [("summary", summary)]
         if let transcript { parts.insert(("transcript", transcript), at: 0) }

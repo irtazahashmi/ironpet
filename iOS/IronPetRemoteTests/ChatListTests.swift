@@ -123,6 +123,45 @@ final class ChatListTests: XCTestCase {
         XCTAssertLessThan(list.contentOffset.y, atEnd - 100, "a page scroll up moved the list up")
     }
 
+    // VoiceOver pages up from the end: the list stays where the page scroll put it, and paging down to the end pins again.
+    func testAPageScrollUpFromTheEndLeavesTheEndAndPagingDownPinsAgain() async throws {
+        let harness = await harness(rows(1...150))
+        let list = try scrollView(harness)
+        XCTAssertTrue(harness.handle.follow.pinned)
+        let atEnd = list.contentOffset.y
+        XCTAssertTrue(list.accessibilityScroll(.up))
+        let placed = list.contentOffset.y
+        XCTAssertLessThan(placed, atEnd - 100)
+        XCTAssertFalse(harness.handle.follow.pinned, "paging up unpins at once")
+        await settle(0.6)
+        XCTAssertEqual(list.contentOffset.y, placed, accuracy: 1, "the next layout leaves the list where the page scroll put it")
+        XCTAssertFalse(harness.handle.follow.pinned)
+        for _ in 0..<5 where list.accessibilityScroll(.down) { await settle(0.3) }
+        XCTAssertEqual(list.contentOffset.y, ChatListHandle.bottomOffset(of: list), accuracy: 1.5)
+        XCTAssertTrue(harness.handle.follow.pinned, "paging down to the end pins again")
+    }
+
+    // Text streaming into a reply that crosses the top edge keeps the reply's top in place, with or without a row below it.
+    func testAReplyThatGrowsUnderTheReaderKeepsItsTopWithAndWithoutARowBelow() async throws {
+        for below in [true, false] {
+            var all = rows(1...29) + [TestRow(id: "r30", text: "tall" + String(repeating: "x", count: 41))]
+            if below { all.append(TestRow(id: "r99", text: "Queued")) }
+            let harness = await harness(all)
+            let list = try scrollView(harness)
+            list.contentOffset.y -= 60
+            harness.handle.follow.leftTheEnd()
+            await settle(0.4)
+            let top = try XCTUnwrap(harness.model.frames["r30"]).minY
+            XCTAssertLessThan(top, 100, "the reply crosses the top edge (below row: \(below))")
+            for chunk in 1...3 {
+                harness.model.rows[29].text = "tall" + String(repeating: "x", count: 41 + 3 * chunk)
+                await settle(0.3)
+                let now = try XCTUnwrap(harness.model.frames["r30"]).minY
+                XCTAssertEqual(now, top, accuracy: 1, "the reply's top stays after chunk \(chunk) (below row: \(below))")
+            }
+        }
+    }
+
     // S9: the list follows the end while a reply streams, and stops when the reader scrolls up.
     func testTheListFollowsTheEndWhileAReplyStreamsAndStopsWhenTheReaderScrollsUp() async throws {
         let harness = await harness(rows(1...30))
@@ -175,6 +214,80 @@ final class ChatListTests: XCTestCase {
         }
     }
 
+    // S6 of #1171: when the row the list keeps in place leaves the list in an update, the next visible row takes over.
+    func testTheNextVisibleRowKeepsItsPlaceWhenTheAnchorRowGoesAway() async throws {
+        let harness = await harness(rows(1...400))
+        harness.handle.scroll(toRow: "r200")
+        await settle(0.6)
+        let before = visible(harness)
+        XCTAssertGreaterThan(before.count, 5)
+        let watched = before[3]
+        // The rows at the top of the screen get other ids, and 30 rows go in above them.
+        var next = harness.model.rows
+        for entry in before.prefix(3) {
+            let index = try XCTUnwrap(next.firstIndex { $0.id == entry.id })
+            next[index] = TestRow(id: "rx\(entry.id)", text: next[index].text)
+        }
+        harness.model.rows = (1...30).map { TestRow(id: "p\($0)", text: "Older \($0)") } + next
+        await settle(0.6)
+        let after = try XCTUnwrap(harness.model.frames[watched.id])
+        XCTAssertEqual(after.minY, watched.frame.minY, accuracy: 1, "\(watched.id) stays where the reader sees it")
+    }
+
+    // S1 of #1171: an older page whose last step joins the first loaded row, a folded run of tool steps, moves nothing on screen and
+    // loads once.
+    enum GroupRow: Identifiable, Equatable {
+        case older
+        case group(RemoteTranscriptGroup)
+        var id: String {
+            switch self {
+            case .older: return "older"
+            case .group(let group): return group.id
+            }
+        }
+    }
+
+    func testAnOlderPageThatJoinsAFoldedToolRunKeepsTheMessageOnScreen() async throws {
+        func item(_ number: Int) -> RemoteChatItem {
+            RemoteChatItem(id: "i\(number)", kind: [50, 51].contains(number) ? "tool" : "user", date: Date(), text: "Message \(number)")
+        }
+        var grouper = RemoteTranscriptGrouper()
+        func rows(_ range: ClosedRange<Int>) -> [GroupRow] { [.older] + grouper.update(range.map(item)).map(GroupRow.group) }
+        func cell(_ row: GroupRow) -> AnyView {
+            switch row {
+            case .older: return AnyView(Color.clear.frame(height: 40))
+            case .group(.tools): return AnyView(Color.gray.frame(height: 36))
+            case .group(.item): return AnyView(Color.blue.frame(height: 90))
+            }
+        }
+        let handle = ChatListHandle()
+        let controller = ChatListController<GroupRow, AnyView>(handle: handle)
+        controller.movingRows = ["older"]
+        var shown: [String] = []
+        controller.onWillShow = { shown.append($0) }
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        controller.safeInsets = UIEdgeInsets(top: 100, left: 0, bottom: 120, right: 0)
+        func push(_ rows: [GroupRow]) {
+            controller.update(rows: rows, context: 0, environment: EnvironmentValues(), content: cell)
+            controller.view.layoutIfNeeded()
+        }
+        push(rows(51...100))
+        await settle()
+        handle.scroll(toRow: "older")
+        await settle(0.8)
+        XCTAssertEqual(shown.filter { $0 == "older" }.count, 1, "the reader reached the top")
+        let below = try XCTUnwrap(controller.builtFrames()["i52"], "the first message after the run is on screen")
+
+        push(rows(1...100))
+        await settle(0.8)
+        let after = try XCTUnwrap(controller.builtFrames()["i52"], "the message is still built")
+        XCTAssertEqual(after.minY, below.minY, accuracy: 1, "the message stays where the reader sees it")
+        XCTAssertEqual(shown.filter { $0 == "older" }.count, 1, "exactly one page loads")
+        XCTAssertEqual(grouper.groups.first(where: { $0.id == "i51" }).map { _ in true }, true, "the run keeps its id")
+    }
+
     // S9: a row that changes in place keeps the reader's place (#915).
     func testRowsChangedInPlaceDoNotMoveTheRowsTheReaderSees() async throws {
         let harness = await harness(rows(1...400))
@@ -196,7 +309,7 @@ final class ChatListTests: XCTestCase {
         }
     }
 
-    // S9: a bar floating over the list sets where the end of the rows is, and fades the rows out under it (#912).
+    // S9: a bar floating over the list sets where the end of the rows is, and the rows stay drawn under it, so they read through the glass (#1070).
     func testABarFloatingOverTheListKeepsTheEndRowsAboveIt() async throws {
         let harness = await harness(rows(1...40))
         harness.model.obscuredFromY = 640
@@ -206,6 +319,7 @@ final class ChatListTests: XCTestCase {
         let last = try XCTUnwrap(harness.model.frames["r40"])
         XCTAssertLessThanOrEqual(last.maxY, 640 + 0.5, "the newest row ends above the bar")
         XCTAssertGreaterThan(last.maxY, 640 - 20, "and close to it")
+        XCTAssertNil(harness.controller.tableView.layer.mask, "no mask hides the rows under the bar")
         harness.model.obscuredFromY = nil
         await settle(0.5)
         harness.handle.scrollToEnd()
@@ -322,6 +436,17 @@ final class ChatListTests: XCTestCase {
         let a = try XCTUnwrap(harness.model.frames["r99"]), b = try XCTUnwrap(harness.model.frames["r200"]), c = try XCTUnwrap(harness.model.frames["r100"])
         XCTAssertEqual(b.minY - a.maxY, 10, accuracy: 0.6)
         XCTAssertEqual(c.minY - b.maxY, 10, accuracy: 0.6)
+    }
+
+    // A chat above 600 rows is measured near the screen at load. The rest is measured while the list is idle, so a reader who scrolls up
+    // does not reach rows measured under the finger, where the correction that keeps the rows in place is dropped.
+    func testALongChatIsMeasuredAheadOfTheReaderWhileItIsIdle() async throws {
+        let harness = await harness(rows(1...1500))
+        let controller = harness.controller
+        for _ in 0..<40 where controller.measuredRowCount < 1500 { await settle(0.25) }
+        XCTAssertEqual(controller.measuredRowCount, 1500, "every row is measured once the list was idle for a while")
+        let list = try scrollView(harness)
+        XCTAssertEqual(list.contentOffset.y, ChatListHandle.bottomOffset(of: list), accuracy: 1, "measuring ahead did not move the reader")
     }
 
     // S4: the rows on screen are made again, and never overlap, when the list gets another width or the text another size.

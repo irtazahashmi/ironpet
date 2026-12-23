@@ -18,6 +18,34 @@ final class AtlasTests: XCTestCase {
         XCTAssertEqual([color.r, color.g, color.b], [expected.r, expected.g, expected.b])
     }
 
+    private static func bytes(of image: CGImage) -> [UInt8] {
+        let data = image.dataProvider!.data!
+        return Array(UnsafeBufferPointer(start: CFDataGetBytePtr(data), count: CFDataGetLength(data)))
+    }
+
+    func testADetachedCopyKeepsTheFramePixelsButNotTheSheet() throws {
+        let atlas = try XCTUnwrap(Atlas.load(data: TestSheets.png(height: 2704)))
+        let frame = try XCTUnwrap(atlas.frame(.failed, 2))
+        let copy = try XCTUnwrap(Atlas.detachedCopy(of: frame))
+        XCTAssertEqual([copy.width, copy.height], [192, 208])
+        let color = TestSheets.center(of: copy)
+        let expected = TestSheets.color(row: 5, column: 2)
+        XCTAssertEqual([color.r, color.g, color.b], [expected.r, expected.g, expected.b])
+        // Same pixels as the frame, byte for byte.
+        XCTAssertEqual(CFDataGetLength(try XCTUnwrap(copy.dataProvider?.data)), CFDataGetLength(try XCTUnwrap(frame.dataProvider?.data)))
+        XCTAssertEqual(Self.bytes(of: copy), Self.bytes(of: frame))
+        XCTAssertEqual(copy.alphaInfo, frame.alphaInfo)
+        // A cropping CGImage keeps its parent sheet alive; the copy is a bitmap of its own, tightly the frame's size.
+        XCTAssertEqual(CFDataGetLength(try XCTUnwrap(copy.dataProvider?.data)), copy.bytesPerRow * copy.height)
+        XCTAssertLessThanOrEqual(copy.bytesPerRow * copy.height, 192 * 208 * 4 + 4096)
+        let face = try XCTUnwrap(Atlas.detachedCopy(of: frame, cropping: CGRect(x: 34, y: 36, width: 124, height: 112)))
+        XCTAssertEqual([face.width, face.height], [124, 112])
+        // The crop holds the pixels at its offset in the frame, not the frame's first rows.
+        let frameBytes = Self.bytes(of: frame), faceBytes = Self.bytes(of: face)
+        let offset = 36 * frame.bytesPerRow + 34 * (frame.bitsPerPixel / 8)
+        XCTAssertEqual(Array(faceBytes[0..<16]), Array(frameBytes[offset..<offset + 16]))
+    }
+
     func testACodexSheetHasNoDrinkingOrStretchingRows() throws {
         let atlas = try XCTUnwrap(Atlas.load(data: TestSheets.png(height: 2288)))
         XCTAssertEqual(atlas.rows.count, 11)

@@ -60,6 +60,40 @@ final class ChatPagingTests: XCTestCase {
         model.stop()
     }
 
+    /// The chat grew by 180 messages while the phone held pages 21 to 120, so the newest page (251 to 300) shares no message with them.
+    private func growTheChat() {
+        var chat = server.chat
+        chat.items = (1...300).map { RemoteChatItem(id: "m-\($0)", kind: "user", date: Date(), origin: "ios", text: "m\($0)") }
+        server.chat = chat
+    }
+
+    // S3 of #1171: a refresh whose newest page shares no message with the loaded pages fills in the messages between them.
+    func testARefreshThatSharesNoMessageWithTheLoadedPagesKeepsThemAndFillsTheGap() async {
+        let model = await started()
+        await model.loadOlder()
+        XCTAssertEqual(model.items.first?.id, "m-21")
+        growTheChat()
+
+        await model.refresh()
+        XCTAssertEqual(model.items.map(\.id), (21...300).map { "m-\($0)" }, "the loaded pages stay, the gap is filled, and nothing repeats")
+        XCTAssertTrue(model.hasOlderHistory, "the pages before the loaded ones are still there to load")
+        XCTAssertEqual(model.snapshot?.items.count, 50, "the snapshot is the newest page")
+        model.stop()
+    }
+
+    // S4 of #1171: a Mac without /v1/chat/around gives the newest page and nothing crashes.
+    func testARefreshAgainstAMacWithoutAroundTakesTheNewestPage() async {
+        let model = await started()
+        await model.loadOlder()
+        server.findUnsupported = true
+        growTheChat()
+
+        await model.refresh()
+        XCTAssertEqual(model.items.map(\.id), (251...300).map { "m-\($0)" })
+        XCTAssertTrue(model.hasOlderHistory)
+        model.stop()
+    }
+
     // S2: turns the Mac, the phone and an automation made keep the Mac's order when the phone reads the newest page and pages back.
     func testTurnsFromEveryOriginKeepTheMacOrderAcrossPages() async {
         var items: [RemoteChatItem] = []

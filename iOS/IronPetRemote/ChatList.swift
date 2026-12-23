@@ -86,6 +86,8 @@ private final class ChatRowCell: UITableViewCell {
 private final class ChatTableView: UITableView {
     var willLayout: (() -> Void)?
     var didLayout: (() -> Void)?
+    /// Called after a VoiceOver page scroll moved the offset, so the owner can treat it as the reader's own scroll.
+    var didPageScroll: (() -> Void)?
 
     /// A table lists every row in its accessibility tree, built or not: a chat of 300 messages gave XCUI 2296 elements, and one query
     /// took 13 s. The collection view this list replaces listed only the cells it had built (154 elements, 0.08 s), and so does this
@@ -116,6 +118,7 @@ private final class ChatTableView: UITableView {
         }
         guard abs(target - contentOffset.y) > 0.5 else { return false }
         setContentOffset(CGPoint(x: contentOffset.x, y: target), animated: false)
+        didPageScroll?()
         UIAccessibility.post(notification: .pageScrolled, argument: nil)
         return true
     }
@@ -132,7 +135,6 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
     static var gap: CGFloat { 10 }
     private static var edge: CGFloat { 8 }
     private static var sideMargin: CGFloat { 16 }
-    private static var fadeLength: CGFloat { 12 }
 
     private let table = ChatTableView(frame: .zero, style: .plain)
     var tableView: UITableView { table }
@@ -140,7 +142,12 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
     var onWillShow: (String) -> Void = { _ in }
     var movingRows: Set<String> = []
     var obscuredFromY: CGFloat? {
-        didSet { if obscuredFromY != oldValue { applyInsets(); layoutRowsFade(); view.setNeedsLayout() } }
+        didSet {
+            guard obscuredFromY != oldValue else { return }
+            applyInsets()
+            applyEdgeEffect()
+            view.setNeedsLayout()
+        }
     }
     var onFollowChange: (TranscriptFollowState) -> Void = { _ in }
     var followsEnd = true
@@ -148,23 +155,6 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
         didSet { if safeInsets != oldValue { applyInsets() } }
     }
 
-    /// Fades the rows out where a bar floats over the list, so their text never reads through the composer or the tab bar. It is a mask
-    /// on the rows, not a blur, so the chat background stays visible behind the bar. Nil while no bar floats.
-    private let rowsFade: CAGradientLayer = {
-        let layer = CAGradientLayer()
-        layer.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor, UIColor.clear.cgColor]
-        return layer
-    }()
-    /// Takes the touches over the area the rows fade out in, so a row scrolled under the bar cannot be tapped while it is invisible. The
-    /// bar's controls sit above this view. It is hidden from accessibility, so a test or VoiceOver user never sees it.
-    private let fadeShield: UIView = {
-        let view = UIView()
-        view.backgroundColor = .clear
-        view.isAccessibilityElement = false
-        view.accessibilityElementsHidden = true
-        view.isHidden = true
-        return view
-    }()
     /// The extra space above a chat shorter than the screen, which puts it at the bottom.
     private var shortContentInset: CGFloat = 0
 
@@ -180,6 +170,7 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
     private let sizing = UIHostingController(rootView: AnyView(EmptyView()))
     private var measuredWidth: CGFloat = 0
     private var measuring = false
+    private var aheadScheduled = false
     private var settingUp = false
     private var pendingFits: Set<Double> = []
     private var published = TranscriptFollowState()
@@ -231,6 +222,7 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
         table.register(ChatRowCell.self, forCellReuseIdentifier: "row")
         table.willLayout = { [weak self] in self?.willLayout() }
         table.didLayout = { [weak self] in self?.didLayout() }
+        table.didPageScroll = { [weak self] in self?.measure(userDriven: true) }
         view.addSubview(table)
         NSLayoutConstraint.activate([
             table.topAnchor.constraint(equalTo: view.topAnchor),
@@ -238,7 +230,14 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
             table.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             table.trailingAnchor.constraint(equalTo: view.trailingAnchor),
         ])
-        view.addSubview(fadeShield)
+        applyEdgeEffect()
+    }
+
+    /// Softens the bottom edge only while a bar floats over the list, so lists without one keep the system default.
+    private func applyEdgeEffect() {
+        #if compiler(>=6.2)
+        if #available(iOS 26, *) { table.bottomEdgeEffect.style = obscuredFromY == nil ? .automatic : .soft }
+        #endif
     }
 
     // MARK: Updating
@@ -265,7 +264,7 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
             return old != new
         }
         let following = handle.follow.pinned && followsEnd
-        let anchor = (!wasEmpty && !following) ? captureAnchor() : nil
+        let anchor = (!wasEmpty && !following) ? captureAnchor(changed: Set(changed)) : nil
         let visibleBefore = Set(visibleIDs())
         if contextChanged { heights.removeAll() }
         for id in changed { heights[id] = nil }
@@ -286,7 +285,17 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
             let paths = changed.compactMap { id in index[id].map { IndexPath(row: $0, section: 0) } }.filter { table.indexPathsForVisibleRows?.contains($0) == true }
             UIView.performWithoutAnimation { table.reloadRows(at: paths, with: .none) }
         }
-        if let anchor { restore(anchor) }
+        if let anchor {
+            restore(anchor)
+            // A visible row that is new in this update has no height yet. It is measured now and the place restored again, so the
+            // rows around the anchor are not estimates when `measureNear` keeps the first visible row.
+            let unmeasured = visibleIDs().filter { heights[$0] == nil }
+            if !unmeasured.isEmpty {
+                for id in unmeasured { heights[id] = measure(id, width: width) }
+                UIView.performWithoutAnimation { table.beginUpdates(); table.endUpdates() }
+                restore(anchor)
+            }
+        }
         measureNear()
         if wasEmpty && !order.isEmpty {
             scrollToEnd()
@@ -463,6 +472,57 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
             }
             if let anchor { restore(anchor) }
         }
+        scheduleMeasuringAhead()
+    }
+
+    /// Rows per run-loop turn that `measureAhead` measures, about 30 ms.
+    private static var aheadBatch: Int { 30 }
+
+    /// A chat above `measureAllUpTo` rows is measured only near the screen, so a reader who scrolls up reaches rows nobody measured. Their
+    /// heights come in while the finger drags, the offset correction that keeps the rows in place is dropped on the next touch move, and the
+    /// content jumps. So while the list is idle the rest of the rows are measured too, a batch per run-loop turn, nearest the reader first.
+    /// The corrections land while nothing moves the list, and a reader who drags finds the rows measured.
+    private func scheduleMeasuringAhead() {
+        guard order.count > Self.measureAllUpTo, !aheadScheduled, unmeasuredRowsRemain else { return }
+        aheadScheduled = true
+        DispatchQueue.main.async { [weak self] in self?.measureAhead() }
+    }
+
+    private var unmeasuredRowsRemain: Bool { heights.count < order.count }
+
+    private var touchMovesList: Bool { table.isTracking || table.isDragging || table.isDecelerating }
+
+    private func measureAhead() {
+        aheadScheduled = false
+        // A touch, a drag or a coast stops it. A touch that ends without a drag calls no delegate method, so it looks again shortly.
+        if touchMovesList, unmeasuredRowsRemain, !aheadScheduled {
+            aheadScheduled = true
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.measureAhead() }
+            return
+        }
+        guard !measuring, !settingUp, table.window != nil, table.bounds.width > 0, abs(contentWidth - measuredWidth) <= 0.5 else { return }
+        let topRow = table.indexPathsForVisibleRows?.map(\.row).min() ?? max(order.count - 1, 0)
+        var batch: [String] = []
+        var distance = 0
+        while batch.count < Self.aheadBatch, distance < order.count {
+            // Nearest first, above the reader before below on a tie, since the reader scrolls up.
+            for row in [topRow - distance, topRow + distance] where order.indices.contains(row) && heights[order[row]] == nil && batch.count < Self.aheadBatch {
+                batch.append(order[row])
+            }
+            distance += 1
+        }
+        guard !batch.isEmpty else { return }
+        measuring = true
+        defer { measuring = false }
+        let width = contentWidth
+        for id in batch { heights[id] = measure(id, width: width) }
+        let anchor = captureAnchor()
+        UIView.performWithoutAnimation {
+            table.beginUpdates()
+            table.endUpdates()
+        }
+        if let anchor { restore(anchor) }
+        scheduleMeasuringAhead()
     }
 
     // MARK: Keeping the reader's place
@@ -473,25 +533,34 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
         let offset: CGFloat
     }
 
-    /// The first visible row that is not the row of an older page, with its place on screen.
-    private func captureAnchor() -> Anchor? {
+    /// The visible rows that are not the row of an older page, each with its place on screen, in the order `restore` tries them. The
+    /// first row that starts on screen comes first, then the row crossing the top edge, then the rest from the top. Nil when none shows.
+    private func captureAnchor(changed: Set<String> = []) -> [Anchor]? {
         let top = table.contentOffset.y + table.adjustedContentInset.top
-        var crossing: Anchor?
+        var candidates: [Anchor] = []
+        var starting: Int?
+        var crossing: Int?
         for path in (table.indexPathsForVisibleRows ?? []).sorted() where order.indices.contains(path.row) {
             let id = order[path.row]
             guard !movingRows.contains(id) else { continue }
             let rect = table.rectForRow(at: path)
             guard rect.maxY > top else { continue }
-            let anchor = Anchor(id: id, offset: rect.minY - top)
+            candidates.append(Anchor(id: id, offset: rect.minY - top))
             // The first row that starts on screen does not move when the row above it changes. The one crossing the top edge does.
-            if rect.minY >= top - 0.5 { return anchor }
-            if crossing == nil { crossing = anchor }
+            if starting == nil, rect.minY >= top - 0.5 { starting = candidates.count - 1 }
+            if crossing == nil, rect.minY < top - 0.5 { crossing = candidates.count - 1 }
         }
-        return crossing
+        // A row that crosses the top edge and changes in this update (streamed text) grows at its end, so its top is the place to keep.
+        if let crossing, changed.contains(candidates[crossing].id) {
+            if crossing > 0 { candidates.insert(candidates.remove(at: crossing), at: 0) }
+        } else if let starting, starting > 0 { candidates.insert(candidates.remove(at: starting), at: 0) }
+        return candidates.isEmpty ? nil : candidates
     }
 
-    private func restore(_ anchor: Anchor) {
-        guard let row = index[anchor.id] else { return }
+    /// Puts the first candidate that is still in the list back at its place. A row that left the list in this update, such as a run of
+    /// tool steps that got a new id, hands the place to the next visible row.
+    private func restore(_ anchors: [Anchor]) {
+        guard let anchor = anchors.first(where: { index[$0.id] != nil }), let row = index[anchor.id] else { return }
         let target = table.rectForRow(at: IndexPath(row: row, section: 0)).minY - anchor.offset - table.adjustedContentInset.top
         if abs(table.contentOffset.y - target) > 0.5 { table.contentOffset.y = target }
     }
@@ -557,7 +626,6 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
         }
         alignShortContentToBottom()
         applyInsets()
-        layoutRowsFade()
         let viewport = table.bounds.height
         let content = table.contentSize.height
         if handle.follow.pinned, followsEnd, !order.isEmpty, !table.isDragging, !table.isDecelerating {
@@ -588,24 +656,6 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
         return bottom
     }
 
-    /// Fades the rows to nothing from the top of the floating bar to the bottom of the screen, over a few points above the bar.
-    private func layoutRowsFade() {
-        guard let obscuredFromY, view.window != nil else { table.layer.mask = nil; fadeShield.isHidden = true; return }
-        let top = min(max(view.convert(CGPoint(x: 0, y: obscuredFromY), from: nil).y, 0), view.bounds.height)
-        guard top < view.bounds.height else { table.layer.mask = nil; fadeShield.isHidden = true; return }
-        fadeShield.isHidden = false
-        fadeShield.frame = CGRect(x: 0, y: top, width: view.bounds.width, height: view.bounds.height - top)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        // A mask lives in the scrolling layer's own coordinates, so it follows the scroll offset to stay still on screen.
-        rowsFade.frame = table.bounds
-        let height = max(view.bounds.height, 1)
-        let start = max(top - Self.fadeLength, 0)
-        rowsFade.locations = [0, NSNumber(value: start / height), NSNumber(value: top / height), 1]
-        table.layer.mask = rowsFade
-        CATransaction.commit()
-    }
-
     private func applyInsets() {
         let bottom = bottomInset
         let inset = UIEdgeInsets(top: safeInsets.top + shortContentInset + Self.edge, left: 0, bottom: bottom, right: 0)
@@ -630,12 +680,19 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
         DispatchQueue.main.async { [weak self] in self?.onFollowChange(state) }
     }
 
-    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) { scheduleFit(after: [0.3]) }
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        scheduleFit(after: [0.3])
+        scheduleMeasuringAhead()
+    }
 
-    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) { if !willDecelerate { scheduleFit(after: [0.3]) } }
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate: Bool) {
+        if !willDecelerate {
+            scheduleFit(after: [0.3])
+            scheduleMeasuringAhead()
+        }
+    }
 
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if table.layer.mask != nil { layoutRowsFade() }
         // Only the reader's own scrolling takes the list off the end. The list moves itself too, to the end, to a match and to the
         // reader's place after an older page, and none of that is the reader leaving.
         let userDriven = scrollView.isDragging || scrollView.isDecelerating
@@ -649,6 +706,9 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
         frame.size.height -= Self.gap
         return frame
     }
+
+    /// How many rows have a measured height, for tests.
+    var measuredRowCount: Int { heights.count }
 
     /// Every built row's frame, for tests.
     func builtFrames() -> [String: CGRect] {

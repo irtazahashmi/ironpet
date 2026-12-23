@@ -69,7 +69,7 @@ export default class extends Dashboard {
 }
 ```
 
-- `init(ctx, cx)` runs once each time the dashboard opens. `render(ctx)` returns the view from `this` and `ctx.data`, and runs again when you call `cx.notify()` and when the saved data changes. A data change keeps the fields and does not run `init` again.
+- `init(ctx, cx)` runs once each time the dashboard opens. `render(ctx)` returns the view from `this` and `ctx.data`, and runs again when you call `cx.notify()` and when the saved data changes. A data change keeps the fields and does not run `init` again. A `cx.notify()` that leaves the view as it was redraws nothing: the Mac window, the iPhone and a Mac that views the dashboard are told only when the view differs.
 - `cx.timer.every(ms, fn)` and `cx.timer.after(ms, fn)` run `fn(cx)`. The shortest interval is 1000 ms, and a smaller value is raised to it. A dashboard may have 50 timers.
 - `cx.spawn(async (cx) => { ... })` runs async work. Host calls such as `ironpet.run`, `ironpet.fetch` and `ironpet.inbox()` can be awaited inside it.
 - Click handlers receive `cx` too. Change fields, then call `cx.notify()`.
@@ -81,6 +81,12 @@ export default class extends Dashboard {
 Object dashboards (`export default { view, count }`) and plain functions keep working. They run again for each draw, so they cannot keep fields. The sidebar `count` is read from an object dashboard while it is closed. A class dashboard has no `count` yet.
 
 Layout follows CSS flexbox names and semantics, and more flexbox props (`shrink`, `basis`, `wrap`, `justify`, `align`, `gap`) will be added later under those names. `Row` and `Column` are the two directions of one flex container, so `grow` and `Spacer()` work along the main axis of both. A `Row` lays out like CSS flexbox. Children keep their natural width and sit from the leading edge. Pass `{ grow: true }` to a child's options (`Text`, `Markdown`, `Web`, `Card`, `Button`, `Chart`, `Table`, `Column`, `Row`) to give it an equal share of the leftover width. `Spacer()` pushes the children after it to the trailing edge. A `Stat` grows by default, so a row of stats is a row of equal columns, and `{ grow: false }` turns that off. When the children do not fit the width, the row stacks them vertically.
+
+Every component that takes options (so not `Heading`, `Divider` or `Spacer`) and every `List` item takes an optional `key`, a string or a number. When all the siblings in a list or a column have unique keys, a row keeps its state (a text field's text and focus) when items are inserted or removed above it. Without keys, or with a repeated key, the position is the identity, as before:
+
+```js
+List(todos.map(t => ({ key: t.id, title: t.title })))
+```
 
 `Markdown(text)` (or `Markdown({ text })`) draws formatted text the way chat draws a reply: headings, lists, code, tables and links. A link opens like a link in chat. An empty string draws nothing. Images and HTML in the text are not drawn.
 
@@ -124,7 +130,7 @@ A terminal needs the `terminal` capability, which is separate from `run`. It lis
 
 ### Text input
 
-`TextField({ placeholder, value, onChange, onSubmit })` and `Search({ placeholder, value, onChange, onSubmit })` take typed text. `Search` has a magnifying glass and a clear button. Both give the script the text as the person types and when they press Return:
+`TextField({ placeholder, value, lines, onChange, onSubmit })` and `Search({ placeholder, value, onChange, onSubmit })` take typed text. `Search` has a magnifying glass and a clear button. Both give the script the text as the person types and when they press Return. `lines` (1 to 20, `TextField` only) makes the field that many lines tall when empty, and it grows with the text. On the Mac, Return submits and Option-Return inserts a newline. On the iPhone, Return inserts a newline, so a multiline field submits only through a button. Without `lines` the field is one line:
 
 ```js
 export default class extends Dashboard {
@@ -178,6 +184,7 @@ export default class extends Dashboard {
 - A `Stepper` at `max` ignores +, and at `min` ignores -. The handler does not run. The script also ignores a value outside the limits, an option the `Picker` does not list, and a date that does not exist.
 - A `Slider` calls `onChange` as the person drags, so keep the handler cheap. A drag sends fewer requests than moves, and never an older value after a newer one.
 - A `value` the script passes replaces what the control shows. `DatePicker` shows the date you pass in `value`, and today when `value` is missing or not an ISO date.
+- A `Toggle` in a `Row` takes its natural width, so give a `Text` `{ grow: true }` beside it to push the toggle to the end. In a `Column` it fills the width.
 - Time of day, date ranges, colours and multiple choice are not available.
 - The iPhone draws the same controls natively and sends changes to the Mac the way it does for a text field. Without the Mac the saved view is read-only. A Mac or phone older than this release skips a control it does not know.
 
@@ -200,10 +207,23 @@ List(this.todos.map((t) => ({
 - An action without a `label` is skipped. An item with no `actions` behaves as before, and its `onClick` still runs on a click.
 - A Mac or phone older than this release ignores the actions and draws the row without them.
 
+A list item can also carry a check circle. It is drawn before the symbol and the title and takes taps on its own, so a tap on the circle runs the check's `onClick` and a tap on the title runs the item's `onClick`.
+
+```js
+List(this.todos.map((t) => ({
+  title: t.title,
+  check: { checked: t.done, onClick: (cx) => { t.done = true; cx.notify(); } },
+})))
+```
+
+- `check` takes `checked` (true draws `checkmark.circle.fill`) and `onClick`. A `check` that is not an object is ignored. Without `onClick` the circle shows its state and cannot be tapped.
+- After a tap the circle shows filled until the item changes or 5 seconds pass. A second tap while it is filled sends nothing, so a checked circle cannot be tapped to uncheck it.
+- A Mac or phone older than this release ignores `check` and draws the row without it.
+
 
 ### Images and progress
 
-`Image({ url, alt })` and `Image({ path, alt })` draw a picture. `Progress({ value, label })` draws a bar.
+`Image({ url, alt })` and `Image({ path, alt })` draw a picture. `Image({ symbol, tone })` draws an SF Symbol in a tone's colour. `Progress({ value, label })` draws a bar.
 
 ```js
 export default {
@@ -221,13 +241,52 @@ export default {
 - A `url` loads only from a host in the manifest's `network` capability, such as `"network": ["api.github.com"]`, once you have approved it. For any other host the dashboard makes no request and shows the `alt` text. A redirect to another host is not followed, and the `alt` text shows instead. Hosts are compared as written, so `api.github.com` does not cover `uploads.github.com`, and an address with a user name in it (`https://api.github.com@other.example/`) is refused.
 - A `path` is relative to the dashboard's own folder, `~/.ironpet/dashboards/<id>/`. A path that is absolute, starts with `~`, contains `..`, or reaches outside the folder through a link shows the `alt` text. Only picture files up to 20 MiB load.
 - The iPhone loads a `url` the same way. It cannot read a `path`, which is a file on the Mac, so it shows the `alt` text.
+- `symbol` is an SF Symbol name such as `dollarsign.circle`, made of letters, digits and dots. A name with anything else is ignored. `tone` (`good`, `warn`, `bad` or `info`) colours it, and without a tone it takes the text colour.
 - `alt` is the text for a picture that does not load, and the label VoiceOver reads.
 - `Progress({ value })` takes `value` from 0 to 1 and fills the bar that far. A number outside the range is cut to it. `Progress({})`, or a `value` that is not a number, draws an indeterminate bar. `label` is an optional line above the bar and `tone` (`good`, `warn`, `bad` or `info`) colours it.
 - A Mac or phone older than this release skips an `Image` or `Progress` it does not know.
 
+### Tooltips
+
+`Stat`, `Button`, `Text`, `Image`, each `List` item, each `Chart` point and each `Table` row take a `tooltip`. A string draws as text. A component draws with the same native components as the rest of the dashboard.
+
+```js
+export default {
+  view(ctx) {
+    const days = ["Mon", "Tue", "Wed", "Thu", "Fri"];
+    const cost = [412, 380, 629, 301, 455];
+    return Column([
+      Stat({ label: "Cost", value: "$629", tooltip: "Tue 15 Dec" }),
+      Chart({
+        kind: "bar",
+        title: "Cost per day",
+        points: cost.map((value, i) => ({
+          value,
+          label: days[i],
+          tooltip: Column([
+            Row([Image({ symbol: "dollarsign.circle", tone: "info" }), Text("$" + value, { tone: "good" })]),
+            Markdown("[Open the invoice](https://example.com/invoices/" + days[i] + ")"),
+            Button({ label: "Ask the pet", onClick: () => ironpet.prompt("Why was " + days[i] + " $" + cost[i] + "?") }),
+          ]),
+        })),
+      }),
+    ]);
+  },
+};
+```
+
+- On the Mac, resting the pointer on the element shows the tooltip. On a chart it shows for the bar or point under the pointer, and that bar stays at full colour while the others dim (a line gets a dot on the point). On the iPhone a long press shows the same content in a popover. A touch that moves before 0.4 seconds scrolls the page and shows nothing, and a long press does not also run the element's own `onClick`.
+- A text-only tooltip follows the pointer. A tooltip with a `Button` that has `onClick`, or a `Markdown` with a link, opens as a popover that the pointer can move into. Clicking the button runs its handler and closes the tooltip, and clicking a link opens it and closes the tooltip.
+- A tooltip may hold `Column`, `Row`, `Text`, `Markdown`, `Image`, `Stat`, `Button`, `Divider` and `Spacer`. The Mac drops anything else (inputs and form controls, `Web`, `Terminal`, `Sheet`, `List`, `Table`, `Chart`, `Card`) and any tooltip inside a tooltip. A tooltip with nothing left is not shown.
+- A chart's points can also be plain numbers. Give `Chart` a `tooltip: (index, value) => ...` function to build the tooltips from the values. A point's own `tooltip` wins over the function. When no `labels` are given, the points' `label` values are the labels.
+- A `Table` takes `tooltip: (rowIndex, row) => ...`. Tooltips are per row, not per cell.
+- The tooltips are part of the view the script returns, so they count towards its 512 KiB limit. A chart with many points and large tooltips can reach it.
+- VoiceOver reads the tooltip's text as the element's hint. A chart has one hint with every point's tooltip, not one element per bar.
+- A Mac or phone older than this release draws the element without its tooltip.
+
 ### Sheets and confirmation
 
-`Sheet({ title, open, onClose, children })` shows its children in a sheet over the dashboard while `open` is true, on the Mac and on the iPhone. Closing the sheet with Done, Escape or a swipe runs `onClose(cx)`. The sheet hides when the person closes it, but the script's state does not change by itself, so `onClose` is where a class dashboard clears the field that opened it:
+`Sheet({ title, open, onClose, children, footer })` shows its children in a sheet over the dashboard while `open` is true, on the Mac and on the iPhone. `footer` is a list of nodes, usually buttons, pinned to the bottom right below the scrolling children. The sheet has an x in its top right corner. Closing the sheet with the x, Escape or a swipe runs `onClose(cx)`. The sheet hides when the person closes it, but the script's state does not change by itself, so `onClose` is where a class dashboard clears the field that opened it:
 
 ```js
 export default class extends Dashboard {

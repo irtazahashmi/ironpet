@@ -10,11 +10,11 @@ final class PetController: NSObject {
     static let sleepAfter: TimeInterval = 10 * 60
     /// The agent this pet belongs to. Agent 1 keeps the saved position and sprite it always had.
     let agentID: String
-    private var originKey: String { agentID == AgentOwner.defaultID ? "petOrigin" : "petOrigin.\(agentID)" }
     /// The sprite sheet of a pet other than agent 1's. Agent 1's comes from `config.json`.
     private var spritePath: String?
 
     let panel: NSPanel
+    private var pointerBusyToken: NSObjectProtocol?
     private(set) var view: PetView
     private let store: SessionStore
     private let signals: SignalStore
@@ -51,6 +51,8 @@ final class PetController: NSObject {
     /// A voice conversation's mood, which wins over agents, alerts and nudges while it runs.
     var voiceMood: () -> PetMood? = { nil }
     var onChatToggle: (() -> Void)?
+    /// Anchor frame for opening the main window. Nil uses this pet's own panel frame; menu bar mode supplies the status item frame.
+    var windowAnchor: (() -> CGRect)?
     /// Called when the user clicks this pet, so the app can make its agent the active one.
     var onSelected: (() -> Void)?
     /// True while this pet's agent is the active one and more than one pet is on screen.
@@ -127,9 +129,8 @@ final class PetController: NSObject {
         self.spritePath = sprite
         let size = CGSize(width: Atlas.cell.width * Self.scale, height: Atlas.cell.height * Self.scale)
         let isDefault = agentID == AgentOwner.defaultID
-        let key = isDefault ? "petOrigin" : "petOrigin.\(agentID)"
         let view = PetView(atlas: isDefault ? Atlas.loadDefault() : Atlas.loadDefault(sprite: sprite), size: size)
-        let panel = NSPanel(contentRect: CGRect(origin: Self.savedOrigin(size: size, key: key, offsetX: offsetX), size: size),
+        let panel = NSPanel(contentRect: CGRect(origin: Self.savedOrigin(size: size, agentID: agentID, offsetX: offsetX), size: size),
                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
@@ -138,8 +139,13 @@ final class PetController: NSObject {
         panel.contentView = view
         self.view = view
         self.panel = panel
+        OwnWindowRegistry.shared.register(panel, name: "pet", role: .passThrough)
         super.init()
         syncKeepOnTop()
+        // The helper's own clicks go through the pet to the app below it (part AS): the panel ignores the mouse while they run.
+        pointerBusyToken = NotificationCenter.default.addObserver(forName: .desktopPointerBusyChanged, object: nil, queue: .main) { [weak self] note in
+            MainActor.assumeIsolated { if let self { Self.applyPointerBusy(note.object as? Bool == true, to: self.panel) } }
+        }
 
         view.onClick = { [weak self] in self?.handleClick() }
         view.onBadgeClick = { [weak self] in self?.handleBadgeClick() }
@@ -160,9 +166,23 @@ final class PetController: NSObject {
         ]
     }
 
+    /// The pet takes the mouse (it is clicked and dragged) except while the helper's own pointer events run.
+    static func applyPointerBusy(_ busy: Bool, to panel: NSPanel) {
+        if panel.ignoresMouseEvents != busy { panel.ignoresMouseEvents = busy }
+    }
+
     func show() {
         panel.orderFrontRegardless()
         refreshMood()
+    }
+
+    func hide() {
+        if zoomTimer != nil {
+            zoomTimer?.invalidate()
+            zoomTimer = nil
+            panel.setFrameOrigin(zoomHome)
+        }
+        panel.orderOut(nil)
     }
 
     func tick() {
@@ -279,6 +299,9 @@ final class PetController: NSObject {
         refreshMood()
     }
 
+    /// A short squash of the pet's view for desktop mode turning on or off. The window does not move (`DesktopPetReaction.movesPet`).
+    func squash() { view.squash() }
+
     func refreshMood() {
         if let desktop = DesktopPetReaction.mood(for: desktopPresence) {
             lastActivity = Date()
@@ -288,7 +311,7 @@ final class PetController: NSObject {
         }
         if let voice = voiceMood() {
             lastActivity = Date()
-            view.show(voice, badge: 0)
+            shown(voice, badge: 0)
             onRefresh?(view.mood)
             return
         }
@@ -359,7 +382,7 @@ final class PetController: NSObject {
             ?? IronPetSection.needingAttention(agents: agentList, alerts: alertList, tasks: taskList, agentsTracked: tracked)
         settings?.refresh()
         NSApp.activate()
-        window.show(near: panel.frame)
+        window.show(near: windowAnchor?() ?? panel.frame)
         refreshMood()
     }
 
@@ -502,7 +525,9 @@ final class PetController: NSObject {
         menu.addItem(.separator())
         extraMenuItems().forEach(menu.addItem)
         menu.addItem(.separator())
-        menu.addItem(NSMenuItem(title: "Quit ironpet", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
+        let quit = NSMenuItem(title: "Quit ironpet", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        ShortcutKeys.bind(quit, to: "app.quit")
+        menu.addItem(quit)
         return menu
     }
 
@@ -623,13 +648,29 @@ final class PetController: NSObject {
         view.run(direction: step > 0 ? 1 : -1)
     }
 
-    private func saveOrigin() {
-        UserDefaults.standard.set(NSStringFromPoint(panel.frame.origin), forKey: originKey)
+    func applySavedOrigin() {
+        let size = panel.frame.size
+        panel.setFrameOrigin(Self.savedOrigin(size: size, agentID: agentID, offsetX: 0))
     }
 
-    private static func savedOrigin(size: CGSize, key: String, offsetX: Double) -> CGPoint {
-        if let saved = UserDefaults.standard.string(forKey: key) {
-            let point = NSPointFromString(saved)
+    private func saveOrigin() {
+        let origin = Config.Point(x: Double(panel.frame.origin.x), y: Double(panel.frame.origin.y))
+        let isDefault = agentID == AgentOwner.defaultID
+        let id = agentID
+        ConfigStore.shared.update { config in
+            if isDefault {
+                config.pet.origin = origin
+            } else {
+                config.pet.agentOrigins[id] = origin
+            }
+        }
+    }
+
+    private static func savedOrigin(size: CGSize, agentID: String, offsetX: Double) -> CGPoint {
+        let pet = ConfigStore.shared.config.pet
+        let saved = agentID == AgentOwner.defaultID ? pet.origin : pet.agentOrigins[agentID]
+        if let saved, saved.isFinite {
+            let point = CGPoint(x: saved.x, y: saved.y)
             if NSScreen.screens.contains(where: { $0.visibleFrame.insetBy(dx: -size.width / 2, dy: -size.height / 2).contains(point) }) {
                 return point
             }

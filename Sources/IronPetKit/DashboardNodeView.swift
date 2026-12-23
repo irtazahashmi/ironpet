@@ -52,6 +52,19 @@ public extension EnvironmentValues {
     }
 }
 
+private struct DashboardLazyListsKey: EnvironmentKey {
+    static let defaultValue = false
+}
+
+public extension EnvironmentValues {
+    /// True inside a page's `ScrollView`: a `list` then builds only the rows in view. Elsewhere (a picture renderer, a measuring
+    /// host) a lazy stack has no viewport and sizes wrong, so a list stays eager.
+    var dashboardLazyLists: Bool {
+        get { self[DashboardLazyListsKey.self] }
+        set { self[DashboardLazyListsKey.self] = newValue }
+    }
+}
+
 private struct DashboardTerminalKey: EnvironmentKey {
     static let defaultValue: ((DashboardNode) -> AnyView)? = nil
 }
@@ -67,19 +80,33 @@ public extension EnvironmentValues {
 
 /// Draws a dashboard's view tree with native SwiftUI components. The Mac window and the iPhone app both use it, so a dashboard
 /// looks the same in both. `onAction` gets the id of the handler a click should run.
-public struct DashboardNodeView: View {
+public struct DashboardNodeView: View, Equatable {
     public let node: DashboardNode
     public let scale: CGFloat
+    /// True for the top-level view of a page inside a `ScrollView`: a `column` then builds its children when they scroll into view.
+    /// A nested column stays eager, because a lazy stack inside a non-lazy parent gains nothing.
+    public let lazyColumn: Bool
     public let onAction: (String) -> Void
+    @Environment(\.dashboardLazyLists) private var lazyLists
 
-    public init(node: DashboardNode, scale: CGFloat = 1, onAction: @escaping (String) -> Void) {
+    public init(node: DashboardNode, scale: CGFloat = 1, lazyColumn: Bool = false, onAction: @escaping (String) -> Void) {
         self.node = node
         self.scale = scale
+        self.lazyColumn = lazyColumn
         self.onAction = onAction
     }
 
+    /// Two views are equal when they draw the same node at the same scale. `onAction` is left out: it only forwards an id to the
+    /// host, so a new closure with the same node draws the same thing. SwiftUI skips the body of an unchanged subtree. A new stored
+    /// property that changes what is drawn must be compared here too.
+    public static func == (lhs: DashboardNodeView, rhs: DashboardNodeView) -> Bool {
+        lhs.scale == rhs.scale && lhs.lazyColumn == rhs.lazyColumn && lhs.node == rhs.node
+    }
+
     public var body: some View {
-        content.background(DashboardSheets(nodes: sheetParent ? kids : [], scale: scale, onAction: onAction))
+        content
+            .dashboardTooltip(DashboardTooltip.hostTypes.contains(node.type) ? node.tooltip?.node : nil, scale: scale, onAction: onAction)
+            .background(DashboardSheets(nodes: sheetParent ? kids : [], scale: scale, onAction: onAction))
     }
 
     private var sheetParent: Bool { node.type == "column" || node.type == "row" || node.type == "card" }
@@ -87,7 +114,7 @@ public struct DashboardNodeView: View {
     @ViewBuilder private var content: some View {
         switch node.type {
         case "column":
-            DashboardFlex(node: node, direction: .column, scale: scale, onAction: onAction)
+            DashboardFlex(node: node, direction: .column, scale: scale, lazy: lazyColumn, onAction: onAction)
         case "row":
             // Side by side when they fit, stacked when they do not (a phone).
             ViewThatFits(in: .horizontal) {
@@ -135,15 +162,27 @@ public struct DashboardNodeView: View {
 
     /// The children that draw in the page. A `sheet` child draws nothing there, so it takes no spacing; see `DashboardSheets`.
     private var children: some View {
-        ForEach(Array(kids.enumerated()).filter { $0.element.type != "sheet" }, id: \.offset) { _, child in
-            DashboardNodeView(node: child, scale: scale, onAction: onAction)
+        ForEach(DashboardNodeIDs.identified(kids) { $0.type != "sheet" }) { entry in
+            DashboardNodeView(node: entry.node, scale: scale, onAction: onAction).equatable()
         }
     }
 
     private func tap<V: View>(_ action: String?, _ content: V) -> some View {
         Group {
             if let action {
+                #if os(iOS)
+                // A tap gesture, not a `Button`: a `Button` also runs when the finger lifts after a sideways swipe or a scroll that
+                // started on it, because the gestures of the swipe row and the tooltip around it leave it uncancelled (#1131).
+                content.contentShape(Rectangle())
+                    .onTapGesture { onAction(action) }
+                    // One button element that contains the texts, as the `Button` had. The trait on the container alone keeps the
+                    // texts inside it as texts.
+                    .accessibilityElement(children: .contain)
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityAction { onAction(action) }
+                #else
                 Button { onAction(action) } label: { content.contentShape(Rectangle()) }.buttonStyle(.plain)
+                #endif
             } else {
                 content
             }
@@ -232,22 +271,46 @@ public struct DashboardNodeView: View {
         }
     }
 
+    /// One list row. A row with a `check` puts the circle before the tappable body, so the circle is its own tap target.
+    @ViewBuilder private func itemContent(_ item: DashboardNode) -> some View {
+        if let check = item.check {
+            HStack(alignment: .top, spacing: 8) {
+                DashboardItemCheckButton(item: item, check: check, scale: scale, onAction: onAction)
+                tap(item.action, itemBody(item).padding(.vertical, 8).padding(.trailing, 10))
+                    .dashboardTooltip(item.tooltip?.node, scale: scale, onAction: onAction)
+            }
+        } else {
+            tap(item.action, itemBody(item).padding(.vertical, 8).padding(.horizontal, 10))
+                .dashboardTooltip(item.tooltip?.node, scale: scale, onAction: onAction)
+        }
+    }
+
+    private func itemBody(_ item: DashboardNode) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            if let symbol = item.symbol { Image(systemName: symbol).font(.system(size: 13 * scale)).foregroundStyle(DashboardColors.tone(item.tone)).frame(width: 18 * scale) }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.text ?? "").font(.system(size: 13 * scale, weight: .medium))
+                if let caption = item.caption { Text(caption).font(.system(size: 11 * scale)).foregroundStyle(.secondary) }
+            }
+            Spacer(minLength: 6)
+            if let badge = item.badge { DashboardBadge(text: badge, tone: item.tone, scale: scale) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    @ViewBuilder private var listRows: some View {
+        ForEach(DashboardNodeIDs.identified(kids)) { entry in
+            if entry.index > 0 { Divider() }
+            itemRow(entry.node, itemContent(entry.node))
+        }
+    }
+
     private var list: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(kids.enumerated()), id: \.offset) { index, item in
-                if index > 0 { Divider() }
-                itemRow(item, tap(item.action, HStack(alignment: .top, spacing: 8) {
-                    if let symbol = item.symbol { Image(systemName: symbol).font(.system(size: 13 * scale)).foregroundStyle(DashboardColors.tone(item.tone)).frame(width: 18 * scale) }
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(item.text ?? "").font(.system(size: 13 * scale, weight: .medium))
-                        if let caption = item.caption { Text(caption).font(.system(size: 11 * scale)).foregroundStyle(.secondary) }
-                    }
-                    Spacer(minLength: 6)
-                    if let badge = item.badge { DashboardBadge(text: badge, tone: item.tone, scale: scale) }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.vertical, 8)
-                .padding(.horizontal, 10)))
+        Group {
+            if lazyLists {
+                LazyVStack(spacing: 0) { listRows }
+            } else {
+                VStack(spacing: 0) { listRows }
             }
         }
         .background(RoundedRectangle(cornerRadius: 10).fill(SharedTheme.card))
@@ -255,69 +318,91 @@ public struct DashboardNodeView: View {
     }
 
     private var table: some View {
-        let columns = node.columns ?? []
-        let rows = node.rows ?? []
-        return ScrollView(.horizontal, showsIndicators: false) {
-            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
-                if !columns.isEmpty {
-                    GridRow { ForEach(Array(columns.enumerated()), id: \.offset) { _, name in Text(name).font(.system(size: 11 * scale, weight: .semibold)).foregroundStyle(.secondary) } }
-                    Divider()
-                }
-                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
-                    GridRow { ForEach(Array(row.enumerated()), id: \.offset) { _, cell in Text(cell).font(.system(size: 12 * scale)) } }
-                }
-            }
-            .padding(10)
-        }
-        .background(RoundedRectangle(cornerRadius: 10).fill(SharedTheme.card))
+        DashboardTableNode(node: node, scale: scale, onAction: onAction)
     }
 
     private var chart: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            if let title = node.text { Text(title).font(.system(size: 12 * scale, weight: .semibold)) }
-            DashboardChartShape(points: node.points ?? [], bars: node.chart == "bar")
-                .frame(height: 90)
-                .foregroundStyle(DashboardColors.tone(node.tone ?? "info"))
-            if let labels = node.labels, !labels.isEmpty {
-                HStack { ForEach(Array(labels.enumerated()), id: \.offset) { _, label in Text(label).font(.system(size: 10 * scale)).foregroundStyle(.secondary).frame(maxWidth: .infinity) } }
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 10).fill(SharedTheme.card))
+        DashboardChartNode(node: node, scale: scale, onAction: onAction)
     }
 
     @ViewBuilder private var button: some View {
-        if let action = node.action {
-            Button { onAction(action) } label: {
-                HStack(spacing: 5) {
-                    if let symbol = node.symbol { Image(systemName: symbol) }
-                    Text(node.label ?? "")
-                }
-                .font(.system(size: 12 * scale))
-                .lineLimit(1)
-            }
-            .modifier(DashboardButtonStyle(tone: node.tone))
-        }
+        if let action = node.action { DashboardActionButton(node: node, action: action, scale: scale, onAction: onAction) }
     }
 }
 
-/// A button's look. Without a tone it is the system bordered button. With one, the label is in the tone's colour on a tinted fill,
-/// the same on the Mac and the iPhone, because macOS ignores `.tint` on `.bordered`.
+/// A `button` node. It is its own view so that it reads the tooltip gate of the element around it: a long press that opens the
+/// tooltip must not also press the button when the finger lifts.
+private struct DashboardActionButton: View {
+    let node: DashboardNode
+    let action: String
+    let scale: CGFloat
+    let onAction: (String) -> Void
+    @State private var clock = DashboardPressClock()
+    @Environment(\.dashboardTooltipOpen) private var tooltipOpen
+
+    var body: some View {
+        let _ = clock.open = tooltipOpen
+        Button {
+            if !clock.consumeLongPress() { onAction(action) }
+        } label: {
+            HStack(spacing: 5) {
+                if let symbol = node.symbol { Image(systemName: symbol) }
+                Text(node.label ?? "")
+            }
+            .font(.system(size: 12 * scale))
+            .lineLimit(1)
+        }
+        .modifier(DashboardButtonStyle(tone: node.tone, clock: clock))
+    }
+}
+
+/// The press of a `button` node on the iPhone. A hold of 0.4 s is a long press: it opens the tooltip of the element around the button
+/// (through `dashboardTooltipOpen`, because the long press recogniser of the tooltip gets no touches that a `Button` has taken) and
+/// the button does not run when the finger lifts. The Mac presses the button however long the click lasts.
+@MainActor
+final class DashboardPressClock {
+    var open: (() -> Void)?
+    private var task: Task<Void, Never>?
+    private(set) var longPressed = false
+
+    func began() {
+        #if os(iOS)
+        longPressed = false
+        guard let open else { return }
+        task?.cancel()
+        task = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 400_000_000)
+            guard !Task.isCancelled, let self else { return }
+            self.longPressed = true
+            open()
+        }
+        #endif
+    }
+
+    func ended() { task?.cancel() }
+
+    /// True once, for the lift that ends a long press.
+    func consumeLongPress() -> Bool {
+        defer { longPressed = false }
+        return longPressed
+    }
+}
+
+/// A button's look. Every button uses the same padding, corner radius and tinted fill, so a plain and a toned button in one row are
+/// the same height. Without a tone the label is the primary colour. The look is the same on the Mac and the iPhone, because macOS
+/// ignores `.tint` on `.bordered`.
 private struct DashboardButtonStyle: ViewModifier {
     let tone: String?
+    var clock: DashboardPressClock?
 
     @ViewBuilder func body(content: Content) -> some View {
-        if tone == nil {
-            content.buttonStyle(.bordered)
-        } else {
-            content.buttonStyle(DashboardToneButtonStyle(color: DashboardColors.tone(tone)))
-        }
+        content.buttonStyle(DashboardToneButtonStyle(color: tone == nil ? Color.primary : DashboardColors.tone(tone), clock: clock))
     }
 }
 
 private struct DashboardToneButtonStyle: ButtonStyle {
     let color: Color
+    var clock: DashboardPressClock?
     @Environment(\.isEnabled) private var isEnabled
 
     func makeBody(configuration: Configuration) -> some View {
@@ -328,11 +413,12 @@ private struct DashboardToneButtonStyle: ButtonStyle {
             .background(RoundedRectangle(cornerRadius: 7).fill(color.opacity(configuration.isPressed ? 0.3 : 0.15)))
             .opacity(isEnabled ? 1 : 0.5)
             .contentShape(RoundedRectangle(cornerRadius: 7))
+            .onChange(of: configuration.isPressed) { _, pressed in if pressed { clock?.began() } else { clock?.ended() } }
     }
 }
 
 /// A `sheet` node: its children in a sheet over the dashboard. The node exists only while the script says the sheet is open. Closing
-/// it with Done, Escape or a swipe sends the node's `action` (the script's `onClose`), and the script decides what the next view is.
+/// it with the x in its top right corner, Escape or a swipe sends the node's `action` (the script's `onClose`), and the script decides what the next view is.
 public struct DashboardSheet: View {
     let node: DashboardNode
     let scale: CGFloat
@@ -360,23 +446,37 @@ public struct DashboardSheet: View {
             HStack {
                 Text(node.text ?? "").font(.system(size: 15 * scale, weight: .semibold)).lineLimit(1)
                 Spacer(minLength: 8)
-                Button("Done") {
+                Button {
                     shown = false
                     if let action = node.action { onAction(action) }
+                } label: {
+                    Image(systemName: "xmark").font(.system(size: 13 * scale, weight: .semibold)).foregroundStyle(.secondary)
                 }
-                .keyboardShortcut(.defaultAction)
-                .accessibilityIdentifier("dashboard-sheet-done")
+                .buttonStyle(.borderless)
+                .keyboardShortcut(.cancelAction)
+                .accessibilityLabel("Close")
+                .accessibilityIdentifier("dashboard-sheet-close")
             }
             .padding(.horizontal, 16).padding(.vertical, 12)
             Divider()
             ScrollView {
                 VStack(alignment: .leading, spacing: 10) {
-                    ForEach(Array((node.children ?? []).enumerated()), id: \.offset) { _, child in
-                        DashboardNodeView(node: child, scale: scale, onAction: onAction)
+                    ForEach(DashboardNodeIDs.identified(node.children ?? [])) { entry in
+                        DashboardNodeView(node: entry.node, scale: scale, onAction: onAction).equatable()
                     }
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            if let footer = node.footer, !footer.isEmpty {
+                Divider()
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    ForEach(DashboardNodeIDs.identified(footer)) { entry in
+                        DashboardNodeView(node: entry.node, scale: scale, onAction: onAction).equatable()
+                    }
+                }
+                .padding(.horizontal, 16).padding(.vertical, 12)
             }
         }
         #if os(macOS)
@@ -393,8 +493,15 @@ struct DashboardImage: View {
     @Environment(\.dashboardLocalImage) private var local
 
     var body: some View {
-        content
-            .frame(maxWidth: .infinity, maxHeight: 280, alignment: .leading)
+        Group {
+            if let symbol = node.symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 22 * scale))
+                    .foregroundStyle(DashboardColors.tone(node.tone))
+            } else {
+                content.frame(maxWidth: .infinity, maxHeight: 280, alignment: .leading)
+            }
+        }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel(node.text ?? "Image")
             .accessibilityAddTraits(.isImage)
@@ -511,23 +618,30 @@ struct DashboardFlex: View {
     let node: DashboardNode
     let direction: Direction
     let scale: CGFloat
+    var lazy = false
     let onAction: (String) -> Void
 
-    var body: some View {
+    @ViewBuilder var body: some View {
         switch direction {
         case .row: HStack(alignment: .top, spacing: 10) { items }
-        case .column: VStack(alignment: .leading, spacing: 12) { items }
+        case .column:
+            if lazy {
+                LazyVStack(alignment: .leading, spacing: 12) { items }
+            } else {
+                VStack(alignment: .leading, spacing: 12) { items }
+            }
         }
     }
 
     private var items: some View {
         // A `sheet` is out of flow, like a CSS `position: fixed` box: no item, so no gap. `DashboardSheets` attaches it.
-        ForEach(Array((node.children ?? []).enumerated()).filter { $0.element.type != "sheet" }, id: \.offset) { _, child in
+        ForEach(DashboardNodeIDs.identified(node.children ?? []) { $0.type != "sheet" }) { entry in
+            let child = entry.node
             if child.type == "spacer" {
                 Spacer(minLength: 0)
             } else if grows(child) {
                 view(child).frame(maxWidth: direction == .row ? .infinity : nil, maxHeight: direction == .column ? .infinity : nil, alignment: .topLeading)
-            } else if direction == .row, child.type == "stat" || child.type == "button" {
+            } else if direction == .row, child.type == "stat" || child.type == "button" || child.type == "toggle" {
                 view(child).fixedSize(horizontal: true, vertical: false)
             } else if direction == .row, child.type == "textfield" || child.type == "search" {
                 // An input has a natural width of its own, like a CSS input. In a column it fills the width.
@@ -542,8 +656,8 @@ struct DashboardFlex: View {
         child.grow ?? (direction == .row && child.type == "stat")
     }
 
-    private func view(_ child: DashboardNode) -> DashboardNodeView {
-        DashboardNodeView(node: child, scale: scale, onAction: onAction)
+    private func view(_ child: DashboardNode) -> EquatableView<DashboardNodeView> {
+        DashboardNodeView(node: child, scale: scale, onAction: onAction).equatable()
     }
 }
 
@@ -554,8 +668,68 @@ struct DashboardSheets: View {
     let onAction: (String) -> Void
 
     var body: some View {
-        ForEach(Array(nodes.enumerated()).filter { $0.element.type == "sheet" }, id: \.offset) { _, child in
-            DashboardSheet(node: child, scale: scale, onAction: onAction)
+        ForEach(DashboardNodeIDs.identified(nodes) { $0.type == "sheet" }) { entry in
+            DashboardSheet(node: entry.node, scale: scale, onAction: onAction)
+        }
+    }
+}
+
+/// The optimistic state of a check circle. A tap fills it, because `onAction` gives no signal when the handler ends. It clears when the
+/// item node changes or `timeout` seconds pass, and a tap while it is filled sends nothing. The caller passes the time, so a test needs no clock.
+struct DashboardCheckState: Equatable {
+    static let timeout: TimeInterval = 5
+
+    private(set) var tappedAt: Date?
+
+    func filled(checked: Bool, now: Date) -> Bool {
+        checked || (tappedAt.map { now.timeIntervalSince($0) < Self.timeout } ?? false)
+    }
+
+    /// The handler id to send for a tap, or nil when the circle is filled or has no handler.
+    mutating func tap(checked: Bool, action: String?, now: Date) -> String? {
+        guard !filled(checked: checked, now: now), let action else { return nil }
+        tappedAt = now
+        return action
+    }
+
+    /// The item node changed: the next view shows the real state.
+    mutating func reset() { tappedAt = nil }
+}
+
+/// The check circle of a list item. Rows are keyed by index, so the state clears when the item node changes.
+struct DashboardItemCheckButton: View {
+    let item: DashboardNode
+    let check: DashboardItemCheck
+    let scale: CGFloat
+    let onAction: (String) -> Void
+
+    @State private var state = DashboardCheckState()
+
+    private var filled: Bool { state.filled(checked: check.checked, now: Date()) }
+
+    var body: some View {
+        Button {
+            if let action = state.tap(checked: check.checked, action: check.action, now: Date()) { onAction(action) }
+        } label: {
+            Image(systemName: filled ? "checkmark.circle.fill" : "circle")
+                .font(.system(size: 16 * scale))
+                .foregroundStyle(filled ? AnyShapeStyle(Color.accentColor) : AnyShapeStyle(.secondary))
+                .padding(.leading, 10).padding(.vertical, 8)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(check.action == nil)
+        #if os(macOS)
+        .help("Mark done")
+        #endif
+        .accessibilityLabel("Done")
+        .accessibilityIdentifier("dashboard-item-check")
+        .accessibilityAddTraits(filled ? .isSelected : [])
+        .onChange(of: item) { state.reset() }
+        .task(id: state.tappedAt) {
+            guard state.tappedAt != nil else { return }
+            try? await Task.sleep(nanoseconds: UInt64(DashboardCheckState.timeout * 1_000_000_000))
+            if !Task.isCancelled { state.reset() }
         }
     }
 }
@@ -585,12 +759,25 @@ public struct DashboardBadge: View {
 struct DashboardChartShape: Shape {
     let points: [Double]
     let bars: Bool
+    /// Draws only this point: its bar, or a dot on the line.
+    var only: Int?
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
         guard !points.isEmpty else { return path }
         let low = min(0, points.min() ?? 0), high = max(points.max() ?? 1, low + 1)
         func y(_ value: Double) -> CGFloat { rect.maxY - CGFloat((value - low) / (high - low)) * rect.height }
+        if let only {
+            guard points.indices.contains(only) else { return path }
+            if bars {
+                let slot = rect.width / CGFloat(points.count)
+                path.addRoundedRect(in: CGRect(x: rect.minX + slot * CGFloat(only) + slot * 0.15, y: min(y(points[only]), y(0)), width: slot * 0.7, height: abs(y(points[only]) - y(0))), cornerSize: CGSize(width: 2, height: 2))
+            } else {
+                let x = points.count > 1 ? rect.minX + rect.width / CGFloat(points.count - 1) * CGFloat(only) : rect.midX
+                path.addEllipse(in: CGRect(x: x - 4.5, y: y(points[only]) - 4.5, width: 9, height: 9))
+            }
+            return path
+        }
         if bars {
             let slot = rect.width / CGFloat(points.count)
             for (index, value) in points.enumerated() {

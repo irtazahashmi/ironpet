@@ -10,10 +10,11 @@ final class VoiceModelTests: XCTestCase {
     private var turns: [ACPTurn] = []
     private var deliver: [(AgentEvent) -> Void] = []
 
-    /// A models event caches the list in `UserDefaults`, which would leak into the next test's chat.
+    /// A models event caches the list in `ChatStateStore`, which would leak into the next test's chat.
     private func clearDefaults() {
         let id = ChatHarness().session.agent.id
         for key in ["cachedModels.\(id)", "chatModel.\(id)", "chatVoiceModel.\(id)"] { UserDefaults.standard.removeObject(forKey: key) }
+        try? ChatStateStore.shared?.saveCachedModels([], for: id)
     }
 
     override func setUp() async throws {

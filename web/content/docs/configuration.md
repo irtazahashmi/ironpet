@@ -7,6 +7,8 @@ order: 17
 
 Most settings are in the Settings window (<kbd>⌘,</kbd> or right-click your pet → Settings…), where you can rename the pet, pick another from the pet gallery, change or turn off shortcuts, tune reminders and turn integrations on. Everything is stored in `~/.ironpet/config.json`, which you can also edit by hand or keep in your dotfiles. Changes apply within a couple of seconds.
 
+Chat agents can also read and change settings live through ironpet's MCP tools (`settings_list`, `settings_get`, `settings_set`) and manage known meeting speakers (`settings_speakers_list`, `settings_speakers_rename`, `settings_speakers_forget`). Secrets and voiceprint data are never returned, and sensitive changes (forgetting a voice, turning on capture/control/network switches, or weakening privacy guards) ask for your approval in a bubble first.
+
 List only the keys you want to change. Anything missing uses the default.
 
 ## Defaults
@@ -33,7 +35,8 @@ List only the keys you want to change. Anything missing uses the default.
   "tasks": { "meetingSuggestions": true, "meetingSuggestionBubbles": true, "inboxScan": false, "inboxScanMinutes": 30, "inboxScanScreen": false, "inboxScanBubbles": true, "inboxReview": false, "inboxReviewMinutes": 60 },
   "jobs": { "maxRunning": 3, "permissionTimeoutMinutes": 10, "turnTimeoutMinutes": 60, "retentionDays": 30 },
   "welcomeBack": { "enabled": true },
-  "window": { "autoHide": false, "keepOnTop": true, "appearance": "system", "textSize": "medium" },
+  "window": { "autoHide": false, "keepOnTop": true, "showPet": true, "appearance": "system", "textSize": "medium", "sidebarCollapsed": false },
+  "onboardingDone": false,
   "integrations": { "trackAgents": true, "shareMCPSignIns": false },
   "voice": { "enabled": false, "baseUrl": "http://localhost:8000/v1", "model": "mlx-community/parakeet-tdt-0.6b-v3", "holdToTalk": true, "provider": "server", "removeFillerWords": true },
   "speech": { "model": "mlx-community/Kokoro-82M-bf16", "voice": "am_puck", "speed": 1.0 },
@@ -42,7 +45,7 @@ List only the keys you want to change. Anything missing uses the default.
   "telegram": { "enabled": false, "allowedUsers": [] },
   "screenCapture": { "enabled": false, "ocr": false, "retentionDays": 30, "excludedApps": [] },
   "review": { "enabled": true, "weekday": 6, "hour": 16, "minute": 0, "projectRules": [] },
-  "desktopControl": { "enabled": false, "actWhileTalking": true, "speech": { "provider": "onDevice" }, "agentEndPauseSeconds": 0.9, "agentProvider": "anthropic", "agentModel": "" },
+  "desktopControl": { "enabled": false, "speech": { "provider": "onDevice" }, "agentEndPauseSeconds": 1.1, "agentProvider": "anthropic", "agentModel": "", "companion": "flame", "flameHome": { "displayID": "<display UUID>", "x": 0.9, "y": 0.2 }, "stopWords": ["stop", "cancel", "abort", "halt", "nevermind", "never mind", "forget it"], "waitWords": ["wait", "pause", "hold on", "hang on", "hold up", "one second", "one sec"], "agentEffort": "low", "agentEffortMax": "high", "wakeWord": false },
   "memory": { "reflect": true, "learnFromMeetings": true, "reflectAgent": null, "reflectModel": null, "digestMinutes": 60, "learnFromScreen": false, "maxClaimsPerEntity": 30, "reflectMaxNotes": 8, "reflectMaxInputChars": 24000, "reflectTimeoutSeconds": 180, "recallBytesMe": 4000, "recallBytesProject": 6000, "recallBytesPeople": 2000, "autoRecall": true, "autoRecallTokens": 400, "noteMaxLength": 240 },
   "replyDraft": { "agent": null, "model": null, "myNames": [] },
   "remote": { "enabled": false, "port": 47380, "address": "", "machineName": "" },
@@ -63,7 +66,7 @@ If the file doesn't parse, ironpet uses the defaults and shows the error at the 
 
 ## Shortcuts
 
-Shortcuts (`hotkeys`) combine `cmd`, `opt`, `ctrl` and `shift` with a letter, digit, punctuation key, `space`, `return`, `tab`, `escape`, an arrow, `f1` to `f12`, or one of the ISO and JIS keys `section` (§), `yen`, `underscore`, `keypad-comma`, `eisu` and `kana`. Each needs at least one of `cmd`, `opt` or `ctrl`; function keys and `section` can stand alone. An empty string turns a shortcut off.
+Change shortcuts in **Settings → Keyboard shortcuts**; see [Using ironpet](/docs/using-ironpet/#keyboard-shortcuts). The ten global shortcuts (`hotkeys`) combine `cmd`, `opt`, `ctrl` and `shift` with a letter, digit, punctuation key, `space`, `return`, `tab`, `escape`, an arrow, `f1` to `f12`, or one of the ISO and JIS keys `section` (§), `yen`, `underscore`, `keypad-comma`, `eisu` and `kana`. Each needs at least one of `cmd`, `opt` or `ctrl`; function keys and `section` can stand alone. An empty string turns a shortcut off.
 
 | Key | Default | Does |
 | --- | --- | --- |
@@ -76,6 +79,22 @@ Shortcuts (`hotkeys`) combine `cmd`, `opt`, `ctrl` and `shift` with a letter, di
 | `replyDraft` | `ctrl+opt+r` | Reads the conversation in the front window and writes a reply into the focused message field, or rewrites the selection. Empty turns it off. Needs Accessibility, not the screen capture switch. See [Fill this field](/docs/using-ironpet/#fill-this-field) |
 | `meeting` | none | Starts or stops a meeting transcript. Only while meeting transcripts are on. See [Meetings](/docs/meetings/) |
 | `copyVersion` | none | Copies the app version and commit to the clipboard |
+
+Every other shortcut is in `shortcuts`, an object from a shortcut id to its keys. It holds only the shortcuts you changed, so it is empty by default. An empty string turns that shortcut off. An id that is not a shortcut, or keys that cannot be read, are dropped when the file loads. The ids are the ones in the Keyboard shortcuts page:
+
+| Id | Default | Does |
+| --- | --- | --- |
+| `listening.stopVoiceNote`, `listening.cancelVoiceNote`, `listening.cancelSpokenMessage`, `listening.stopDesktopAgent`, `listening.cancelReplyDraft` | `return`, `escape`, `escape`, `escape`, `escape` | Keys held only while ironpet records or drafts. A voice note held with the voice shortcut also takes them with its modifiers |
+| `app.settings`, `app.quit`, `app.close`, `app.newChat` | `cmd+,`, `cmd+q`, `cmd+w`, `cmd+n` | Menu shortcuts in every ironpet window |
+| `app.textBigger`, `app.textSmaller`, `app.textActualSize` | `cmd+=` (shown as ⌘+), `cmd+-`, `cmd+0` | The View menu. The bigger key also works without Shift in the ironpet window |
+| `app.undo`, `app.redo`, `app.cut`, `app.copy`, `app.paste`, `app.pasteMatchStyle`, `app.selectAll` | `cmd+z`, `cmd+shift+z`, `cmd+x`, `cmd+c`, `cmd+v`, `cmd+opt+shift+v`, `cmd+a` | The Edit menu. `app.paste` also attaches an image or a long text in the chat |
+| `window.actionPicker` | `cmd+shift+p` | Opens the action picker in the ironpet window |
+| `window.sidebarRow` | `cmd` | Modifiers only. With a digit from 1 to 9 they open that sidebar row, so `ctrl+opt` gives ⌃⌥1 to ⌃⌥9 |
+| `window.toggleSidebar` | `cmd+ctrl+s` | Collapses or expands the sidebar |
+| `chat.find`, `chat.allow`, `chat.previousQuestion`, `chat.nextQuestion`, `chat.stopOrClose` | `cmd+f`, `cmd+return`, `left`, `right`, `escape` | Chat |
+| `memory.search`, `memory.back`, `dashboard.back`, `editors.save` | `cmd+f`, `cmd+[`, `cmd+[`, `cmd+return` | Memory, dashboards and the editors for notes, pages and messages |
+
+A shortcut can use a key another scope uses, but not one in an overlapping scope. The scopes are Anywhere, While listening, Any IronPet window, Main window, Chat, Memory, Dashboard and Editors. Chat, Memory and Dashboard do not overlap each other, and Editors overlaps only the main window and Any IronPet window. Bare keys work only for Return, Esc, Tab and the arrows, and not in Anywhere rows.
 
 ## Chat
 
@@ -92,6 +111,11 @@ Shortcuts (`hotkeys`) combine `cmd`, `opt`, `ctrl` and `shift` with a letter, di
 - **Text size** (`window.textSize`) is `"small"`, `"medium"` (default), `"large"` or `"extraLarge"`. It scales text across the ironpet window (Chat and every sidebar section). Unknown values fall back to `"medium"`. Set it in **Settings → General → App**, or use the **View** menu (**Make Text Bigger** <kbd>⌘+</kbd>, or <kbd>⌘=</kbd> in the ironpet window; **Make Text Smaller** <kbd>⌘-</kbd>; **Actual Size** <kbd>⌘0</kbd>).
 - **Window auto-hide** (`window.autoHide`, off by default) hides the ironpet window on every section when another app becomes active, and shows it again, on the same section and at the same place, when ironpet is activated (pet click, shortcut, menu bar item). A window you closed with <kbd>Esc</kbd> or the close button stays closed. It doesn't hide while an ironpet sheet, alert or open panel is up, a file drag is over the chat, a screen capture is running, or a voice note is being recorded or transcribed. The voice shortcut shows a hidden window as before. A running chat turn carries on while the window is hidden. Settings → General → "Auto-hide chat when not in focus" sets it, and a change applies at once.
 - **Keep on top** (`window.keepOnTop`, on by default) keeps the pet and its speech bubbles above other apps' windows and on every Space, full-screen apps included. Off, the pet is a normal window: other apps can cover it and it stays on its own Space. It is independent of auto-hide, and the chat window is always a normal window. The meeting recording panel, the voice pill and the dictation indicator keep floating either way. Settings → General → "Keep pet always on top" sets it, and a change applies at once.
+- **Show pet on screen** (`window.showPet`, on by default) controls whether the floating pet window(s) and Dock icon are shown. Turning it off enters **menu bar mode**: every pet window and the Dock icon hide, and ironpet shows a monochrome template icon in the macOS menu bar with state and attention count. Left-clicking the icon opens Chat; right-clicking opens a menu with Inbox, Agents, Alerts, Dashboards, screen capture, contextual controls, extra enabled agents, **Show pet on screen**, Settings, and Quit. Speech bubbles, approvals, alerts, the meeting panel, and the ironpet window anchor beneath the menu bar icon while the pet is hidden. Turning it back on restores every pet at its last saved position and brings back the Dock icon. Settings → General → "Show pet on screen" (or the pet / menu bar menu) sets it, and a change applies at once.
+- **Pet position** (`pet.origin` and `pet.agentOrigins`) stores the screen coordinates of the default pet and additional agent pets when you drag them.
+- **Sidebar collapsed** (`window.sidebarCollapsed`, off by default) and **Onboarding done** (`onboardingDone`, off by default) record sidebar collapse state and whether first-run onboarding finished.
+- **Pet position** (`pet.origin` and `pet.agentOrigins`) stores the screen coordinates of the default pet and additional agent pets when you drag them.
+- **Sidebar collapsed** (`window.sidebarCollapsed`, off by default) and **Onboarding done** (`onboardingDone`, off by default) record sidebar collapse state and whether first-run onboarding finished.
 
 ## Opening sessions
 
@@ -157,7 +181,7 @@ Pair, revoke and remove devices in Settings → Devices, including another Mac (
 ## Voice, screen and meetings
 
 - **Voice** (`voice`) is covered in [Voice notes](/docs/voice/#voice-notes), **speech** (`speech`, including `speech.voice` and `speech.speed`) in [Spoken replies](/docs/voice/#spoken-replies), and **spoken messages** (`voiceMode`, `hotkeys.voiceMode`) in [Talking to the chat](/docs/voice/#talking-to-the-chat). The API key is not in this file; it's stored in the Keychain. Older `speech.speakReplies`, `speech.enabled` and `voiceMode.enabled` keys are ignored.
-- **Screen capture** (`screenCapture`) and **desktop control** (`desktopControl`) are covered in [Screen help](/docs/screen/) and [Desktop control](/docs/desktop/). Both are off by default.
+- **Screen capture** (`screenCapture`) and **desktop control** (`desktopControl`) are covered in [Screen help](/docs/screen/) and [Desktop control](/docs/desktop/). Both are off by default. `desktopControl.flameHome` is where you dragged the flame to rest: a display UUID and the flame's centre as fractions of that display's visible frame. Leave it out, or use **Reset flame position** in Settings, to rest beside the pet. `desktopControl.saveFramesFolder` is a folder where the helper saves each picture it sends to its model, with a JSON of its facts, for troubleshooting. Empty (the default) is off, and the environment variable `IRONPET_SAVE_FRAMES` wins when it is set. The pictures show your screen, so turn it off and delete the folder when you are done. `desktopControl.stopWords` and `desktopControl.waitWords` are the words that stop and pause a running helper task when a sentence starts with one. A missing key keeps the defaults shown above, and an empty list (`[]`) turns that interrupt off. Entries are lowercase words or phrases of up to four words and 30 characters, up to 20 per list; a word in both lists counts as a stop word. Edit them in Settings under Desktop agent, "Talking to the helper". `desktopControl.agentEffort` (`low`, `medium` or `high`, default `low`) is the effort the helper's model starts each request at, and `desktopControl.agentEffortMax` (default `high`) is the highest level the model may set for itself with `set_effort`. A start above the maximum is held to it, and lowering the maximum lowers the start with it. Both are the two pickers "Effort at start" and "Highest effort" in Settings under Desktop agent.
 - **Weekly review** (`review`) is covered in [Weekly review](/docs/weekly-review/). `weekday` counts from 1 for Sunday to 7 for Saturday, so the default 6 is Friday. `projectRules` is a list of `{ "pattern": "github.com/acme/*", "project": "Acme" }`. The review runs only while screen capture is on.
 - **Meetings** (`meetings`, `hotkeys.meeting`) are covered in [Meetings](/docs/meetings/#settings). `meetings.ignoredMicApps` (empty by default) lists apps whose microphone use is never a call; it also stops them holding back spoken replies, and works with meetings off.
 

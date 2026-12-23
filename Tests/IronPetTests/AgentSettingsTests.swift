@@ -16,9 +16,7 @@ final class AgentSettingsTests: XCTestCase {
     override func tearDown() async throws { try? FileManager.default.removeItem(at: directory) }
 
     func testSettingsShowAgentOneAndWriteIt() async throws {
-        let suite = "ironpet-agent-settings-\(UUID().uuidString)"
-        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
-        defer { defaults.removePersistentDomain(forName: suite) }
+        let defaults = makeTestDefaults("ironpet-agent-settings").defaults
         defaults.set("claude", forKey: ChatAgentPreference.key)
         defaults.set("opus", forKey: "chatModel.claude")
 

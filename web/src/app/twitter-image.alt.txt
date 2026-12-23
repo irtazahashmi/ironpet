@@ -1,1 +1,1 @@
-ironpet: a pet that lives on your device and looks after the rest
+ironpet: run your coding agents from Mac, iPhone, and Apple Watch

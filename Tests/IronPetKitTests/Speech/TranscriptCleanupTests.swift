@@ -153,4 +153,16 @@ final class TranscriptCleanupTests: XCTestCase {
         XCTAssertTrue(old.removeFillerWords, "a stored value from before the setting keeps the default")
         XCTAssertFalse(old.spokenReplies)
     }
+
+    func testHasWordsIsFalseForSoundsOnly() {
+        for text in ["", " ", ".", "um", "Um.", "uh, um", "ähm", "euh", "eee", "hmm"] {
+            XCTAssertFalse(TranscriptCleanup.hasWords(text), "\"\(text)\" has no real word")
+        }
+    }
+
+    func testHasWordsIsTrueForRealWords() {
+        for text in ["stop", "the the", "um the", "uh-huh", "Okay", "Ähm, warte", "7"] {
+            XCTAssertTrue(TranscriptCleanup.hasWords(text), "\"\(text)\" has a real word")
+        }
+    }
 }

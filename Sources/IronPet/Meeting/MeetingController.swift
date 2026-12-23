@@ -102,6 +102,8 @@ final class MeetingController: ObservableObject {
     private var processingHere = true
     /// The panel appears and disappears with the phase.
     var onSummaryReady: ((URL) -> Void)?
+    /// Called after the user named a speaker in this meeting, with the trimmed name and the meeting's folder.
+    var onSpeakerNamed: ((_ name: String, _ folder: URL) -> Void)?
     var onOpenInChat: (([URL]) -> Void)?
     /// Opens a meeting file. Tests replace it.
     var openFile: (URL) -> Void = { MeetingFileOpener.open($0) }
@@ -170,9 +172,14 @@ final class MeetingController: ObservableObject {
     }
 
     /// For the preview renderer: the bubble of a running recording, with nothing captured.
-    func loadPreviewRecording(folder: URL, appName: String) {
+    func loadPreviewRecording(folder: URL, appName: String, lines: [MeetingLine] = [], waiting: Bool = false) {
         self.folder = folder
         self.appName = appName
+        self.lines = lines
+        if waiting {
+            let chunk = ChunkInfo(track: .them, index: 0, url: folder, offset: 0, duration: 30, silent: false)
+            jobs = [MeetingJob(chunk: chunk, state: .waiting(attempts: 0, lastError: nil, notBefore: .distantFuture))]
+        }
         startedAt = Date().addingTimeInterval(-754)
         setPhase(.recording)
     }
@@ -455,6 +462,41 @@ final class MeetingController: ObservableObject {
         if alert.runModal() == .alertFirstButtonReturn { discard() }
     }
 
+    /// What the close button's alert does for each button.
+    enum EndChoice: Equatable { case save, continueRecording, discard }
+
+    /// Maps an alert response to the button. Buttons are added in the order Save, Continue Recording, Discard.
+    static func endChoice(for response: NSApplication.ModalResponse) -> EndChoice {
+        switch response {
+        case .alertFirstButtonReturn: return .save
+        case .alertThirdButtonReturn: return .discard
+        default: return .continueRecording
+        }
+    }
+
+    /// The recording bubble's close button: asks whether to save, keep recording or discard.
+    func confirmEnd() {
+        guard phase == .recording else { return }
+        let alert = NSAlert()
+        alert.messageText = "End this recording?"
+        alert.informativeText = "Save keeps the transcript and notes. Discard deletes the recording and everything transcribed so far."
+        if let icon = NSImage(systemSymbolName: "record.circle.fill", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 40, weight: .regular)
+                .applying(.init(paletteColors: [.systemRed]))) {
+            alert.icon = icon
+        }
+        alert.addButton(withTitle: "Save")
+        let keep = alert.addButton(withTitle: "Continue Recording")
+        keep.keyEquivalent = "\u{1b}"
+        let discardButton = alert.addButton(withTitle: "Discard")
+        discardButton.hasDestructiveAction = true
+        switch Self.endChoice(for: alert.runModal()) {
+        case .save: stop()
+        case .continueRecording: break
+        case .discard: discard()
+        }
+    }
+
     /// For quitting the app mid-meeting: writes the audio captured so far, and marks what was not yet transcribed.
     func prepareForQuit() {
         guard phase == .recording || phase == .finishing else { return }
@@ -615,9 +657,9 @@ final class MeetingController: ObservableObject {
         }
         let text = MeetingTranscript.render(startedAt: startedAt, appName: appName, lines: lines, missed: missed)
         do {
-            try text.write(to: folder.appendingPathComponent("transcript.md"), atomically: true, encoding: .utf8)
+            try MeetingStore.writeTranscript(text, in: folder, date: startedAt, isRoom: isRoom)
         } catch {
-            NSLog("ironpet: could not write transcript.md: \(error)")
+            NSLog("ironpet: could not write transcript: \(error)")
         }
     }
 
@@ -661,6 +703,7 @@ final class MeetingController: ObservableObject {
     func nameSpeaker(_ id: Int, as name: String) {
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, let speaker = speakerTable.speaker(id) else { return }
+        let oldLabel = speaker.displayName
         speakerTable.setName(id, name)
         if recogniseSpeakers(), !speaker.mixed {
             // A person split into two voices still counts the meeting once.
@@ -671,9 +714,17 @@ final class MeetingController: ObservableObject {
         }
         refreshSpeakerNames()
         writeTranscript()
+        if let folder, oldLabel != name {
+            let summaryURL = folder.appendingPathComponent("summary.md")
+            if let text = try? String(contentsOf: summaryURL, encoding: .utf8) {
+                let rewritten = SpeakerRename.renameNames(in: text, from: oldLabel, to: name)
+                if rewritten != text { try? rewritten.write(to: summaryURL, atomically: true, encoding: .utf8) }
+            }
+        }
         namesChangedSinceSummary = true
         objectWillChange.send()
         didChange()
+        if let folder { onSpeakerNamed?(name, folder) }
     }
 
     /// The naming flow offers "Regenerate summary" once a name was given after the summary was written (or without one).
@@ -786,9 +837,13 @@ final class MeetingController: ObservableObject {
                 // A room meeting's answer ends with a suggested title and speaker names, which go to suggestions.json.
                 let parsed = isRoom ? MeetingSuggestions.parse(text) : (summary: text, suggestions: MeetingSuggestions())
                 let body = parsed.summary.isEmpty ? text : parsed.summary
-                try (body + "\n").write(to: url, atomically: true, encoding: .utf8)
+                if let folder {
+                    try MeetingStore.writeSummary(body + "\n", in: folder, date: startedAt)
+                } else {
+                    try (body + "\n").write(to: url, atomically: true, encoding: .utf8)
+                }
                 if isRoom, let folder {
-                    let transcript = (try? String(contentsOf: folder.appendingPathComponent("transcript.md"), encoding: .utf8)) ?? ""
+                    let transcript = MeetingStore.readTranscript(folder) ?? ""
                     parsed.suggestions.limited(toTranscript: transcript).save(to: folder)
                 }
                 summary = .ready(url)

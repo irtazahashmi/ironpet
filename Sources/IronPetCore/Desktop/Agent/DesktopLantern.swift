@@ -1,7 +1,6 @@
 import Foundation
 
-/// What the desktop agent looks like to the user right now. One value per state of the "Lantern" look: the pet, the lantern's flame
-/// and the capsule all follow it.
+/// What the desktop agent looks like to the user right now. The pet and the helper's avatar both follow it.
 package enum DesktopPresence: String, CaseIterable, Equatable {
     case idle, activated, listening, gotIt, onTheWay, clicking, typing, dragging, correction, changingCourse, paused, asking, finished, anythingElse, failed
 
@@ -16,66 +15,35 @@ package enum DesktopPresence: String, CaseIterable, Equatable {
     }
 }
 
-/// The lantern's flame. `height` is 0 to 1.
-package struct DesktopFlame: Equatable {
-    package enum Mode: Equatable {
-        /// No lantern at all.
-        case hidden
-        /// Unlit: failed.
-        case out
-        /// Burns low: the microphone is open and nobody speaks.
-        case low
-        /// Follows the voice.
-        case follow
-        /// Stands still, at "Got it".
-        case still
-        /// Burns evenly while the agent works.
-        case steady
-        /// The blue pilot light of a pause.
-        case blue
-        /// Jumps once: finished.
-        case jump
-    }
-
-    package var mode: Mode
-    package var height: Double
-
-    package init(_ mode: Mode, height: Double = 0.5) {
-        self.mode = mode
-        self.height = height
-    }
-}
-
 package enum DesktopLantern {
-    /// The flame for a state. `micOpen` and `level` (0 to 1, already smoothed) say whether the user can be heard and how loud.
-    package static func flame(presence: DesktopPresence, micOpen: Bool, level: Double) -> DesktopFlame {
-        let speaking = micOpen && level > 0.08
-        switch presence {
-        case .idle: return DesktopFlame(.hidden, height: 0)
-        case .failed: return DesktopFlame(.out, height: 0)
-        case .paused: return DesktopFlame(.blue, height: 0.35)
-        case .finished: return DesktopFlame(.jump, height: 0.8)
-        case .gotIt: return DesktopFlame(.still, height: 0.5)
-        case .listening: return DesktopFlame(.follow, height: max(0.2, min(1, level)))
-        case .activated: return DesktopFlame(.steady, height: 0.4)
-        case .anythingElse, .asking, .onTheWay, .clicking, .typing, .dragging, .correction, .changingCourse:
-            if speaking { return DesktopFlame(.follow, height: min(1, level)) }
-            return micOpen ? DesktopFlame(.low, height: 0.22) : DesktopFlame(.steady, height: 0.55)
-        }
-    }
-
-    /// Microphone loudness (RMS of a chunk, 0 to 1) as a 0 to 1 flame level. Quiet rooms read 0, normal speech about 0.5 to 0.8.
+    /// Microphone loudness (RMS of a chunk, 0 to 1) as a 0 to 1 level. Quiet rooms read 0, normal speech about 0.5 to 0.8.
     package static func level(rms: Float) -> Double {
         let floor: Float = 0.012
         guard rms > floor else { return 0 }
-        // Decibels against a loud-speech ceiling, so the flame moves with perceived loudness and not with raw amplitude.
+        // Decibels against a loud-speech ceiling, so the ring moves with perceived loudness and not with raw amplitude.
         let db = 20 * log10(Double(rms))
         let low = 20 * log10(Double(floor)), high = -12.0
         return max(0, min(1, (db - low) / (high - low)))
     }
 }
 
-/// Smooths the level so the flame rises quickly and falls slowly. Time is the audio time of the chunks, so a test drives it.
+/// How long the avatar holds the look of a request's end before it goes back to listening, or to the pet.
+package enum DesktopAvatarHold {
+    package static let done = 1.4
+    package static let stopped = 1.0
+
+    /// Seconds the end of a request shows. A failure stays as long as its card.
+    package static func seconds(_ result: DesktopAvatarLook.Result) -> Double {
+        switch result {
+        case .done: return done
+        case .stopped: return stopped
+        case .failed: return DesktopCard.failureSeconds
+        case .handedOver: return 0
+        }
+    }
+}
+
+/// Smooths the level so the ring rises quickly and falls slowly. Time is the audio time of the chunks, so a test drives it.
 package struct DesktopLevelSmoother {
     package private(set) var value: Double = 0
 
@@ -124,7 +92,7 @@ package struct DesktopMotionPlan: Equatable {
         DesktopMotionPlan(flies: !reduceMotion, flickers: !reduceMotion, fades: true)
     }
 
-    /// Seconds the flame takes to fly `distance` points. Zero with Reduce Motion. Never waited for: the action runs meanwhile.
+    /// Seconds the companion takes to fly `distance` points. Zero with Reduce Motion. Never waited for: the action runs meanwhile.
     package func flight(distance: Double) -> Double {
         guard flies else { return 0 }
         return min(0.45, max(0.18, 0.18 + distance / 2400))
@@ -132,11 +100,12 @@ package struct DesktopMotionPlan: Equatable {
 }
 
 extension DesktopPresence {
-    /// The pill's own modes, as the Mac controller keeps them.
+    /// The controller's own modes, as the Mac controller keeps them.
     package enum Mode: Equatable { case listening, working, paused, asking, finished, failed }
 
     /// The presence for the controller's state. `step` is what the agent reported while it works.
-    package static func derive(mode: Mode, starting: Bool, gotIt: Bool, step: DesktopPresence?, micOpen: Bool) -> DesktopPresence {
+    /// `playingDone` keeps the Done look for a moment after a request, before an open microphone shows the Listening look.
+    package static func derive(mode: Mode, starting: Bool, gotIt: Bool, step: DesktopPresence?, micOpen: Bool, playingDone: Bool = false) -> DesktopPresence {
         switch mode {
         case .listening: return .listening
         case .working:
@@ -145,7 +114,7 @@ extension DesktopPresence {
             return step ?? .onTheWay
         case .paused: return .paused
         case .asking: return .asking
-        case .finished: return micOpen ? .anythingElse : .finished
+        case .finished: return micOpen && !playingDone ? .anythingElse : .finished
         case .failed: return .failed
         }
     }

@@ -1,3 +1,5 @@
+import AppKit
+import SwiftUI
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
@@ -348,8 +350,30 @@ final class BackgroundWorkTests: XCTestCase {
         XCTAssertEqual(session.background.items.count, 1)
     }
 
+    /// The anchor view is an unflipped `NSView`, so its `.maxY` edge is the top and the list opens above the pill. Where the arrow really lands
+    /// needs a look in the running app.
     func testThePopoverOpensAboveThePill() {
-        XCTAssertEqual(BackgroundCapsuleButton.arrowEdge, .top)
+        XCTAssertEqual(BackgroundCapsuleButton.preferredEdge, .maxY)
+    }
+
+    /// A dismissal by the system (a click outside, Escape) must turn `open` off, so the chevron turns back and `closeBackground()` runs.
+    func testADismissedPopoverTurnsOpenOff() {
+        var open = true
+        let coordinator = PopoverAnchor<Text>.Coordinator()
+        coordinator.isPresented = Binding(get: { open }, set: { open = $0 })
+        coordinator.popoverDidClose(Notification(name: NSPopover.didCloseNotification))
+        XCTAssertFalse(open)
+    }
+
+    func testAClickThatClosedThePopoverDoesNotReopenIt() {
+        let guardian = PopoverClickGuard()
+        let now = Date()
+        XCTAssertFalse(guardian.consumesToggle(now: now), "a plain click toggles")
+        guardian.noteDismissedByClickOnAnchor(now: now)
+        XCTAssertTrue(guardian.consumesToggle(now: now.addingTimeInterval(0.1)), "the click that closed it must not toggle")
+        XCTAssertFalse(guardian.consumesToggle(now: now.addingTimeInterval(0.2)), "only once")
+        guardian.noteDismissedByClickOnAnchor(now: now)
+        XCTAssertFalse(guardian.consumesToggle(now: now.addingTimeInterval(5)), "a stale mark expires")
     }
 
     func testAsyncTaskUpdateReadsTheWireShape() {

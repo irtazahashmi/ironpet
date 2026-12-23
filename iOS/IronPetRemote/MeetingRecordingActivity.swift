@@ -18,6 +18,31 @@ enum MeetingPhase: String, Codable, Hashable {
         case .failed: "Recording not saved"
         }
     }
+
+    /// The SF Symbol the Live Activity draws for this phase. Only `.recording` has the record circle.
+    var symbol: String {
+        switch self {
+        case .recording: "record.circle"
+        case .interrupted: "pause.circle"
+        case .saving, .transcribingOnPhone: "waveform"
+        case .queued: "clock"
+        case .sentToMac: "arrow.up.circle"
+        case .saved: "checkmark.circle"
+        case .failed: "exclamationmark.triangle"
+        }
+    }
+
+    /// How the widget colors the symbol. The widget maps it to a `Color`, because this file is free of SwiftUI.
+    enum Tone: Equatable { case recording, working, done, problem }
+
+    var tone: Tone {
+        switch self {
+        case .recording: .recording
+        case .interrupted, .failed: .problem
+        case .saved: .done
+        case .saving, .queued, .transcribingOnPhone, .sentToMac: .working
+        }
+    }
 }
 
 /// The Live Activity of a room recording: a running timer and a Stop control. Shared with the widget extension, which draws it.

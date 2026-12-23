@@ -26,9 +26,13 @@ package final class DashboardInstance: @unchecked Sendable {
     }
     private var closed = false
     private var nextDue: Date?
+    private var changes = 0
     private var sandbox: DashboardRuntime.Sandbox?
     private var failureMessage: String?
     private var changeHandler: (@Sendable () -> Void)?
+    /// The version of the data in the context's `__data`, and how many times data was pushed there. Both are read from any thread.
+    private var pushedVersion: Int?
+    private var pushes = 0
 
     package let script: String
     package let allowed: Set<String>
@@ -73,6 +77,13 @@ package final class DashboardInstance: @unchecked Sendable {
         lock.unlock()
     }
 
+    /// How many times `render` put data into the context. A render whose data version is the one already there pushes nothing.
+    package var dataPushes: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return pushes
+    }
+
     package var failure: String? {
         lock.lock()
         defer { lock.unlock() }
@@ -88,7 +99,8 @@ package final class DashboardInstance: @unchecked Sendable {
     // MARK: Entry points
 
     /// Loads the script and runs `init(ctx, cx)` once. Throws when the script does not load or `init` fails.
-    package func start(data: [String: Any]) async throws {
+    /// `version` names `data` (`DashboardStore.snapshot`), so a later `render` with the same version does not send it again.
+    package func start(data: [String: Any], version: Int? = nil) async throws {
         spawnThread()
         try await run { instance in
             let sandbox = try DashboardRuntime.Sandbox(script: instance.script, data: data, allowed: instance.allowed, host: instance.host,
@@ -96,17 +108,31 @@ package final class DashboardInstance: @unchecked Sendable {
                                                        minTimerMilliseconds: instance.minTimerMilliseconds)
             guard sandbox.isClass else { throw Failed(message: "this dashboard is not a class that extends Dashboard") }
             instance.sandbox = sandbox
+            instance.lock.lock()
+            instance.pushedVersion = version
+            instance.lock.unlock()
             _ = try instance.step { try sandbox.evaluate("__start()") }
         }
     }
 
-    /// Draws the view again with the dashboard's current saved data. The instance's fields and timers stay as they are.
-    package func render(data: [String: Any]) async throws -> DashboardRuntime.Rendered {
+    /// Draws the view again with the dashboard's current saved data. The instance's fields and timers stay as they are. `version` names
+    /// `data`: when it is the one the context already holds, the data is not encoded and parsed again. Nil always sends it, which a
+    /// render with data of its own (a screenshot's overlay) needs.
+    package func render(data: [String: Any], version: Int? = nil) async throws -> DashboardRuntime.Rendered {
         try await run { instance in
             guard let sandbox = instance.sandbox else { throw Failed(message: "the dashboard is not running") }
-            let dataText = (try? JSONSerialization.data(withJSONObject: data)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+            instance.lock.lock()
+            let current = version != nil && instance.pushedVersion == version
+            instance.lock.unlock()
             let text = try instance.step {
-                _ = try sandbox.evaluate("(globalThis.__data = JSON.parse(\(DashboardRuntime.jsonStringLiteral(dataText))), 'ok')")
+                if !current {
+                    let dataText = (try? JSONSerialization.data(withJSONObject: data)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+                    _ = try sandbox.evaluate("(globalThis.__data = JSON.parse(\(DashboardRuntime.jsonStringLiteral(dataText))), 'ok')")
+                    instance.lock.lock()
+                    instance.pushedVersion = version
+                    instance.pushes += 1
+                    instance.lock.unlock()
+                }
                 return try sandbox.evaluate("__render()")
             }
             return try DashboardRuntime.decodeRendered(text, logs: sandbox.logs, allowed: instance.allowed)
@@ -203,6 +229,20 @@ package final class DashboardInstance: @unchecked Sendable {
         sandbox = nil
     }
 
+    /// How many times the script asked to draw again (`cx.notify()`) or failed. Screenshots compare it before and after a wait.
+    package var changeCount: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return changes
+    }
+
+    /// A timer is due now or earlier. It stays true while that timer's callback runs, until its step has finished.
+    package var hasOverdueTimer: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return nextDue.map { $0 <= Date() } ?? false
+    }
+
     private func runDueTimers() {
         guard let sandbox, failure == nil else { return }
         do { _ = try step { try sandbox.evaluate("__runDue()") } } catch { fail(DashboardRuntime.Sandbox.describe(error)) }
@@ -220,13 +260,15 @@ package final class DashboardInstance: @unchecked Sendable {
         sandbox.beginStep(deadline: stepDeadline)
         let status = try sandbox.evaluate("__status()")
         if let object = (try? JSONSerialization.jsonObject(with: Data(status.utf8))) as? [String: Any] {
+            let dirty = object["dirty"] as? Bool == true
             lock.lock()
             let next = (object["next"] as? Double).flatMap { $0 >= 0 ? Date(timeIntervalSince1970: $0 / 1000) : nil }
             nextDue = next
+            if dirty { changes += 1 }
             let handler = changeHandler
             lock.unlock()
             if let message = object["failure"] as? String { throw Failed(message: message) }
-            if object["dirty"] as? Bool == true { handler?() }
+            if dirty { handler?() }
         }
         return result
     }
@@ -236,6 +278,7 @@ package final class DashboardInstance: @unchecked Sendable {
         guard failureMessage == nil else { lock.unlock(); return }
         failureMessage = message
         nextDue = nil
+        changes += 1
         let handler = changeHandler
         lock.unlock()
         handler?()

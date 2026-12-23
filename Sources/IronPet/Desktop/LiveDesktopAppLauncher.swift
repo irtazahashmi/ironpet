@@ -177,4 +177,6 @@ final class LiveDesktopAppLauncher: DesktopAppLauncher {
     }
 
     func bringToFront(pid: Int32, name: String) async -> DesktopAppOpen { await opener.bringToFront(pid: pid, name: name) }
+
+    func openFolder(_ url: URL) async -> Bool { NSWorkspace.shared.open(url) }
 }

@@ -75,7 +75,10 @@ final class LiveDesktopMic {
     }
 
     /// A device change (headphones, a Bluetooth headset switching profile) stops the engine. Starts it again on the new device once.
-    private func restart() {
+    private func restart() { restartNow() }
+
+    /// Reinstalls the tap and starts the engine again. The watchdog calls it when the tap stopped delivering sound.
+    func restartNow() {
         guard running else { return }
         engine.removeTap()
         engine.stop()

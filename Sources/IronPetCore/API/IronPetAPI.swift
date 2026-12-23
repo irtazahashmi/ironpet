@@ -131,6 +131,8 @@ package final class IronPetAPI {
     /// Set once screen capture, desktop control and the assistant tools exist. Until then a client gets `unavailable`.
     package private(set) var screen: ScreenAPI?
     package private(set) var desktop: DesktopAPI?
+    /// Settings → Permissions. Set once the platform has a permission probe.
+    package private(set) var permissions: PermissionsAPI?
     /// The desktop actions agents took, newest first, for Settings, Screen, Recent actions. The Mac app sets it from its activity log.
     package var desktopLog: (@MainActor () -> [ActivityEvent])?
     /// The daily journal. Set once the app has opened its database.
@@ -205,8 +207,7 @@ package final class IronPetAPI {
         stores.config.events = events
         settings = SettingsAPI(store: stores.config)
         prompts = PromptsAPI()
-        writingStyle = WritingStyleAPI(store: stores.writingStyle ?? WritingStyleStore(
-            file: FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-writing-style-\(UUID().uuidString).json")))
+        writingStyle = WritingStyleAPI(store: stores.writingStyle ?? WritingStyleStore())
         pet = PetAPI(settings: settings, assets: stores.petAssets)
         voice = VoiceAPI(speech: stores.speech, settings: settings)
         pet.events = events
@@ -324,6 +325,10 @@ package final class IronPetAPI {
         screen = ScreenAPI(control: control)
         writingStyle.sentScopes = { [weak control] in control?.sentScopes() ?? [] }
         writingStyle.replyRuns = { [weak control] in control?.replyRuns() ?? [] }
+    }
+
+    package func attach(permissionsFrom platform: Platform) {
+        permissions = PermissionsAPI(probe: platform.permissions, opener: platform.opener, appInfo: platform.appInfo)
     }
 
     package func attach(journal api: JournalAPI) { journal = api }

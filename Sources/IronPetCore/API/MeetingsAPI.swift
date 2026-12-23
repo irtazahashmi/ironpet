@@ -270,8 +270,11 @@ package final class MeetingsAPI {
     /// The summary or transcript text. Nil when the meeting has no such file yet. The read runs off the main thread.
     package func text(_ request: MeetingTextRequest) async throws -> String? {
         let record = try record(request.id)
-        let url = request.kind == .summary ? record.summaryURL : record.transcriptURL
-        return await Task.detached { try? String(contentsOf: url, encoding: .utf8) }.value
+        let folder = record.folder
+        let isSummary = request.kind == .summary
+        return await Task.detached {
+            isSummary ? MeetingStore.readSummary(folder) : MeetingStore.readTranscript(folder)
+        }.value
     }
 
     // MARK: Notes
@@ -299,6 +302,13 @@ package final class MeetingsAPI {
     package func saveRecordingNotes(_ text: String, in folder: URL?) {
         guard let folder, folder == recorder.folder else { return }
         try? writeNotes(text, in: folder)
+    }
+
+    /// Adds a `[HH:mm:ss] text` line to the recording's notes. Blank text adds nothing, and neither does a folder that is no longer
+    /// the recording's.
+    package func addRecordingNote(_ text: String, in folder: URL?, at date: Date = Date()) {
+        guard let folder, folder == recorder.folder, MeetingNotes.canSend(text) else { return }
+        try? writeNotes(MeetingNotes.appending(text, at: date, to: MeetingNotes.read(folder)), in: folder)
     }
 
     private func writeNotes(_ text: String, in folder: URL) throws {
@@ -627,11 +637,13 @@ package final class MeetingsAPI {
     package var theirLevels: LevelBuffer { recorder.theirLevels }
     package var counts: (done: Int, waiting: Int, failed: Int) { recorder.counts }
     package var recentLines: [MeetingLine] { recorder.recentLines }
+    package var lines: [MeetingLine] { recorder.lines }
     package var summaryState: MeetingSummaryState { recorder.summary }
     /// Starts a recording. Where nothing can record, it does nothing.
     package func start() { try? recorder.start() }
     package func dismiss() { recorder.dismiss() }
     package func confirmDiscard() { recorder.confirmDiscard() }
+    package func confirmEnd() { recorder.confirmEnd() }
     package func retryFailed() { recorder.retryFailed() }
     package func openTranscript() { recorder.openTranscript() }
     package func openSummary() { recorder.openSummary() }

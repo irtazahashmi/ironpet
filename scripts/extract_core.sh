@@ -634,7 +634,6 @@ Voice/ConversationPorts.swift
 Voice/FrontDesk.swift
 Voice/LevelBuffer.swift
 Voice/ReplySpeaker.swift
-Voice/SegmentFilter.swift
 Voice/SpeechText.swift
 Voice/Synthesizer.swift
 Voice/Transcriber.swift
@@ -681,7 +680,7 @@ InboxLinkTests.swift
 TaskTimeTests.swift
 ThreadRestoreTests.swift
 VoiceActivityTests.swift
-SegmentFilterTests.swift
+SpeechCleanupTests.swift
 """.split()
 
 SHARED_TEST_HELPERS = ['CISkip.swift', 'TestMemory.swift', 'CaptureTestSupport.swift', 'StubProtocol.swift']
@@ -805,7 +804,7 @@ def retarget_import(path, core):
 
 
 def split_stub_protocol():
-    # StubProtocol sits in TranscriberTests, which stays on the Mac side, but SegmentFilterTests in core uses it too.
+    # StubProtocol sits in TranscriberTests, which stays on the Mac side, but SpeechCleanupTests in core uses it too.
     path = 'Tests/IronPetTests/TranscriberTests.swift'
     with open(path, encoding='utf-8') as f:
         s = f.read()
@@ -828,7 +827,7 @@ def move_tests():
     for name in SHARED_TEST_HELPERS:
         shutil.copy(f'Tests/IronPetTests/{name}', f'Tests/IronPetCoreTests/{name}')
         git('add', f'Tests/IronPetCoreTests/{name}')
-    # SegmentFilterTests is the only reader of the fixtures, and it moved.
+    # SpeechCleanupTests is the only reader of the fixtures, and it moved.
     git('mv', 'Tests/IronPetTests/Fixtures', 'Tests/IronPetCoreTests/Fixtures')
     for path in swift_files('Tests/IronPetCoreTests'):
         retarget_import(path, core=True)

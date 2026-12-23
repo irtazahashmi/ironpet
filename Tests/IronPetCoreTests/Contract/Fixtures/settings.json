@@ -41,11 +41,41 @@
             "sessionRolloverMB" : 50
           },
           "desktopControl" : {
-            "actWhileTalking" : true,
-            "agentEndPauseSeconds" : 0.9,
+            "agentEffort" : "low",
+            "agentEffortMax" : "high",
+            "agentEndPauseSeconds" : 1.1,
             "agentModel" : "",
             "agentProvider" : "anthropic",
-            "enabled" : false
+            "companion" : "flame",
+            "elementList" : true,
+            "enabled" : false,
+            "saveFramesFolder" : "",
+            "showStatusLabel" : true,
+            "showTaskTime" : false,
+            "speakReplies" : false,
+            "stopWords" : [
+              "stop",
+              "cancel",
+              "abort",
+              "halt",
+              "nevermind",
+              "never mind",
+              "forget it"
+            ],
+            "taskLimit" : {
+              "dollars" : 10,
+              "enabled" : true
+            },
+            "waitWords" : [
+              "wait",
+              "pause",
+              "hold on",
+              "hang on",
+              "hold up",
+              "one second",
+              "one sec"
+            ],
+            "wakeWord" : false
           },
           "editors" : [
 
@@ -126,8 +156,12 @@
               ]
             }
           },
+          "onboardingDone" : false,
           "openIn" : "auto",
           "pet" : {
+            "agentOrigins" : {
+
+            },
             "name" : "Ghost"
           },
           "reminders" : {
@@ -175,6 +209,9 @@
             ],
             "ocr" : false,
             "retentionDays" : 30
+          },
+          "shortcuts" : {
+
           },
           "skills" : {
             "autoUpdate" : true
@@ -227,6 +264,8 @@
             "appearance" : "system",
             "autoHide" : false,
             "keepOnTop" : true,
+            "showPet" : true,
+            "sidebarCollapsed" : false,
             "textSize" : "medium"
           }
         }
@@ -276,11 +315,41 @@
             "sessionRolloverMB" : 50
           },
           "desktopControl" : {
-            "actWhileTalking" : true,
-            "agentEndPauseSeconds" : 0.9,
+            "agentEffort" : "low",
+            "agentEffortMax" : "high",
+            "agentEndPauseSeconds" : 1.1,
             "agentModel" : "",
             "agentProvider" : "anthropic",
-            "enabled" : false
+            "companion" : "flame",
+            "elementList" : true,
+            "enabled" : false,
+            "saveFramesFolder" : "",
+            "showStatusLabel" : true,
+            "showTaskTime" : false,
+            "speakReplies" : false,
+            "stopWords" : [
+              "stop",
+              "cancel",
+              "abort",
+              "halt",
+              "nevermind",
+              "never mind",
+              "forget it"
+            ],
+            "taskLimit" : {
+              "dollars" : 10,
+              "enabled" : true
+            },
+            "waitWords" : [
+              "wait",
+              "pause",
+              "hold on",
+              "hang on",
+              "hold up",
+              "one second",
+              "one sec"
+            ],
+            "wakeWord" : false
           },
           "editors" : [
 
@@ -361,8 +430,12 @@
               ]
             }
           },
+          "onboardingDone" : false,
           "openIn" : "auto",
           "pet" : {
+            "agentOrigins" : {
+
+            },
             "name" : "Ghost"
           },
           "reminders" : {
@@ -410,6 +483,9 @@
             ],
             "ocr" : false,
             "retentionDays" : 30
+          },
+          "shortcuts" : {
+
           },
           "skills" : {
             "autoUpdate" : true
@@ -462,6 +538,8 @@
             "appearance" : "system",
             "autoHide" : false,
             "keepOnTop" : true,
+            "showPet" : true,
+            "sidebarCollapsed" : false,
             "textSize" : "medium"
           }
         }
@@ -508,11 +586,41 @@
             "sessionRolloverMB" : 50
           },
           "desktopControl" : {
-            "actWhileTalking" : true,
-            "agentEndPauseSeconds" : 0.9,
+            "agentEffort" : "low",
+            "agentEffortMax" : "high",
+            "agentEndPauseSeconds" : 1.1,
             "agentModel" : "",
             "agentProvider" : "anthropic",
-            "enabled" : false
+            "companion" : "flame",
+            "elementList" : true,
+            "enabled" : false,
+            "saveFramesFolder" : "",
+            "showStatusLabel" : true,
+            "showTaskTime" : false,
+            "speakReplies" : false,
+            "stopWords" : [
+              "stop",
+              "cancel",
+              "abort",
+              "halt",
+              "nevermind",
+              "never mind",
+              "forget it"
+            ],
+            "taskLimit" : {
+              "dollars" : 10,
+              "enabled" : true
+            },
+            "waitWords" : [
+              "wait",
+              "pause",
+              "hold on",
+              "hang on",
+              "hold up",
+              "one second",
+              "one sec"
+            ],
+            "wakeWord" : false
           },
           "editors" : [
 
@@ -593,8 +701,12 @@
               ]
             }
           },
+          "onboardingDone" : false,
           "openIn" : "auto",
           "pet" : {
+            "agentOrigins" : {
+
+            },
             "name" : "Ghost"
           },
           "reminders" : {
@@ -642,6 +754,9 @@
             ],
             "ocr" : false,
             "retentionDays" : 30
+          },
+          "shortcuts" : {
+
           },
           "skills" : {
             "autoUpdate" : true
@@ -694,6 +809,8 @@
             "appearance" : "system",
             "autoHide" : false,
             "keepOnTop" : true,
+            "showPet" : true,
+            "sidebarCollapsed" : false,
             "textSize" : "medium"
           }
         }

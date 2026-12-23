@@ -42,17 +42,24 @@ final class WakeWordFlowTests: XCTestCase {
     private var elapseIdle: (() -> Void)?
     private var petName = "Ghost"
     private var wakes: [String] = []
+    private var desktopName: String?
+    private var desktopWakes: [String] = []
+    private var desktopAccepts = true
 
     override func setUp() async throws {
         mics = []
         script = [1: "Hey Ghost", 2: "Hey Ghost, what's on my calendar", 3: "ghost", 4: "what's the weather like in the office",
-                  5: "Hey Ghost", 6: "turn two", 7: "turn three"]
+                  5: "Hey Ghost", 6: "turn two", 7: "turn three", 10: "Hey Flame", 11: "Hey Flame, open my calendar",
+                  12: "Hey Bunny", 13: "Hey Bonnie", 14: "flame", 15: "the flame is nice", 16: "hey, what's up", 17: "Hey Star"]
         recognized = 0
         serverCalls = 0
         messages = []
         quiet = nil
         idleEnded = 0
         wakes = []
+        desktopName = nil
+        desktopWakes = []
+        desktopAccepts = true
         petName = "Ghost"
         conversationMic = WakeMic()
 
@@ -93,10 +100,18 @@ final class WakeWordFlowTests: XCTestCase {
         recorder.onEnded = { [unowned self] in listener.conversationEnded() }
         recorder.onStartFailed = { [unowned self] in listener.conversationEnded() }
         listener.conversationActive = { [unowned self] in recorder.isActive }
-        listener.onWake = { [unowned self] rest in
-            wakes.append(rest)
-            recorder.idleLimit = 20
-            recorder.start(withMessage: rest)
+        listener.desktopName = { [unowned self] in desktopName }
+        // As `WakeWordController.woke` routes it: a desktop wake that cannot turn the mode on listens again.
+        listener.onWake = { [unowned self] target, rest in
+            switch target {
+            case .voice:
+                wakes.append(rest)
+                recorder.idleLimit = 20
+                recorder.start(withMessage: rest)
+            case .desktop:
+                desktopWakes.append(rest)
+                if desktopAccepts { listener.conversationStarted() } else { listener.conversationEnded() }
+            }
         }
     }
 
@@ -315,7 +330,7 @@ final class WakeWordFlowTests: XCTestCase {
     func testAConversationThatCannotStartReturnsToWaiting() async {
         let mic = await enable()
         recorder.microphoneAllowed = { false }
-        listener.onWake = { [unowned self] rest in recorder.start(withMessage: rest) }
+        listener.onWake = { [unowned self] _, rest in recorder.start(withMessage: rest) }
         mic.say(1)
         await eventually("waiting again") { self.listener.status == .waiting }
     }
@@ -459,5 +474,107 @@ final class WakeWordFlowTests: XCTestCase {
         mic.say(4, seconds: 0.1)
         await settle()
         XCTAssertEqual(lines.count, 1, "a click is not logged")
+    }
+
+    // MARK: Desktop phrase
+
+    func testTheCompanionPhraseTurnsDesktopModeOnAndClosesTheMicrophone() async {
+        desktopName = "Flame"
+        petName = "Bunny"
+        let mic = await enable()
+        mic.say(11)
+        await eventually("desktop wake") { !self.desktopWakes.isEmpty }
+        XCTAssertEqual(desktopWakes, ["open my calendar"])
+        XCTAssertTrue(wakes.isEmpty)
+        XCTAssertFalse(recorder.isActive, "voice mode did not start")
+        XCTAssertEqual(listener.status, .inConversation)
+        XCTAssertFalse(mic.isOpen)
+    }
+
+    func testEachPhraseStartsOnlyItsOwnMode() async {
+        desktopName = "Flame"
+        petName = "Bunny"
+        var mic = await enable()
+        for id: Int16 in [12, 13] {
+            wakes = []
+            mic.say(id)
+            await eventually("voice wake") { !self.wakes.isEmpty }
+            XCTAssertTrue(desktopWakes.isEmpty, "Hey Bunny and Hey Bonnie do not start desktop mode")
+            recorder.cancel()
+            await eventually("waiting") { self.listener.status == .waiting && self.mics.last !== mic }
+            mic = mics.last!
+        }
+        wakes = []
+        mic.say(10)
+        await eventually("desktop wake") { !self.desktopWakes.isEmpty }
+        XCTAssertTrue(wakes.isEmpty)
+    }
+
+    func testRoomSpeechWithoutThePhraseKeepsTheMicrophoneOpen() async {
+        desktopName = "Flame"
+        petName = "Bunny"
+        let mic = await enable()
+        var heard = 0
+        for id: Int16 in [4, 14, 15, 16] {
+            mic.say(id)
+            heard += 1
+            await eventually("heard") { self.recognized == heard }
+        }
+        XCTAssertTrue(desktopWakes.isEmpty)
+        XCTAssertTrue(wakes.isEmpty)
+        XCTAssertEqual(listener.status, .waiting)
+        XCTAssertTrue(mic.isOpen)
+    }
+
+    func testChangingTheCompanionAppliesWithoutARestart() async {
+        desktopName = "Flame"
+        petName = "Bunny"
+        let mic = await enable()
+        desktopName = "Star"
+        mic.say(10)
+        await eventually("heard") { self.recognized == 1 }
+        XCTAssertTrue(desktopWakes.isEmpty, "Hey Flame no longer works")
+        mic.say(17)
+        await eventually("desktop wake") { !self.desktopWakes.isEmpty }
+    }
+
+    func testTheDesktopPhraseDoesNothingWhileItIsOff() async {
+        desktopName = nil
+        petName = "Bunny"
+        let mic = await enable()
+        mic.say(10)
+        await eventually("heard") { self.recognized == 1 }
+        XCTAssertTrue(desktopWakes.isEmpty)
+        XCTAssertEqual(listener.status, .waiting)
+    }
+
+    func testARefusedDesktopModeGoesBackToWaiting() async {
+        desktopName = "Flame"
+        desktopAccepts = false
+        let mic = await enable()
+        mic.say(10)
+        await eventually("desktop wake") { !self.desktopWakes.isEmpty }
+        await eventually("waiting again") { self.listener.status == .waiting && self.mics.count == 2 }
+        XCTAssertTrue(mics.last!.isOpen)
+    }
+
+    func testTheListenerWaitsAgainWhenDesktopModeEndsAndNotBefore() async {
+        desktopName = "Flame"
+        let mic = await enable()
+        mic.say(10)
+        await eventually("desktop wake") { !self.desktopWakes.isEmpty }
+        XCTAssertEqual(listener.status, .inConversation)
+        listener.conversationStarted()
+        XCTAssertEqual(listener.status, .inConversation, "the mode's own start call changes nothing")
+        listener.conversationEnded()
+        await eventually("waiting again") { self.listener.status == .waiting }
+    }
+
+    func testTheStatusLineNamesEachPhraseThatIsOn() {
+        XCTAssertEqual(WakeWordListener.Status.waiting.summary(petName: "Bunny", desktopName: "Flame"),
+                       "Listening for \"Hey Bunny\" or \"Hey Flame\".")
+        XCTAssertEqual(WakeWordListener.Status.waiting.summary(petName: nil, desktopName: "Flame"), "Listening for \"Hey Flame\".")
+        XCTAssertEqual(WakeWordListener.Status.inConversation.summary(petName: "Bunny", desktopName: nil),
+                       "In a conversation. It listens for \"Hey Bunny\" again when that ends.")
     }
 }

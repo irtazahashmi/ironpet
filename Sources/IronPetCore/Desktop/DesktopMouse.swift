@@ -41,7 +41,7 @@ package enum DesktopMouseButton: String {
     case left, right
 }
 
-/// One mouse event the Mac adapter posts to an app's process.
+/// One mouse event the Mac adapter posts to the system.
 package struct DesktopMouseEvent: Equatable {
     package enum Phase: String { case move, down, up, drag }
 
@@ -51,25 +51,60 @@ package struct DesktopMouseEvent: Equatable {
     package var clickState: Int
     package var flags: DesktopKeyFlags
     package var point: DesktopPoint
+    /// Goes in the event's user-data field, so `DesktopInputGuard` can tell ironpet's events from the user's.
+    package var marker: Int64
+    /// How far the pointer moved since the previous event, in points. Apps that track a drag read these, not only the position.
+    package var deltaX: Double
+    package var deltaY: Double
 
-    package init(phase: Phase, button: DesktopMouseButton, clickState: Int, flags: DesktopKeyFlags, point: DesktopPoint) {
+    package init(phase: Phase, button: DesktopMouseButton, clickState: Int, flags: DesktopKeyFlags, point: DesktopPoint,
+                 marker: Int64 = DesktopInputGuard.ownEventMarker, deltaX: Double = 0, deltaY: Double = 0) {
+        self.deltaX = deltaX
+        self.deltaY = deltaY
         self.phase = phase
         self.button = button
         self.clickState = clickState
         self.flags = flags
         self.point = point
+        self.marker = marker
+    }
+}
+
+/// One scroll wheel event over a point. `vertical` is positive for up and `horizontal` positive for left, as the system counts them.
+package struct DesktopScrollEvent: Equatable {
+    package enum Unit: Equatable { case line, pixel }
+
+    package var vertical: Int
+    package var horizontal: Int
+    package var unit: Unit
+    package var flags: DesktopKeyFlags
+    package var point: DesktopPoint
+    package var marker: Int64
+
+    package init(vertical: Int, horizontal: Int, unit: Unit, flags: DesktopKeyFlags = [], point: DesktopPoint,
+                 marker: Int64 = DesktopInputGuard.ownEventMarker) {
+        self.vertical = vertical
+        self.horizontal = horizontal
+        self.unit = unit
+        self.flags = flags
+        self.point = point
+        self.marker = marker
+    }
+
+    /// Down is a negative first wheel, left a positive second wheel.
+    package init(direction: DesktopScrollDirection, amount: Int, unit: Unit, flags: DesktopKeyFlags = [], at point: DesktopPoint) {
+        let n = max(0, amount)
+        switch direction {
+        case .up: self.init(vertical: n, horizontal: 0, unit: unit, flags: flags, point: point)
+        case .down: self.init(vertical: -n, horizontal: 0, unit: unit, flags: flags, point: point)
+        case .left: self.init(vertical: 0, horizontal: n, unit: unit, flags: flags, point: point)
+        case .right: self.init(vertical: 0, horizontal: -n, unit: unit, flags: flags, point: point)
+        }
     }
 }
 
 package enum DesktopScrollDirection: String, CaseIterable {
     case up, down, left, right
-}
-
-/// What posting a mouse event did.
-package enum DesktopMouseOutcome: Equatable {
-    case failed
-    /// `cursorMoved` is true when the events went through the system-wide stream, so the real pointer moved.
-    case posted(cursorMoved: Bool)
 }
 
 /// Parsing and building of the mouse tools' input, free of any Mac framework.
@@ -137,21 +172,94 @@ package enum DesktopMouse {
         return list
     }
 
-    /// The steps of one drag, with the reference timing: the pointer moves to `start`, 30 ms, the button goes down, 80 ms, 12 drag steps
-    /// 15 ms apart, a 60 ms hold, the button goes up. Apps want the hold and the steps, or they take it for a click.
-    package static func dragPlan(from start: DesktopPoint, to end: DesktopPoint, steps: Int = 12) -> [DesktopDragStep] {
-        func event(_ phase: DesktopMouseEvent.Phase, _ point: DesktopPoint) -> DesktopMouseEvent {
-            DesktopMouseEvent(phase: phase, button: .left, clickState: phase == .move ? 0 : 1, flags: [], point: point)
-        }
-        var list = [DesktopDragStep(event: event(.move, start), pause: 0.03), DesktopDragStep(event: event(.down, start), pause: 0.08)]
-        let count = max(1, steps)
+    /// How long the button is held after the press, before the first drag point, and again on the last point before the release.
+    package static let pressHold = 0.05
+    package static let endHold = 0.05
+    /// The distance between two drag points, in points.
+    package static let spacing = 4.0
+    /// A straight drag has at least this many points and at most `maxPoints`, shared over at most `moveBudget` seconds.
+    package static let minPoints = 8
+    package static let maxPoints = 37
+    package static let moveBudget = 0.150
+    package static let shortGap = 0.012
+    package static let minGap = 0.004
+    /// A freehand path joins its points every `spacing` points, `pathGap` seconds apart, up to `maxPathPoints` after joining.
+    package static let pathGap = 0.008
+    package static let maxPathPoints = 400
+    /// The pause between a click's down and up, and between the two pairs of a double click (under the system double-click interval).
+    package static let clickHold = 0.06
+    package static let doubleClickGap = 0.12
+
+    private static func dragEvent(_ phase: DesktopMouseEvent.Phase, _ point: DesktopPoint, from previous: DesktopPoint? = nil,
+                                  flags: DesktopKeyFlags = [], dragClickState: Int = 1) -> DesktopMouseEvent {
+        DesktopMouseEvent(phase: phase, button: .left, clickState: phase == .move ? 0 : (phase == .drag ? dragClickState : 1), flags: flags, point: point,
+                          deltaX: previous.map { point.x - $0.x } ?? 0, deltaY: previous.map { point.y - $0.y } ?? 0)
+    }
+
+    /// The steps of one straight drag: the pointer moves to `start`, the button goes down and is held 50 ms, then `n` points follow, with
+    /// `n = clamp(ceil(distance / 4), 8, 37)` and a gap of 150 ms shared between them (12 ms for a short drag, never under 4 ms), the last
+    /// point is held 50 ms, and the button goes up. The move takes at most 150 ms and the whole drag at most 250 ms. Every drag event carries
+    /// the step from the previous point as its delta, because many apps track a drag by the deltas.
+    package static func dragPlan(from start: DesktopPoint, to end: DesktopPoint) -> [DesktopDragStep] {
+        let length = ((end.x - start.x) * (end.x - start.x) + (end.y - start.y) * (end.y - start.y)).squareRoot()
+        let count = min(maxPoints, max(minPoints, Int((length / spacing).rounded(.up))))
+        let gap = max(minGap, min(shortGap, moveBudget / Double(count)))
+        var points: [DesktopPoint] = []
         for step in 1...count {
             let t = Double(step) / Double(count)
-            let point = DesktopPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
-            list.append(DesktopDragStep(event: event(.drag, point), pause: step == count ? 0.015 + 0.06 : 0.015))
+            points.append(step == count ? end : DesktopPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
         }
-        list.append(DesktopDragStep(event: event(.up, end), pause: 0))
+        return plan(start: start, points: points, gap: gap)
+    }
+
+    /// The steps of a freehand drag through `route` (the start, the points the model gave, the end). Each segment is joined every 4
+    /// points, 8 ms apart, with no smoothing and no hover. At most 400 points after joining: a longer route is spread to 400.
+    package static func dragPlan(path route: [DesktopPoint]) -> [DesktopDragStep] {
+        guard let start = route.first else { return [] }
+        var joined: [DesktopPoint] = []
+        for (a, b) in zip(route, route.dropFirst()) {
+            let length = ((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y)).squareRoot()
+            let count = max(1, Int((length / spacing).rounded(.up)))
+            for step in 1...count {
+                let t = Double(step) / Double(count)
+                joined.append(step == count ? b : DesktopPoint(x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t))
+            }
+        }
+        if joined.isEmpty { joined = [start] }
+        if joined.count > maxPathPoints {
+            joined = (1...maxPathPoints).map { joined[min(joined.count - 1, Int((Double($0) / Double(maxPathPoints) * Double(joined.count)).rounded(.up)) - 1)] }
+        }
+        return plan(start: start, points: joined, gap: pathGap)
+    }
+
+    /// The steps of a drag through `points`: the move to `start` (waiting `movePause` before the press), the press held `hold`, a point
+    /// every `gap`, the last held `lastHold`, the release. `flags` ride on every event and `dragClickState` is the click state of the
+    /// dragged events. The experiments of `DesktopDragVariant` vary these; a normal drag uses the defaults.
+    package static func plan(start: DesktopPoint, points: [DesktopPoint], gap: TimeInterval, hold: TimeInterval = pressHold,
+                             lastHold: TimeInterval = endHold, movePause: TimeInterval = 0, flags: DesktopKeyFlags = [],
+                             dragClickState: Int = 1) -> [DesktopDragStep] {
+        var list = [DesktopDragStep(event: dragEvent(.move, start, flags: flags), pause: movePause),
+                    DesktopDragStep(event: dragEvent(.down, start, flags: flags), pause: hold)]
+        var previous = start
+        for (index, point) in points.enumerated() {
+            list.append(DesktopDragStep(event: dragEvent(.drag, point, from: previous, flags: flags, dragClickState: dragClickState),
+                                        pause: index == points.count - 1 ? lastHold : gap))
+            previous = point
+        }
+        list.append(DesktopDragStep(event: dragEvent(.up, previous, flags: flags), pause: 0))
         return list
+    }
+
+    /// The steps of a click: the move, then each down and up pair with the pauses a finger makes (60 ms down to up, 120 ms between pairs).
+    package static func clickSteps(button: DesktopMouseButton, count: Int, flags: DesktopKeyFlags, at point: DesktopPoint) -> [DesktopDragStep] {
+        let events = Self.events(button: button, count: count, flags: flags, at: point)
+        return events.enumerated().map { index, event in
+            switch event.phase {
+            case .down: return DesktopDragStep(event: event, pause: clickHold)
+            case .up: return DesktopDragStep(event: event, pause: index == events.count - 1 ? 0 : doubleClickGap)
+            default: return DesktopDragStep(event: event, pause: 0)
+            }
+        }
     }
 
     /// How the log and the approval name a click: "click", "double click", "right click", "cmd+shift+click".
@@ -178,11 +286,61 @@ package protocol DesktopPointerDriver: AnyObject {
     func location() -> DesktopPoint?
     /// Posts one event to the system, tagged as ironpet's own so the input guard ignores it. False when it could not be posted.
     func post(_ event: DesktopMouseEvent) -> Bool
+    /// Posts one scroll wheel event to the system, tagged as ironpet's own. False when it could not be posted.
+    func scroll(_ event: DesktopScrollEvent) -> Bool
     /// Puts the pointer somewhere without sending any event.
     func warp(to point: DesktopPoint)
     func pause(_ seconds: TimeInterval)
     /// The display the point is on, for the log. Nil when none holds it.
     func display(at point: DesktopPoint) -> DesktopDisplay?
+}
+
+/// A click or a scroll through the real pointer: the pointer moves to the point, the events go to the system, and the pointer goes back
+/// to where it was unless the user moved it in the meantime.
+package enum DesktopPointerInput {
+    /// The pause between the move and the first press, so the target sees the pointer arrive.
+    package static let arrive = 0.03
+
+    /// Whether the pointer is still where ironpet put it. The user moving it during the click means it stays where the user left it.
+    private static func untouched(_ driver: DesktopPointerDriver, at point: DesktopPoint) -> Bool {
+        guard let here = driver.location() else { return true }
+        return abs(here.x - point.x) <= DesktopService.hoverSlack && abs(here.y - point.y) <= DesktopService.hoverSlack
+    }
+
+    private static func finish(_ driver: DesktopPointerDriver, at point: DesktopPoint, home: DesktopPoint?) {
+        driver.pause(0.03)
+        if let home, untouched(driver, at: point) { driver.warp(to: home) }
+    }
+
+    /// The events of a click: the move, then one down and up pair per count with the click state 1, 2.
+    package static func clickEvents(button: DesktopMouseButton, count: Int, flags: DesktopKeyFlags, at point: DesktopPoint) -> [DesktopMouseEvent] {
+        DesktopMouse.events(button: button, count: count, flags: flags, at: point)
+    }
+
+    /// False when an event could not be posted. The pointer goes back either way, and a pressed button is never left down.
+    @discardableResult
+    package static func click(button: DesktopMouseButton, count: Int, flags: DesktopKeyFlags, at point: DesktopPoint, home: DesktopPoint?,
+                              driver: DesktopPointerDriver) -> Bool {
+        var ok = true
+        for step in DesktopMouse.clickSteps(button: button, count: count, flags: flags, at: point) {
+            guard driver.post(step.event) else { ok = false; break }
+            driver.pause(step.event.phase == .move ? arrive : step.pause)
+        }
+        finish(driver, at: point, home: home)
+        return ok
+    }
+
+    @discardableResult
+    package static func scroll(direction: DesktopScrollDirection, amount: Int, unit: DesktopScrollEvent.Unit, at point: DesktopPoint,
+                               home: DesktopPoint?, driver: DesktopPointerDriver) -> Bool {
+        var ok = driver.post(DesktopMouseEvent(phase: .move, button: .left, clickState: 0, flags: [], point: point))
+        if ok {
+            driver.pause(arrive)
+            ok = driver.scroll(DesktopScrollEvent(direction: direction, amount: amount, unit: unit, at: point))
+        }
+        finish(driver, at: point, home: home)
+        return ok
+    }
 }
 
 /// A display as the drag log names it: an id, its frame in screen points and its scale (2 on Retina).
@@ -217,8 +375,9 @@ package enum DesktopDragRunner {
     /// Plays `plan` through `driver`. `beforeDown` runs once, right before the button goes down, with the pointer already at the start.
     /// `shouldContinue` is asked before every step. Whatever ends the drag early, the button is let go, and the pointer goes back to
     /// where it was.
+    /// `stepMoved` gets each step's point before it is posted, so the flame can follow. It is never called for the move back home.
     package static func run(_ plan: [DesktopDragStep], driver: DesktopPointerDriver, now: () -> Date = Date.init, beforeDown: () -> Bool,
-                            shouldContinue: () -> Bool) -> DesktopDragReport {
+                            shouldContinue: () -> Bool, stepMoved: (DesktopPoint) -> Void = { _ in }) -> DesktopDragReport {
         let home = driver.location()
         var down = false
         var downAt: Date?, upAt: Date?
@@ -239,6 +398,7 @@ package enum DesktopDragRunner {
         for step in plan {
             if !shouldContinue() { return finish(.cancelled) }
             if step.event.phase == .down, !beforeDown() { return finish(.refused) }
+            stepMoved(step.event.point)
             guard driver.post(step.event) else { return finish(.failed) }
             last = step.event.point
             if step.event.phase == .down { down = true; downAt = now() }

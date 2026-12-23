@@ -91,9 +91,10 @@ final class StandaloneUITests: XCTestCase {
         scrollUntilHittable(element(app, "pet-mochi"), in: app)
         element(app, "pet-mochi").tap()
         let name = app.textFields["pet-name"]
-        // The list is lazy and the Meeting processing section above the pets makes it longer, so the name field is off screen on a
-        // smaller phone until the list is scrolled to it.
-        scrollUntilHittable(name, in: app)
+        // The list is lazy and the Meeting processing section above the pets makes it longer, so the name field is off screen until
+        // the list is scrolled to it. It starts under the tab bar, and one swipe carries it past the visible area to under the
+        // navigation bar, so this scrolls in short drags instead.
+        scrollUntilHittable(name, in: app, fine: true)
         name.tap()
         name.press(forDuration: 1.0)
         if app.menuItems["Select All"].appears(timeout: 2) { app.menuItems["Select All"].tap() }

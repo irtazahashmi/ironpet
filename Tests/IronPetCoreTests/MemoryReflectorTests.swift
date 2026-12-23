@@ -301,10 +301,10 @@ final class MemoryReflectorTests: XCTestCase {
         await digest()
         XCTAssertEqual(prompts.count, 1)
         XCTAssertTrue(prompts[0].contains("<notes file=\"page tool Orca\">"))
-        XCTAssertTrue(prompts[0].contains("Finds Orca bloated with features he does not need."))
+        XCTAssertTrue(prompts[0].contains("- O1: Finds Orca bloated with features he does not need."))
         XCTAssertFalse(prompts[0].contains("Pays invoices in 30 days."), "a page the chat does not name is not sent")
         XCTAssertTrue(prompts[0].contains("same thing as an existing note in other words"))
-        XCTAssertTrue(prompts[0].contains("\"replaces\""))
+        XCTAssertTrue(prompts[0].contains("\"verdicts\""))
     }
 
     // MARK: Merge pass
@@ -468,29 +468,30 @@ final class MemoryReflectorTests: XCTestCase {
         try seed("Unrelated fact", entity: "Orchid")
         screen("Lighthouse on GitHub: PR 120 merged into main")
         await digest()
-        XCTAssertTrue(prompts[0].contains("- \(fact.ref): Lighthouse ships from the main branch"), "S4")
+        XCTAssertTrue(prompts[0].contains("- O1: Lighthouse ships from the main branch"), "S4")
+        XCTAssertFalse(prompts[0].contains(fact.ref), "prompt uses short IDs O1..On instead of raw claim_ hex refs")
         XCTAssertFalse(prompts[0].contains("Unrelated fact"), "a page the text does not name is not listed")
     }
 
     func testAPageOverTheCapListsAtMostTheCapWithTheRelevantFactsFirst() async throws {
-        let relevant = try seed("Releases are signed by fastlane")
+        _ = try seed("Releases are signed by fastlane")
         for number in 1...(MemoryReflector.maxFactsPerPage + 5) { try seed("Filler fact number \(number)") }
         screen("Lighthouse on GitHub: fastlane failed to sign")
         await digest()
-        let lines = prompts[0].split(separator: "\n").filter { $0.hasPrefix("- claim_") }
+        let lines = prompts[0].split(separator: "\n").filter { $0.hasPrefix("- O") }
         XCTAssertEqual(lines.count, MemoryReflector.maxFactsPerPage, "S5")
-        XCTAssertTrue(lines[0].contains(relevant.ref), "the fact that shares words with the input comes first")
+        XCTAssertTrue(lines[0].contains("- O1: Releases are signed by fastlane"), "the fact that shares words with the input comes first")
     }
 
     func testAMeetingPassListsThePersonPageAndTheProjectPage() async throws {
-        let person = try seed("Leads payments", entity: "", scope: .people, person: "Ana Silva")
-        let project = try seed("Lighthouse ships weekly")
+        _ = try seed("Leads payments", entity: "", scope: .people, person: "Ana Silva")
+        _ = try seed("Lighthouse ships weekly")
         let folder = dir.appendingPathComponent("2026-11-19-1000")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try "Ana Silva reviewed the Lighthouse plan.".write(to: folder.appendingPathComponent("summary.md"), atomically: true, encoding: .utf8)
         reflector.meetingSummaryWritten(folder, agent: "claude")
         await digest()
-        XCTAssertTrue(prompts[0].contains(person.ref) && prompts[0].contains(project.ref), "S6")
+        XCTAssertTrue(prompts[0].contains("- O1: Leads payments") && prompts[0].contains("- O2: Lighthouse ships weekly"), "S6")
     }
 
     func testAReplaceFromOutsideTextWithoutAReasonOrAQuoteIsRefused() async throws {
@@ -746,10 +747,10 @@ final class MemoryReflectorTests: XCTestCase {
                                 sources: ["chat:c"], invalidAt: nil, pinned: false, work: false)
 
         let list = MemoryReflector.factList([newer, same, older], about: "Ana", incomingDay: "2026-11-10")
-        XCTAssertTrue(list.contains("- claim_111111: Ana leads billing. [stated 2026-11-15 — newer than this text; do not overwrite]"))
-        XCTAssertTrue(list.contains("- claim_222222: Ana works in Madrid."))
-        XCTAssertFalse(list.contains("claim_222222: Ana works in Madrid. [stated"))
-        XCTAssertFalse(list.contains("claim_333333: Ana joined in 2024. [stated"))
+        XCTAssertTrue(list.contains("- O1: Ana leads billing. [stated 2026-11-15 — newer than this text; do not overwrite]"))
+        XCTAssertTrue(list.contains("- O2: Ana works in Madrid."))
+        XCTAssertFalse(list.contains("O2: Ana works in Madrid. [stated"))
+        XCTAssertFalse(list.contains("O3: Ana joined in 2024. [stated"))
     }
 
     func testLateArrivingMeetingMarksNewerClaimInPromptAndCannotOverwriteItInCode() async throws {
@@ -789,6 +790,169 @@ final class MemoryReflectorTests: XCTestCase {
         XCTAssertEqual(saved.text, "User visited Lisbon.")
         XCTAssertEqual(saved.occurredStart, "2026-10-01")
         XCTAssertEqual(saved.occurredEnd, "2026-10-05")
+    }
+
+    // MARK: Verdict output format and short IDs
+
+    func testPromptContainsVerdictFormatAndExtractionRules() async {
+        chat("t1", [.init(kind: .user("I left Acme last week."))])
+        await digest()
+        let prompt = prompts[0]
+        XCTAssertTrue(prompt.contains("\"verdicts\""))
+        XCTAssertTrue(prompt.contains("\"unrelated\""))
+        XCTAssertTrue(prompt.contains("\"repeats\""))
+        XCTAssertTrue(prompt.contains("\"changes\""))
+        XCTAssertTrue(prompt.contains("\"ends\""))
+        XCTAssertTrue(prompt.contains("F1, F2"))
+        XCTAssertTrue(prompt.contains("O1, O2"))
+        XCTAssertTrue(prompt.contains("one subject and one facet per claim"))
+        XCTAssertTrue(prompt.contains("what is on screen right now"))
+        XCTAssertTrue(prompt.contains("Never calculate ages, durations, or derived numbers from dates"))
+        XCTAssertTrue(prompt.contains("past tense with a date"))
+        XCTAssertTrue(prompt.contains("User left Acme in December 2026."))
+    }
+
+    func testParseVerdictsAndShortIDMapping() throws {
+        let idMap = ["O1": "claim_aaa111", "O2": "claim_bbb222", "O3": "claim_ccc333"]
+        let json = """
+        {"verdicts":[
+            {"fact":"F1","verdict":"unrelated","target":"O1","scope":"me","text":"User prefers Ghostty.","work":true},
+            {"fact":"F2","verdict":"repeats","target":"O1"},
+            {"fact":"F3","verdict":"changes","target":"o2","scope":"org","entity":"Acme","text":"Acme invoices are due in 45 days.","reason":"Updated contract."},
+            {"fact":"F4","verdict":"ends","target":"O3","scope":"org","entity":"Acme","text":"User left Acme in December 2026.","occurred_end":"2026-12-17","reason":"Left job."},
+            {"fact":"F5","verdict":"unknown","scope":"me","text":"Should be skipped."}
+        ],"links":[]}
+        """
+        let parsed = try XCTUnwrap(MemoryReflector.parse(json, idMap: idMap))
+        XCTAssertEqual(parsed.count, 4)
+
+        XCTAssertEqual(parsed[0].verdict, .unrelated)
+        XCTAssertEqual(parsed[0].factID, "F1")
+        XCTAssertEqual(parsed[0].replaces, [], "unrelated ignores any stray target")
+        XCTAssertEqual(parsed[0].text, "User prefers Ghostty.")
+        XCTAssertEqual(parsed[0].work, true)
+
+        XCTAssertEqual(parsed[1].verdict, .repeats)
+        XCTAssertEqual(parsed[1].factID, "F2")
+        XCTAssertEqual(parsed[1].replaces, ["claim_aaa111"])
+
+        XCTAssertEqual(parsed[2].verdict, .changes)
+        XCTAssertEqual(parsed[2].factID, "F3")
+        XCTAssertEqual(parsed[2].replaces, ["claim_bbb222"], "case-insensitive short ID resolves to claim ref")
+        XCTAssertEqual(parsed[2].reason, "Updated contract.")
+
+        XCTAssertEqual(parsed[3].verdict, .ends)
+        XCTAssertEqual(parsed[3].factID, "F4")
+        XCTAssertEqual(parsed[3].replaces, ["claim_ccc333"])
+        XCTAssertEqual(parsed[3].occurredEnd, "2026-12-17")
+    }
+
+    func testShortIDsNumberSequentiallyAcrossPagesAndResolveBackToClaimRefs() async throws {
+        _ = try me("User prefers dark mode.")
+        _ = try store.remember("Acme uses Net-15 billing.", scope: .org, entity: "Acme", source: "chat:a").get()
+        let meClaim = try XCTUnwrap(store.claims(of: "me").first)
+        let acmeClaim = try XCTUnwrap(store.claims(of: "org:acme").first)
+
+        chat("t1", [.init(kind: .user("Acme switched to Net-30 billing."))])
+        answers = [notes(#"{"verdicts":[{"fact":"F1","verdict":"changes","target":"O2","scope":"org","entity":"Acme","text":"User says Acme uses Net-30 billing.","reason":"Billing terms changed."}],"links":[]}"#)]
+        await digest()
+
+        XCTAssertEqual(prompts.count, 1)
+        XCTAssertTrue(prompts[0].contains("- O1: User prefers dark mode."))
+        XCTAssertTrue(prompts[0].contains("- O2: Acme uses Net-15 billing."))
+        XCTAssertFalse(prompts[0].contains(meClaim.ref), "raw hex ref must not appear in prompt")
+        XCTAssertFalse(prompts[0].contains(acmeClaim.ref), "raw hex ref must not appear in prompt")
+        XCTAssertEqual(claims("org:acme"), ["User says Acme uses Net-30 billing."])
+        XCTAssertEqual(store.history(of: "org:acme").map(\.text), ["Acme uses Net-15 billing."])
+        XCTAssertEqual(claims("me"), ["User prefers dark mode."])
+    }
+
+    func testVerdictUnrelatedCreatesNewClaim() async {
+        chat("t1", [.init(kind: .user("I switched to Ghostty terminal."))])
+        answers = [notes(#"{"verdicts":[{"fact":"F1","verdict":"unrelated","scope":"me","text":"User prefers Ghostty terminal.","work":true}],"links":[]}"#)]
+        await digest()
+        XCTAssertEqual(claims("me"), ["User prefers Ghostty terminal."])
+        XCTAssertEqual(reflector.lastOutcome?.saved, ["User prefers Ghostty terminal."])
+        XCTAssertEqual(reflector.lastOutcome?.dropped, [])
+    }
+
+    func testVerdictRepeatsSkipsDuplicateWithoutConsumingNoteCap() async throws {
+        _ = try me("User prefers pnpm over npm.")
+        chat("t1", [.init(kind: .user("Yeah I still use pnpm, and I also like Zed."))])
+        answers = [notes("""
+        {"verdicts":[
+            {"fact":"F1","verdict":"repeats","target":"O1"},
+            {"fact":"F2","verdict":"unrelated","scope":"me","text":"User likes Zed editor.","work":true}
+        ],"links":[]}
+        """)]
+        await digest()
+        XCTAssertEqual(Set(claims("me")), Set(["User prefers pnpm over npm.", "User likes Zed editor."]))
+        XCTAssertEqual(reflector.lastOutcome?.saved, ["User likes Zed editor."])
+        XCTAssertEqual(reflector.lastOutcome?.dropped, [])
+
+        // A response with only `repeats` succeeds cleanly with nothing saved or dropped.
+        threads["t1"]?.items.append(.init(kind: .user("Still using pnpm.")))
+        answers = [notes(#"{"verdicts":[{"fact":"F1","verdict":"repeats","target":"O1"}],"links":[]}"#)]
+        await digest()
+        XCTAssertNil(reflector.lastOutcome?.error)
+        XCTAssertEqual(reflector.lastOutcome?.saved, [])
+        XCTAssertEqual(reflector.lastOutcome?.dropped, [])
+    }
+
+    func testVerdictChangesReplacesTargetShortIDClaim() async throws {
+        _ = try me("User works on the mobile app.")
+        chat("t1", [.init(kind: .user("I moved over to the backend platform team."))])
+        answers = [notes(#"{"verdicts":[{"fact":"F1","verdict":"changes","target":"O1","scope":"me","text":"User works on the backend platform team.","work":true,"reason":"User changed teams."}],"links":[]}"#)]
+        await digest()
+        XCTAssertEqual(claims("me"), ["User works on the backend platform team."])
+        XCTAssertEqual(store.history(of: "me").map(\.text), ["User works on the mobile app."])
+        let change = try XCTUnwrap(store.recentChanges().first)
+        XCTAssertEqual(change.action, .replaced)
+        XCTAssertEqual(change.reason, "User changed teams.")
+    }
+
+    func testVerdictEndsReplacesWithPastTenseDatedClaim() async throws {
+        _ = try store.remember("User works at Acme.", scope: .org, entity: "Acme", source: "chat:a").get()
+        chat("t1", [.init(kind: .user("I left Acme today."))])
+        answers = [notes(#"{"verdicts":[{"fact":"F1","verdict":"ends","target":"O1","scope":"org","entity":"Acme","text":"User left Acme in December 2026.","occurred_end":"2026-12-17","reason":"User announced leaving Acme."}],"links":[]}"#)]
+        await digest()
+        let active = try XCTUnwrap(store.claims(of: "org:acme").first)
+        XCTAssertEqual(active.text, "User left Acme in December 2026.")
+        XCTAssertEqual(active.occurredEnd, "2026-12-17")
+        XCTAssertEqual(store.history(of: "org:acme").map(\.text), ["User works at Acme."])
+    }
+
+    func testVerdictEndsRespectsLateArrivalGuardWhenTargetIsNewer() async throws {
+        let day15 = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 15, hour: 12)))
+        let day18 = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 18, hour: 12)))
+        clock = day15
+        _ = try store.replace([], with: "Ana returned to Acme as VP.", scope: .people, person: "Ana", source: "chat:new", statedAt: day15).get()
+
+        // Three days later, an older meeting from 2026-11-10 arrives saying Ana left Acme.
+        clock = day18
+        let folder = try meeting("2026-11-10-1000", "Ana left Acme in November 2026.")
+        answers = [notes("""
+        {"verdicts":[{"fact":"F1","verdict":"ends","target":"O1","scope":"people","person":"Ana",\
+        "text":"Ana left Acme in November 2026.","occurred_end":"2026-11-10",\
+        "reason":"Meeting reported Ana left Acme","evidence":"Ana left Acme in November 2026"}],"links":[]}
+        """)]
+        reflector.meetingSummaryWritten(folder, agent: "claude")
+        await digest()
+
+        XCTAssertEqual(claims(EntityMatcher.personID("Ana")), ["Ana returned to Acme as VP."],
+                       "late-arrival guard must prevent an older ends verdict from overwriting a newer claim")
+        let history = store.history(of: EntityMatcher.personID("Ana"))
+        XCTAssertEqual(history.map(\.text), ["Ana left Acme in November 2026."])
+        XCTAssertEqual(history.first?.occurredEnd, "2026-11-10")
+    }
+
+    func testLegacyNotesJSONStillWorksEndToEnd() async throws {
+        _ = try me("User drinks green tea.")
+        chat("t1", [.init(kind: .user("Actually I switched to oolong tea."))])
+        answers = [notes(#"{"notes":[{"scope":"me","text":"User drinks oolong tea.","replaces":["O1"],"reason":"Switched tea."}],"links":[]}"#)]
+        await digest()
+        XCTAssertEqual(claims("me"), ["User drinks oolong tea."])
+        XCTAssertEqual(store.history(of: "me").map(\.text), ["User drinks green tea."])
     }
 
     private func me(_ text: String) throws -> MemoryNote {

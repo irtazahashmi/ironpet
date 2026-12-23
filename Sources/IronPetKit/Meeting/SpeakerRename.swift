@@ -38,21 +38,70 @@ package enum SpeakerRename {
 
     /// Rewrites every meeting under `root` that has a line from `old`, except the folders in `skipping`. Each file is
     /// replaced in one atomic write, so a failure leaves a file either as it was or fully renamed.
-    package static func apply(root: URL, from old: String, to new: String, skipping: Set<URL> = []) -> Outcome {
+    package static func apply(root: URL, from old: String, to new: String, skipping: Set<URL> = [],
+                              onUpdated: ((URL) -> Void)? = nil) -> Outcome {
         var outcome = Outcome()
-        let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
         let skipped = Set(skipping.map { $0.standardizedFileURL.path })
+        if MeetingStore.database != nil {
+            for row in MeetingStore.allRows().sorted(by: { $0.id < $1.id }) {
+                let folder = root.appendingPathComponent(row.id)
+                guard !skipped.contains(folder.standardizedFileURL.path),
+                      let transcript = row.transcript,
+                      hasSpeaker(old, in: transcript) else { continue }
+                if renameInFolder(folder, from: old, to: new) {
+                    outcome.meetings += 1
+                    onUpdated?(folder)
+                } else {
+                    outcome.failed += 1
+                }
+            }
+            return outcome
+        }
+        let folders = (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: [.isDirectoryKey])) ?? []
         for folder in folders.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
             guard !skipped.contains(folder.standardizedFileURL.path),
                   let transcript = try? String(contentsOf: folder.appendingPathComponent("transcript.md"), encoding: .utf8),
                   hasSpeaker(old, in: transcript) else { continue }
-            if renameInFolder(folder, from: old, to: new) { outcome.meetings += 1 } else { outcome.failed += 1 }
+            if renameInFolder(folder, from: old, to: new) {
+                outcome.meetings += 1
+                onUpdated?(folder)
+            } else {
+                outcome.failed += 1
+            }
         }
         return outcome
     }
 
     /// Rewrites the speaker's name in one meeting folder. False when a file could not be written.
     package static func renameInFolder(_ folder: URL, from old: String, to new: String) -> Bool {
+        if let db = MeetingStore.database {
+            let id = folder.lastPathComponent
+            guard var row = MeetingStore.row(id: id, in: db) else { return true }
+            var changed = false
+            if let t = row.transcript {
+                let r = renameLabels(in: t, from: old, to: new)
+                if r != t { row.transcript = r; changed = true }
+            }
+            if let s = row.summary {
+                let r = renameNames(in: s, from: old, to: new)
+                if r != s { row.summary = r; changed = true }
+            }
+            if let tp = row.transcriptPrev {
+                let r = renameLabels(in: tp, from: old, to: new)
+                if r != tp { row.transcriptPrev = r; changed = true }
+            }
+            if let sp = row.summaryPrev {
+                let r = renameNames(in: sp, from: old, to: new)
+                if r != sp { row.summaryPrev = r; changed = true }
+            }
+            guard changed else { return true }
+            do {
+                _ = try MeetingStore.upsert(id: id, date: row.date, in: db) { _ in row }
+                return true
+            } catch {
+                return false
+            }
+        }
         var failed = false
         for name in files {
             let url = folder.appendingPathComponent(name)

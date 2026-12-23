@@ -1498,6 +1498,8 @@ enum PanelCase {
 #[derive(Clone, Copy)]
 enum PagesCase {
     Standard,
+    /// Windows with the microphone off, for Voice and Permissions.
+    MicDenied,
     /// A prompt whose default changed under the person's edit is open.
     PromptUpdate,
     /// No Composio account.
@@ -1553,7 +1555,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 98] = [
+const SHOTS: [Shot; 100] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1942,6 +1944,32 @@ const SHOTS: [Shot; 98] = [
         open_tools: &[],
         settings_tab: SettingsTab::Voice,
         pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-voice-mic-off",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Voice,
+        pages: PagesCase::MicDenied,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-permissions",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Permissions,
+        pages: PagesCase::MicDenied,
         panel: PanelCase::None,
     },
     Shot {
@@ -2773,6 +2801,10 @@ fn open_shot(
                 }
                 view.preview_now(ironpet_shell_core::inbox::epoch("2026-12-14T07:43:00Z").unwrap_or(0));
                 match case_pages {
+                    PagesCase::MicDenied => {
+                        use ironpet_shell_core::permissions::{Kind, Status};
+                        view.preview_permissions(Kind::Windows, Status::NotAllowed);
+                    }
                     PagesCase::ForgetConfirm => {
                         view.preview_confirm(ironpet_shell_core::data_actions::Action::ForgetMemory);
                         view.preview_scroll(420.0);

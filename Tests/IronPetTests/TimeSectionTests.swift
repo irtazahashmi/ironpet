@@ -77,7 +77,7 @@ final class TimeSectionTests: XCTestCase {
     }
 
     func testTheWindowModelFallsBackToChatWhenTimeIsHidden() {
-        let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-time-tests") ?? .standard)
+        let model = IronPetWindowModel(defaults: makeTestDefaults("ironpet-time-tests").defaults)
         model.timeShown = true
         model.section = .time
         model.timeShown = false

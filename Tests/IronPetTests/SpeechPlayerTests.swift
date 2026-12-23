@@ -224,6 +224,65 @@ final class SpeechPlayerTests: XCTestCase {
         XCTAssertEqual(failures.count, 1)
         XCTAssertEqual(clips.played, [])
     }
+
+    private func failingText(_ failing: Set<String>) {
+        speech.synthesize = { [unowned self] text in
+            self.requested.append(text)
+            if failing.contains(text) { throw OnDeviceSpeechError.textFailed("cannot read") }
+            return Data(text.utf8)
+        }
+    }
+
+    func testAPieceTheModelCannotReadIsSkippedAndTheRestPlays() async {
+        var failures: [String] = []
+        speech.onFailure = { failures.append($0) }
+        failingText(["Two."])
+        speech.enqueue("One.", id: UUID())
+        speech.enqueue("Two.", id: UUID())
+        speech.enqueue("Three.", id: UUID())
+        await waitUntilIdle()
+        XCTAssertEqual(clips.played, ["One.", "Three."])
+        XCTAssertEqual(failures, [])
+    }
+
+    func testEveryPieceFailingAsTextReportsOnceAndPlaysNothing() async {
+        var failures: [String] = []
+        speech.onFailure = { failures.append($0) }
+        failingText(["One.", "Two."])
+        speech.enqueue("One.", id: UUID())
+        speech.enqueue("Two.", id: UUID())
+        await waitUntilIdle()
+        XCTAssertEqual(clips.played, [])
+        XCTAssertEqual(failures.count, 1)
+    }
+
+    func testAChunkTheModelCannotReadIsSkippedWhenReadingAReply() async {
+        var failures: [String] = []
+        speech.onFailure = { failures.append($0) }
+        let sentences = (1...3).map { "Sentence number \($0) " + String(repeating: "word ", count: 30) + "ends here." }
+        let reply = sentences.joined(separator: " ")
+        let chunks = SpeechText.chunks(of: reply)
+        XCTAssertEqual(chunks.count, 3)
+        failingText([chunks[1]])
+        speech.speak(reply, id: UUID())
+        await waitUntilIdle()
+        XCTAssertEqual(clips.played, [chunks[0], chunks[2]])
+        XCTAssertEqual(failures, [])
+    }
+
+    func testEveryChunkFailingAsTextReportsOnceWhenReadingAReply() async {
+        var failures: [String] = []
+        speech.onFailure = { failures.append($0) }
+        let reply = (1...3).map { "Sentence number \($0) " + String(repeating: "word ", count: 30) + "ends here." }.joined(separator: " ")
+        let chunks = SpeechText.chunks(of: reply)
+        XCTAssertEqual(chunks.count, 3)
+        failingText(Set(chunks))
+        speech.speak(reply, id: UUID())
+        await waitUntilIdle()
+        XCTAssertEqual(clips.played, [])
+        XCTAssertEqual(failures.count, 1)
+    }
+
     // MARK: Holds (the desktop agent's turn to talk)
 
     private func holdWhile(_ flag: @escaping () -> Bool) {
@@ -298,7 +357,6 @@ final class SpeechPlayerTests: XCTestCase {
         func appExists(_ name: String) -> Bool { false }
         func reset() {}
         func readTree() async -> DesktopTree { DesktopTree(text: "", count: 0) }
-        func readLines(app: String?) async -> DesktopLines? { nil }
         func target(of call: DesktopToolCall) async -> DesktopTarget { DesktopTarget() }
         func perform(_ call: DesktopToolCall, approved: Bool, ask: @escaping (String) async -> Bool) async -> DesktopToolResult { DesktopToolResult(text: "ok") }
     }

@@ -69,9 +69,19 @@ package struct DesktopConversation {
             let url = (call.args["url"] as? String)?.split(whereSeparator: { $0 == "?" || $0 == "#" }).first.map(String.init)
             return describing(call.name, url)
         case "key":
-            return describing(call.name, call.args["combo"] as? String)
+            return describing(call.name, DesktopKeyList.combos(of: call).joined(separator: " "))
+        case "system_key":
+            // The key and the count, never the level.
+            let count = DesktopToolCall.int(call.args["count"]).map { " x\($0)" } ?? ""
+            return describing(call.name, ((call.args["name"] as? String) ?? "") + count)
         case "scroll":
             return describing(call.name, call.args["direction"] as? String)
+        case "open_folder":
+            return describing(call.name, call.args["name"] as? String)
+        case "type_text":
+            // The text can be anything the user said. Only its length is kept.
+            let length = (call.args["text"] as? String)?.count ?? 0
+            return "\(call.name) (\(length) characters)"
         default:
             return describing(call.name, secure ? nil : label)
         }

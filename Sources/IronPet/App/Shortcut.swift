@@ -44,6 +44,16 @@ struct Shortcut: Equatable {
         self.modifiers = modifiers
     }
 
+    /// The key code of a key name like `"return"` or `"g"`, whatever the modifiers. nil for a name no key has.
+    static func keyCode(named name: String) -> Int? {
+        keys.first { $0.name == name }?.code
+    }
+
+    /// The name of the key with this code, such as `"return"`. nil for a key that has no name.
+    static func keyName(forCode code: Int) -> String? {
+        keys.first { $0.code == code }?.name
+    }
+
     /// nil for an empty string (shortcut off) or one that can't be parsed.
     init?(_ text: String) {
         let parts = text.lowercased().split(separator: "+").map { $0.trimmingCharacters(in: .whitespaces) }
@@ -97,7 +107,7 @@ struct Shortcut: Equatable {
 
     /// `"⌥⌘G"`, for menus and labels.
     var display: String {
-        let symbols: [String: String] = ["space": "Space", "return": "↩", "tab": "⇥", "escape": "⎋",
+        let symbols: [String: String] = ["space": "Space", "return": "↩", "tab": "⇥", "escape": "Esc",
                                          "up": "↑", "down": "↓", "left": "←", "right": "→",
                                          "section": "§", "yen": "¥", "underscore": "_", "keypad-comma": "Num ,",
                                          "eisu": "英数", "kana": "かな"]
