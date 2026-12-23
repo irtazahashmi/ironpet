@@ -1544,6 +1544,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                     DispatchQueue.main.asyncAfter(deadline: .now() + plan.disappearSeconds - 0.25) { self?.pet.squash() }
                 }
             }
+            self?.refreshMenuBarState()
         }
         controller.onStateChange = { [weak self] in self?.pet.refreshMood() }
         spokenMessages.willStart = { arbiter.acquire(.voice) }

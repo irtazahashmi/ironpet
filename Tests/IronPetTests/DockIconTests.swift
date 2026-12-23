@@ -188,5 +188,7 @@ final class DockIconTests: XCTestCase {
         controller.update(sprite: nil)
         controller.update(sprite: "")
         XCTAssertEqual(sets, 1)
+        controller.update(sprite: nil, force: true)
+        XCTAssertEqual(sets, 2)
     }
 }
