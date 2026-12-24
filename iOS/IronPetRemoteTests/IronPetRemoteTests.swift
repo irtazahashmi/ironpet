@@ -128,6 +128,24 @@ final class PairingModelTests: XCTestCase {
         XCTAssertEqual(model.state, .idle)
     }
 
+    /// S4 (#1186)
+    func testAnHTTPLinkToATailscaleHostIsRefusedWithoutARequest() {
+        for url in ["http://mac.tail1234.ts.net", "http://100.101.102.103", "HTTP://MAC.TAIL1234.TS.NET."] {
+            let model = model()
+            model.submit("ironpet://pair?u=\(url):47380&c=ABCDEF")
+            XCTAssertEqual(model.state, .failed(PairingModel.unencryptedMessage), url)
+        }
+    }
+
+    func testAnHTTPSLinkToATailscaleHostAndHTTPToOtherHostsAreNotRefusedByThatCheck() {
+        for url in ["https://mac.tail1234.ts.net:47380", "https://100.101.102.103:47380", "http://127.0.0.1:47380", "http://mymac.local:47380"] {
+            let model = model()
+            model.submit("ironpet://pair?u=\(url)&c=ABCDEF")
+            XCTAssertNotEqual(model.state, .failed(PairingModel.unencryptedMessage), url)
+            model.cancel()
+        }
+    }
+
     func testRejectsTextThatIsNotALink() {
         let model = model()
         model.submit("hello")

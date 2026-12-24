@@ -93,8 +93,15 @@ targets:
         NSSupportsLiveActivities: true
         # Recording and a spoken reply continue when the phone locks or the user switches apps.
         UIBackgroundModes: [audio]
+        # The Mac's self-signed certificate over Tailscale (#1186). The app refuses http to these hosts itself (PairingModel).
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
+          NSExceptionDomains:
+            ts.net:
+              NSIncludesSubdomains: true
+              NSExceptionAllowsInsecureHTTPLoads: true
+            "100.64.0.0/10":
+              NSExceptionAllowsInsecureHTTPLoads: true
         # Only the system's TLS and SHA-256 hashes, which are exempt, so TestFlight doesn't ask about export compliance on every build.
         ITSAppUsesNonExemptEncryption: false
     settings:
