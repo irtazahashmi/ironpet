@@ -42,7 +42,7 @@ final class ChatLaunchRestoreTests: XCTestCase {
                           items: items, agent: "claude", session: session, agentId: agentId)
     }
 
-    func testSecondLaunchRestoresLastChatAndHistoryOnceTheDatabaseIsSet() {
+    func testSecondLaunchRestoresLastChatAndHistoryOnceTheDatabaseIsSet() async throws {
         ThreadStore.database = database
         ThreadStore.save(thread("old", at: 0))
         ThreadStore.save(thread("last", session: "agent-session-1", at: 10))
@@ -68,7 +68,7 @@ final class ChatLaunchRestoreTests: XCTestCase {
         XCTAssertEqual(chat.threadID, "last")
     }
 
-    func testImmediateRestoreStillWorksByDefault() {
+    func testImmediateRestoreStillWorksByDefault() async throws {
         ThreadStore.database = database
         ThreadStore.save(thread("last", at: 10))
         UserDefaults.standard.set("last", forKey: "chatThread")
@@ -77,7 +77,7 @@ final class ChatLaunchRestoreTests: XCTestCase {
         XCTAssertEqual(chat.history.map(\.id), ["last"])
     }
 
-    func testOtherAgentChatRestoresFromItsOwnKey() {
+    func testOtherAgentChatRestoresFromItsOwnKey() async throws {
         ThreadStore.database = database
         ThreadStore.save(thread("agent-two-chat", agentId: "agent-2", at: 10))
         UserDefaults.standard.set("agent-two-chat", forKey: "chatThread.agent-2")
@@ -89,7 +89,7 @@ final class ChatLaunchRestoreTests: XCTestCase {
         XCTAssertEqual(chat.history.map(\.id), ["agent-two-chat"])
     }
 
-    func testLegacyFilesMigratedOnFirstLaunchRestoreFromTheDatabase() throws {
+    func testLegacyFilesMigratedOnFirstLaunchRestoreFromTheDatabase() async throws {
         let fm = FileManager.default
         let threadsDir = root.appendingPathComponent("threads", isDirectory: true)
         try fm.createDirectory(at: threadsDir, withIntermediateDirectories: true)
