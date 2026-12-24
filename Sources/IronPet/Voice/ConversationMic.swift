@@ -43,7 +43,7 @@ final class ConversationMic: ConversationListening, SampleObservable {
     /// stepping clock to drive retry backoff deterministically.
     init(voiceProcessing: Bool = true, tuning: VoiceActivity.Tuning = VoiceActivity.Tuning(),
          clock: CaptureClock? = nil, engine: ConversationEngine? = nil,
-         startEngine: (@Sendable () throws -> Void)? = nil, log: @escaping @Sendable (String) -> Void = MicLog.logOpen) {
+         startEngine: (@Sendable () throws -> Void)? = nil, log: @escaping @Sendable (String) -> Void = { MicLog.logOpen($0) }) {
         let queue = DispatchQueue(label: "ironpet.conversation-mic.engine", qos: .userInitiated)
         let resolvedClock = clock ?? DispatchCaptureClock(queue: queue)
         let resolvedEngine = engine ?? AVConversationEngine(voiceProcessing: voiceProcessing)

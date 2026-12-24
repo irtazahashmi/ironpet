@@ -742,17 +742,19 @@ final class DesktopAgentController {
             }
             guard let self, self.live === session else { return }
             let mic = LiveDesktopMic(voiceProcessing: chatVoice.canSpeak())
-            mic.onSamples = { [weak self] samples in
+            mic.onSamples = { [weak self, weak mic] samples in
+                guard let self, let mic, self.liveMic === mic else { return }
                 // The sink is read when the samples arrive: the mic outlives the session that started it.
-                self?.keepPreRoll(samples)
-                self?.firstAudio()
-                self?.micLevel(samples)
-                if let followUp = self?.followUp { followUp.feed(samples) } else { self?.live?.feed(samples) }
+                self.keepPreRoll(samples)
+                self.firstAudio()
+                self.micLevel(samples)
+                if let followUp = self.followUp { followUp.feed(samples) } else { self.live?.feed(samples) }
             }
-            mic.onFailure = { [weak self] message in
-                self?.modeFailed(.micFailed(message), shows: false)
-                self?.endLive()
-                self?.fail(message)
+            mic.onFailure = { [weak self, weak mic] message in
+                guard let self, let mic, self.liveMic === mic else { return }
+                self.modeFailed(.micFailed(message), shows: false)
+                self.endLive()
+                self.fail(message)
             }
             let micBegan = Date()
             do { try await mic.start() } catch {

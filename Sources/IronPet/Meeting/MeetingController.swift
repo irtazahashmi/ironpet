@@ -344,8 +344,9 @@ final class MeetingController: ObservableObject {
         }
         do {
             for (track, source, levels) in pairs {
-                guard let recorder = recorders[track] else { continue }
+                guard started == generation, let recorder = recorders[track] else { break }
                 try await source.start(level: { levels.record($0) }, samples: { recorder.ingest($0) })
+                guard started == generation else { break }
                 recorder.start()
             }
         } catch {

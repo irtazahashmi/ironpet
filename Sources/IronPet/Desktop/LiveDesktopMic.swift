@@ -22,7 +22,7 @@ final class LiveDesktopMic {
 
     /// `voiceProcessing` cancels the agent's own voice out of the microphone signal, the way voice mode does. It is on while the agent
     /// speaks its replies, so the speakers do not feed back into what it hears.
-    init(engine: ConversationEngine? = nil, voiceProcessing: Bool = false, log: @escaping @Sendable (String) -> Void = MicLog.logOpen) {
+    init(engine: ConversationEngine? = nil, voiceProcessing: Bool = false, log: @escaping @Sendable (String) -> Void = { MicLog.logOpen($0) }) {
         let resolvedEngine = engine ?? AVConversationEngine(voiceProcessing: voiceProcessing)
         self.engine = resolvedEngine
         let timing = MicOpenTracking(make: { MicOpenTimer(kind: $0, emit: log) })
