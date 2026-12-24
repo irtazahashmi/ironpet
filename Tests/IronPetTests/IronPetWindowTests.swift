@@ -139,10 +139,99 @@ final class IronPetWindowTests: XCTestCase {
                        IronPetPanel.minimumSize)
     }
 
+    func testASavedFrameOnAScreenOpensUnchanged() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let saved = CGRect(x: 300, y: 120, width: 900, height: 640)
+        XCTAssertEqual(IronPetPanel.placement(saved: saved, size: CGSize(width: 820, height: 600), screens: [screen], main: screen), saved)
+    }
+
+    func testASavedFrameFlushAgainstTheScreenEdgesOpensUnchanged() {
+        let screen = CGRect(x: 0, y: 25, width: 1440, height: 875)
+        let saved = CGRect(x: 0, y: 25, width: 900, height: 700)
+        XCTAssertEqual(IronPetPanel.placement(saved: saved, size: saved.size, screens: [screen], main: screen), saved)
+    }
+
+    func testASavedFrameOnAMissingDisplayOpensOnAConnectedScreen() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let saved = CGRect(x: 3000, y: 2000, width: 900, height: 640)
+        let placed = IronPetPanel.placement(saved: saved, size: saved.size, screens: [screen], main: screen)
+        XCTAssertTrue(screen.contains(placed))
+        XCTAssertEqual(placed.size, saved.size)
+    }
+
+    func testASavedFrameLargerThanTheScreenShrinksToIt() {
+        let screen = CGRect(x: 0, y: 0, width: 1024, height: 700)
+        let saved = CGRect(x: 0, y: 0, width: 1800, height: 1000)
+        let placed = IronPetPanel.placement(saved: saved, size: saved.size, screens: [screen], main: screen)
+        XCTAssertTrue(screen.contains(placed))
+        XCTAssertEqual(placed.size, CGSize(width: 1008, height: 684))
+    }
+
+    func testASavedFrameHalfOffTheRightEdgeMovesBackIn() {
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let saved = CGRect(x: 1000, y: 100, width: 880, height: 600)
+        let placed = IronPetPanel.placement(saved: saved, size: saved.size, screens: [screen], main: screen)
+        XCTAssertEqual(placed, CGRect(x: 552, y: 100, width: 880, height: 600))
+    }
+
+    func testASavedFrameStaysOnTheScreenItOverlapsMost() {
+        let left = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let right = CGRect(x: 1440, y: 0, width: 1440, height: 900)
+        let saved = CGRect(x: 1500, y: 100, width: 800, height: 600)
+        XCTAssertEqual(IronPetPanel.placement(saved: saved, size: saved.size, screens: [left, right], main: left), saved)
+    }
+
+    func testWithNothingSavedTheWindowIsCenteredOnTheMainScreen() {
+        let main = CGRect(x: 0, y: 25, width: 1440, height: 875)
+        XCTAssertEqual(IronPetPanel.placement(saved: nil, size: CGSize(width: 820, height: 600), screens: [main], main: main),
+                       CGRect(x: 310, y: 162.5, width: 820, height: 600))
+        let small = CGRect(x: 0, y: 0, width: 1024, height: 640)
+        let placed = IronPetPanel.placement(saved: nil, size: CGSize(width: 1800, height: 1000), screens: [small], main: small)
+        XCTAssertEqual(placed, CGRect(x: 8, y: 8, width: 1008, height: 624))
+    }
+
+    func testAWindowClosedAndOpenedAgainKeepsItsFrame() throws {
+        try CISkip.unlessLocal()
+        let panel = panel()
+        panel.show()
+        let moved = CGRect(x: 120, y: 140, width: 900, height: 650)
+        panel.setFrame(moved, display: true)
+        panel.saveFrame() // the didMove observer runs on the next run loop turn
+        panel.close()
+        panel.show()
+        XCTAssertEqual(panel.frame, moved)
+        panel.close()
+    }
+
+    func testANewWindowOpensAtTheFrameTheLastOneSaved() throws {
+        try CISkip.unlessLocal()
+        let first = panel()
+        first.show()
+        let moved = CGRect(x: 130, y: 150, width: 880, height: 640)
+        first.setFrame(moved, display: true)
+        first.saveFrame() // the didMove observer runs on the next run loop turn
+        first.close()
+        let second = panel()
+        second.show()
+        XCTAssertEqual(second.frame, moved)
+        second.close()
+    }
+
+    func testShowingAnOpenWindowDoesNotMoveIt() throws {
+        try CISkip.unlessLocal()
+        let panel = panel()
+        panel.show()
+        let moved = CGRect(x: 140, y: 160, width: 860, height: 620)
+        panel.setFrame(moved, display: true)
+        panel.show()
+        XCTAssertEqual(panel.frame, moved)
+        panel.close()
+    }
+
     func testAClosedWindowReleasesItsViewsAndOpeningItBuildsThemAgainAtTheSameFrame() throws {
         try CISkip.unlessLocal()
         let panel = panel()
-        panel.show(near: CGRect(x: 400, y: 400, width: 100, height: 100))
+        panel.show()
         XCTAssertNotNil(panel.contentViewController)
         let frame = panel.frame
         panel.close()
@@ -158,37 +247,70 @@ final class IronPetWindowTests: XCTestCase {
     func testAnOpenWindowKeepsItsViews() throws {
         try CISkip.unlessLocal()
         let panel = panel()
-        panel.show(near: .zero)
+        panel.show()
         panel.releaseContent()
         XCTAssertNotNil(panel.contentViewController)
         panel.close()
     }
 
     private func panel() -> IronPetPanel {
-        IronPetPanel(model: IronPetWindowModel(), session: nil, content: EmptyView())
+        IronPetPanel(model: IronPetWindowModel(), session: nil, frameKey: Self.testKey, content: EmptyView())
     }
 
-    func testOwnSheetsAndOtherWindowsKeepTheWindowOpen() throws {
+    private static let testKey = "ironpetTestWindowFrame.IronPetWindowTests"
+
+    override func tearDown() {
+        UserDefaults.standard.removeObject(forKey: Self.testKey)
+        super.tearDown()
+    }
+
+    private func drainMainQueue() {
+        RunLoop.main.run(until: Date().addingTimeInterval(0.1))
+    }
+
+    func testAnotherAppOrAnotherWindowLeavesTheWindowOpenOnItsSection() throws {
         try CISkip.unlessLocal()
-        let panel = panel()
-        let sheet = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
-        panel.beginSheet(sheet)
-        defer { panel.endSheet(sheet) }
-        let child = NSWindow(contentRect: .zero, styleMask: [.borderless], backing: .buffered, defer: true)
-        panel.addChildWindow(child, ordered: .above)
-        defer { panel.removeChildWindow(child) }
-        let log = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
-
-        for newKey in [sheet, child, log, panel, nil] as [NSWindow?] {
-            XCTAssertFalse(IronPetPanel.shouldClose(panel, onChat: false, appActive: true, newKey: newKey))
-        }
+        let model = IronPetWindowModel()
+        model.section = .inbox
+        let panel = IronPetPanel(model: model, session: nil, frameKey: Self.testKey, content: EmptyView())
+        panel.autoHideEnabled = { false }
+        panel.show()
+        defer { panel.close() }
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+        panel.resignKey()
+        drainMainQueue()
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(model.section, .inbox)
+        // Another ironpet window (Settings, a log, the meeting panel) takes focus while the app is active.
+        let other = NSWindow(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        other.isReleasedWhenClosed = false
+        other.makeKeyAndOrderFront(nil)
+        defer { other.close() }
+        panel.resignKey()
+        drainMainQueue()
+        XCTAssertTrue(panel.isVisible)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        drainMainQueue()
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(model.section, .inbox)
     }
 
-    func testAnotherAppClosesItExceptOnChat() {
-        let panel = panel()
-        XCTAssertTrue(IronPetPanel.shouldClose(panel, onChat: false, appActive: false, newKey: nil))
-        XCTAssertTrue(IronPetPanel.shouldClose(panel, onChat: false, appActive: false, newKey: panel))
-        XCTAssertFalse(IronPetPanel.shouldClose(panel, onChat: true, appActive: false, newKey: nil))
+    func testAutoHideBringsTheWindowBackOnItsSectionAtTheSameFrame() throws {
+        try CISkip.unlessLocal()
+        let model = IronPetWindowModel()
+        model.section = .inbox
+        let panel = IronPetPanel(model: model, session: nil, frameKey: Self.testKey, content: EmptyView())
+        panel.autoHideEnabled = { true }
+        panel.show()
+        defer { panel.close() }
+        let frame = panel.frame
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: NSApp)
+        XCTAssertFalse(panel.isVisible)
+        XCTAssertTrue(panel.autoHidden)
+        NotificationCenter.default.post(name: NSApplication.didBecomeActiveNotification, object: NSApp)
+        XCTAssertTrue(panel.isVisible)
+        XCTAssertEqual(model.section, .inbox)
+        XCTAssertEqual(panel.frame, frame)
     }
 
     func testMeetingFoldersParseTheirDateAndSameMinuteSuffix() throws {
@@ -766,7 +888,7 @@ final class WindowKeepOnTopTests: XCTestCase {
         defer { panel.close() }
         XCTAssertEqual(panel.level, .normal)
         XCTAssertFalse(panel.collectionBehavior.contains(.canJoinAllSpaces))
-        panel.show(near: .zero)
+        panel.show()
         XCTAssertEqual(panel.level, .normal)
     }
 
@@ -817,6 +939,11 @@ final class WindowKeepOnTopTests: XCTestCase {
 final class WindowAutoHideTests: XCTestCase {
     private var enabled = false
     private var capturing = false
+
+    override func tearDown() {
+        UserDefaults.standard.removeObject(forKey: "ironpetTestWindowFrame")
+        super.tearDown()
+    }
 
     private func open() -> (ChatHarness, IronPetPanel) {
         let h = ChatHarness()
@@ -920,7 +1047,7 @@ extension WindowAutoHideTests {
         resign()
         XCTAssertFalse(panel.isVisible)
         // What the voice shortcut does: show the window (the app activates), then start.
-        panel.show(near: CGRect(x: 0, y: 0, width: 50, height: 50))
+        panel.show()
         XCTAssertTrue(panel.isVisible)
 
         h.model.voice.isEnabled = { true }
@@ -950,5 +1077,58 @@ final class SectionSymbolTableTests: XCTestCase {
         XCTAssertEqual(IronPetSection.automations.symbol, SharedSymbols.automations)
         XCTAssertEqual(IronPetSection.screen.symbol, SharedSymbols.screen)
         XCTAssertEqual(IronPetSection.transcripts.symbol, SharedSymbols.meetings)
+    }
+}
+
+@MainActor
+final class PetControllerWindowSectionTests: XCTestCase {
+    private static let agent = "test-window-section"
+    private static let key = "ironpetWindowFrame." + agent
+
+    override func tearDown() {
+        UserDefaults.standard.removeObject(forKey: Self.key)
+        super.tearDown()
+    }
+
+    private func makePet() -> PetController {
+        PetController(store: SessionStore(), signals: SignalStore(), agentID: Self.agent)
+    }
+
+    func testReopenWindowOpensOnTheSectionItLastShowed() throws {
+        try CISkip.unlessLocal()
+        let pet = makePet()
+        defer { pet.closeWindow() }
+        pet.windowModel.section = .inbox
+        pet.reopenWindow()
+        XCTAssertTrue(pet.isWindowVisible)
+        XCTAssertEqual(pet.windowModel.section, .inbox)
+        pet.closeWindow()
+        pet.reopenWindow()
+        XCTAssertTrue(pet.isWindowVisible)
+        XCTAssertEqual(pet.windowModel.section, .inbox)
+    }
+
+    func testAFreshControllerReopensOnChat() throws {
+        try CISkip.unlessLocal()
+        let pet = makePet()
+        defer { pet.closeWindow() }
+        pet.reopenWindow()
+        XCTAssertTrue(pet.isWindowVisible)
+        XCTAssertEqual(pet.windowModel.section, .chat)
+    }
+
+    func testAClickOnThePetShowsChatFromAVisibleOrAClosedInboxWindow() throws {
+        try CISkip.unlessLocal()
+        let pet = makePet()
+        defer { pet.closeWindow() }
+        pet.showWindow(.inbox)
+        pet.handleClick()
+        XCTAssertTrue(pet.isWindowVisible)
+        XCTAssertEqual(pet.windowModel.section, .chat)
+        pet.showWindow(.inbox)
+        pet.closeWindow()
+        pet.handleClick()
+        XCTAssertTrue(pet.isWindowVisible)
+        XCTAssertEqual(pet.windowModel.section, .chat)
     }
 }

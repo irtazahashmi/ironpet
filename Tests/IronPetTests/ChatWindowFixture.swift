@@ -8,7 +8,7 @@ extension IronPetPanel {
     static func chat(_ harness: ChatHarness) -> IronPetPanel {
         let model = IronPetWindowModel()
         model.section = .chat
-        return IronPetPanel(model: model, session: harness.model, content: ChatView(session: harness.model))
+        return IronPetPanel(model: model, session: harness.model, frameKey: "ironpetTestWindowFrame", content: ChatView(session: harness.model))
     }
 
     /// The same over a session the test fills in directly. The window's copy follows through the event bus.

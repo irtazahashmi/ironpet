@@ -51,8 +51,6 @@ final class PetController: NSObject {
     /// A voice conversation's mood, which wins over agents, alerts and nudges while it runs.
     var voiceMood: () -> PetMood? = { nil }
     var onChatToggle: (() -> Void)?
-    /// Anchor frame for opening the main window. Nil uses this pet's own panel frame; menu bar mode supplies the status item frame.
-    var windowAnchor: (() -> CGRect)?
     /// Called when the user clicks this pet, so the app can make its agent the active one.
     var onSelected: (() -> Void)?
     /// True while this pet's agent is the active one and more than one pet is on screen.
@@ -373,6 +371,9 @@ final class PetController: NSObject {
         }
     }
 
+    /// Opens the window on the section it last showed, as Cmd+Tab and the Dock icon do.
+    func reopenWindow() { showWindow(windowModel.section) }
+
     /// Opens the ironpet window on `section`, or on whatever needs attention when nil. Switches the section when it is
     /// already open.
     func showWindow(_ section: IronPetSection?) {
@@ -382,7 +383,7 @@ final class PetController: NSObject {
             ?? IronPetSection.needingAttention(agents: agentList, alerts: alertList, tasks: taskList, agentsTracked: tracked)
         settings?.refresh()
         NSApp.activate()
-        window.show(near: windowAnchor?() ?? panel.frame)
+        window.show()
         refreshMood()
     }
 
@@ -429,6 +430,11 @@ final class PetController: NSObject {
     private var taskList: TasksAPI { tasks ?? Self.noTasks }
     private var dashboardList: DashboardsAPI { dashboards ?? .unavailable }
 
+    /// UserDefaults key of this pet's window frame: agent 1 uses the plain key, the others add their agent id.
+    private var frameKey: String {
+        agentID == AgentOwner.defaultID ? IronPetPanel.defaultFrameKey : "\(IronPetPanel.defaultFrameKey).\(agentID)"
+    }
+
     private func makeWindow() -> IronPetPanel {
         let actions = SessionActions(
             onAsk: { [weak self] prompt in self?.onAsk?(prompt) },
@@ -444,25 +450,12 @@ final class PetController: NSObject {
                 if let session = store.sessions[id] { return jump(to: session) }
                 onOpenSession?(id)
             },
-            onSettings: { [weak self] in
-                guard let self else { return }
-                // The Settings window is a normal window, so it would open behind this floating one.
-                if !isChatVisible { builtWindow?.close() }
-                onSettings?()
-            },
-            onScreenSettings: { [weak self] in
-                guard let self else { return }
-                if !isChatVisible { builtWindow?.close() }
-                onScreenSettings?()
-            },
-            onMemorySettings: { [weak self] in
-                guard let self else { return }
-                if !isChatVisible { builtWindow?.close() }
-                onMemorySettings?()
-            },
+            onSettings: { [weak self] in self?.onSettings?() },
+            onScreenSettings: { [weak self] in self?.onScreenSettings?() },
+            onMemorySettings: { [weak self] in self?.onMemorySettings?() },
             onBriefOpen: { [weak self] target in self?.openBrief(target) },
             onJournalSummary: { [weak self] text in self?.onJournalSummary?(text) })
-        let window = IronPetPanel(model: windowModel, session: chatModel, content: IronPetWindowView(
+        let window = IronPetPanel(model: windowModel, session: chatModel, frameKey: frameKey, content: IronPetWindowView(
             model: windowModel, agents: agentList, alerts: alertList, tasks: taskList, dashboards: dashboardList, notifications: notifications ?? .empty, chat: chatModel,
             meetings: meetingsAPI, settings: settings, brief: brief, journal: journal, review: review, needsYou: needsYou, actions: actions))
         window.onVisibilityChange = { [weak self] visible in

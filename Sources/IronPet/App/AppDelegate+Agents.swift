@@ -88,10 +88,6 @@ extension AppDelegate {
         model.agentRecords = { [weak self] in self?.api.agentRecords?.registry.list() ?? [] }
         model.onPickAgent = { [weak self] id in self?.openAgentChat(id) }
         controller.onSelected = { [weak self] in self?.selectAgent(slot.agentID) }
-        controller.windowAnchor = { [weak self, weak controller] in
-            guard let self else { return controller?.panel.frame ?? .zero }
-            return ConfigStore.shared.config.window.showPet ? (controller?.panel.frame ?? .zero) : self.menuBar.anchorFrame
-        }
         controller.chat = session
         controller.chatModel = model
         controller.tasks = api.tasks

@@ -106,7 +106,7 @@ The sidebar keeps everything tidy in one place:
 - **Agents & Alerts** — watched coding-agent sessions plus GitHub/Sentry alerts (hide these anytime if you don't use coding agents). See [Agents](/docs/agents/) and [Alerts](/docs/alerts/).
 - **Notifications & Screen** — recent pet bubbles and opt-in screen captures.
 
-The window stays open when you switch apps so you can glance at it alongside your work.
+The window stays open on every section when you switch apps, and when you open Settings, so you can glance at it alongside your work.
 
 ### Customising the sidebar
 
