@@ -26,9 +26,11 @@ enum MeetingError: LocalizedError {
     }
 }
 
-/// The microphone or a WAV file (in `--test-mode`) as a track.
-final class LocalTrack: TrackSource {
+/// The microphone or a WAV file (in `--test-mode`) as a track. Setup and teardown run on a serial queue so opening a
+/// Bluetooth headset never blocks the main thread or the cooperative pool, and stopping mid-open queues behind `start`.
+final class LocalTrack: TrackSource, @unchecked Sendable { // `queue` serialises `start` and `stop` on `source`.
     private let source: StreamingSource
+    private let queue = DispatchQueue(label: "ironpet.meeting-mic", qos: .userInitiated)
 
     /// Called, from any thread, when the source dies mid-recording and could not recover.
     var onFailure: (@Sendable (String) -> Void)? {
@@ -41,12 +43,23 @@ final class LocalTrack: TrackSource {
     }
 
     func start(level: @escaping @Sendable (Float) -> Void, samples: @escaping @Sendable ([Int16]) -> Void) async throws {
+        let source = source
         source.sink = samples
-        try source.start(level: level)
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            queue.async {
+                do {
+                    try source.start(level: level)
+                    continuation.resume()
+                } catch {
+                    continuation.resume(throwing: error)
+                }
+            }
+        }
     }
 
     func stop() {
-        source.cancel()
+        let source = source
+        queue.async { source.cancel() }
     }
 }
 

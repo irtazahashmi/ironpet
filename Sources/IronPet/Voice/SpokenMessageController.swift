@@ -63,11 +63,17 @@ final class SpokenMessageController {
         recorder.makeMic = { ConversationMic() }
         recorder.onStarted = { [weak self] in self?.started() }
         recorder.onEnded = { [weak self] in self?.ended() }
-        recorder.onStartFailed = { [weak self] in self?.conversationFailedToStart() }
+        recorder.onStartFailed = { [weak self] in self?.startFailed() }
         recorder.onMessage = { [weak self] text in self?.send(text) }
         recorder.$state
             .removeDuplicates()
-            .sink { [weak self] _ in DispatchQueue.main.async { self?.onStateChange() } }
+            .sink { [weak self] state in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if state == .opening { self.armOpeningUI() }
+                    self.onStateChange()
+                }
+            }
             .store(in: &cancellables)
     }
 
@@ -93,12 +99,24 @@ final class SpokenMessageController {
         recorder.press()
     }
 
-    private func started() {
-        escape = ShortcutKeys.hotKey("listening.cancelSpokenMessage", hotKeyID: Self.escapeHotKeyID) { [weak self] in
-            MainActor.assumeIsolated { self?.recorder.cancel() }
+    private func armOpeningUI() {
+        if escape == nil {
+            escape = ShortcutKeys.hotKey("listening.cancelSpokenMessage", hotKeyID: Self.escapeHotKeyID) { [weak self] in
+                MainActor.assumeIsolated { self?.recorder.cancel() }
+            }
         }
         if Self.showsPill(active: true, chatVisible: chatVisible()) { pill.present(near: petFrame()) }
+    }
+
+    private func started() {
+        armOpeningUI()
         conversationStarted()
+    }
+
+    private func startFailed() {
+        escape = nil
+        pill.dismiss()
+        conversationFailedToStart()
     }
 
     /// The pill by the pet shows while voice mode runs and the chat is closed.
@@ -178,7 +196,7 @@ final class SilentMic: ConversationListening {
     var onEvent: ((ConversationMic.Event) -> Void)?
     let levels = LevelBuffer()
     var playback = false
-    func start() throws {}
+    func start() async throws {}
     func stop() {}
     func cutNow() { onEvent?(.discarded) }
 }

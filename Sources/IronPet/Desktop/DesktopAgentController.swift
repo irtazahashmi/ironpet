@@ -755,12 +755,14 @@ final class DesktopAgentController {
                 self?.fail(message)
             }
             let micBegan = Date()
-            do { try mic.start() } catch {
+            do { try await mic.start() } catch {
+                guard self.live === session else { mic.stop(); return }
                 modeFailed(.micFailed("the microphone would not start"), shows: false)
                 endLive()
                 fail("The microphone would not start. Check the input device and try again.")
                 return
             }
+            guard self.live === session else { mic.stop(); return }
             liveMic = mic
             micOpenedAt = Date()
             lastSampleAt = nil

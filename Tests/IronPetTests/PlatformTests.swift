@@ -151,7 +151,12 @@ final class PlatformTests: XCTestCase {
         let audio = UnsupportedAudioTranscoder()
         expect("AudioTranscoder") { _ = try audio.wav(from: URL(fileURLWithPath: "/x.wav"), maxSeconds: 1) }
         let mic = UnsupportedConversationMic()
-        expect("ConversationListening") { try mic.start() }
+        do {
+            try await mic.start()
+            XCTFail("expected an error")
+        } catch {
+            XCTAssertEqual(error as? CapabilityError, .unsupported(capability: "ConversationListening", platform: platform))
+        }
         do {
             _ = try await UnsupportedDiarizer().diarize(wav: URL(fileURLWithPath: "/x.wav"))
             XCTFail("expected an error")

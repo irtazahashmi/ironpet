@@ -624,6 +624,7 @@ package final class MeetingsAPI {
     // MARK: The recording panel
 
     package var phase: MeetingPhase { recorder.phase }
+    package var isStarting: Bool { recorder.isStarting }
     package var apps: [AudioApp] { recorder.apps }
     package var choice: AudioChoice { get { recorder.choice } set { recorder.choice = newValue } }
     package var notice: String? { recorder.notice }

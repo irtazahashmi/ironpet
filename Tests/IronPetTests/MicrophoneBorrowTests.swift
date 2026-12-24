@@ -97,7 +97,7 @@ private final class SharedMic: ConversationListening, SampleObservable {
     private var observer: (@Sendable ([Int16], Float) -> Void)?
     var hasObserver: Bool { observer != nil }
 
-    func start() throws { startCount += 1; isOpen = true }
+    func start() async throws { startCount += 1; isOpen = true }
     func stop() { isOpen = false }
     func cutNow() {}
     func observeSamples(_ observer: (@Sendable ([Int16], Float) -> Void)?) { self.observer = observer }

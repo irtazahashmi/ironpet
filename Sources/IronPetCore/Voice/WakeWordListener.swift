@@ -230,19 +230,30 @@ package final class WakeWordListener: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             let allowed = await microphoneAllowed()
-            starting = false
             guard enabled, current == generation, status == .starting else { return }
             guard allowed else {
+                starting = false
                 return fail("ironpet can't use the microphone. Allow it under System Settings → Privacy & Security → Microphone.")
             }
             let opened = makeMic()
             opened.onEvent = { [weak self] event in self?.micEvent(event) }
+            // Stored before `start()` so `closeMic()` while opening cancels it at once instead of waiting for `start()` to return.
+            mic = opened
             do {
-                try opened.start()
+                try await opened.start()
             } catch {
+                guard enabled, current == generation, status == .starting else {
+                    opened.stop()
+                    return
+                }
+                starting = false
                 return fail("Could not open the microphone: \(error.localizedDescription)")
             }
-            mic = opened
+            guard enabled, current == generation, status == .starting else {
+                opened.stop()
+                return
+            }
+            starting = false
             status = .waiting
             watchQuiet()
         }
@@ -300,7 +311,7 @@ package final class WakeWordListener: ObservableObject {
     private func checkQuiet() {
         guard loan == nil else { return }
         switch (status, quietReason()) {
-        case (.waiting, let reason?): pause(reason)
+        case (.starting, let reason?), (.waiting, let reason?): pause(reason)
         case (.paused, nil): open()
         case (.paused(let old), let reason?) where reason != old: status = .paused(reason)
         default: break
@@ -441,7 +452,8 @@ extension WakeWordListener.Status {
         let phrases = [petName, desktopName].compactMap { $0 }.filter { !$0.isEmpty }.map { "\"Hey \($0)\"" }
         let named = phrases.joined(separator: " or ")
         switch self {
-        case .off, .starting: return nil
+        case .off: return nil
+        case .starting: return "Opening microphone…"
         case .waiting: return "Listening for \(named)."
         case .paused(let reason): return "Paused during \(reason). It listens again when that is over."
         case .inConversation: return "In a conversation. It listens for \(named) again when that ends."

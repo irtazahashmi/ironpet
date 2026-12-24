@@ -130,7 +130,7 @@ struct RecorderVoiceBar: View {
 
     var body: some View {
         VoiceBar(levels: recorder.levels, transcribing: recorder.state == .transcribing, startedAt: recorder.startedAt, limit: nil,
-                 label: "voice mode")
+                 label: "voice mode", opening: recorder.state == .opening)
             .accessibilityIdentifier("voice-mode-bar")
     }
 }
@@ -141,7 +141,9 @@ struct VoiceModeStopButton: View {
     let session: ChatViewModel
 
     var body: some View {
-        VoiceStopButton(transcribing: recorder.state == .transcribing, help: "Send what you said", label: "Send what you said",
+        VoiceStopButton(transcribing: recorder.state == .transcribing,
+                        help: recorder.state == .opening ? "Cancel" : "Send what you said",
+                        label: recorder.state == .opening ? "Cancel" : "Send what you said",
                         action: session.pressSpoken)
     }
 }

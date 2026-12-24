@@ -47,13 +47,13 @@ final class ConversationMicRetryTests: XCTestCase {
         })
     }
 
-    func testRetriesWithBackoffAndRecoversWithoutAFailureEvent() throws {
+    func testRetriesWithBackoffAndRecoversWithoutAFailureEvent() async throws {
         let clock = Clock()
         let counter = Counter()
         let mic = makeMic(failing: 0, clock: clock, counter: counter)
         var failed = false
         mic.onEvent = { if case .failed = $0 { failed = true } }
-        try mic.start()
+        try await mic.start()
         defer { mic.stop() }
         counter.failures = 4
         counter.attemptTimes = []
@@ -63,32 +63,34 @@ final class ConversationMicRetryTests: XCTestCase {
         XCTAssertFalse(failed)
     }
 
-    func testGivesUpAfterTheWindowWithTheExistingMessage() throws {
+    func testGivesUpAfterTheWindowWithTheExistingMessage() async throws {
         let clock = Clock()
         let counter = Counter()
         let mic = makeMic(failing: 0, clock: clock, counter: counter)
         var messages: [String] = []
         mic.onEvent = { if case .failed(let message) = $0 { messages.append(message) } }
-        try mic.start()
+        try await mic.start()
         defer { mic.stop() }
         counter.failures = 10_000
         mic.restart()
         clock.advance(by: 25)
+        await Task.yield()
         XCTAssertTrue(messages.isEmpty)
         clock.advance(by: 10)
+        for _ in 0..<20 where messages.isEmpty { await Task.yield() }
         XCTAssertEqual(messages, ["The microphone stopped and could not be restarted. Check the input device and try again."])
         let starts = counter.starts
         clock.advance(by: 100)
         XCTAssertEqual(counter.starts, starts)
     }
 
-    func testSwitchingTheDefaultInputBothWaysRestartsAndRetries() throws {
+    func testSwitchingTheDefaultInputBothWaysRestartsAndRetries() async throws {
         let clock = Clock()
         let counter = Counter()
         let mic = makeMic(failing: 0, clock: clock, counter: counter)
         var failed = false
         mic.onEvent = { if case .failed = $0 { failed = true } }
-        try mic.start()
+        try await mic.start()
         defer { mic.stop() }
         // Headset to built-in microphone: the first two starts fail while the device settles.
         counter.failures = 2
@@ -105,11 +107,11 @@ final class ConversationMicRetryTests: XCTestCase {
         XCTAssertFalse(failed)
     }
 
-    func testStopCancelsPendingRetries() throws {
+    func testStopCancelsPendingRetries() async throws {
         let clock = Clock()
         let counter = Counter()
         let mic = makeMic(failing: 0, clock: clock, counter: counter)
-        try mic.start()
+        try await mic.start()
         counter.failures = 10_000
         mic.restart()
         let starts = counter.starts
@@ -118,11 +120,11 @@ final class ConversationMicRetryTests: XCTestCase {
         XCTAssertEqual(counter.starts, starts)
     }
 
-    func testNewChangeReplacesTheRunningCycle() throws {
+    func testNewChangeReplacesTheRunningCycle() async throws {
         let clock = Clock()
         let counter = Counter()
         let mic = makeMic(failing: 0, clock: clock, counter: counter)
-        try mic.start()
+        try await mic.start()
         defer { mic.stop() }
         counter.failures = 10_000
         mic.restart()
@@ -156,7 +158,7 @@ final class WakeWordDeviceChangeTests: XCTestCase {
         var playback = false
         var fails: Bool
         init(fails: Bool) { self.fails = fails }
-        func start() throws { if fails { throw VoiceError.noInput } }
+        func start() async throws { if fails { throw VoiceError.noInput } }
         func stop() {}
         func cutNow() {}
     }

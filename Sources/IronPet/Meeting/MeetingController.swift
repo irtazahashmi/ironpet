@@ -132,7 +132,10 @@ final class MeetingController: ObservableObject {
     private var summaryRunner: ACPBackend?
     private var summaryTimeout: Task<Void, Never>?
     private var summaryTask: Task<Void, Never>?
-    private var starting = false
+    /// Whether a start is waiting for permissions or opening the microphone. The wake phrase stays quiet meanwhile and the
+    /// picker shows that the microphone is opening.
+    @Published private(set) var isStarting = false
+    private var startAttempt = 0
     /// Bumped by `reset()`, so a request still in flight for a discarded meeting is ignored when it answers.
     private var generation = 0
     /// Failed chunks are retried by the user after the meeting; this makes one try per chunk then.
@@ -209,8 +212,6 @@ final class MeetingController: ObservableObject {
         setPhase(.idle)
     }
 
-    /// Whether a start is waiting for permissions or opening the microphone. The wake phrase stays quiet meanwhile.
-    var isStarting: Bool { starting }
     /// Called right before the meeting's microphone opens. The wake phrase closes its own microphone here.
     var willOpenMicrophone: () -> Void = {}
 
@@ -221,16 +222,18 @@ final class MeetingController: ObservableObject {
     func start() {
         let title = pendingTitle
         pendingTitle = nil
-        guard phase == .choosing, !starting else { return }
+        guard phase == .choosing, !isStarting else { return }
         if !UserDefaults.standard.bool(forKey: Self.consentKey) {
             guard confirmConsent() else { return }
             UserDefaults.standard.set(true, forKey: Self.consentKey)
         }
         let picked = choice
         let expected = generation
-        starting = true
+        startAttempt += 1
+        let attempt = startAttempt
+        isStarting = true
         Task {
-            defer { starting = false }
+            defer { if startAttempt == attempt { isStarting = false } }
             guard isEnabled() else { return }
             guard await VoiceController.microphoneAllowed() else {
                 // The user closed the picker while the permission prompt was open.
@@ -283,9 +286,11 @@ final class MeetingController: ObservableObject {
         }
         setPhase(.choosing)
         let expected = generation
-        starting = true
+        startAttempt += 1
+        let attempt = startAttempt
+        isStarting = true
         Task {
-            defer { starting = false }
+            defer { if startAttempt == attempt { isStarting = false } }
             await begin(mic: LocalTrack(micSource), them: themTrack, room: room,
                         appName: room ? AudioApps.roomMeetingName : appName, lengths: lengths, expected: expected, title: title)
         }
@@ -313,7 +318,7 @@ final class MeetingController: ObservableObject {
         } catch {
             return fail("Could not create \(folder.path): \(error.localizedDescription)")
         }
-        reset()
+        reset(keepStarting: true)
         processingHere = processesHere()
         let started = generation
         // A title given at the start, such as a calendar event's, is the accepted title from the first second.
@@ -901,8 +906,12 @@ final class MeetingController: ObservableObject {
         didChange()
     }
 
-    private func reset() {
+    private func reset(keepStarting: Bool = false) {
         generation += 1
+        if !keepStarting {
+            startAttempt += 1
+            isStarting = false
+        }
         keyCache.forget()
         inFlight?.cancel()
         timer?.invalidate()
@@ -917,6 +926,7 @@ final class MeetingController: ObservableObject {
         summaryRunner?.cancel()
         summaryRunner?.shutdown()
         summaryRunner = nil
+        for source in sources.values { source.stop() }
         recorders = [:]
         sources = [:]
         lines = []
