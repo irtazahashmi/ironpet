@@ -3,7 +3,6 @@ import IronPetKit
 @testable import IronPetCore
 
 /// The Mac app builds its chat before `ThreadStore.database` is set. These tests cover the deferred restore (#1201).
-@MainActor
 final class ChatLaunchRestoreTests: XCTestCase {
     private var root: URL!
     private var database: Database!
@@ -42,6 +41,7 @@ final class ChatLaunchRestoreTests: XCTestCase {
                           items: items, agent: "claude", session: session, agentId: agentId)
     }
 
+    @MainActor
     func testSecondLaunchRestoresLastChatAndHistoryOnceTheDatabaseIsSet() {
         ThreadStore.database = database
         ThreadStore.save(thread("old", at: 0))
@@ -68,6 +68,7 @@ final class ChatLaunchRestoreTests: XCTestCase {
         XCTAssertEqual(chat.threadID, "last")
     }
 
+    @MainActor
     func testImmediateRestoreStillWorksByDefault() {
         ThreadStore.database = database
         ThreadStore.save(thread("last", at: 10))
@@ -77,6 +78,7 @@ final class ChatLaunchRestoreTests: XCTestCase {
         XCTAssertEqual(chat.history.map(\.id), ["last"])
     }
 
+    @MainActor
     func testOtherAgentChatRestoresFromItsOwnKey() {
         ThreadStore.database = database
         ThreadStore.save(thread("agent-two-chat", agentId: "agent-2", at: 10))
@@ -89,6 +91,7 @@ final class ChatLaunchRestoreTests: XCTestCase {
         XCTAssertEqual(chat.history.map(\.id), ["agent-two-chat"])
     }
 
+    @MainActor
     func testLegacyFilesMigratedOnFirstLaunchRestoreFromTheDatabase() throws {
         let fm = FileManager.default
         let threadsDir = root.appendingPathComponent("threads", isDirectory: true)
