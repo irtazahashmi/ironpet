@@ -29,6 +29,8 @@ package enum DesktopFastCheck {
         package var treeChanged = false
         /// The tree text after the commands, or nil when it could not be read.
         package var tree: String?
+        /// The tool itself confirmed the effect (a scroll whose view probe saw the content move).
+        package var toolConfirmed = false
 
         package init() {}
     }
@@ -75,6 +77,12 @@ package enum DesktopFastCheck {
             // The tool reported an error when the volume did not move, so a command that got here moved it.
             return Verdict(result: .passed, problem: nil)
         case .screenChanged:
+            if seen.toolConfirmed { return Verdict(result: .passed, problem: nil) }
+            // A scroll that nothing confirmed is not reported as done, whether or not there is a picture to look at.
+            if call.name == "scroll" {
+                let shown = seen.pictureChanged == true || seen.treeChanged
+                return shown ? Verdict(result: .passed, problem: nil) : Verdict(result: .failed, problem: failedText(call))
+            }
             guard let changed = seen.pictureChanged else {
                 return seen.treeChanged ? Verdict(result: .passed, problem: nil) : Verdict(result: .notRun, problem: nil)
             }

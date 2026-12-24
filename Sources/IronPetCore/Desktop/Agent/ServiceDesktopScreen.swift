@@ -470,6 +470,7 @@ package final class ServiceDesktopScreen: DesktopScreen {
             if await viewMoved(from: before, app: app, ref: probeRef, horizontal: !vertical) {
                 var moved = scrolled
                 moved.text += ", content moved"
+                moved.contentMoved = true
                 return moved
             }
             guard vertical else {
@@ -481,7 +482,9 @@ package final class ServiceDesktopScreen: DesktopScreen {
                 if key.isError { return key }
             }
             if await viewMoved(from: before, app: app, ref: probeRef, horizontal: false) {
-                return DesktopToolResult(text: "scrolled \(direction), content moved (the wheel did nothing, \(name) worked)", how: "scroll + \(name)")
+                var worked = DesktopToolResult(text: "scrolled \(direction), content moved (the wheel did nothing, \(name) worked)", how: "scroll + \(name)")
+                worked.contentMoved = true
+                return worked
             }
             return fail("the page did not scroll. The wheel and \(name) both left the view as it was (no content change, already at the end?). "
                         + Self.scrollAreasAdvice(areas))
@@ -541,12 +544,12 @@ package final class ServiceDesktopScreen: DesktopScreen {
         return "Scroll areas in this window: \(list). Scroll with id \(first), or press End after clicking that list, or type in its search field."
     }
 
-    private func viewMoved(from before: [String], app: String, ref: String?, horizontal: Bool) async -> Bool {
+    private func viewMoved(from before: DesktopViewProbe, app: String, ref: String?, horizontal: Bool) async -> Bool {
         var waited = 0.0
         while waited < Self.moveWait {
             await pause(Self.movePoll)
             waited += Self.movePoll
-            if let now = await service.viewProbe(app: app, ref: ref, horizontal: horizontal), DesktopService.viewChanged(before, now) { return true }
+            if let now = await service.viewProbe(app: app, ref: ref, horizontal: horizontal), await service.viewMoved(from: before, to: now, horizontal: horizontal) { return true }
         }
         return false
     }

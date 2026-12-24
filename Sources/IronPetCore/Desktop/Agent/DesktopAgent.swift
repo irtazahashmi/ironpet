@@ -1096,6 +1096,7 @@ package final class DesktopAgent {
             for call in calls {
                 let result = await runCall(call)
                 if result.isError { summary = Self.fastFailure(result, call); kind = result.declined ? .declined : (stopped ? .stopped : .failed); break }
+                seen.toolConfirmed = call.name == "scroll" && result.contentMoved
                 summary = Self.fastSuccess(result, call, fallback: DesktopFastCheck.shortLine(for: call))
             }
             var check = DesktopEndCheck.Result.notRun

@@ -372,6 +372,56 @@ final class DesktopAgentScreenTests: XCTestCase {
         XCTAssertEqual(ax.posted.map(\.0.label), ["pagedown"])
     }
 
+    /// Three tiles under the probe points (25%, 50%, 75% of the page). `hit` picks the tile by height, as the real hit test would.
+    private func tiles() -> [FakeEl] {
+        let tiles = (0..<3).map { index -> FakeEl in
+            let tile = FakeEl(AXNode(role: "Group", title: "Tile \(index)"))
+            tile.frame = DesktopRect(x: -1000, y: 250 + Double(index) * 130, width: 800, height: 120)
+            return tile
+        }
+        ax.hitTest = { point in point.y < 400 ? tiles[0] : (point.y < 500 ? tiles[1] : tiles[2]) }
+        screen.pause = { _ in }
+        return tiles
+    }
+
+    /// The hover preview of a video tile: a new title and a larger frame, on the tile under the pointer only.
+    private func startPreview(_ tile: FakeEl) {
+        tile.node.title = "Preview 0:03"
+        tile.frame = DesktopRect(x: tile.frame!.x - 10, y: tile.frame!.y - 10, width: 820, height: 140)
+    }
+
+    /// S3: the wheel does nothing, but the tile under the pointer starts a preview. One changed point of three is not movement.
+    func testAPreviewUnderThePointerIsNotMovementAndPageDownIsTried() async {
+        let tiles = tiles()
+        ax.onScroll = { [self] _ in startPreview(tiles[1]) }
+        _ = await screen.readTree()
+        let result = await run("scroll", ["direction": "down"])
+        XCTAssertTrue(result.isError, result.text)
+        XCTAssertTrue(result.text.contains("the page did not scroll"), result.text)
+        XCTAssertEqual(ax.posted.map(\.0.label), ["pagedown"], "the fallback ran")
+        XCTAssertFalse(result.contentMoved)
+    }
+
+    func testAPreviewUnderThePointerThenPageDownMovingEverythingIsPageDownWorking() async {
+        let tiles = tiles()
+        ax.onScroll = { [self] _ in startPreview(tiles[1]) }
+        ax.onKey = { _ in for tile in tiles { tile.frame = DesktopRect(x: tile.frame!.x, y: tile.frame!.y - 300, width: tile.frame!.width, height: tile.frame!.height) } }
+        _ = await screen.readTree()
+        let result = await run("scroll", ["direction": "down"])
+        XCTAssertFalse(result.isError, result.text)
+        XCTAssertEqual(result.text, "scrolled down, content moved (the wheel did nothing, Page Down worked)")
+        XCTAssertTrue(result.contentMoved)
+    }
+
+    func testAWheelThatMovesTwoOfThreeTilesCountsAsMoved() async {
+        let tiles = tiles()
+        ax.onScroll = { _ in for tile in tiles.prefix(2) { tile.node.title = "Moved " + (tile.node.title ?? "") } }
+        _ = await screen.readTree()
+        let result = await run("scroll", ["direction": "down"])
+        XCTAssertEqual(result.text, "scrolled down, content moved")
+        XCTAssertTrue(ax.posted.isEmpty)
+    }
+
     func testScrollingUpFallsBackToPageUp() async {
         _ = pageThat { offset, name in if name == "pageup" { offset -= 500 } }
         _ = await screen.readTree()
@@ -745,7 +795,9 @@ final class DesktopAgentScreenTests: XCTestCase {
         var table = ""
         agent.writeLog = { table = $0 }
         let result = await agent.run(transcript: "scroll down", timing: DesktopTiming())
-        XCTAssertEqual(result.kind, .done, result.summary)
+        // S5: no element under any probe point and no picture, so nothing confirms the scroll and it is not reported as done.
+        XCTAssertEqual(result.kind, .failed, result.summary)
+        XCTAssertEqual(result.summary, "the page did not move.")
         XCTAssertEqual(ax.scrolls.count, 1)
         XCTAssertTrue(table.contains("action scroll"), table)
     }

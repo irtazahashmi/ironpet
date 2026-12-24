@@ -59,6 +59,8 @@ package struct DesktopToolResult: @unchecked Sendable {
     package var captured: DesktopCapturePreview?
     /// The name of the menu item a press or a click landed on, when the element was one. Read by the repeat guard.
     package var menuItem: String?
+    /// A scroll whose view probe saw the content move. The fast path takes it as confirmed without a picture.
+    package var contentMoved = false
 
     package init(text: String, image: Data? = nil, isError: Bool = false, finished: String? = nil, how: String = "", declined: Bool = false,
                  captured: DesktopCapturePreview? = nil) {

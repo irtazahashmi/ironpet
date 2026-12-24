@@ -100,7 +100,18 @@ final class DesktopEndCheckTests: XCTestCase {
         XCTAssertEqual(failed.result, .failed)
         XCTAssertEqual(failed.problem, "the page did not move.")
         seen.pictureChanged = nil
-        XCTAssertEqual(DesktopFastCheck.evaluate(.screenChanged, call: scroll, seen).result, .notRun, "no picture and no tree change: it cannot say")
+        let unseen = DesktopFastCheck.evaluate(.screenChanged, call: scroll, seen)
+        XCTAssertEqual(unseen.result, .failed, "S5: a scroll with no picture, no tree change and no confirmation is not reported as done")
+        XCTAssertEqual(unseen.problem, "the page did not move.")
+        seen.treeChanged = true
+        XCTAssertEqual(DesktopFastCheck.evaluate(.screenChanged, call: scroll, seen).result, .passed, "a tree change shows the page moved")
+        seen.treeChanged = false
+        seen.pictureChanged = false
+        seen.toolConfirmed = true
+        XCTAssertEqual(DesktopFastCheck.evaluate(.screenChanged, call: scroll, seen).result, .passed, "the tool saw the content move")
+        let key = DesktopToolCall(name: "key", args: ["combo": "pagedown"])
+        seen = DesktopFastCheck.Observation()
+        XCTAssertEqual(DesktopFastCheck.evaluate(.screenChanged, call: key, seen).result, .notRun, "other kinds keep today's behaviour")
 
         let folder = DesktopToolCall(name: "open_folder", args: ["name": "downloads"])
         var finder = DesktopFastCheck.Observation()
