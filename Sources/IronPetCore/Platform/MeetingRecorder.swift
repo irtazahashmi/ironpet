@@ -20,6 +20,7 @@ package protocol MeetingRecorder: AnyObject {
 
     // State
     var phase: MeetingPhase { get }
+    var isStarting: Bool { get }
     var isRecording: Bool { get }
     var apps: [AudioApp] { get }
     var choice: AudioChoice { get set }
@@ -70,6 +71,7 @@ package protocol MeetingRecorder: AnyObject {
 
 extension MeetingRecorder {
     package nonisolated var isSupported: Bool { true }
+    package var isStarting: Bool { false }
     package var isRoom: Bool { false }
 }
 

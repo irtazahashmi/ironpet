@@ -23,7 +23,7 @@ package protocol ConversationListening: AnyObject {
     /// pet does not interrupt itself.
     var playback: Bool { get set }
     /// Throws `CapabilityError.unsupported` where nothing can listen.
-    func start() throws
+    func start() async throws
     func stop()
     /// Ends the utterance in progress now, as if the user had stopped talking. Reports it as `utterance`, or as `discarded`
     /// when nothing was said.
@@ -49,7 +49,7 @@ package final class UnsupportedConversationMic: ConversationListening {
 
     package init() {}
 
-    package func start() throws { throw CapabilityError.unsupported(capability: "ConversationListening", platform: platform) }
+    package func start() async throws { throw CapabilityError.unsupported(capability: "ConversationListening", platform: platform) }
     package func stop() {}
     package func cutNow() {}
 }

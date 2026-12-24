@@ -3,8 +3,10 @@ import Foundation
 import IronPetCore
 import IronPetKit
 
-/// The microphone for a spoken message. One `AVAudioEngine` with voice processing on, which also removes echo and noise. Each buffer goes to a serial queue, where an
-/// `UtteranceCutter` finds where the user starts and stops talking; only those moments reach the main actor.
+/// The microphone for a spoken message. One `AVAudioEngine` with voice processing on, which also removes echo and noise.
+/// Engine setup, restarts and teardown run on a serial queue so a Bluetooth headset switching profiles never freezes the main
+/// thread. Each buffer goes to a serial queue, where an `UtteranceCutter` finds where the user starts and stops talking; only
+/// those moments reach the main actor.
 @MainActor
 final class ConversationMic: ConversationListening, SampleObservable {
     typealias Event = ConversationMicEvent
@@ -17,6 +19,8 @@ final class ConversationMic: ConversationListening, SampleObservable {
     }
 
     private let engine: ConversationEngine
+    private let engineQueue: DispatchQueue
+    private let runner: EngineRunner
     private let cutting: CuttingState
     /// Called on the cutter's queue when a sound came close to the start threshold but stayed under it.
     var onNearMiss: (@Sendable (VoiceActivity.NearMiss) -> Void)? {
@@ -28,37 +32,61 @@ final class ConversationMic: ConversationListening, SampleObservable {
     private var inputWatcher: DefaultInputWatcher?
     private var levelTimer: Timer?
     private var running = false
-    /// Voice processing removes echo of the pet's own voice, which a conversation needs. Waiting for the wake phrase plays nothing, and
-    /// the processing would hold the Mac's audio route open all day, so that microphone runs without it.
-    private let voiceProcessing: Bool
+    private var opening = false
+    private var stopRequested = false
+    private let clock: CaptureClock
     private let retry: RestartRetry
-    /// Installs the tap and starts the engine. Tests replace it, since no engine can start without hardware.
-    private let startEngine: (() throws -> Void)?
-    private let timing: MicOpenTracking
-    private let kind: String
+    private var cancelRestartStart: (() -> Void)?
     private let sampleObserver = SampleObserverBox()
 
-    /// `clock` runs on the main queue, so a retry can touch the engine and `onEvent` without hopping.
+    /// `clock` defaults to the engine's own serial queue so restarts and retries run off the main thread. Tests pass a
+    /// stepping clock to drive retry backoff deterministically.
     init(voiceProcessing: Bool = true, tuning: VoiceActivity.Tuning = VoiceActivity.Tuning(),
-         clock: CaptureClock = DispatchCaptureClock(queue: .main), engine: ConversationEngine? = nil,
-         startEngine: (() throws -> Void)? = nil, log: @escaping (String) -> Void = MicLog.logOpen) {
-        self.voiceProcessing = voiceProcessing
-        kind = voiceProcessing ? "voice mode" : "wake"
-        timing = MicOpenTracking(make: { MicOpenTimer(kind: $0, emit: log) })
-        self.engine = engine ?? AVConversationEngine(voiceProcessing: voiceProcessing)
-        cutting = CuttingState(tuning: tuning)
-        self.retry = RestartRetry(clock: clock)
-        self.startEngine = startEngine
+         clock: CaptureClock? = nil, engine: ConversationEngine? = nil,
+         startEngine: (@Sendable () throws -> Void)? = nil, log: @escaping @Sendable (String) -> Void = { MicLog.logOpen($0) }) {
+        let queue = DispatchQueue(label: "ironpet.conversation-mic.engine", qos: .userInitiated)
+        let resolvedClock = clock ?? DispatchCaptureClock(queue: queue)
+        let resolvedEngine = engine ?? AVConversationEngine(voiceProcessing: voiceProcessing)
+        let cutting = CuttingState(tuning: tuning)
+        let timing = MicOpenTracking(make: { MicOpenTimer(kind: $0, emit: log) })
+        let kind = voiceProcessing ? "voice mode" : "wake"
+        self.engineQueue = queue
+        self.clock = resolvedClock
+        self.engine = resolvedEngine
+        self.cutting = cutting
+        self.retry = RestartRetry(clock: resolvedClock)
+        self.runner = EngineRunner(engine: resolvedEngine, voiceProcessing: voiceProcessing, kind: kind,
+                                   timing: timing, cutting: cutting, levels: levels,
+                                   sampleObserver: sampleObserver, startEngine: startEngine)
+        self.runner.onEvent = { [weak self] event in
+            Task { @MainActor in self?.onEvent?(event) }
+        }
     }
 
     func observeSamples(_ observer: (@Sendable ([Int16], Float) -> Void)?) { sampleObserver.set(observer) }
 
-    func start() throws {
-        guard !running else { return }
-        timing.begin(kind)
-        if voiceProcessing, startEngine == nil { try engine.enableVoiceProcessing() }
-        try startOrInstall()
-        timing.startReturned()
+    func start() async throws {
+        guard !running, !opening else { return }
+        opening = true
+        stopRequested = false
+        let runner = runner
+        do {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+                engineQueue.async {
+                    do {
+                        try runner.start()
+                        continuation.resume()
+                    } catch {
+                        continuation.resume(throwing: error)
+                    }
+                }
+            }
+        } catch {
+            opening = false
+            throw error
+        }
+        opening = false
+        guard !stopRequested else { return }
         running = true
         levels.reset()
         let timer = Timer(timeInterval: LevelBuffer.tickInterval, repeats: true) { [weak self] _ in
@@ -72,39 +100,6 @@ final class ConversationMic: ConversationListening, SampleObservable {
         inputWatcher = DefaultInputWatcher { [weak self] in
             // The watcher delivers on the main queue.
             MainActor.assumeIsolated { self?.defaultInputChanged() }
-        }
-    }
-
-    private func startOrInstall() throws {
-        if let startEngine { try startEngine() } else { try installTapAndStart() }
-    }
-
-    /// Reads the input format from the engine each time, so a restart after a device change builds the tap and the converter
-    /// for the new device's sample rate and not the previous one's.
-    private func installTapAndStart() throws {
-        let cutting = cutting
-        let levels = levels
-        let converter = AdaptiveConverter()
-        let timing = timing
-        let sampleObserver = sampleObserver
-        try engine.connectOutputPath()
-        _ = try engine.installTap { [weak self] buffer in
-            timing.firstBuffer(buffer)
-            let floats = converter.convert(Self.firstChannel(of: buffer))
-            guard !floats.isEmpty else { return }
-            let level = PCMConverter.level(of: floats[...])
-            levels.record(level)
-            let samples = PCMConverter.int16(floats)
-            sampleObserver.deliver(samples, level)
-            cutting.feed(samples, level: level) { event in
-                Task { @MainActor in self?.onEvent?(event) }
-            }
-        }
-        do {
-            try engine.start()
-        } catch {
-            engine.removeTap()
-            throw error
         }
     }
 
@@ -132,49 +127,148 @@ final class ConversationMic: ConversationListening, SampleObservable {
         cutting.reset { [weak self] in
             Task { @MainActor in self?.onEvent?(.discarded) }
         }
-        retry.run(attempt: { [weak self] in
-            try MainActor.assumeIsolated { // the clock runs on the main queue
-                guard let self, self.running else { return }
-                self.timing.begin("restart")
-                self.engine.removeTap()
-                self.engine.stop()
-                // The engine keeps the formats of the device it last ran on, and starting it with them fails with -10868
-                // when the new device has another sample rate.
-                self.engine.reset()
-                try self.startOrInstall()
-                self.timing.startReturned()
-            }
-        }, onFailure: { error, attempt in
-            MicLog.restartFailed(error, attempt: attempt, reason: "conversation microphone")
-        }, onSuccess: { attempt in
-            MicLog.restarted(reason: "conversation microphone", attempt: attempt)
-        }, onGiveUp: { [weak self] error in
-            MicLog.gaveUp(error)
-            MainActor.assumeIsolated { // the clock runs on the main queue
-                self?.onEvent?(.failed("The microphone stopped and could not be restarted. Check the input device and try again."))
-            }
-        })
+        cancelRestartStart?()
+        retry.cancel()
+        let retry = retry
+        let runner = runner
+        // Dispatched through the clock so the first attempt also runs off the main thread in production, while a test clock
+        // drives the whole cycle deterministically.
+        cancelRestartStart = clock.after(0) { [weak self] in
+            retry.run(attempt: {
+                try runner.restartAttempt()
+            }, onFailure: { error, attempt in
+                MicLog.restartFailed(error, attempt: attempt, reason: "conversation microphone")
+            }, onSuccess: { attempt in
+                MicLog.restarted(reason: "conversation microphone", attempt: attempt)
+            }, onGiveUp: { [weak self] error in
+                MicLog.gaveUp(error)
+                Task { @MainActor in
+                    guard let self, self.running else { return }
+                    self.onEvent?(.failed("The microphone stopped and could not be restarted. Check the input device and try again."))
+                }
+            })
+        }
     }
 
     func stop() {
-        guard running else { return }
+        guard running || opening else { return }
         running = false
-        timing.sourceStopped()
+        stopRequested = true
+        cancelRestartStart?()
+        cancelRestartStart = nil
         retry.cancel()
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
         inputWatcher = nil
         levelTimer?.invalidate()
         levelTimer = nil
-        engine.removeTap()
-        engine.stop()
-        if voiceProcessing { engine.disableVoiceProcessing() }
         cutting.reset()
+        // Queued behind any `start()` or `restartAttempt()` in flight so stopping never blocks the main thread on the engine lock.
+        let runner = runner
+        engineQueue.async { runner.stop() }
     }
 
     func cutNow() {
         cutting.flush { [weak self] event in
             Task { @MainActor in self?.onEvent?(event) }
+        }
+    }
+}
+
+/// Runs `ConversationEngine` setup, restarts and teardown off the main thread. `engineLock` serialises `start`, `restartAttempt`
+/// and `stop` even when a test drives retries through a synchronous clock.
+private final class EngineRunner: @unchecked Sendable {
+    private let engine: ConversationEngine
+    private let voiceProcessing: Bool
+    private let kind: String
+    private let timing: MicOpenTracking
+    private let cutting: CuttingState
+    private let levels: LevelBuffer
+    private let sampleObserver: SampleObserverBox
+    private let startEngine: (@Sendable () throws -> Void)?
+    private let engineLock = NSRecursiveLock()
+    private var active = false
+    /// Set once in `ConversationMic.init` before any method runs.
+    var onEvent: (@Sendable (ConversationMicEvent) -> Void)?
+
+    init(engine: ConversationEngine, voiceProcessing: Bool, kind: String, timing: MicOpenTracking,
+         cutting: CuttingState, levels: LevelBuffer, sampleObserver: SampleObserverBox,
+         startEngine: (@Sendable () throws -> Void)?) {
+        self.engine = engine
+        self.voiceProcessing = voiceProcessing
+        self.kind = kind
+        self.timing = timing
+        self.cutting = cutting
+        self.levels = levels
+        self.sampleObserver = sampleObserver
+        self.startEngine = startEngine
+    }
+
+    func start() throws {
+        engineLock.lock()
+        defer { engineLock.unlock() }
+        timing.begin(kind)
+        if voiceProcessing, startEngine == nil { try engine.enableVoiceProcessing() }
+        try startOrInstall()
+        timing.startReturned()
+        active = true
+    }
+
+    func restartAttempt() throws {
+        engineLock.lock()
+        defer { engineLock.unlock() }
+        guard active else { return }
+        timing.begin("restart")
+        engine.removeTap()
+        engine.stop()
+        // The engine keeps the formats of the device it last ran on, and starting it with them fails with -10868
+        // when the new device has another sample rate.
+        engine.reset()
+        try startOrInstall()
+        timing.startReturned()
+    }
+
+    func stop() {
+        engineLock.lock()
+        defer { engineLock.unlock() }
+        let wasActive = active
+        active = false
+        timing.sourceStopped()
+        guard wasActive else { return }
+        engine.removeTap()
+        engine.stop()
+        if voiceProcessing { engine.disableVoiceProcessing() }
+    }
+
+    private func startOrInstall() throws {
+        if let startEngine { try startEngine() } else { try installTapAndStart() }
+    }
+
+    /// Reads the input format from the engine each time, so a restart after a device change builds the tap and the converter
+    /// for the new device's sample rate and not the previous one's.
+    private func installTapAndStart() throws {
+        let cutting = cutting
+        let levels = levels
+        let converter = AdaptiveConverter()
+        let timing = timing
+        let sampleObserver = sampleObserver
+        let emit = onEvent
+        try engine.connectOutputPath()
+        _ = try engine.installTap { buffer in
+            timing.firstBuffer(buffer)
+            let floats = converter.convert(ConversationMic.firstChannel(of: buffer))
+            guard !floats.isEmpty else { return }
+            let level = PCMConverter.level(of: floats[...])
+            levels.record(level)
+            let samples = PCMConverter.int16(floats)
+            sampleObserver.deliver(samples, level)
+            cutting.feed(samples, level: level) { event in emit?(event) }
+        }
+        do {
+            try engine.start()
+        } catch {
+            engine.removeTap()
+            throw error
         }
     }
 }

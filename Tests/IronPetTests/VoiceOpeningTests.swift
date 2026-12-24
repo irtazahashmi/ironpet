@@ -233,7 +233,7 @@ private final class ListenerMic: ConversationListening {
     let levels = LevelBuffer()
     var playback = false
     private(set) var isOpen = false
-    func start() throws { isOpen = true }
+    func start() async throws { isOpen = true }
     func stop() { isOpen = false }
     func cutNow() {}
 }
@@ -379,7 +379,7 @@ private final class RecorderMic: ConversationListening {
     let levels = LevelBuffer()
     var playback = false
     var onStart: () -> Void = {}
-    func start() throws { onStart() }
+    func start() async throws { onStart() }
     func stop() {}
     func cutNow() {}
 }

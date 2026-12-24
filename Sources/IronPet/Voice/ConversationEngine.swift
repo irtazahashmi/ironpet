@@ -1,9 +1,9 @@
 import AVFoundation
 import IronPetCore
 
-/// The slice of AVAudioEngine that `ConversationMic` needs, so tests can fake an input device that changes its sample rate.
-@MainActor
-protocol ConversationEngine: AnyObject {
+/// The slice of AVAudioEngine that `ConversationMic` and `LiveDesktopMic` need, so tests can fake an input device that changes
+/// its sample rate. Implementations are driven from the owner's serial engine queue, never the main thread.
+protocol ConversationEngine: AnyObject, Sendable {
     /// The object that posts `AVAudioEngineConfigurationChange`, or nil when nothing posts it.
     var notificationSource: AVAudioEngine? { get }
     /// Turns voice processing on and attaches the output path it needs. Runs once per `start()`.
@@ -20,8 +20,8 @@ protocol ConversationEngine: AnyObject {
     func disableVoiceProcessing()
 }
 
-@MainActor
-final class AVConversationEngine: ConversationEngine {
+/// Used only from the owner's serial engine queue; `engine` is immutable so `notificationSource` is safe to read anywhere.
+final class AVConversationEngine: ConversationEngine, @unchecked Sendable {
     private let engine = AVAudioEngine()
     /// Nothing plays through it. Voice processing needs an output path to start, and this node and mixer are that path.
     private let playerNode = AVAudioPlayerNode()
