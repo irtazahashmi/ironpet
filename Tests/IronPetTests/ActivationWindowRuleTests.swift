@@ -8,8 +8,8 @@ final class ActivationWindowRuleTests: XCTestCase {
                                     coveringWindowMinimised: minimised, modalUp: modal)
     }
 
-    func testHiddenPetWithNoWindowOpensChat() {
-        XCTAssertEqual(decide(), .openChat)
+    func testHiddenPetWithNoWindowReopensTheWindow() {
+        XCTAssertEqual(decide(), .reopenWindow)
     }
 
     func testShownPetOpensNothing() {

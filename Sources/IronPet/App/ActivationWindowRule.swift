@@ -1,12 +1,12 @@
 import Foundation
 
 /// What to do with the main window when the user switches to ironpet while the pet is hidden. With no pet there is no window
-/// to show, so a switch from Cmd+Tab must bring the window forward like in any other app.
+/// to show, so a switch from Cmd+Tab must bring the window forward like in any other app, on the section it last showed.
 enum ActivationWindowRule {
     enum Action: Equatable {
         case nothing
         case deminiaturise
-        case openChat
+        case reopenWindow
     }
 
     /// - petShown: the pet is on screen. Cmd+Tab keeps activating the app and opens nothing then.
@@ -17,11 +17,11 @@ enum ActivationWindowRule {
     static func decide(petShown: Bool, launchSettled: Bool, coveringWindowShown: Bool,
                        coveringWindowMinimised: Bool, modalUp: Bool) -> Action {
         guard !petShown, launchSettled, !modalUp, !coveringWindowShown else { return .nothing }
-        return coveringWindowMinimised ? .deminiaturise : .openChat
+        return coveringWindowMinimised ? .deminiaturise : .reopenWindow
     }
 
     static func shouldOpen(petShown: Bool, launchSettled: Bool, coveringWindowShown: Bool) -> Bool {
         decide(petShown: petShown, launchSettled: launchSettled, coveringWindowShown: coveringWindowShown,
-               coveringWindowMinimised: false, modalUp: false) == .openChat
+               coveringWindowMinimised: false, modalUp: false) == .reopenWindow
     }
 }

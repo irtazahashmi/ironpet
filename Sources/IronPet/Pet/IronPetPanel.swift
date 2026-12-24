@@ -3,14 +3,16 @@ import IronPetCore
 import SwiftUI
 
 /// The one ironpet window: chat, agents, alerts, tasks, transcripts, actions and automations in a floating
-/// panel with a sidebar, opened next to the pet. On Chat it behaves like a chat window: it stays open when you switch
-/// apps, Esc stops a running turn first, ⌘V pastes an image and ⌘F finds. On the other sections it closes on Esc,
-/// when ironpet stops being the active app, or when the meeting panel takes over; its own sheets, popovers, alerts
-/// and open panels keep it open.
+/// panel with a sidebar. It opens where the user last left it, at the size they gave it, and is centered the first
+/// time. On every section it stays open when you switch apps or open another ironpet window, such as Settings.
+/// Esc and the close button close it, and with auto-hide on it hides when another app becomes active and comes back
+/// with ironpet. On Chat, Esc stops a running turn first, ⌘V pastes an image and ⌘F finds.
 final class IronPetPanel: NSPanel {
     static let title = "ironpet"
     static let minimumSize = CGSize(width: 720, height: 480)
     private static let sizeKey = "ironpetWindowSize"
+    static let defaultFrameKey = "ironpetWindowFrame"
+    private let frameKey: String
     var onVisibilityChange: ((Bool) -> Void)?
     var onClose: (() -> Void)?
     /// Whether `window.autoHide` is on. Read each time ironpet loses focus, so a change applies without a restart.
@@ -25,7 +27,9 @@ final class IronPetPanel: NSPanel {
     /// Builds the SwiftUI content again after `releaseContent()`.
     private var makeHost: () -> NSViewController = { NSViewController() }
 
-    init<Content: View>(model: IronPetWindowModel, session: ChatViewModel?, content: Content) {
+    init<Content: View>(model: IronPetWindowModel, session: ChatViewModel?, frameKey: String = IronPetPanel.defaultFrameKey,
+                        content: Content) {
+        self.frameKey = frameKey
         self.model = model
         self.session = session
         // A titled window with a transparent, title-less bar: native resizing from every edge and corner, and the
@@ -73,9 +77,13 @@ final class IronPetPanel: NSPanel {
             },
             center.addObserver(forName: NSWindow.didEndLiveResizeNotification, object: self, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
-                    guard let size = self?.frame.size else { return }
-                    UserDefaults.standard.set(NSStringFromSize(size), forKey: Self.sizeKey)
+                    guard let self else { return }
+                    UserDefaults.standard.set(NSStringFromSize(self.frame.size), forKey: Self.sizeKey)
+                    self.saveFrame()
                 }
+            },
+            center.addObserver(forName: NSWindow.didMoveNotification, object: self, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.saveFrame() }
             },
             center.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated { self?.appResignedActive() }
@@ -86,7 +94,7 @@ final class IronPetPanel: NSPanel {
         ]
     }
 
-    /// Another app became active. With auto-hide on the window hides on every section; otherwise it closes off Chat only.
+    /// Another app became active. With auto-hide on the window hides on every section; otherwise it stays open.
     private func appResignedActive() {
         guard isVisible else { return }
         if autoHideEnabled() {
@@ -94,7 +102,6 @@ final class IronPetPanel: NSPanel {
                                    voiceBusy: session?.voiceBusy == true) { autoHide() }
             return
         }
-        if !onChat { close() }
     }
 
     /// Hides the window like Esc does, keeping its section, chat, draft and frame, and remembers to bring it back.
@@ -107,7 +114,7 @@ final class IronPetPanel: NSPanel {
     /// Esc or a close button is not brought back.
     private func appBecameActive() {
         guard autoHidden, !isCapturing() else { return }
-        show(near: .zero)
+        show()
     }
 
     /// Whether losing focus to another app should hide the window now. A sheet or modal panel of ironpet's own
@@ -151,24 +158,8 @@ final class IronPetPanel: NSPanel {
         super.resignKey()
         DispatchQueue.main.async { [weak self] in
             guard let self, isVisible else { return }
-            if !NSApp.isActive, autoHideEnabled() {
-                appResignedActive()
-                return
-            }
-            guard Self.shouldClose(self, onChat: onChat, appActive: NSApp.isActive, newKey: NSApp.keyWindow) else { return }
-            close()
+            if !NSApp.isActive, autoHideEnabled() { appResignedActive() }
         }
-    }
-
-    /// On Chat the window stays until closed, like the chat panel it replaced: Wispr Flow and screenshots work while
-    /// another app is in front. Elsewhere it closes when ironpet is no longer active or the meeting panel became key.
-    /// Anything the window opened itself (a sheet, a popover, an alert, an open panel) keeps it open.
-    static func shouldClose(_ panel: NSWindow, onChat: Bool, appActive: Bool, newKey: NSWindow?) -> Bool {
-        if onChat { return false }
-        guard appActive else { return true }
-        guard let newKey, newKey !== panel else { return false }
-        if newKey.sheetParent === panel || newKey.parent === panel { return false }
-        return newKey is MeetingPanel
     }
 
     /// Intercepts ⌘V when the pasteboard holds an image or text over the paste limit; other text paste stays with the field.
@@ -304,23 +295,51 @@ final class IronPetPanel: NSPanel {
         super.makeKeyAndOrderFront(sender)
     }
 
-    /// Below the pet when there is room, otherwise above it; always clamped to the pet's screen, and no larger than it
-    /// (a size saved on a bigger display would push the sidebar off the left edge). Stays where it is when already open.
-    func show(near anchor: CGRect) {
-        // Coming back from an auto-hide keeps the frame; opening it any other way places it next to the pet.
+    /// Opens the window where the user left it, pulled onto a connected screen when its display is gone, or centered
+    /// on the main screen the first time. Stays where it is when already open, and after an auto-hide.
+    func show() {
         let keepFrame = autoHidden
         autoHidden = false
         if !isVisible, !keepFrame {
-            let screen = NSScreen.screens.first { $0.frame.intersects(anchor) }?.visibleFrame ?? NSScreen.main?.visibleFrame ?? .zero
-            let size = Self.fitted(frame.size, in: screen)
-            var origin = CGPoint(x: anchor.midX - size.width / 2, y: anchor.minY - size.height - 4)
-            if origin.y < screen.minY { origin.y = anchor.maxY + 4 }
-            origin.x = min(max(origin.x, screen.minX + 8), screen.maxX - size.width - 8)
-            origin.y = min(max(origin.y, screen.minY + 8), screen.maxY - size.height - 8)
-            setFrame(CGRect(origin: origin, size: size), display: true)
+            setFrame(Self.placement(saved: savedFrame, size: Self.savedSize, screens: NSScreen.screens.map(\.visibleFrame),
+                                    main: NSScreen.main?.visibleFrame ?? .zero), display: true)
         }
         makeKeyAndOrderFront(nil)
         onVisibilityChange?(true)
+    }
+
+    /// Where the window opens. `screens` and `main` are visible frames. Without a saved frame the window is centered on
+    /// `main`. A saved frame stays as it is when it fits inside a screen; otherwise it shrinks to the screen it overlaps
+    /// most (or `main`) and moves inside it.
+    static func placement(saved: CGRect?, size: CGSize, screens: [CGRect], main: CGRect) -> CGRect {
+        guard let saved else {
+            let fit = fitted(size, in: main)
+            return CGRect(x: main.midX - fit.width / 2, y: main.midY - fit.height / 2, width: fit.width, height: fit.height)
+        }
+        let screen = screens.max { overlap(saved, $0) < overlap(saved, $1) }.flatMap { overlap(saved, $0) > 0 ? $0 : nil } ?? main
+        let fit = fitted(saved.size, in: screen)
+        // A window the user left flush against an edge reopens there, not 8 pt in.
+        if fit == saved.size, screen.contains(saved) { return saved }
+        let x = min(max(saved.minX, screen.minX + 8), screen.maxX - fit.width - 8)
+        let y = min(max(saved.minY, screen.minY + 8), screen.maxY - fit.height - 8)
+        return CGRect(x: x, y: y, width: fit.width, height: fit.height)
+    }
+
+    private static func overlap(_ a: CGRect, _ b: CGRect) -> CGFloat {
+        let i = a.intersection(b)
+        return i.isNull ? 0 : i.width * i.height
+    }
+
+    private var savedFrame: CGRect? {
+        guard let text = UserDefaults.standard.string(forKey: frameKey) else { return nil }
+        let rect = NSRectFromString(text)
+        return rect.width > 0 && rect.height > 0 ? rect : nil
+    }
+
+    /// Remembers the frame. A closed window is skipped: its frame is not one the user gave it.
+    func saveFrame() {
+        guard isVisible else { return }
+        UserDefaults.standard.set(NSStringFromRect(frame), forKey: frameKey)
     }
 
     static func fitted(_ size: CGSize, in screen: CGRect) -> CGSize {

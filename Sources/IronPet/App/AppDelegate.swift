@@ -291,7 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         switch action {
         case .nothing: break
         case .deminiaturise: bringForwardMinimisedWindow()
-        case .openChat: showChat()
+        case .reopenWindow: reopenWindow()
         }
     }
 
@@ -405,7 +405,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         pet.chatMood = { [weak self] in self?.chat.mood }
         pet.voiceMood = { [weak self] in self?.spokenMessages.recorder.mood }
         pet.onChatToggle = { [weak self] in self?.toggleChat() }
-        pet.windowAnchor = { [weak self] in self?.activeAnchorFrame() ?? .zero }
         menuBar.onLeftClick = { [weak self] in self?.toggleChat() }
         menuBar.makeMenu = { [weak self] in self?.makeMenuBarMenu() ?? NSMenu() }
         pet.windowModel.pickerActions = PickerAppActions(
@@ -1975,7 +1974,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     /// Opens the Settings window, on `tab` when given, else on the last tab shown.
     func showSettings(tab: String?) {
         if let tab { settingsModel.tab = tab }
-        if !pet.isChatVisible { pet.closeWindow() }
         settingsWindow.show()
     }
 
@@ -2010,7 +2008,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             pet.window.makeKeyAndOrderFront(nil)
             pet.window.focusInput()
         } else {
-            showChat()
+            reopenWindow()
         }
         return false
     }
@@ -2292,6 +2290,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     private func toggleChat() {
         pet.isChatVisible && pet.window.isKeyWindow && NSApp.isActive ? pet.closeWindow() : showChat()
+    }
+
+    /// Cmd+Tab and the Dock icon: Chat opens as `showChat()` does, any other section reopens as it was.
+    private func reopenWindow() {
+        if pet.windowModel.section == .chat { showChat() } else { pet.reopenWindow() }
     }
 
     /// Opening the chat never changes its session or folder. Only the user does, with New Chat, the folder picker,
