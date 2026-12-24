@@ -100,7 +100,7 @@ package enum MeetRosterParser {
         var marked = false
         var selfView = !inGrid
         visit(node) {
-            if let title = $0.title, let name = name(fromTitle: title) { titled.insert(name) }
+            if let title = $0.title, let named = Self.name(fromTitle: title) { titled.insert(named) }
             if $0.role == "StaticText", let value = $0.value { labels.insert(value) }
             if $0.domClasses.contains(MeetClasses.speaking) { marked = true }
             if $0.domClasses.contains(MeetClasses.selfView) { selfView = true }
