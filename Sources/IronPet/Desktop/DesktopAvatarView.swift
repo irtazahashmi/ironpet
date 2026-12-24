@@ -255,6 +255,11 @@ private final class DesktopAvatarHostingView: NSHostingView<DesktopAvatarView> {
     }
 }
 
+/// The window is larger than the flame and transparent. AppKit would push it below the menu bar, away from where the label and the hover area expect the flame.
+private final class DesktopAvatarWindow: NSPanel {
+    override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
+}
+
 /// The avatar's window: a click-through panel around the pet's side, left out of screenshots, hidden while the avatar is inside the pet.
 /// It takes the pointer only while the pointer rests inside `closeArea(of:)`, so the x on the avatar can be clicked.
 @MainActor
@@ -284,7 +289,7 @@ final class DesktopAvatarPanel {
 
     init(model: DesktopAvatarModel) {
         self.model = model
-        panel = NSPanel(contentRect: NSRect(origin: .zero, size: DesktopAvatarPose.windowSize), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel = DesktopAvatarWindow(contentRect: NSRect(origin: .zero, size: DesktopAvatarPose.windowSize), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
@@ -398,6 +403,16 @@ final class DesktopAvatarPanel {
     /// Where the pointer shows the x: the avatar's resting frame grown by 8 pt on each side, 56 × 56 pt.
     static func closeArea(of resting: CGRect) -> CGRect { resting.insetBy(dx: -8, dy: -8) }
 
+    /// The window's bottom left corner for a flame resting at `spot`.
+    static func windowOrigin(for spot: DesktopHelperSpot) -> CGPoint {
+        let rest = restingPoint(of: spot)
+        let size = DesktopAvatarPose.windowSize
+        return CGPoint(x: rest.x - DesktopAvatarPose.rest.x, y: rest.y - (size.height - DesktopAvatarPose.rest.y))
+    }
+
+    /// The window's real frame, for tests.
+    var windowFrame: CGRect { panel.frame }
+
     /// Puts the window at the flame: beside the pet, or where it stayed. Called on each state change and while the pet moves.
     func place(near pet: CGRect, animated: Bool = false) {
         lastPet = pet
@@ -406,9 +421,8 @@ final class DesktopAvatarPanel {
         model.side = spot.side
         // The area moved with the pet: the hover is tested again against the new one.
         pointer.update()
-        let rest = Self.restingPoint(of: spot)
         let size = DesktopAvatarPose.windowSize
-        let origin = CGPoint(x: rest.x - DesktopAvatarPose.rest.x, y: rest.y - (size.height - DesktopAvatarPose.rest.y))
+        let origin = Self.windowOrigin(for: spot)
         if animated, panel.isVisible, !reduceMotion {
             NSAnimationContext.runAnimationGroup { context in
                 context.duration = Self.flyDuration
