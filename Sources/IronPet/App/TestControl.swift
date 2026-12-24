@@ -383,7 +383,8 @@ final class TestControl {
             }
             return Self.encode(Self.json(brief))
         case ("POST", "/test/close-window"):
-            // For memory runs: the workload closes and reopens windows, as a user does.
+            // For memory runs: the workload closes and reopens windows, as a user does. `which: "minimise"` minimises the ironpet window,
+            // for a check that has no Accessibility permission to click its minimise button.
             closeWindow?(body["which"] as? String ?? "ironpet")
             return Self.encode(windowState?() ?? [:])
         case ("GET", "/test/window"):

@@ -169,6 +169,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var pet: PetController!
     let menuBar = MenuBarController()
     private let dockIcon = DockIconController()
+    /// False while ironpet starts, so a start at login with the pet hidden does not open the window. True on the first switch away or 2 s after launch.
+    private var launchSettled = false
     private let meetings = MeetingLibrary()
     private let meeting = MeetingController()
     private var meetingPanel: MeetingPanel!
@@ -269,7 +271,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         meetings.importer.transcoder = platform.audio
     }
 
-    func applicationDidBecomeActive(_ notification: Notification) { warmOnDeviceVoice() }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        warmOnDeviceVoice()
+        // Next turn, so the auto-hidden window and the helper-hidden windows are back and count as shown.
+        DispatchQueue.main.async { [weak self] in self?.applyActivationRule() }
+    }
+
+    func applicationDidResignActive(_ notification: Notification) { launchSettled = true }
+
+    /// With the pet hidden, switching to ironpet (Cmd+Tab) opens the window like any other app. Bubbles and approvals never activate
+    /// the app, so only the user's switch gets here.
+    private func applyActivationRule() {
+        let registry = OwnWindowRegistry.shared
+        let action = ActivationWindowRule.decide(
+            petShown: config.config.window.showPet, launchSettled: launchSettled,
+            coveringWindowShown: registry.hasCoveringWindow(minimised: false),
+            coveringWindowMinimised: registry.hasCoveringWindow(minimised: true),
+            modalUp: NSApp.modalWindow != nil)
+        switch action {
+        case .nothing: break
+        case .deminiaturise: bringForwardMinimisedWindow()
+        case .openChat: showChat()
+        }
+    }
+
+    private func bringForwardMinimisedWindow() {
+        guard let window = OwnWindowRegistry.shared.coveringWindows(minimised: true).first else { return }
+        window.deminiaturize(nil)
+        window.makeKeyAndOrderFront(nil)
+        if window === pet.window { pet.window.focusInput() }
+    }
 
     /// Loads the chosen on-device transcription model in the background, so the first dictation does not wait for it. Whisper's first load
     /// on a Mac includes Core ML's compile, which Settings shows as "Preparing Whisper for this device…". A model that is not downloaded is
@@ -284,6 +315,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Older builds kept the voice button mode. The button no longer switches, so drop the saved value.
         UserDefaults.standard.removeObject(forKey: LegacyVoiceButton.defaultsKey)
         NSApp.mainMenu = makeMainMenu()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.launchSettled = true }
         config.events = events
         // Light or dark from Settings → General, applied app-wide. "System" clears the override and follows macOS.
         // The signal fires before `config` changes, so the new value is read one main-actor turn later.
@@ -1735,7 +1767,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         syncWakeWord()
         if new.pet.sprite != old.pet.sprite {
             pet.reloadAtlas()
-            if new.window.showPet { dockIcon.update(sprite: new.pet.sprite) }
+            dockIcon.update(sprite: new.pet.sprite)
             refreshMenuBarState()
         } else if new.pet.name != old.pet.name {
             refreshMenuBarState()
@@ -1970,6 +2002,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         if config.config.window.showPet {
             pet.show()
+        } else if OwnWindowRegistry.shared.hasCoveringWindow(minimised: true) {
+            NSApp.activate()
+            bringForwardMinimisedWindow()
+        } else if pet.isWindowVisible {
+            NSApp.activate()
+            pet.window.makeKeyAndOrderFront(nil)
+            pet.window.focusInput()
         } else {
             showChat()
         }
@@ -2173,11 +2212,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 guard let self else { return [:] }
                 var state = self.pet.windowState
                 state["showPet"] = self.config.config.window.showPet
+                switch NSApp.activationPolicy() {
+                case .regular: state["activationPolicy"] = "regular"
+                case .accessory: state["activationPolicy"] = "accessory"
+                default: state["activationPolicy"] = "prohibited"
+                }
                 state["menuBarVisible"] = self.menuBar.isVisible
                 return state
             }
             control.closeWindow = { [weak self] which in
-                if which == "settings" { self?.settingsWindow.close() } else { self?.pet.closeWindow() }
+                if which == "settings" { self?.settingsWindow.close() }
+                else if which == "minimise" { self?.pet.window.miniaturize(nil) }
+                else { self?.pet.closeWindow() }
             }
             control.openBrief = { [weak self] target in self?.pet.openBrief(target) }
             control.spokenMessages = spokenMessages
@@ -2707,18 +2753,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
 
     // MARK: - Menu bar mode
 
-    /// Switches between desktop pet mode (`showPet == true`, Dock icon + floating pet windows) and menu bar mode
-    /// (`showPet == false`, accessory policy + single menu bar icon).
+    /// Switches between desktop pet mode (`showPet == true`, floating pet windows) and menu bar mode (`showPet == false`, single menu
+    /// bar icon). The app stays a regular app in both, so the Dock icon and Cmd+Tab entry stay.
     private func applyPetVisibility(_ showPet: Bool, initial: Bool) {
-        let desiredPolicy: NSApplication.ActivationPolicy = showPet ? .regular : .accessory
-        if NSApp.activationPolicy() != desiredPolicy {
-            NSApp.setActivationPolicy(desiredPolicy)
-        }
         menuBar.setVisible(!showPet)
+        dockIcon.update(sprite: config.config.pet.sprite, force: !initial)
         if showPet {
             pet.show()
             agentPets?.setVisible(true)
-            dockIcon.update(sprite: config.config.pet.sprite, force: !initial)
             bubblePanel.setKeepOnTop(config.config.window.keepOnTop)
             bubblePanel.follow(pet.panel.frame, anchoredToMenuBar: false)
         } else {

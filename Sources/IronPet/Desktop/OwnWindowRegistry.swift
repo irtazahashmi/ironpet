@@ -39,6 +39,16 @@ final class OwnWindowRegistry {
         }
     }
 
+    /// The covering windows that are minimised (`minimised` true) or on screen (false).
+    func coveringWindows(minimised: Bool) -> [NSWindow] {
+        entries.compactMap { entry in
+            guard entry.role == .covering, let window = entry.window else { return nil }
+            return (minimised ? window.isMiniaturized : window.isVisible) ? window : nil
+        }
+    }
+
+    func hasCoveringWindow(minimised: Bool) -> Bool { !coveringWindows(minimised: minimised).isEmpty }
+
     /// Hides the covering window with this number. True when one was found.
     @discardableResult
     func hide(number: UInt32) -> Bool {

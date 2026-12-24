@@ -161,7 +161,7 @@ package enum SettingsCatalog {
         // Window
         "window.autoHide": Meta(description: "Hide the ironpet window when another app becomes active."),
         "window.keepOnTop": Meta(description: "Keep the pet and speech bubbles above other apps' windows."),
-        "window.showPet": Meta(description: "Show the pet on screen. Off hides the pet and Dock icon and shows a menu bar icon instead."),
+        "window.showPet": Meta(description: "Show the pet on screen. Off hides the pet and shows a menu bar icon instead; IronPet stays in the Dock and Cmd+Tab."),
         "window.appearance": Meta(
             description: "Color appearance for the app.",
             allowedValues: Config.Window.appearances
