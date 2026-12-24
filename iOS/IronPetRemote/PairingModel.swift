@@ -16,6 +16,9 @@ final class PairingModel {
     /// What the pairing screen says when the Mac's owner pressed Deny.
     static let deniedMessage = "The Mac denied this device."
 
+    /// What the pairing screen says for an http link to a Tailscale host. The Tailscale exception in Info.plist would let it through.
+    static let unencryptedMessage = "That link is not encrypted. On your Mac, set an https address in Settings › Devices, then make a new code."
+
     var linkText = ""
     private(set) var state: State = .idle
     @ObservationIgnored var pollInterval: Duration = .seconds(1)
@@ -39,6 +42,10 @@ final class PairingModel {
         let link: PairingLink
         do { link = try PairingLink(parsing: text) } catch {
             state = .failed("This is not an IronPet pairing link. It starts with ironpet://pair.")
+            return
+        }
+        if link.baseURL.scheme?.lowercased() == "http", TailnetHost.contains(link.baseURL.host ?? "") {
+            state = .failed(Self.unencryptedMessage)
             return
         }
         state = .connecting
