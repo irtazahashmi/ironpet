@@ -108,6 +108,81 @@ final class DashboardPictureRendererTests: XCTestCase {
         XCTAssertGreaterThan(try luminance(light.data), 0.7)
     }
 
+    // MARK: maxWidth and alignSelf
+
+    private func page(maxWidth: Double?, alignSelf: String?) -> DashboardNode {
+        DashboardNode(type: "column", children: [
+            DashboardNode(type: "list", children: [DashboardNode(type: "item", text: "A row that fills the width"), DashboardNode(type: "item", text: "Another")]),
+            DashboardNode(type: "card", text: "Card", children: [DashboardNode(type: "text", text: "Inside")]),
+        ], maxWidth: maxWidth, alignSelf: alignSelf)
+    }
+
+    /// The first and last pixel columns that differ from the background, in points.
+    private func contentSpan(of root: DashboardNode, width: Double) async throws -> (left: Double, right: Double, width: Double) {
+        let (api, base) = try await makeRequest(width: width)
+        var request = base
+        request.root = root
+        let picture = try await DashboardPictureRenderer.render(request, dashboards: api, textScale: 1)
+        let rep = try XCTUnwrap(NSBitmapImageRep(data: picture.data))
+        func differs(_ a: NSColor, _ b: NSColor) -> Bool {
+            abs(a.redComponent - b.redComponent) + abs(a.greenComponent - b.greenComponent) + abs(a.blueComponent - b.blueComponent) > 0.02
+        }
+        let background = try XCTUnwrap(rep.colorAt(x: 0, y: 0)?.usingColorSpace(.sRGB))
+        var first = rep.pixelsWide, last = -1
+        for x in 0..<rep.pixelsWide {
+            for y in stride(from: 0, to: rep.pixelsHigh, by: 2) {
+                if let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB), differs(c, background) {
+                    first = min(first, x); last = max(last, x); break
+                }
+            }
+        }
+        let scale = Double(picture.scale)
+        return (Double(first) / scale, Double(last + 1) / scale, Double(rep.pixelsWide) / scale)
+    }
+
+    func testAMaxWidthColumnIsCenteredInAWideWindow() async throws {
+        let span = try await contentSpan(of: page(maxWidth: 400, alignSelf: "center"), width: 1200)
+        XCTAssertLessThanOrEqual(span.right - span.left, 400 + 1)
+        XCTAssertEqual(span.left, span.width - span.right, accuracy: 1)
+    }
+
+    func testAMaxWidthColumnFillsANarrowWindow() async throws {
+        let capped = try await contentSpan(of: page(maxWidth: 400, alignSelf: "center"), width: 300)
+        let plain = try await contentSpan(of: page(maxWidth: nil, alignSelf: nil), width: 300)
+        XCTAssertEqual(capped.left, plain.left, accuracy: 1)
+        XCTAssertEqual(capped.right, plain.right, accuracy: 1)
+    }
+
+    func testAMaxWidthColumnWithoutAlignSelfStaysAtTheLeadingEdge() async throws {
+        let span = try await contentSpan(of: page(maxWidth: 400, alignSelf: nil), width: 1200)
+        let plain = try await contentSpan(of: page(maxWidth: nil, alignSelf: nil), width: 1200)
+        XCTAssertEqual(span.left, plain.left, accuracy: 1)
+        XCTAssertLessThanOrEqual(span.right - span.left, 400 + 1)
+    }
+
+    private func cappedChild(grow: Bool?) -> DashboardNode {
+        DashboardNode(type: "column", children: [DashboardNode(type: "card", text: "Capped", children: [DashboardNode(type: "text", text: "x")])], grow: grow, maxWidth: 120)
+    }
+
+    func testARowChildWithMaxWidthIsCappedAndDoesNotFill() async throws {
+        let beside = DashboardNode(type: "text", text: "beside")
+        let capped = DashboardNode(type: "column", children: [DashboardNode(type: "row", children: [cappedChild(grow: nil), beside])])
+        let alone = DashboardNode(type: "column", children: [DashboardNode(type: "row", children: [cappedChild(grow: nil)])])
+        let withSibling = try await contentSpan(of: capped, width: 1200)
+        let cappedOnly = try await contentSpan(of: alone, width: 1200)
+        XCTAssertLessThanOrEqual(cappedOnly.right - cappedOnly.left, 120 + 1, "the row does not stretch the capped child")
+        XCTAssertLessThan(withSibling.right, 1200 / 2, "the sibling sits next to the capped child, not far right")
+    }
+
+    func testAGrowingRowChildGrowsOnlyUpToItsMaxWidth() async throws {
+        let root = DashboardNode(type: "column", children: [DashboardNode(type: "row", children: [cappedChild(grow: true)])])
+        let span = try await contentSpan(of: root, width: 1200)
+        XCTAssertLessThanOrEqual(span.right - span.left, 120 + 1)
+        let sibling = DashboardNode(type: "column", children: [DashboardNode(type: "row", children: [cappedChild(grow: true), DashboardNode(type: "text", text: "beside", grow: false)])])
+        let both = try await contentSpan(of: sibling, width: 1200)
+        XCTAssertLessThan(both.right, 1200 / 2, "the capped slot does not take the leftover width")
+    }
+
     // MARK: Evidence
 
     /// With IRONPET_SCREENSHOT_DIR set, writes the fixture's pictures there for a person to look at.

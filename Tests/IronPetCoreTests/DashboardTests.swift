@@ -55,6 +55,30 @@ final class DashboardTests: XCTestCase {
         XCTAssertEqual(kids[4].points, [1, 2, 3])
     }
 
+    func testColumnAndRowEmitMaxWidthAndAlignSelfOnlyWhenValid() async throws {
+        func render(_ options: String) async throws -> DashboardNode {
+            let script = "export default function () { return Column([Row([Text(\"a\")], \(options))], \(options)); }"
+            return try await DashboardRuntime.render(script: script, data: [:], allowed: [], host: DashboardRuntime.Host()).root
+        }
+        let good = try await render("{ maxWidth: 768, alignSelf: \"center\" }")
+        XCTAssertEqual(good.maxWidth, 768)
+        XCTAssertEqual(good.alignSelf, "center")
+        XCTAssertEqual(good.children?.first?.maxWidth, 768)
+        XCTAssertEqual(good.children?.first?.alignSelf, "center")
+        for bad in ["0", "-5", "NaN", "Infinity", "\"768px\""] {
+            let node = try await render("{ maxWidth: \(bad) }")
+            XCTAssertNil(node.maxWidth, bad)
+            XCTAssertEqual(node.children?.count, 1)
+        }
+        for bad in ["\"start\"", "3", "\"middle\""] {
+            let node = try await render("{ alignSelf: \(bad) }")
+            XCTAssertNil(node.alignSelf, bad)
+        }
+        let plain = try await render("{}")
+        let json = String(decoding: try JSONEncoder().encode(plain), as: UTF8.self)
+        XCTAssertFalse(json.contains("maxWidth") || json.contains("alignSelf"))
+    }
+
     func testRowChildrenParseGrowAndSpacer() async throws {
         let script = """
             export default function () {

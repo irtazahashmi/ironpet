@@ -774,8 +774,11 @@ package enum DashboardRuntime {
             };
             // The check circle of a list item. Anything but an object leaves the key out.
             const __itemCheck = (c) => (c !== null && typeof c === "object" && !Array.isArray(c)) ? { checked: c.checked === true, action: __action(c.onClick) } : undefined;
-            globalThis.Column = (children, o) => ({ type: "column", tone: __str(o && o.tone), grow: __grow(o), children: __kids(children) });
-            globalThis.Row = (children, o) => ({ type: "row", grow: __grow(o), children: __kids(children) });
+            // A bad value is left out of the node, so no client has to guard against it.
+            const __maxWidth = (o) => (o && typeof o.maxWidth === "number" && isFinite(o.maxWidth) && o.maxWidth > 0) ? o.maxWidth : undefined;
+            const __alignSelf = (o) => (o && o.alignSelf === "center") ? "center" : undefined;
+            globalThis.Column = (children, o) => ({ type: "column", tone: __str(o && o.tone), grow: __grow(o), maxWidth: __maxWidth(o), alignSelf: __alignSelf(o), children: __kids(children) });
+            globalThis.Row = (children, o) => ({ type: "row", grow: __grow(o), maxWidth: __maxWidth(o), alignSelf: __alignSelf(o), children: __kids(children) });
             globalThis.Card = (o) => ({ type: "card", grow: __grow(o), text: __str(o.title), caption: __str(o.caption), tone: __str(o.tone), badge: __str(o.badge), action: __action(o.onClick), children: __kids(o.children || []) });
             globalThis.Text = (text, o) => ({ type: "text", grow: __grow(o), text: String(text), style: __str(o && o.style), tone: __str(o && o.tone), tooltip: __tooltip(o && o.tooltip) });
             globalThis.Heading = (text) => ({ type: "text", text: String(text), style: "heading" });

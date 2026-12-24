@@ -82,6 +82,15 @@ Object dashboards (`export default { view, count }`) and plain functions keep wo
 
 Layout follows CSS flexbox names and semantics, and more flexbox props (`shrink`, `basis`, `wrap`, `justify`, `align`, `gap`) will be added later under those names. `Row` and `Column` are the two directions of one flex container, so `grow` and `Spacer()` work along the main axis of both. A `Row` lays out like CSS flexbox. Children keep their natural width and sit from the leading edge. Pass `{ grow: true }` to a child's options (`Text`, `Markdown`, `Web`, `Card`, `Button`, `Chart`, `Table`, `Column`, `Row`) to give it an equal share of the leftover width. `Spacer()` pushes the children after it to the trailing edge. A `Stat` grows by default, so a row of stats is a row of equal columns, and `{ grow: false }` turns that off. When the children do not fit the width, the row stacks them vertically.
 
+`Column` and `Row` also take `maxWidth` and `alignSelf`. `maxWidth` is a number of points and limits the element's width, like CSS `max-width`. A value that is not a number above 0 is ignored. `alignSelf: "center"` centers the element in its parent column, like CSS `align-self`. Any other value leaves it at the leading edge. In a `Row`, `maxWidth` only caps the child's width and `alignSelf` is ignored for now. In a window or on a phone narrower than the limit the element fills the width. Without `maxWidth` a dashboard keeps the full width. Use 768 for a whole page, the width the Automations and other list pages use, on the outer `Column`:
+
+```js
+Column([
+  Heading("Pull requests"),
+  List(prs.map(p => ({ title: p.title }))),
+], { maxWidth: 768, alignSelf: "center" })
+```
+
 Every component that takes options (so not `Heading`, `Divider` or `Spacer`) and every `List` item takes an optional `key`, a string or a number. When all the siblings in a list or a column have unique keys, a row keeps its state (a text field's text and focus) when items are inserted or removed above it. Without keys, or with a repeated key, the position is the identity, as before:
 
 ```js
