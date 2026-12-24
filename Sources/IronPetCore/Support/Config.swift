@@ -1166,8 +1166,8 @@ package struct Config: Codable, Equatable {
         /// Keep the pet and its speech bubbles above other apps' windows. On by default. Off, they are normal windows:
         /// other apps can cover them and they stay on their own Space. The chat window is always a normal window.
         package var keepOnTop = true
-        /// Show the floating pet window(s) on screen. On by default. Off enters menu bar mode: pets and Dock icon are
-        /// hidden and IronPet shows a menu bar icon instead.
+        /// Show the floating pet window(s) on screen. On by default. Off enters menu bar mode: the pets are hidden,
+        /// IronPet shows a menu bar icon and stays in the Dock and Cmd+Tab.
         package var showPet = true
         /// `"system"` (follow macOS), `"light"` or `"dark"`. Applied to the whole app, so the pet, its bubbles and the windows follow.
         package var appearance = Window.systemAppearance

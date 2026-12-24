@@ -78,6 +78,6 @@ case .running(let pid):
 let app = NSApplication.shared
 let delegate = MainActor.assumeIsolated { AppDelegate() }
 app.delegate = delegate
-let showPet = MainActor.assumeIsolated { ConfigStore.shared.config.window.showPet }
-app.setActivationPolicy(showPet ? .regular : .accessory)
+// Always a regular app, so IronPet stays in Cmd+Tab and the Dock with the pet hidden.
+app.setActivationPolicy(.regular)
 app.run()
