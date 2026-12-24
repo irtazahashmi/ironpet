@@ -24,7 +24,7 @@ struct TeamsRosterReader: CallRosterReading {
         var budget = Self.maxNodes
         // A minimised window is not one the user is looking at, and Teams may keep a stale marker in it.
         let windows = AXCaptureSource.elements(element, "AXWindows")
-            .filter { Self.flag($0, "AXMinimized") != true }
+            .filter { CallRosterAX.flag($0, "AXMinimized") != true }
             .compactMap { Self.node($0, depth: 0, budget: &budget, inTile: false, nameKnown: true) }
         // A cut-off tree could hide a participant who is speaking, so a read that hit a limit is not a roster.
         guard budget >= 0 else { return nil }
@@ -51,13 +51,13 @@ struct TeamsRosterReader: CallRosterReading {
             // In a two-person call the user's own tile is a floating image, not a menu item.
             node.title = AXCaptureSource.string(el, "AXTitle").flatMap { TeamsRosterParser.isTileTitle($0) ? $0 : nil }
         } else if role == "Group", tile {
-            node.domClasses = classes(el)
+            node.domClasses = CallRosterAX.classes(el)
         } else if role == "StaticText", tile, !known {
             node.value = AXCaptureSource.string(el, "AXValue")
         }
         if role == "MenuItem" || role == "Window" {
-            if let origin = point(el, "AXPosition") { node.x = origin.x; node.y = origin.y }
-            if let size = size(el, "AXSize") { node.width = size.width; node.height = size.height }
+            if let origin = CallRosterAX.point(el, "AXPosition") { node.x = origin.x; node.y = origin.y }
+            if let size = CallRosterAX.size(el, "AXSize") { node.width = size.width; node.height = size.height }
         }
         guard walked.contains(role) else { return node }
         for child in AXCaptureSource.elements(el, "AXChildren") {
@@ -65,32 +65,5 @@ struct TeamsRosterReader: CallRosterReading {
             node.children.append(converted)
         }
         return node
-    }
-
-    private static func classes(_ el: AXUIElement) -> [String] {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(el, "AXDOMClassList" as CFString, &value) == .success, let value else { return [] }
-        if let list = value as? [String] { return list }
-        return (value as? String)?.split(separator: " ").map(String.init) ?? []
-    }
-
-    private static func flag(_ el: AXUIElement, _ name: String) -> Bool? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(el, name as CFString, &value) == .success, let number = value as? NSNumber else { return nil }
-        return number.boolValue
-    }
-
-    private static func point(_ el: AXUIElement, _ name: String) -> CGPoint? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(el, name as CFString, &value) == .success, let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
-        var result = CGPoint.zero
-        return AXValueGetValue(value as! AXValue, .cgPoint, &result) ? result : nil
-    }
-
-    private static func size(_ el: AXUIElement, _ name: String) -> CGSize? {
-        var value: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(el, name as CFString, &value) == .success, let value, CFGetTypeID(value) == AXValueGetTypeID() else { return nil }
-        var result = CGSize.zero
-        return AXValueGetValue(value as! AXValue, .cgSize, &result) ? result : nil
     }
 }
