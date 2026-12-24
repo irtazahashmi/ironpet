@@ -73,8 +73,8 @@ package final class RemoteTools {
     private let macNode: () -> String?
     private let timeout: TimeInterval
 
-    /// One call that is running or waits for its device.
-    private final class Call {
+    /// One call that is running or waits for its device. A nested type does not inherit `@MainActor`, and `emit` and `next()` must run on one actor or an answer that comes back at once is lost.
+    @MainActor private final class Call {
         enum Event {
             case approval(DesktopApproval)
             case finished([String: Any])

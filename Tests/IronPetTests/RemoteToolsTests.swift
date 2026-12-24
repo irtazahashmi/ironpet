@@ -299,4 +299,27 @@ final class RemoteToolsTests: XCTestCase {
         }
         XCTAssertFalse(h.api.settings.config.screenCapture.enabled)
     }
+
+    /// A refused tool finishes before the caller waits for it. With an idle main actor, each call must still answer.
+    func testEachSequentialCallToARefusedToolAnswers() async throws {
+        let tools = RemoteTools(api: h.api, macName: { "Test Mac" }, macNode: { nil })
+        let device = RemoteDevice(id: "d1", name: "Phone", created: Date(), nodeID: nodeID)
+        for index in 0..<5000 {
+            var answered = false
+            var status = 0
+            var refused = false
+            Task { @MainActor in
+                let reply = try? await tools.call(device: device, ["name": "settings_set", "arguments": ["key": "screenCapture.enabled", "value": true]])
+                status = reply?.status ?? 0
+                refused = ((reply?.body["result"] as? [String: Any])?["isError"] as? Bool) == true
+                answered = true
+            }
+            let deadline = Date().addingTimeInterval(1)
+            while !answered, Date() < deadline { try await Task.sleep(nanoseconds: 20_000) }
+            guard answered else { return XCTFail("call \(index) never answered") }
+            XCTAssertEqual(status, 200)
+            XCTAssertTrue(refused, "call \(index) was not refused")
+        }
+        XCTAssertFalse(h.api.settings.config.screenCapture.enabled)
+    }
 }
