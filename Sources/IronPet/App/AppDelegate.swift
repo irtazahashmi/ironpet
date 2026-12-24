@@ -34,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private lazy var backgroundPermissions = BackgroundPermissions(signals: signals, timeout: {
         TimeInterval(ConfigStore.shared.config.jobs.permissionTimeoutMinutes * 60)
     })
-    let chat = ChatSession(speech: SpeechPlayer())
+    let chat = ChatSession(loadsThreads: false, speech: SpeechPlayer())
     private lazy var recordingKeys = RecordingKeys(voice: chatModel.voice, heldModifiers: {
         Shortcut(ConfigStore.shared.config.hotkeys.voice)?.modifiers ?? 0
     })
@@ -623,6 +623,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let migration = StorageMigration.run(database: database, chatState: chatState, writingStyle: writingStyle, voiceStore: voiceStore)
         if migration.migratedDesktopSettings || migration.migratedPetOrigins > 0 { config.reload() }
         if migration.migratedPetOrigins > 0 { pet.applySavedOrigin() }
+        // The chat was built before the database was set, so it reads its last thread and Previous chats now, after the migration.
+        chat.loadThreadsAfterLaunch()
         // Chats and meetings are files: the change log logs them as they are saved, and catches up here on any it missed.
         let syncFiles = SyncFiles(database: database)
         SyncFiles.shared = syncFiles
@@ -648,7 +650,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let alertLog = AlertLog(database: database, store: signals)
         self.alertLog = alertLog
         alertLog.start()
-        // Agent 1's chat restored its thread before the log was open, so the thread it shows is logged here (sync step 4).
+        // Agent 1's chat restored its thread just above, before the log was open, so the thread it shows is logged here (sync step 4).
         syncFiles.current(agent: chat.ownerAgentID, thread: chat.threadID)
         // The automation store read its file before the change log was open: this read logs what changed since the last launch.
         store.reload(force: true)
