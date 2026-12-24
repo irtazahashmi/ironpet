@@ -127,8 +127,24 @@ extension ChatThread {
 
 /// Persists threads as JSON files in `~/.ironpet/threads/`.
 package enum ThreadStore {
-    /// A variable so tests can point it at a temp folder.
-    package nonisolated(unsafe) static var directory = Paths.root.appendingPathComponent("threads")
+    nonisolated(unsafe) private static var storedDirectory = Paths.root.appendingPathComponent("threads") // guarded by directoryLock
+    private static let directoryLock = NSLock()
+    /// The folder the threads live in. Tests point it at a temp folder. Setting it first writes the shared saver's pending
+    /// saves to the old folder, so a background write never reads it while it changes.
+    package static var directory: URL {
+        get {
+            directoryLock.lock()
+            defer { directoryLock.unlock() }
+            return storedDirectory
+        }
+        set {
+            ThreadSaver.shared.flush {
+                directoryLock.lock()
+                storedDirectory = newValue
+                directoryLock.unlock()
+            }
+        }
+    }
     /// Called after each save, for the memory index, with the thread's header and only the items that were added or changed, and the
     /// ids of the items that are gone. Set once at launch on the main thread, before any thread is saved.
     package nonisolated(unsafe) static var didSave: ((_ thread: ChatThread, _ removed: [UUID]) -> Void)?

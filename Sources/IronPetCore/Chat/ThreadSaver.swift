@@ -46,6 +46,15 @@ package final class ThreadSaver: @unchecked Sendable {
         queue.sync { drain() }
     }
 
+    /// Writes every pending thread, then runs `body` on the saver's queue so no write overlaps it. For changing the folder the
+    /// writes go to. Never call it from the saver's queue.
+    package func flush(then body: () -> Void) {
+        queue.sync {
+            drain()
+            body()
+        }
+    }
+
     /// Writes the pending save of one thread, if there is one, and returns when it is on disk. Other threads keep waiting.
     package func flush(id: String) {
         queue.sync { drain(only: id) }
