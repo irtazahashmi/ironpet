@@ -419,6 +419,7 @@ package final class SpokenMessageRecorder: ObservableObject {
     }
 
     private func finish() {
+        generation += 1
         releaseHold(resume: true)
         endPause?.cancel()
         idleWatch?.cancel()

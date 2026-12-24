@@ -44,9 +44,9 @@ final class LocalTrack: TrackSource, @unchecked Sendable { // `queue` serialises
 
     func start(level: @escaping @Sendable (Float) -> Void, samples: @escaping @Sendable ([Int16]) -> Void) async throws {
         let source = source
-        source.sink = samples
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             queue.async {
+                source.sink = samples
                 do {
                     try source.start(level: level)
                     continuation.resume()

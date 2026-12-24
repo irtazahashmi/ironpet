@@ -330,6 +330,7 @@ final class MeetingController: ObservableObject {
         chunkLengths = lengths
         var pairs: [(MeetingTrack, TrackSource, LevelBuffer)] = room ? [(.room, mic, myLevels)] : [(.me, mic, myLevels)]
         if let them, !room { pairs.append((.them, them, theirLevels)) }
+        var createdRecorders: [TrackRecorder] = []
         for (track, source, _) in pairs {
             let recorder = TrackRecorder(track: track, folder: folder, chunker: Chunker(
                 minSamples: Int(lengths.minSeconds * Double(WAV.sampleRate)),
@@ -339,6 +340,7 @@ final class MeetingController: ObservableObject {
             }
             recorders[track] = recorder
             sources[track] = source
+            createdRecorders.append(recorder)
         }
         do {
             for (track, source, levels) in pairs {
@@ -348,10 +350,12 @@ final class MeetingController: ObservableObject {
             }
         } catch {
             for source in pairs.map(\.1) { source.stop() }
-            for recorder in recorders.values { recorder.onChunk = nil; recorder.finish { _ in } }
+            for recorder in createdRecorders { recorder.onChunk = nil; recorder.finish { _ in } }
+            try? FileManager.default.removeItem(at: folder)
+            // Cancelled while starting: leave whatever state or newer meeting replaced this attempt untouched.
+            guard started == generation else { return }
             recorders = [:]
             sources = [:]
-            try? FileManager.default.removeItem(at: folder)
             self.folder = nil
             self.startedAt = nil
             return fail("Could not start recording: \(error.localizedDescription)")
@@ -359,7 +363,7 @@ final class MeetingController: ObservableObject {
         // The user cancelled while the sources were starting: stop them, and keep nothing.
         guard started == generation else {
             for (_, source, _) in pairs { source.stop() }
-            for recorder in pairs.compactMap({ recorders[$0.0] }) { recorder.onChunk = nil; recorder.finish { _ in } }
+            for recorder in createdRecorders { recorder.onChunk = nil; recorder.finish { _ in } }
             try? FileManager.default.removeItem(at: folder)
             return
         }

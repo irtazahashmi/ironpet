@@ -311,6 +311,33 @@ final class MicrophoneOffMainThreadTests: XCTestCase {
         recorder.cancel()
     }
 
+    func testSpokenMessageRecorderTurnFailedWhileOpeningDropsStaleResumeError() async {
+        let recorder = SpokenMessageRecorder()
+        let mic = SlowConversationMic()
+        var failures: [String] = []
+        var ended = 0
+        recorder.echo = DesktopEchoGuard()
+        recorder.microphoneAllowed = { true }
+        recorder.makeMic = { mic }
+        recorder.quietCheckInterval = 3600
+        recorder.onFailure = { failures.append($0) }
+        recorder.onEnded = { ended += 1 }
+
+        recorder.start(withMessage: "check the build")
+        await eventually("resume opens mic") { recorder.state == .opening && mic.startCalls == 1 }
+
+        recorder.turnEnded(failed: true)
+        XCTAssertEqual(recorder.state, .idle)
+        XCTAssertEqual(ended, 1)
+        XCTAssertEqual(mic.stopCalls, 1)
+
+        // A late failure from the abandoned open must not emit a failure after the conversation ended.
+        mic.finishStart(error: VoiceError.noInput)
+        await Task.yield()
+        XCTAssertEqual(failures, [])
+        XCTAssertEqual(recorder.state, .idle)
+    }
+
     // MARK: Meetings (LocalTrack + MicrophoneSource)
 
     func testLocalTrackStartsMicrophoneSourceOffTheMainThread() async throws {

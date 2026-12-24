@@ -67,10 +67,10 @@ final class SpokenMessageController {
         recorder.onMessage = { [weak self] text in self?.send(text) }
         recorder.$state
             .removeDuplicates()
-            .sink { [weak self] state in
+            .sink { [weak self] _ in
                 DispatchQueue.main.async {
                     guard let self else { return }
-                    if state == .opening { self.armOpeningUI() }
+                    if self.recorder.state == .opening { self.armOpeningUI() }
                     self.onStateChange()
                 }
             }

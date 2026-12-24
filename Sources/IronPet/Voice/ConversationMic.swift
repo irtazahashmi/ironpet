@@ -143,7 +143,8 @@ final class ConversationMic: ConversationListening, SampleObservable {
             }, onGiveUp: { [weak self] error in
                 MicLog.gaveUp(error)
                 Task { @MainActor in
-                    self?.onEvent?(.failed("The microphone stopped and could not be restarted. Check the input device and try again."))
+                    guard let self, self.running else { return }
+                    self.onEvent?(.failed("The microphone stopped and could not be restarted. Check the input device and try again."))
                 }
             })
         }
