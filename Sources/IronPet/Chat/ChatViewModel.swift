@@ -154,7 +154,7 @@ final class ChatViewModel: ObservableObject {
         self.voice.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &cancellables)
         voiceAPI.objectWillChange.sink { [weak self] in self?.objectWillChange.send() }.store(in: &cancellables)
         // Ghost stops talking as soon as the user starts a voice note.
-        self.voice.$phase.sink { [weak self] phase in if phase == .recording { self?.voiceAPI.stop() } }.store(in: &cancellables)
+        self.voice.$phase.sink { [weak self] phase in if phase == .recording || phase == .opening { self?.voiceAPI.stop() } }.store(in: &cancellables)
         apply(api.snapshot())
         subscription = events.subscribe { [weak self] event in self?.heard(event) }
     }

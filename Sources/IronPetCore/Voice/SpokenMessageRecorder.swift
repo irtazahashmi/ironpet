@@ -11,7 +11,7 @@ import IronPetKit
 /// noise, is not sent. The conversation goes on until Esc, the pill's button, a failed turn, or a call ends it. Silence never ends it.
 @MainActor
 package final class SpokenMessageRecorder: ObservableObject {
-    package enum State: String { case idle, listening, transcribing, waiting }
+    package enum State: String { case idle, opening, listening, transcribing, waiting }
 
     @Published package private(set) var state: State = .idle
     /// The last transcribed message, for the pill.
@@ -44,6 +44,9 @@ package final class SpokenMessageRecorder: ObservableObject {
     /// Whether the microphone may be used. The Mac one asks the system.
     package var microphoneAllowed: () async -> Bool = { false }
     package var makeMic: () -> ConversationListening = { UnsupportedConversationMic() }
+    /// Called right before `makeMic`, every time the microphone is about to open. The wake phrase closes its own microphone here, so
+    /// a Bluetooth headset is not asked to open two.
+    package var willOpenMic: () -> Void = {}
     /// The voice server's key. The app passes the Keychain one.
     package var voiceKey = VoiceKey.unsupported
     package lazy var transcribe: (Data) async throws -> String = { [weak self] wav in
@@ -115,7 +118,7 @@ package final class SpokenMessageRecorder: ObservableObject {
         switch state {
         case .idle: return nil
         case .listening: return .attentive
-        case .transcribing, .waiting: return .working
+        case .opening, .transcribing, .waiting: return .working
         }
     }
 
@@ -124,6 +127,8 @@ package final class SpokenMessageRecorder: ObservableObject {
         switch state {
         case .idle:
             start()
+        case .opening:
+            cancel()
         case .listening:
             if userSpeaking {
                 sendOnUtterance = true
@@ -149,21 +154,30 @@ package final class SpokenMessageRecorder: ObservableObject {
         }
         starting = true
         endRequested = false
+        heard = nil
+        startedAt = nil
+        state = .opening
+        let current = generation
         Task { [weak self] in
             guard let self else { return }
-            defer { starting = false }
             guard await microphoneAllowed() else {
+                guard current == generation, !endRequested else { return }
+                state = .idle
                 onFailure("ironpet can't use the microphone. Allow it under System Settings → Privacy & Security → Microphone, then try again.")
                 return startFailed()
             }
-            guard !endRequested else { return startFailed() }
-            guard let opened = openMic() else { return startFailed() }
-            guard !endRequested else {
-                opened.stop()
+            guard current == generation, !endRequested else { return }
+            guard let opened = await openMic(generation: current) else {
+                guard current == generation, !endRequested else { return }
+                state = .idle
                 return startFailed()
             }
+            guard current == generation, !endRequested else {
+                opened.stop()
+                return
+            }
+            starting = false
             mic = opened
-            heard = nil
             startedAt = now()
             beginListening()
             watchQuiet()
@@ -200,15 +214,27 @@ package final class SpokenMessageRecorder: ObservableObject {
         onStartFailed()
     }
 
-    /// Opens the microphone, or reports why it could not.
-    private func openMic() -> ConversationListening? {
+    /// Opens the microphone off the main thread, or reports why it could not.
+    private func openMic(generation current: Int) async -> ConversationListening? {
+        willOpenMic()
         let opened = makeMic()
         opened.playback = isSpeaking()
         opened.onEvent = { [weak self] event in self?.micEvent(event) }
+        // Stored before `start()` so `cancel()` while opening stops it at once instead of waiting for `start()` to return.
+        mic = opened
         do {
-            try opened.start()
+            try await opened.start()
         } catch {
-            onFailure("Could not open the microphone: \(error.localizedDescription)")
+            if current == generation {
+                mic = nil
+                onFailure("Could not open the microphone: \(error.localizedDescription)")
+            } else {
+                opened.stop()
+            }
+            return nil
+        }
+        guard current == generation else {
+            opened.stop()
             return nil
         }
         return opened
@@ -239,6 +265,8 @@ package final class SpokenMessageRecorder: ObservableObject {
             } else if !userSpeaking, utterances.isEmpty {
                 armIdle()
             }
+        case .opening:
+            if failed { finish() }
         case .idle, .transcribing:
             break
         }
@@ -251,6 +279,10 @@ package final class SpokenMessageRecorder: ObservableObject {
         let newReply = speaking && !wasSpeaking
         wasSpeaking = speaking
         if newReply { replyPauses = 0 }
+        if state == .opening {
+            mic?.playback = speaking
+            return
+        }
         guard state == .listening else { return }
         if speaking, userSpeaking { return holdSpeech() }
         mic?.playback = speaking
@@ -334,14 +366,33 @@ package final class SpokenMessageRecorder: ObservableObject {
             onFailure("Stopped listening: \(reason) started.")
             return finish()
         }
-        guard let opened = openMic() else { return finish() }
-        mic = opened
-        beginListening()
+        state = .opening
+        let current = generation
+        Task { [weak self] in
+            guard let self else { return }
+            guard let opened = await openMic(generation: current) else {
+                if current == generation, state == .opening { finish() }
+                return
+            }
+            guard current == generation, state == .opening else {
+                opened.stop()
+                return
+            }
+            mic = opened
+            beginListening()
+        }
     }
 
     /// Stops listening or transcribing and drops the message.
     package func cancel() {
-        if starting { endRequested = true }
+        if starting {
+            endRequested = true
+            generation += 1
+            mic?.stop()
+            mic = nil
+            state = .idle
+            return startFailed()
+        }
         guard state != .idle else { return }
         generation += 1
         releaseHold(resume: true)
@@ -368,6 +419,7 @@ package final class SpokenMessageRecorder: ObservableObject {
     }
 
     private func finish() {
+        generation += 1
         releaseHold(resume: true)
         endPause?.cancel()
         idleWatch?.cancel()

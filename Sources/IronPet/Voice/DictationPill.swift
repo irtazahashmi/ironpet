@@ -17,17 +17,28 @@ struct DictationPill: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var transcribing: Bool { voice.phase == .transcribing }
+    private var opening: Bool { voice.phase == .opening }
 
     var body: some View {
         HStack(spacing: 14) {
             Circle()
                 .fill(accent)
                 .frame(width: 8, height: 8)
-                .opacity(transcribing ? 0.4 : 1)
+                .opacity(transcribing || opening ? 0.4 : 1)
                 .accessibilityHidden(true)
-            DotMeter(levels: voice.levels, accent: accent, paused: transcribing, reduceMotion: reduceMotion)
-                .frame(maxWidth: .infinity)
-                .frame(height: 14)
+            if opening {
+                Text(VoiceStatus.caption(opening: true, transcribing: false) ?? "")
+                    .scaledFont(11)
+                    .foregroundStyle(.white.opacity(0.7))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .frame(height: 14)
+            } else {
+                DotMeter(levels: voice.levels, accent: accent, paused: transcribing, reduceMotion: reduceMotion)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 14)
+            }
             Button { voice.cancel() } label: {
                 Image(systemName: SharedSymbols.deny)
                     .font(.system(size: 9, weight: .bold))
@@ -51,7 +62,7 @@ struct DictationPill: View {
             .onEnded { _ in onDragEnd() })
         .contextMenu { Button("Reset position", action: onReset) }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(transcribing ? "Transcribing dictation" : "Recording dictation")
+        .accessibilityLabel(VoiceStatus.accessibilityLabel(opening: opening, transcribing: transcribing, label: "dictation"))
     }
 
     static let size = CGSize(width: 190, height: 36)

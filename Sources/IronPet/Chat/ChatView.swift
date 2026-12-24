@@ -1006,7 +1006,8 @@ struct ChatView: View {
                 }
                 composerField
                 if voiceActive {
-                    VoiceStopButton(transcribing: session.voice.phase == .transcribing, help: "Stop and transcribe",
+                    VoiceStopButton(transcribing: session.voice.phase == .transcribing,
+                                    help: session.voice.phase == .opening ? "Cancel recording" : "Stop and transcribe",
                                     label: "Stop recording", action: session.voice.stop)
                 } else if let recorder = voiceModeRecorder {
                     VoiceModeStopButton(recorder: recorder, session: session)

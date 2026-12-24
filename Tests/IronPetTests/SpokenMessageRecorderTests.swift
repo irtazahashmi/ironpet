@@ -14,7 +14,7 @@ private final class FakeMic: ConversationListening {
     private(set) var stopCount = 0
     private(set) var cuts = 0
 
-    func start() throws { started = true; startCount += 1 }
+    func start() async throws { started = true; startCount += 1 }
     func stop() { stopped = true; stopCount += 1 }
     func cutNow() { cuts += 1 }
 

@@ -1,6 +1,56 @@
 import Foundation
 import IronPetKit
 
+/// The wake phrase's open microphone, lent to one recording. Samples arrive on the microphone's thread. `giveBack()` ends the loan
+/// from any thread, and the listener then handles its microphone's events again.
+package final class MicLoan: @unchecked Sendable {
+    private let lock = NSLock()
+    private var samples: (@Sendable ([Int16], Float) -> Void)?
+    private var failure: (@Sendable (String) -> Void)?
+    private var pending: [([Int16], Float)] = []
+    private var returned = false
+    fileprivate var onReturn: (@Sendable () -> Void)?
+
+    /// Sets where the samples go. Samples that arrived before this call are delivered first, so the start of the recording is kept.
+    package func attach(samples: @escaping @Sendable ([Int16], Float) -> Void, failure: @escaping @Sendable (String) -> Void) {
+        lock.lock()
+        self.samples = samples
+        self.failure = failure
+        let early = pending
+        pending = []
+        lock.unlock()
+        for (chunk, level) in early { samples(chunk, level) }
+    }
+
+    fileprivate func deliver(_ chunk: [Int16], _ level: Float) {
+        lock.lock()
+        guard !returned else { lock.unlock(); return }
+        guard let samples else { pending.append((chunk, level)); lock.unlock(); return }
+        lock.unlock()
+        samples(chunk, level)
+    }
+
+    fileprivate func fail(_ message: String) {
+        lock.lock(); let failure = failure; lock.unlock()
+        failure?(message)
+    }
+
+    /// Ends the loan. Safe to call again.
+    package func giveBack() {
+        lock.lock()
+        guard !returned else { lock.unlock(); return }
+        returned = true
+        samples = nil
+        failure = nil
+        pending = []
+        let done = onReturn
+        onReturn = nil
+        lock.unlock()
+        done?()
+    }
+}
+
+/// Waits for "Hey <pet name>" or "Hey <companion>" with the microphone open. The first starts a spoken conversation and the second
 /// Waits for "Hey <pet name>" or "Hey <companion>" with the microphone open. The first starts a spoken conversation and the second
 /// turns desktop mode on.
 ///
@@ -67,6 +117,15 @@ package final class WakeWordListener: ObservableObject {
     package var speechLimits: ClosedRange<TimeInterval> = 0.4...15
 
     private var mic: ConversationListening?
+    /// The loan in progress. While it runs the listener ignores its microphone's events, and anything that would close the
+    /// microphone waits until the loan ends.
+    private var loan: MicLoan?
+    /// The microphone said it failed while lent. Applied when the loan ends.
+    private var failedWhileLent: String?
+    /// The loan ended in the middle of an utterance, whose rest is the recording's and not the user talking to the pet.
+    private var midUtterance = false
+    private var droppingTail = false
+    private var conversationWhileLent = false
     private var enabled = false
     private var starting = false
     private var pieces: [Data] = []
@@ -82,12 +141,58 @@ package final class WakeWordListener: ObservableObject {
     package func setEnabled(_ on: Bool) {
         guard on != enabled else { return }
         enabled = on
+        // A lent microphone stays open until the recording is done. `reconcile` applies the change then.
+        if loan != nil { return }
         if on { open() } else { close(to: .off) }
+    }
+
+    /// Lends the open microphone to a recording, so a voice note or dictation opens no second microphone. Returns nil unless the
+    /// listener is `.waiting` with its microphone open and able to share samples. The caller attaches its handlers to the loan and
+    /// ends it with `giveBack()`. The wake phrase cannot fire during the loan.
+    package func lendMic() -> MicLoan? {
+        guard enabled, status == .waiting, loan == nil, let observable = mic as? SampleObservable else { return nil }
+        let lent = MicLoan()
+        loan = lent
+        pieces = []
+        queue = []
+        midUtterance = false
+        recognizing?.cancel()
+        recognizing = nil
+        observable.observeSamples { [weak lent] chunk, level in lent?.deliver(chunk, level) }
+        // `giveBack()` drops this closure, which breaks the cycle through `lent`.
+        lent.onReturn = { [weak self] in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.loanEnded(lent) } }
+        }
+        return lent
+    }
+
+    private func loanEnded(_ ended: MicLoan) {
+        guard loan === ended else { return }
+        loan = nil
+        (mic as? SampleObservable)?.observeSamples(nil)
+        droppingTail = midUtterance
+        midUtterance = false
+        reconcile()
+    }
+
+    /// Applies what was asked for while the microphone was lent.
+    private func reconcile() {
+        if let message = failedWhileLent {
+            failedWhileLent = nil
+            if enabled { return fail(message) }
+        }
+        if !enabled { return close(to: .off) }
+        if conversationWhileLent {
+            conversationWhileLent = false
+            return conversationStarted()
+        }
+        checkQuiet()
     }
 
     /// A spoken conversation started, by the phrase or by the shortcut. It uses its own microphone, so this one closes.
     package func conversationStarted() {
         guard enabled else { return }
+        if loan != nil { conversationWhileLent = true; return }
         quietWatch?.cancel()
         quietWatch = nil
         closeMic()
@@ -125,19 +230,30 @@ package final class WakeWordListener: ObservableObject {
         Task { [weak self] in
             guard let self else { return }
             let allowed = await microphoneAllowed()
-            starting = false
             guard enabled, current == generation, status == .starting else { return }
             guard allowed else {
+                starting = false
                 return fail("ironpet can't use the microphone. Allow it under System Settings → Privacy & Security → Microphone.")
             }
             let opened = makeMic()
             opened.onEvent = { [weak self] event in self?.micEvent(event) }
+            // Stored before `start()` so `closeMic()` while opening cancels it at once instead of waiting for `start()` to return.
+            mic = opened
             do {
-                try opened.start()
+                try await opened.start()
             } catch {
+                guard enabled, current == generation, status == .starting else {
+                    opened.stop()
+                    return
+                }
+                starting = false
                 return fail("Could not open the microphone: \(error.localizedDescription)")
             }
-            mic = opened
+            guard enabled, current == generation, status == .starting else {
+                opened.stop()
+                return
+            }
+            starting = false
             status = .waiting
             watchQuiet()
         }
@@ -180,13 +296,25 @@ package final class WakeWordListener: ObservableObject {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(interval))
                 guard let self, !Task.isCancelled, enabled else { return }
-                switch (status, quietReason()) {
-                case (.waiting, let reason?): pause(reason)
-                case (.paused, nil): open()
-                case (.paused(let old), let reason?) where reason != old: status = .paused(reason)
-                default: break
-                }
+                checkQuiet()
             }
+        }
+    }
+
+    /// One tick of the quiet check, for a caller that is about to open a microphone and cannot wait for the next tick. Closes the
+    /// microphone when `quietReason` says so, and the running check opens it again when the reason is gone.
+    package func checkQuietNow() {
+        guard enabled else { return }
+        checkQuiet()
+    }
+
+    private func checkQuiet() {
+        guard loan == nil else { return }
+        switch (status, quietReason()) {
+        case (.starting, let reason?), (.waiting, let reason?): pause(reason)
+        case (.paused, nil): open()
+        case (.paused(let old), let reason?) where reason != old: status = .paused(reason)
+        default: break
         }
     }
 
@@ -194,6 +322,28 @@ package final class WakeWordListener: ObservableObject {
 
     private func micEvent(_ event: ConversationMicEvent) {
         guard status == .waiting else { return }
+        if loan != nil {
+            switch event {
+            case .speechStarted: midUtterance = true
+            case .utterance, .discarded: midUtterance = false
+            case .failed(let message):
+                failedWhileLent = message
+                loan?.fail(message)
+            case .piece: break
+            }
+            return
+        }
+        if droppingTail {
+            switch event {
+            case .utterance, .discarded:
+                droppingTail = false
+                return
+            case .speechStarted, .piece:
+                return
+            case .failed:
+                droppingTail = false
+            }
+        }
         switch event {
         case .speechStarted:
             pieces = []
@@ -229,7 +379,7 @@ package final class WakeWordListener: ObservableObject {
                 let next = queue.removeFirst()
                 do {
                     let text = try await transcribe(next)
-                    guard current == generation, status == .waiting else { return }
+                    guard current == generation, status == .waiting, loan == nil else { return }
                     if heard(text) { return }
                 } catch is CancellationError {
                     return
@@ -302,7 +452,8 @@ extension WakeWordListener.Status {
         let phrases = [petName, desktopName].compactMap { $0 }.filter { !$0.isEmpty }.map { "\"Hey \($0)\"" }
         let named = phrases.joined(separator: " or ")
         switch self {
-        case .off, .starting: return nil
+        case .off: return nil
+        case .starting: return "Opening microphone…"
         case .waiting: return "Listening for \(named)."
         case .paused(let reason): return "Paused during \(reason). It listens again when that is over."
         case .inConversation: return "In a conversation. It listens for \(named) again when that ends."

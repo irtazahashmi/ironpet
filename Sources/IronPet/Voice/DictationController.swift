@@ -21,6 +21,7 @@ final class DictationController {
 
     init(delivery: DictationDelivery) {
         self.delivery = delivery
+        voice.logKind = "dictation"
         voice.onTranscript = { [weak self] text in self?.deliver(text) }
         voice.onFailure = { [weak self] message, _ in
             self?.voice.discardRetryAudio()

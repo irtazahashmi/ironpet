@@ -11,21 +11,23 @@ struct VoiceBar: View {
     /// A voice note is cut off at its limit, so the time shows it. Voice mode has none.
     let limit: TimeInterval?
     var label = "voice note"
+    /// The microphone is still opening: no sound yet, so no timer.
+    var opening = false
 
     /// The idle field is `GlassCircleButtonStyle.size` tall including its 4 pt padding, so the bar fits inside it and the composer does not grow.
     private static let contentHeight = GlassCircleButtonStyle.size - 8
 
     var body: some View {
         HStack(spacing: 10) {
-            VoiceWaveform(levels: levels, paused: transcribing)
+            VoiceWaveform(levels: levels, paused: transcribing || opening)
                 .frame(height: Self.contentHeight)
                 .frame(maxWidth: .infinity)
-                .opacity(transcribing ? 0.3 : 1)
-                .animation(.easeOut(duration: 0.2), value: transcribing)
-            if transcribing {
+                .opacity(transcribing || opening ? 0.3 : 1)
+                .animation(.easeOut(duration: 0.2), value: transcribing || opening)
+            if let caption = VoiceStatus.caption(opening: opening, transcribing: transcribing) {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text("Transcribing…").scaledFont(12).foregroundStyle(.secondary)
+                    Text(caption).scaledFont(12).foregroundStyle(.secondary)
                 }
                 .transition(.opacity)
             } else {
@@ -35,13 +37,28 @@ struct VoiceBar: View {
         .padding(.horizontal, 6)
         .frame(minHeight: Self.contentHeight)
         .accessibilityElement(children: .contain)
-        .accessibilityLabel(transcribing ? "Transcribing \(label)" : "Recording \(label)")
+        .accessibilityLabel(VoiceStatus.accessibilityLabel(opening: opening, transcribing: transcribing, label: label))
+    }
+}
+
+/// The words the recording bar and the dictation pill show before there is a timer.
+enum VoiceStatus {
+    /// "Opening microphone…" or "Transcribing…", or nil while recording.
+    static func caption(opening: Bool, transcribing: Bool) -> String? {
+        if opening { return "Opening microphone…" }
+        return transcribing ? "Transcribing…" : nil
+    }
+
+    static func accessibilityLabel(opening: Bool, transcribing: Bool, label: String) -> String {
+        if opening { return "Opening the microphone" }
+        return transcribing ? "Transcribing \(label)" : "Recording \(label)"
     }
 }
 
 extension VoiceBar {
     init(voice: VoiceController) {
-        self.init(levels: voice.levels, transcribing: voice.phase == .transcribing, startedAt: voice.startedAt, limit: VoiceController.maxDuration)
+        self.init(levels: voice.levels, transcribing: voice.phase == .transcribing, startedAt: voice.startedAt, limit: VoiceController.maxDuration,
+                  opening: voice.phase == .opening)
     }
 }
 
@@ -113,7 +130,7 @@ struct RecorderVoiceBar: View {
 
     var body: some View {
         VoiceBar(levels: recorder.levels, transcribing: recorder.state == .transcribing, startedAt: recorder.startedAt, limit: nil,
-                 label: "voice mode")
+                 label: "voice mode", opening: recorder.state == .opening)
             .accessibilityIdentifier("voice-mode-bar")
     }
 }
@@ -124,7 +141,9 @@ struct VoiceModeStopButton: View {
     let session: ChatViewModel
 
     var body: some View {
-        VoiceStopButton(transcribing: recorder.state == .transcribing, help: "Send what you said", label: "Send what you said",
+        VoiceStopButton(transcribing: recorder.state == .transcribing,
+                        help: recorder.state == .opening ? "Cancel" : "Send what you said",
+                        label: recorder.state == .opening ? "Cancel" : "Send what you said",
                         action: session.pressSpoken)
     }
 }

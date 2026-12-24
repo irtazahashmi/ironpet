@@ -191,6 +191,18 @@ enum PreviewRenderer {
             model.voice.loadPreview()
             render(ChatView(session: model).frame(width: 520, height: 640).panel(), to: dir, "chat-voice-recording" + suffix, scheme: scheme)
         }
+        // The composer and the dictation bar before the microphone has delivered sound.
+        for (suffix, scheme) in [("", ColorScheme.dark), ("-light", .light)] {
+            let session = ChatSession(restore: false)
+            session.loadPreview(.done)
+            let model = Self.chatModel(session)
+            model.voice.loadOpeningPreview()
+            render(ChatView(session: model).frame(width: 520, height: 640).panel(), to: dir, "chat-voice-opening" + suffix, scheme: scheme)
+            let voice = VoiceController()
+            voice.loadOpeningPreview()
+            let backdrop = scheme == .dark ? Color(white: 0.07) : Color(white: 0.93)
+            render(DictationPill(voice: voice, accent: .pink).padding(24).background(backdrop), to: dir, "dictation-bar-opening" + (suffix.isEmpty ? "-dark" : "-light"), scheme: scheme)
+        }
         renderComposerCapsule(to: dir)
         // The dictation bar over another app, in two accent colours and both appearances.
         for (accent, color) in [("pink", Color.pink), ("blue", Color.blue), ("green", Color.green)] {

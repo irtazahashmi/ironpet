@@ -12,7 +12,7 @@ private final class WakeMic: ConversationListening {
     private(set) var stopCount = 0
     private(set) var isOpen = false
 
-    func start() throws { startCount += 1; isOpen = true }
+    func start() async throws { startCount += 1; isOpen = true }
     func stop() { stopCount += 1; isOpen = false }
     func cutNow() {}
 

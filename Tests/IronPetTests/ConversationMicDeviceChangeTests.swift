@@ -30,8 +30,7 @@ private final class StepClock: CaptureClock, @unchecked Sendable {
 
 /// An engine whose hardware format changes with the device. Like the real one, it refuses to start with the graph
 /// formats of the previous device until `reset()` ran (-10868, kAudioUnitErr_FormatNotSupported).
-@MainActor
-private final class FakeEngine: ConversationEngine {
+private final class FakeEngine: ConversationEngine, @unchecked Sendable {
     var notificationSource: AVAudioEngine? { nil }
     var hardwareRate: Double = 16_000
     private var graphRate: Double?
@@ -88,14 +87,14 @@ final class ConversationMicDeviceChangeTests: XCTestCase {
         return mic.levels.recent(1).bars.max() ?? 0
     }
 
-    func testRestartsOnA48kHzDeviceAfterA16kHzOneWithoutFailing() throws {
+    func testRestartsOnA48kHzDeviceAfterA16kHzOneWithoutFailing() async throws {
         let engine = FakeEngine()
         let clock = StepClock()
         let mic = makeMic(engine, clock: clock)
         var failed = false
         mic.onEvent = { if case .failed = $0 { failed = true } }
         engine.hardwareRate = 16_000
-        try mic.start()
+        try await mic.start()
         defer { mic.stop() }
         engine.hardwareRate = 48_000
         mic.defaultInputChanged()
@@ -106,14 +105,14 @@ final class ConversationMicDeviceChangeTests: XCTestCase {
         XCTAssertFalse(failed)
     }
 
-    func testRestartsOnA16kHzDeviceAfterA48kHzOne() throws {
+    func testRestartsOnA16kHzDeviceAfterA48kHzOne() async throws {
         let engine = FakeEngine()
         let clock = StepClock()
         let mic = makeMic(engine, clock: clock)
         var failed = false
         mic.onEvent = { if case .failed = $0 { failed = true } }
         engine.hardwareRate = 48_000
-        try mic.start()
+        try await mic.start()
         defer { mic.stop() }
         engine.hardwareRate = 16_000
         mic.defaultInputChanged()
@@ -123,13 +122,13 @@ final class ConversationMicDeviceChangeTests: XCTestCase {
         XCTAssertFalse(failed)
     }
 
-    func testVoiceModeKeepsReceivingAudioOnTheNewDevice() throws {
+    func testVoiceModeKeepsReceivingAudioOnTheNewDevice() async throws {
         let engine = FakeEngine()
         let clock = StepClock()
         let mic = makeMic(engine, clock: clock, voiceProcessing: true)
         var failed = false
         mic.onEvent = { if case .failed = $0 { failed = true } }
-        try mic.start()
+        try await mic.start()
         defer { mic.stop() }
         XCTAssertTrue(engine.voiceProcessingEnabled)
         engine.hardwareRate = 48_000
@@ -144,11 +143,11 @@ final class ConversationMicDeviceChangeTests: XCTestCase {
         XCTAssertFalse(failed)
     }
 
-    func testTheConverterFollowsTheNewInputFormat() throws {
+    func testTheConverterFollowsTheNewInputFormat() async throws {
         let engine = FakeEngine()
         let clock = StepClock()
         let mic = makeMic(engine, clock: clock)
-        try mic.start()
+        try await mic.start()
         defer { mic.stop() }
         engine.hardwareRate = 48_000
         mic.restart()
@@ -158,11 +157,11 @@ final class ConversationMicDeviceChangeTests: XCTestCase {
         XCTAssertGreaterThan(peakLevel(mic), Float(0))
     }
 
-    func testAColdStartOnA48kHzDeviceDeliversNonSilentAudio() throws {
+    func testAColdStartOnA48kHzDeviceDeliversNonSilentAudio() async throws {
         let engine = FakeEngine()
         engine.hardwareRate = 48_000
         let mic = makeMic(engine, clock: StepClock())
-        try mic.start()
+        try await mic.start()
         defer { mic.stop() }
         XCTAssertEqual(engine.tapFormats, [48_000])
         XCTAssertTrue(engine.running)

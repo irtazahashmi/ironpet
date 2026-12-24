@@ -16,11 +16,18 @@ struct VoicePillView: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            Image(systemName: state.symbol)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(state == .listening ? Color.red : Color.accentColor)
-                .frame(width: 18)
-                .accessibilityHidden(true)
+            if state == .opening {
+                ProgressView()
+                    .controlSize(.small)
+                    .frame(width: 18)
+                    .accessibilityHidden(true)
+            } else {
+                Image(systemName: state.symbol)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(state == .listening ? Color.red : Color.accentColor)
+                    .frame(width: 18)
+                    .accessibilityHidden(true)
+            }
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(.system(size: 13, weight: .semibold))
                 if let heard = recorder.heard {
@@ -58,6 +65,7 @@ extension SpokenMessageRecorder.State {
     var title: String {
         switch self {
         case .idle: return "Voice"
+        case .opening: return "Opening microphone…"
         case .listening: return "Listening…"
         case .transcribing: return "Got it…"
         case .waiting: return "Waiting for the reply…"
@@ -67,7 +75,7 @@ extension SpokenMessageRecorder.State {
     var symbol: String {
         switch self {
         case .idle, .listening: return SharedSymbols.microphoneActive
-        case .transcribing, .waiting: return "ellipsis"
+        case .opening, .transcribing, .waiting: return "ellipsis"
         }
     }
 }

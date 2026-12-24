@@ -165,6 +165,7 @@ struct MeetingView: View {
                     Text(AudioChoice.room.name).tag(AudioChoice.room)
                 }
                 .labelsHidden()
+                .disabled(controller.isStarting)
                 .accessibilityLabel("App to record")
             }
             Text(controller.choice == .room
@@ -179,11 +180,16 @@ struct MeetingView: View {
                 Text(notice).font(.caption).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
             HStack {
+                if controller.isStarting {
+                    ProgressView().controlSize(.small)
+                    Text("Opening microphone…").font(.caption).foregroundStyle(.secondary)
+                }
                 Spacer()
                 Button("Cancel") { controller.dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Start recording") { controller.start() }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
+                    .disabled(controller.isStarting)
             }
         }
     }

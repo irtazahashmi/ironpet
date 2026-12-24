@@ -714,6 +714,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             if spoken.recorder.isActive { spoken.recorder.cancel() } else { spoken.press() }
         }
         chatModel.pressSpoken = { [weak self] in self?.spokenMessages.press() }
+        WakeWordController.shared.attachVoiceNotes([chatModel.voice, dictation.voice])
         chatModel.voice.isEnabled = { [weak self] in ConfigStore.shared.config.voice.enabled && !(self?.dictation.voice.isBusy ?? false) }
         api.voice.voiceKey = voiceKey
         api.apiKeys = apiKeys
@@ -745,6 +746,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         api.meetings.askHandler = { [weak self] files in self?.openMeetingInChat(files) }
         meetingPanel = MeetingPanel(controller: api.meetings)
         meeting.onChange = { [weak self] in self?.syncMeetingPanel() }
+        // The meeting's microphone opens after this, so the wake phrase's closes first (`quietReason` counts a starting meeting).
+        meeting.willOpenMicrophone = { WakeWordController.shared.listener.checkQuietNow() }
         settingsModel.meeting = api.meetings
         api.agents.focusHandler = { [weak pet] session in pet?.jump(to: session) }
         api.agents.askHandler = { [weak self] prompt in self?.ask(prompt) }
@@ -895,7 +898,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         controller.petFrame = { [weak self] in self?.activeAnchorFrame() ?? .zero }
         controller.quietReason = { [weak self] in
             guard let self else { return nil }
-            if [.recording, .finishing].contains(meeting.phase) { return "a meeting recording" }
+            if [.recording, .finishing].contains(meeting.phase) || meeting.isStarting { return "a meeting recording" }
             let calls = callMonitor.flatMap { $0.isRunning ? $0.detector.activeApps : nil } ?? speechMic.calls()
             return calls.isEmpty ? nil : "a call"
         }
@@ -2069,7 +2072,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         updates.localSchemaVersion = { database.schemaVersion }
         updates.activity = { [weak self] in
             guard let self else { return UpdatePolicy.Activity() }
-            return UpdatePolicy.Activity(agentTurnRunning: chat.isRunning, voiceRecording: chatModel.voice.phase == .recording,
+            return UpdatePolicy.Activity(agentTurnRunning: chat.isRunning, voiceRecording: chatModel.voice.phase == .recording || chatModel.voice.phase == .opening,
                                          meetingRecording: [.recording, .finishing].contains(meeting.phase))
         }
         updates.onStateChange = { [weak self] in

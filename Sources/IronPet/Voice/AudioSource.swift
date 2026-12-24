@@ -97,7 +97,7 @@ final class AdaptiveConverter: @unchecked Sendable {
 /// The default input device through AVAudioEngine. Opening a Bluetooth headset's microphone switches it from its
 /// stereo profile to the hands-free one. AVAudioEngine then posts a configuration change and stops itself, so the
 /// source reinstalls the tap at the new format and starts the engine again, keeping the samples captured so far.
-final class MicrophoneSource: StreamingSource, @unchecked Sendable {
+final class MicrophoneSource: StreamingSource, MicrophoneTimed, @unchecked Sendable {
     static let restartDelay: TimeInterval = 0.2
     /// A burst of notifications cannot push the restart back by more than this in total.
     static let maxDebounce: TimeInterval = 1
@@ -125,14 +125,21 @@ final class MicrophoneSource: StreamingSource, @unchecked Sendable {
     private var cancelDebounce: (() -> Void)?
     private var debounceGeneration = 0
     private var debounceStart: TimeInterval = 0
+    /// What the open log calls this microphone: "voice note", "dictation" or "meeting".
+    var logKind = "voice note"
+    private let timing: MicOpenTracking
 
-    init(engine: CaptureEngine = AVCaptureEngine(), clock: CaptureClock = DispatchCaptureClock()) {
+    init(engine: CaptureEngine = AVCaptureEngine(), clock: CaptureClock = DispatchCaptureClock(),
+         log: @escaping (String) -> Void = MicLog.logOpen) {
         self.engine = engine
         self.clock = clock
         self.retry = RestartRetry(clock: clock)
+        timing = MicOpenTracking(make: { kind in MicOpenTimer(kind: kind, now: { clock.now }, emit: log) })
     }
 
     func start(level: @escaping @Sendable (Float) -> Void) throws {
+        // First line: the timer covers the input node setup, which is where a Bluetooth headset can make macOS wait.
+        timing.begin(logKind)
         engineLock.lock()
         defer { engineLock.unlock() }
         self.level = level
@@ -148,6 +155,7 @@ final class MicrophoneSource: StreamingSource, @unchecked Sendable {
         self.format = format
         lastBuffer = clock.now
         lock.unlock()
+        timing.startReturned()
         engine.onConfigurationChange = { [weak self] in self?.configurationChanged() }
         cancelWatchdog = clock.every(Self.watchdogInterval) { [weak self] in self?.checkForSilence() }
     }
@@ -160,6 +168,7 @@ final class MicrophoneSource: StreamingSource, @unchecked Sendable {
             self.lastBuffer = self.clock.now
             self.failedRestarts = 0
             self.lock.unlock()
+            self.timing.firstBuffer(buffer)
             let floats = converter.convert(buffer)
             guard !floats.isEmpty else { return }
             self.level?(PCMConverter.level(of: floats[...]))
@@ -251,12 +260,14 @@ final class MicrophoneSource: StreamingSource, @unchecked Sendable {
         let active = running
         lock.unlock()
         guard active else { return }
+        timing.begin("restart")
         engine.removeTap()
         engine.stop()
         engine.reset()
         do {
             let new = try installTap()
             try engine.start()
+            timing.startReturned()
             lock.lock()
             format = new
             lastBuffer = clock.now
@@ -290,6 +301,7 @@ final class MicrophoneSource: StreamingSource, @unchecked Sendable {
         lock.unlock()
         retry.cancel()
         engine.onConfigurationChange = nil
+        timing.sourceStopped()
         guard wasRunning else { return }
         engine.removeTap()
         engine.stop()
@@ -305,6 +317,11 @@ final class MicrophoneSource: StreamingSource, @unchecked Sendable {
     func cancel() {
         stopEngine()
     }
+}
+
+/// A source that logs how long its open took, under the kind the creator names.
+protocol MicrophoneTimed: AnyObject {
+    var logKind: String { get set }
 }
 
 /// Plays a WAV file as if it were being spoken: levels follow the file in real time, and `finish` returns all of it.
