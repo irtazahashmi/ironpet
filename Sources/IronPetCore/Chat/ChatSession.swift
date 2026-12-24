@@ -658,9 +658,12 @@ package final class ChatSession {
     /// Starts the agent's process and the probes. `AppDelegate` sets the Mac one right after creating the session.
     package var spawner: ProcessSpawner = UnsupportedProcessSpawner()
 
-    package init(restore: Bool = true, speech: SpeechOutput? = nil, agentID: String = AgentOwner.defaultID) {
+    /// `loadsThreads: false` leaves the thread list and the last chat unread until `loadThreadsAfterLaunch()`. The Mac app builds its
+    /// first chat before `ThreadStore.database` is set, and reading threads then finds none.
+    package init(restore: Bool = true, loadsThreads: Bool = true, speech: SpeechOutput? = nil, agentID: String = AgentOwner.defaultID) {
         ownerAgentID = AgentOwner.id(agentID)
-        history = ThreadStore.recent(agent: ownerAgentID, synced: ownerAgentID == AgentOwner.defaultID)
+        history = loadsThreads ? ThreadStore.recent(agent: ownerAgentID, synced: ownerAgentID == AgentOwner.defaultID) : []
+        threadsLoaded = loadsThreads
         self.speech = speech ?? UnsupportedSpeechOutput()
         persists = restore
         recents = (UserDefaults.standard.stringArray(forKey: "recentWorkspaces") ?? [])
@@ -673,7 +676,7 @@ package final class ChatSession {
         commands = SlashCommand.cached(for: agent.id)
         agents = [agent]
         if restore { Task { await refreshAgents() } }
-        if restore { restoreLastChat() }
+        if restore && loadsThreads { restoreLastChat() }
         speechChanges = [self.speech.changes.observe { [weak self] in self?.changes.send() }]
         // Chats of several agents share one speaker, so the first chat (agent 1's) keeps its failure messages.
         if self.speech.onFailure == nil { self.speech.onFailure = { [weak self] message in self?.items.append(Item(kind: .error(message))) } }
@@ -721,6 +724,18 @@ package final class ChatSession {
     /// never held. Nil when `before` names an item neither holds, so a client never merges a page it cannot place.
     package func page(before: UUID?, limit: Int, visible: ((Item) -> Bool)? = nil) -> (items: [Item], hasMore: Bool)? {
         ThreadStore.page(window: items, earlier: windowStart, thread: threadID, before: before, limit: limit, visible: visible)
+    }
+
+    private var threadsLoaded = true
+
+    /// Reads the thread list and reopens the last chat for a session built with `loadsThreads: false`. The Mac app builds its first
+    /// chat before it opens `ironpet.db` and sets `ThreadStore.database`, so the chat calls this once the database is set and the
+    /// storage migration has run. Does nothing when the threads were already loaded, so a second call changes nothing.
+    package func loadThreadsAfterLaunch() {
+        guard !threadsLoaded else { return }
+        threadsLoaded = true
+        refreshHistory()
+        if persists { restoreLastChat() }
     }
 
     private func restoreLastChat() {
