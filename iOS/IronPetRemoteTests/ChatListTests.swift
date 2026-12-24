@@ -547,3 +547,184 @@ final class ChatListTests: XCTestCase {
         XCTAssertEqual(AttachmentLayout.chipHeight(isImage: false, mayLoad: true), AttachmentLayout.chipMinHeight)
     }
 }
+
+/// Counts the notification observers and text interactions that the chat list makes, with a swizzle of `NSNotificationCenter` that the
+/// test undoes in `tearDown`. A selectable `Text` gets a `UITextInteraction`, which registers observers and does not give them back
+/// fast enough when a list measures and streams rows (issue 1192, a crash in the notification registrar after hours open).
+@MainActor
+final class ChatListTextInteractionTests: XCTestCase {
+    private nonisolated(unsafe) static var live = NSHashTable<AnyObject>(options: [.weakMemory, .objectPointerPersonality])
+    private nonisolated(unsafe) static var adds = 0
+    private var originals: [(Method, IMP)] = []
+
+    override func setUp() {
+        super.setUp()
+        Self.live = NSHashTable<AnyObject>(options: [.weakMemory, .objectPointerPersonality])
+        Self.adds = 0
+        let center: AnyClass = NSClassFromString("NSNotificationCenter")!
+        typealias AddSelector = @convention(c) (AnyObject, Selector, AnyObject, Selector, NSNotification.Name?, Any?) -> Void
+        let addSelector = NSSelectorFromString("addObserver:selector:name:object:")
+        if let method = class_getInstanceMethod(center, addSelector) {
+            let original = unsafeBitCast(method_getImplementation(method), to: AddSelector.self)
+            let block: @convention(block) (AnyObject, AnyObject, Selector, NSNotification.Name?, Any?) -> Void = { center, observer, selector, name, object in
+                Self.live.add(observer)
+                Self.adds += 1
+                original(center, addSelector, observer, selector, name, object)
+            }
+            originals.append((method, method_setImplementation(method, imp_implementationWithBlock(block))))
+        }
+        typealias AddBlock = @convention(c) (AnyObject, Selector, NSNotification.Name?, Any?, OperationQueue?, @escaping (Notification) -> Void) -> NSObjectProtocol
+        let blockSelector = NSSelectorFromString("addObserverForName:object:queue:usingBlock:")
+        if let method = class_getInstanceMethod(center, blockSelector) {
+            let original = unsafeBitCast(method_getImplementation(method), to: AddBlock.self)
+            let block: @convention(block) (AnyObject, NSNotification.Name?, Any?, OperationQueue?, @escaping (Notification) -> Void) -> NSObjectProtocol = { center, name, object, queue, using in
+                let token = original(center, blockSelector, name, object, queue, using)
+                Self.live.add(token)
+                Self.adds += 1
+                return token
+            }
+            originals.append((method, method_setImplementation(method, imp_implementationWithBlock(block))))
+        }
+    }
+
+    override func tearDown() {
+        for (method, imp) in originals { method_setImplementation(method, imp) }
+        originals = []
+        super.tearDown()
+    }
+
+    private struct Counts: CustomStringConvertible {
+        var sizingInteractions = 0
+        var cellInteractions = 0
+        var sizingObservers = 0
+        var cellObservers = 0
+        var otherObservers = 0
+        var adds = 0
+        var cells = 0
+        var interactions: Int { sizingInteractions + cellInteractions }
+        var observers: Int { sizingObservers + cellObservers + otherObservers }
+        var description: String {
+            "interactions \(interactions) (sizing host \(sizingInteractions), cells \(cellInteractions)), live observers \(observers) (sizing host \(sizingObservers), cells \(cellObservers), other \(otherObservers)), total adds \(adds), built cells \(cells)"
+        }
+    }
+
+    private func walk(_ view: UIView, _ visit: (UIView) -> Void) {
+        visit(view)
+        for child in view.subviews { walk(child, visit) }
+    }
+
+    private func counts(_ window: UIWindow, _ controller: ChatListController<ChatListTests.TestRow, AnyView>) -> Counts {
+        var result = Counts()
+        let sizing = controller.sizingViewForTests
+        walk(window) { view in
+            let n = view.interactions.filter { $0 is UITextInteraction }.count
+            if view.isDescendant(of: sizing) { result.sizingInteractions += n } else { result.cellInteractions += n }
+        }
+        for object in Self.live.allObjects {
+            if let view = object as? UIView { if view.isDescendant(of: sizing) { result.sizingObservers += 1 } else { result.cellObservers += 1 } } else { result.otherObservers += 1 }
+        }
+        result.adds = Self.adds
+        result.cells = (controller.tableView.visibleCells).count
+        return result
+    }
+
+    private func settle(_ seconds: Double = 0.1) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+
+    private static func paragraphs(_ text: String) -> [String] { text.components(separatedBy: "\n\n") }
+
+    /// Like `MarkdownBody.plainBody`: a stack of paragraphs inside one selectable group.
+    private static func selectable(_ row: ChatListTests.TestRow) -> AnyView {
+        AnyView(VStack(alignment: .leading, spacing: 8) {
+            ForEach(Array(paragraphs(row.text).enumerated()), id: \.offset) { _, paragraph in Text(paragraph) }
+        }
+        .textSelection(.enabled)
+        .frame(maxWidth: .infinity, alignment: .leading))
+    }
+
+    private static let body = "Paragraph of a reply that is long enough to wrap onto several lines of the phone chat, with words that keep coming in as it streams."
+
+    private static func rows(_ count: Int) -> [ChatListTests.TestRow] {
+        (1...count).map { ChatListTests.TestRow(id: "r\($0)", text: "Row \($0) \(body)\n\nSecond paragraph \($0). \(body)") }
+    }
+
+    private func start(_ rows: [ChatListTests.TestRow]) async -> (UIWindow, ChatListTests.Model, ChatListController<ChatListTests.TestRow, AnyView>) {
+        let handle = ChatListHandle()
+        let controller = ChatListController<ChatListTests.TestRow, AnyView>(handle: handle)
+        let model = ChatListTests.Model(rows: rows, controller: controller, cell: Self.selectable)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        controller.safeInsets = UIEdgeInsets(top: 100, left: 0, bottom: 120, right: 0)
+        model.push()
+        await settle(0.4)
+        return (window, model, controller)
+    }
+
+    /// The swizzle sees the observers of a selectable cell. Without this the other counts prove nothing.
+    func testTheCounterSeesTheObserversAndInteractionsOfASelectableCell() async throws {
+        let (window, _, controller) = await start(Self.rows(3))
+        let now = counts(window, controller)
+        XCTAssertGreaterThan(now.adds, 0, "a selectable cell registers observers: \(now)")
+        XCTAssertGreaterThan(now.cellObservers + now.otherObservers, 0, "observers are alive: \(now)")
+        window.isHidden = true
+    }
+
+    // S1 of #1192: 600 selectable rows are measured, then one reply streams 2000 updates. Interactions and observers stay bounded.
+    func testStreamingIntoAListOfSelectableRowsDoesNotPileUpInteractionsOrObservers() async throws {
+        let (window, model, controller) = await start(Self.rows(600))
+        XCTAssertEqual(controller.measuredRowCount, 600)
+        var at200: Counts?
+        var hosts200 = 0
+        for update in 1...2000 {
+            model.rows[599].text += " word\(update)"
+            if update % 50 == 0 { await settle(0.03) }
+            if update == 200 { await settle(0.1); at200 = counts(window, controller); hosts200 = controller.hostCountForTests }
+        }
+        await settle(0.2)
+        let early = try XCTUnwrap(at200)
+        let late = counts(window, controller)
+        print("1192 S1 at 200: \(early)")
+        print("1192 S1 at 2000: \(late)")
+        // The allowance is the cells that can be built plus the hidden host's one row: each holds one group.
+        let allowance = late.cells + 2
+        XCTAssertLessThanOrEqual(late.interactions, early.interactions + allowance, "live text interactions grew. at 200: \(early). at 2000: \(late)")
+        XCTAssertLessThanOrEqual(late.observers, early.observers + allowance * 8, "live observers grew. at 200: \(early). at 2000: \(late)")
+        XCTAssertLessThanOrEqual(late.adds, early.adds + 200, "1800 more updates registered \(late.adds - early.adds) more observers. at 200: \(early). at 2000: \(late)")
+        XCTAssertEqual(late.sizingInteractions, 0, "the hidden host builds no text interaction. at 2000: \(late)")
+        XCTAssertLessThanOrEqual(controller.hostCountForTests, hosts200 + 2, "hosting controllers pile up: \(hosts200) at 200, \(controller.hostCountForTests) at 2000")
+        window.isHidden = true
+    }
+
+    // S2 of #1192: a list above 600 rows is measured ahead while it is idle, and that adds no interactions or observers either.
+    func testMeasuringAheadOfAnIdleLongListDoesNotPileUpInteractionsOrObservers() async throws {
+        let (window, _, controller) = await start(Self.rows(1500))
+        let early = counts(window, controller)
+        for _ in 0..<80 where controller.measuredRowCount < 1500 { await settle(0.25) }
+        XCTAssertEqual(controller.measuredRowCount, 1500)
+        await settle(0.2)
+        let late = counts(window, controller)
+        print("1192 S2 early: \(early)")
+        print("1192 S2 late: \(late)")
+        let allowance = late.cells + 2
+        XCTAssertLessThanOrEqual(late.interactions, early.interactions + allowance, "live text interactions grew. early: \(early). late: \(late)")
+        XCTAssertLessThanOrEqual(late.observers, early.observers + allowance * 8, "live observers grew. early: \(early). late: \(late)")
+        XCTAssertEqual(late.sizingInteractions, 0, "the hidden host builds no text interaction. late: \(late)")
+        window.isHidden = true
+    }
+
+    // S3 of #1192: a selectable row measures as tall as its cell wants, so the list has nothing to correct.
+    func testSelectableRowsAreMeasuredAsTallAsTheirCellsWantThem() async throws {
+        let (window, _, controller) = await start(Self.rows(60))
+        let table = controller.tableView
+        var checked = 0
+        for cell in table.visibleCells {
+            guard let host = cell.contentView.subviews.first else { continue }
+            let size = CGSize(width: cell.bounds.width, height: UIView.layoutFittingCompressedSize.height)
+            let wanted = ceil(host.systemLayoutSizeFitting(size, withHorizontalFittingPriority: .required, verticalFittingPriority: .fittingSizeLevel).height)
+            XCTAssertEqual(cell.bounds.height, wanted, accuracy: 0.5, "the list measured \(cell.bounds.height) and the cell wants \(wanted)")
+            checked += 1
+        }
+        XCTAssertGreaterThan(checked, 3)
+        window.isHidden = true
+    }
+}

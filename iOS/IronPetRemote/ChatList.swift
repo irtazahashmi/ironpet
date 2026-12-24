@@ -283,7 +283,16 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
             table.reloadData()
         } else {
             let paths = changed.compactMap { id in index[id].map { IndexPath(row: $0, section: 0) } }.filter { table.indexPathsForVisibleRows?.contains($0) == true }
-            UIView.performWithoutAnimation { table.reloadRows(at: paths, with: .none) }
+            // A built cell shows the new row in its own host, so a streamed reply makes no new cell, host and observers per update.
+            var rebuilt: [IndexPath] = []
+            for path in paths {
+                if let cell = table.cellForRow(at: path) as? ChatRowCell, let row = rowsByID[order[path.row]] { cell.host.rootView = cellContent(row) } else { rebuilt.append(path) }
+            }
+            UIView.performWithoutAnimation {
+                if !rebuilt.isEmpty { table.reloadRows(at: rebuilt, with: .none) }
+                table.beginUpdates()
+                table.endUpdates()
+            }
         }
         if let anchor {
             restore(anchor)
@@ -334,16 +343,27 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
         guard let cell = tableView.dequeueReusableCell(withIdentifier: "row", for: indexPath) as? ChatRowCell else { return UITableViewCell() }
         cell.backgroundColor = .clear
         cell.selectionStyle = .none
+        releaseOrphanedHosts()
         if cell.host.parent == nil {
             addChild(cell.host)
             cell.host.didMove(toParent: self)
         }
         if order.indices.contains(indexPath.row), let row = rowsByID[order[indexPath.row]] {
             // fixedSize keeps the height the content wants whatever the cell proposes, so the live cell can be asked for it (`fitVisibleRows`).
-            cell.host.rootView = AnyView(rowView(row).fixedSize(horizontal: false, vertical: true)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))
+            cell.host.rootView = cellContent(row)
         }
         return cell
+    }
+
+    /// A host stays a child of the list for as long as the list keeps it there, and the list is the only thing that does. When the table
+    /// drops a cell (`reloadRows` and `reloadData` make new ones), the cell's view tree goes and its host stays in `children` with its
+    /// views, its observers and the last row it showed. A streamed reply made one per update (issue 1192: 1769 hosts after 2000 updates,
+    /// each with four notification observers, until the registrar failed). A host whose view has left its cell is let go here.
+    private func releaseOrphanedHosts() {
+        for child in children where child !== sizing && child.viewIfLoaded?.superview == nil {
+            child.willMove(toParent: nil)
+            child.removeFromParent()
+        }
     }
 
     /// A row can change its own height, for example when a notice expands on a tap. SwiftUI does that a moment after the tap, so the cells
@@ -395,6 +415,10 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
             table.endUpdates()
         }
         if let anchor { restore(anchor) }
+    }
+
+    private func cellContent(_ row: Row) -> AnyView {
+        AnyView(rowView(row).fixedSize(horizontal: false, vertical: true).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading))
     }
 
     /// The row's view with its side margins and the gap under it. The cell shows it and the sizing host measures it.
@@ -706,6 +730,12 @@ final class ChatListController<Row: Identifiable & Equatable, Content: View>: UI
         frame.size.height -= Self.gap
         return frame
     }
+
+    /// How many hosting controllers the list holds apart from the one that measures, for tests.
+    var hostCountForTests: Int { children.filter { $0 !== sizing }.count }
+
+    /// The hidden view that measures rows, for tests.
+    var sizingViewForTests: UIView { sizing.view }
 
     /// How many rows have a measured height, for tests.
     var measuredRowCount: Int { heights.count }
