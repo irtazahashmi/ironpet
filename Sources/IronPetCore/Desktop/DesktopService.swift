@@ -2246,7 +2246,7 @@ extension DesktopService {
     /// What a scroll would change, for telling whether it did: the role and frame of the element under three points on the centre line
     /// of the window (or of the element `ref` names), at 25%, 50% and 75%. Vertical scrolls use the vertical line, horizontal ones the
     /// horizontal line. Roles and frames only, never a value. Nil when no point has an element, so the check cannot tell.
-    package func viewProbe(app query: String, ref: String?, horizontal: Bool) async -> [String]? {
+    package func viewProbe(app query: String, ref: String?, horizontal: Bool) async -> DesktopViewProbe? {
         await onQueue {
             let ax = self.deps.ax
             let app: CaptureApp, area: DesktopRect
@@ -2263,25 +2263,31 @@ extension DesktopService {
             }
             guard area.width > 0, area.height > 0 else { return nil }
             var seen = false
-            let entries = [0.25, 0.5, 0.75].map { share -> String in
+            let entries = [0.25, 0.5, 0.75].map { share -> DesktopViewProbe.Point in
                 let point = horizontal ? area.screenPoint(x: area.width * share, y: area.height / 2) : area.screenPoint(x: area.width / 2, y: area.height * share)
-                guard let element = ax.element(at: point, in: app), let frame = ax.frame(of: element) else { return "none" }
+                guard let element = ax.element(at: point, in: app), let frame = ax.frame(of: element) else { return .init(signature: "none", element: nil, frame: nil) }
                 seen = true
                 // The name goes in too: a list scrolled by whole rows puts another row of the same size and place under the point.
                 let attributes = ax.attributes(of: element)
                 let role = [attributes?.role, attributes?.title, attributes?.description].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
-                return "\(role) \(Int(frame.x.rounded())),\(Int(frame.y.rounded())),\(Int(frame.width.rounded())),\(Int(frame.height.rounded()))"
+                let signature = "\(role) \(Int(frame.x.rounded())),\(Int(frame.y.rounded())),\(Int(frame.width.rounded())),\(Int(frame.height.rounded()))"
+                return .init(signature: signature, element: element, frame: frame)
             }
             // The element under a point may be the list itself, which looks the same after a scroll. The bar's position tells.
             if seen, let ref, let element = self.lookup(ref)?.element, let position = ax.scrollPosition(of: element) {
-                return entries + ["bar \(Int((position * 10_000).rounded()))"]
+                return DesktopViewProbe(points: entries, bar: Int((position * 10_000).rounded()))
             }
-            return seen ? entries : nil
+            return seen ? DesktopViewProbe(points: entries, bar: nil) : nil
         }
     }
 
-    /// Whether two probes differ at any point.
-    package static func viewChanged(_ before: [String], _ after: [String]) -> Bool { before != after }
+    /// Whether the view moved between two probes, with the old elements' frames read again on the queue. See `DesktopViewProbe.moved`.
+    package func viewMoved(from before: DesktopViewProbe, to now: DesktopViewProbe, horizontal: Bool) async -> Bool {
+        await onQueue {
+            let ax = self.deps.ax
+            return DesktopViewProbe.moved(from: before, to: now, horizontal: horizontal) { ax.frame(of: $0) }
+        }
+    }
 
     /// The centre of the element a ref names, for the marker. Nil when the ref is unknown or the element has no position.
     package func center(ofRef ref: String) async -> DesktopPoint? {

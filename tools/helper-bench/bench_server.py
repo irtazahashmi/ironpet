@@ -28,7 +28,7 @@ class Handler(BaseHTTPRequestHandler):
         path = urllib.parse.urlparse(self.path).path
         if path == "/__posts":
             return self._send(200, json.dumps(Handler.posts), "application/json")
-        name = {"/a": "a.html", "/form": "form.html", "/cookie": "cookie.html", "/tetris": "tetris.html"}.get(path)
+        name = {"/a": "a.html", "/form": "form.html", "/cookie": "cookie.html", "/tetris": "tetris.html", "/hover-feed": "hover-feed.html"}.get(path)
         if name is None:
             return self._send(404, "not found")
         with open(os.path.join(PAGES, name), "rb") as page:

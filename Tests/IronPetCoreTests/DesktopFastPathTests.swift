@@ -231,13 +231,33 @@ final class DesktopFastPathTests: XCTestCase {
 
     func testEveryFastPathEndBuildsTheNoticeOfPartG() async {
         makeAgent()
+        // The issue's scope changes this line on purpose: a scroll nothing confirms is "Not done", not "could not check it on screen".
+        screen.result = { _ in DesktopToolResult(text: "ok", how: "fake") }
         let scroll = await run("scroll down")
         let notice = DesktopRequestOutcome(result: scroll, targetName: "Ghost").map { DesktopEndNotice.make(for: $0) }
-        XCTAssertEqual(notice?.text, "Scrolled down, but I could not check it on screen.", "the fake screen has no picture, so the check did not run")
-        XCTAssertEqual(notice?.kind, .notice)
+        XCTAssertEqual(notice?.text, "Not done: the page did not move.", "the fake screen has no picture and the tool confirmed nothing")
+        XCTAssertEqual(notice?.kind, .failure)
         screen.result = { _ in DesktopToolResult(text: "error: x", isError: true) }
         let failed = await run("new tab")
         let failure = DesktopRequestOutcome(result: failed, targetName: "Ghost").map { DesktopEndNotice.make(for: $0) }
         XCTAssertEqual(failure?.kind, .failure)
+    }
+
+    func testAConfirmedScrollEndsWithTheScrolledNoticeEvenWithNoPicture() async {
+        makeAgent()
+        screen.result = { _ in var moved = DesktopToolResult(text: "scrolled down, content moved", how: "fake"); moved.contentMoved = true; return moved }
+        let scroll = await run("scroll down")
+        let notice = DesktopRequestOutcome(result: scroll, targetName: "Ghost").map { DesktopEndNotice.make(for: $0) }
+        XCTAssertEqual(notice?.text, "Scrolled down.")
+        XCTAssertEqual(scroll.kind, .done)
+    }
+
+    func testAPageAtTheEndSaysItDidNotScroll() async {
+        makeAgent()
+        screen.result = { _ in DesktopToolResult(text: "error: the page did not scroll. The wheel and Page Down both left the view as it was. Click into the page first.", isError: true) }
+        let scroll = await run("scroll down")
+        let notice = DesktopRequestOutcome(result: scroll, targetName: "Ghost").map { DesktopEndNotice.make(for: $0) }
+        XCTAssertEqual(notice?.text, "Not done: The page did not scroll.")
+        XCTAssertNil(agent.parseFast("more"), "a failed scroll is not remembered")
     }
 }

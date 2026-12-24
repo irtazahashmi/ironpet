@@ -954,4 +954,53 @@ final class DesktopControlTests: XCTestCase {
         }
         XCTAssertEqual(found, [], "desktop code must not name an app; the deny lists live in CapturePrivacy")
     }
+
+    // MARK: view probe rule (issue 1189)
+
+    private func probe(_ titles: [String], frames: [DesktopRect]? = nil, bar: Int? = nil) -> (DesktopViewProbe, [NSObject]) {
+        let elements = titles.map { _ in NSObject() }
+        let points = titles.enumerated().map { index, title in
+            DesktopViewProbe.Point(signature: title, element: elements[index], frame: frames?[index])
+        }
+        return (DesktopViewProbe(points: points, bar: bar), elements)
+    }
+
+    func testOneChangedPointOfThreeIsNotMovement() {
+        let (before, _) = probe(["a", "b", "c"])
+        let (now, _) = probe(["a", "preview", "c"])
+        XCTAssertFalse(DesktopViewProbe.moved(from: before, to: now, horizontal: false) { _ in nil })
+    }
+
+    func testTwoChangedPointsAreMovement() {
+        let (before, _) = probe(["a", "b", "c"])
+        let (now, _) = probe(["x", "preview", "c"])
+        XCTAssertTrue(DesktopViewProbe.moved(from: before, to: now, horizontal: false) { _ in nil })
+    }
+
+    func testABarThatMovedIsMovementWhateverThePoints() {
+        let (before, _) = probe(["a", "b", "c"], bar: 100)
+        let (now, _) = probe(["a", "b", "c"], bar: 400)
+        XCTAssertTrue(DesktopViewProbe.moved(from: before, to: now, horizontal: false) { _ in nil })
+    }
+
+    func testAnOldElementThatShiftedAlongTheAxisCountsAsAChangedPoint() {
+        let frame = DesktopRect(x: 0, y: 100, width: 50, height: 50)
+        let (before, elements) = probe(["a", "b", "c"], frames: [frame, frame, frame])
+        let (now, _) = probe(["a", "b", "c"], frames: [frame, frame, frame])
+        // The signatures are equal, but two of the old elements sit 200 points higher now.
+        let shifted: (DesktopElement) -> DesktopRect? = { element in
+            element === elements[2] ? frame : DesktopRect(x: 0, y: -100, width: 50, height: 50)
+        }
+        XCTAssertTrue(DesktopViewProbe.moved(from: before, to: now, horizontal: false, frameNow: shifted))
+        let sideways: (DesktopElement) -> DesktopRect? = { _ in DesktopRect(x: 300, y: 100, width: 50, height: 50) }
+        XCTAssertFalse(DesktopViewProbe.moved(from: before, to: now, horizontal: false, frameNow: sideways), "a shift across the axis is not a scroll")
+        XCTAssertTrue(DesktopViewProbe.moved(from: before, to: now, horizontal: true, frameNow: sideways))
+    }
+
+    func testAShiftOfLessThanOnePointIsNoMovement() {
+        let frame = DesktopRect(x: 0, y: 100, width: 50, height: 50)
+        let (before, _) = probe(["a", "b", "c"], frames: [frame, frame, frame])
+        let (now, _) = probe(["a", "b", "c"], frames: [frame, frame, frame])
+        XCTAssertFalse(DesktopViewProbe.moved(from: before, to: now, horizontal: false) { _ in DesktopRect(x: 0, y: 100.5, width: 50, height: 50) })
+    }
 }

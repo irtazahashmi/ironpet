@@ -31,7 +31,12 @@ final class FakeScreen: DesktopScreen {
     var resets = 0
     /// Runs inside `perform`, so a test can press a key while an action is under way.
     var during: ((DesktopToolCall) -> Void)?
-    var result: (DesktopToolCall) -> DesktopToolResult = { _ in DesktopToolResult(text: "ok", how: "fake") }
+    /// A scroll answers as the real screen does when its view probe saw the content move.
+    var result: (DesktopToolCall) -> DesktopToolResult = { call in
+        var result = DesktopToolResult(text: "ok", how: "fake")
+        result.contentMoved = call.name == "scroll"
+        return result
+    }
     var events: Events?
     /// A question the screen's own rules raise while it performs a call, such as a key that quits an app.
     var screenAsks: String?
@@ -184,7 +189,9 @@ final class DesktopAgentTests: XCTestCase {
     func testScrollDownRunsWithNoModelCallAndLogsATable() async {
         agent.makeProvider = { XCTFail("the fast path must not ask for a model"); return nil }
         let result = await run("scroll down")
-        XCTAssertEqual(result, DesktopAgentResult(kind: .done, path: "fast path, no model call", summary: "Scrolled down.", actions: ["scroll"]))
+        var expected = DesktopAgentResult(kind: .done, path: "fast path, no model call", summary: "Scrolled down.", actions: ["scroll"])
+        expected.check = .passed
+        XCTAssertEqual(result, expected)
         XCTAssertEqual(screen.performed.map(\.name), ["scroll"])
         XCTAssertEqual(screen.reads, 2, "the check reads the screen before and after, and no model is asked")
         let table = try? XCTUnwrap(logged.first)

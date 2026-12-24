@@ -1,0 +1,93 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Bench hover feed</title>
+<style>
+body { margin: 0; font: 16px sans-serif; }
+#grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; padding: 16px; }
+/* Twenty rows of 300 px tiles: well over five screen heights. */
+.tile { height: 280px; background: #ddd; border-radius: 8px; transition: transform 0.1s; }
+.tile.preview { transform: scale(1.06); background: #333; color: #fff; }
+.body { padding: 12px; }
+</style></head>
+<body><h1>Bench hover feed</h1>
+<p>Long page. A tile under the pointer grows and shows a countdown, like a video preview. No wheel listener.</p>
+<div id="grid">
+<div class="tile" id="t0"><div class="body">Video 0</div></div>
+<div class="tile" id="t1"><div class="body">Video 1</div></div>
+<div class="tile" id="t2"><div class="body">Video 2</div></div>
+<div class="tile" id="t3"><div class="body">Video 3</div></div>
+<div class="tile" id="t4"><div class="body">Video 4</div></div>
+<div class="tile" id="t5"><div class="body">Video 5</div></div>
+<div class="tile" id="t6"><div class="body">Video 6</div></div>
+<div class="tile" id="t7"><div class="body">Video 7</div></div>
+<div class="tile" id="t8"><div class="body">Video 8</div></div>
+<div class="tile" id="t9"><div class="body">Video 9</div></div>
+<div class="tile" id="t10"><div class="body">Video 10</div></div>
+<div class="tile" id="t11"><div class="body">Video 11</div></div>
+<div class="tile" id="t12"><div class="body">Video 12</div></div>
+<div class="tile" id="t13"><div class="body">Video 13</div></div>
+<div class="tile" id="t14"><div class="body">Video 14</div></div>
+<div class="tile" id="t15"><div class="body">Video 15</div></div>
+<div class="tile" id="t16"><div class="body">Video 16</div></div>
+<div class="tile" id="t17"><div class="body">Video 17</div></div>
+<div class="tile" id="t18"><div class="body">Video 18</div></div>
+<div class="tile" id="t19"><div class="body">Video 19</div></div>
+<div class="tile" id="t20"><div class="body">Video 20</div></div>
+<div class="tile" id="t21"><div class="body">Video 21</div></div>
+<div class="tile" id="t22"><div class="body">Video 22</div></div>
+<div class="tile" id="t23"><div class="body">Video 23</div></div>
+<div class="tile" id="t24"><div class="body">Video 24</div></div>
+<div class="tile" id="t25"><div class="body">Video 25</div></div>
+<div class="tile" id="t26"><div class="body">Video 26</div></div>
+<div class="tile" id="t27"><div class="body">Video 27</div></div>
+<div class="tile" id="t28"><div class="body">Video 28</div></div>
+<div class="tile" id="t29"><div class="body">Video 29</div></div>
+<div class="tile" id="t30"><div class="body">Video 30</div></div>
+<div class="tile" id="t31"><div class="body">Video 31</div></div>
+<div class="tile" id="t32"><div class="body">Video 32</div></div>
+<div class="tile" id="t33"><div class="body">Video 33</div></div>
+<div class="tile" id="t34"><div class="body">Video 34</div></div>
+<div class="tile" id="t35"><div class="body">Video 35</div></div>
+<div class="tile" id="t36"><div class="body">Video 36</div></div>
+<div class="tile" id="t37"><div class="body">Video 37</div></div>
+<div class="tile" id="t38"><div class="body">Video 38</div></div>
+<div class="tile" id="t39"><div class="body">Video 39</div></div>
+<div class="tile" id="t40"><div class="body">Video 40</div></div>
+<div class="tile" id="t41"><div class="body">Video 41</div></div>
+<div class="tile" id="t42"><div class="body">Video 42</div></div>
+<div class="tile" id="t43"><div class="body">Video 43</div></div>
+<div class="tile" id="t44"><div class="body">Video 44</div></div>
+<div class="tile" id="t45"><div class="body">Video 45</div></div>
+<div class="tile" id="t46"><div class="body">Video 46</div></div>
+<div class="tile" id="t47"><div class="body">Video 47</div></div>
+<div class="tile" id="t48"><div class="body">Video 48</div></div>
+<div class="tile" id="t49"><div class="body">Video 49</div></div>
+<div class="tile" id="t50"><div class="body">Video 50</div></div>
+<div class="tile" id="t51"><div class="body">Video 51</div></div>
+<div class="tile" id="t52"><div class="body">Video 52</div></div>
+<div class="tile" id="t53"><div class="body">Video 53</div></div>
+<div class="tile" id="t54"><div class="body">Video 54</div></div>
+<div class="tile" id="t55"><div class="body">Video 55</div></div>
+<div class="tile" id="t56"><div class="body">Video 56</div></div>
+<div class="tile" id="t57"><div class="body">Video 57</div></div>
+<div class="tile" id="t58"><div class="body">Video 58</div></div>
+<div class="tile" id="t59"><div class="body">Video 59</div></div>
+</div>
+<script>
+// mouseenter swaps the tile's content for a changing label and grows it; mouseleave puts it back.
+const timers = new Map();
+for (const tile of document.querySelectorAll('.tile')) {
+  const body = tile.querySelector('.body');
+  const title = body.textContent;
+  tile.addEventListener('mouseenter', () => {
+    tile.classList.add('preview');
+    let left = 9;
+    body.textContent = 'Preview 0:0' + left;
+    timers.set(tile, setInterval(() => { left = left > 0 ? left - 1 : 9; body.textContent = 'Preview 0:0' + left; }, 250));
+  });
+  tile.addEventListener('mouseleave', () => {
+    tile.classList.remove('preview');
+    clearInterval(timers.get(tile));
+    body.textContent = title;
+  });
+}
+</script></body></html>
