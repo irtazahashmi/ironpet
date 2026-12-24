@@ -76,6 +76,19 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var lines: Int?
     /// For a `sheet`: nodes pinned below the scrolling `children`, at the bottom right, usually buttons. Nil means no footer.
     public var footer: [DashboardNode]?
+    /// The widest this `column` or `row` gets, in points (CSS `max-width`). Ignored unless above 0. An older client ignores the key.
+    public var maxWidth: Double?
+    /// `center` centers the element in a column parent or on the page (CSS `align-self`). Anything else is the leading edge. An older client ignores the key.
+    public var alignSelf: String?
+
+    /// `maxWidth` when it is a finite number above 0, else nil. A value from another Mac may be 0 or negative.
+    public var layoutMaxWidth: Double? {
+        guard let maxWidth, maxWidth.isFinite, maxWidth > 0 else { return nil }
+        return maxWidth
+    }
+
+    /// True when `alignSelf` is `center`.
+    public var centersSelf: Bool { alignSelf == "center" }
 
     public init(type: String, text: String? = nil, style: String? = nil, label: String? = nil, value: String? = nil, caption: String? = nil,
                 tone: String? = nil, badge: String? = nil, symbol: String? = nil, columns: [String]? = nil, rows: [[String]]? = nil,
@@ -84,7 +97,8 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
                 url: String? = nil, path: String? = nil, fraction: Double? = nil,
                 actions: [DashboardItemAction]? = nil, options: [String]? = nil, min: Double? = nil, max: Double? = nil, step: Double? = nil,
                 tooltip: DashboardNode? = nil, tooltips: [DashboardNode?]? = nil, lines: Int? = nil, footer: [DashboardNode]? = nil,
-                check: DashboardItemCheck? = nil, key: String? = nil) {
+                check: DashboardItemCheck? = nil, key: String? = nil, maxWidth: Double? = nil, alignSelf: String? = nil) {
+        self.maxWidth = maxWidth; self.alignSelf = alignSelf
         self.key = key
         self.lines = lines; self.footer = footer
         self.check = check

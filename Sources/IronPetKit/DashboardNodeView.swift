@@ -86,10 +86,17 @@ public struct DashboardNodeView: View, Equatable {
     /// True for the top-level view of a page inside a `ScrollView`: a `column` then builds its children when they scroll into view.
     /// A nested column stays eager, because a lazy stack inside a non-lazy parent gains nothing.
     public let lazyColumn: Bool
+    /// True when the parent is a side-by-side `row`. A `maxWidth` there only caps the width, like a CSS flex item.
+    let inRow: Bool
     public let onAction: (String) -> Void
     @Environment(\.dashboardLazyLists) private var lazyLists
 
     public init(node: DashboardNode, scale: CGFloat = 1, lazyColumn: Bool = false, onAction: @escaping (String) -> Void) {
+        self.init(node: node, scale: scale, lazyColumn: lazyColumn, inRow: false, onAction: onAction)
+    }
+
+    init(node: DashboardNode, scale: CGFloat, lazyColumn: Bool = false, inRow: Bool, onAction: @escaping (String) -> Void) {
+        self.inRow = inRow
         self.node = node
         self.scale = scale
         self.lazyColumn = lazyColumn
@@ -100,13 +107,29 @@ public struct DashboardNodeView: View, Equatable {
     /// host, so a new closure with the same node draws the same thing. SwiftUI skips the body of an unchanged subtree. A new stored
     /// property that changes what is drawn must be compared here too.
     public static func == (lhs: DashboardNodeView, rhs: DashboardNodeView) -> Bool {
-        lhs.scale == rhs.scale && lhs.lazyColumn == rhs.lazyColumn && lhs.node == rhs.node
+        lhs.scale == rhs.scale && lhs.lazyColumn == rhs.lazyColumn && lhs.inRow == rhs.inRow && lhs.node == rhs.node
     }
 
     public var body: some View {
-        content
+        limited
             .dashboardTooltip(DashboardTooltip.hostTypes.contains(node.type) ? node.tooltip?.node : nil, scale: scale, onAction: onAction)
             .background(DashboardSheets(nodes: sheetParent ? kids : [], scale: scale, onAction: onAction))
+    }
+
+    /// A `column` or `row` with a valid `maxWidth` is capped. Nodes without one get no extra modifier.
+    @ViewBuilder private var limited: some View {
+        if let limit = node.layoutMaxWidth, node.type == "column" || node.type == "row" {
+            let cap = CGFloat(limit)
+            if inRow {
+                content.frame(maxWidth: cap)
+            } else if node.centersSelf {
+                content.frame(maxWidth: .infinity, alignment: .leading).frame(maxWidth: cap).frame(maxWidth: .infinity, alignment: .center)
+            } else {
+                content.frame(maxWidth: .infinity, alignment: .leading).frame(maxWidth: cap, alignment: .leading)
+            }
+        } else {
+            content
+        }
     }
 
     private var sheetParent: Bool { node.type == "column" || node.type == "row" || node.type == "card" }
@@ -640,7 +663,9 @@ struct DashboardFlex: View {
             if child.type == "spacer" {
                 Spacer(minLength: 0)
             } else if grows(child) {
-                view(child).frame(maxWidth: direction == .row ? .infinity : nil, maxHeight: direction == .column ? .infinity : nil, alignment: .topLeading)
+                // A growing row child with a `maxWidth` grows only up to it, so the slot is capped too.
+                let cap = direction == .row && (child.type == "column" || child.type == "row") ? child.layoutMaxWidth.map { CGFloat($0) } : nil
+                view(child).frame(maxWidth: direction == .row ? (cap ?? .infinity) : nil, maxHeight: direction == .column ? .infinity : nil, alignment: .topLeading)
             } else if direction == .row, child.type == "stat" || child.type == "button" || child.type == "toggle" {
                 view(child).fixedSize(horizontal: true, vertical: false)
             } else if direction == .row, child.type == "textfield" || child.type == "search" {
@@ -657,7 +682,7 @@ struct DashboardFlex: View {
     }
 
     private func view(_ child: DashboardNode) -> EquatableView<DashboardNodeView> {
-        DashboardNodeView(node: child, scale: scale, onAction: onAction).equatable()
+        DashboardNodeView(node: child, scale: scale, inRow: direction == .row, onAction: onAction).equatable()
     }
 }
 
