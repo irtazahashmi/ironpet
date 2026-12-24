@@ -608,17 +608,17 @@ struct ToolStepsRow: View {
                       detail: {
             ChatStepList(count: steps.count) { index in
                 let step = steps[index]
-                HStack(spacing: 6) {
-                    ChatStepIcon(step.ok)
-                    Text(ChatMarkdown.inline(step.text ?? "")).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 0)
-                    if let label = ranOnLabels?.label(step.run) {
-                        Text(label).lineLimit(1).foregroundStyle(.tertiary).accessibilityIdentifier("tool-ran-on-\(step.id)")
-                    }
-                }
-                .font(.system(size: 11.5 * scale)).foregroundStyle(.secondary)
-                .padding(.horizontal, 10).padding(.vertical, 6)
-                .accessibilityIdentifier("tool-step-\(step.id)")
+                let raw = step.text ?? ""
+                ChatToolStepRow(
+                    ok: step.ok,
+                    preview: Text(ChatToolSteps.inline(ChatToolSteps.singleLine(raw))),
+                    full: Text(ChatToolSteps.inline(raw)),
+                    hasNewlines: raw.contains(where: \.isNewline),
+                    ranOn: ranOnLabels?.label(step.run),
+                    ranOnIdentifier: "tool-ran-on-\(step.id)",
+                    scale: scale,
+                    stepIdentifier: "tool-step-\(step.id)"
+                )
             }
         })
     }

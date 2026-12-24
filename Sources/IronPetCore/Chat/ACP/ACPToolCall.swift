@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// A tool call as ACP describes it, from `tool_call`, `tool_call_update` and `session/request_permission`.
 package struct ACPToolCall {
@@ -91,13 +92,24 @@ package struct ACPToolCall {
         return nil
     }
 
-    /// One line for the transcript, e.g. "Ran `npm test`".
+    /// Safety cap for command text stored in a transcript tool row so huge inline scripts do not bloat saved threads.
+    package static let maxCommandSummaryCharacters = 4_000
+
+    /// Summary for the transcript, e.g. "Ran `npm test`". Long commands are kept (up to `maxCommandSummaryCharacters`)
+    /// so the UI can truncate once at the end and reveal the full command on click.
     package var summary: String {
         let file = path.map { URL(fileURLWithPath: $0).lastPathComponent }
         switch kind {
         case "execute":
-            let text = command.replacingOccurrences(of: "\n", with: " ")
-            return "Ran `\(text.isEmpty ? "a command" : String(text.prefix(120)))`"
+            let normalized = command
+                .replacingOccurrences(of: "\r\n", with: "\n")
+                .replacingOccurrences(of: "\r", with: "\n")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if normalized.isEmpty { return "Ran `a command`" }
+            let capped = normalized.count > Self.maxCommandSummaryCharacters
+                ? String(normalized.prefix(Self.maxCommandSummaryCharacters)) + "…"
+                : normalized
+            return "Ran \(ChatToolSteps.inlineCode(capped))"
         case "edit": return "Edited \(file ?? "a file")"
         case "delete": return "Deleted \(file ?? "a file")"
         case "move": return "Moved \(file ?? "a file")"

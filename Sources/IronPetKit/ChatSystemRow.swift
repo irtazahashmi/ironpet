@@ -47,7 +47,7 @@ public struct ChatSystemRow<Icon: View, Detail: View>: View {
             Button(action: { if canExpand { toggle() } }) {
                 HStack(spacing: ChatSystemRowMetrics.spacing) {
                     icon.frame(width: ChatSystemRowMetrics.iconColumn * scale)
-                    label.lineLimit(1).truncationMode(.middle)
+                    label.lineLimit(1).truncationMode(.tail)
                     if canExpand {
                         Image(systemName: SharedSymbols.chevron)
                             .font(.system(size: ChatSystemRowMetrics.chevronSize * scale, weight: .semibold))
@@ -248,6 +248,210 @@ public struct ChatStepList<Row: View>: View {
         .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(Color.primary.opacity(0.08)))
         .padding(.top, 2)
         .transition(.opacity.combined(with: .move(edge: .top)))
+    }
+}
+
+private struct ToolStepTruncationKey: PreferenceKey {
+    static var defaultValue = false
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+private struct OptionalAccessibilityID: ViewModifier {
+    let id: String?
+    init(_ id: String?) { self.id = id }
+    func body(content: Content) -> some View {
+        if let id { content.accessibilityIdentifier(id) } else { content }
+    }
+}
+
+/// One row inside `ChatStepList`: a single tail-truncated line when collapsed, and full wrapped selectable text when expanded.
+/// Short rows that fit on one line stay plain and non-interactive, matching how they drew before.
+public struct ChatToolStepRow: View {
+    let ok: Bool?
+    let preview: Text
+    let full: Text
+    let hasNewlines: Bool
+    let ranOn: String?
+    let ranOnIdentifier: String?
+    let scale: CGFloat
+    let forceExpanded: Bool
+    let stepIdentifier: String?
+    @State private var expanded: Bool
+    @State private var isTruncated = false
+    @State private var hovering = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if canImport(AppKit)
+    @State private var cursorPushed = false
+    #endif
+
+    public init(ok: Bool?, preview: Text, full: Text, hasNewlines: Bool, ranOn: String? = nil,
+                ranOnIdentifier: String? = nil, scale: CGFloat = 1, forceExpanded: Bool = false,
+                initialExpanded: Bool = false, stepIdentifier: String? = nil) {
+        self.ok = ok
+        self.preview = preview
+        self.full = full
+        self.hasNewlines = hasNewlines
+        self.ranOn = ranOn
+        self.ranOnIdentifier = ranOnIdentifier
+        self.scale = scale
+        self.forceExpanded = forceExpanded
+        self.stepIdentifier = stepIdentifier
+        _expanded = State(initialValue: initialExpanded)
+    }
+
+    private var isExpanded: Bool { expanded || forceExpanded }
+    private var canExpand: Bool { hasNewlines || isTruncated }
+
+    public var body: some View {
+        Group {
+            if isExpanded {
+                expandedRow
+            } else if canExpand {
+                Button(action: toggle) {
+                    collapsedContent(showChevron: true)
+                }
+                .buttonStyle(.plain)
+                .onHover { inside in
+                    hovering = inside
+                    setCursor(pointing: inside)
+                }
+                .onDisappear {
+                    hovering = false
+                    setCursor(pointing: false)
+                }
+                .accessibilityHint("Shows the full command")
+                #if canImport(AppKit)
+                .help("Show full command")
+                #endif
+            } else {
+                collapsedContent(showChevron: false)
+            }
+        }
+        .font(.system(size: ChatSystemRowMetrics.fontSize * scale))
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 6)
+        .modifier(OptionalAccessibilityID(stepIdentifier))
+        .onChange(of: isExpanded) { _, nowExpanded in
+            if nowExpanded {
+                hovering = false
+                setCursor(pointing: false)
+            }
+        }
+        .onDisappear { setCursor(pointing: false) }
+    }
+
+    private func collapsedContent(showChevron: Bool) -> some View {
+        HStack(spacing: ChatSystemRowMetrics.spacing) {
+            ChatStepIcon(ok)
+            if showChevron {
+                measuredPreview
+            } else {
+                measuredPreview.textSelection(.enabled)
+            }
+            Spacer(minLength: 0)
+            if let ranOn {
+                Text(ranOn)
+                    .lineLimit(1)
+                    .foregroundStyle(.tertiary)
+                    .modifier(OptionalAccessibilityID(ranOnIdentifier))
+            }
+            if showChevron {
+                Image(systemName: SharedSymbols.chevron)
+                    .font(.system(size: ChatSystemRowMetrics.chevronSize * scale, weight: .semibold))
+                    .opacity(hovering ? 0.9 : 0.45)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
+    private var expandedRow: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .top, spacing: ChatSystemRowMetrics.spacing) {
+                ChatStepIcon(ok)
+                    .padding(.top, 2 * scale)
+                full
+                    .lineLimit(nil)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .multilineTextAlignment(.leading)
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if !forceExpanded {
+                    Button(action: toggle) {
+                        Image(systemName: SharedSymbols.chevron)
+                            .font(.system(size: ChatSystemRowMetrics.chevronSize * scale, weight: .semibold))
+                            .rotationEffect(.degrees(90))
+                            .foregroundStyle(.secondary)
+                            .padding(.top, 2 * scale)
+                            #if os(iOS)
+                            .frame(minWidth: 44, minHeight: 44, alignment: .topTrailing)
+                            #else
+                            .frame(width: 20, height: 20, alignment: .topTrailing)
+                            #endif
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .onHover { setCursor(pointing: $0) }
+                    .onDisappear { setCursor(pointing: false) }
+                    .accessibilityLabel("Collapse command")
+                    #if canImport(AppKit)
+                    .help("Collapse command")
+                    #endif
+                }
+            }
+            if let ranOn {
+                Text(ranOn)
+                    .lineLimit(1)
+                    .foregroundStyle(.tertiary)
+                    .padding(.leading, (12 + ChatSystemRowMetrics.spacing) * scale)
+                    .modifier(OptionalAccessibilityID(ranOnIdentifier))
+            }
+        }
+    }
+
+    private var measuredPreview: some View {
+        preview
+            .lineLimit(1)
+            .truncationMode(.tail)
+            .background(
+                GeometryReader { shown in
+                    preview
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .background(
+                            GeometryReader { natural in
+                                Color.clear.preference(
+                                    key: ToolStepTruncationKey.self,
+                                    value: natural.size.width > shown.size.width + 0.5
+                                )
+                            }
+                        )
+                        .hidden()
+                }
+            )
+            .onPreferenceChange(ToolStepTruncationKey.self) { truncated in
+                if isTruncated != truncated { isTruncated = truncated }
+            }
+    }
+
+    private func toggle() {
+        if reduceMotion {
+            expanded.toggle()
+        } else {
+            withAnimation(.easeInOut(duration: 0.15)) { expanded.toggle() }
+        }
+    }
+
+    private func setCursor(pointing: Bool) {
+        #if canImport(AppKit)
+        if pointing, !cursorPushed {
+            NSCursor.pointingHand.push()
+            cursorPushed = true
+        } else if !pointing, cursorPushed {
+            NSCursor.pop()
+            cursorPushed = false
+        }
+        #endif
     }
 }
 #endif

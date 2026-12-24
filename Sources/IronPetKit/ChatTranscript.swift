@@ -489,7 +489,7 @@ public enum ChatToolSteps {
     }
 
     public static func header(_ steps: [(text: String, ok: Bool?)], expanded: Bool) -> String {
-        if !expanded, let running = steps.last(where: { $0.ok == nil }) { return running.text }
+        if !expanded, let running = steps.last(where: { $0.ok == nil }) { return singleLine(running.text) }
         var counts: [(verb: String, noun: String, count: Int)] = []
         for step in steps {
             let (verb, noun) = kind(of: step.text)
@@ -498,6 +498,66 @@ public enum ChatToolSteps {
         let parts = counts.map { "\($0.verb) \($0.count) \($0.noun)\($0.count == 1 ? "" : "s")" }
         let text = parts.joined(separator: ", ")
         return text.prefix(1).uppercased() + text.dropFirst()
+    }
+
+    /// Flattens line breaks into single spaces for one-line previews and headers.
+    public static func singleLine(_ text: String) -> String {
+        text.replacingOccurrences(of: "\r\n", with: "\n")
+            .replacingOccurrences(of: "\r", with: "\n")
+            .replacingOccurrences(of: "\n", with: " ")
+    }
+
+    /// Wraps `text` in a CommonMark inline code span using enough backticks that embedded backticks never break parsing.
+    public static func inlineCode(_ text: String) -> String {
+        var longest = 0
+        var run = 0
+        for character in text {
+            if character == "`" {
+                run += 1
+                if run > longest { longest = run }
+            } else {
+                run = 0
+            }
+        }
+        let fence = String(repeating: "`", count: longest + 1)
+        let needsPadding = text.hasPrefix("`") || text.hasSuffix("`")
+            || (text.hasPrefix(" ") && text.hasSuffix(" ") && text.contains(where: { $0 != " " }))
+        return needsPadding ? "\(fence) \(text) \(fence)" : "\(fence)\(text)\(fence)"
+    }
+
+    /// Renders a tool summary as inline markdown, preserving line breaks inside code spans (CommonMark turns line breaks
+    /// inside backtick spans into spaces, which would flatten expanded multiline commands).
+    public static func inline(_ summary: String) -> AttributedString {
+        guard summary.contains("\n"), let (prefix, body) = splitTrailingCodeSpan(summary) else {
+            return ChatMarkdown.inline(summary)
+        }
+        var result = ChatMarkdown.inline(prefix)
+        var code = AttributedString(body)
+        #if canImport(Darwin)
+        code.inlinePresentationIntent = .code
+        #endif
+        result.append(code)
+        return result
+    }
+
+    /// Splits `"Ran \`multi\\nline\`"` (including multi-backtick fences) into its leading text and unescaped code body.
+    private static func splitTrailingCodeSpan(_ text: String) -> (prefix: String, body: String)? {
+        guard text.hasSuffix("`"), let open = text.firstIndex(of: "`") else { return nil }
+        var closeStart = text.endIndex
+        while closeStart > open, text[text.index(before: closeStart)] == "`" {
+            closeStart = text.index(before: closeStart)
+        }
+        let fenceLen = text.distance(from: closeStart, to: text.endIndex)
+        guard fenceLen > 0 else { return nil }
+        let fence = String(repeating: "`", count: fenceLen)
+        guard text[open...].hasPrefix(fence) else { return nil }
+        let bodyStart = text.index(open, offsetBy: fenceLen)
+        guard bodyStart < closeStart else { return nil }
+        var body = String(text[bodyStart..<closeStart])
+        if body.count >= 2, body.hasPrefix(" "), body.hasSuffix(" "), body.contains(where: { $0 != " " }) {
+            body = String(body.dropFirst().dropLast())
+        }
+        return (String(text[..<open]), body)
     }
 
     static func kind(of summary: String) -> (String, String) {
