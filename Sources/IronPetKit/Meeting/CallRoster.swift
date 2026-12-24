@@ -78,7 +78,7 @@ package struct CallRoster: Equatable {
         self.markedSpeakers = markedSpeakers
     }
 
-    /// The names of the tiles the app marks as speaking, for an app that marks the speaker in its window (Teams). Nil for an app
+    /// The names of the tiles the app marks as speaking, for an app that marks the speaker in its window (Teams, Google Meet). Nil for an app
     /// that does not, where the speaker is worked out from tile size, microphone state and a frame check.
     package var markedSpeakers: [String]?
 

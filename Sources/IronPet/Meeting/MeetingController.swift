@@ -60,7 +60,7 @@ final class MeetingController: ObservableObject {
     @Published private(set) var regeneratingSummary = false
     private(set) var startedAt: Date?
     private(set) var folder: URL?
-    /// Who the call app showed as speaking, while a Zoom or Teams meeting records. Names and times only.
+    /// Who the call app showed as speaking, while a Zoom, Teams or Meet call records. Names and times only.
     private var callTimeline = SpeakerTimeline()
     /// Each voice's speaking times in meeting seconds, to name it from `callTimeline`.
     private var callTurns: [Int: [ClosedRange<TimeInterval>]] = [:]
@@ -289,6 +289,7 @@ final class MeetingController: ObservableObject {
         switch app.bundleID {
         case ZoomRosterParser.bundleID: return ZoomRosterReader()
         case TeamsRosterParser.bundleID: return TeamsRosterReader()
+        case MeetRosterParser.bundleID: return MeetRosterReader()
         default: return nil
         }
     }
