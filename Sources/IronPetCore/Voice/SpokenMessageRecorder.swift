@@ -44,6 +44,9 @@ package final class SpokenMessageRecorder: ObservableObject {
     /// Whether the microphone may be used. The Mac one asks the system.
     package var microphoneAllowed: () async -> Bool = { false }
     package var makeMic: () -> ConversationListening = { UnsupportedConversationMic() }
+    /// Called right before `makeMic`, every time the microphone is about to open. The wake phrase closes its own microphone here, so
+    /// a Bluetooth headset is not asked to open two.
+    package var willOpenMic: () -> Void = {}
     /// The voice server's key. The app passes the Keychain one.
     package var voiceKey = VoiceKey.unsupported
     package lazy var transcribe: (Data) async throws -> String = { [weak self] wav in
@@ -202,6 +205,7 @@ package final class SpokenMessageRecorder: ObservableObject {
 
     /// Opens the microphone, or reports why it could not.
     private func openMic() -> ConversationListening? {
+        willOpenMic()
         let opened = makeMic()
         opened.playback = isSpeaking()
         opened.onEvent = { [weak self] event in self?.micEvent(event) }

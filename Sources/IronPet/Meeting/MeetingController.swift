@@ -209,6 +209,11 @@ final class MeetingController: ObservableObject {
         setPhase(.idle)
     }
 
+    /// Whether a start is waiting for permissions or opening the microphone. The wake phrase stays quiet meanwhile.
+    var isStarting: Bool { starting }
+    /// Called right before the meeting's microphone opens. The wake phrase closes its own microphone here.
+    var willOpenMicrophone: () -> Void = {}
+
     /// The name the next `start()` gives the meeting. Cleared when that start reads it.
     var pendingTitle: String?
 
@@ -247,7 +252,10 @@ final class MeetingController: ObservableObject {
                 }
                 system = source
             }
-            let mic = LocalTrack(MicrophoneSource())
+            willOpenMicrophone()
+            let micSource = MicrophoneSource()
+            micSource.logKind = "meeting"
+            let mic = LocalTrack(micSource)
             mic.onFailure = { [weak self] message in
                 Task { @MainActor in self?.micFailed(message) }
             }

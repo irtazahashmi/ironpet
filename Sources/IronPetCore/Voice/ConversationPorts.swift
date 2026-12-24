@@ -30,6 +30,15 @@ package protocol ConversationListening: AnyObject {
     func cutNow()
 }
 
+/// A microphone that can hand its samples to a second listener while it stays open, so a voice note can use the wake phrase's
+/// microphone instead of opening another one.
+@MainActor
+package protocol SampleObservable: AnyObject {
+    /// Sets or clears the one observer. It gets each chunk of 16 kHz mono samples and its level (0...1) on the microphone's own
+    /// thread, and must not block.
+    func observeSamples(_ observer: (@Sendable ([Int16], Float) -> Void)?)
+}
+
 /// Hears nothing.
 @MainActor
 package final class UnsupportedConversationMic: ConversationListening {

@@ -6,7 +6,7 @@ import IronPetKit
 /// The microphone for a spoken message. One `AVAudioEngine` with voice processing on, which also removes echo and noise. Each buffer goes to a serial queue, where an
 /// `UtteranceCutter` finds where the user starts and stops talking; only those moments reach the main actor.
 @MainActor
-final class ConversationMic: ConversationListening {
+final class ConversationMic: ConversationListening, SampleObservable {
     typealias Event = ConversationMicEvent
 
     var onEvent: ((Event) -> Void)?
@@ -34,22 +34,31 @@ final class ConversationMic: ConversationListening {
     private let retry: RestartRetry
     /// Installs the tap and starts the engine. Tests replace it, since no engine can start without hardware.
     private let startEngine: (() throws -> Void)?
+    private let timing: MicOpenTracking
+    private let kind: String
+    private let sampleObserver = SampleObserverBox()
 
     /// `clock` runs on the main queue, so a retry can touch the engine and `onEvent` without hopping.
     init(voiceProcessing: Bool = true, tuning: VoiceActivity.Tuning = VoiceActivity.Tuning(),
          clock: CaptureClock = DispatchCaptureClock(queue: .main), engine: ConversationEngine? = nil,
-         startEngine: (() throws -> Void)? = nil) {
+         startEngine: (() throws -> Void)? = nil, log: @escaping (String) -> Void = MicLog.logOpen) {
         self.voiceProcessing = voiceProcessing
+        kind = voiceProcessing ? "voice mode" : "wake"
+        timing = MicOpenTracking(make: { MicOpenTimer(kind: $0, emit: log) })
         self.engine = engine ?? AVConversationEngine(voiceProcessing: voiceProcessing)
         cutting = CuttingState(tuning: tuning)
         self.retry = RestartRetry(clock: clock)
         self.startEngine = startEngine
     }
 
+    func observeSamples(_ observer: (@Sendable ([Int16], Float) -> Void)?) { sampleObserver.set(observer) }
+
     func start() throws {
         guard !running else { return }
+        timing.begin(kind)
         if voiceProcessing, startEngine == nil { try engine.enableVoiceProcessing() }
         try startOrInstall()
+        timing.startReturned()
         running = true
         levels.reset()
         let timer = Timer(timeInterval: LevelBuffer.tickInterval, repeats: true) { [weak self] _ in
@@ -76,13 +85,18 @@ final class ConversationMic: ConversationListening {
         let cutting = cutting
         let levels = levels
         let converter = AdaptiveConverter()
+        let timing = timing
+        let sampleObserver = sampleObserver
         try engine.connectOutputPath()
         _ = try engine.installTap { [weak self] buffer in
+            timing.firstBuffer(buffer)
             let floats = converter.convert(Self.firstChannel(of: buffer))
             guard !floats.isEmpty else { return }
             let level = PCMConverter.level(of: floats[...])
             levels.record(level)
-            cutting.feed(PCMConverter.int16(floats), level: level) { event in
+            let samples = PCMConverter.int16(floats)
+            sampleObserver.deliver(samples, level)
+            cutting.feed(samples, level: level) { event in
                 Task { @MainActor in self?.onEvent?(event) }
             }
         }
@@ -121,12 +135,14 @@ final class ConversationMic: ConversationListening {
         retry.run(attempt: { [weak self] in
             try MainActor.assumeIsolated { // the clock runs on the main queue
                 guard let self, self.running else { return }
+                self.timing.begin("restart")
                 self.engine.removeTap()
                 self.engine.stop()
                 // The engine keeps the formats of the device it last ran on, and starting it with them fails with -10868
                 // when the new device has another sample rate.
                 self.engine.reset()
                 try self.startOrInstall()
+                self.timing.startReturned()
             }
         }, onFailure: { error, attempt in
             MicLog.restartFailed(error, attempt: attempt, reason: "conversation microphone")
@@ -143,6 +159,7 @@ final class ConversationMic: ConversationListening {
     func stop() {
         guard running else { return }
         running = false
+        timing.sourceStopped()
         retry.cancel()
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
@@ -159,6 +176,21 @@ final class ConversationMic: ConversationListening {
         cutting.flush { [weak self] event in
             Task { @MainActor in self?.onEvent?(event) }
         }
+    }
+}
+
+/// The one observer of a microphone's samples, set from the main actor and called on the audio thread.
+final class SampleObserverBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var observer: (@Sendable ([Int16], Float) -> Void)?
+
+    func set(_ new: (@Sendable ([Int16], Float) -> Void)?) {
+        lock.lock(); observer = new; lock.unlock()
+    }
+
+    func deliver(_ samples: [Int16], _ level: Float) {
+        lock.lock(); let current = observer; lock.unlock()
+        current?(samples, level)
     }
 }
 

@@ -3,11 +3,13 @@ import Foundation
 import IronPetCore
 import IronPetKit
 
-/// The state machine behind voice notes: idle, recording, transcribing. The chat UI, the hotkey and the test
+/// The state machine behind voice notes: idle, opening the microphone, recording, transcribing. The chat UI, the hotkey and the test
 /// endpoints all drive this one object, so they show the same states.
 @MainActor
 final class VoiceController: ObservableObject {
-    enum Phase: String { case idle, recording, transcribing }
+    /// `opening` lasts from the press until the source delivers its first samples. Opening a Bluetooth headset's
+    /// microphone can take seconds, so it runs off the main thread and the recording only starts counting once sound arrives.
+    enum Phase: String { case idle, opening, recording, transcribing }
     enum Source {
         case microphone
         case file(URL)
@@ -34,6 +36,12 @@ final class VoiceController: ObservableObject {
         phase = .recording
     }
 
+    /// `--render-previews` only: shows the state before the microphone delivers sound.
+    func loadOpeningPreview() {
+        startedAt = nil
+        phase = .opening
+    }
+
     var onTranscript: ((String) -> Void)?
     /// A message for the chat, and whether Retry makes sense for it.
     var onFailure: ((String, Bool) -> Void)?
@@ -47,6 +55,17 @@ final class VoiceController: ObservableObject {
     /// Spells known terms correctly in a transcript. Tests replace it.
     var correct: (String) async -> String = { await VoiceVocabulary.shared.correct($0) }
     var isEnabled: () -> Bool = { ConfigStore.shared.config.voice.enabled }
+    /// Makes the microphone source. Tests replace it with one whose `start` blocks.
+    var makeMicrophone: () -> AudioSource = { MicrophoneSource() }
+    /// What the microphone open log calls this controller's recordings: "voice note" or "dictation".
+    var logKind = "voice note"
+    /// Whether the app may use the microphone, asking the first time. Tests replace it.
+    var microphoneAllowed: () async -> Bool = { await VoiceController.microphoneAllowed() }
+    /// Called on the main actor right before a microphone source is opened, so the wake phrase can let go of its microphone first.
+    var willOpenMicrophone: () -> Void = {}
+    /// Called on the main actor once a recording that opened the microphone has ended in any way: stopped, cancelled, failed,
+    /// too short or never opened.
+    var didReleaseMicrophone: () -> Void = {}
 
     private var source: AudioSource?
     /// The recording's pieces, transcribed while the user is still talking.
@@ -56,8 +75,19 @@ final class VoiceController: ObservableObject {
     private var levelTimer: Timer?
     private var capTask: Task<Void, Never>?
     private var transcription: Task<Void, Never>?
+    /// True only while the microphone permission is being checked. `phase == .opening` covers the rest of the start.
     private var starting = false
     private var stopRequested = false
+    /// Bumped by every start and every end, so a late callback from an earlier attempt knows it is stale.
+    private var generation = 0
+    /// How many attempts ran `willOpenMicrophone` and have not yet run `didReleaseMicrophone`. An attempt that was cancelled
+    /// while its microphone was still opening stays counted until that microphone is closed, and a new one can start meanwhile.
+    private var heldMicrophones = 0
+    /// Whether a microphone this controller opened is open or still being closed. The wake phrase keeps its own closed meanwhile.
+    var isUsingMicrophone: Bool { heldMicrophones > 0 }
+    /// Where each attempt's `start` and its late `cancel` run, in that order.
+    private var openQueue: DispatchQueue?
+    private var isMicrophoneAttempt = false
 
     /// The voice shortcut to register: nil when voice notes are off or the shortcut is cleared.
     nonisolated static func hotkey(in config: Config) -> String? {
@@ -68,7 +98,7 @@ final class VoiceController: ObservableObject {
     /// The voice shortcut went down. A press while recording always stops it, so a recording that outlived a switch
     /// from toggle to hold mode can't get stuck.
     func shortcutPressed(_ kind: Source = .microphone) {
-        if phase == .recording || starting { stop() } else { start(kind) }
+        if phase == .recording || phase == .opening || starting { stop() } else { start(kind) }
     }
 
     /// The voice shortcut came up. Only hold-to-talk acts on it. After Esc cancelled the recording this finds the
@@ -85,7 +115,7 @@ final class VoiceController: ObservableObject {
         starting = true
         stopRequested = false
         Task {
-            if case .microphone = kind, !(await Self.microphoneAllowed()) {
+            if case .microphone = kind, !(await microphoneAllowed()) {
                 starting = false
                 return onFailure?("ironpet can't use the microphone. Allow it under System Settings → Privacy & Security → Microphone, then try again.", false) ?? ()
             }
@@ -100,29 +130,71 @@ final class VoiceController: ObservableObject {
         let source: AudioSource
         do {
             switch kind {
-            case .microphone: source = MicrophoneSource()
+            case .microphone: source = makeMicrophone()
             case .file(let url): source = try FileSource(url: url)
             }
-            levels.reset()
-            let levels = levels
-            source.onFailure = { [weak self] message in
-                Task { @MainActor in self?.recordingFailed(message) }
-            }
-            let cutting = PieceCutting()
-            source.onSamples = { cutting.feed($0) { [weak self] in DispatchQueue.main.async { self?.addPieces() } } }
-            self.cutting = cutting
-            try source.start { levels.record($0) }
         } catch {
-            cutting = nil
             return onFailure?("Could not start recording: \(error.localizedDescription)", false) ?? ()
         }
+        generation += 1
+        let attempt = generation
+        (source as? MicrophoneTimed)?.logKind = logKind
+        // A borrowed microphone is the wake phrase's own, which stays open, so there is nothing to hand over.
+        if case .microphone = kind, !(source is BorrowedMicSource) { isMicrophoneAttempt = true } else { isMicrophoneAttempt = false }
+        levels.reset()
+        let levels = levels
+        source.onFailure = { [weak self] message in
+            Task { @MainActor in self?.recordingFailed(message, attempt: attempt) }
+        }
+        let cutting = PieceCutting()
+        let first = FirstDelivery()
+        source.onSamples = { [weak self] samples in
+            if first.claim() {
+                let at = Date()
+                DispatchQueue.main.async { self?.firstSamples(at: at, attempt: attempt) }
+            }
+            cutting.feed(samples) { DispatchQueue.main.async { self?.addPieces() } }
+        }
+        self.cutting = cutting
         self.source = source
         clip = StreamedClip { [weak self] wav in
             guard let transcriber = await self?.clipTranscriber() else { throw CancellationError() }
             return try await transcriber.transcribe(wav: wav)
         }
         retryAudio = nil
-        startedAt = Date()
+        startedAt = nil
+        phase = .opening
+        if isMicrophoneAttempt {
+            heldMicrophones += 1
+            willOpenMicrophone()
+        }
+        let queue = DispatchQueue(label: "ironpet.voice-open", qos: .userInitiated)
+        openQueue = queue
+        queue.async { [weak self] in
+            let failure: String?
+            do {
+                try source.start { levels.record($0) }
+                failure = nil
+            } catch {
+                failure = "Could not start recording: \(error.localizedDescription)"
+            }
+            DispatchQueue.main.async { self?.openFinished(failure, attempt: attempt) }
+        }
+        // The key was let go while the permission prompt was up.
+        if stopRequested { cancel() }
+    }
+
+    /// The source's `start` returned. A stale attempt was already ended by `cancel()`, which queued the source's cancel behind its start.
+    private func openFinished(_ failure: String?, attempt: Int) {
+        guard attempt == generation, phase == .opening || phase == .recording, let failure else { return }
+        endAttempt(cancelSource: true)
+        onFailure?(failure, false)
+    }
+
+    /// The first samples arrived: the recording has really begun.
+    private func firstSamples(at date: Date, attempt: Int) {
+        guard attempt == generation, phase == .opening else { return }
+        startedAt = date
         phase = .recording
         let timer = Timer(timeInterval: LevelBuffer.tickInterval, repeats: true) { [weak self] _ in
             self?.levels.tick()
@@ -134,16 +206,49 @@ final class VoiceController: ObservableObject {
             guard !Task.isCancelled else { return }
             self?.stop()
         }
-        // The key was let go while the permission prompt was up.
-        if stopRequested { cancel() }
+    }
+
+    /// Ends the attempt in progress without a transcription: the source is cancelled off the main thread, since a source
+    /// that is still inside `start` holds a lock that `cancel` waits for.
+    private func endAttempt(cancelSource: Bool) {
+        generation += 1
+        endRecording()
+        dropClip()
+        let source = source, queue = openQueue
+        self.source = nil
+        openQueue = nil
+        startedAt = nil
+        phase = .idle
+        let holdsMicrophone = isMicrophoneAttempt
+        if cancelSource, let source, let queue {
+            queue.async { [weak self] in
+                source.cancel()
+                if holdsMicrophone { DispatchQueue.main.async { self?.releaseMicrophone() } }
+            }
+        } else if holdsMicrophone {
+            releaseMicrophone()
+        }
+    }
+
+    private func releaseIfMicrophone() {
+        if isMicrophoneAttempt { releaseMicrophone() }
+    }
+
+    private func releaseMicrophone() {
+        guard heldMicrophones > 0 else { return }
+        heldMicrophones -= 1
+        didReleaseMicrophone()
     }
 
     /// Ends the recording and sends it for transcription.
     func stop() {
         if starting { stopRequested = true }
+        if phase == .opening { return endAttempt(cancelSource: true) }
         guard phase == .recording, let source else { return }
         let duration = Date().timeIntervalSince(startedAt ?? Date())
         endRecording()
+        generation += 1
+        openQueue = nil
         let wav = source.finish()
         addPieces()
         if let tail = cutting?.flush() { clip?.add(tail) }
@@ -151,9 +256,10 @@ final class VoiceController: ObservableObject {
             dropClip()
             self.source = nil
             phase = .idle
-            return
+            return releaseIfMicrophone()
         }
         transcribe(wav, clip: clip)
+        releaseIfMicrophone()
     }
 
     /// Hands the clip the pieces the cutter has finished since the last call, so their requests start while the user talks.
@@ -183,12 +289,11 @@ final class VoiceController: ObservableObject {
     func cancel() {
         stopRequested = starting
         switch phase {
+        case .opening:
+            endAttempt(cancelSource: true)
         case .recording:
-            endRecording()
-            dropClip()
-            source?.cancel()
-            source = nil
-            phase = .idle
+            // Off the main thread like an opening one: a restart in progress holds the source's lock.
+            endAttempt(cancelSource: true)
         case .transcribing:
             transcription?.cancel()
             transcription = nil
@@ -201,13 +306,9 @@ final class VoiceController: ObservableObject {
     }
 
     /// The source lost its input mid-recording and could not recover. Ends the recording and says so.
-    private func recordingFailed(_ message: String) {
-        guard phase == .recording else { return }
-        endRecording()
-        dropClip()
-        source?.cancel()
-        source = nil
-        phase = .idle
+    private func recordingFailed(_ message: String, attempt: Int) {
+        guard attempt == generation, phase == .opening || phase == .recording else { return }
+        endAttempt(cancelSource: true)
         onFailure?(message, false)
     }
 
@@ -271,6 +372,19 @@ final class VoiceController: ObservableObject {
         case .notDetermined: return await AVCaptureDevice.requestAccess(for: .audio)
         default: return false
         }
+    }
+}
+
+/// Lets the first caller through, from any thread.
+private final class FirstDelivery: @unchecked Sendable {
+    private let lock = NSLock()
+    private var claimed = false
+
+    func claim() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        defer { claimed = true }
+        return !claimed
     }
 }
 

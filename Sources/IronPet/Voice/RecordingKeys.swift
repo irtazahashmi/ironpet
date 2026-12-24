@@ -35,7 +35,7 @@ final class RecordingKeys {
         self.heldModifiers = heldModifiers
         subscription = voice.$phase.sink { [weak self, weak voice] phase in
             guard let self, let voice else { return }
-            if phase == .recording { self.hold(voice) } else { self.release() }
+            if phase == .recording || phase == .opening { self.hold(voice) } else { self.release() }
         }
     }
 

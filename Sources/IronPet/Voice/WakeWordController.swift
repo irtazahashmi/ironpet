@@ -28,6 +28,8 @@ final class WakeWordController {
     var playEndSound: () -> Void = { NSSound(named: "Tink")?.play() }
 
     private weak var spoken: SpokenMessageController?
+    private var voiceNotes: [WeakVoice] = []
+    private struct WeakVoice { weak var controller: VoiceController? }
     private var inputWatcher: DefaultInputWatcher?
 
     private init() {}
@@ -42,7 +44,9 @@ final class WakeWordController {
         listener.quietReason = { Self.screenLocked() ? "a locked screen" : quietReason() }
         listener.unavailableReason = { Self.speechModelProblem() }
         // Desktop mode holds the microphone too, so a Settings toggle of the wake phrase while it is on must not open a second one.
-        listener.conversationActive = { [weak spoken] in (spoken?.recorder.isActive ?? false) || desktopModeOn() }
+        listener.conversationActive = { [weak spoken, weak self] in
+            (spoken?.recorder.isActive ?? false) || desktopModeOn() || self?.voiceNoteUsesMicrophone == true
+        }
         listener.transcribe = { wav in
             let engine = try OnDeviceSpeech.shared.requireEngine()
             // Always Parakeet, whatever dictation uses: an always-listening Whisper would hold its memory and compute all day.
@@ -64,6 +68,7 @@ final class WakeWordController {
         inputWatcher = DefaultInputWatcher { [weak self] in
             Task { @MainActor in self?.defaultInputChanged() }
         }
+        spoken.recorder.willOpenMic = { [weak self] in self?.listener.conversationStarted() }
         spoken.conversationStarted = { [weak self] in self?.listener.conversationStarted() }
         spoken.conversationEnded = { [weak self] in self?.listener.conversationEnded() }
         spoken.conversationFailedToStart = { [weak self] in self?.listener.conversationEnded() }
@@ -72,6 +77,26 @@ final class WakeWordController {
             self?.onBackToWaiting()
         }
     }
+
+    /// A voice note or a dictation opens its own microphone. While one is open, or still opening, the listener keeps its own closed,
+    /// since a Bluetooth headset that opens two microphones at once can leave the second one without sound for seconds. The listener
+    /// opens its microphone again when the last of them lets go.
+    func attachVoiceNotes(_ controllers: [VoiceController]) {
+        voiceNotes = controllers.map { WeakVoice(controller: $0) }
+        for controller in controllers {
+            controller.makeMicrophone = { [weak self] () -> AudioSource in
+                if let loan = self?.listener.lendMic() { return BorrowedMicSource(loan: loan) }
+                return MicrophoneSource()
+            }
+            controller.willOpenMicrophone = { [weak self] in self?.listener.conversationStarted() }
+            controller.didReleaseMicrophone = { [weak self] in
+                guard let self, !voiceNoteUsesMicrophone else { return }
+                listener.conversationEnded()
+            }
+        }
+    }
+
+    private var voiceNoteUsesMicrophone: Bool { voiceNotes.contains { $0.controller?.isUsingMicrophone == true } }
 
     /// A fresh microphone starts with a fresh noise floor, so this is where a device change gets its reset. The mic is built
     /// again each time the listener reopens it. Logs the starting levels, and each sound that stayed under the threshold.
