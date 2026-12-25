@@ -32,6 +32,35 @@ final class DashboardInputClientTests: XCTestCase {
         XCTAssertNil(clicks().last?["value"])
     }
 
+    func testASecretIsSentAsSecretAndNeverAsValue() async throws {
+        _ = try await client.dashboardClick(id: "d-1", handler: "g2h1", secret: "p ä$\"x 🙂")
+        XCTAssertEqual(clicks().last?["secret"] as? String, "p ä$\"x 🙂")
+        XCTAssertNil(clicks().last?["value"])
+    }
+
+    func testTheSecureEntrySubmitsOnceAndClears() {
+        var entry = DashboardSecureEntry()
+        XCTAssertNil(entry.submit(), "an empty field never submits")
+        XCTAssertFalse(entry.canSubmit)
+        entry.text = "  pw "
+        XCTAssertTrue(entry.canSubmit)
+        XCTAssertEqual(entry.submit(), "  pw ", "the text is sent as typed")
+        XCTAssertEqual(entry.text, "")
+        XCTAssertNil(entry.submit())
+    }
+
+    @MainActor func testASecretEventIsNeverCollapsedAndNeverPrintsItsText() async {
+        let queue = DashboardValueQueue()
+        let first = DashboardValueEvent(action: "g1h0", value: "a", isSubmit: true, isSecret: true)
+        let second = DashboardValueEvent(action: "g1h0", value: "b", isSubmit: true, isSecret: true)
+        queue.enqueue(DashboardValueEvent(action: "g1h9", value: "busy")) { _ in try? await Task.sleep(nanoseconds: 50_000_000) }
+        queue.enqueue(first) { _ in }
+        queue.enqueue(second) { _ in }
+        XCTAssertEqual(queue.waiting.filter(\.isSecret).count, 2)
+        XCTAssertFalse("\(first)".contains("value: a"))
+        XCTAssertFalse(String(reflecting: first).contains("value: a"))
+    }
+
     func testTheNodeCodesItsInputFields() throws {
         let node = DashboardNode(type: "search", value: "pr", action: "g1h0", placeholder: "Filter", submit: "g1h1")
         let decoded = try JSONDecoder().decode(DashboardNode.self, from: try JSONEncoder().encode(node))

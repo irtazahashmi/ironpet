@@ -40,4 +40,18 @@ final class DashboardInputTests: XCTestCase {
         XCTAssertEqual(clicks().map { $0["handler"] as? String }, ["g1h0", "g1h1"], "the two changes collapsed and the submit stayed last")
         XCTAssertEqual(clicks().map { $0["value"] as? String }, ["pr", "pr"])
     }
+
+    func testASecureSubmitReachesTheMacAsSecretWithNoValue() async {
+        server.dashboardViews = ["d-1": RemoteDashboardView(dashboard: RemoteDashboard(id: "d-1", title: "Vault", icon: "lock"), root: DashboardNode(type: "text", text: "x"))]
+        let model = DashboardViewModel(id: "d-1", client: client, events: events, onUnauthorized: {})
+        let text = "p ä$\"x' 🙂 "
+        model.values.enqueue(DashboardValueEvent(action: "g1h0", value: text, isSubmit: true, isSecret: true)) { await model.tap($0) }
+        let deadline = Date().addingTimeInterval(10)
+        while clicks().isEmpty, Date() < deadline { try? await Task.sleep(nanoseconds: 5_000_000) }
+        XCTAssertEqual(clicks().count, 1)
+        XCTAssertEqual(clicks().first?["handler"] as? String, "g1h0")
+        XCTAssertEqual(clicks().first?["secret"] as? String, text)
+        XCTAssertNil(clicks().first?["value"], "the body has no value key")
+        XCTAssertFalse(clicks().first?.keys.contains("value") ?? true)
+    }
 }

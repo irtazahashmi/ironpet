@@ -5,7 +5,7 @@ import IronPetKit
 package protocol DashboardHostClient: Sendable {
     func dashboards() async throws -> [RemoteDashboard]
     func dashboardView(id: String) async throws -> RemoteDashboardView
-    func dashboardClick(id: String, handler: String, value: String?) async throws -> RemoteDashboardClick
+    func dashboardClick(id: String, handler: String, value: String?, secret: String?) async throws -> RemoteDashboardClick
     func dashboardBack(id: String) async throws -> RemoteDashboardClick
     func dashboardAnswer(id: String, confirm: String, yes: Bool) async throws -> Bool
     func closeDashboard(id: String) async throws

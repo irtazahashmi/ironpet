@@ -23,7 +23,7 @@ Each dashboard has a row in the sidebar, and an icon in the collapsed rail after
 A dashboard is code, in the shape of a Herdr mod. It lives in `~/.ironpet/dashboards/<id>/`:
 
 - **`manifest.json`** has the title, an SF Symbol `icon`, a `color`, `count` (whether the sidebar icon shows a number) and the `capabilities` the dashboard asks for.
-- **`main.js`** default-exports a view built from native components (`Column`, `Row`, `Card`, `Text`, `Markdown`, `Web`, `Sheet`, `Stat`, `List`, `Table`, `Chart`, `Button`, `TextField`, `Search`, `Toggle`, `Picker`, `DatePicker`, `Stepper`, `Slider`, `Image`, `Progress`, `Divider`, `Spacer`) with click handlers. `Web` shows HTML your script builds, and nothing else in a dashboard is a web view. It runs in the same QuickJS engine as [script automations](/docs/automations/#scripts).
+- **`main.js`** default-exports a view built from native components (`Column`, `Row`, `Card`, `Text`, `Markdown`, `Web`, `Sheet`, `Stat`, `List`, `Table`, `Chart`, `Button`, `TextField`, `Search`, `SecureField`, `Toggle`, `Picker`, `DatePicker`, `Stepper`, `Slider`, `Image`, `Progress`, `Divider`, `Spacer`) with click handlers. `Web` shows HTML your script builds, and nothing else in a dashboard is a web view. It runs in the same QuickJS engine as [script automations](/docs/automations/#scripts).
 - **`storage.json`** is the dashboard's own saved data, a JSON object up to 256 KiB. It's separate from `ironpet.db`.
 
 A small `main.js`:
@@ -71,6 +71,7 @@ export default class extends Dashboard {
 
 - `init(ctx, cx)` runs once each time the dashboard opens. `render(ctx)` returns the view from `this` and `ctx.data`, and runs again when you call `cx.notify()` and when the saved data changes. A data change keeps the fields and does not run `init` again. A `cx.notify()` that leaves the view as it was redraws nothing: the Mac window, the iPhone and a Mac that views the dashboard are told only when the view differs.
 - `cx.timer.every(ms, fn)` and `cx.timer.after(ms, fn)` run `fn(cx)`. The shortest interval is 1000 ms, and a smaller value is raised to it. A dashboard may have 50 timers.
+- `ironpet.run(command, args, { stdin })` takes the handle a `SecureField` gave `onSubmit` as `stdin` (see Password input below). Plain text for `stdin` throws.
 - `cx.spawn(async (cx) => { ... })` runs async work. Host calls such as `ironpet.run`, `ironpet.fetch` and `ironpet.inbox()` can be awaited inside it.
 - Click handlers receive `cx` too. Change fields, then call `cx.notify()`.
 - `canGoBack()` returns true while the dashboard shows a detail view, and `back(cx)` returns to the list. Both are optional. While `canGoBack()` is true, the Mac shows a back chevron in the page header and goes back on Cmd-[ and the mouse back button, and the iPhone's back button and edge swipe go back too. Each runs `back(cx)` and the dashboard stays open. When `canGoBack()` is false or missing, those gestures do what they did before: Cmd-[ and the mouse button do nothing, and the iPhone leaves the dashboard. `back(cx)` changes fields and calls `cx.notify()` itself, has the same 15 second limit as a click, and writes no saved data. The engine reads `canGoBack()` after every render. Object dashboards have no back gesture.
@@ -161,6 +162,30 @@ export default class extends Dashboard {
 - A text can be 10 000 characters. A longer one is refused and the dashboard shows the error.
 - A field takes the full width of a `Column`, and 200 points in a `Row`. Phones draw the same field with native text input and send the text to the Mac as they do on the Mac. Without the Mac the saved view is read-only, and typing does nothing.
 - A Mac or phone older than this release skips a field it does not know.
+
+### Password input
+
+`SecureField({ placeholder, button, onSubmit })` draws a password field on the Mac and on the iPhone. The script never holds the text. `onSubmit(pw, cx)` gets a handle, and the only use of the handle is the `stdin` option of `ironpet.run`:
+
+```js
+Sheet({ title: "Unlock vault", open: this.asking, onClose: (cx) => { this.asking = false; cx.notify(); }, children: [
+  Text(this.error ?? "Type the vault password."),
+  SecureField({ placeholder: "Password", button: "Unlock", onSubmit: (pw, cx) => {
+    const r = ironpet.run("vault", ["unlock"], { stdin: pw });
+    if (r.code === 0) { this.asking = false; } else { this.error = "Wrong password. Try again."; }
+    cx.notify();
+  } }),
+] })
+```
+
+- The handle prints as `[password]` in `Text`, a template string, `String(pw)`, `JSON.stringify`, `ironpet.setData`, `ironpet.prompt` and `console.log`. The text is in none of them, in saved data, in logs or in a screenshot. An approved command that prints what it reads (such as `cat`) puts the password in its own output, which the script can then see, so approve only commands you trust with it.
+- A handle works for one `run` and for 60 seconds. A second use, or one after 60 seconds, throws "this password was already used or has expired. Ask for it again." A handle also works only in the dashboard and window it was typed in. A command that is not approved throws the usual error, and the handle still works for an approved command afterwards.
+- The command reads the password on its standard input, with no newline added, and then sees the end of the input. The command must be one of the dashboard's approved `run` commands. Plain text for `stdin` throws.
+- `onSubmit` runs on Return and on the field's own button. `button` is the label of that button, and without it the field has Return only. The field is empty after a submit, and an empty field never submits. A `Button` in the sheet's footer cannot submit the field.
+- A password can be 4096 characters. A longer one is refused.
+- The approval sheet of a dashboard that uses `SecureField` and asks for `run` adds "A command can read a password you type in this dashboard."
+- Passwords are not saved, and a password manager does not fill the field.
+- A Mac or phone older than this release, and the Windows and Linux app, draw nothing for a `SecureField`.
 
 ### Form controls
 

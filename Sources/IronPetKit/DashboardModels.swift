@@ -4,7 +4,7 @@ import Foundation
 // nodes, so the phone draws it with native components and never runs the script. Keys are the snake_case ones `RemoteWire` writes.
 
 /// One element of a dashboard's view. `type` is one of `column`, `row`, `card`, `text`, `stat`, `list`, `item`, `table`,
-/// `chart`, `button`, `divider`, `markdown`, `web`, `terminal`, `textfield`, `search`, `sheet`, `image`, `progress`, `toggle`, `picker`, `datepicker`, `stepper`, `slider`. A client draws the types it knows and skips the rest, so a newer Mac can add one.
+/// `chart`, `button`, `divider`, `markdown`, `web`, `terminal`, `textfield`, `search`, `securefield`, `sheet`, `image`, `progress`, `toggle`, `picker`, `datepicker`, `stepper`, `slider`. A client draws the types it knows and skips the rest, so a newer Mac can add one.
 public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var type: String
     /// The identity of this node among its siblings, set by the script's `key` option. A client keeps a node's state with its key when siblings are inserted or removed before it. Nil means the position is the identity. An older client ignores the key.

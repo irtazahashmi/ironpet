@@ -1,16 +1,26 @@
 import Foundation
 
 /// What a `textfield` or `search` tells the script: the id of the handler and the text it runs with. `isSubmit` is true for Return.
-public struct DashboardValueEvent: Equatable, Sendable {
+public struct DashboardValueEvent: Equatable, Sendable, CustomStringConvertible, CustomDebugStringConvertible {
     public var action: String
+    /// The text. For a secret event it is a password: send it as `secret`, never log or save it.
     public var value: String
     public var isSubmit: Bool
+    /// True for the submit of a `securefield`. Such an event is never collapsed into another one.
+    public var isSecret: Bool
 
-    public init(action: String, value: String, isSubmit: Bool = false) {
+    public init(action: String, value: String, isSubmit: Bool = false, isSecret: Bool = false) {
         self.action = action
         self.value = value
         self.isSubmit = isSubmit
+        self.isSecret = isSecret
     }
+
+    public var description: String {
+        "DashboardValueEvent(action: \(action), value: \(isSecret ? "[password]" : value), isSubmit: \(isSubmit), isSecret: \(isSecret))"
+    }
+
+    public var debugDescription: String { description }
 }
 
 /// Sends the value events of one open dashboard to the Mac one at a time, in the order the person made them. Each send is an async
@@ -28,7 +38,7 @@ public final class DashboardValueQueue {
     public var waiting: [DashboardValueEvent] { pending }
 
     public func enqueue(_ event: DashboardValueEvent, send: @escaping (DashboardValueEvent) async -> Void) {
-        if !event.isSubmit, let last = pending.last, !last.isSubmit, last.action == event.action {
+        if !event.isSubmit, !event.isSecret, let last = pending.last, !last.isSubmit, last.action == event.action {
             pending[pending.count - 1] = event
         } else {
             pending.append(event)

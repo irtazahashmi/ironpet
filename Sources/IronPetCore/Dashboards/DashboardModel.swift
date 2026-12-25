@@ -66,11 +66,12 @@ package struct DashboardCapabilities: Codable, Equatable {
     }
 
     /// The six rows of the approval sheet. `newTokens` marks the kinds that hold something not approved yet.
-    package func rows(newTokens: Set<String>) -> [RemoteDashboardCapability] {
+    package func rows(newTokens: Set<String>, takesPasswords: Bool = false) -> [RemoteDashboardCapability] {
         func isNew(_ prefix: String) -> Bool { newTokens.contains { $0 == prefix || $0.hasPrefix(prefix + ":") } }
         var rows: [RemoteDashboardCapability] = []
         if !run.isEmpty {
-            rows.append(.init(kind: "run", title: "Run commands", detail: run.joined(separator: ", ") + ". Runs as you, without a shell.", isNew: isNew("run")))
+            let passwords = takesPasswords ? " A command can read a password you type in this dashboard." : ""
+            rows.append(.init(kind: "run", title: "Run commands", detail: run.joined(separator: ", ") + ". Runs as you, without a shell." + passwords, isNew: isNew("run")))
         }
         if !terminal.isEmpty {
             rows.append(.init(kind: "terminal", title: "Open terminals", detail: terminal.joined(separator: ", ") + ". Opens an interactive terminal that runs as you, without a shell.", isNew: isNew("terminal")))

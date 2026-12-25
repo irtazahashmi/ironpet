@@ -76,17 +76,31 @@ package struct DashboardDecisionRequest: Codable, Equatable {
     package var tokens: [String]?
 }
 
-package struct DashboardClickRequest: Codable, Equatable {
-    package init(id: String, handler: String, value: String? = nil) {
+package struct DashboardClickRequest: Codable, Equatable, CustomStringConvertible, CustomDebugStringConvertible {
+    package init(id: String, handler: String, value: String? = nil, secret: String? = nil) {
         self.id = id
         self.handler = handler
         self.value = value
+        self.secret = secret
     }
+
+    /// The request a client sends for an event of a field: a password travels as `secret` and never as `value`.
+    package init(id: String, event: DashboardValueEvent) {
+        self.init(id: id, handler: event.action, value: event.isSecret ? nil : event.value, secret: event.isSecret ? event.value : nil)
+    }
+
+    package var description: String {
+        "DashboardClickRequest(id: \(id), handler: \(handler), value: \(value.map { "\"\($0)\"" } ?? "nil"), secret: \(secret == nil ? "nil" : "[password]"))"
+    }
+
+    package var debugDescription: String { description }
 
     package var id: String
     package var handler: String
     /// The text of a `TextField` or `Search`, for the handler of a value event. Nil for a click.
     package var value: String?
+    /// The text of a `SecureField`, for its submit handler. Never logged or saved. The script gets a handle, not the text.
+    package var secret: String?
     /// The longest text a value event carries, in characters. A longer one is refused.
     package static let maxValueLength = 10_000
 }
@@ -312,11 +326,18 @@ package final class DashboardsAPI {
         scheduleCounts()
     }
 
-    private func runtimeHost(gate: ConfirmGate? = nil) -> DashboardRuntime.Host {
+    private func runtimeHost(gate: ConfirmGate? = nil, scope: String? = nil) -> DashboardRuntime.Host {
         var made = baseHost()
         if let gate { made.confirm = { gate.ask($0) } }
+        if let scope {
+            let secrets = secrets
+            made.takeSecret = { secrets.take($0, scope: scope) }
+        }
         return made
     }
+
+    /// The passwords typed into `SecureField`s and not yet used by a command.
+    package let secrets = DashboardSecrets()
 
     private func baseHost() -> DashboardRuntime.Host {
         if let host { return host }
@@ -421,6 +442,8 @@ package final class DashboardsAPI {
         return summary(dashboard)
     }
 
+    private func takesPasswords(_ dashboard: Dashboard) -> Bool { dashboard.script.contains("SecureField") }
+
     private func summary(_ dashboard: Dashboard) -> RemoteDashboard {
         let id = dashboard.id
         let manifest = dashboard.manifest
@@ -428,7 +451,7 @@ package final class DashboardsAPI {
         if let (_, name) = hostedElsewhere(id) {
             // Only the host's `approvals.json` counts. Until the host has answered, nothing is offered for a decision here.
             var info = RemoteDashboard(id: id, title: manifest.title, icon: manifest.icon, color: manifest.color, showsCount: manifest.showsCountFlag,
-                                       count: count, capabilities: manifest.capabilities.rows(newTokens: []), host: manifest.host, hostName: name)
+                                       count: count, capabilities: manifest.capabilities.rows(newTokens: [], takesPasswords: takesPasswords(dashboard)), host: manifest.host, hostName: name)
             if let theirs = hostSummaries[id] {
                 info.approval = theirs.approval
                 info.capabilities = theirs.capabilities
@@ -441,7 +464,7 @@ package final class DashboardsAPI {
         let undecided = store.undecided(id)
         return RemoteDashboard(id: id, title: manifest.title, icon: manifest.icon, color: manifest.color,
                                showsCount: manifest.showsCountFlag, count: count, approval: undecided.isEmpty ? "approved" : "pending",
-                               capabilities: manifest.capabilities.rows(newTokens: store.wasDecided(id) ? undecided : []),
+                               capabilities: manifest.capabilities.rows(newTokens: store.wasDecided(id) ? undecided : [], takesPasswords: takesPasswords(dashboard)),
                                pendingTokens: undecided.sorted(), decided: store.wasDecided(id), host: manifest.host)
     }
 
@@ -763,14 +786,22 @@ package final class DashboardsAPI {
         if let value = request.value, value.count > DashboardClickRequest.maxValueLength {
             return RemoteDashboardClick(error: "the text is longer than \(DashboardClickRequest.maxValueLength) characters")
         }
+        if request.secret != nil, request.value != nil { return RemoteDashboardClick(error: "a click carries a text or a password, not both") }
+        if let secret = request.secret, secret.count > DashboardSecrets.maxLength {
+            return RemoteDashboardClick(error: "the password is longer than \(DashboardSecrets.maxLength) characters")
+        }
         if case .viewer(_, let name, let client) = placement(request.id) {
             // The host runs the handler, renders again and logs the view. Nothing runs or is saved here.
             guard relay, let client else { return RemoteDashboardClick(error: Self.unreachable(name)) }
-            do { return try await client.dashboardClick(id: request.id, handler: request.handler, value: request.value) } catch {
+            do { return try await client.dashboardClick(id: request.id, handler: request.handler, value: request.value, secret: request.secret) } catch {
                 return RemoteDashboardClick(error: Self.isUnreachable(error) ? Self.unreachable(name) : error.localizedDescription)
             }
         }
         let clicked: DashboardRuntime.Clicked
+        let scope = DashboardSecrets.scope(id: request.id, session: session)
+        // The text stays here. The script gets a handle id, and the handle leaves with the click, used or not.
+        let handle = request.secret.map { secrets.mint($0, scope: scope) }
+        defer { if let handle { _ = secrets.take(handle, scope: scope) } }
         do {
             if await usesClass(dashboard) {
                 // A tap on a view of a closed instance has nothing to run: the next view starts the instance again.
@@ -779,7 +810,7 @@ package final class DashboardsAPI {
                 }
                 // A handler may change state without `cx.notify()`, so a view kept from an earlier check is no longer current.
                 fresh[InstanceKey(id: request.id, session: session)] = nil
-                clicked = try await instance.click(handler: request.handler, value: request.value)
+                clicked = try await instance.click(handler: request.handler, value: request.value, secret: handle)
             } else {
                 let key = InstanceKey(id: request.id, session: session)
                 guard clickGates[key] == nil else { return RemoteDashboardClick(error: "answer the question this dashboard asked first") }
@@ -793,7 +824,7 @@ package final class DashboardsAPI {
                     if clickGates[key] === gate { clickGates[key] = nil }
                 }
                 clicked = try await DashboardRuntime.click(script: dashboard.script, data: store.data(request.id), allowed: store.allowed(request.id),
-                                                           host: runtimeHost(gate: gate), handler: request.handler, value: request.value)
+                                                           host: runtimeHost(gate: gate, scope: scope), handler: request.handler, value: request.value, secret: handle)
             }
         } catch {
             return RemoteDashboardClick(error: error.localizedDescription)
@@ -957,7 +988,7 @@ package final class DashboardsAPI {
             discard(key)
         }
         if let task = opening[key] { return try await task.value }
-        let instance = DashboardInstance(script: dashboard.script, allowed: allowed, host: runtimeHost(),
+        let instance = DashboardInstance(script: dashboard.script, allowed: allowed, host: runtimeHost(scope: DashboardSecrets.scope(id: key.id, session: key.session)),
                                          stepDeadline: stepDeadline, minTimerMilliseconds: minTimerMilliseconds)
         instance.onChange { [weak self] in
             Task { @MainActor in self?.instanceChanged(key) }
@@ -1052,6 +1083,7 @@ package final class DashboardsAPI {
         fresh[key] = nil
         // A click waiting on a question resolves it false and finishes.
         clickGates[key]?.close()
+        secrets.discard(scope: DashboardSecrets.scope(id: key.id, session: key.session))
     }
 
     /// The dashboard was closed in this session. Its instance stops, with its timers and async work.
