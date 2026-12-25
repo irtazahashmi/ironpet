@@ -2,6 +2,7 @@
 //! `docs/protocol.md`. Run it once with `--pair <link>` (or `IRONPET_PAIR_LINK`); later starts use the stored pairing.
 
 mod actions_view;
+mod app_icons;
 mod assets;
 mod backdrop;
 mod automations_view;

@@ -1039,6 +1039,11 @@ package final class RemoteServer {
             let refresh = Self.query(request)["refresh"]?.first == "1"
             return await self.composioCall(context) { try await $0.status(refresh: refresh) }
         }
+        router.get("/v1/composio/catalog") { [self] _, context in await self.composioCall(context) { try $0.catalog() } }
+        router.get("/v1/composio/search") { [self] request, context in
+            let query = Self.query(request)["q"]?.first ?? ""
+            return await self.composioCall(context) { try $0.search(query) }
+        }
         router.post("/v1/composio/sign-in") { [self] _, context in await self.composioCall(context) { try await $0.signIn() } }
         router.put("/v1/composio/key") { [self] request, context in
             let body = try await Self.object(request, context)

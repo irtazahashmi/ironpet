@@ -84,8 +84,10 @@ final class PhoneComposioModel {
     /// Opens Composio's page where the user approves the app. The list reloads when the person comes back to the app.
     func connect(_ slug: String) async {
         do {
-            let url = try await account.connect(slug)
-            await UIApplication.shared.open(url)
+            switch try await account.connect(slug) {
+            case .connected: await account.refreshApps()
+            case .link(let url): await UIApplication.shared.open(url)
+            }
         } catch {
             self.error = error.localizedDescription
         }

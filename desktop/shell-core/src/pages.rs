@@ -2,7 +2,7 @@
 //! and the models of their pages in one value, so the screen can hand a copy to a background task. `Client` is the real host.
 
 use crate::client::{host_message, Client};
-use crate::connections::{ConnectionsModel, Status};
+use crate::connections::{Catalog, CatalogApp, ConnectAnswer, ConnectionsModel, Status};
 use crate::data_actions::{DataModel, ExportFile, VoiceTest};
 use crate::devices::{Device, DevicesModel};
 use crate::pet_records::{PetRecord, PetRecordsModel};
@@ -28,7 +28,12 @@ pub trait PagesHost {
     fn composio(&self, refresh: bool) -> Result<Status, String>;
     fn composio_key(&self, key: &str) -> Result<Status, String>;
     fn composio_sign_out(&self) -> Result<Status, String>;
-    fn composio_connect(&self, slug: &str) -> Result<String, String>;
+    /// Lists the app first. The answer is the page to approve it on, or that it is connected already.
+    fn composio_connect(&self, slug: &str) -> Result<ConnectAnswer, String>;
+    /// The picked apps by category. The host compiles the catalogue in, so this needs no account.
+    fn composio_catalog(&self) -> Result<Catalog, String>;
+    /// Up to 50 apps of the whole catalogue whose name or slug matches `query`.
+    fn composio_search(&self, query: &str) -> Result<Vec<CatalogApp>, String>;
     /// Starts the browser sign-in and answers the page to open.
     fn composio_sign_in(&self) -> Result<String, String> {
         Err("Signing in with the browser is not available on this host.".into())
@@ -228,8 +233,14 @@ impl PagesHost for Client {
     fn composio_sign_out(&self) -> Result<Status, String> {
         Client::composio_sign_out(self).map_err(|e| host_message(&e))
     }
-    fn composio_connect(&self, slug: &str) -> Result<String, String> {
+    fn composio_connect(&self, slug: &str) -> Result<ConnectAnswer, String> {
         Client::composio_connect(self, slug).map_err(|e| host_message(&e))
+    }
+    fn composio_catalog(&self) -> Result<Catalog, String> {
+        Client::composio_catalog(self).map_err(|e| host_message(&e))
+    }
+    fn composio_search(&self, query: &str) -> Result<Vec<CatalogApp>, String> {
+        Client::composio_search(self, query).map_err(|e| host_message(&e))
     }
     fn composio_sign_in(&self) -> Result<String, String> {
         Client::composio_sign_in(self).map_err(|e| host_message(&e))
@@ -483,7 +494,10 @@ impl PagesModel {
             SettingsTab::Permissions | SettingsTab::Shortcuts => {}
             SettingsTab::Prompts => self.prompts.load(host),
             SettingsTab::WritingStyle => self.writing.load(host),
-            SettingsTab::Connections => self.connections.load(host, false),
+            SettingsTab::Connections => {
+                self.connections.load(host, false);
+                self.connections.load_catalog(host);
+            }
             SettingsTab::Usage => self.usage.load(host),
             SettingsTab::Devices => {
                 self.devices.load(host);
@@ -540,6 +554,9 @@ pub(crate) mod fake {
         pub prompts: RefCell<Vec<Prompt>>,
         pub rules: RefCell<Vec<Rule>>,
         pub composio: RefCell<Status>,
+        pub catalog: RefCell<Catalog>,
+        /// Every app a search can find, picked or not.
+        pub catalog_search: RefCell<Vec<CatalogApp>>,
         pub usage: RefCell<Usage>,
         pub calls: RefCell<Vec<String>>,
         pub fail: RefCell<Option<String>>,
@@ -563,6 +580,8 @@ pub(crate) mod fake {
                 prompts: RefCell::new(Vec::new()),
                 rules: RefCell::new(Vec::new()),
                 composio: RefCell::new(Status::default()),
+                catalog: RefCell::new(Catalog::default()),
+                catalog_search: RefCell::new(Vec::new()),
                 usage: RefCell::new(Usage::default()),
                 calls: RefCell::new(Vec::new()),
                 fail: RefCell::new(None),
@@ -718,9 +737,21 @@ pub(crate) mod fake {
             self.composio.borrow_mut().state = "signing_in".into();
             Ok("https://auth.composio.dev/authorize?client_id=c".into())
         }
-        fn composio_connect(&self, slug: &str) -> Result<String, String> {
+        fn composio_connect(&self, slug: &str) -> Result<ConnectAnswer, String> {
             self.check(format!("composio_connect {slug}"))?;
-            Ok(format!("https://connect.example.com/{slug}"))
+            if self.composio.borrow().apps.iter().any(|a| a.slug == slug && a.connected) {
+                return Ok(ConnectAnswer { url: None, connected: true });
+            }
+            Ok(ConnectAnswer { url: Some(format!("https://connect.example.com/{slug}")), connected: false })
+        }
+        fn composio_catalog(&self) -> Result<Catalog, String> {
+            self.check("composio_catalog".into())?;
+            Ok(self.catalog.borrow().clone())
+        }
+        fn composio_search(&self, query: &str) -> Result<Vec<CatalogApp>, String> {
+            self.check(format!("composio_search {query}"))?;
+            let needle = query.to_lowercase();
+            Ok(self.catalog_search.borrow().iter().filter(|a| a.name.to_lowercase().contains(&needle)).cloned().collect())
         }
         fn composio_disconnect(&self, slug: &str) -> Result<Status, String> {
             self.check(format!("composio_disconnect {slug}"))?;

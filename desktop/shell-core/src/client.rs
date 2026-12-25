@@ -977,17 +977,33 @@ impl Client {
             .ok_or_else(|| ClientError::Decode("the host sent no address".into()))
     }
 
-    /// `POST /v1/composio/apps/:slug/connect`: the address where the person approves the connection.
-    pub fn composio_connect(&self, slug: &str) -> Result<String, ClientError> {
-        let answer: serde_json::Value = self.post(
+    /// `POST /v1/composio/apps/:slug/connect`: the address where the person approves the connection, or `connected` when Composio already
+    /// has an active account for the app.
+    pub fn composio_connect(&self, slug: &str) -> Result<crate::connections::ConnectAnswer, ClientError> {
+        let answer: crate::connections::ConnectAnswer = self.post(
             &format!("/v1/composio/apps/{}/connect", path_segment(slug)),
             json!({}),
         )?;
-        answer
-            .get("url")
-            .and_then(|v| v.as_str())
-            .map(str::to_string)
-            .ok_or_else(|| ClientError::Decode("the host sent no address".into()))
+        if answer.url.is_none() && !answer.connected {
+            return Err(ClientError::Decode("the host sent no address".into()));
+        }
+        Ok(answer)
+    }
+
+    /// `GET /v1/composio/catalog`: the picked apps by category.
+    pub fn composio_catalog(&self) -> Result<crate::connections::Catalog, ClientError> {
+        self.get("/v1/composio/catalog")
+    }
+
+    /// `GET /v1/composio/search?q=`: up to 50 apps of the whole catalogue that match, best first.
+    pub fn composio_search(&self, query: &str) -> Result<Vec<crate::connections::CatalogApp>, ClientError> {
+        #[derive(serde::Deserialize)]
+        struct Found {
+            #[serde(default)]
+            apps: Vec<crate::connections::CatalogApp>,
+        }
+        let found: Found = self.get(&format!("/v1/composio/search?q={}", path_segment(query)))?;
+        Ok(found.apps)
     }
 
     pub fn composio_disconnect(
@@ -1600,6 +1616,28 @@ mod tests {
     }
 
     #[test]
+    fn the_composio_catalog_search_and_connect_routes_decode_the_hosts_answers() {
+        let fake = serve(vec![
+            (200, r#"{"categories":[{"name":"Design","apps":[{"slug":"figma","name":"Figma","description":"Read files.","category":"Design","sign_in":"browser","mark":null}]}],"total":2580}"#),
+            (200, r#"{"apps":[{"slug":"acuity","name":"Acuity Scheduling","description":null,"category":null,"sign_in":"own_app","mark":"Needs your own OAuth app"}]}"#),
+            (200, r#"{"connected":true}"#),
+            (200, r#"{"url":"https://connect.example.com/x"}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let catalog = client.composio_catalog().unwrap();
+        assert_eq!(catalog.total, 2580);
+        assert_eq!(catalog.categories[0].apps[0].slug, "figma");
+        let found = client.composio_search("acuity scheduling & more").unwrap();
+        assert_eq!(found[0].sign_in, "own_app");
+        let done = client.composio_connect("figma").unwrap();
+        assert!(done.connected && done.url.is_none());
+        assert_eq!(client.composio_connect("figma").unwrap().url.as_deref(), Some("https://connect.example.com/x"));
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "GET /v1/composio/catalog HTTP/1.1");
+        assert_eq!(seen[1].line, "GET /v1/composio/search?q=acuity%20scheduling%20%26%20more HTTP/1.1");
+    }
+
+    #[test]
     fn the_composio_sign_in_posts_and_answers_the_page_to_open() {
         let fake = serve(vec![
             (200, r#"{"url":"https://auth.composio.dev/authorize?state=s"}"#),
@@ -1703,8 +1741,8 @@ mod tests {
         );
         assert!(client.put_voice_key("sk-1").unwrap());
         assert_eq!(
-            client.composio_connect("slack").unwrap(),
-            "https://connect.example.com/slack"
+            client.composio_connect("slack").unwrap().url.as_deref(),
+            Some("https://connect.example.com/slack")
         );
         client.delete_writing_rule("r1").unwrap();
         let seen = fake.seen.lock().unwrap();

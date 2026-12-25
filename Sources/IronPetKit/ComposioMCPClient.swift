@@ -13,13 +13,33 @@ public struct ComposioApp: Codable, Equatable, Identifiable, Sendable {
     public var connectURL: URL?
     /// The connected account Composio reports for the app, such as an email, when it returns one.
     public var account: String?
+    /// Every active account of the app. An app can have several, and Disconnect removes each by its id.
+    public var accounts: [Account]
 
-    public init(slug: String, name: String, connected: Bool, connectURL: URL? = nil, account: String? = nil) {
+    public struct Account: Codable, Equatable, Identifiable, Sendable {
+        public var id: String
+        /// The email or name Composio shows for the account, or nil when it reports none.
+        public var label: String?
+        public init(id: String, label: String? = nil) { self.id = id; self.label = label }
+    }
+
+    public init(slug: String, name: String, connected: Bool, connectURL: URL? = nil, account: String? = nil, accounts: [Account] = []) {
         self.account = account
         self.slug = slug
         self.name = name
         self.connected = connected
         self.connectURL = connectURL
+        self.accounts = accounts
+    }
+
+    private enum CodingKeys: String, CodingKey { case slug, name, connected, connectURL, account, accounts }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(slug: try values.decode(String.self, forKey: .slug), name: try values.decode(String.self, forKey: .name),
+                  connected: try values.decode(Bool.self, forKey: .connected), connectURL: try values.decodeIfPresent(URL.self, forKey: .connectURL),
+                  account: try values.decodeIfPresent(String.self, forKey: .account),
+                  accounts: try values.decodeIfPresent([Account].self, forKey: .accounts) ?? [])
     }
 }
 
@@ -70,6 +90,27 @@ public struct ComposioMCPClient: Sendable {
         ("jira", "Jira"), ("asana", "Asana"), ("discord", "Discord"),
     ]
 
+    /// The error in the text of a tool answer that was not marked as an error, such as `{"error":"..."}` or `{"successful":false}`.
+    /// Composio documents no remove answer, so any answer without one counts as done.
+    public static func failure(in text: String) -> String? {
+        guard let data = text.data(using: .utf8), var object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+        while object["error"] == nil, object["successful"] == nil, let inner = object["data"] as? [String: Any] { object = inner }
+        if let message = object["error"] as? String, !message.isEmpty { return message }
+        if let nested = (object["error"] as? [String: Any])?["message"] as? String { return nested }
+        if object["successful"] as? Bool == false { return "Composio could not remove the connection." }
+        return nil
+    }
+
+    /// The `toolkits` argument of `COMPOSIO_MANAGE_CONNECTIONS`. The tool takes objects, `additionalProperties` is false, and "add" is
+    /// the default action and always creates a new sign-in link, so every call names its action.
+    public static func toolkits(_ slugs: [String], action: String, accountID: String? = nil) -> [[String: Any]] {
+        slugs.map { slug in
+            var item: [String: Any] = ["name": slug, "action": action]
+            if let accountID { item["account_id"] = accountID }
+            return item
+        }
+    }
+
     /// What `COMPOSIO_MANAGE_CONNECTIONS` said: one row per requested app, in the order asked, and the account label when the
     /// answer names one.
     public struct Connections: Equatable, Sendable {
@@ -86,8 +127,10 @@ public struct ComposioMCPClient: Sendable {
         let unreadable = Failure(message: "IronPet could not read which apps are connected. Press Refresh to try again.")
         guard let data = text.data(using: .utf8), let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw unreadable }
         var root = object
-        while root["results"] == nil, let inner = root["data"] as? [String: Any] { root = inner }
+        while root["results"] == nil, root["toolkit"] == nil, let inner = root["data"] as? [String: Any] { root = inner }
         var byName: [String: [String: Any]] = [:]
+        // A list answer for one app can be the entry itself, `{"toolkit":"gmail","status":"active","accounts":[...]}`.
+        if root["results"] == nil, let name = root["toolkit"] as? String { byName[name.lowercased()] = root; root["results"] = [String: Any]() }
         if let dictionary = root["results"] as? [String: Any] {
             for (key, value) in dictionary { if let entry = value as? [String: Any] { byName[(entry["toolkit"] as? String ?? key).lowercased()] = entry } }
         } else if let list = root["results"] as? [[String: Any]] {
@@ -104,7 +147,9 @@ public struct ComposioMCPClient: Sendable {
             guard let entry = byName[app.slug] else { return ComposioApp(slug: app.slug, name: app.name, connected: false) }
             let link = ["redirect_url", "redirectUrl", "connect_url"].compactMap { entry[$0] as? String }.compactMap(URL.init(string:)).first
             let connected = isConnected(entry, hasLink: link != nil)
-            return ComposioApp(slug: app.slug, name: app.name, connected: connected, connectURL: connected ? nil : link, account: connected ? label(of: entry) : nil)
+            let accounts = connected ? activeAccounts(in: entry) : []
+            return ComposioApp(slug: app.slug, name: app.name, connected: connected, connectURL: connected ? nil : link,
+                               account: connected ? label(of: entry) : nil, accounts: accounts)
         }
         return Connections(apps: apps, account: userLabel(of: root))
     }
@@ -113,9 +158,20 @@ public struct ComposioMCPClient: Sendable {
         if let flag = (entry["has_active_connection"] ?? entry["connected"] ?? entry["is_connected"]) as? Bool { return flag }
         let accounts = (entry["connected_accounts"] ?? entry["accounts"]) as? [[String: Any]]
         if let accounts, accounts.contains(where: { isActive($0["status"]) }) { return true }
+        // `status:"initiated"` with `accounts:[]` is an app with no connection. An empty list never counts as connected.
+        if let accounts, accounts.isEmpty { return false }
         if let status = (entry["status"] ?? entry["connection_status"]) as? String { return isActive(status) }
         if let account = entry["connected_account"] as? [String: Any] { return account["status"] == nil || isActive(account["status"]) }
         return !hasLink && accounts == nil
+    }
+
+    /// The active accounts of a list entry, each with its id and the email under `user_info`.
+    private static func activeAccounts(in entry: [String: Any]) -> [ComposioApp.Account] {
+        let list = (entry["connected_accounts"] ?? entry["accounts"]) as? [[String: Any]] ?? []
+        return list.compactMap { account in
+            guard isActive(account["status"]), let id = (account["id"] ?? account["account_id"]) as? String else { return nil }
+            return ComposioApp.Account(id: id, label: label(of: account))
+        }
     }
 
     private static func isActive(_ status: Any?) -> Bool {
@@ -135,8 +191,11 @@ public struct ComposioMCPClient: Sendable {
     /// The account name or email in an entry: `current_user_info`, `user`, `account` or a connected account.
     private static func label(of object: [String: Any]) -> String? {
         var holders: [[String: Any]] = [object]
-        for key in ["current_user_info", "user", "account", "connected_account"] { if let inner = object[key] as? [String: Any] { holders.append(inner) } }
-        if let first = (object["connected_accounts"] as? [[String: Any]])?.first { holders.append(first) }
+        for key in ["current_user_info", "user", "account", "connected_account", "user_info"] { if let inner = object[key] as? [String: Any] { holders.append(inner) } }
+        if let first = ((object["connected_accounts"] ?? object["accounts"]) as? [[String: Any]])?.first(where: { isActive($0["status"]) }) {
+            holders.append(first)
+            if let info = first["user_info"] as? [String: Any] { holders.append(info) }
+        }
         for holder in holders {
             for key in ["email", "account_email", "displayName", "display_name", "alias", "word_id", "user_email"] {
                 if let value = (holder[key] as? String)?.trimmingCharacters(in: .whitespaces), !value.isEmpty { return value }
