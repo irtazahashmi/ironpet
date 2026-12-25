@@ -31,8 +31,8 @@ pub fn set(backend: Backend, requested: Vec<&'static str>, bound: HashMap<&'stat
     with(|s| *s = Status { backend: Some(backend), requested, bound });
 }
 
-/// The line to show next to a shortcut that has no registration on this desktop. `None` is the chat hotkey.
-pub fn note(shortcut: Option<Shortcut>) -> Option<&'static str> {
+/// The line to show next to a shortcut that has no registration on this desktop.
+pub fn note(shortcut: Shortcut) -> Option<&'static str> {
     let id = shortcut_backend::portal_id(shortcut);
     with(|s| {
         let backend = s.backend?;
@@ -45,7 +45,7 @@ pub fn note(shortcut: Option<Shortcut>) -> Option<&'static str> {
 }
 
 /// The trigger the portal bound for a shortcut, which can differ from the one typed in Settings.
-pub fn bound_text(shortcut: Option<Shortcut>) -> Option<String> {
+pub fn bound_text(shortcut: Shortcut) -> Option<String> {
     let id = shortcut_backend::portal_id(shortcut);
     with(|s| s.bound.get(id).cloned())
 }
@@ -58,19 +58,23 @@ mod tests {
     fn a_shortcut_without_a_registration_shows_the_note_and_a_bound_one_shows_its_trigger() {
         // One test, because the record is shared by the whole process.
         set(Backend::Unavailable, vec![], HashMap::new());
-        assert_eq!(note(None), Some(shortcut_backend::UNAVAILABLE_NOTE));
+        assert_eq!(note(Shortcut::OpenChat), Some(shortcut_backend::UNAVAILABLE_NOTE));
 
         let mut bound = HashMap::new();
         bound.insert("chat", "Ctrl+Alt+Space".to_string());
+        bound.insert("dictation", "Ctrl+Shift+D".to_string());
         set(Backend::Portal, vec!["chat", "voice"], bound);
-        assert_eq!(note(None), None);
-        assert_eq!(bound_text(None).as_deref(), Some("Ctrl+Alt+Space"));
+        assert_eq!(note(Shortcut::OpenChat), None);
+        assert_eq!(bound_text(Shortcut::OpenChat).as_deref(), Some("Ctrl+Alt+Space"));
+        // The desktop bound another trigger than the one typed, and the row shows it.
+        assert_eq!(bound_text(Shortcut::Dictation).as_deref(), Some("Ctrl+Shift+D"));
+        assert_eq!(note(Shortcut::Dictation), None);
         // Asked for and refused by the portal.
-        assert_eq!(note(Some(Shortcut::Voice)), Some(shortcut_backend::UNAVAILABLE_NOTE));
+        assert_eq!(note(Shortcut::Voice), Some(shortcut_backend::UNAVAILABLE_NOTE));
         // Never asked for, because it is off.
-        assert_eq!(note(Some(Shortcut::Meeting)), None);
+        assert_eq!(note(Shortcut::Meeting), None);
 
         set(Backend::X11Grab, vec![], HashMap::new());
-        assert_eq!(note(Some(Shortcut::Voice)), None);
+        assert_eq!(note(Shortcut::Voice), None);
     }
 }

@@ -479,8 +479,8 @@ impl PagesModel {
                     self.screen_extras = host.screen_extras().unwrap_or_default();
                 }
             }
-            // Read from the system, not the host.
-            SettingsTab::Permissions => {}
+            // Read from the system, or from the desktop app's own settings, not the host.
+            SettingsTab::Permissions | SettingsTab::Shortcuts => {}
             SettingsTab::Prompts => self.prompts.load(host),
             SettingsTab::WritingStyle => self.writing.load(host),
             SettingsTab::Connections => self.connections.load(host, false),

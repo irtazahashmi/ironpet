@@ -18,7 +18,7 @@ use ironpet_shell_core::setup::{SettingsModel, SettingsTab};
 use ironpet_shell_core::theme::ThemeChoice;
 
 use crate::state::AppState;
-use crate::text_input::{InputEvent, TextInput};
+use crate::text_input::TextInput;
 use crate::ui;
 
 /// A text field that shows a value the host holds. It takes the value again only when the host's value changed, so what the person is
@@ -108,8 +108,6 @@ impl gpui::EventEmitter<OpenScreen> for SettingsView {}
 pub struct SettingsView {
     state: Entity<AppState>,
     model: SettingsModel,
-    /// The hotkey field.
-    hotkey: Entity<TextInput>,
     tab: SettingsTab,
     /// The models of the tabs that read the host's settings, and the calls waiting to change them. One runs at a time, so a call
     /// always starts from the answer of the one before.
@@ -151,6 +149,8 @@ pub struct SettingsView {
     shortcut_error: Option<(ironpet_shell_core::shortcuts::Shortcut, String)>,
     /// The shortcut whose field is open to type a new combination.
     shortcut_editing: Option<ironpet_shell_core::shortcuts::Shortcut>,
+    /// Reset all was pressed once on the Keyboard shortcuts page and waits for its answer.
+    shortcuts_reset_confirm: bool,
     pair_mac_open: bool,
     pair_code_open: bool,
     /// The stored voice whose name is being typed, and whether Forget all voices was pressed once.
@@ -211,6 +211,7 @@ struct PageInputs {
     remote_custom: Entity<TextInput>,
     pair_code: Entity<TextInput>,
     rule_pattern: Entity<TextInput>,
+    shortcut_chat: Synced,
     shortcut_voice: Synced,
     shortcut_dictation: Synced,
     shortcut_spoken: Synced,
@@ -266,9 +267,7 @@ impl SettingsView {
             None => (String::new(), None),
         };
         let model = SettingsModel::new(host, hotkey.as_deref());
-        let hotkey_input = Self::hotkey_input(model.hotkey(), cx);
         let mut view = Self {
-            hotkey: hotkey_input,
             state,
             model,
             tab: SettingsTab::default(),
@@ -299,6 +298,7 @@ impl SettingsView {
             custom_address: false,
             shortcut_error: None,
             shortcut_editing: None,
+            shortcuts_reset_confirm: false,
             pair_mac_open: false,
             pair_code_open: false,
             voice_renaming: None,
@@ -315,6 +315,7 @@ impl SettingsView {
             was_active: false,
             now: None,
         };
+        view.sync_shortcut_inputs(cx);
         view.run(cx, |model, client| model.load(client));
         view.load_tab(cx);
         view
@@ -328,11 +329,9 @@ impl SettingsView {
         pages: PagesModel,
         cx: &mut Context<Self>,
     ) -> Self {
-        let hotkey = Self::hotkey_input(model.hotkey(), cx);
         let thumb = crate::previews::sample_sheet().frames(&ironpet_shell_core::atlas::AtlasRow::idle()).and_then(|f| f.first().cloned());
         let records: Vec<String> = pages.pets.records().iter().map(|r| r.id.clone()).collect();
         let mut view = Self {
-            hotkey,
             state,
             model,
             tab: SettingsTab::default(),
@@ -363,6 +362,7 @@ impl SettingsView {
             custom_address: false,
             shortcut_error: None,
             shortcut_editing: None,
+            shortcuts_reset_confirm: false,
             pair_mac_open: false,
             pair_code_open: false,
             voice_renaming: None,
@@ -442,24 +442,24 @@ impl SettingsView {
         self.usage_hover = hover;
     }
 
+    /// Previews only: the Keyboard shortcuts page with one changed row, one turned off and one that Windows probably uses.
+    #[cfg(feature = "previews")]
+    pub fn preview_shortcuts(&mut self, cx: &mut Context<Self>) {
+        use ironpet_shell_core::shortcuts::{self, Shortcut};
+        let mut sample = ironpet_shell_core::desktop_settings::DesktopSettings::default();
+        let _ = shortcuts::set(&mut sample, Shortcut::Voice, "Ctrl+Alt+K");
+        let _ = shortcuts::set(&mut sample, Shortcut::Spoken, "");
+        let _ = shortcuts::set(&mut sample, Shortcut::Dictation, "Alt+F4");
+        for shortcut in Shortcut::ALL {
+            let text = shortcut.text(&sample);
+            self.shortcut_input_mut(shortcut).sync(&text, false, cx);
+        }
+    }
+
     /// Opens the question of a destructive button, for previews.
     #[cfg(feature = "previews")]
     pub fn preview_confirm(&mut self, action: ironpet_shell_core::data_actions::Action) {
         self.confirm.press(action);
-    }
-
-    /// The hotkey field, filled with the saved combination. Enter saves it.
-    fn hotkey_input(saved: &str, cx: &mut Context<Self>) -> Entity<TextInput> {
-        let input = cx.new(|cx| {
-            let mut input = TextInput::new("Ctrl+Alt+Space", cx);
-            input.set_text(saved, cx);
-            input
-        });
-        cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
-            InputEvent::Submit => this.save_hotkey(cx),
-        })
-        .detach();
-        input
     }
 
     /// The host may have changed while another screen was open, so the lists are read again when Settings is shown.
@@ -512,6 +512,12 @@ impl SettingsView {
         self.local_error = None;
         self.confirm_delete = None;
         self.confirm.cancel();
+        self.shortcut_editing = None;
+        self.shortcut_error = None;
+        self.shortcuts_reset_confirm = false;
+        if tab == SettingsTab::Shortcuts {
+            self.sync_shortcut_inputs(cx);
+        }
         self.load_tab(cx);
         cx.notify();
     }
@@ -819,24 +825,11 @@ impl SettingsView {
             cx.notify();
         });
     }
-
-    fn save_hotkey(&mut self, cx: &mut Context<Self>) {
-        let Some(setup) = self.state.read(cx).setup.clone() else {
-            return;
-        };
-        let draft = self.hotkey.read(cx).text().to_string();
-        if self.model.set_hotkey(&draft, &setup.settings).is_ok() {
-            let text = self.model.hotkey().to_string();
-            self.state
-                .update(cx, |state, _| state.pending_hotkey = Some(text));
-        }
-        cx.notify();
-    }
 }
 
 impl Focusable for SettingsView {
     fn focus_handle(&self, cx: &gpui::App) -> FocusHandle {
-        self.hotkey.read(cx).focus_handle(cx)
+        self.inputs.shortcut_chat.input.read(cx).focus_handle(cx)
     }
 }
 
@@ -984,6 +977,8 @@ mod tests {
 
     use super::*;
     use crate::state::Setup;
+    use ironpet_shell_core::shortcuts::{self, Shortcut};
+    use pages::shortcut_chip_text;
 
     /// A host that answers the setup calls and records each request line.
     fn host() -> (String, Arc<Mutex<Vec<String>>>) {
@@ -1091,8 +1086,10 @@ mod tests {
             .any(|l| l == "PATCH /v1/chat/options HTTP/1.1"));
     }
 
-    #[gpui::test]
-    fn a_typed_hotkey_is_saved_and_handed_to_the_app(cx: &mut TestAppContext) {
+    /// A settings view on a temporary store, opened on the Keyboard shortcuts tab.
+    fn shortcuts_view(
+        cx: &mut TestAppContext,
+    ) -> (gpui::WindowHandle<SettingsView>, Entity<AppState>, Arc<SettingsStore>, tempfile::TempDir) {
         let (url, _seen) = host();
         let dir = tempfile::tempdir().unwrap();
         let store = Arc::new(SettingsStore::new(dir.path().join("s.json")));
@@ -1107,25 +1104,152 @@ mod tests {
             state
         });
         let window = cx.add_window(|_, cx| SettingsView::new(state.clone(), cx));
+        window.update(cx, |v, _, cx| v.open_tab(SettingsTab::Shortcuts, cx)).unwrap();
+        (window, state, store, dir)
+    }
+
+    fn type_shortcut(window: &gpui::WindowHandle<SettingsView>, cx: &mut TestAppContext, shortcut: Shortcut, text: &str) {
         window
             .update(cx, |v, _, cx| {
-                v.hotkey.update(cx, |i, cx| i.set_text("Ctrl+Shift+J", cx));
-                v.save_hotkey(cx);
+                let input = v.shortcut_input(shortcut).input.clone();
+                input.update(cx, |i, cx| i.set_text(text, cx));
+                v.save_shortcut(shortcut, cx);
             })
             .unwrap();
+    }
+
+    #[gpui::test]
+    fn the_shortcuts_page_renders_every_row_without_panicking(cx: &mut TestAppContext) {
+        let (url, _seen) = host();
+        let dir = tempfile::tempdir().unwrap();
+        let store = Arc::new(SettingsStore::new(dir.path().join("s.json")));
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| {
+            let mut state = AppState::new(commands);
+            state.setup = Some(Setup { client: Arc::new(Client::new(&url, Some("t".into()))), settings: store.clone(), host_name: "PC".into() });
+            state
+        });
+        let (view, vcx) = cx.add_window_view(|_, cx| SettingsView::new(state.clone(), cx));
+        view.update_in(vcx, |v, _, cx| v.open_tab(SettingsTab::Shortcuts, cx));
+        vcx.run_until_parked();
+        // One row changed, one off and one with a system warning, then the question of Reset all.
+        let mut settings = store.load();
+        shortcuts::set(&mut settings, Shortcut::Voice, "Ctrl+Alt+K").unwrap();
+        shortcuts::set(&mut settings, Shortcut::Spoken, "").unwrap();
+        shortcuts::set(&mut settings, Shortcut::Dictation, "Alt+F4").unwrap();
+        store.save(&settings).unwrap();
+        view.update_in(vcx, |v, _, cx| {
+            v.sync_shortcut_inputs(cx);
+            v.shortcuts_reset_confirm = true;
+            v.shortcut_editing = Some(Shortcut::Meeting);
+        });
+        vcx.run_until_parked();
+        vcx.update(|window, _| window.refresh());
+        vcx.run_until_parked();
+        assert_eq!(view.read_with(vcx, |v, _| v.tab), SettingsTab::Shortcuts);
+    }
+
+    #[gpui::test]
+    fn a_typed_shortcut_is_saved_and_handed_to_the_app(cx: &mut TestAppContext) {
+        let (window, state, store, _dir) = shortcuts_view(cx);
+        type_shortcut(&window, cx, Shortcut::Voice, "Ctrl+Alt+K");
+        assert_eq!(store.load().voice_hotkey.as_deref(), Some("Ctrl+Alt+K"));
+        assert!(state.update(cx, |s, _| std::mem::take(&mut s.shortcuts_changed)));
+        window
+            .update(cx, |v, _, _| {
+                assert_eq!(v.shortcut_input(Shortcut::Voice).last, "Ctrl+Alt+K");
+                // A changed value is what makes the row show Reset.
+                assert_ne!(v.shortcut_input(Shortcut::Voice).last, Shortcut::Voice.default_text());
+                assert!(v.shortcut_error.is_none() && v.shortcut_editing.is_none());
+            })
+            .unwrap();
+
+        // Open chat is a row like the others.
+        type_shortcut(&window, cx, Shortcut::OpenChat, "Ctrl+Shift+J");
         assert_eq!(store.load().hotkey.as_deref(), Some("Ctrl+Shift+J"));
-        let pending = state.update(cx, |s, _| s.pending_hotkey.take());
-        assert_eq!(pending.as_deref(), Some("Ctrl+Shift+J"));
+        assert!(state.update(cx, |s, _| std::mem::take(&mut s.shortcuts_changed)));
 
         // Text that is not a hotkey is refused and nothing is handed on.
+        type_shortcut(&window, cx, Shortcut::OpenChat, "J");
+        assert!(state.update(cx, |s, _| !s.shortcuts_changed));
+        assert_eq!(store.load().hotkey.as_deref(), Some("Ctrl+Shift+J"));
+    }
+
+    #[gpui::test]
+    fn a_combination_in_use_is_refused_under_the_row_and_nothing_is_saved(cx: &mut TestAppContext) {
+        let (window, state, store, _dir) = shortcuts_view(cx);
+        type_shortcut(&window, cx, Shortcut::Dictation, "Ctrl+Alt+Space");
+        assert_eq!(store.load().dictation_hotkey, None);
+        assert!(state.update(cx, |s, _| !s.shortcuts_changed));
+        let error = window.update(cx, |v, _, _| v.shortcut_error.clone()).unwrap();
+        assert_eq!(error, Some((Shortcut::Dictation, "Ctrl+Alt+Space is already used by Open chat.".to_string())));
+    }
+
+    #[gpui::test]
+    fn escape_closes_the_field_and_puts_the_old_combination_back(cx: &mut TestAppContext) {
+        let (window, _state, store, _dir) = shortcuts_view(cx);
         window
             .update(cx, |v, _, cx| {
-                v.hotkey.update(cx, |i, cx| i.set_text("J", cx));
-                v.save_hotkey(cx);
+                v.shortcut_editing = Some(Shortcut::Voice);
+                let input = v.shortcut_input(Shortcut::Voice).input.clone();
+                input.update(cx, |i, cx| i.set_text("Ctrl+Alt+Q", cx));
+                v.cancel_shortcut_edit(cx);
+                assert_eq!(v.shortcut_editing, None);
+                assert_eq!(input.read(cx).text(), Shortcut::Voice.default_text());
             })
             .unwrap();
-        assert!(state.update(cx, |s, _| s.pending_hotkey.take()).is_none());
-        assert_eq!(store.load().hotkey.as_deref(), Some("Ctrl+Shift+J"));
+        assert_eq!(store.load().voice_hotkey, None);
+    }
+
+    #[gpui::test]
+    fn off_and_reset_change_the_saved_value_and_reset_all_waits_for_its_answer(cx: &mut TestAppContext) {
+        let (window, state, store, _dir) = shortcuts_view(cx);
+        // Off: the saved text is empty, the row shows Off and no registration is asked for it.
+        type_shortcut(&window, cx, Shortcut::OpenChat, "");
+        assert_eq!(store.load().hotkey.as_deref(), Some(""));
+        window.update(cx, |v, _, _| assert_eq!(shortcut_chip_text(&v.shortcut_input(Shortcut::OpenChat).last, None), "Off")).unwrap();
+
+        window.update(cx, |v, _, cx| v.reset_shortcut(Shortcut::OpenChat, cx)).unwrap();
+        assert_eq!(store.load().hotkey, None);
+        window.update(cx, |v, _, _| assert_eq!(v.shortcut_input(Shortcut::OpenChat).last, Shortcut::OpenChat.default_text())).unwrap();
+
+        type_shortcut(&window, cx, Shortcut::Voice, "Ctrl+Alt+K");
+        type_shortcut(&window, cx, Shortcut::Meeting, "Ctrl+Alt+R");
+        state.update(cx, |s, _| s.shortcuts_changed = false);
+        // The first press of Reset all only asks. Nothing is reset until the answer.
+        window.update(cx, |v, _, cx| {
+            v.shortcuts_reset_confirm = true;
+            cx.notify();
+        })
+        .unwrap();
+        assert_eq!(store.load().voice_hotkey.as_deref(), Some("Ctrl+Alt+K"));
+        assert!(state.update(cx, |s, _| !s.shortcuts_changed));
+        window.update(cx, |v, _, cx| v.reset_all_shortcuts(cx)).unwrap();
+        let saved = store.load();
+        for shortcut in Shortcut::ALL {
+            assert_eq!(shortcut.saved(&saved), None, "{shortcut:?}");
+        }
+        assert!(state.update(cx, |s, _| s.shortcuts_changed));
+        window.update(cx, |v, _, _| assert!(!v.shortcuts_reset_confirm)).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_change_link_of_another_page_opens_the_keyboard_shortcuts_tab(cx: &mut TestAppContext) {
+        let (window, _state, _store, _dir) = shortcuts_view(cx);
+        for tab in [SettingsTab::General, SettingsTab::Voice, SettingsTab::Meetings] {
+            window.update(cx, |v, _, cx| v.open_tab(tab, cx)).unwrap();
+            assert_eq!(window.update(cx, |v, _, _| v.tab).unwrap(), tab);
+            // The link's handler.
+            window.update(cx, |v, _, cx| v.open_tab(SettingsTab::Shortcuts, cx)).unwrap();
+            assert_eq!(window.update(cx, |v, _, _| v.tab).unwrap(), SettingsTab::Shortcuts);
+        }
+    }
+
+    #[test]
+    fn a_bound_trigger_replaces_the_typed_keys_and_an_off_shortcut_says_off() {
+        assert_eq!(shortcut_chip_text("Ctrl+Alt+V", Some("Ctrl+Shift+V".into())), "Ctrl+Shift+V");
+        assert_eq!(shortcut_chip_text("Ctrl+Alt+V", None), if cfg!(target_os = "macos") { "\u{2303}\u{2325}V" } else { "Ctrl+Alt+V" });
+        assert_eq!(shortcut_chip_text("", Some("Ctrl+Shift+V".into())), "Off");
     }
 
     /// A host that answers the settings routes and records each request line with its body.

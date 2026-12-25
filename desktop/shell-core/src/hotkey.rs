@@ -87,14 +87,16 @@ impl Hotkey {
     }
 }
 
-/// The hotkey from a setting, or the default and a message when the setting does not parse.
-pub fn hotkey_from_setting(setting: Option<&str>) -> (Hotkey, Option<String>) {
+/// The hotkey from a setting: the default when there is none, no hotkey when the text is empty (off), and the default with a message
+/// when the text does not parse.
+pub fn hotkey_from_setting(setting: Option<&str>) -> (Option<Hotkey>, Option<String>) {
     match setting {
-        None => (Hotkey::default_hotkey(), None),
+        None => (Some(Hotkey::default_hotkey()), None),
+        Some(text) if text.trim().is_empty() => (None, None),
         Some(text) => match Hotkey::parse(text) {
-            Ok(hotkey) => (hotkey, None),
+            Ok(hotkey) => (Some(hotkey), None),
             Err(e) => (
-                Hotkey::default_hotkey(),
+                Some(Hotkey::default_hotkey()),
                 Some(format!("{e}. Using {DEFAULT_HOTKEY}.")),
             ),
         },
@@ -195,15 +197,19 @@ mod tests {
     #[test]
     fn a_bad_setting_falls_back_to_the_default_with_a_message() {
         let (h, note) = hotkey_from_setting(None);
-        assert_eq!(h, Hotkey::default_hotkey());
+        assert_eq!(h, Some(Hotkey::default_hotkey()));
         assert_eq!(note, None);
 
         let (h, note) = hotkey_from_setting(Some("Ctrl+Shift+J"));
-        assert_eq!(h.code, "KeyJ");
+        assert_eq!(h.unwrap().code, "KeyJ");
         assert_eq!(note, None);
 
+        // An empty setting is off, with no message.
+        assert_eq!(hotkey_from_setting(Some("")), (None, None));
+        assert_eq!(hotkey_from_setting(Some("  ")), (None, None));
+
         let (h, note) = hotkey_from_setting(Some("nonsense"));
-        assert_eq!(h, Hotkey::default_hotkey());
+        assert_eq!(h, Some(Hotkey::default_hotkey()));
         assert_eq!(
             note.as_deref(),
             Some("the hotkey names an unknown key, nonsense. Using Ctrl+Alt+Space.")

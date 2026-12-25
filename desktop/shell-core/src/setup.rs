@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::client::Client;
 use crate::connections::ConnectionsModel;
 use crate::desktop_settings::SettingsStore;
-use crate::hotkey::{Hotkey, DEFAULT_HOTKEY};
+use crate::hotkey::DEFAULT_HOTKEY;
 use crate::models::{AgentChoice, AgentOptions, PetChoice, RuntimeOffer};
 use crate::onboarding_agent::{AgentModels, BuiltinState, ModelChoice};
 use crate::onboarding_steps::{AboutYou, ScreenChoices, VoiceChoice};
@@ -1008,6 +1008,7 @@ impl OnboardingModel {
 pub enum SettingsTab {
     #[default]
     General,
+    Shortcuts,
     Permissions,
     Memory,
     Inbox,
@@ -1024,8 +1025,9 @@ pub enum SettingsTab {
 }
 
 impl SettingsTab {
-    pub const ALL: [SettingsTab; 14] = [
+    pub const ALL: [SettingsTab; 15] = [
         Self::General,
+        Self::Shortcuts,
         Self::Permissions,
         Self::Memory,
         Self::Inbox,
@@ -1044,6 +1046,7 @@ impl SettingsTab {
     pub fn label(self) -> &'static str {
         match self {
             Self::General => "General",
+            Self::Shortcuts => "Keyboard shortcuts",
             Self::Permissions => "Permissions",
             Self::Memory => "Memory",
             Self::Inbox => "Inbox",
@@ -1064,6 +1067,7 @@ impl SettingsTab {
     pub fn icon(self) -> &'static str {
         match self {
             Self::General => "icons/settings.svg",
+            Self::Shortcuts => "icons/keyboard.svg",
             Self::Permissions => "icons/shield-check.svg",
             Self::Memory => "icons/memory.svg",
             Self::Inbox => "icons/tray.svg",
@@ -1167,19 +1171,20 @@ impl SettingsModel {
         }
     }
 
-    /// Saves a hotkey the person typed. Text that does not parse is refused and the old hotkey stays.
+    /// Saves the Open chat hotkey the person typed, through the same check as the Keyboard shortcuts page: text that does not parse,
+    /// or that another shortcut uses, is refused and the old hotkey stays. Empty turns it off.
     pub fn set_hotkey(&mut self, text: &str, store: &SettingsStore) -> Result<(), String> {
-        match Hotkey::parse(text) {
-            Ok(_) => {
-                let text = text.trim().to_string();
-                store.update(|s| s.hotkey = Some(text.clone()));
-                self.hotkey = text;
+        let mut settings = store.load();
+        match crate::shortcuts::set(&mut settings, crate::shortcuts::Shortcut::OpenChat, text) {
+            Ok(()) => {
+                let saved = settings.hotkey.clone();
+                store.update(|s| s.hotkey = saved);
+                self.hotkey = text.trim().to_string();
                 self.error = None;
                 self.notice = Some("Hotkey saved.".into());
                 Ok(())
             }
-            Err(e) => {
-                let message = e.to_string();
+            Err(message) => {
                 self.error = Some(message.clone());
                 Err(message)
             }
@@ -1586,6 +1591,9 @@ mod tests {
         assert!(model.error().unwrap().contains("needs Ctrl"));
         assert_eq!(model.hotkey(), "Ctrl+Shift+P");
         assert_eq!(store.load().hotkey.as_deref(), Some("Ctrl+Shift+P"));
+        // Another shortcut's combination is refused with its name, as on the Keyboard shortcuts page.
+        assert_eq!(model.set_hotkey("Ctrl+Alt+V", &store), Err("Ctrl+Alt+V is already used by Voice note.".into()));
+        assert_eq!(store.load().hotkey.as_deref(), Some("Ctrl+Shift+P"));
     }
 
     #[test]
@@ -1614,7 +1622,7 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "General", "Permissions", "Memory", "Inbox", "Prompts", "Writing style", "Automations", "Integrations", "Connections",
+                "General", "Keyboard shortcuts", "Permissions", "Memory", "Inbox", "Prompts", "Writing style", "Automations", "Integrations", "Connections",
                 "Voice", "Meetings", "Usage", "Screen", "Devices"
             ]
         );

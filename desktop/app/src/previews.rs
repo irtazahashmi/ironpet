@@ -1498,6 +1498,8 @@ enum PanelCase {
 #[derive(Clone, Copy)]
 enum PagesCase {
     Standard,
+    /// The Keyboard shortcuts page with a changed row, an Off row and a system warning.
+    Shortcuts,
     /// Windows with the microphone off, for Voice and Permissions.
     MicDenied,
     /// A prompt whose default changed under the person's edit is open.
@@ -1555,7 +1557,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 100] = [
+const SHOTS: [Shot; 101] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1931,6 +1933,19 @@ const SHOTS: [Shot; 100] = [
         open_tools: &[],
         settings_tab: SettingsTab::Meetings,
         pages: PagesCase::MeetingsBottom,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-shortcuts",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Shortcuts,
+        pages: PagesCase::Shortcuts,
         panel: PanelCase::None,
     },
     Shot {
@@ -2801,6 +2816,7 @@ fn open_shot(
                 }
                 view.preview_now(ironpet_shell_core::inbox::epoch("2026-12-14T07:43:00Z").unwrap_or(0));
                 match case_pages {
+                    PagesCase::Shortcuts => view.preview_shortcuts(cx),
                     PagesCase::MicDenied => {
                         use ironpet_shell_core::permissions::{Kind, Status};
                         view.preview_permissions(Kind::Windows, Status::NotAllowed);

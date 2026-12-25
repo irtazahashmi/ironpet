@@ -11,7 +11,7 @@ use ironpet_shell_core::hotkey::Hotkey;
 use ironpet_shell_core::shortcut_backend::{bound_display, choose, from_portal_id, portal_id, portal_trigger, Backend, Session};
 use ironpet_shell_core::shortcuts::{Press, Shortcut};
 
-use super::{name_of, Pressed};
+use super::Pressed;
 use crate::shortcut_status;
 
 pub struct Portal {
@@ -21,7 +21,7 @@ pub struct Portal {
 
 impl Portal {
     /// Starts the portal thread and returns at once. The answer of the portal reaches Settings through `shortcut_status`.
-    pub fn start(requests: Vec<(Option<Shortcut>, Hotkey)>) -> Self {
+    pub fn start(requests: Vec<(Shortcut, Hotkey)>) -> Self {
         let (tx, presses) = channel();
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let spawned = std::thread::Builder::new().name("ironpet-portal".into()).spawn(move || {
@@ -63,7 +63,7 @@ impl Drop for Portal {
 }
 
 async fn run(
-    requests: Vec<(Option<Shortcut>, Hotkey)>,
+    requests: Vec<(Shortcut, Hotkey)>,
     ids: Vec<&'static str>,
     tx: Sender<Pressed>,
     mut stopped: tokio::sync::oneshot::Receiver<()>,
@@ -77,7 +77,7 @@ async fn run(
         .iter()
         .map(|(shortcut, hotkey)| {
             let trigger = portal_trigger(hotkey);
-            NewShortcut::new(portal_id(*shortcut), name_of(*shortcut)).preferred_trigger(trigger.as_deref())
+            NewShortcut::new(portal_id(*shortcut), shortcut.title()).preferred_trigger(trigger.as_deref())
         })
         .collect();
     let bound = proxy.bind_shortcuts(&session, &shortcuts, None, Default::default()).await?.response()?;
@@ -103,9 +103,9 @@ async fn run(
 
 fn send(tx: &Sender<Pressed>, id: &str, down: bool) {
     let pressed = match from_portal_id(id) {
-        Some(None) if down => Pressed::Chat,
-        Some(Some(shortcut)) => Pressed::Voice(Press { shortcut, down }),
-        _ => return,
+        Some(Shortcut::OpenChat) if down => Pressed::Chat,
+        Some(Shortcut::OpenChat) | None => return,
+        Some(shortcut) => Pressed::Voice(Press { shortcut, down }),
     };
     let _ = tx.send(pressed);
 }

@@ -145,14 +145,12 @@ fn main() {
                     }
                     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]
                     {
-                        let chat = poll_state.update(cx, |s, _| s.pending_hotkey.take());
                         let shortcuts = poll_state.update(cx, |s, _| std::mem::take(&mut s.shortcuts_changed));
-                        if chat.is_some() || shortcuts {
+                        if shortcuts {
                             // The old registrations are released first, so a small change of the same combination is not refused.
                             drop(hotkey.take());
                             let settings = poll_settings_of(&poll_state);
-                            let chat = chat.or(settings.hotkey.clone());
-                            hotkey = hotkey::GlobalHotkey::register(chat.as_deref(), &settings);
+                            hotkey = hotkey::GlobalHotkey::register(None, &settings);
                         }
                     }
                     #[cfg(any(windows, target_os = "macos", target_os = "linux"))]

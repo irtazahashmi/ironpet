@@ -15,11 +15,11 @@ The Windows app shows your pet on the desktop and opens a main window with the c
 - **Chat.** Click the message field and type. A blinking caret shows where the text goes, and the field takes the arrow keys, Home and End, selection with Shift, Ctrl+A, Ctrl+C, Ctrl+X, Ctrl+V and input methods. The new-task and hotkey fields work the same way. Press Enter to send. Chat starts the agent CLI you picked (`claude`, `codex` or `pi`) through an adapter that comes in the zip. The adapter runs on Node 22 or later when it is on your PATH, and otherwise on Node.js, which ironpet downloads for you. The host tries every `node` on the PATH in order and uses the first that is Node 22 or newer. When none is, the chat (and the sign-in step of the first start) says so and shows an Install Node.js button with the download size, 38 MB (94 MB once unpacked). Press it and the host downloads `node-v24.22.1-win-x64.zip` from nodejs.org, checks it against the published SHA-256, keeps only `node.exe` in its runtime folder, and sends your waiting message again. When the host asks the app to slow down, the status line says so and the app retries after the wait the host named. The reply appears as the agent writes it. Escape stops the running turn.
 - **Tasks.** It lists the tasks in the host's inbox, each with its due date and labels. Type a title in the field and press Enter to add a task. Done marks a task done and Delete removes it. Both leave the list, and the host and every other device see the change.
 - **Automations.** It lists each automation with its schedule, whether it is active or paused, its last run and its next run. Pause stops an automation and Resume starts it again. An automation that waits for your approval shows no button, because you approve it on the host.
-- **Settings.** Pick the agent and the pet, change the global hotkey, and see which host the app is paired with. Unpair makes the host forget this device and deletes the stored pairing. The app then needs a new pairing link.
+- **Settings.** Pick the agent and the pet, and see which host the app is paired with. Unpair makes the host forget this device and deletes the stored pairing. The app then needs a new pairing link.
 - **Permissions.** Settings > Permissions lists Microphone and Notifications. Microphone shows Allowed, Not allowed or Unknown, read from the Windows privacy setting for desktop apps. Each row has an Open Windows Settings button that opens the matching Windows page. Notifications shows no state, because Windows does not report it to the app. While the microphone is not allowed, Settings > Voice shows "Microphone: not allowed" with a link to this page. The app reads the setting again when you open the page and when you come back to the window.
 - **The first start.** Before the sidebar appears, the app lists the agent CLIs the host found on its PATH, with the state of each: found, needs sign-in, or signed in. Pick one, follow the sign-in steps for your system, then pick a pet. The screens do not come back once you finish them.
 - **Notifications.** When the pet shows a bubble on the host, the app shows a Windows notification with the same title and text, and clicking it opens the chat. When an automation needs your approval, the notification says so and clicking it opens Automations in the main window. On Windows the notification names PowerShell as its source until the installer ships. On a Mac the notification appears but a click does not open a window.
-- **The global hotkey.** Press `Ctrl+Alt+Space` in any app to open the main window on Chat and focus it. If the window is open, the hotkey brings it to the front. Change the combination under Settings, or with `--hotkey` as below.
+- **The global hotkey.** Press `Ctrl+Alt+Space` in any app to open the main window on Chat and focus it. If the window is open, the hotkey brings it to the front. Change it under Settings > Keyboard shortcuts, or with `--hotkey` as below.
 
 The pet's sprite sheet comes from the host, so the pet you chose on your Mac or in the host's settings is the one you see.
 
@@ -45,13 +45,15 @@ The app only connects to a host on the same PC (`127.0.0.1`, `[::1]` or `localho
 
 ## Change the hotkey
 
-Type the combination under Settings and press Enter, or pass it with `--hotkey`, or set `IRONPET_HOTKEY`. The flag and the variable win over the saved setting:
+Open Settings > Keyboard shortcuts, click the chip of Open chat, type the combination and press Enter, or pass it with `--hotkey`, or set `IRONPET_HOTKEY`. The flag and the variable win over the saved setting:
 
 ```
 ironpet.exe --hotkey "Ctrl+Shift+J"
 ```
 
 Write modifiers and one key joined by `+`. The modifiers are `Ctrl`, `Alt`, `Shift` and `Win`. The key is a letter, a digit, `F1` to `F24`, or `Space`, `Enter`, `Tab`, `Esc`, `Backspace`, `Delete`, `Home`, `End`, `PageUp`, `PageDown` or an arrow (`Up`, `Down`, `Left`, `Right`). Case does not matter. A combination needs at least one modifier, so the hotkey never takes a plain key away from other apps.
+
+Settings > Keyboard shortcuts lists every shortcut, grouped by where it works: Anywhere, While listening, Chat and Text fields. It changes the five global shortcuts (Open chat, Voice note, Dictation, Spoken message and Start or stop a meeting). Each row has a button that turns it off, and a Reset button that puts back its default once you changed it. Reset all, at the end of Anywhere, asks first and then puts back every default. The app refuses a combination another shortcut already uses, such as `Ctrl+C`, and names that shortcut. For a combination Windows or your desktop probably uses, such as `Win+L` or `Alt+F4`, it saves the shortcut and shows a warning. The keys inside the app's windows (Esc, Enter and the text field keys) are listed there and cannot be changed. Settings > General, Voice and Meetings show the current keys and link to this page.
 
 If the text does not parse, the app says why on its error output and uses `Ctrl+Alt+Space`. If another app already holds the combination, the app starts without a hotkey and says so. Pick a different one.
 

@@ -79,27 +79,20 @@ pub fn unavailable_note(backend: Backend, bound: bool) -> Option<&'static str> {
     }
 }
 
-/// The id the portal knows a shortcut by.
-pub fn portal_id(shortcut: Option<Shortcut>) -> &'static str {
+/// The id the portal knows a shortcut by. These ids stay as they are, or binds the desktop already holds would be lost.
+pub fn portal_id(shortcut: Shortcut) -> &'static str {
     match shortcut {
-        None => "chat",
-        Some(Shortcut::Voice) => "voice",
-        Some(Shortcut::Dictation) => "dictation",
-        Some(Shortcut::Spoken) => "spoken",
-        Some(Shortcut::Meeting) => "meeting",
+        Shortcut::OpenChat => "chat",
+        Shortcut::Voice => "voice",
+        Shortcut::Dictation => "dictation",
+        Shortcut::Spoken => "spoken",
+        Shortcut::Meeting => "meeting",
     }
 }
 
-/// The shortcut a portal id names. `Some(None)` is the chat hotkey, and `None` is an id this app did not register.
-pub fn from_portal_id(id: &str) -> Option<Option<Shortcut>> {
-    match id {
-        "chat" => Some(None),
-        "voice" => Some(Some(Shortcut::Voice)),
-        "dictation" => Some(Some(Shortcut::Dictation)),
-        "spoken" => Some(Some(Shortcut::Spoken)),
-        "meeting" => Some(Some(Shortcut::Meeting)),
-        _ => None,
-    }
+/// The shortcut a portal id names, or `None` for an id this app did not register.
+pub fn from_portal_id(id: &str) -> Option<Shortcut> {
+    Shortcut::ALL.into_iter().find(|s| portal_id(*s) == id)
 }
 
 /// The combination as the portal's preferred trigger: modifiers in capitals, then the XKB name of the key, joined with `+`
@@ -236,9 +229,9 @@ mod tests {
 
     #[test]
     fn portal_ids_round_trip_for_every_shortcut() {
-        assert_eq!(from_portal_id(portal_id(None)), Some(None));
+        assert_eq!(portal_id(Shortcut::OpenChat), "chat");
         for shortcut in Shortcut::ALL {
-            assert_eq!(from_portal_id(portal_id(Some(shortcut))), Some(Some(shortcut)));
+            assert_eq!(from_portal_id(portal_id(shortcut)), Some(shortcut));
         }
         assert_eq!(from_portal_id("other"), None);
     }

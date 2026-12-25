@@ -31,7 +31,7 @@ The tray needs a session D-Bus and a desktop that shows StatusNotifierItem icons
 
 ## Global shortcuts
 
-The Open chat hotkey (Ctrl+Alt+Space by default) and the shortcuts of Settings > Voice and Meetings work from any app. How they register depends on the session type, which the app reads from `XDG_SESSION_TYPE` (`WAYLAND_DISPLAY` and `DISPLAY` when that is unset).
+The five shortcuts of Settings > Keyboard shortcuts (Open chat, which is Ctrl+Alt+Space by default, Voice note, Dictation, Spoken message and Start or stop a meeting) work from any app. You change a shortcut, turn it off, reset it to its default, or reset all five at once on that page, and the app refuses a combination another shortcut already uses. How they register depends on the session type, which the app reads from `XDG_SESSION_TYPE` (`WAYLAND_DISPLAY` and `DISPLAY` when that is unset).
 
 | Session | How the shortcuts register |
 |---|---|
@@ -41,6 +41,6 @@ The Open chat hotkey (Ctrl+Alt+Space by default) and the shortcuts of Settings >
 
 On Wayland the desktop owns the binding. It may show a dialog the first time, and the person may pick another key than the one in Settings. Settings shows the trigger the desktop actually bound. Wayland does not let a program grab keys itself, and a grab through XWayland would only see keys while an XWayland window has the focus, so the app never uses it there.
 
-Where the portal is missing, or the desktop refuses the bind, Settings > General and Settings > Voice say "This shortcut is not available on this desktop" next to each shortcut. The rest of the app works, and you open the chat from the pet.
+Where the portal is missing, or the desktop refuses the bind, Settings > Keyboard shortcuts says "This shortcut is not available on this desktop" under each shortcut. The rest of the app works, and you open the chat from the pet.
 
 Dictation types into other apps with `xdotool` on X11. On Wayland the text stays on the clipboard, because no program can type into another there.

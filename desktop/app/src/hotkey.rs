@@ -39,20 +39,16 @@ pub enum Pressed {
     Voice(Press),
 }
 
-/// Every combination to register: `None` is the chat hotkey, the rest are the shortcuts of the Voice and Meetings pages that are on.
-/// A bad chat setting uses the default and says so on stderr.
-fn requests(chat: Option<&str>, settings: &DesktopSettings) -> Vec<(Option<Shortcut>, Hotkey)> {
-    let (hotkey, note) = hotkey_from_setting(chat);
+/// Every combination to register: the chat hotkey from `chat`, else from the settings, then the other shortcuts that are on. An empty
+/// chat setting is off and registers nothing. A bad chat setting uses the default and says so on stderr.
+fn requests(chat: Option<&str>, settings: &DesktopSettings) -> Vec<(Shortcut, Hotkey)> {
+    let (hotkey, note) = hotkey_from_setting(chat.or(settings.hotkey.as_deref()));
     if let Some(note) = note {
         eprintln!("ironpet: {note}");
     }
-    let mut out = vec![(None, hotkey)];
-    out.extend(Shortcut::ALL.into_iter().filter_map(|s| s.hotkey(settings).map(|h| (Some(s), h))));
+    let mut out: Vec<(Shortcut, Hotkey)> = hotkey.map(|h| (Shortcut::OpenChat, h)).into_iter().collect();
+    out.extend(Shortcut::ALL.into_iter().filter(|s| *s != Shortcut::OpenChat).filter_map(|s| s.hotkey(settings).map(|h| (s, h))));
     out
-}
-
-fn name_of(shortcut: Option<Shortcut>) -> &'static str {
-    shortcut.map_or("the hotkey", Shortcut::title)
 }
 
 /// Keeps the registrations alive. Dropping it releases every combination. One registration holds the chat hotkey and the shortcuts of
@@ -73,7 +69,7 @@ enum Inner {
 }
 
 impl GlobalHotkey {
-    /// Registers the chat hotkey from `chat` and the Voice page's shortcuts from the settings. A bad setting uses the default, and a
+    /// Registers the chat hotkey from `chat` (else the settings) and the other shortcuts from the settings. A bad setting uses the default, and a
     /// combination another app already holds leaves that one without a hotkey. Both are said on stderr.
     pub fn register(chat: Option<&str>, settings: &DesktopSettings) -> Option<Self> {
         let requests = requests(chat, settings);
@@ -129,14 +125,14 @@ struct Grab {
 }
 
 impl Grab {
-    fn register(requests: Vec<(Option<Shortcut>, Hotkey)>) -> Option<Self> {
+    fn register(requests: Vec<(Shortcut, Hotkey)>) -> Option<Self> {
         let manager = GlobalHotKeyManager::new().map_err(|e| eprintln!("ironpet: no global hotkey: {e}")).ok()?;
         let mut me = Self { _manager: manager, chat: None, shortcuts: Vec::new() };
         for (shortcut, hotkey) in requests {
-            if let Some(id) = me.add(&hotkey, name_of(shortcut)) {
+            if let Some(id) = me.add(&hotkey, shortcut.title()) {
                 match shortcut {
-                    None => me.chat = Some(id),
-                    Some(shortcut) => me.shortcuts.push((id, shortcut)),
+                    Shortcut::OpenChat => me.chat = Some(id),
+                    _ => me.shortcuts.push((id, shortcut)),
                 }
             }
         }
@@ -167,5 +163,35 @@ impl Grab {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shortcuts(requests: &[(Shortcut, Hotkey)]) -> Vec<Shortcut> {
+        requests.iter().map(|(s, _)| *s).collect()
+    }
+
+    #[test]
+    fn the_defaults_register_the_chat_and_three_shortcuts_but_not_the_meeting() {
+        let requests = requests(None, &DesktopSettings::default());
+        assert_eq!(shortcuts(&requests), [Shortcut::OpenChat, Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken]);
+    }
+
+    #[test]
+    fn open_chat_off_registers_no_chat_entry() {
+        let settings = DesktopSettings { hotkey: Some(String::new()), ..DesktopSettings::default() };
+        assert_eq!(shortcuts(&requests(None, &settings)), [Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken]);
+    }
+
+    #[test]
+    fn the_flag_wins_over_the_saved_chat_setting_and_a_bad_one_uses_the_default() {
+        let settings = DesktopSettings { hotkey: Some("Ctrl+Alt+K".into()), ..DesktopSettings::default() };
+        let chat = |requests: Vec<(Shortcut, Hotkey)>| requests.into_iter().find(|(s, _)| *s == Shortcut::OpenChat).map(|(_, h)| h);
+        assert_eq!(chat(requests(Some("Ctrl+Alt+J"), &settings)), Hotkey::parse("Ctrl+Alt+J").ok());
+        assert_eq!(chat(requests(None, &settings)), Hotkey::parse("Ctrl+Alt+K").ok());
+        assert_eq!(chat(requests(Some("nonsense"), &settings)), Some(Hotkey::default_hotkey()));
     }
 }
