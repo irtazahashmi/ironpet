@@ -44,13 +44,27 @@ struct DashboardDetailView: View {
 
     @Environment(\.terminalChannelFactory) private var terminalChannel
 
-    private var dashboard: RemoteDashboard? { list.dashboards.first { $0.id == model.id } ?? model.view?.dashboard }
+    private var dashboard: RemoteDashboard? { Self.shownDashboard(list: list, model: model) }
+
+    /// The dashboard the page, the title and the Capabilities sheet read. The list row wins, except when the list is the phone's synced
+    /// copy (no approval state in it) and the host answered this page: then the host's own view is the one that knows what is pending.
+    static func shownDashboard(list: DashboardsModel, model: DashboardViewModel) -> RemoteDashboard? {
+        if list.showsLocal, !model.showsLocal, let live = model.view?.dashboard { return live }
+        return list.dashboards.first { $0.id == model.id } ?? model.view?.dashboard
+    }
+
+    /// The approval card shows for a pending dashboard the host answered. A saved copy never shows it.
+    static func showsApprovalCard(list: DashboardsModel, model: DashboardViewModel) -> Bool {
+        guard let dashboard = shownDashboard(list: list, model: model) else { return false }
+        return dashboard.approval == "pending" && !model.showsLocal
+    }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                if let dashboard, dashboard.approval == "pending", !model.showsLocal {
-                    DashboardApprovalCard(list: list, dashboard: dashboard, reachable: model.network.failingSince == nil)
+                if let dashboard, Self.showsApprovalCard(list: list, model: model) {
+                    DashboardApprovalCard(list: list, dashboard: dashboard, reachable: model.network.failingSince == nil,
+                                          onDecided: { await model.reload() })
                 }
                 if let notice = model.hostNotice {
                     DashboardOfflineLine(updated: model.view?.updated, hostNotice: notice)
@@ -150,16 +164,17 @@ struct DashboardApprovalCard: View {
     let list: DashboardsModel
     let dashboard: RemoteDashboard
     let reachable: Bool
+    /// Runs after Approve or Deny returned, so the page reads the host's new state.
+    var onDecided: () async -> Void = {}
     @State private var deciding = false
 
-    private var isEdit: Bool { dashboard.decided && dashboard.capabilities.contains(where: \.isNew) }
+    private var copy: DashboardApprovalCopy { DashboardApprovalCopy(dashboard, decidedBefore: dashboard.decided) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label(isEdit ? "Allow more for \"\(dashboard.title)\"?" : "Add \"\(dashboard.title)\"?", systemImage: SharedSymbols.approval)
+            Label(copy.title, systemImage: SharedSymbols.approval)
                 .font(.headline).foregroundStyle(.orange).accessibilityIdentifier("dashboard-approval-title")
-            Text(isEdit ? "The code changed and it now asks for more. The other capabilities were approved before."
-                 : "It runs only what you allow here. Until you approve, none of it runs.")
+            Text(copy.intro)
                 .font(.footnote).foregroundStyle(.secondary)
             ForEach(dashboard.capabilities) { capability in
                 VStack(alignment: .leading, spacing: 2) {
@@ -172,15 +187,14 @@ struct DashboardApprovalCard: View {
                 .accessibilityElement(children: .combine)
             }
             if dashboard.canDecide && reachable {
+                Text(copy.denyLine).font(.caption).foregroundStyle(.secondary)
                 HStack {
-                    Button(role: .cancel) { decide { await list.deny(dashboard) } } label: { Text("Deny").frame(maxWidth: .infinity) }
+                    Button(role: .cancel) { decide { await list.deny(dashboard); await onDecided() } } label: { Text("Deny").frame(maxWidth: .infinity) }
                         .buttonStyle(.bordered).accessibilityIdentifier("dashboard-deny")
-                    Button { decide { await list.approve(dashboard) } } label: { Text("Approve").frame(maxWidth: .infinity) }
+                    Button { decide { await list.approve(dashboard); await onDecided() } } label: { Text("Approve").frame(maxWidth: .infinity) }
                         .buttonStyle(.borderedProminent).accessibilityIdentifier("dashboard-approve")
                 }
                 .disabled(deciding)
-                Text(isEdit ? "Deny keeps what you approved before. The new capabilities stay off." : "Deny adds the dashboard with none of these.")
-                    .font(.caption).foregroundStyle(.secondary)
             } else {
                 Label(reachable ? "This Mac does not send the list to decide on. Update ironpet on the Mac, or approve there."
                       : "Your Mac is not reachable. Approve it here once the Mac is back, or on the Mac.", systemImage: "wifi.slash")

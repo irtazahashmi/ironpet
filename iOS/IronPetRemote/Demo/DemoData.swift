@@ -328,11 +328,15 @@ enum DemoData {
 
     static let dashboard = RemoteDashboard(id: "demo-dash-release", title: "Release 2.4", icon: "shippingbox", color: "indigo", showsCount: true, count: 1)
 
-    /// A dashboard that asks to run one command, so the demo shows the approval card.
+    /// A dashboard that asks for three capabilities, so the demo shows the approval card the Mac's sheet shows.
     static let pendingDashboard = RemoteDashboard(
-        id: "demo-dash-focus", title: "Agent focus", icon: "scope", color: "teal", approval: "pending",
-        capabilities: [RemoteDashboardCapability(kind: "run", title: "Run commands", detail: "herdr-app do agent.focus. Runs as you, without a shell.")],
-        pendingTokens: ["run:herdr-app do agent.focus"], decided: false)
+        id: "demo-dash-focus", title: "Vault", icon: "lock.shield", color: "teal", approval: "pending",
+        capabilities: [
+            RemoteDashboardCapability(kind: "run", title: "Run commands", detail: "vault status, vault list, vault sync. Runs as you, without a shell."),
+            RemoteDashboardCapability(kind: "terminal", title: "Open terminals", detail: "vault shell. Opens an interactive terminal that runs as you, without a shell."),
+            RemoteDashboardCapability(kind: "prompt", title: "Prompt the pet", detail: "Buttons can send the pet a message. Each one shows in Chat as sent by the dashboard."),
+        ],
+        pendingTokens: ["prompt", "run:vault list", "run:vault status", "run:vault sync", "terminal:vault shell"], decided: false)
 
     /// A checklist row that opens on tap, swipes to Done and counts its taps in the caption. The UI test reads the count.
     private static func row(_ id: String, _ text: String, badge: String, symbol: String, taps: [String: Int], tooltip: DashboardNode? = nil) -> DashboardNode {

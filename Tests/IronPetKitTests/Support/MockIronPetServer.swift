@@ -53,6 +53,7 @@ final class MockIronPetServer: @unchecked Sendable {
     private var _agents: [RemoteAgent] = MockIronPetServer.sampleAgents
     private var _alerts: [RemoteAlert] = MockIronPetServer.sampleAlerts
     private var _dashboardViews: [String: RemoteDashboardView] = [:]
+    private var _dashboardList: [RemoteDashboard] = []
     private var _onDashboardClick: ((String) -> Void)?
     private var _today: [String: RemoteToday] = ["brief": MockIronPetServer.sampleBrief, "recap": MockIronPetServer.sampleRecap]
     private var _assetData: [String: Data] = [:]
@@ -172,6 +173,8 @@ final class MockIronPetServer: @unchecked Sendable {
     var pet: RemotePet { get { lock.lock(); defer { lock.unlock() }; return _pet } set { lock.lock(); _pet = newValue; lock.unlock() } }
     var bubbles: [RemoteBubble] { get { lock.lock(); defer { lock.unlock() }; return _bubbles } set { lock.lock(); _bubbles = newValue; lock.unlock() } }
     var agents: [RemoteAgent] { get { lock.lock(); defer { lock.unlock() }; return _agents } set { lock.lock(); _agents = newValue; lock.unlock() } }
+    /// What `GET /v1/dashboards` answers: the rows of the list, which a live Mac sends with their approval state.
+    var dashboardList: [RemoteDashboard] { get { lock.lock(); defer { lock.unlock() }; return _dashboardList } set { lock.lock(); _dashboardList = newValue; lock.unlock() } }
     /// What `GET /v1/dashboards/:id/view` answers, by dashboard id. An id with no entry gets 404. Change it, then `publish` `dashboards.changed`.
     var dashboardViews: [String: RemoteDashboardView] { get { lock.lock(); defer { lock.unlock() }; return _dashboardViews } set { lock.lock(); _dashboardViews = newValue; lock.unlock() } }
     /// Runs when a `click` request arrives, before the answer. A test publishes `dashboards.changed` from it, as the Mac does for a handler that writes data.
@@ -481,6 +484,7 @@ final class MockIronPetServer: @unchecked Sendable {
             respond(connection, 200, Data("{}".utf8))
             publish(RemoteEvent.agentsChanged)
         case ("agents", 4) where post && parts[3] == "ask": respond(connection, 200, Data(#"{"outcome":"sent"}"#.utf8))
+        case ("dashboards", 2) where get: respond(connection, 200, DashboardListResponse(dashboards: dashboardList))
         case ("dashboards", 4) where get && parts[3] == "view":
             guard let view = dashboardViews[parts[2]] else { fail(connection, 404, "not_found", "no dashboard"); return true }
             respond(connection, 200, view)
