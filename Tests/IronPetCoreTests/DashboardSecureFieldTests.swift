@@ -118,6 +118,9 @@ final class DashboardSecureFieldTests: XCTestCase {
     }
 
     func testCatReturnsTheTextThroughTheRealHost() async throws {
+        #if os(Windows)
+        throw XCTSkip("the real host runs /usr/bin/env cat, which Windows does not have")
+        #endif
         let spawner = POSIXProcessSpawner()
         let host = DashboardRuntime.Host.system(spawner: spawner, read: { _ in [] }, write: { _, _ in nil })
         let secrets = DashboardSecrets()
