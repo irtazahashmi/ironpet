@@ -21,7 +21,7 @@ pub struct Portal {
 
 impl Portal {
     /// Starts the portal thread and returns at once. The answer of the portal reaches Settings through `shortcut_status`.
-    pub fn start(requests: Vec<(Option<Shortcut>, Hotkey)>) -> Self {
+    pub fn start(requests: Vec<(Shortcut, Hotkey)>) -> Self {
         let (tx, presses) = channel();
         let (stop, stopped) = tokio::sync::oneshot::channel();
         let spawned = std::thread::Builder::new().name("ironpet-portal".into()).spawn(move || {
@@ -63,7 +63,7 @@ impl Drop for Portal {
 }
 
 async fn run(
-    requests: Vec<(Option<Shortcut>, Hotkey)>,
+    requests: Vec<(Shortcut, Hotkey)>,
     ids: Vec<&'static str>,
     tx: Sender<Pressed>,
     mut stopped: tokio::sync::oneshot::Receiver<()>,

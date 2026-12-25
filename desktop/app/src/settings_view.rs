@@ -17,8 +17,6 @@ use ironpet_shell_core::permissions::{Kind, Permissions, Status, StatusSource, S
 use ironpet_shell_core::setup::{SettingsModel, SettingsTab};
 use ironpet_shell_core::theme::ThemeChoice;
 
-use ironpet_shell_core::shortcuts::Shortcut;
-
 use crate::state::AppState;
 use crate::text_input::TextInput;
 use crate::ui;
@@ -447,7 +445,7 @@ impl SettingsView {
     /// Previews only: the Keyboard shortcuts page with one changed row, one turned off and one that Windows probably uses.
     #[cfg(feature = "previews")]
     pub fn preview_shortcuts(&mut self, cx: &mut Context<Self>) {
-        use ironpet_shell_core::shortcuts;
+        use ironpet_shell_core::shortcuts::{self, Shortcut};
         let mut sample = ironpet_shell_core::desktop_settings::DesktopSettings::default();
         let _ = shortcuts::set(&mut sample, Shortcut::Voice, "Ctrl+Alt+K");
         let _ = shortcuts::set(&mut sample, Shortcut::Spoken, "");
@@ -979,7 +977,7 @@ mod tests {
 
     use super::*;
     use crate::state::Setup;
-    use ironpet_shell_core::shortcuts;
+    use ironpet_shell_core::shortcuts::{self, Shortcut};
     use pages::shortcut_chip_text;
 
     /// A host that answers the setup calls and records each request line.
