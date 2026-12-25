@@ -532,7 +532,7 @@ final class RemoteDesktopHostTests: XCTestCase {
         func dashboardView(id: String) async throws -> RemoteDashboardView {
             record("view \(id)"); return RemoteDashboardView(dashboard: Self.summary, root: DashboardNode(type: "text", text: "from the host"))
         }
-        func dashboardClick(id: String, handler: String, value: String?) async throws -> RemoteDashboardClick { record("click \(id) \(handler)"); return RemoteDashboardClick() }
+        func dashboardClick(id: String, handler: String, value: String?, secret: String?) async throws -> RemoteDashboardClick { record("click \(id) \(handler)"); return RemoteDashboardClick() }
         func dashboardBack(id: String) async throws -> RemoteDashboardClick { record("back \(id)"); return RemoteDashboardClick() }
         func dashboardAnswer(id: String, confirm: String, yes: Bool) async throws -> Bool { record("answer \(id)"); return true }
         func closeDashboard(id: String) async throws { record("close \(id)") }

@@ -1692,6 +1692,15 @@ enum PreviewRenderer {
             render(DashboardSheet(node: sheet, scale: 1, onAction: { _ in }).content.background(Color(nsColor: .windowBackgroundColor)),
                    to: dir, "dashboard-sheet-\(suffix)", scheme: scheme)
         }
+        let passwordSheet = DashboardNode(type: "sheet", text: "Unlock vault", children: [
+            DashboardNode(type: "text", text: "Vault", style: "heading"),
+            DashboardNode(type: "text", text: "Type the vault password."),
+            DashboardNode(type: "securefield", label: "Unlock", placeholder: "Password", submit: "g1h0"),
+        ])
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            render(DashboardSheet(node: passwordSheet, scale: 1, onAction: { _ in }).content.background(Color(nsColor: .windowBackgroundColor)),
+                   to: dir, "dashboard-password-sheet-\(suffix)", scheme: scheme)
+        }
         render(DashboardApprovalSheet(dashboard: work, decidedBefore: true, onApprove: {}, onDeny: {}).panel(), to: dir, "dashboard-approval")
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)

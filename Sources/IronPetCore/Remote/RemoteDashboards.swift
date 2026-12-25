@@ -21,7 +21,8 @@ package struct RemoteDashboards {
     package func click(_ id: String, _ body: [String: Any]) async throws -> [String: Any] {
         guard let handler = body["handler"] as? String, !handler.isEmpty else { throw RemoteFailure.invalid("handler is required") }
         let value = body["value"] as? String
-        return RemoteWire.object(try await api.dashboards.click(DashboardClickRequest(id: id, handler: handler, value: value), session: DashboardsAPI.remoteSession, relay: relay))
+        let secret = body["secret"] as? String
+        return RemoteWire.object(try await api.dashboards.click(DashboardClickRequest(id: id, handler: handler, value: value, secret: secret), session: DashboardsAPI.remoteSession, relay: relay))
     }
 
     /// A phone's back gesture on a dashboard that said `canGoBack`.

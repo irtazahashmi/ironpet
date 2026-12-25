@@ -168,6 +168,8 @@ public struct DashboardNodeView: View, Equatable {
             Divider()
         case "textfield", "search":
             DashboardInputField(node: node, scale: scale)
+        case "securefield":
+            DashboardSecureField(node: node, scale: scale)
         case "toggle", "picker", "datepicker", "stepper", "slider":
             DashboardControl(node: node, scale: scale)
         case "image":
@@ -423,7 +425,7 @@ private struct DashboardButtonStyle: ViewModifier {
     }
 }
 
-private struct DashboardToneButtonStyle: ButtonStyle {
+struct DashboardToneButtonStyle: ButtonStyle {
     let color: Color
     var clock: DashboardPressClock?
     @Environment(\.isEnabled) private var isEnabled
@@ -668,7 +670,7 @@ struct DashboardFlex: View {
                 view(child).frame(maxWidth: direction == .row ? (cap ?? .infinity) : nil, maxHeight: direction == .column ? .infinity : nil, alignment: .topLeading)
             } else if direction == .row, child.type == "stat" || child.type == "button" || child.type == "toggle" {
                 view(child).fixedSize(horizontal: true, vertical: false)
-            } else if direction == .row, child.type == "textfield" || child.type == "search" {
+            } else if direction == .row, child.type == "textfield" || child.type == "search" || child.type == "securefield" {
                 // An input has a natural width of its own, like a CSS input. In a column it fills the width.
                 view(child).frame(width: 200 * scale)
             } else {

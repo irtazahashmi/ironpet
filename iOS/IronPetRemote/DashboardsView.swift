@@ -79,7 +79,7 @@ struct DashboardDetailView: View {
                     }
                 } else if let root = model.view?.root {
                     DashboardNodeView(node: root, lazyColumn: true) { handler in Task { await model.tap(handler) } }
-                        .onDashboardValue { event in model.values.enqueue(event) { await model.tap($0.action, value: $0.value) } }
+                        .onDashboardValue { event in model.values.enqueue(event) { await model.tap($0) } }
                         .environment(\.dashboardLazyLists, true)
                         .environment(\.dashboardMarkdown) { AnyView(MarkdownBody(text: $0)) }
                         .environment(\.dashboardTerminal) { [id = model.id, client = model.client, channel = terminalChannel] node in

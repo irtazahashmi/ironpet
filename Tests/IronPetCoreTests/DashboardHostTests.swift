@@ -60,8 +60,8 @@ final class DashboardHostTests: XCTestCase {
         }
         func dashboards() async throws -> [RemoteDashboard] { try record("list"); return [summary] }
         func dashboardView(id: String) async throws -> RemoteDashboardView { try record("view \(id)"); return view }
-        func dashboardClick(id: String, handler: String, value: String?) async throws -> RemoteDashboardClick {
-            try record("click \(id) \(handler) \(value ?? "-")"); return RemoteDashboardClick()
+        func dashboardClick(id: String, handler: String, value: String?, secret: String?) async throws -> RemoteDashboardClick {
+            try record("click \(id) \(handler) \(value ?? "-")" + (secret == nil ? "" : " secret=\(secret!)")); return RemoteDashboardClick()
         }
         func dashboardBack(id: String) async throws -> RemoteDashboardClick { try record("back \(id)"); return RemoteDashboardClick() }
         func dashboardAnswer(id: String, confirm: String, yes: Bool) async throws -> Bool { try record("answer \(id) \(confirm) \(yes)"); return true }
@@ -166,6 +166,14 @@ final class DashboardHostTests: XCTestCase {
     }
 
     // MARK: S2 and S3
+
+    func testAViewerRelaysAPasswordAsSecretAndRunsNothingItself() async throws {
+        let fake = FakeHost()
+        let (api, _) = try viewer(fake)
+        _ = try await api.click(DashboardClickRequest(id: "work", handler: "h0", secret: "pw"))
+        XCTAssertEqual(fake.calls, ["click work h0 - secret=pw"])
+        XCTAssertEqual(api.secrets.count, 0, "the viewer keeps no text")
+    }
 
     func testAViewerNeverRunsTheScriptAndSendsEveryCallToTheHost() async throws {
         let fake = FakeHost()
@@ -333,7 +341,7 @@ final class DashboardHostTests: XCTestCase {
         init(api: DashboardsAPI) { self.api = api }
         func dashboards() async throws -> [RemoteDashboard] { await MainActor.run { api.list() } }
         func dashboardView(id: String) async throws -> RemoteDashboardView { try await api.view(id, relay: false) }
-        func dashboardClick(id: String, handler: String, value: String?) async throws -> RemoteDashboardClick { RemoteDashboardClick() }
+        func dashboardClick(id: String, handler: String, value: String?, secret: String?) async throws -> RemoteDashboardClick { RemoteDashboardClick() }
         func dashboardBack(id: String) async throws -> RemoteDashboardClick { RemoteDashboardClick() }
         func dashboardAnswer(id: String, confirm: String, yes: Bool) async throws -> Bool { true }
         func closeDashboard(id: String) async throws {}

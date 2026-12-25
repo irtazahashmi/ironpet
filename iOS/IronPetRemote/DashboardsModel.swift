@@ -183,13 +183,18 @@ final class DashboardViewModel: SocketModel {
         debouncer.cancel("dashboard-\(id)")
     }
 
-    func tap(_ handler: String, value: String? = nil) async {
+    /// The send of a queued field event. A password goes as `secret` and never as `value`.
+    func tap(_ event: DashboardValueEvent) async {
+        await tap(event.action, value: event.isSecret ? nil : event.value, secret: event.isSecret ? event.value : nil)
+    }
+
+    func tap(_ handler: String, value: String? = nil, secret: String? = nil) async {
         // The copy of a view has no Mac behind it. A tap sends no request, changes nothing and says it needs the Mac.
         guard hostNotice == nil else { return }
         guard !showsLocal else { notice = NeedsMac.message; return }
         reloadsItself += 1
         defer { reloadsItself -= 1 }
-        guard let result = await run({ try await self.client.dashboardClick(id: self.id, handler: handler, value: value) }) else { return }
+        guard let result = await run({ try await self.client.dashboardClick(id: self.id, handler: handler, value: value, secret: secret) }) else { return }
         notice = result.error
         for effect in result.effects {
             switch effect.kind {

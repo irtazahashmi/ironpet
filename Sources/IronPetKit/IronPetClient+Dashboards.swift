@@ -7,10 +7,11 @@ extension IronPetClient {
     public func dashboardView(id: String) async throws -> RemoteDashboardView { try await get(RemoteDashboardView.self, APIPath.dashboardView(id)) }
 
     /// Runs the handler a tapped element named. The Mac sends a prompt and changes the data itself. The answer lists what the phone should do.
-    /// `value` is the text of a `textfield` or `search`, sent with the id of its change or submit handler.
-    public func dashboardClick(id: String, handler: String, value: String? = nil) async throws -> RemoteDashboardClick {
+    /// `value` is the text of a `textfield` or `search`, sent with the id of its change or submit handler. `secret` is the text of a `securefield`, sent with its submit handler and no `value`.
+    public func dashboardClick(id: String, handler: String, value: String? = nil, secret: String? = nil) async throws -> RemoteDashboardClick {
         var body: [String: Any] = ["handler": handler]
         if let value { body["value"] = value }
+        if let secret { body["secret"] = secret }
         // A handler may wait for a confirmation. The Mac gives the person up to ten minutes, so the request waits a little longer.
         var request = request("POST", APIPath.dashboardClick(id), body: try JSONSerialization.data(withJSONObject: body))
         request.timeoutInterval = 660

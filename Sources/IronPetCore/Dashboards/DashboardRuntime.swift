@@ -89,8 +89,12 @@ package enum DashboardRuntime {
                      search: @escaping (_ name: String, _ query: String) -> Any = { _, _ in [] },
                      write: @escaping (_ op: String, _ id: String) -> String? = { _, _ in "not available" },
                      change: @escaping (_ op: String, _ id: String, _ fields: [String: Any]) throws -> Any = { _, _, _ in throw Failure(message: "not available") },
-                     confirm: @escaping (_ text: String) -> Bool = { _ in false }) {
+                     confirm: @escaping (_ text: String) -> Bool = { _ in false },
+                     runWithInput: @escaping (_ command: String, _ args: [String], _ timeout: TimeInterval, _ stdin: Data) -> CommandResult = { _, _, _, _ in CommandResult(spawnError: "not available") },
+                     takeSecret: @escaping (_ handle: String) -> String? = { _ in nil }) {
             self.run = run
+            self.runWithInput = runWithInput
+            self.takeSecret = takeSecret
             self.fetch = fetch
             self.read = read
             self.search = search
@@ -100,6 +104,10 @@ package enum DashboardRuntime {
         }
 
         package var run: (_ command: String, _ args: [String], _ timeout: TimeInterval) -> CommandResult
+        /// Like `run`, with `stdin` written to the command's input, which is then closed.
+        package var runWithInput: (_ command: String, _ args: [String], _ timeout: TimeInterval, _ stdin: Data) -> CommandResult
+        /// The text a `SecureField` handle names, once. Nil when the handle was used, expired or is not this dashboard's.
+        package var takeSecret: (_ handle: String) -> String?
         package var fetch: (_ url: URL, _ method: String, _ headers: [String: String], _ body: String?, _ timeout: TimeInterval) -> FetchResult
         /// The JSON-compatible value of one of `DashboardCapabilities.readable`.
         package var read: (_ name: String) -> Any
@@ -122,7 +130,10 @@ package enum DashboardRuntime {
                                           environment: CommandRunner.defaultEnvironment(), stdin: nil, maxBytes: CommandRunner.maxOutput)
             }, fetch: { url, method, headers, body, timeout in
                 DashboardRuntime.fetchBlocking(url: url, method: method, headers: headers, body: body, timeout: timeout)
-            }, read: read, search: search, write: write, change: change)
+            }, read: read, search: search, write: write, change: change, runWithInput: { command, args, timeout, data in
+                CommandRunner.runBlocking(executable: "/usr/bin/env", arguments: [command] + args, spawner: spawner, timeout: timeout,
+                                          environment: CommandRunner.defaultEnvironment(), stdin: data, maxBytes: CommandRunner.maxOutput)
+            })
         }
     }
 
@@ -150,8 +161,8 @@ package enum DashboardRuntime {
 
     /// Builds the view again, then runs the handler `handler` the view named, and returns what it asked for.
     package static func click(script: String, data: [String: Any], allowed: Set<String>, host: Host, handler: String, value: String? = nil,
-                              deadline: TimeInterval = clickDeadline) async throws -> Clicked {
-        try await onScriptThread { try clickBlocking(script: script, data: data, allowed: allowed, host: host, handler: handler, value: value, deadline: deadline) }
+                              secret: String? = nil, deadline: TimeInterval = clickDeadline) async throws -> Clicked {
+        try await onScriptThread { try clickBlocking(script: script, data: data, allowed: allowed, host: host, handler: handler, value: value, secret: secret, deadline: deadline) }
     }
 
     /// Checks that the script parses and has a default export with a `view`. Nothing else runs.
@@ -206,13 +217,13 @@ package enum DashboardRuntime {
         }
     }
 
-    package static func clickBlocking(script: String, data: [String: Any], allowed: Set<String>, host: Host, handler: String, value: String? = nil, deadline: TimeInterval) throws -> Clicked {
+    package static func clickBlocking(script: String, data: [String: Any], allowed: Set<String>, host: Host, handler: String, value: String? = nil, secret: String? = nil, deadline: TimeInterval) throws -> Clicked {
         // The view runs first, as it does for a render, with no effects and no inbox changes. Only the handler may act.
         let sandbox = try Sandbox(script: script, data: data, allowed: allowed, host: host, deadline: deadline, effectsEnabled: false)
         _ = try sandbox.evaluate("__render()")
         sandbox.enableEffects()
         _ = try sandbox.evaluate("(__effects.length = 0, __patch = {}, 'ok')")
-        _ = try sandbox.evaluate("__click(\(jsonStringLiteral(handler)), \(valueArgument(value)))")
+        _ = try sandbox.evaluate(clickCall(handler: handler, value: value, secret: secret))
         // An async handler finishes in the jobs that run after `__click` returns, so what it did is read in a second step.
         let text = try sandbox.evaluate("__outcome()")
         return try decodeClicked(text, logs: sandbox.logs)
@@ -258,6 +269,12 @@ package enum DashboardRuntime {
         return try result!.get()
     }
 
+    /// The call that runs a handler. A password's handle id goes to `__clickSecret`, which only a `SecureField` handler accepts.
+    package static func clickCall(handler: String, value: String?, secret: String?) -> String {
+        if let secret { return "__clickSecret(\(jsonStringLiteral(handler)), \(jsonStringLiteral(secret)))" }
+        return "__click(\(jsonStringLiteral(handler)), \(valueArgument(value)))"
+    }
+
     /// The second argument of `__click`: the text of an input as a string literal, or `undefined` for a click.
     package static func valueArgument(_ value: String?) -> String { value.map(jsonStringLiteral) ?? "undefined" }
 
@@ -296,6 +313,11 @@ package enum DashboardRuntime {
             node.approved = terminalAllowed(node.command ?? [], by: allowed)
         } else {
             node.approved = nil
+        }
+        // An older client draws a text field for a node with a value. A password field carries neither a value nor a change handler.
+        if node.type == "securefield" {
+            node.value = nil
+            node.action = nil
         }
         node.children = node.children?.map { verifyingTerminals($0, allowed: allowed) }
         node.footer = node.footer?.map { verifyingTerminals($0, allowed: allowed) }
@@ -522,7 +544,16 @@ package enum DashboardRuntime {
                     return .failure(Failure(message: "the dashboard may not run \"\(line)\": it is not an approved command"))
                 }
                 let timeout = min(max(1, (object["timeoutSeconds"] as? Double) ?? 30), remaining)
-                let result = host.run(command, args, timeout)
+                let result: CommandResult
+                if let handle = object["stdin"] {
+                    guard let id = handle as? String else { return .failure(Failure(message: "stdin takes the password a SecureField gave its onSubmit")) }
+                    guard let text = host.takeSecret(id) else {
+                        return .failure(Failure(message: "this password was already used or has expired. Ask for it again."))
+                    }
+                    result = host.runWithInput(command, args, timeout, Data(text.utf8))
+                } else {
+                    result = host.run(command, args, timeout)
+                }
                 return .success(["code": result.code.map { Int($0) } as Any? ?? NSNull(), "stdout": result.stdout, "stderr": result.stderr,
                                  "timedOut": result.timedOut, "truncated": result.truncated, "error": result.spawnError as Any? ?? NSNull()] as [String: Any])
             case "terminal":
@@ -645,7 +676,15 @@ package enum DashboardRuntime {
               setData(patch) {
                 for (const k of Object.keys(patch || {})) { if (patch[k] === null) { delete __data[k]; } else { __data[k] = patch[k]; } __patch[k] = patch[k]; }
               },
-              run(command, args, options) { return __host("run", { command, args: args || [], timeoutSeconds: options && options.timeoutSeconds }); },
+              run(command, args, options) {
+                const call = { command, args: args || [], timeoutSeconds: options && options.timeoutSeconds };
+                if (options && options.stdin !== undefined) {
+                  const id = (options.stdin !== null && typeof options.stdin === "object") ? __secretIds.get(options.stdin) : undefined;
+                  if (id === undefined) throw new Error("stdin takes the password a SecureField gave its onSubmit");
+                  call.stdin = id;
+                }
+                return __host("run", call);
+              },
               fetch(url, options) { const o = options || {}; return __host("fetch", { url, method: o.method, headers: o.headers, body: o.body }); },
               inbox() { return __host("read", { name: "inbox" }); },
               alerts() { return __host("read", { name: "alerts" }); },
@@ -719,6 +758,27 @@ package enum DashboardRuntime {
               });
               __inputs[id] = __handlers[__handlers.length - 1];
               return id;
+            };
+            // A password handle. The text is not in the context: the handle names it in the host, for one `run`. Its string forms are a placeholder.
+            const __secretIds = new WeakMap();
+            const __secureFns = new WeakSet();
+            const __secretHandle = (id) => {
+              const placeholder = () => "[password]";
+              const handle = Object.freeze(Object.assign(Object.create(null), { toString: placeholder, toJSON: placeholder, valueOf: placeholder, [Symbol.toPrimitive]: placeholder }));
+              __secretIds.set(handle, id);
+              return handle;
+            };
+            const __secureAction = (handler) => {
+              if (typeof handler !== 'function') return undefined;
+              const id = __action((cx, handle) => { if (handle !== undefined) handler(handle, cx); });
+              const fn = __handlers[__handlers.length - 1];
+              __secureFns.add(fn);
+              __inputs[id] = fn;
+              return id;
+            };
+            globalThis.SecureField = (o) => {
+              const s = o || {};
+              return { type: "securefield", grow: __grow(s), placeholder: __str(s.placeholder), label: __str(s.button), submit: __secureAction(s.onSubmit) };
             };
             const __input = (type, o) => ({ type, grow: __grow(o), placeholder: __str(o.placeholder), value: o.value === undefined || o.value === null ? "" : String(o.value), action: __valueAction(o.onChange), submit: __valueAction(o.onSubmit) });
             // The form controls. Every value travels as a string, like a text field's. The script gets a boolean for a Toggle, a number for a
@@ -856,7 +916,7 @@ package enum DashboardRuntime {
             globalThis.Spacer = () => ({ type: "spacer" });
             // An optional `key` on a component is its identity among its siblings. A client keeps a row's state (a text field's text and
             // focus) with its key when rows are inserted above it. A key that is not a string or a number is dropped.
-            for (const name of ["Column", "Row", "Card", "Text", "Stat", "Table", "Chart", "Button", "TextField", "Search", "Markdown", "Web", "Terminal", "Image", "Progress", "Toggle", "Picker", "DatePicker", "Stepper", "Slider"]) {
+            for (const name of ["Column", "Row", "Card", "Text", "Stat", "Table", "Chart", "Button", "TextField", "SecureField", "Search", "Markdown", "Web", "Terminal", "Image", "Progress", "Toggle", "Picker", "DatePicker", "Stepper", "Slider"]) {
               const build = globalThis[name];
               if (typeof build !== "function") continue;
               const optionsAt = (name === "Column" || name === "Row" || name === "Text") ? 1 : 0;
@@ -983,7 +1043,23 @@ package enum DashboardRuntime {
                 fn = __handlers[index];
               }
               if (typeof fn !== "function") throw new Error("this button no longer exists");
+              if (__secureFns.has(fn)) throw new Error("a password field sends only a password");
               __watch(fn(__cx, value));
+              return "ok";
+            };
+            // A password submit. Only the handler of a SecureField runs, and it gets the handle in place of the text.
+            globalThis.__clickSecret = (id, handleId) => {
+              const text = String(id);
+              const named = /^g(\\d+)h(\\d+)$/.exec(text);
+              let fn;
+              if (__isClass() && (!named || Number(named[1]) !== globalThis.__generation)) {
+                fn = __inputs[text];
+              } else {
+                fn = __handlers[named ? Number(named[2]) : Number(text.slice(1))];
+              }
+              if (typeof fn !== "function") throw new Error("this button no longer exists");
+              if (!__secureFns.has(fn)) throw new Error("this field does not take a password");
+              __watch(fn(__cx, __secretHandle(String(handleId))));
               return "ok";
             };
             // What a handler did, read after the jobs of an async handler ran.

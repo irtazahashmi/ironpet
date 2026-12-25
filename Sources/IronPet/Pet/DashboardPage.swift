@@ -226,7 +226,7 @@ struct DashboardPage: View {
 
     /// A change or a submit of a text field. The queue calls this one at a time, so the script sees the texts in the order they were typed.
     private func send(_ event: DashboardValueEvent) async {
-        await run(DashboardClickRequest(id: id, handler: event.action, value: event.value))
+        await run(DashboardClickRequest(id: id, event: event))
     }
 
     private func run(_ request: DashboardClickRequest) async {
