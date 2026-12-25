@@ -28,12 +28,12 @@ final class MemoryPinnedFactsTests: XCTestCase {
         reflector.petName = { "Ghost" }
     }
 
-    /// One scan of a new chat that answers with `answer`.
+    /// One scan of a new chat that answers with `answer`. Dated from `clock`, so a note's date does not depend on today.
     @discardableResult
     private func scan(_ answer: String) async -> MemoryReflector.Outcome {
         let id = "t\(threads.count + 1)"
         threads[id] = ChatThread(id: id, title: "t", workspace: "/tmp", updatedAt: clock,
-                                 items: [.init(kind: .user("something about me")), .init(kind: .assistant("Noted."))], agent: "claude")
+                                 items: [.init(kind: .user("something about me"), date: clock), .init(kind: .assistant("Noted."), date: clock)], agent: "claude")
         answers = [answer]
         return await reflector.reflectNow(.thread(id))
     }
@@ -53,6 +53,7 @@ final class MemoryPinnedFactsTests: XCTestCase {
         XCTAssertEqual(claim("Was born on 12 March 1988.")?.pinned, true)
         XCTAssertEqual(claim("Is married to Jo Rivera.")?.pinned, true)
         XCTAssertEqual(claim("Likes green tea.")?.pinned, false)
+        XCTAssertEqual(claim("Likes green tea.")?.note.date, MemoryNote.day(clock), "the scan dates a note from the test clock")
         XCTAssertEqual(store.pinnedClaims(of: "me").map(\.text), ["Was born on 12 March 1988.", "Is married to Jo Rivera."])
 
         for day in 1...40 {
