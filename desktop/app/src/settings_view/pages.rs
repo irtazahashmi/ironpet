@@ -53,6 +53,8 @@ const PAIR_MAC_NOTE: &str = "On the other Mac, open Settings, Devices, press Cop
 const JOB_HOST_NOTE: &str = "The inbox scan, inbox review, memory digest and writing style learning run on one machine. The others take the choice with their next sync.";
 const WEEKLY_REVIEW_NOTE: &str = "Once a week your agent reads the time ledger and what screen capture saw, finds the routines that cost the most time, and posts one report to the chat with a way to make each one faster. The agent can only read: it cannot change files, tasks or automations, or send anything. The report stays on the host.";
 const PROJECT_RULES_NOTE: &str = "The first matching rule files the time under that project. An address pattern such as github.com/acme/* counts every page under it as the project. An app name or bundle id counts everything in that app. Agents read the result with time_report and group_by project.";
+const FIXED_KEY_NOTE: &str = "Typing key, can't be changed";
+const CHANGE_SHORTCUT_LINK: &str = "Change in Keyboard shortcuts";
 const SPOKEN_NOTE: &str = "Press the shortcut and talk. When you stop, or press it again, what you said is sent to the chat as a message, in the same conversation as the messages you type. After the reply, and after the pet has read it aloud, it listens again until you press Esc. The microphone is off while the reply is written and read. It needs voice notes on, since the same server transcribes it. Jobs the chat starts while a reply is being read aloud say when they are done, failed or need an OK, unless no speech model is set.";
 const WAKE_NOTE: &str = "Off by default. While it is on, the microphone is open and each stretch of speech is read by the model on this computer, which only checks whether it opens with the phrase. Nothing is kept or sent. The microphone closes during a spoken conversation and listens again when it ends. Turning it off closes the microphone at once.";
 const QR_NOTE: &str = "Scan this with the ironpet app on your phone. The code works once and expires in five minutes.";
@@ -129,6 +131,16 @@ fn line_sub(label: impl Into<SharedString>, sub: Option<String>, control: impl I
                 .child(div().min_w(px(0.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(12.0)).child(label.into()))
                 .children(sub.map(|s| div().min_w(px(0.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(muted(s)))),
         )
+        .child(div().flex_none().child(control))
+}
+
+/// A title with its detail under it, which wraps, and a control on the right.
+fn shortcut_line(title: &'static str, detail: &'static str, control: impl IntoElement) -> Div {
+    div()
+        .flex()
+        .items_center()
+        .gap_3()
+        .child(div().flex_1().min_w(px(0.0)).flex().flex_col().gap_0p5().child(div().text_size(px(12.0)).child(title)).child(muted(detail)))
         .child(div().flex_none().child(control))
 }
 
@@ -247,7 +259,8 @@ impl SettingsView {
         let machine_name = plain("This PC", cx);
         let remote_custom = cx.new(|cx| TextInput::new("https://pc.tailnet.ts.net or 192.168.1.5", cx));
         let shortcut_input = |cx: &mut Context<Self>| cx.new(|cx| TextInput::new("Off", cx));
-        let (sc_voice, sc_dictation, sc_spoken, sc_meeting) = (shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx));
+        let (sc_chat, sc_voice, sc_dictation, sc_spoken, sc_meeting) =
+            (shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx), shortcut_input(cx));
         let voice_rename = cx.new(|cx| TextInput::new("Name", cx));
         let rule_pattern = cx.new(|cx| TextInput::new("github.com/acme/*", cx));
         let rule_project = cx.new(|cx| TextInput::new("Project", cx));
@@ -280,6 +293,7 @@ impl SettingsView {
         on_enter(cx, &composio_key, |t, cx| t.save_composio_key(cx));
         on_enter(cx, &rule_text, |t, cx| t.add_rule(cx));
         on_enter(cx, &rule_site, |t, cx| t.add_rule(cx));
+        on_enter(cx, &sc_chat, |t, cx| t.save_shortcut(Shortcut::OpenChat, cx));
         on_enter(cx, &sc_voice, |t, cx| t.save_shortcut(Shortcut::Voice, cx));
         on_enter(cx, &sc_dictation, |t, cx| t.save_shortcut(Shortcut::Dictation, cx));
         on_enter(cx, &sc_spoken, |t, cx| t.save_shortcut(Shortcut::Spoken, cx));
@@ -333,6 +347,7 @@ impl SettingsView {
             remote_custom,
             pair_code,
             rule_pattern,
+            shortcut_chat: Synced::new(sc_chat),
             shortcut_voice: Synced::new(sc_voice),
             shortcut_dictation: Synced::new(sc_dictation),
             shortcut_spoken: Synced::new(sc_spoken),
@@ -349,6 +364,7 @@ impl SettingsView {
 
     /// Puts the host's values into the text fields that show them.
     pub(super) fn sync_inputs(&mut self, cx: &mut Context<Self>) {
+        self.sync_shortcut_inputs(cx);
         // After a refusal every field goes back to what the host holds.
         let force = self.pages.form.error().is_some();
         let form = &self.pages.form;
@@ -359,11 +375,6 @@ impl SettingsView {
             text("memory.reflectModel"),
             text("meetings.summaryModel"),
         );
-        let saved = self.state.read(cx).setup.as_ref().map(|s| s.settings.load()).unwrap_or_default();
-        self.inputs.shortcut_voice.sync(&Shortcut::Voice.text(&saved), false, cx);
-        self.inputs.shortcut_dictation.sync(&Shortcut::Dictation.text(&saved), false, cx);
-        self.inputs.shortcut_spoken.sync(&Shortcut::Spoken.text(&saved), false, cx);
-        self.inputs.shortcut_meeting.sync(&Shortcut::Meeting.text(&saved), false, cx);
         self.inputs.voice_url.sync(&url, force, cx);
         self.inputs.voice_model.sync(&model, force, cx);
         let speech_model = text("speech.model");
@@ -499,6 +510,7 @@ impl SettingsView {
             SettingsTab::Usage => self.usage_page(cx),
             SettingsTab::Screen => self.screen_page(cx),
             SettingsTab::General => self.general_page(cx),
+            SettingsTab::Shortcuts => self.shortcuts_page(cx),
             SettingsTab::Permissions => self.permissions_page(cx),
             SettingsTab::Devices => {
                 let mut sections = self.devices_page(cx);
@@ -612,51 +624,117 @@ impl SettingsView {
         self.ensure_pairing(cx);
     }
 
-    /// Saves a typed shortcut: a combination that does not parse or that another action uses is refused with its reason, empty turns
+    /// The field and last shown text of a shortcut.
+    pub(super) fn shortcut_input(&self, shortcut: Shortcut) -> &Synced {
+        match shortcut {
+            Shortcut::OpenChat => &self.inputs.shortcut_chat,
+            Shortcut::Voice => &self.inputs.shortcut_voice,
+            Shortcut::Dictation => &self.inputs.shortcut_dictation,
+            Shortcut::Spoken => &self.inputs.shortcut_spoken,
+            Shortcut::Meeting => &self.inputs.shortcut_meeting,
+        }
+    }
+
+    pub(super) fn shortcut_input_mut(&mut self, shortcut: Shortcut) -> &mut Synced {
+        match shortcut {
+            Shortcut::OpenChat => &mut self.inputs.shortcut_chat,
+            Shortcut::Voice => &mut self.inputs.shortcut_voice,
+            Shortcut::Dictation => &mut self.inputs.shortcut_dictation,
+            Shortcut::Spoken => &mut self.inputs.shortcut_spoken,
+            Shortcut::Meeting => &mut self.inputs.shortcut_meeting,
+        }
+    }
+
+    /// Puts the saved combinations into the five fields.
+    pub(super) fn sync_shortcut_inputs(&mut self, cx: &mut Context<Self>) {
+        let saved = self.state.read(cx).setup.as_ref().map(|s| s.settings.load()).unwrap_or_default();
+        for shortcut in Shortcut::ALL {
+            let text = shortcut.text(&saved);
+            self.shortcut_input_mut(shortcut).sync(&text, false, cx);
+        }
+    }
+
+    /// Saves a typed shortcut: a combination that does not parse or that another shortcut uses is refused with its reason, empty turns
     /// it off. The loop that owns the OS registrations registers them again.
-    fn save_shortcut(&mut self, shortcut: Shortcut, cx: &mut Context<Self>) {
+    pub(super) fn save_shortcut(&mut self, shortcut: Shortcut, cx: &mut Context<Self>) {
         let Some(setup) = self.state.read(cx).setup.clone() else { return };
-        let typed = match shortcut {
-            Shortcut::Voice => self.inputs.shortcut_voice.input.read(cx).text().to_string(),
-            Shortcut::Dictation => self.inputs.shortcut_dictation.input.read(cx).text().to_string(),
-            Shortcut::Spoken => self.inputs.shortcut_spoken.input.read(cx).text().to_string(),
-            Shortcut::Meeting => self.inputs.shortcut_meeting.input.read(cx).text().to_string(),
-        };
+        let typed = self.shortcut_input(shortcut).input.read(cx).text().to_string();
         let mut settings = setup.settings.load();
-        match ironpet_shell_core::shortcuts::set(&mut settings, shortcut, &typed) {
+        match shortcuts::set(&mut settings, shortcut, &typed) {
             Ok(()) => {
                 let _ = setup.settings.save(&settings);
                 self.shortcut_error = None;
                 self.shortcut_editing = None;
-                self.state.update(cx, |s, _| s.shortcuts_changed = true);
+                self.shortcuts_changed(cx);
             }
             Err(e) => self.shortcut_error = Some((shortcut, e)),
         }
         cx.notify();
     }
 
-    /// One shortcut: its title, the combination as a chip (a field while a new one is typed) and a button that turns it off. The
-    /// refusal and the notes of the platform go under it.
+    /// Puts one shortcut's default back.
+    pub(super) fn reset_shortcut(&mut self, shortcut: Shortcut, cx: &mut Context<Self>) {
+        let Some(setup) = self.state.read(cx).setup.clone() else { return };
+        let mut settings = setup.settings.load();
+        shortcuts::reset(&mut settings, shortcut);
+        let _ = setup.settings.save(&settings);
+        self.shortcut_error = None;
+        self.shortcut_editing = None;
+        self.shortcuts_changed(cx);
+        cx.notify();
+    }
+
+    /// Puts every default back. The Reset all button asks first.
+    pub(super) fn reset_all_shortcuts(&mut self, cx: &mut Context<Self>) {
+        self.shortcuts_reset_confirm = false;
+        let Some(setup) = self.state.read(cx).setup.clone() else { return };
+        let mut settings = setup.settings.load();
+        shortcuts::reset_all(&mut settings);
+        let _ = setup.settings.save(&settings);
+        self.shortcut_error = None;
+        self.shortcut_editing = None;
+        self.shortcuts_changed(cx);
+        cx.notify();
+    }
+
+    /// Shows what was saved and asks the loop that owns the OS registrations to register the shortcuts again.
+    fn shortcuts_changed(&mut self, cx: &mut Context<Self>) {
+        self.sync_shortcut_inputs(cx);
+        self.state.update(cx, |s, _| s.shortcuts_changed = true);
+    }
+
+    /// Closes the open field without saving and shows the saved combination again.
+    pub(super) fn cancel_shortcut_edit(&mut self, cx: &mut Context<Self>) {
+        if let Some(shortcut) = self.shortcut_editing.take() {
+            let synced = self.shortcut_input(shortcut);
+            let (input, last) = (synced.input.clone(), synced.last.clone());
+            input.update(cx, |i, cx| i.set_text(&last, cx));
+        }
+        self.shortcut_error = None;
+        cx.notify();
+    }
+
+    /// One global shortcut: its title and detail, the combination as a chip (a field while a new one is typed), a button that turns it
+    /// off and, once changed, one that puts the default back. The refusal, the warning and the notes go under it.
     fn shortcut_row(&self, shortcut: Shortcut, notes: &[&'static str], cx: &mut Context<Self>) -> Div {
-        let (synced, saved_text) = match shortcut {
-            Shortcut::Voice => (&self.inputs.shortcut_voice, self.inputs.shortcut_voice.last.clone()),
-            Shortcut::Dictation => (&self.inputs.shortcut_dictation, self.inputs.shortcut_dictation.last.clone()),
-            Shortcut::Spoken => (&self.inputs.shortcut_spoken, self.inputs.shortcut_spoken.last.clone()),
-            Shortcut::Meeting => (&self.inputs.shortcut_meeting, self.inputs.shortcut_meeting.last.clone()),
-        };
+        let synced = self.shortcut_input(shortcut);
+        let saved_text = synced.last.clone();
         let p = ui::palette();
         let editing = self.shortcut_editing == Some(shortcut);
         let control = if editing {
-            div().w(px(180.0)).flex().child(framed(synced.input.clone()))
-        } else {
-            // Under the portal the desktop may have bound another key than the one typed, and the chip shows the bound one.
-            let label = match crate::shortcut_status::bound_text(Some(shortcut)) {
-                Some(bound) if !saved_text.is_empty() => bound,
-                _ if saved_text.is_empty() => "Off".to_string(),
-                _ => chip_text(&saved_text),
-            };
-            let input = synced.input.clone();
             div()
+                .w(px(180.0))
+                .flex()
+                .child(framed(synced.input.clone()))
+                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
+                    if event.keystroke.key == "escape" {
+                        this.cancel_shortcut_edit(cx);
+                    }
+                }))
+        } else {
+            let label = shortcut_chip_text(&saved_text, crate::shortcut_status::bound_text(shortcut));
+            let input = synced.input.clone();
+            let mut control = div()
                 .flex()
                 .items_center()
                 .gap_2()
@@ -685,24 +763,33 @@ impl SettingsView {
                         .items_center()
                         .justify_center()
                         .cursor_pointer()
+                        .tooltip(ui::tooltip("Turn off"))
                         .child(gpui::svg().path("icons/x.svg").size(px(10.0)).text_color(rgb(p.muted)))
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            match shortcut {
-                                Shortcut::Voice => this.inputs.shortcut_voice.input.update(cx, |i, cx| i.set_text("", cx)),
-                                Shortcut::Dictation => this.inputs.shortcut_dictation.input.update(cx, |i, cx| i.set_text("", cx)),
-                                Shortcut::Spoken => this.inputs.shortcut_spoken.input.update(cx, |i, cx| i.set_text("", cx)),
-                                Shortcut::Meeting => this.inputs.shortcut_meeting.input.update(cx, |i, cx| i.set_text("", cx)),
-                            }
+                            let input = this.shortcut_input(shortcut).input.clone();
+                            input.update(cx, |i, cx| i.set_text("", cx));
                             this.save_shortcut(shortcut, cx);
                         })),
-                )
+                );
+            if saved_text != shortcut.default_text() {
+                control = control.child(
+                    button(id("shortcut-reset", shortcut.title()), "Reset", p.text)
+                        .on_click(cx.listener(move |this, _, _, cx| this.reset_shortcut(shortcut, cx))),
+                );
+            }
+            control
         };
-        let mut row = div().flex().flex_col().gap_1().py_2().child(line(shortcut.title(), None, control));
+        let mut row = div().flex().flex_col().gap_1().py_2().child(shortcut_line(shortcut.title(), shortcut.detail(), control));
         for note in notes {
             row = row.child(muted(*note));
         }
-        if let Some(note) = crate::shortcut_status::note(Some(shortcut)).filter(|_| !saved_text.is_empty()) {
-            row = row.child(div().text_size(px(11.0)).text_color(rgb(p.warn)).child(note));
+        if !saved_text.is_empty() {
+            if let Some(warning) = ironpet_shell_core::hotkey::Hotkey::parse(&saved_text).ok().and_then(|h| shortcuts::system_warning(&h)) {
+                row = row.child(div().text_size(px(11.0)).text_color(rgb(p.warn)).child(warning));
+            }
+            if let Some(note) = crate::shortcut_status::note(shortcut) {
+                row = row.child(div().text_size(px(11.0)).text_color(rgb(p.warn)).child(note));
+            }
         }
         if let Some((which, message)) = &self.shortcut_error {
             if *which == shortcut {
@@ -710,6 +797,92 @@ impl SettingsView {
             }
         }
         row
+    }
+
+    /// A row of the page for a key that cannot be changed.
+    fn fixed_key_row(key: &shortcuts::FixedKey) -> Div {
+        let keys = if key.keys.contains('+') { chip_text(&key.keys) } else { key.keys.clone() };
+        let control = div()
+            .flex()
+            .flex_col()
+            .items_end()
+            .gap_0p5()
+            .child(muted_value(keys))
+            .child(div().text_size(px(10.0)).text_color(rgb(ui::palette().muted)).child(FIXED_KEY_NOTE));
+        shortcut_line(key.title, key.detail, control).py_2()
+    }
+
+    /// The Keyboard shortcuts page: every shortcut, grouped by where it works.
+    fn shortcuts_page(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let mut sections = Vec::new();
+        for group_of in shortcuts::groups() {
+            let mut rows = Vec::new();
+            for row in &group_of.rows {
+                match row {
+                    shortcuts::Row::Global(Shortcut::Dictation) => {
+                        let notes: Vec<&'static str> =
+                            [(!shortcuts::has_fn_key_event()).then_some(shortcuts::FN_NOTE), crate::paste::row_note()].into_iter().flatten().collect();
+                        rows.push(self.shortcut_row(Shortcut::Dictation, &notes, cx));
+                    }
+                    shortcuts::Row::Global(shortcut) => rows.push(self.shortcut_row(*shortcut, &[], cx)),
+                    shortcuts::Row::Fixed(key) => rows.push(Self::fixed_key_row(key)),
+                }
+            }
+            if group_of.scope == shortcuts::Scope::Anywhere {
+                rows.push(self.reset_all_row(cx));
+            }
+            sections.push(group(Some(group_of.scope.title()), rows, None));
+        }
+        sections
+    }
+
+    /// Reset all, which asks first, as Revoke all does on Devices.
+    fn reset_all_row(&self, cx: &mut Context<Self>) -> Div {
+        let p = ui::palette();
+        if self.shortcuts_reset_confirm {
+            return div()
+                .flex()
+                .flex_col()
+                .gap_1p5()
+                .py_2()
+                .child(div().text_size(px(12.0)).font_weight(gpui::FontWeight::SEMIBOLD).child("Reset all shortcuts?"))
+                .child(muted("Every shortcut above goes back to its default."))
+                .child(
+                    div()
+                        .flex()
+                        .gap_2()
+                        .child(button("reset-shortcuts-go", "Reset all", p.bad).on_click(cx.listener(|this, _, _, cx| this.reset_all_shortcuts(cx))))
+                        .child(button("reset-shortcuts-cancel", "Cancel", p.text).on_click(cx.listener(|this, _, _, cx| {
+                            this.shortcuts_reset_confirm = false;
+                            cx.notify();
+                        }))),
+                );
+        }
+        div().flex().py_2().child(button("reset-shortcuts", "Reset all", p.text).on_click(cx.listener(|this, _, _, cx| {
+            this.shortcuts_reset_confirm = true;
+            cx.notify();
+        })))
+    }
+
+    /// A shortcut on another page: its current keys as text and a link to the Keyboard shortcuts page, where they change.
+    fn shortcut_link_row(&self, shortcut: Shortcut, cx: &mut Context<Self>) -> Div {
+        let p = ui::palette();
+        let keys = shortcut_chip_text(&self.shortcut_input(shortcut).last, crate::shortcut_status::bound_text(shortcut));
+        let control = div()
+            .flex()
+            .items_center()
+            .gap_3()
+            .child(muted_value(keys))
+            .child(
+                div()
+                    .id(id("shortcut-change", shortcut.title()))
+                    .text_size(px(12.0))
+                    .text_color(rgb(p.accent))
+                    .cursor_pointer()
+                    .child(CHANGE_SHORTCUT_LINK)
+                    .on_click(cx.listener(|this, _, _, cx| this.open_tab(SettingsTab::Shortcuts, cx))),
+            );
+        line(shortcut.title(), None, control)
     }
 
     fn step_end_pause(&mut self, up: bool, cx: &mut Context<Self>) {
@@ -807,7 +980,7 @@ impl SettingsView {
             None,
             stepper(SharedString::from("stepper-end-pause"), true, up, down),
         );
-        let mut rows = vec![self.shortcut_row(Shortcut::Spoken, &[], cx)];
+        let mut rows = vec![self.shortcut_link_row(Shortcut::Spoken, cx)];
         rows.extend(self.wake_rows(cx));
         rows.push(pause_row);
         rows.push(self.toggle_row("voiceMode.speakJobUpdates", cx));
@@ -1794,27 +1967,7 @@ impl SettingsView {
                 this.set_theme(choice, cx);
             }
         });
-        let hotkey = div().w(px(200.0)).child(framed(self.hotkey.clone()));
-        sections.push(group(
-            Some("Shortcuts"),
-            vec![{
-                let mut open_chat = div().flex().flex_col().child(line(
-                    "Open chat",
-                    Some("Opens the chat from any app. Type a combination and press Enter."),
-                    hotkey,
-                ));
-                // On Wayland the desktop may have bound another key than the one typed, and on a desktop with no way to register
-                // shortcuts the line says so.
-                if let Some(bound) = crate::shortcut_status::bound_text(None) {
-                    open_chat = open_chat.child(muted(format!("Bound by this desktop: {bound}")));
-                }
-                if let Some(note) = crate::shortcut_status::note(None) {
-                    open_chat = open_chat.child(div().text_size(px(11.0)).text_color(rgb(ui::palette().warn)).child(note));
-                }
-                open_chat
-            }],
-            None,
-        ));
+        sections.push(group(Some("Shortcuts"), vec![self.shortcut_link_row(Shortcut::OpenChat, cx)], None));
         sections.push(group(
             Some("App"),
             vec![
@@ -3450,12 +3603,8 @@ impl SettingsView {
                 Some(format!("Talk to {}", self.pet_name()).into()),
                 vec![
                     self.toggle_row("voice.enabled", cx),
-                    self.shortcut_row(Shortcut::Voice, &[], cx),
-                    self.shortcut_row(
-                        Shortcut::Dictation,
-                        &[(!shortcuts::has_fn_key_event()).then_some(shortcuts::FN_NOTE), crate::paste::row_note()].into_iter().flatten().collect::<Vec<_>>(),
-                        cx,
-                    ),
+                    self.shortcut_link_row(Shortcut::Voice, cx),
+                    self.shortcut_link_row(Shortcut::Dictation, cx),
                     self.toggle_row("voice.holdToTalk", cx),
                     self.toggle_row("voice.removeFillerWords", cx),
                 ],
@@ -4025,7 +4174,7 @@ impl SettingsView {
                 vec![self.toggle_row("tasks.meetingSuggestionBubbles", cx)],
                 Some("Whether the action items marked as yours reach the Inbox is set in Settings, Inbox, under Add from meetings.".to_string()),
             ),
-            group(None, vec![self.shortcut_row(Shortcut::Meeting, &[], cx)], Some(meeting_page::SHORTCUT_NOTE.to_string())),
+            group(None, vec![self.shortcut_link_row(Shortcut::Meeting, cx)], Some(meeting_page::SHORTCUT_NOTE.to_string())),
             muted(SUMMARY_NOTE),
         ]);
         sections
@@ -4426,6 +4575,15 @@ fn form_text(form: &ironpet_shell_core::settings_form::SettingsForm, key: &str, 
 
 /// The QR code of a pairing link, painted as squares on a white card with the quiet zone the scanners want.
 /// A shortcut as the chip shows it: the symbols of the modifiers on a Mac ("^⌥V"), the typed text elsewhere.
+/// What a shortcut's chip shows: the key the desktop bound when it bound another than the one typed, else the typed keys, or Off.
+pub(super) fn shortcut_chip_text(saved_text: &str, bound: Option<String>) -> String {
+    match bound {
+        Some(bound) if !saved_text.is_empty() => bound,
+        _ if saved_text.is_empty() => "Off".to_string(),
+        _ => chip_text(saved_text),
+    }
+}
+
 fn chip_text(text: &str) -> String {
     if !cfg!(target_os = "macos") {
         return text.to_string();

@@ -1,15 +1,17 @@
-//! The global shortcuts of the Voice and Meetings pages: the voice note, dictation into any app, the spoken message and the meeting's
-//! Start or stop. Each is a combination the
-//! person types, kept in the desktop app's own settings because a shortcut belongs to the computer that registers it. This module
-//! decides the defaults, which settings field holds which shortcut, and refuses a combination another action already uses, as the
-//! Mac does.
+//! The shortcuts of the Keyboard shortcuts page. Five are global: open the chat, the voice note, dictation into any app, the spoken
+//! message and the meeting's Start or stop. Each is a combination the person types, kept in the desktop app's own settings because a
+//! shortcut belongs to the computer that registers it. The rest are fixed keys of the shell's own windows, listed read-only. This module
+//! decides the defaults, which settings field holds which shortcut, the groups of the page, and refuses a combination another
+//! shortcut already uses in an overlapping place, as the Mac does.
 
 use crate::desktop_settings::DesktopSettings;
 use crate::hotkey::{Hotkey, DEFAULT_HOTKEY};
 
-/// The shortcuts of the Voice page.
+/// The global shortcuts, one row each on the Keyboard shortcuts page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Shortcut {
+    /// Opens the chat window from any app.
+    OpenChat,
     /// Starts and stops a voice note in the chat (held, or pressed twice, as Hold to talk says).
     Voice,
     /// Types what you say into the app that has the cursor.
@@ -20,21 +22,70 @@ pub enum Shortcut {
     Meeting,
 }
 
-impl Shortcut {
-    pub const ALL: [Shortcut; 4] = [Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken, Shortcut::Meeting];
+/// Where a shortcut works. The page groups its rows by scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Scope {
+    /// Any app, because the operating system holds the keys.
+    Anywhere,
+    /// While a voice note or spoken message is recording.
+    Listening,
+    /// In the chat window.
+    Chat,
+    /// In every text field of the shell.
+    TextFields,
+}
+
+impl Scope {
+    pub const ALL: [Scope; 4] = [Scope::Anywhere, Scope::Listening, Scope::Chat, Scope::TextFields];
 
     pub fn title(self) -> &'static str {
         match self {
-            Shortcut::Voice => "Voice shortcut",
-            Shortcut::Dictation => "Dictation shortcut",
-            Shortcut::Spoken => "Spoken message shortcut",
-            Shortcut::Meeting => "Start or stop",
+            Scope::Anywhere => "Anywhere",
+            Scope::Listening => "While listening",
+            Scope::Chat => "Chat",
+            Scope::TextFields => "Text fields",
         }
+    }
+
+    /// Whether a key in one scope can collide with a key in the other. Anywhere overlaps every scope, as on the Mac.
+    pub fn overlaps(self, other: Scope) -> bool {
+        self == Scope::Anywhere || other == Scope::Anywhere || self == other
+    }
+}
+
+impl Shortcut {
+    /// Every global shortcut, in the order of the page.
+    pub const ALL: [Shortcut; 5] = [Shortcut::OpenChat, Shortcut::Voice, Shortcut::Dictation, Shortcut::Spoken, Shortcut::Meeting];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Shortcut::OpenChat => "Open chat",
+            Shortcut::Voice => "Voice note",
+            Shortcut::Dictation => "Dictation",
+            Shortcut::Spoken => "Spoken message",
+            Shortcut::Meeting => "Start or stop a meeting",
+        }
+    }
+
+    /// The one line under the title.
+    pub fn detail(self) -> &'static str {
+        match self {
+            Shortcut::OpenChat => "Opens the chat window from any app.",
+            Shortcut::Voice => "Starts and stops a voice note.",
+            Shortcut::Dictation => "Types what you say into the focused field of any app.",
+            Shortcut::Spoken => "Records one spoken message and sends it to the chat.",
+            Shortcut::Meeting => "Stops the meeting that is recording.",
+        }
+    }
+
+    pub fn scope(self) -> Scope {
+        Scope::Anywhere
     }
 
     /// The combination until the person picks another. The Mac's defaults with Command written as Ctrl.
     pub fn default_text(self) -> &'static str {
         match self {
+            Shortcut::OpenChat => DEFAULT_HOTKEY,
             Shortcut::Voice => "Ctrl+Alt+V",
             Shortcut::Dictation => "Ctrl+Shift+Space",
             Shortcut::Spoken => "Ctrl+Alt+M",
@@ -46,6 +97,7 @@ impl Shortcut {
     /// The saved text: `None` is the default and an empty text is off.
     pub fn saved(self, settings: &DesktopSettings) -> Option<&str> {
         match self {
+            Shortcut::OpenChat => settings.hotkey.as_deref(),
             Shortcut::Voice => settings.voice_hotkey.as_deref(),
             Shortcut::Dictation => settings.dictation_hotkey.as_deref(),
             Shortcut::Spoken => settings.spoken_hotkey.as_deref(),
@@ -55,6 +107,7 @@ impl Shortcut {
 
     fn slot(self, settings: &mut DesktopSettings) -> &mut Option<String> {
         match self {
+            Shortcut::OpenChat => &mut settings.hotkey,
             Shortcut::Voice => &mut settings.voice_hotkey,
             Shortcut::Dictation => &mut settings.dictation_hotkey,
             Shortcut::Spoken => &mut settings.spoken_hotkey,
@@ -78,23 +131,84 @@ impl Shortcut {
     }
 }
 
-/// The shortcut that is already on `hotkey`, for the message "X is already used for another action".
-fn used_by(settings: &DesktopSettings, skip: Option<Shortcut>, hotkey: &Hotkey) -> Option<&'static str> {
-    let chat = Hotkey::parse(settings.hotkey.as_deref().unwrap_or(DEFAULT_HOTKEY)).ok();
-    if chat.as_ref() == Some(hotkey) {
-        return Some("Open chat");
+/// A key the shell handles inside its own windows. The page lists it and cannot change it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FixedKey {
+    pub title: &'static str,
+    pub detail: &'static str,
+    pub scope: Scope,
+    /// The keys as shown.
+    pub keys: String,
+}
+
+impl FixedKey {
+    /// The keys as a combination, for the conflict check. `None` for a key without a modifier, such as Esc, which no global
+    /// shortcut can use.
+    pub fn hotkey(&self) -> Option<Hotkey> {
+        Hotkey::parse(&self.keys).ok()
     }
-    Shortcut::ALL.into_iter().filter(|s| Some(*s) != skip).find(|s| s.hotkey(settings).as_ref() == Some(hotkey)).map(Shortcut::title)
+}
+
+/// The fixed keys, in the order of the page. The text-field keys use Cmd on a Mac build, as the text input binds them.
+pub fn fixed_keys() -> Vec<FixedKey> {
+    let modifier = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+    let key = |title, detail, scope, keys: &str| FixedKey { title, detail, scope, keys: keys.to_string() };
+    vec![
+        key("Cancel a voice note or spoken message", "Discards the recording.", Scope::Listening, "Esc"),
+        key("Send", "Sends the message.", Scope::Chat, "Enter"),
+        key("Stop the reply", "Stops a running reply, or ends a spoken conversation.", Scope::Chat, "Esc"),
+        key("Select all", "Selects all the text in the field.", Scope::TextFields, &format!("{modifier}+A")),
+        key("Copy", "Copies the selected text.", Scope::TextFields, &format!("{modifier}+C")),
+        key("Cut", "Cuts the selected text.", Scope::TextFields, &format!("{modifier}+X")),
+        key("Paste", "Pastes the clipboard.", Scope::TextFields, &format!("{modifier}+V")),
+    ]
+}
+
+/// One row of the page.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Row {
+    Global(Shortcut),
+    Fixed(FixedKey),
+}
+
+/// A scope and its rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Group {
+    pub scope: Scope,
+    pub rows: Vec<Row>,
+}
+
+/// The page: every scope in order with its rows.
+pub fn groups() -> Vec<Group> {
+    let fixed = fixed_keys();
+    Scope::ALL
+        .into_iter()
+        .map(|scope| {
+            let mut rows: Vec<Row> = Shortcut::ALL.into_iter().filter(|s| s.scope() == scope).map(Row::Global).collect();
+            rows.extend(fixed.iter().filter(|k| k.scope == scope).cloned().map(Row::Fixed));
+            Group { scope, rows }
+        })
+        .collect()
+}
+
+/// The title of the shortcut or fixed key that is already on `hotkey` in a place that overlaps `scope`, skipping the row being set.
+fn used_by(settings: &DesktopSettings, skip: Option<Shortcut>, scope: Scope, hotkey: &Hotkey) -> Option<&'static str> {
+    let global = Shortcut::ALL
+        .into_iter()
+        .filter(|s| Some(*s) != skip && scope.overlaps(s.scope()))
+        .find(|s| s.hotkey(settings).as_ref() == Some(hotkey))
+        .map(Shortcut::title);
+    global.or_else(|| fixed_keys().into_iter().find(|k| scope.overlaps(k.scope) && k.hotkey().as_ref() == Some(hotkey)).map(|k| k.title))
 }
 
 /// Checks and saves the text the person typed for a shortcut. Empty turns it off. A combination that does not parse, or that another
-/// action uses, is refused with the line to show, and nothing changes.
+/// shortcut or fixed key uses, is refused with the line to show, and nothing changes.
 pub fn set(settings: &mut DesktopSettings, shortcut: Shortcut, typed: &str) -> Result<(), String> {
     let text = typed.trim();
     if !text.is_empty() {
         let hotkey = Hotkey::parse(text).map_err(|e| format!("{e}."))?;
-        if let Some(other) = used_by(settings, Some(shortcut), &hotkey) {
-            return Err(format!("{text} is already used for {other}."));
+        if let Some(other) = used_by(settings, Some(shortcut), shortcut.scope(), &hotkey) {
+            return Err(format!("{text} is already used by {other}."));
         }
     }
     *shortcut.slot(settings) = Some(text.to_string());
@@ -104,6 +218,39 @@ pub fn set(settings: &mut DesktopSettings, shortcut: Shortcut, typed: &str) -> R
 /// Puts the default back.
 pub fn reset(settings: &mut DesktopSettings, shortcut: Shortcut) {
     *shortcut.slot(settings) = None;
+}
+
+/// Puts every default back.
+pub fn reset_all(settings: &mut DesktopSettings) {
+    for shortcut in Shortcut::ALL {
+        reset(settings, shortcut);
+    }
+}
+
+/// Combinations Windows or a common Linux desktop already uses.
+const SYSTEM_SHORTCUTS: [&str; 14] = [
+    "Win+L",
+    "Win+D",
+    "Win+E",
+    "Win+R",
+    "Win+Tab",
+    "Win+Space",
+    "Alt+Tab",
+    "Alt+F4",
+    "Alt+F2",
+    "Ctrl+Alt+Delete",
+    "Ctrl+Shift+Escape",
+    "Ctrl+Escape",
+    "Ctrl+Alt+T",
+    "Ctrl+Alt+L",
+];
+
+/// A line to show under a shortcut whose combination the system probably uses. It is a warning, the combination is still saved.
+pub fn system_warning(hotkey: &Hotkey) -> Option<String> {
+    SYSTEM_SHORTCUTS
+        .into_iter()
+        .find(|text| Hotkey::parse(text).as_ref() == Ok(hotkey))
+        .map(|text| format!("Windows or your desktop may already use {text}."))
 }
 
 /// Whether this computer reports the Fn key to apps. Windows and Linux keyboards send no event for it, so Use Fn is not offered there.
@@ -126,14 +273,49 @@ pub struct Press {
 mod tests {
     use super::*;
 
+    fn titles(group: &Group) -> Vec<String> {
+        group
+            .rows
+            .iter()
+            .map(|row| match row {
+                Row::Global(s) => s.title().to_string(),
+                Row::Fixed(k) => k.title.to_string(),
+            })
+            .collect()
+    }
+
     #[test]
-    fn the_defaults_parse_and_differ_from_each_other_and_from_the_chat_hotkey() {
+    fn the_defaults_parse_and_differ_from_each_other() {
         let settings = DesktopSettings::default();
-        let mut seen = vec![Hotkey::parse(DEFAULT_HOTKEY).unwrap()];
+        let mut seen = Vec::new();
         for shortcut in Shortcut::ALL.into_iter().filter(|s| *s != Shortcut::Meeting) {
             let hotkey = shortcut.hotkey(&settings).expect("a default that parses");
             assert!(!seen.contains(&hotkey), "{shortcut:?} repeats a combination");
             seen.push(hotkey);
+        }
+        assert_eq!(Shortcut::OpenChat.text(&settings), DEFAULT_HOTKEY);
+    }
+
+    #[test]
+    fn the_page_lists_the_groups_rows_and_default_keys_in_order() {
+        let groups = groups();
+        let scopes: Vec<_> = groups.iter().map(|g| g.scope.title()).collect();
+        assert_eq!(scopes, ["Anywhere", "While listening", "Chat", "Text fields"]);
+        assert_eq!(titles(&groups[0]), ["Open chat", "Voice note", "Dictation", "Spoken message", "Start or stop a meeting"]);
+        assert_eq!(titles(&groups[1]), ["Cancel a voice note or spoken message"]);
+        assert_eq!(titles(&groups[2]), ["Send", "Stop the reply"]);
+        assert_eq!(titles(&groups[3]), ["Select all", "Copy", "Cut", "Paste"]);
+
+        let settings = DesktopSettings::default();
+        let shown: Vec<String> = Shortcut::ALL.iter().map(|s| s.text(&settings)).collect();
+        assert_eq!(shown, ["Ctrl+Alt+Space", "Ctrl+Alt+V", "Ctrl+Shift+Space", "Ctrl+Alt+M", ""]);
+        let keys: Vec<String> = fixed_keys().into_iter().map(|k| k.keys).collect();
+        let modifier = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+        let text_keys: Vec<String> = ["A", "C", "X", "V"].iter().map(|k| format!("{modifier}+{k}")).collect();
+        assert_eq!(keys[..3], ["Esc", "Enter", "Esc"]);
+        assert_eq!(keys[3..], text_keys[..]);
+        for k in fixed_keys() {
+            assert!(!k.detail.is_empty(), "{} has a detail", k.title);
         }
     }
 
@@ -144,19 +326,62 @@ mod tests {
         assert_eq!(Shortcut::Voice.text(&settings), "Ctrl+Shift+F9");
         set(&mut settings, Shortcut::Voice, "").unwrap();
         assert_eq!(Shortcut::Voice.hotkey(&settings), None);
+        assert_eq!(settings.voice_hotkey.as_deref(), Some(""));
         reset(&mut settings, Shortcut::Voice);
+        assert_eq!(settings.voice_hotkey, None);
         assert_eq!(Shortcut::Voice.text(&settings), "Ctrl+Alt+V");
     }
 
     #[test]
-    fn a_combination_in_use_or_without_a_modifier_is_refused_and_changes_nothing() {
+    fn open_chat_can_be_off() {
         let mut settings = DesktopSettings::default();
-        assert_eq!(set(&mut settings, Shortcut::Voice, "ctrl+alt+space"), Err("ctrl+alt+space is already used for Open chat.".into()));
-        assert_eq!(set(&mut settings, Shortcut::Voice, "Ctrl+Shift+Space"), Err("Ctrl+Shift+Space is already used for Dictation shortcut.".into()));
+        set(&mut settings, Shortcut::OpenChat, "").unwrap();
+        assert_eq!(settings.hotkey.as_deref(), Some(""));
+        assert_eq!(Shortcut::OpenChat.hotkey(&settings), None);
+        assert_eq!(Shortcut::OpenChat.text(&settings), "");
+    }
+
+    #[test]
+    fn a_combination_in_use_names_its_shortcut_and_changes_nothing() {
+        let mut settings = DesktopSettings::default();
+        assert_eq!(set(&mut settings, Shortcut::Dictation, "Ctrl+Alt+Space"), Err("Ctrl+Alt+Space is already used by Open chat.".into()));
+        assert_eq!(set(&mut settings, Shortcut::Voice, "Ctrl+Shift+Space"), Err("Ctrl+Shift+Space is already used by Dictation.".into()));
         assert!(set(&mut settings, Shortcut::Voice, "V").is_err());
         assert_eq!(settings.voice_hotkey, None);
+        assert_eq!(settings.dictation_hotkey, None);
         // The shortcut's own combination is not a conflict with itself.
         assert!(set(&mut settings, Shortcut::Voice, "Ctrl+Alt+V").is_ok());
+    }
+
+    #[test]
+    fn open_chat_goes_through_the_same_check() {
+        let mut settings = DesktopSettings::default();
+        assert_eq!(set(&mut settings, Shortcut::OpenChat, "Ctrl+Alt+V"), Err("Ctrl+Alt+V is already used by Voice note.".into()));
+        assert_eq!(settings.hotkey, None);
+        set(&mut settings, Shortcut::OpenChat, "Ctrl+Alt+K").unwrap();
+        assert_eq!(settings.hotkey.as_deref(), Some("Ctrl+Alt+K"));
+    }
+
+    #[test]
+    fn anywhere_overlaps_every_scope_and_the_others_only_themselves() {
+        for scope in Scope::ALL {
+            assert!(Scope::Anywhere.overlaps(scope));
+            assert!(scope.overlaps(Scope::Anywhere));
+            assert!(scope.overlaps(scope));
+        }
+        assert!(!Scope::Chat.overlaps(Scope::TextFields));
+        assert!(!Scope::Listening.overlaps(Scope::Chat));
+    }
+
+    #[test]
+    fn a_global_row_cannot_take_a_text_field_key() {
+        let mut settings = DesktopSettings::default();
+        let modifier = if cfg!(target_os = "macos") { "Cmd" } else { "Ctrl" };
+        let typed = format!("{modifier}+C");
+        for shortcut in Shortcut::ALL {
+            assert_eq!(set(&mut settings, shortcut, &typed), Err(format!("{typed} is already used by Copy.")));
+        }
+        assert_eq!(settings, DesktopSettings::default());
     }
 
     #[test]
@@ -164,13 +389,40 @@ mod tests {
         let mut settings = DesktopSettings::default();
         assert_eq!(Shortcut::Meeting.hotkey(&settings), None);
         assert_eq!(Shortcut::Meeting.text(&settings), "");
-        assert_eq!(set(&mut settings, Shortcut::Meeting, "Ctrl+Alt+V"), Err("Ctrl+Alt+V is already used for Voice shortcut.".into()));
+        assert_eq!(set(&mut settings, Shortcut::Meeting, "Ctrl+Alt+V"), Err("Ctrl+Alt+V is already used by Voice note.".into()));
         set(&mut settings, Shortcut::Meeting, "Ctrl+Alt+R").unwrap();
         assert_eq!(settings.meeting_hotkey.as_deref(), Some("Ctrl+Alt+R"));
         assert!(Shortcut::Meeting.hotkey(&settings).is_some());
-        assert_eq!(set(&mut settings, Shortcut::Voice, "Ctrl+Alt+R"), Err("Ctrl+Alt+R is already used for Start or stop.".into()));
+        assert_eq!(set(&mut settings, Shortcut::Voice, "Ctrl+Alt+R"), Err("Ctrl+Alt+R is already used by Start or stop a meeting.".into()));
         reset(&mut settings, Shortcut::Meeting);
         assert_eq!(Shortcut::Meeting.hotkey(&settings), None);
+    }
+
+    #[test]
+    fn reset_all_puts_every_default_back() {
+        let mut settings = DesktopSettings::default();
+        set(&mut settings, Shortcut::OpenChat, "Ctrl+Alt+K").unwrap();
+        set(&mut settings, Shortcut::Voice, "").unwrap();
+        set(&mut settings, Shortcut::Dictation, "Ctrl+Alt+J").unwrap();
+        set(&mut settings, Shortcut::Spoken, "Ctrl+Alt+H").unwrap();
+        set(&mut settings, Shortcut::Meeting, "Ctrl+Alt+R").unwrap();
+        reset_all(&mut settings);
+        for shortcut in Shortcut::ALL {
+            assert_eq!(shortcut.saved(&settings), None, "{shortcut:?}");
+        }
+    }
+
+    #[test]
+    fn a_known_system_combination_gets_a_warning_and_a_free_one_does_not() {
+        for text in SYSTEM_SHORTCUTS {
+            let hotkey = Hotkey::parse(text).expect("the list parses");
+            assert_eq!(system_warning(&hotkey), Some(format!("Windows or your desktop may already use {text}.")));
+        }
+        assert_eq!(system_warning(&Hotkey::parse("win+l").unwrap()).as_deref(), Some("Windows or your desktop may already use Win+L."));
+        assert_eq!(system_warning(&Hotkey::parse("Ctrl+Alt+K").unwrap()), None);
+        // A warning does not stop it being saved.
+        let mut settings = DesktopSettings::default();
+        assert!(set(&mut settings, Shortcut::Voice, "Alt+F4").is_ok());
     }
 
     #[test]
