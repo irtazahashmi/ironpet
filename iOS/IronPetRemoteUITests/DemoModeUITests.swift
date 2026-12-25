@@ -61,7 +61,11 @@ final class DemoModeUITests: XCTestCase {
         attach("dashboard-pending-list")
         app.buttons["dashboard-demo-dash-focus"].tap()
         XCTAssertTrue(any("dashboard-approval").appears(timeout: 10), "the request shows on the dashboard's screen")
-        XCTAssertTrue(containing("herdr-app do agent.focus").appears(timeout: 5), "it names the command prefix")
+        XCTAssertTrue(any("dashboard-approval-title").appears(timeout: 5), "the card has a title")
+        XCTAssertTrue(containing("Add dashboard \"Vault\"?").appears(timeout: 5), "it asks what the Mac's sheet asks")
+        for text in ["Run commands", "Open terminals", "Prompt the pet", "vault status, vault list, vault sync", "Deny adds the dashboard with none of these."] {
+            XCTAssertTrue(containing(text).appears(timeout: 5), "the card shows \(text)")
+        }
         XCTAssertTrue(app.buttons["dashboard-deny"].exists)
         attach("dashboard-approval")
         app.buttons["dashboard-approve"].tap()

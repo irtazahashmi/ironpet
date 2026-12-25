@@ -178,6 +178,23 @@ public struct RemoteDashboardCapability: Codable, Equatable, Hashable, Identifia
     }
 }
 
+/// The words of the decision on a pending dashboard, shared by the Mac's "Add dashboard" sheet and the phone's card so both ask the same thing.
+/// An edit is a dashboard the user decided on before that now asks for something new.
+public struct DashboardApprovalCopy: Equatable, Sendable {
+    public let isEdit: Bool
+    public let title: String
+    public let intro: String
+    public let denyLine: String
+
+    public init(_ dashboard: RemoteDashboard, decidedBefore: Bool) {
+        isEdit = decidedBefore && dashboard.capabilities.contains(where: \.isNew)
+        title = isEdit ? "Allow more for \"\(dashboard.title)\"?" : "Add dashboard \"\(dashboard.title)\"?"
+        intro = isEdit ? "This dashboard's code changed and it now asks for more. The other capabilities were approved before."
+            : "The pet made this dashboard. It runs only what you allow here. Until you approve, none of it runs."
+        denyLine = isEdit ? "Deny keeps what you approved before. The new capabilities stay off." : "Deny adds the dashboard with none of these."
+    }
+}
+
 /// A dashboard in the list: what the sidebar row or the More tab shows.
 public struct RemoteDashboard: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var id: String

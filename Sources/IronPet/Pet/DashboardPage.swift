@@ -307,8 +307,7 @@ struct DashboardApprovalSheet: View {
     let onApprove: () -> Void
     let onDeny: () -> Void
 
-    private var hasNew: Bool { dashboard.capabilities.contains(where: \.isNew) }
-    private var isEdit: Bool { decidedBefore && hasNew }
+    private var copy: DashboardApprovalCopy { DashboardApprovalCopy(dashboard, decidedBefore: decidedBefore) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -316,10 +315,8 @@ struct DashboardApprovalSheet: View {
                 Image(systemName: dashboard.icon).font(.system(size: 22)).foregroundStyle(DashboardColors.color(dashboard.color))
                     .frame(width: 44, height: 44).background(RoundedRectangle(cornerRadius: 10).fill(DashboardColors.color(dashboard.color).opacity(0.15)))
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(isEdit ? "Allow more for \"\(dashboard.title)\"?" : dashboard.capabilities.isEmpty ? "Add dashboard \"\(dashboard.title)\"?" : "Add dashboard \"\(dashboard.title)\"?")
-                        .scaledFont(15, weight: .semibold)
-                    Text(isEdit ? "This dashboard's code changed and it now asks for more. The other capabilities were approved before."
-                         : "The pet made this dashboard. It runs only what you allow here. Until you approve, none of it runs.")
+                    Text(copy.title).scaledFont(15, weight: .semibold)
+                    Text(copy.intro)
                         .scaledFont(12).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -344,7 +341,7 @@ struct DashboardApprovalSheet: View {
             .background(RoundedRectangle(cornerRadius: 10).fill(SharedTheme.card))
             .clipShape(RoundedRectangle(cornerRadius: 10))
             HStack {
-                Text(isEdit ? "Deny keeps what you approved before. The new capabilities stay off." : "Deny adds the dashboard with none of these.")
+                Text(copy.denyLine)
                     .scaledFont(11).foregroundStyle(.secondary)
                 Spacer()
                 Button("Deny", action: onDeny).keyboardShortcut(.cancelAction)
