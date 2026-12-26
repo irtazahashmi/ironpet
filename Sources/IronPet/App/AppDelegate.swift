@@ -209,6 +209,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private let wispr = WisprBridge()
     private var testControl: TestControl?
     private var timers: [Timer] = []
+    private var petTimer: PetTickTimer?
+    private var petMoveObserver: NSObjectProtocol?
+    private var petResizeObserver: NSObjectProtocol?
+
+    /// The bubbles hide while the window shows a section that covers them. Reads the pet's state, so it runs on every tick and on every refresh.
+    private func syncBubbleSuppression() {
+        let suppressed = pet.suppressesBubbles
+        if bubblePanel.isSuppressed != suppressed { bubblePanel.isSuppressed = suppressed }
+    }
     private var cancellables: Set<AnyCancellable> = []
     private var chatStateToken: ChangeToken?
     private var lastChatState: ChatSession.State = .idle
@@ -566,17 +575,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         pet.setAgentsTracked(config.config.integrations.trackAgents)
 
-        timers.append(Timer.scheduledTimer(withTimeInterval: 1.0 / 30, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self else { return }
-                let showPet = self.config.config.window.showPet
-                if showPet { self.pet.tick() }
-                let anchor = showPet ? self.pet.panel.frame : self.menuBar.anchorFrame
+        // One timer for the pet. It sleeps until the next frame boundary, and for a second while the pet sleeps, is hidden or
+        // has Reduce Motion on. A mood change, a drag, the pet showing or its window moving wakes it at once.
+        var follower = AnchorFollower()
+        let petTimer = PetTickTimer { [weak self] in
+            guard let self else { return PetFrameClock.heartbeat }
+            let showPet = self.config.config.window.showPet
+            var delay = PetFrameClock.heartbeat
+            if showPet {
+                delay = self.pet.tick()
+            } else {
+                self.pet.resetTickClock()
+            }
+            let anchor = showPet ? self.pet.panel.frame : self.menuBar.anchorFrame
+            let rect = DesktopRect(x: anchor.origin.x, y: anchor.origin.y, width: anchor.width, height: anchor.height)
+            follower.update(rect, anchoredToMenuBar: !showPet) { _, _ in
                 self.bubblePanel.follow(anchor, anchoredToMenuBar: !showPet)
                 self.desktopAgent?.followPet(anchor)
-                self.bubblePanel.isSuppressed = self.pet.suppressesBubbles
             }
-        })
+            self.syncBubbleSuppression()
+            return delay
+        }
+        self.petTimer = petTimer
+        pet.onNeedsTick = { [weak petTimer] in petTimer?.kick() }
+        petMoveObserver = NotificationCenter.default.addObserver(forName: NSWindow.didMoveNotification, object: pet.panel, queue: .main) { [weak petTimer] _ in
+            MainActor.assumeIsolated { petTimer?.kick() }
+        }
+        petResizeObserver = NotificationCenter.default.addObserver(forName: NSWindow.didResizeNotification, object: pet.panel, queue: .main) { [weak petTimer] _ in
+            MainActor.assumeIsolated { petTimer?.kick() }
+        }
+        petTimer.start()
         timers.append(Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.store.sweep() }
         })
@@ -2258,6 +2286,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         pet.onRefresh = { [weak self] mood in
             guard let self else { return }
+            self.syncBubbleSuppression()
             snapshot.update(store: self.store, mood: mood)
             self.refreshMenuBarState()
         }

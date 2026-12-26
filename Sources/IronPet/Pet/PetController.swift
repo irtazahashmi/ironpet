@@ -177,6 +177,7 @@ final class PetController: NSObject {
     func show() {
         panel.orderFrontRegardless()
         refreshMood()
+        view.onNeedsTick?()
     }
 
     func hide() {
@@ -188,12 +189,23 @@ final class PetController: NSObject {
         panel.orderOut(nil)
     }
 
-    func tick() {
+    /// Advances the pet and returns the seconds until it needs the next tick. The sleep threshold is checked here, on every tick.
+    func tick() -> TimeInterval {
         let now = Date()
-        view.tick(now.timeIntervalSince(lastTick))
+        let state = view.tick(now.timeIntervalSince(lastTick))
         lastTick = now
         if view.mood == .idle, now.timeIntervalSince(lastActivity) > Self.sleepAfter { refreshMood() }
+        return PetFrameClock.nextDelay(state)
     }
+
+    /// The pet needs a tick soon: a new mood, a drag, or the window it follows changed. Set by the app, which owns the timer.
+    var onNeedsTick: (() -> Void)? {
+        get { view.onNeedsTick }
+        set { view.onNeedsTick = newValue }
+    }
+
+    /// Time since the last tick restarts, so a pet that was hidden does not skip frames when it shows again.
+    func resetTickClock() { lastTick = Date() }
 
     var isWindowVisible: Bool { builtWindow?.isVisible ?? false }
     /// The window model that decides what is on screen: agent 1's for a pet that has a host.
