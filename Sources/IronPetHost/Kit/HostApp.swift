@@ -58,6 +58,8 @@ package final class HostApp {
 
     /// The Composio account, whose credential stays in this process: agents reach Composio's tools through `agentListener` and never hold it.
     package let composio: ComposioAPI
+    /// Direct and custom MCP connections. Nothing reads it yet.
+    package let connections: ConnectionsAPI
     /// The loopback listener behind `ironpet mcp`, running while the host does.
     private var agentListener: AgentListener?
     /// The port this host wrote to `Paths.portFile`, nil when it left a running app's file alone.
@@ -148,6 +150,7 @@ package final class HostApp {
         server.secrets = secrets
         let composio = ComposioAPI(store: ComposioCredentialStore(store: secrets), transport: composioTransport, known: ComposioKnownApps.standard())
         self.composio = composio
+        connections = ConnectionsAPI(store: ConnectionStore.standard(), secrets: ConnectionSecrets(store: secrets), composio: composio)
         agentToken = try Self.loadAgentToken()
         // The built-in agent: its keys stay in the host's secret store, and its download runs on this host's spawner.
         BuiltinAgent.keys = BuiltinAgentKeys(store: secrets)

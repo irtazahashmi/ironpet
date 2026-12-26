@@ -232,17 +232,7 @@ public struct ComposioMCPClient: Sendable {
     }
 
     /// The JSON-RPC message in a reply that is plain JSON or a server-sent event stream.
-    public static func reply(in data: Data) -> [String: Any]? {
-        if let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] { return object }
-        let text = String(decoding: data, as: UTF8.self)
-        for line in text.split(separator: "\n") where line.hasPrefix("data:") {
-            let payload = line.dropFirst(5).trimmingCharacters(in: .whitespaces)
-            if let object = (try? JSONSerialization.jsonObject(with: Data(payload.utf8))) as? [String: Any], object["result"] != nil || object["error"] != nil {
-                return object
-            }
-        }
-        return nil
-    }
+    public static func reply(in data: Data) -> [String: Any]? { MCPHTTPClient.reply(in: data) }
 
     private static func message(status: Int, body: Data) -> String {
         let text = String(decoding: body.prefix(300), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)

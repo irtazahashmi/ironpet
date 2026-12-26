@@ -53,6 +53,32 @@ class Parse(unittest.TestCase):
         self.assertEqual(rows[1]["category"], "c")
         self.assertNotIn("order", rows[0])
 
+    def test_direct_apps_carry_route_and_url(self):
+        picked = [{"slug": "gmail", "description": "d", "category": "c"},
+                  {"slug": "microsoft_teams", "description": "d", "category": "c", "route": "direct", "url": "https://mcp.example.com/mcp"}]
+        rows = gen.build(gen.parse(self.TABLE), picked)
+        self.assertNotIn("route", rows[0])
+        self.assertEqual((rows[1]["route"], rows[1]["url"]), ("direct", "https://mcp.example.com/mcp"))
+
+    def test_a_direct_app_needs_an_https_url(self):
+        picked = [{"slug": "gmail", "description": "d", "category": "c", "route": "direct", "url": "http://x"}]
+        with self.assertRaises(SystemExit):
+            gen.build(gen.parse(self.TABLE), picked)
+        with self.assertRaises(SystemExit):
+            gen.build(gen.parse(self.TABLE), [{"slug": "gmail", "description": "d", "category": "c", "route": "other"}])
+
+    def test_a_saved_catalog_json_is_a_source_and_old_fields_are_replaced(self):
+        import json, tempfile
+        rows = gen.parse(self.TABLE)
+        rows[0].update(route="direct", url="https://old", order=3)
+        with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as handle:
+            json.dump(rows, handle)
+        rebuilt = gen.build(gen.load_rows(handle.name), [{"slug": "gmail", "description": "d", "category": "c"}])
+        os.unlink(handle.name)
+        self.assertEqual(rebuilt[0]["order"], 0)
+        self.assertNotIn("route", rebuilt[0])
+        self.assertNotIn("url", rebuilt[0])
+
 
 if __name__ == "__main__":
     unittest.main()

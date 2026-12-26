@@ -67,7 +67,9 @@
   {
     "slug": "notion",
     "description": "Search pages and databases, and write notes.",
-    "category": "Docs and files"
+    "category": "Docs and files",
+    "route": "direct",
+    "url": "https://mcp.notion.com/mcp"
   },
   {
     "slug": "one_drive",
@@ -92,7 +94,9 @@
   {
     "slug": "confluence",
     "description": "Search and edit wiki pages.",
-    "category": "Docs and files"
+    "category": "Docs and files",
+    "route": "direct",
+    "url": "https://mcp.atlassian.com/v1/mcp"
   },
   {
     "slug": "asana",
@@ -102,12 +106,16 @@
   {
     "slug": "linear",
     "description": "Read and update issues and projects.",
-    "category": "Projects and tasks"
+    "category": "Projects and tasks",
+    "route": "direct",
+    "url": "https://mcp.linear.app/mcp"
   },
   {
     "slug": "jira",
     "description": "Search and update issues.",
-    "category": "Projects and tasks"
+    "category": "Projects and tasks",
+    "route": "direct",
+    "url": "https://mcp.atlassian.com/v1/mcp"
   },
   {
     "slug": "trello",
@@ -147,7 +155,9 @@
   {
     "slug": "sentry",
     "description": "Read errors and issues.",
-    "category": "Developer tools"
+    "category": "Developer tools",
+    "route": "direct",
+    "url": "https://mcp.sentry.dev/mcp"
   },
   {
     "slug": "supabase",
@@ -162,7 +172,9 @@
   {
     "slug": "canva",
     "description": "Find and create designs.",
-    "category": "Design"
+    "category": "Design",
+    "route": "direct",
+    "url": "https://mcp.canva.com/mcp"
   },
   {
     "slug": "miro",
@@ -187,12 +199,16 @@
   {
     "slug": "intercom",
     "description": "Read conversations and contacts.",
-    "category": "Sales, support and payments"
+    "category": "Sales, support and payments",
+    "route": "direct",
+    "url": "https://mcp.intercom.com/mcp"
   },
   {
     "slug": "stripe",
     "description": "Read customers, payments and subscriptions.",
-    "category": "Sales, support and payments"
+    "category": "Sales, support and payments",
+    "route": "direct",
+    "url": "https://mcp.stripe.com"
   },
   {
     "slug": "linkedin",

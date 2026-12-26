@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Regenerates Resources/composio/catalog.json and Sources/IronPetCore/Composio/ComposioCatalogData.swift from Composio's toolkit list.
 
-Usage: scripts/gen_composio_catalog.py [--icons] [https://docs.composio.dev/toolkits.md | path to a saved copy]
-Without a source it fetches https://docs.composio.dev/toolkits.md.
+Usage: scripts/gen_composio_catalog.py [--icons] [https://docs.composio.dev/toolkits.md | path to a saved copy | path to catalog.json]
+Without a source it fetches https://docs.composio.dev/toolkits.md. A source that ends in .json is an earlier catalog.json: its toolkit
+rows are kept and only the picked.json fields are applied again, so a change to picked.json needs no network.
 
 catalog.json holds every toolkit as { slug, name, sign_in }, and for the apps in Resources/composio/picked.json also
-{ description, category, order }. The Swift file holds the same JSON in one raw string literal, so the app needs no resource
+{ description, category, order }, plus { route, url } when picked.json names them. `route` is "direct" (the app's own MCP server at
+`url`, https only) or "composio". The Swift file holds the same JSON in one raw string literal, so the app needs no resource
 bundle and no network to list apps. `slug` is the Composio slug lowercased, which is the name its MCP tool takes.
 
 sign_in says what connecting needs, from the Auth and Managed App columns. The first match wins:
@@ -55,12 +57,32 @@ def read(source):
     return open(source, encoding="utf-8").read()
 
 
+def load_rows(source):
+    if source.endswith(".json"):
+        return json.load(open(source, encoding="utf-8"))
+    return parse(read(source))
+
+
 def build(rows, picked):
     by_slug = {row["slug"]: row for row in rows}
     for order, app in enumerate(picked):
         if app["slug"] not in by_slug:
             raise SystemExit(f"picked app {app['slug']} is not in the toolkit list")
-        by_slug[app["slug"]].update(description=app["description"], category=app["category"], order=order)
+        row = by_slug[app["slug"]]
+        for key in ("description", "category", "order", "route", "url"):
+            row.pop(key, None)
+        row.update(description=app["description"], category=app["category"], order=order)
+        route = app.get("route")
+        if route is not None:
+            if route not in ("direct", "composio"):
+                raise SystemExit(f"picked app {app['slug']} has route {route!r}; use direct or composio")
+            row["route"] = route
+        if route == "direct":
+            if not str(app.get("url", "")).startswith("https://"):
+                raise SystemExit(f"picked app {app['slug']} is direct and needs an https url")
+            row["url"] = app["url"]
+        elif "url" in app:
+            raise SystemExit(f"picked app {app['slug']} has a url but is not direct")
     return rows
 
 
@@ -97,7 +119,8 @@ def main():
     icons = "--icons" in args
     args = [a for a in args if a != "--icons"]
     picked = json.load(open(os.path.join(ROOT, "Resources", "composio", "picked.json"), encoding="utf-8"))
-    rows = build(parse(read(args[0] if args else DEFAULT_URL)), picked)
+    source = args[0] if args else DEFAULT_URL
+    rows = build(load_rows(source), picked)
     if len(rows) < 1000:
         raise SystemExit(f"only {len(rows)} toolkits parsed; the page format may have changed")
     text = render(rows)
