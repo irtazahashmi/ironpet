@@ -346,7 +346,11 @@ package final class AutomationsAPI {
     }
 
     /// Writes the automations another node changed into `automations.json` (`AutomationStore.applySynced`).
-    package func applySynced() { service.store.applySynced() }
+    package func applySynced() {
+        service.store.applySynced()
+        // A sync apply writes runs straight into the table, so the cached last runs are read again.
+        service.engine.state.invalidateLastRuns()
+    }
 
     /// Asks about, or with auto-approve on approves, every enabled automation whose command is new.
     package func reviewApprovals() { service.reviewApprovals() }

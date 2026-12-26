@@ -14,39 +14,81 @@ package struct RecordRefs {
             """),
     ]
 
-    private let database: Database
+    /// Refs already read, for a struct that is built again on every access. A ref never changes, so an entry never goes stale.
+    package final class Cache: @unchecked Sendable {
+        package init() {}
 
-    package init(database: Database) {
+        private let lock = NSLock()
+        private var entries: [String: String] = [:]
+        private static let limit = 5000
+
+        func get(_ kind: RecordKind, _ key: String) -> String? { lock.withLock { entries["\(kind.rawValue)\u{0}\(key)"] } }
+
+        func set(_ kind: RecordKind, _ refs: [String: String]) {
+            lock.withLock {
+                if entries.count + refs.count > Self.limit { entries.removeAll() }
+                for (key, ref) in refs { entries["\(kind.rawValue)\u{0}\(key)"] = ref }
+            }
+        }
+    }
+
+    private let database: Database
+    private let cache: Cache?
+
+    package init(database: Database, cache: Cache? = nil) {
         self.database = database
+        self.cache = cache
     }
 
     /// The ref of one record, created when it has none yet. Nil when the database is unavailable.
     package func ref(_ kind: RecordKind, _ key: String) -> String? {
-        refs(kind, [key])[key]
+        if let hit = cache?.get(kind, key) { return hit }
+        return refs(kind, [key])[key]
     }
 
-    /// The refs of several records of one kind, created where missing. One write, so a list of tasks costs one round trip. Only the
-    /// asked keys are read, so a long list of messages does not load every ref of its kind.
+    /// The refs of several records of one kind, created where missing. The refs are read first, and a write opens only for keys that
+    /// have none, so listing records that already have refs commits nothing. Only the asked keys are read, so a long list of messages
+    /// does not load every ref of its kind.
     package func refs(_ kind: RecordKind, _ keys: [String]) -> [String: String] {
         let wanted = Array(Set(keys))
         guard !wanted.isEmpty else { return [:] }
+        var known: [String: String] = [:]
+        var missing: [String] = []
+        for key in wanted {
+            if let hit = cache?.get(kind, key) { known[key] = hit } else { missing.append(key) }
+        }
+        guard !missing.isEmpty else { return known }
         do {
-            return try database.write { db in
-                var known: [String: String] = [:]
-                for start in stride(from: 0, to: wanted.count, by: 500) {
-                    let part = Array(wanted[start..<min(start + 500, wanted.count)])
-                    let marks = part.map { _ in "?" }.joined(separator: ", ")
-                    for row in try db.rows("SELECT key, ref FROM record_refs WHERE kind = ? AND key IN (\(marks))", [kind.rawValue] + part) {
-                        if let key = row[0] as? String, let ref = row[1] as? String { known[key] = ref }
-                    }
+            let stored = try database.read { db in try Self.select(db, kind, missing) }
+            known.merge(stored) { $1 }
+            missing.removeAll { stored[$0] != nil }
+            if !missing.isEmpty {
+                // Another caller may have assigned a key since the read, so the write looks again before it assigns.
+                let assigned = try database.write { db -> [String: String] in
+                    var found = try Self.select(db, kind, missing)
+                    for key in missing where found[key] == nil { found[key] = try Self.assign(db, kind, key) }
+                    return found
                 }
-                for key in wanted where known[key] == nil { known[key] = try Self.assign(db, kind, key) }
-                return known
+                known.merge(assigned) { $1 }
             }
+            cache?.set(kind, known)
+            return known
         } catch {
             NSLog("ironpet: could not assign record ids: \(error.localizedDescription)")
             return [:]
         }
+    }
+
+    private static func select(_ db: Database.Connection, _ kind: RecordKind, _ keys: [String]) throws -> [String: String] {
+        var found: [String: String] = [:]
+        for start in stride(from: 0, to: keys.count, by: 500) {
+            let part = Array(keys[start..<min(start + 500, keys.count)])
+            let marks = part.map { _ in "?" }.joined(separator: ", ")
+            for row in try db.rows("SELECT key, ref FROM record_refs WHERE kind = ? AND key IN (\(marks))", [kind.rawValue] + part) {
+                if let key = row[0] as? String, let ref = row[1] as? String { found[key] = ref }
+            }
+        }
+        return found
     }
 
     /// The ref of one record, created when it has none yet, inside a write that is already open, such as the change log's.

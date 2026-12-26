@@ -2245,15 +2245,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             NSLog("ironpet: test mode enabled")
         }
         let snapshot = StatusSnapshot()
-        server.status = { snapshot.data }
+        snapshot.setAutomations { [weak self] in
+            guard let service = self?.automations else { return [] }
+            return service.store.automations.map { a in
+                var entry = service.summary(a)
+                entry["recentRuns"] = service.history(a.id, limit: 5)
+                return entry
+            }
+        }
+        server.status = { respond in
+            DispatchQueue.main.async { respond(snapshot.request()) }
+        }
         pet.onRefresh = { [weak self] mood in
             guard let self else { return }
-            let service = self.automations
-            snapshot.update(store: self.store, mood: mood, automations: (service?.store.automations ?? []).map { a in
-                var entry = service!.summary(a)
-                entry["recentRuns"] = service!.history(a.id, limit: 5)
-                return entry
-            })
+            snapshot.update(store: self.store, mood: mood)
             self.refreshMenuBarState()
         }
         server.onAgentAPI = { [weak self] request, respond in

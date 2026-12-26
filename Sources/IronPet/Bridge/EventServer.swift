@@ -6,8 +6,9 @@ import Network
 final class EventServer {
     private let token: String
     private let onEvent: (HookEvent) -> Void
-    /// JSON snapshot served at `GET /status`, for debugging.
-    var status: () -> Data = { Data("{}".utf8) }
+    /// Answers `GET /status`, for debugging. It calls `respond` once, from any thread, so the answer can be built on the main thread
+    /// without the server's queue waiting for it.
+    var status: (@escaping (Data) -> Void) -> Void = { $0(Data("{}".utf8)) }
     /// `/test/*` control endpoints; only set when the app runs with `--test-mode`.
     var onTest: ((HTTPRequest, @escaping (Data) -> Void) -> Void)?
     /// `POST /mcp` (MCP tools for agents), `POST /automations`, `POST /tasks` and `POST /notifications` (the CLI). Answers with a status line and a body.
@@ -64,7 +65,10 @@ final class EventServer {
         guard let request else { return respond(connection, status: "400 Bad Request") }
         guard request.header("x-ironpet-token") == token else { return respond(connection, status: "403 Forbidden") }
         if request.method == "GET", request.path == "/status" {
-            return respond(connection, status: "200 OK", body: status())
+            status { [queue] body in
+                queue.async { self.respond(connection, status: "200 OK", body: body) }
+            }
+            return
         }
         if ["/mcp", MCPEndpoint.jobPath, MCPEndpoint.reviewPath, "/automations", "/tasks", "/notifications", "/memory", "/inbox"].contains(request.path) {
             guard request.method == "POST", let onAgentAPI else { return respond(connection, status: "405 Method Not Allowed") }
