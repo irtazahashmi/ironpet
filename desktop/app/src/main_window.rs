@@ -408,6 +408,7 @@ impl MainView {
             gpui::rgba(0xffffff26)
         };
         let id = item.id.clone();
+        let full_title = gpui::SharedString::from(item.title.clone());
         div()
             .id(("nav", ix))
             .relative()
@@ -422,12 +423,13 @@ impl MainView {
             .cursor_pointer()
             .when(collapsed, |row| row.justify_center().px_0().mx_auto().size(px(40.0)))
             .when(!selected, |row| row.hover(|s| s.bg(rgb(p.hover_bg))))
+            .when(!collapsed, |row| row.tooltip(ui::tooltip(full_title)))
             .on_click(cx.listener(move |this, _, window, cx| this.select_dashboard(&id, window, cx)))
             .child(svg().path(item.icon).size(px(if collapsed { 24.0 } else { 16.0 })).flex_none().text_color(rgb(item.color)))
             .when(!collapsed, |row| {
-                row.child(div().flex_1().min_w_0().overflow_hidden().text_size(px(13.0)).child(gpui::SharedString::from(item.title.clone())))
+                row.child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.0)).child(gpui::SharedString::from(item.title.clone())))
                     .when_some(item.count, |row, count| {
-                        row.child(div().px_1p5().rounded_full().bg(rgb(p.field_bg)).text_size(px(11.0)).text_color(rgb(p.muted)).child(count.to_string()))
+                        row.child(div().flex_none().px_1p5().rounded_full().bg(rgb(p.field_bg)).text_size(px(11.0)).text_color(rgb(p.muted)).child(count.to_string()))
                     })
             })
             .when(collapsed, |row| {

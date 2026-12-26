@@ -27,8 +27,12 @@ impl gpui::Render for TextTip {
 }
 
 /// A builder for `.tooltip(...)`: the text shows when the pointer rests on the element.
-pub fn tooltip(text: &'static str) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
-    move |_, cx| cx.new(|_| TextTip(text.into())).into()
+pub fn tooltip(text: impl Into<gpui::SharedString>) -> impl Fn(&mut gpui::Window, &mut gpui::App) -> gpui::AnyView + 'static {
+    let text: gpui::SharedString = text.into();
+    move |_, cx| {
+        let text = text.clone();
+        cx.new(|_| TextTip(text)).into()
+    }
 }
 
 /// One set of colours. The dark set follows the Mac app's dark theme, the light set its light theme.

@@ -1054,7 +1054,7 @@ impl SettingsTab {
             Self::WritingStyle => "Writing style",
             Self::Automations => "Automations",
             Self::Integrations => "Integrations",
-            Self::Connections => "Connections",
+            Self::Connections => "Connect apps",
             Self::Voice => "Voice",
             Self::Meetings => "Meetings",
             Self::Usage => "Usage",
@@ -1622,7 +1622,7 @@ mod tests {
         assert_eq!(
             labels,
             [
-                "General", "Keyboard shortcuts", "Permissions", "Memory", "Inbox", "Prompts", "Writing style", "Automations", "Integrations", "Connections",
+                "General", "Keyboard shortcuts", "Permissions", "Memory", "Inbox", "Prompts", "Writing style", "Automations", "Integrations", "Connect apps",
                 "Voice", "Meetings", "Usage", "Screen", "Devices"
             ]
         );

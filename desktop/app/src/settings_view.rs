@@ -196,6 +196,8 @@ struct PageInputs {
     exclude_app: Entity<TextInput>,
     ignore_app: Entity<TextInput>,
     composio_key: Entity<TextInput>,
+    /// The Connect apps search field. Its text goes to the host's catalogue search.
+    apps_search: Entity<TextInput>,
     pet_name: Entity<TextInput>,
     pet_model: Entity<TextInput>,
     pet_instructions: Entity<TextInput>,
@@ -413,6 +415,12 @@ impl SettingsView {
     #[cfg(feature = "previews")]
     pub fn preview_composio_key(&mut self) {
         self.composio_key_open = true;
+    }
+
+    /// Puts text in the Connect apps search field, for previews. The model already holds the matches.
+    #[cfg(feature = "previews")]
+    pub fn preview_apps_search(&mut self, text: &str, cx: &mut Context<Self>) {
+        self.inputs.apps_search.update(cx, |input, cx| input.set_text(text, cx));
     }
 
     /// Scrolls the page down, for previews of a part below the first screen.
@@ -840,6 +848,8 @@ impl Render for SettingsView {
         let active = window.is_window_active();
         if active && !self.was_active {
             self.permissions.refresh();
+            // The person may have approved an app in the browser, so the connected status is read again.
+            self.recheck_apps(cx);
         }
         self.was_active = active;
         let message: SharedString = self

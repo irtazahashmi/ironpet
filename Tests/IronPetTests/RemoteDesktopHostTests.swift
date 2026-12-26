@@ -712,7 +712,7 @@ final class RemoteComposioRouteTests: XCTestCase {
     func testEveryComposioRouteRefusesOtherDevicesReadsIncluded() async throws {
         for (method, path) in [("GET", "/v1/composio"), ("PUT", "/v1/composio/key"), ("DELETE", "/v1/composio"), ("POST", "/v1/composio/sign-in"),
                                ("POST", "/v1/composio/apps/gmail/connect"), ("POST", "/v1/composio/apps/gmail/disconnect"),
-                               ("PUT", "/v1/settings/voice-key")] {
+                               ("GET", "/v1/composio/catalog"), ("GET", "/v1/composio/search?q=gmail"), ("PUT", "/v1/settings/voice-key")] {
             let reply = try await call(method, path, as: phone, ["PUT", "POST"].contains(method) ? ["key": "k"] : nil)
             XCTAssertEqual(reply.status, 403, "\(method) \(path)")
             XCTAssertEqual((reply.json["error"] as? [String: Any])?["code"] as? String, "desktop_only")
@@ -798,6 +798,24 @@ final class RemoteComposioRouteTests: XCTestCase {
         }
         XCTAssertTrue(signedIn)
         XCTAssertEqual(ComposioCredentialStore(store: secrets).load()?.secret, "access-1")
+    }
+
+    /// S2: an app that is not on the front page is found by `GET /v1/composio/search`, with its sign-in mark. No request reaches Composio.
+    func testSearchFindsAnAppOutsideTheFrontPageAndTheCatalogueListsThePickedAppsByCategory() async throws {
+        let found = try await call("GET", "/v1/composio/search?q=basecamp", as: desktop)
+        XCTAssertEqual(found.status, 200)
+        let apps = try XCTUnwrap(found.json["apps"] as? [[String: Any]])
+        let basecamp = try XCTUnwrap(apps.first { $0["slug"] as? String == "basecamp" })
+        XCTAssertNil(basecamp["category"] as? String, "not a picked app")
+        XCTAssertNotNil(basecamp["sign_in"] as? String)
+        let none = try await call("GET", "/v1/composio/search?q=", as: desktop)
+        XCTAssertEqual((none.json["apps"] as? [[String: Any]])?.count, 0)
+        let catalog = try await call("GET", "/v1/composio/catalog", as: desktop)
+        let categories = try XCTUnwrap(catalog.json["categories"] as? [[String: Any]])
+        XCTAssertEqual(categories.first?["name"] as? String, "Email and calendar")
+        XCTAssertEqual(categories.flatMap { $0["apps"] as? [[String: Any]] ?? [] }.count, 41)
+        XCTAssertEqual(catalog.json["total"] as? Int, ComposioCatalog.shared.entries.count)
+        XCTAssertTrue(requests.isEmpty, "the catalogue is compiled in, so nothing reached Composio")
     }
 
     func testAnAppIsNamedBySlugOnly() async throws {
