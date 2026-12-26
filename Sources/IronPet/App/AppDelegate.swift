@@ -26,6 +26,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let (data, response) = try await URLSession.shared.data(for: request)
             return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
         }, known: TelegramAPI.testMode ? ComposioKnownApps() : ComposioKnownApps.standard())
+    /// The apps connected straight to their own MCP servers, and custom servers. Memory in `--test-mode`, like the Composio sign-in.
+    lazy var connections = ConnectionsAPI(store: TelegramAPI.testMode ? ConnectionStore() : .standard(),
+                                          secrets: ConnectionSecrets(store: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets), composio: composio)
+    /// Pressing Connect on an app, from Settings, the first-run Apps step and a `ironpet://connect/<slug>` link.
+    lazy var connectFlow = ConnectFlow(composio: composio, connections: connections, browser: { BrowserSignIn.browser() }, open: { NSWorkspace.shared.open($0) })
     /// The bot token's store. Memory in `--test-mode`, where a Keychain approval dialog would block an automated run.
     private lazy var telegramTokens: TelegramTokenStore = TelegramAPI.testMode ? MemoryTokenStore() : TelegramToken(secrets: platform.secrets, keys: apiKeys)
     let store = SessionStore()
@@ -730,6 +735,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         api.attach(permissionsFrom: platform)
         settingsModel.permissions = api.permissions
         settingsModel.composio = composio
+        settingsModel.connections = connections
+        settingsModel.connectFlow = connectFlow
         pet.chatModel = chatModel
         pet.meetingsAPI = api.meetings
         pet.events = events
@@ -1923,6 +1930,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let onboarding = OnboardingWindow(
             agent: agent,
             composio: composio,
+            connections: connections,
+            connectFlow: connectFlow,
             creation: petCreation,
             openSettings: { [weak self] tab in self?.showSettings(tab: tab) },
             saveAboutYou: { [weak self] answers, previous in
@@ -2015,6 +2024,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func application(_ application: NSApplication, open urls: [URL]) {
         if api.meetings.startImport(of: urls) != nil { pet.showWindow(.transcripts) }
         for url in urls where !url.isFileURL {
+            // A "Connect <App>" link in a chat opens Settings on Connect apps and starts that app's step.
+            if ConnectLink.handle(url, openSettings: { showSettings(tab: $0) }, start: { slug in Task { await self.connectFlow.start(slug) } }) { continue }
             guard let id = RecordLinks.id(from: url) else { continue }
             guard let records = api.records else { return }
             switch records.resolve(id) {

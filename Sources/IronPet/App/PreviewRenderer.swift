@@ -51,6 +51,10 @@ enum PreviewRenderer {
             renderToolStepRows(to: dir)
             return
         }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "connections" {
+            renderConnections(to: dir)
+            return
+        }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "speakers" {
             var on = config
             on.meetings.recogniseSpeakers = true
@@ -1516,35 +1520,86 @@ enum PreviewRenderer {
         return composio
     }
 
-    /// Settings > Connect apps: signed in with Gmail and Slack connected, signed out, a search that finds an app with no bundled icon and
-    /// one of each sign-in mark, the connected list, and the API key failure. Each is drawn at the Settings page width.
+    /// A custom server for the previews: it lists two tools, or answers 401 when `fail` is set.
+    private static func previewServer(fail: Bool) -> MCPHTTPClient.Transport {
+        { request in
+            let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any] ?? [:]
+            if fail || request.url?.host == "wiki.example.com" { return MCPHTTPResponse(data: Data(#"{"error":"unauthorized"}"#.utf8), status: 401) }
+            guard let id = body["id"] else { return MCPHTTPResponse(data: Data(), status: 202) }
+            var result: [String: Any] = [:]
+            switch body["method"] as? String {
+            case "initialize": result = ["protocolVersion": "2025-03-26", "capabilities": [:], "serverInfo": ["name": "preview", "version": "1"]]
+            case "tools/list":
+                result = ["tools": [["name": "search_docs", "description": "Search the team's documents"],
+                                    ["name": "read_page", "description": "Read one page by its id"]]]
+            default: break
+            }
+            let data = (try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": id, "result": result])) ?? Data()
+            return MCPHTTPResponse(data: data, status: 200)
+        }
+    }
+
+    /// The connections of the previews: Linear connected directly, a server that works, one that cannot be reached and a local command.
+    private static func connectionsPreview(composio: ComposioAPI) -> ConnectionsAPI {
+        let linear = ComposioCatalog.shared.entry("linear")
+        let list = [
+            Connection(id: "linear", app: "linear", name: "Linear", route: .direct, url: linear?.url, auth: .oauth),
+            Connection(id: "docs", name: "Team docs", route: .custom, url: URL(string: "https://mcp.example.com/docs"), auth: .token),
+            Connection(id: "wiki", name: "Wiki", route: .custom, url: URL(string: "https://wiki.example.com/mcp"), auth: .header, headerName: "X-Api-Key"),
+            Connection(id: "notes", name: "Local notes", route: .custom, command: "npx", arguments: ["-y", "@example/notes-mcp"], auth: .none, enabled: false),
+        ]
+        let store = ConnectionStore()
+        store.save(list)
+        let api = ConnectionsAPI(store: store, secrets: ConnectionSecrets(store: InMemorySecretStore()), transport: previewServer(fail: false), composio: composio)
+        return api
+    }
+
+    private static func flowPreview(composio: ComposioAPI, connections: ConnectionsAPI) -> ConnectFlow {
+        ConnectFlow(composio: composio, connections: connections, browser: { BrowserSignIn.browser() }, open: { _ in })
+    }
+
+    /// Settings > Connect apps: the catalogue signed out and signed in, the Composio step, the connected list with the Composio account row,
+    /// the sign out confirmation, and the custom server sheet. Each page is drawn at the Settings page width.
     private static func renderConnections(to dir: URL) {
         let connected = composioPreview(connected: ["gmail": ["ada@example.com"], "slack": ["ada@example.com", "ada@work.example.com"], "github": ["ada@example.com"]])
         let signedOut = composioPreview(signedIn: false)
-        let failed = ComposioAPI(store: {
-            let secrets = ComposioCredentialStore(store: InMemorySecretStore())
-            secrets.save(ComposioCredential(kind: .apiKey, secret: "preview", account: "ada@example.com"))
-            return secrets
-        }(), transport: { _ in throw URLError(.notConnectedToInternet) })
-        Task { await failed.loadCredential(); await failed.refreshApps() }
+        let withConnections = connectionsPreview(composio: connected)
+        let noConnections = ConnectionsAPI(secrets: ConnectionSecrets(store: InMemorySecretStore()), composio: signedOut)
+        let connectedFlow = flowPreview(composio: connected, connections: withConnections)
+        let signedOutFlow = flowPreview(composio: signedOut, connections: noConnections)
+        let stepFlow = flowPreview(composio: signedOut, connections: noConnections)
+        Task { await stepFlow.start("gmail") }
+        // A server that answers, one that refuses, and a local command that is waiting for the user's agreement.
+        let working = CustomServerForm(connections: ConnectionsAPI(secrets: ConnectionSecrets(store: InMemorySecretStore()), transport: previewServer(fail: false),
+                                                                   composio: signedOut), browser: { BrowserSignIn.browser() })
+        working.name = "Team docs"; working.auth = .token; working.address = "https://mcp.example.com/docs"; working.token = "preview-token"
+        let refused = CustomServerForm(connections: ConnectionsAPI(secrets: ConnectionSecrets(store: InMemorySecretStore()), transport: previewServer(fail: true),
+                                                                   composio: signedOut), browser: { BrowserSignIn.browser() })
+        refused.name = "Wiki"; refused.auth = .header; refused.address = "https://wiki.example.com/mcp"; refused.headerName = "X-Api-Key"; refused.headerValue = "preview"
+        let command = CustomServerForm(connections: noConnections, browser: { BrowserSignIn.browser() })
+        command.name = "Local notes"; command.kind = .command; command.command = "npx"; command.arguments = "-y @example/notes-mcp --folder \"My Notes\""
+        command.environment = [.init(name: "NOTES_TOKEN", value: "preview")]
+        var problems: [String: String] = [:]
+        Task { await working.test(); await refused.test(); problems = await withConnections.problems() }
         RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-        let catalog = ComposioCatalog.shared
-        func mark(_ kind: ComposioCatalog.SignIn) -> String { catalog.entries.first { $0.signIn == kind && !$0.isPicked && AppIcon.image($0.slug) == nil }?.name ?? "" }
         let searchQuery = "basecamp"
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
-            func page(_ composio: ComposioAPI, query: String = "", category: String? = nil, showConnected: Bool = false, promptSignIn: Bool = false) -> some View {
-                ConnectionsBody(composio: composio, query: query, category: category, showConnected: showConnected, promptSignIn: promptSignIn)
+            func page(_ composio: ComposioAPI, _ connections: ConnectionsAPI, _ flow: ConnectFlow, query: String = "", category: String? = nil,
+                      showConnected: Bool = false, confirmingSignOut: Bool = false, problems: [String: String] = [:]) -> some View {
+                ConnectionsBody(composio: composio, connections: connections, flow: flow, query: query, category: category, showConnected: showConnected,
+                                confirmingSignOut: confirmingSignOut, problems: problems)
                     .formStyle(.grouped).frame(width: 540, height: 900)
             }
-            render(page(connected), to: dir, "connections-connected-\(suffix)", scheme: scheme)
-            render(page(connected, category: "Docs and files"), to: dir, "connections-category-\(suffix)", scheme: scheme)
-            render(page(signedOut, promptSignIn: true), to: dir, "connections-signed-out-\(suffix)", scheme: scheme)
-            render(page(connected, query: searchQuery), to: dir, "connections-search-\(suffix)", scheme: scheme)
-            for kind in [ComposioCatalog.SignIn.apiKey, .ownApp, .dcrOAuth] {
-                render(page(connected, query: mark(kind)), to: dir, "connections-search-\(kind.rawValue)-\(suffix)", scheme: scheme)
-            }
-            render(page(connected, showConnected: true), to: dir, "connections-connected-list-\(suffix)", scheme: scheme)
-            render(page(failed), to: dir, "connections-load-failed-\(suffix)", scheme: scheme)
+            render(page(signedOut, noConnections, signedOutFlow), to: dir, "connections-signed-out-\(suffix)", scheme: scheme)
+            render(page(connected, withConnections, connectedFlow, category: "Docs and files"), to: dir, "connections-category-\(suffix)", scheme: scheme)
+            render(page(signedOut, noConnections, signedOutFlow, query: searchQuery), to: dir, "connections-search-\(suffix)", scheme: scheme)
+            render(ConnectStepView(flow: stepFlow).background(Color(nsColor: .windowBackgroundColor)), to: dir, "connections-composio-step-\(suffix)", scheme: scheme)
+            render(page(connected, withConnections, connectedFlow, showConnected: true, problems: problems), to: dir, "connections-connected-list-\(suffix)", scheme: scheme)
+            render(page(connected, withConnections, connectedFlow, showConnected: true, confirmingSignOut: true, problems: problems), to: dir,
+                   "connections-sign-out-\(suffix)", scheme: scheme)
+            render(CustomServerSheet(form: working) {}, to: dir, "connections-custom-tools-\(suffix)", scheme: scheme)
+            render(CustomServerSheet(form: refused) {}, to: dir, "connections-custom-error-\(suffix)", scheme: scheme)
+            render(CustomServerSheet(form: command, asking: true) {}, to: dir, "connections-custom-command-\(suffix)", scheme: scheme)
         }
     }
 

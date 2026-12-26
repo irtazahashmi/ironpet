@@ -2,15 +2,15 @@ import AppKit
 import IronPetCore
 import Network
 
-/// The browser half of the Composio sign-in. It listens on a free port of 127.0.0.1 for the one redirect the sign-in page makes,
+/// The browser half of a sign-in, to Composio or to an app's own server. It listens on a free port of 127.0.0.1 for the one redirect the sign-in page makes,
 /// opens the page in the default browser, and hands back the address it was sent to. Nothing else is accepted, and the listener
 /// closes after the first answer or after `timeout` seconds.
-final class ComposioBrowserSignIn: @unchecked Sendable { // `listener`, `waiting` and `result` are touched only on `queue`.
+final class BrowserSignIn: @unchecked Sendable { // `listener`, `waiting` and `result` are touched only on `queue`.
     struct Failure: LocalizedError {
         var errorDescription: String?
     }
 
-    private let queue = DispatchQueue(label: "ironpet.composio-sign-in")
+    private let queue = DispatchQueue(label: "ironpet.browser-sign-in")
     private let timeout: TimeInterval
     private var listener: NWListener?
     private var port: UInt16 = 0
@@ -21,9 +21,9 @@ final class ComposioBrowserSignIn: @unchecked Sendable { // `listener`, `waiting
         self.timeout = timeout
     }
 
-    /// The pair `ComposioAPI.signIn` takes.
+    /// The pair `ComposioAPI.signIn` and `ConnectionsAPI.connectDirect` take.
     static func browser() -> ComposioAPI.Browser {
-        let flow = ComposioBrowserSignIn()
+        let flow = BrowserSignIn()
         return ComposioAPI.Browser(redirect: { try await flow.start() }, authorize: { try await flow.open($0) })
     }
 
@@ -69,7 +69,7 @@ final class ComposioBrowserSignIn: @unchecked Sendable { // `listener`, `waiting
                     return continuation.resume(with: result)
                 }
                 self.waiting = continuation
-                self.queue.asyncAfter(deadline: .now() + self.timeout) { self.finish(.failure(Failure(errorDescription: "The Composio sign-in was not finished in time."))) }
+                self.queue.asyncAfter(deadline: .now() + self.timeout) { self.finish(.failure(Failure(errorDescription: "The sign-in was not finished in time."))) }
             }
         }
     }

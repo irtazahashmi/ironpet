@@ -86,9 +86,7 @@ package final class ConnectionsAPI: ObservableObject {
     }
 
     package static func effectiveRoute(entry: ComposioCatalog.Entry?, hasDirectConnection: Bool, composioConnected: Bool) -> Connection.Route {
-        guard let entry, entry.route == .direct, entry.url != nil else { return .composio }
-        if hasDirectConnection { return .direct }
-        return composioConnected ? .composio : .direct
+        ConnectRoute.effective(entry: entry, hasDirectConnection: hasDirectConnection, composioConnected: composioConnected)
     }
 
     /// The direct connection that serves `slug`. Jira and Confluence name the same server, so one connection serves both.
@@ -167,7 +165,7 @@ package final class ConnectionsAPI: ObservableObject {
         connections = list
     }
 
-    static func validate(_ draft: Draft) throws {
+    nonisolated static func validate(_ draft: Draft) throws {
         guard !draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure(message: "Give the server a name.") }
         if let command = draft.command {
             guard !command.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw Failure(message: "Enter the command to run.") }
@@ -190,6 +188,27 @@ package final class ConnectionsAPI: ObservableObject {
             }
             if (draft.headerValue ?? "").isEmpty { throw Failure(message: "Enter the header value.") }
         }
+    }
+
+    /// The fields of a custom connection as the edit form shows them, secrets included. The values come from the secret store and go
+    /// nowhere else. Nil for a connection that is not custom.
+    package func editableDraft(_ id: String) -> Draft? {
+        guard let connection = connection(id), connection.route == .custom else { return nil }
+        let secret = secrets.load(id)
+        return Draft(name: connection.name, url: connection.url, command: connection.command, arguments: connection.arguments, auth: connection.auth,
+                     token: connection.auth == .token ? secret?.value : nil, headerName: connection.headerName,
+                     headerValue: connection.auth == .header ? secret?.value : nil,
+                     environment: secret?.environment ?? Dictionary(uniqueKeysWithValues: connection.environmentNames.map { ($0, "") }))
+    }
+
+    /// Checks every turned-on custom server with an address and returns why each one that failed cannot be reached, by connection id.
+    /// A local command is not started, since it runs only after the user agreed. A failure of one server does not stop the others.
+    package func problems() async -> [String: String] {
+        var found: [String: String] = [:]
+        for connection in connections where connection.route == .custom && connection.enabled && connection.command == nil {
+            do { _ = try await tools(of: connection.id, refresh: true) } catch { found[connection.id] = error.localizedDescription }
+        }
+        return found
     }
 
     // MARK: Test
