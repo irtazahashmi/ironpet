@@ -18,6 +18,16 @@ final class ConversationMic: ConversationListening, SampleObservable {
         didSet { cutting.setPlayback(playback) }
     }
 
+    /// Whether something reads `levels`. The voice conversation's bar does. The wake microphone is read by nobody, so it runs no
+    /// 25 Hz timer. Turning it on while the microphone is open starts the timer, and turning it off stops it.
+    var levelsWanted: Bool {
+        didSet {
+            guard levelsWanted != oldValue, running else { return }
+            if levelsWanted { startLevelTimer() } else { stopLevelTimer() }
+        }
+    }
+    var levelTimerRunning: Bool { levelTimer != nil }
+
     private let engine: ConversationEngine
     private let engineQueue: DispatchQueue
     private let runner: EngineRunner
@@ -50,6 +60,7 @@ final class ConversationMic: ConversationListening, SampleObservable {
         let cutting = CuttingState(tuning: tuning)
         let timing = MicOpenTracking(make: { MicOpenTimer(kind: $0, emit: log) })
         let kind = voiceProcessing ? "voice mode" : "wake"
+        self.levelsWanted = voiceProcessing
         self.engineQueue = queue
         self.clock = resolvedClock
         self.engine = resolvedEngine
@@ -89,11 +100,7 @@ final class ConversationMic: ConversationListening, SampleObservable {
         guard !stopRequested else { return }
         running = true
         levels.reset()
-        let timer = Timer(timeInterval: LevelBuffer.tickInterval, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.levels.tick() }
-        }
-        RunLoop.main.add(timer, forMode: .common)
-        levelTimer = timer
+        if levelsWanted { startLevelTimer() }
         observer = NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: engine.notificationSource, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.restart() }
         }
@@ -101,6 +108,20 @@ final class ConversationMic: ConversationListening, SampleObservable {
             // The watcher delivers on the main queue.
             MainActor.assumeIsolated { self?.defaultInputChanged() }
         }
+    }
+
+    private func startLevelTimer() {
+        guard levelTimer == nil else { return }
+        let timer = Timer(timeInterval: LevelBuffer.tickInterval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.levels.tick() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        levelTimer = timer
+    }
+
+    private func stopLevelTimer() {
+        levelTimer?.invalidate()
+        levelTimer = nil
     }
 
     /// Channel 0 alone, so the reference channels are not mixed in and do not dilute the level.
@@ -160,8 +181,7 @@ final class ConversationMic: ConversationListening, SampleObservable {
         if let observer { NotificationCenter.default.removeObserver(observer) }
         observer = nil
         inputWatcher = nil
-        levelTimer?.invalidate()
-        levelTimer = nil
+        stopLevelTimer()
         cutting.reset()
         // Queued behind any `start()` or `restartAttempt()` in flight so stopping never blocks the main thread on the engine lock.
         let runner = runner

@@ -87,6 +87,38 @@ final class ConversationMicDeviceChangeTests: XCTestCase {
         return mic.levels.recent(1).bars.max() ?? 0
     }
 
+    func testTheWakeMicRunsNoLevelTimerUntilSomethingReadsItsLevels() async throws {
+        let mic = makeMic(FakeEngine(), clock: StepClock())
+        try await mic.start()
+        defer { mic.stop() }
+        XCTAssertFalse(mic.levelTimerRunning)
+        mic.levelsWanted = true
+        XCTAssertTrue(mic.levelTimerRunning)
+        mic.levelsWanted = false
+        XCTAssertFalse(mic.levelTimerRunning)
+    }
+
+    func testVoiceModeKeepsItsLevelTimer() async throws {
+        let mic = makeMic(FakeEngine(), clock: StepClock(), voiceProcessing: true)
+        try await mic.start()
+        XCTAssertTrue(mic.levelTimerRunning)
+        mic.stop()
+        XCTAssertFalse(mic.levelTimerRunning)
+    }
+
+    func testTheWakeMicStillFeedsTheCutterWithoutTheTimer() async throws {
+        let engine = FakeEngine()
+        let mic = makeMic(engine, clock: StepClock())
+        var started = false
+        mic.onEvent = { if case .speechStarted = $0 { started = true } }
+        try await mic.start()
+        defer { mic.stop() }
+        for _ in 0..<10 { engine.deliver() }
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertTrue(started)
+        XCTAssertFalse(mic.levelTimerRunning)
+    }
+
     func testRestartsOnA48kHzDeviceAfterA16kHzOneWithoutFailing() async throws {
         let engine = FakeEngine()
         let clock = StepClock()
