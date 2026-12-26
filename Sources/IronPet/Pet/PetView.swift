@@ -110,6 +110,7 @@ final class PetView: NSView {
         atlas = newAtlas
         play(atlas?.has(mood.row) == false ? mood.fallbackRow : mood.row)
         needsDisplay = true
+        onNeedsTick?()
     }
 
     func show(_ newMood: PetMood, badge newBadge: Int) {
@@ -117,14 +118,17 @@ final class PetView: NSView {
         if newMood != mood {
             mood = newMood
             play(atlas?.has(newMood.row) == false ? newMood.fallbackRow : newMood.row)
+            onNeedsTick?()
         }
         needsDisplay = true
     }
 
     /// Plays the run row for a moment, as if dragged; call every frame to keep running.
     func run(direction: Int) {
+        let starting = dragDirection == nil
         dragDirection = direction
         lastDragTime = Date()
+        if starting { onNeedsTick?() }
     }
 
     private func play(_ r: AtlasRow) {
@@ -138,14 +142,56 @@ final class PetView: NSView {
         return row
     }
 
-    func tick(_ dt: Double) {
-        defer { needsDisplay = true }
+    /// What the last tick drew. `tick` marks the view for display only when this changes.
+    private struct Drawn: Equatable {
+        var row: AtlasRow
+        var frameIndex: Int
+        var lookIndex: Int?
+    }
+    private var lastDrawn: Drawn?
+    /// How many times the view was marked for display. Tests read it, because AppKit clears `needsDisplay` on its own.
+    private(set) var displayRequests = 0
+    override var needsDisplay: Bool {
+        didSet { if needsDisplay { displayRequests += 1 } }
+    }
+    /// Whether the pointer was inside the eye-follow range at the last look. Nil while the pet cannot follow it.
+    private var pointerInRange: Bool?
+    /// Called when the pet needs a tick sooner than the timer planned: a new mood or atlas, or a drag.
+    var onNeedsTick: (() -> Void)?
+
+    /// Advances the animation by `dt`, redraws only when what the pet shows changed, and returns what the clock needs to pick the next tick.
+    @discardableResult
+    func tick(_ dt: Double) -> PetFrameClock.State {
         if dragDirection != nil, Date().timeIntervalSince(lastDragTime) > 0.15 { dragDirection = nil }
         updateLook()
-        if mood == .sleeping || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+        let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let sleeping = mood == .sleeping
+        if sleeping || reduceMotion {
             frameIndex = 0
-            return
+        } else {
+            advance(dt)
         }
+        let drawn = Drawn(row: activeRow, frameIndex: frameIndex, lookIndex: lookIndex)
+        if drawn != lastDrawn {
+            lastDrawn = drawn
+            needsDisplay = true
+        }
+        let r = activeRow
+        let last = r.durations.count - 1
+        // A row that does not loop and has no follow-up holds its last frame for good.
+        let settled = !r.loops && dragDirection == nil && frameIndex >= last && mood.followUp == nil
+        let remaining = settled ? nil : max(0, r.durations[min(frameIndex, last)] - frameElapsed)
+        let pointer: PetFrameClock.Pointer = switch pointerInRange {
+        case nil: .notFollowing
+        case true?: .near
+        case false?: .far
+        }
+        return PetFrameClock.State(sleeping: sleeping, reduceMotion: reduceMotion, dragging: dragDirection != nil,
+                                   playingOnce: !r.loops && !settled && dragDirection == nil,
+                                   untilNextFrame: remaining, pointer: pointer)
+    }
+
+    private func advance(_ dt: Double) {
         let r = activeRow
         frameElapsed += dt
         while frameElapsed >= r.durations[min(frameIndex, r.durations.count - 1)] {
@@ -168,10 +214,12 @@ final class PetView: NSView {
     /// While idle the eyes follow the cursor; inside the deadzone or far away, fall back to idle.
     private func updateLook() {
         lookIndex = nil
+        pointerInRange = nil
         guard mood == .idle, row == .idle, dragDirection == nil, let window, atlas?.look.count == 16 else { return }
         let mouse = NSEvent.mouseLocation
         let dx = mouse.x - window.frame.midX, dy = mouse.y - window.frame.midY
         let distance = hypot(dx, dy)
+        pointerInRange = distance < 500
         guard distance > 70, distance < 500 else { return }
         var degrees = atan2(dx, dy) * 180 / .pi
         if degrees < 0 { degrees += 360 }
@@ -281,13 +329,20 @@ final class PetView: NSView {
         let now = NSEvent.mouseLocation
         if hypot(now.x - start.x, now.y - start.y) > 3 { didDrag = true }
         window.setFrameOrigin(NSPoint(x: origin.x + now.x - start.x, y: origin.y + now.y - start.y))
-        if abs(event.deltaX) > 0.5 { dragDirection = event.deltaX > 0 ? 1 : -1 }
+        if abs(event.deltaX) > 0.5 {
+            let starting = dragDirection == nil
+            dragDirection = event.deltaX > 0 ? 1 : -1
+            if starting { onNeedsTick?() }
+        }
         lastDragTime = Date()
     }
 
     override func mouseUp(with event: NSEvent) {
         dragStart = nil
-        dragDirection = nil
+        if dragDirection != nil {
+            dragDirection = nil
+            onNeedsTick?()
+        }
         if didDrag {
             onDragEnded?()
         } else if recording == .hidden, recordingRect.contains(convert(event.locationInWindow, from: nil)) {
