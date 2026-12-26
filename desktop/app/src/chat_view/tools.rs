@@ -10,7 +10,11 @@ use ironpet_shell_core::transcript::{
     has_line_breaks, ran_on_label, single_line, step_parts, tool_header, tool_state, ToolState, ToolStep,
 };
 
+use ironpet_shell_core::text_selection::{PieceKey, PieceKind};
+
+use super::markdown::selection_colour;
 use super::{ChatView, MONO};
+use crate::selectable_text::SelectableText;
 use crate::ui;
 
 const SIZE: f32 = 11.5;
@@ -28,6 +32,11 @@ fn tint(alpha: f32) -> Hsla {
 
 /// The text of a step: the verb as it is and the command in monospace, with no backticks. `flat` puts line breaks as spaces.
 fn step_text(text: &str, flat: bool, base: &Font) -> StyledText {
+    step_text_plain(text, flat, base).0
+}
+
+/// As `step_text`, with the text it shows, which is what a copy writes.
+fn step_text_plain(text: &str, flat: bool, base: &Font) -> (StyledText, SharedString) {
     let text = if flat { single_line(text) } else { text.to_string() };
     let (verb, command) = step_parts(&text);
     let run = |len: usize, mono: bool| {
@@ -46,9 +55,13 @@ fn step_text(text: &str, flat: bool, base: &Font) -> StyledText {
                 runs.push(run(lead_len, false));
             }
             runs.push(run(command_len, true));
-            StyledText::new(format!("{lead}{command}")).with_runs(runs)
+            let plain = SharedString::from(format!("{lead}{command}"));
+            (StyledText::new(plain.clone()).with_runs(runs), plain)
         }
-        None => StyledText::new(text.clone()).with_runs(vec![run(text.len(), false)]),
+        None => {
+            let plain = SharedString::from(text.clone());
+            (StyledText::new(plain.clone()).with_runs(vec![run(text.len(), false)]), plain)
+        }
     }
 }
 
@@ -186,10 +199,24 @@ impl ChatView {
                         .items_start()
                         .gap_2()
                         .child(div().pt(px(1.0)).child(step_icon(step)))
-                        .child(div().flex_1().min_w_0().whitespace_normal().child(step_text(&step.text, false, base)))
+                        .child(div().flex_1().min_w_0().whitespace_normal().child({
+                            // The full text of an opened step is selectable. The chevron beside it still folds the step.
+                            let (text, plain) = step_text_plain(&step.text, false, base);
+                            SelectableText::new(
+                                SharedString::from(format!("step-text-{key}")),
+                                text,
+                                plain,
+                                Rc::new(Vec::new()),
+                                PieceKey::new(step.id.as_str(), &[0]),
+                                PieceKind::Text,
+                                self.select.clone(),
+                                selection_colour(),
+                            )
+                        }))
                         .child(
                             div()
                                 .id(SharedString::from(format!("step-fold-{key}")))
+                                .debug_selector(|| "step-chevron".to_string())
                                 .cursor_pointer()
                                 .pt(px(3.0))
                                 .child(chevron(true))

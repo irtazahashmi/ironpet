@@ -108,6 +108,24 @@ pub struct ChatItem {
     /// For a `screenshot` row: the file's name, and whether it is a picture. A host that does not say so sent a picture.
     pub file_name: Option<String>,
     pub is_image: Option<bool>,
+    /// For a user message that answers another one: the quote the host made of it.
+    #[serde(default)]
+    pub reply: Option<ItemReply>,
+}
+
+/// The `reply` object of a message: who said the quoted text, and the text, which is the selection when `selection` is set.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
+pub struct ItemReply {
+    #[serde(default)]
+    pub item_id: Option<String>,
+    #[serde(default)]
+    pub sender: String,
+    #[serde(default)]
+    pub text: String,
+    #[serde(default)]
+    pub selection: Option<bool>,
+    #[serde(default)]
+    pub from_user: Option<bool>,
 }
 
 /// The part of a tool row's `run` the desktop reads.

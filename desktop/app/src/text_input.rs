@@ -717,6 +717,12 @@ impl TextInput {
         &self.state
     }
 
+    /// Types `text` at the caret, as if the person had typed it with the field in focus. A key pressed in the transcript goes here.
+    pub fn type_text(&mut self, text: &str, window: &Window, cx: &mut Context<Self>) {
+        self.state.insert(text);
+        self.edited(window, cx);
+    }
+
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.state.set_text(text);
         self.forget_edits();

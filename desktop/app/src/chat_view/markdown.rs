@@ -3,12 +3,31 @@
 //! opens the address in the browser.
 
 use std::ops::Range;
+use std::rc::Rc;
+use std::sync::Arc;
 
-use gpui::{div, prelude::*, px, rgb, AnyElement, Font, FontWeight, Hsla, InteractiveText, SharedString, StrikethroughStyle, StyledText, TextRun, Window};
+use gpui::{div, prelude::*, px, rgb, AnyElement, ClipboardItem, Font, FontWeight, Hsla, InteractiveText, SharedString, StrikethroughStyle, StyledText, TextRun, Window};
+use ironpet_shell_core::text_selection::{PieceKey, PieceKind};
 use ironpet_shell_core::transcript::{Block, ListItem, Marker, Span};
 
-use super::MONO;
+use super::{ChatView, MONO};
+use crate::selectable_text::{SelectableText, Shared};
 use crate::ui;
+
+/// What turns the pieces of a message into selectable text: the chat's selection state, the view that shows "Copied", and the
+/// code block that shows it now. Without one, text is `InteractiveText` and nothing can be selected.
+#[derive(Clone)]
+pub(crate) struct Select {
+    pub state: Shared,
+    pub view: gpui::WeakEntity<ChatView>,
+    /// The code block whose Copy button was pressed a moment ago, by its element id.
+    pub copied: Option<String>,
+}
+
+/// The colour a selection is painted in over the text of a reply.
+pub(crate) fn selection_colour() -> Hsla {
+    Hsla::from(rgb(ui::palette().accent)).opacity(0.35)
+}
 
 /// The size of headings.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -59,7 +78,7 @@ fn tint(alpha: f32) -> Hsla {
 
 /// Text in runs: plain, bold, italic, code, struck through and links, laid out and wrapped as one piece. The ranges are the
 /// bytes of each link with its address.
-pub(crate) fn styled_links(spans: &[Span], base: &Font, colour: Hsla, weight: Option<FontWeight>) -> (StyledText, Vec<(Range<usize>, String)>) {
+pub(crate) fn styled_links(spans: &[Span], base: &Font, colour: Hsla, weight: Option<FontWeight>) -> (StyledText, SharedString, Vec<(Range<usize>, String)>) {
     let p = ui::palette();
     let mut text = String::new();
     let mut runs = Vec::new();
@@ -97,7 +116,8 @@ pub(crate) fn styled_links(spans: &[Span], base: &Font, colour: Hsla, weight: Op
             strikethrough: span.style.strike.then_some(StrikethroughStyle { thickness: px(1.0), color: Some(run_colour) }),
         });
     }
-    (StyledText::new(text).with_runs(runs), links)
+    let plain = SharedString::from(text);
+    (StyledText::new(plain.clone()).with_runs(runs), plain, links)
 }
 
 /// Text in runs, without the links' addresses.
@@ -107,7 +127,7 @@ pub(crate) fn styled(spans: &[Span], base: &Font, colour: Hsla, force_bold: bool
 
 /// The spans as an element. With `clickable`, a link opens in the browser and the pointer over it is a hand.
 pub(crate) fn text_element(id: String, spans: &[Span], base: &Font, colour: Hsla, weight: Option<FontWeight>, clickable: bool) -> AnyElement {
-    let (text, links) = styled_links(spans, base, colour, weight);
+    let (text, _, links) = styled_links(spans, base, colour, weight);
     if !clickable || links.is_empty() {
         return text.into_any_element();
     }
@@ -120,6 +140,25 @@ pub(crate) fn text_element(id: String, spans: &[Span], base: &Font, colour: Hsla
 struct Ctx {
     base: Font,
     look: Look,
+    /// The selection state and the message id, when the text can be selected.
+    select: Option<(Select, Arc<str>)>,
+}
+
+impl Ctx {
+    /// A piece of text: selectable with its path in the message, or an `InteractiveText` where nothing can be selected.
+    fn piece(&self, id: String, spans: &[Span], colour: Hsla, weight: Option<FontWeight>, path: &[u32], kind: PieceKind) -> AnyElement {
+        let Some((select, message)) = &self.select else {
+            return text_element(id, spans, &self.base, colour, weight, true);
+        };
+        let (text, plain, links) = styled_links(spans, &self.base, colour, weight);
+        SelectableText::new(id, text, plain, Rc::new(links), PieceKey::new(message.clone(), path), kind, select.state.clone(), selection_colour()).into_any_element()
+    }
+}
+
+fn at(path: &[u32], ix: usize) -> Vec<u32> {
+    let mut next = path.to_vec();
+    next.push(ix as u32);
+    next
 }
 
 /// The blocks of a reply. `ids` names the message, so each link has an id no other text in the window has.
@@ -129,21 +168,28 @@ pub(crate) fn blocks_view(blocks: &[Block], window: &Window, ids: &str) -> gpui:
 
 /// The blocks with a look of the caller's choosing: the Timeline's section names are as small as its text.
 pub(crate) fn blocks_view_sized(blocks: &[Block], window: &Window, ids: &str, look: Look) -> gpui::Div {
-    let ctx = Ctx { base: window.text_style().font(), look };
-    render(blocks, &ctx, text_colour(), ids)
+    let ctx = Ctx { base: window.text_style().font(), look, select: None };
+    render(blocks, &ctx, text_colour(), ids, &[])
 }
 
-fn render(blocks: &[Block], ctx: &Ctx, colour: Hsla, scope: &str) -> gpui::Div {
+/// The blocks of the message `message`, with text that can be selected and a Copy button on each code block.
+pub(crate) fn blocks_view_selectable(blocks: &[Block], window: &Window, ids: &str, select: &Select, message: &str) -> gpui::Div {
+    let ctx = Ctx { base: window.text_style().font(), look: Look::CHAT, select: Some((select.clone(), message.into())) };
+    render(blocks, &ctx, text_colour(), ids, &[])
+}
+
+fn render(blocks: &[Block], ctx: &Ctx, colour: Hsla, scope: &str, path: &[u32]) -> gpui::Div {
     let size = ctx.look.base;
     let mut col = div().flex().flex_col().gap(px(8.0)).min_w_0();
     for (ix, block) in blocks.iter().enumerate() {
         let id = format!("{scope}-b{ix}");
+        let here = at(path, ix);
         col = match block {
             Block::Paragraph(spans) => col.child(
                 div()
                     .text_size(px(size))
                     .whitespace_normal()
-                    .child(text_element(id, spans, &ctx.base, colour, None, true)),
+                    .child(ctx.piece(id, spans, colour, None, &here, PieceKind::Text)),
             ),
             Block::Heading { level, spans } => {
                 let weight = if *level <= 2 || matches!(ctx.look.headings, Headings::Flat(_)) { FontWeight::BOLD } else { FontWeight::SEMIBOLD };
@@ -151,19 +197,19 @@ fn render(blocks: &[Block], ctx: &Ctx, colour: Hsla, scope: &str) -> gpui::Div {
                     div()
                         .text_size(px(ctx.look.heading_px(*level)))
                         .whitespace_normal()
-                        .child(text_element(id, spans, &ctx.base, colour, Some(weight), true)),
+                        .child(ctx.piece(id, spans, colour, Some(weight), &here, PieceKind::Text)),
                 )
             }
-            Block::List(items) => col.child(list(items, ctx, colour, &id)),
+            Block::List(items) => col.child(list(items, ctx, colour, &id, &here)),
             Block::Quote(inner) => col.child(
                 div()
                     .flex()
                     .gap(px(8.0))
                     .child(div().flex_none().w(px(3.0)).rounded(px(1.5)).bg(muted_colour().opacity(0.4)))
-                    .child(div().flex_1().min_w_0().child(render(inner, ctx, muted_colour(), &id))),
+                    .child(div().flex_1().min_w_0().child(render(inner, ctx, muted_colour(), &id, &here))),
             ),
-            Block::Code { language, text } => col.child(code_block(language.as_deref(), text, ctx, colour, &id)),
-            Block::Table { header, rows } => col.child(table(header, rows, ctx, colour, &id)),
+            Block::Code { language, text } => col.child(code_block(language.as_deref(), text, ctx, colour, &id, &here)),
+            Block::Table { header, rows } => col.child(table(header, rows, ctx, colour, &id, &here)),
             Block::Rule => col.child(div().flex_none().w_full().h(px(1.0)).my(px(2.0)).bg(tint(0.12))),
         };
     }
@@ -171,7 +217,7 @@ fn render(blocks: &[Block], ctx: &Ctx, colour: Hsla, scope: &str) -> gpui::Div {
 }
 
 /// Items with a marker column, so a wrapped line starts under the text and not under the marker.
-fn list(items: &[ListItem], ctx: &Ctx, colour: Hsla, scope: &str) -> gpui::Div {
+fn list(items: &[ListItem], ctx: &Ctx, colour: Hsla, scope: &str, path: &[u32]) -> gpui::Div {
     let p = ui::palette();
     let size = ctx.look.base;
     let mut col = div().flex().flex_col().gap(px(4.0)).min_w_0();
@@ -216,14 +262,29 @@ fn list(items: &[ListItem], ctx: &Ctx, colour: Hsla, scope: &str) -> gpui::Div {
                         .flex_1()
                         .min_w_0()
                         .whitespace_normal()
-                        .child(text_element(format!("{scope}-i{ix}"), &item.spans, &ctx.base, colour, None, true)),
+                        .child(ctx.piece(
+                            format!("{scope}-i{ix}"),
+                            &item.spans,
+                            colour,
+                            None,
+                            &at(path, ix),
+                            PieceKind::ListItem {
+                                indent: item.indent.min(255) as u8,
+                                marker: match item.marker {
+                                    Marker::Bullet => "- ".to_string(),
+                                    Marker::Number(n) => format!("{n}. "),
+                                    Marker::Task(true) => "- [x] ".to_string(),
+                                    Marker::Task(false) => "- [ ] ".to_string(),
+                                },
+                            },
+                        )),
                 ),
         );
     }
     col
 }
 
-fn code_block(language: Option<&str>, text: &str, ctx: &Ctx, colour: Hsla, scope: &str) -> gpui::Div {
+fn code_block(language: Option<&str>, text: &str, ctx: &Ctx, colour: Hsla, scope: &str, path: &[u32]) -> gpui::Div {
     let mut mono = ctx.base.clone();
     mono.family = MONO.into();
     let spans = [Span::new(text, ironpet_shell_core::transcript::Style::plain())];
@@ -237,12 +298,16 @@ fn code_block(language: Option<&str>, text: &str, ctx: &Ctx, colour: Hsla, scope
         .border_color(tint(0.08))
         .child(
             div()
+                .flex()
+                .items_center()
+                .justify_between()
                 .px(px(10.0))
                 .pt(px(6.0))
                 .text_size(px(10.5))
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(muted_colour())
-                .child(SharedString::from(language.unwrap_or("code").to_string())),
+                .child(SharedString::from(language.unwrap_or("code").to_string()))
+                .children(ctx.select.as_ref().map(|(select, _)| copy_button(scope, text, select))),
         )
         .child(
             div()
@@ -253,33 +318,71 @@ fn code_block(language: Option<&str>, text: &str, ctx: &Ctx, colour: Hsla, scope
                 .pb(px(9.0))
                 .text_size(px(12.0))
                 .whitespace_nowrap()
-                .child(styled(&spans, &mono, colour, false)),
+                .child(match &ctx.select {
+                    Some((select, message)) => {
+                        let (styled, plain, links) = styled_links(&spans, &mono, colour, None);
+                        SelectableText::new(
+                            SharedString::from(format!("{scope}-text")),
+                            styled,
+                            plain,
+                            Rc::new(links),
+                            PieceKey::new(message.clone(), path),
+                            PieceKind::Code,
+                            select.state.clone(),
+                            selection_colour(),
+                        )
+                        .into_any_element()
+                    }
+                    None => styled(&spans, &mono, colour, false).into_any_element(),
+                }),
         )
+}
+
+/// "Copy" with the copy icon, or "Copied" with a check for a moment after a press. A press writes the code, without its fence and
+/// language, to the clipboard.
+fn copy_button(scope: &str, code: &str, select: &Select) -> gpui::Stateful<gpui::Div> {
+    let copied = select.copied.as_deref() == Some(scope);
+    let (view, key, code) = (select.view.clone(), scope.to_string(), code.to_string());
+    div()
+        .id(SharedString::from(format!("{scope}-copy")))
+        .debug_selector(|| "code-copy".to_string())
+        .flex()
+        .items_center()
+        .gap(px(4.0))
+        .cursor_pointer()
+        .child(gpui::svg().path(if copied { "icons/check.svg" } else { "icons/copy.svg" }).size(px(10.5)).flex_none().text_color(muted_colour()))
+        .child(if copied { "Copied" } else { "Copy" })
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+            let key = key.clone();
+            let _ = view.update(cx, |this, cx| this.code_copied(key, cx));
+        })
 }
 
 /// A grid made of columns, each a column of one-line cells, so every row has one height and the columns line up. The column gap
 /// is padding inside the cells, so the line under the header is one line.
-fn table(header: &[Vec<Span>], rows: &[Vec<Vec<Span>>], ctx: &Ctx, colour: Hsla, scope: &str) -> gpui::Stateful<gpui::Div> {
+fn table(header: &[Vec<Span>], rows: &[Vec<Vec<Span>>], ctx: &Ctx, colour: Hsla, scope: &str, path: &[u32]) -> gpui::Stateful<gpui::Div> {
     let size = ctx.look.base;
     let mut columns = div().flex().flex_none();
     for column in 0..header.len() {
         let last = column + 1 == header.len();
-        let cell = |spans: &[Span], id: String, weight: Option<FontWeight>| {
+        // The columns are drawn one after the other, so the path (row, then column) is what puts the cells in reading order.
+        let cell = |spans: &[Span], id: String, weight: Option<FontWeight>, row: usize| {
             div()
                 .flex_none()
                 .whitespace_nowrap()
                 .py(px(3.0))
                 .when(!last, |d| d.pr(px(16.0)))
                 .min_h(px(size * 1.4 + 6.0))
-                .child(text_element(id, spans, &ctx.base, colour, weight, true))
+                .child(ctx.piece(id, spans, colour, weight, &[path, &[row as u32, column as u32]].concat(), PieceKind::Cell { row: row as u32, column: column as u32 }))
         };
         let mut col = div()
             .flex()
             .flex_col()
             .flex_none()
-            .child(cell(&header[column], format!("{scope}-h{column}"), Some(FontWeight::SEMIBOLD)).border_b_1().border_color(tint(0.12)));
+            .child(cell(&header[column], format!("{scope}-h{column}"), Some(FontWeight::SEMIBOLD), 0).border_b_1().border_color(tint(0.12)));
         for (r, row) in rows.iter().enumerate() {
-            col = col.child(cell(row.get(column).map(Vec::as_slice).unwrap_or(&[]), format!("{scope}-c{r}-{column}"), None));
+            col = col.child(cell(row.get(column).map(Vec::as_slice).unwrap_or(&[]), format!("{scope}-c{r}-{column}"), None, r + 1));
         }
         columns = columns.child(col);
     }

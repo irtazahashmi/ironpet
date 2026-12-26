@@ -117,9 +117,9 @@ impl AppState {
     }
 
     /// Sends the text with the files the host already holds. False when there is nothing to send, so the window keeps the draft.
-    pub fn send(&mut self, text: &str, files: Vec<Attached>, cx: &mut Context<Self>) -> bool {
+    pub fn send(&mut self, text: &str, files: Vec<Attached>, reply: Option<ironpet_shell_core::chat::ReplyTo>, cx: &mut Context<Self>) -> bool {
         let agent = self.pets.selected_agent();
-        let Some(outgoing) = self.pets.slot(&agent).chat.begin_send_with(text, new_client_id(), files) else {
+        let Some(outgoing) = self.pets.slot(&agent).chat.begin_reply(text, new_client_id(), files, reply) else {
             return false;
         };
         let _ = self.commands.send(Command::Send {
@@ -127,6 +127,7 @@ impl AppState {
             text: outgoing.text,
             client_id: outgoing.client_id,
             upload_ids: outgoing.upload_ids,
+            reply: outgoing.reply,
         });
         cx.notify();
         true
@@ -141,6 +142,7 @@ impl AppState {
                 text: outgoing.text,
                 client_id: outgoing.client_id,
                 upload_ids: outgoing.upload_ids,
+                reply: outgoing.reply,
             });
             cx.notify();
         }
@@ -345,6 +347,7 @@ mod tests {
                 text: "a".into(),
                 client_id: "1".into(),
                 upload_ids: vec![],
+                reply: None,
             },
             Command::RefreshChat,
             Command::Send {
@@ -352,6 +355,7 @@ mod tests {
                 text: "b".into(),
                 client_id: "2".into(),
                 upload_ids: vec![],
+                reply: None,
             },
             Command::RefreshPet,
         ];

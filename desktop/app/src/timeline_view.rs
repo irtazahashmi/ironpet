@@ -270,7 +270,7 @@ impl TimelineView {
                 this.model.summarising = false;
                 match text {
                     Ok(Some(text)) => {
-                        let sent = this.state.update(cx, |state, cx| state.send(&text, vec![], cx));
+                        let sent = this.state.update(cx, |state, cx| state.send(&text, vec![], None, cx));
                         if sent {
                             cx.emit(OpenChat);
                         } else {

@@ -789,10 +789,23 @@ impl Client {
         upload_ids: &[String],
         agent: Option<&str>,
     ) -> Result<SendResult, ClientError> {
+        self.send_reply(text, client_id, upload_ids, agent, None)
+    }
+
+    /// As `send_message`, with the message it answers.
+    pub fn send_reply(
+        &self,
+        text: &str,
+        client_id: &str,
+        upload_ids: &[String],
+        agent: Option<&str>,
+        reply: Option<&crate::chat::ReplyTo>,
+    ) -> Result<SendResult, ClientError> {
         let mut body = crate::chat::Outgoing {
             client_id: client_id.to_string(),
             text: text.to_string(),
             upload_ids: upload_ids.to_vec(),
+            reply: reply.cloned(),
         }
         .body();
         if let Some(agent) = agent {
@@ -1656,6 +1669,23 @@ mod tests {
                 "GET /v1/automations/file HTTP/1.1",
             ]
         );
+    }
+
+    #[test]
+    fn a_reply_goes_to_the_chat_route_with_the_message_id_and_the_selected_text() {
+        let fake = serve(vec![(200, r#"{"outcome":"started"}"#), (200, r#"{"outcome":"started"}"#)]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let part = crate::chat::ReplyTo { item_id: "m1".into(), selection_text: Some("the part".into()) };
+        client.send_reply("why", "c1", &[], None, Some(&part)).unwrap();
+        let whole = crate::chat::ReplyTo { item_id: "m1".into(), selection_text: None };
+        client.send_reply("and", "c2", &[], Some("agent-2"), Some(&whole)).unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "POST /v1/chat/current/messages HTTP/1.1");
+        let body: serde_json::Value = serde_json::from_str(&seen[0].body).unwrap();
+        assert_eq!(body, json!({"text": "why", "client_id": "c1", "reply": {"item_id": "m1", "selection_text": "the part"}}));
+        let body: serde_json::Value = serde_json::from_str(&seen[1].body).unwrap();
+        assert_eq!(body["reply"], json!({"item_id": "m1"}));
+        assert_eq!(body["agentId"], "agent-2");
     }
 
     #[test]
