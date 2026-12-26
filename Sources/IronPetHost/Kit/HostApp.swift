@@ -146,7 +146,7 @@ package final class HostApp {
         // The desktop app's voice key and Composio account. The secrets stay in the host's own store.
         let secrets = FileSecretStore.host()
         server.secrets = secrets
-        let composio = ComposioAPI(store: ComposioCredentialStore(store: secrets), transport: composioTransport)
+        let composio = ComposioAPI(store: ComposioCredentialStore(store: secrets), transport: composioTransport, known: ComposioKnownApps.standard())
         self.composio = composio
         agentToken = try Self.loadAgentToken()
         // The built-in agent: its keys stay in the host's secret store, and its download runs on this host's spawner.

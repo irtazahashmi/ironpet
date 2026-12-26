@@ -255,6 +255,8 @@ package enum MCPEndpoint {
             }
             // A COMPOSIO_ name ironpet does not know goes to Composio, which answers for its own tools (the approval rule keys on that prefix), with the credential ironpet holds.
             if let composio, composio.isSignedIn, ComposioApproval.owns(server: nil, tool: name) {
+                // An app connected through chat is not in the picked list. Its slug is kept so Settings lists it at the next refresh.
+                if name == "COMPOSIO_MANAGE_CONNECTIONS" { composio.noteAgentCall(arguments) }
                 do {
                     let answer = try await composio.mcpRequest("tools/call", ["name": name, "arguments": arguments])
                     if let result = answer["result"] as? [String: Any] { return reply(result) }

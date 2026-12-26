@@ -6,7 +6,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{div, prelude::*, px, relative, rgb, Context, Div, Entity, SharedString, Stateful};
-use ironpet_shell_core::connections::{Account, ABOUT as COMPOSIO_ABOUT};
+use ironpet_shell_core::connections::{Account, Connect, Control as TileControl, Tile, ABOUT as COMPOSIO_ABOUT};
 use ironpet_shell_core::data_actions::{self, Action, ExportFile, Note};
 use ironpet_shell_core::devices::{NO_DEVICES, SCREEN_TEXT_HELP};
 use ironpet_shell_core::host_parts::Control;
@@ -110,26 +110,6 @@ fn line(label: impl Into<SharedString>, help: Option<&'static str>, control: imp
                 .flex_col()
                 .gap_0p5()
                 .child(div().flex().min_w(px(0.0)).child(title)),
-        )
-        .child(div().flex_none().child(control))
-}
-
-/// A row with a second line of secondary text under its label, as the Mac's Apps list shows the account.
-fn line_sub(label: impl Into<SharedString>, sub: Option<String>, control: impl IntoElement) -> Div {
-    div()
-        .flex()
-        .items_center()
-        .gap_3()
-        .py_2()
-        .child(
-            div()
-                .flex_1()
-                .min_w(px(0.0))
-                .flex()
-                .flex_col()
-                .gap_0p5()
-                .child(div().min_w(px(0.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(12.0)).child(label.into()))
-                .children(sub.map(|s| div().min_w(px(0.0)).overflow_hidden().whitespace_nowrap().text_ellipsis().child(muted(s)))),
         )
         .child(div().flex_none().child(control))
 }
@@ -249,6 +229,9 @@ impl SettingsView {
         let ignore_app = cx.new(|cx| TextInput::new("Bundle id or app name", cx));
         cx.observe(&ignore_app, |_, _, cx| cx.notify()).detach();
         let composio_key = cx.new(|cx| TextInput::masked("Composio API key", cx));
+        let apps_search = cx.new(|cx| TextInput::new("Search all apps", cx));
+        // Every change of the text asks the host for matches. The catalogue is on the host, so no request leaves this computer.
+        cx.observe(&apps_search, |this, input, cx| this.search_apps(input.read(cx).text().to_string(), cx)).detach();
         let pet_name = plain("Name", cx);
         let pet_model = plain("Empty for the harness's default", cx);
         let pet_instructions = cx.new(|cx| TextInput::multiline("What this pet should know or do", cx).commit_on_blur());
@@ -332,6 +315,7 @@ impl SettingsView {
             exclude_app,
             ignore_app,
             composio_key,
+            apps_search,
             pet_name,
             pet_model,
             pet_instructions,
@@ -3007,8 +2991,8 @@ impl SettingsView {
     fn connect_app(&mut self, slug: String, cx: &mut Context<Self>) {
         self.run_pages(cx, move |pages, client| {
             match pages.connections.connect(client, &slug) {
-                Some(url) => Effect::Open(url),
-                None => Effect::None,
+                Connect::Open(url) => Effect::Open(url),
+                Connect::Connected | Connect::SignInPrompt | Connect::Failed => Effect::None,
             }
         });
     }
@@ -3020,6 +3004,238 @@ impl SettingsView {
                 None => Effect::None,
             }
         });
+    }
+
+    /// Reads the matches for the search text, when it changed.
+    fn search_apps(&mut self, text: String, cx: &mut Context<Self>) {
+        if text == self.pages.connections.query() {
+            return;
+        }
+        self.run_pages(cx, move |pages, client| {
+            pages.connections.set_query(client, &text);
+            Effect::None
+        });
+    }
+
+    /// Reads the connected status again, for when the window gets focus back after the person approved an app in the browser.
+    pub(super) fn recheck_apps(&mut self, cx: &mut Context<Self>) {
+        if self.tab != SettingsTab::Connections || self.pages.connections.account() != Account::SignedIn {
+            return;
+        }
+        self.run_pages(cx, |pages, client| {
+            pages.connections.load(client, true);
+            Effect::None
+        });
+    }
+
+    /// The icon of an app, or a grey square with its first letter when none is bundled.
+    fn app_icon(slug: &str, name: &str, cx: &gpui::App) -> gpui::AnyElement {
+        let p = ui::palette();
+        match crate::app_icons::icon(slug, cx) {
+            Some((image, white)) => div()
+                .size(px(28.0))
+                .flex_none()
+                .rounded(px(7.0))
+                .overflow_hidden()
+                .when(white, |d| d.bg(rgb(0x212121)).p(px(4.0)))
+                .child(gpui::img(image).size_full())
+                .into_any_element(),
+            None => div()
+                .size(px(28.0))
+                .flex_none()
+                .rounded(px(7.0))
+                .bg(rgb(p.field_bg))
+                .flex()
+                .items_center()
+                .justify_center()
+                .text_size(px(13.0))
+                .font_weight(gpui::FontWeight::SEMIBOLD)
+                .text_color(rgb(p.muted))
+                .child(crate::app_icons::initial(name))
+                .into_any_element(),
+        }
+    }
+
+    /// One app: icon, name, one-line description, the sign-in mark and the Connect, Connected or Disconnect control.
+    fn app_tile(&self, tile: &Tile, cx: &mut Context<Self>) -> Div {
+        let p = ui::palette();
+        let slug = tile.slug.clone();
+        let control: gpui::AnyElement = match tile.control {
+            TileControl::Connected => button(id("disconnect", &tile.slug), "Disconnect", p.text)
+                .on_click(cx.listener(move |this, _, _, cx| this.disconnect_app(slug.clone(), cx)))
+                .into_any_element(),
+            TileControl::Connect | TileControl::SignIn => button(id("connect", &tile.slug), "Connect", p.text)
+                .on_click(cx.listener(move |this, _, _, cx| this.connect_app(slug.clone(), cx)))
+                .into_any_element(),
+        };
+        let note: gpui::AnyElement = match (tile.connected, tile.mark) {
+            (true, _) => div().text_size(px(11.0)).text_color(rgb(p.good)).child("\u{2713} Connected").into_any_element(),
+            (false, Some(mark)) => div().text_size(px(10.5)).text_color(rgb(p.warn)).child(mark).into_any_element(),
+            (false, None) => div().into_any_element(),
+        };
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .gap_1p5()
+            .p_2p5()
+            .rounded_md()
+            .bg(crate::ui::card_fill())
+            .child(
+                div()
+                    .flex()
+                    .gap_2()
+                    .child(Self::app_icon(&tile.slug, &tile.name, cx))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .child(div().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(12.0)).font_weight(gpui::FontWeight::MEDIUM).child(tile.name.clone()))
+                            .children(tile.description.clone().map(muted)),
+                    ),
+            )
+            .child(div().flex().items_center().gap_2().child(div().flex_1().min_w(px(0.0)).child(note)).child(control))
+    }
+
+    /// Tiles two to a row, as the Mac's grid draws them.
+    fn tile_grid(&self, tiles: &[Tile], cx: &mut Context<Self>) -> Div {
+        let mut grid = div().flex().flex_col().gap_2();
+        for pair in tiles.chunks(2) {
+            let mut row = div().flex().gap_2();
+            for tile in pair {
+                row = row.child(self.app_tile(tile, cx));
+            }
+            if pair.len() == 1 {
+                row = row.child(div().flex_1());
+            }
+            grid = grid.child(row);
+        }
+        grid
+    }
+
+    /// The Apps part of Connect apps: the search field, the connected count, the chips and the grid. It lists the apps signed out too.
+    fn apps_section(&self, cx: &mut Context<Self>) -> Div {
+        let p = ui::palette();
+        let connections = &self.pages.connections;
+        let signed_in = connections.account() == Account::SignedIn;
+        let mut body = div().flex().flex_col().gap_3();
+        if connections.prompt_sign_in() {
+            body = body.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .p_2p5()
+                    .rounded_md()
+                    .bg(crate::ui::card_fill())
+                    .child(div().flex_1().text_size(px(12.0)).child("Sign in to Composio to connect apps."))
+                    .child(button("apps-sign-in", "Sign in", p.text).on_click(cx.listener(|this, _, _, cx| this.sign_in_composio(cx)))),
+            );
+        }
+        let mut search = div().flex().items_center().gap_2().child(framed(self.inputs.apps_search.clone()));
+        if signed_in {
+            let showing = connections.show_connected();
+            search = search.child(
+                button("apps-connected", connections.connected_title(), if showing { p.accent } else { p.text }).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.run_pages(cx, move |pages, _| {
+                            pages.connections.set_show_connected(!showing);
+                            Effect::None
+                        })
+                    },
+                )),
+            );
+        }
+        body = body.child(search);
+        if connections.show_connected() {
+            let rows = connections.connected_rows();
+            let mut list: Vec<Div> = Vec::new();
+            if rows.is_empty() {
+                list.push(text_line("No app is connected yet."));
+            }
+            for row in rows {
+                let slug = row.slug.clone();
+                list.push(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .py_2()
+                        .child(Self::app_icon(&row.slug, &row.name, cx))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .flex()
+                                .flex_col()
+                                .child(div().text_size(px(12.0)).child(row.name.clone()))
+                                .children(row.accounts.iter().map(|a| muted(a.clone()))),
+                        )
+                        .child(button(id("disconnect", &row.slug), "Disconnect", p.text).on_click(cx.listener(move |this, _, _, cx| this.disconnect_app(slug.clone(), cx))))
+                        ,
+                );
+            }
+            body = body.child(group(None, list, None));
+        } else if connections.is_searching() {
+            let results = connections.results();
+            if results.is_empty() {
+                body = body.child(muted(format!("No app matches \"{}\".", connections.query().trim())));
+            } else {
+                body = body.child(self.tile_grid(&results, cx));
+            }
+        } else {
+            let mut chips = div().flex().flex_wrap().gap_1p5();
+            for chip in connections.chips() {
+                let chosen = connections.category() == chip;
+                let label = chip.unwrap_or("All").to_string();
+                let key = chip.map(str::to_string);
+                chips = chips.child(
+                    segment(id("apps-chip", chip.unwrap_or("all")), label, chosen, true)
+                        .bg(rgb(if chosen { p.accent } else { p.field_bg }))
+                        .text_color(rgb(if chosen { p.on_accent } else { p.text }))
+                        .rounded_full()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let key = key.clone();
+                            this.run_pages(cx, move |pages, _| {
+                                pages.connections.set_category(key.as_deref());
+                                Effect::None
+                            })
+                        })),
+                );
+            }
+            body = body.child(chips);
+            let sections = connections.sections();
+            if sections.is_empty() {
+                body = body.child(muted("Loading\u{2026}"));
+            }
+            for section in sections {
+                let category = section.category.clone();
+                let mut head = div().flex().items_center().child(div().flex_1().child(muted(section.category.clone())));
+                if section.has_more() {
+                    head = head.child(button(id("apps-view-all", &section.category), "View all", p.accent).on_click(cx.listener(move |this, _, _, cx| {
+                        let category = category.clone();
+                        this.run_pages(cx, move |pages, _| {
+                            pages.connections.expand(&category);
+                            Effect::None
+                        })
+                    })));
+                }
+                body = body.child(div().flex().flex_col().gap_1p5().child(head).child(self.tile_grid(&section.tiles[..section.shown], cx)));
+            }
+        }
+        let mut header = div().flex().items_center().child(div().flex_1().child(heading("Apps")));
+        if signed_in {
+            header = header.child(button("composio-refresh", "Refresh", p.accent).on_click(cx.listener(|this, _, _, cx| {
+                this.run_pages(cx, |pages, client| {
+                    pages.connections.load(client, true);
+                    Effect::None
+                })
+            })));
+        }
+        div().flex().flex_col().gap_2().child(header).child(body)
     }
 
     // Pages
@@ -3531,47 +3747,7 @@ impl SettingsView {
             ],
         };
         let mut sections = vec![group(Some("Composio"), account, Some(COMPOSIO_ABOUT.to_string()))];
-        if connections.account() == Account::SignedIn {
-            let mut rows: Vec<Div> = Vec::new();
-            if connections.apps().is_empty() {
-                rows.push(text_line(connections.empty_text()));
-            }
-            for (ix, app) in connections.apps().iter().enumerate() {
-                let slug = app.slug.clone();
-                let button = if app.connected {
-                    button(SharedString::from(format!("disconnect-{ix}")), "Disconnect", p.text)
-                        .on_click(cx.listener(move |this, _, _, cx| this.disconnect_app(slug.clone(), cx)))
-                } else {
-                    button(SharedString::from(format!("connect-{ix}")), "Connect", p.text)
-                        .on_click(cx.listener(move |this, _, _, cx| this.connect_app(slug.clone(), cx)))
-                };
-                let account = app.account.clone().filter(|_| app.connected);
-                rows.push(line_sub(app.name.clone(), account, button));
-            }
-            sections.push(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap_2()
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .child(div().flex_1().child(heading("Apps")))
-                            .child(
-                                button("composio-refresh", "Refresh", p.accent).on_click(cx.listener(
-                                    |this, _, _, cx| {
-                                        this.run_pages(cx, |pages, client| {
-                                            pages.connections.load(client, true);
-                                            Effect::None
-                                        })
-                                    },
-                                )),
-                            ),
-                    )
-                    .child(group(None, rows, None)),
-            );
-        }
+        sections.push(self.apps_section(cx));
         sections
     }
 

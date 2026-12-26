@@ -133,7 +133,12 @@ struct OnboardingAppsStep: View {
         notice = nil
         Task {
             defer { connecting = nil }
-            do { NSWorkspace.shared.open(try await composio.connect(tile.slug)) } catch { notice = error.localizedDescription }
+            do {
+                switch try await composio.connect(tile.slug) {
+                case .connected: break
+                case .link(let url): NSWorkspace.shared.open(url)
+                }
+            } catch { notice = error.localizedDescription }
         }
     }
 }
@@ -170,32 +175,6 @@ private struct AppTile: View {
         .opacity(enabled ? 1 : 0.5)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("onboarding.apps.tile.\(tile.slug)")
-    }
-}
-
-/// The app's own icon from `Resources/app-icons`, copied into the bundle by `scripts/bundle.sh`. A run from `swift run` or the
-/// preview renderer reads the repo folder instead. A missing file draws the app's initial.
-private struct AppIcon: View {
-    let slug: String
-
-    var body: some View {
-        if let image = Self.image(slug) {
-            Image(nsImage: image).resizable().scaledToFit().clipShape(RoundedRectangle(cornerRadius: 7))
-        } else {
-            RoundedRectangle(cornerRadius: 7).fill(Color.primary.opacity(0.1))
-                .overlay(Text(slug.prefix(1).uppercased()).font(.system(size: 13, weight: .semibold)).foregroundStyle(.secondary))
-        }
-    }
-
-    private static func image(_ slug: String) -> NSImage? {
-        for ext in ["svg", "png"] {
-            let bundled = Bundle.main.url(forResource: slug, withExtension: ext, subdirectory: "app-icons")
-            let local = URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent("Resources/app-icons/\(slug).\(ext)")
-            for url in [bundled, local].compactMap({ $0 }) where FileManager.default.fileExists(atPath: url.path) {
-                if let image = NSImage(contentsOf: url) { return image }
-            }
-        }
-        return nil
     }
 }
 

@@ -52,8 +52,37 @@ package struct RemoteComposio {
         return [
             "state": state, "account": label, "uses_api_key": composio.usesAPIKey, "can_disconnect": composio.canDisconnectInApp,
             "loading": composio.loadingApps, "error": composio.error ?? NSNull(),
-            "apps": composio.apps.map { ["slug": $0.slug, "name": $0.name, "connected": $0.connected, "account": $0.account ?? NSNull()] as [String: Any] },
+            "apps": composio.apps.map { app in
+                [
+                    "slug": app.slug, "name": app.name, "connected": app.connected, "account": app.account ?? NSNull(),
+                    "accounts": app.accounts.map { ["id": $0.id, "label": $0.label ?? NSNull()] as [String: Any] },
+                    "sign_in": composio.catalog.entry(app.slug)?.signIn.rawValue ?? "browser",
+                ] as [String: Any]
+            },
         ]
+    }
+
+    private static func object(_ entry: ComposioCatalog.Entry) -> [String: Any] {
+        [
+            "slug": entry.slug, "name": entry.name, "sign_in": entry.signIn.rawValue, "mark": entry.signIn.mark ?? NSNull(),
+            "description": entry.description ?? NSNull(), "category": entry.category ?? NSNull(),
+        ]
+    }
+
+    /// `GET /v1/composio/catalog`: the picked apps by category, in order. The catalogue is compiled in, so this needs no Composio account.
+    package func catalog() throws -> [String: Any] {
+        guard desktop else { throw RemoteDesktopHost.desktopOnly() }
+        let catalog = composio?.catalog ?? .shared
+        return ["categories": catalog.categories.map { name in
+            ["name": name, "apps": catalog.picked(in: name).map(Self.object)] as [String: Any]
+        }, "total": catalog.entries.count]
+    }
+
+    /// `GET /v1/composio/search?q=`: up to 50 apps of the whole catalogue whose name or slug matches, best first.
+    package func search(_ query: String) throws -> [String: Any] {
+        guard desktop else { throw RemoteDesktopHost.desktopOnly() }
+        let catalog = composio?.catalog ?? .shared
+        return ["apps": catalog.search(String(query.prefix(100))).map(Self.object)]
     }
 
     /// `GET /v1/composio`. `refresh` reads the apps from Composio again, as the Mac page does when it opens.
@@ -113,11 +142,17 @@ package struct RemoteComposio {
         return Self.object(composio)
     }
 
-    /// `POST /v1/composio/apps/:slug/connect`: the address where the person approves the connection.
+    /// `POST /v1/composio/apps/:slug/connect`: the address where the person approves the connection, or `{connected:true}` when Composio
+    /// already has an active account for the app.
     package func connect(_ slug: String) async throws -> [String: Any] {
         let composio = try account()
         let app = try Self.slug(slug)
-        do { return ["url": try await composio.connect(app).absoluteString] } catch {
+        do {
+            switch try await composio.connect(app) {
+            case .connected: return ["connected": true]
+            case .link(let url): return ["url": url.absoluteString]
+            }
+        } catch {
             throw RemoteFailure(status: 502, code: "composio", message: error.localizedDescription)
         }
     }

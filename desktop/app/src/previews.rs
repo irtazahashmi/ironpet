@@ -32,7 +32,7 @@ use ironpet_shell_core::setup::{HostSetup, ModelList, OnboardingModel, Platform,
 
 use ironpet_shell_core::data_actions::{Action, DataModel, Note};
 use ironpet_shell_core::devices::{Device, DevicesModel};
-use ironpet_shell_core::connections::{App as ComposioApp, ConnectionsModel, Status};
+use ironpet_shell_core::connections::{App as ComposioApp, AppAccount, Catalog, CatalogApp, CatalogCategory, ConnectionsModel, Status};
 use ironpet_shell_core::pages::PagesModel;
 use ironpet_shell_core::prompts::{Prompt, PromptState, PromptUpdate, PromptsModel};
 use ironpet_shell_core::settings_form::SettingsForm;
@@ -978,6 +978,27 @@ fn sample_speech(kind: SampleSpeech) -> ironpet_shell_core::speech_models::Model
 }
 
 /// The usage the Mac's Usage page shows in its previews: Today by the hour, and 7 and 30 days by the day.
+/// The picked apps by category, and every app a search can find, from the catalogue the Mac and the host compile in.
+fn sample_catalog() -> (Catalog, Vec<CatalogApp>) {
+    let values: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../Resources/composio/catalog.json")).unwrap_or_default();
+    let rows: Vec<(CatalogApp, Option<u64>)> = values
+        .iter()
+        .filter_map(|v| Some((serde_json::from_value::<CatalogApp>(v.clone()).ok()?, v["order"].as_u64())))
+        .collect();
+    let mut picked: Vec<&(CatalogApp, Option<u64>)> = rows.iter().filter(|r| r.1.is_some()).collect();
+    picked.sort_by_key(|r| r.1);
+    let mut categories: Vec<CatalogCategory> = Vec::new();
+    for (app, _) in picked {
+        let name = app.category.clone().unwrap_or_default();
+        match categories.iter_mut().find(|c| c.name == name) {
+            Some(category) => category.apps.push(app.clone()),
+            None => categories.push(CatalogCategory { name, apps: vec![app.clone()] }),
+        }
+    }
+    let total = rows.len();
+    (Catalog { categories, total }, rows.into_iter().map(|r| r.0).collect())
+}
+
 fn sample_usage(case: PagesCase) -> UsageModel {
     use ironpet_shell_core::usage::Bucket;
     let row = |feature: &str, model: &str, requests: i64, seconds: f64, cost: f64, input: i64, output: i64| UsageRow {
@@ -1196,12 +1217,19 @@ fn sample_pages(case: PagesCase) -> PagesModel {
     ];
     writing.drafts_limit = 50;
 
-    let app = |slug: &str, name: &str, account: Option<&str>| ComposioApp {
+    let app = |slug: &str, name: &str, accounts: &[&str]| ComposioApp {
         slug: slug.into(),
         name: name.into(),
-        connected: account.is_some(),
-        account: account.map(str::to_string),
+        connected: !accounts.is_empty(),
+        account: accounts.first().map(|a| a.to_string()),
+        accounts: accounts
+            .iter()
+            .enumerate()
+            .map(|(i, a)| AppAccount { id: format!("{slug}_test{i}"), label: Some(a.to_string()) })
+            .collect(),
+        sign_in: "browser".into(),
     };
+    let (catalog, pool) = sample_catalog();
     let connections = ConnectionsModel::with_status(match case {
         PagesCase::SignedOut | PagesCase::SignedOutKey => Status {
             state: "signed_out".into(),
@@ -1209,21 +1237,38 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         },
         _ => Status {
             state: "signed_in".into(),
-            account: Some("me@example.com".into()),
-            uses_api_key: true,
+            account: Some("person@example.com".into()),
+            uses_api_key: false,
             can_disconnect: true,
             loading: false,
             error: None,
             apps: vec![
-                app("gmail", "Gmail", Some("me@example.com")),
-                app("googlecalendar", "Google Calendar", Some("me@example.com")),
-                app("github", "GitHub", None),
-                app("linear", "Linear", None),
-                app("notion", "Notion", None),
-                app("slack", "Slack", None),
+                app("gmail", "Gmail", &["person@example.com"]),
+                app("googlecalendar", "Google Calendar", &["person@example.com"]),
+                app("slack", "Slack", &["person@example.com", "other@example.com"]),
+                app("github", "GitHub", &[]),
+                app("linear", "Linear", &[]),
+                app("notion", "Notion", &[]),
             ],
         },
-    });
+    })
+    .with_catalog(catalog);
+    let connections = match case {
+        PagesCase::SignedOut | PagesCase::SignedOutKey => connections.with_view("", Vec::new(), false, true),
+        PagesCase::ConnectSearch => {
+            // One result of each mark, and apps with no bundled icon.
+            let hit = |kind: &str| pool.iter().find(|a| a.category.is_none() && a.sign_in == kind && !crate::app_icons::has_icon(&a.slug)).cloned();
+            let results = ["browser", "own_app", "api_key", "dcr_oauth"].iter().filter_map(|k| hit(k)).collect();
+            connections.with_view("a", results, false, false)
+        }
+        PagesCase::ConnectList => connections.with_view("", Vec::new(), true, false),
+        PagesCase::ConnectCategory => {
+            let mut model = connections;
+            model.set_category(Some("Docs and files"));
+            model
+        }
+        _ => connections,
+    };
 
     let usage = sample_usage(case);
     let data = DataModel::with_notes(match case {
@@ -1508,6 +1553,14 @@ enum PagesCase {
     SignedOut,
     /// No Composio account, with the Use my own API key disclosure open.
     SignedOutKey,
+    /// Connect apps signed in, scrolled to the grid.
+    ConnectGrid,
+    /// Connect apps with a search that finds apps with no bundled icon, one of each sign-in mark.
+    ConnectSearch,
+    /// The list of connected apps, with each account label.
+    ConnectList,
+    /// One category chip on, which shows every tile of it.
+    ConnectCategory,
     /// Meetings scrolled down to Keep recordings, the summary and the Start or stop shortcut.
     MeetingsBottom,
     /// A host without screen capture or meeting recording (the Windows and Linux host).
@@ -1557,7 +1610,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 101] = [
+const SHOTS: [Shot; 104] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -1893,7 +1946,7 @@ const SHOTS: [Shot; 101] = [
         automations_open: &[],
         open_tools: &[],
         settings_tab: SettingsTab::Connections,
-        pages: PagesCase::Standard,
+        pages: PagesCase::ConnectGrid,
         panel: PanelCase::None,
     },
     Shot {
@@ -1920,6 +1973,45 @@ const SHOTS: [Shot; 101] = [
         open_tools: &[],
         settings_tab: SettingsTab::Connections,
         pages: PagesCase::SignedOutKey,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-connections-search",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Connections,
+        pages: PagesCase::ConnectSearch,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-connections-connected-list",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Connections,
+        pages: PagesCase::ConnectList,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-connections-category",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Connections,
+        pages: PagesCase::ConnectCategory,
         panel: PanelCase::None,
     },
     Shot {
@@ -2830,6 +2922,13 @@ fn open_shot(
                     PagesCase::WritingAdd => view.preview_writing(None, true),
                     PagesCase::ScreenBottom => view.preview_scroll(640.0),
                     PagesCase::SignedOutKey => view.preview_composio_key(),
+                    PagesCase::ConnectGrid => view.preview_scroll(560.0),
+                    PagesCase::SignedOut if settings_tab == SettingsTab::Connections => view.preview_scroll(300.0),
+                    PagesCase::ConnectSearch => {
+                        view.preview_apps_search("a", cx);
+                        view.preview_scroll(520.0);
+                    }
+                    PagesCase::ConnectList | PagesCase::ConnectCategory => view.preview_scroll(520.0),
                     PagesCase::MeetingsBottom => view.preview_scroll(900.0),
                     PagesCase::WritingDraft => {
                         view.preview_draft(1);

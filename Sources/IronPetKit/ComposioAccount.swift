@@ -89,9 +89,9 @@ public final class ComposioAccount {
 
     public var isSignedIn: Bool { credential != nil }
     public var usesAPIKey: Bool { credential?.kind == .apiKey }
-    /// True when IronPet can remove a connection itself. A sign-in credential cannot: Composio documents no remove call for it,
-    /// so Settings opens Composio's page instead.
-    public var canDisconnectInApp: Bool { usesAPIKey }
+    /// True when IronPet can remove a connection itself. The remove action of `COMPOSIO_MANAGE_CONNECTIONS` works for a sign-in and
+    /// for an API key, so this holds whenever signed in. When a remove fails, Settings opens Composio's page instead.
+    public var canDisconnectInApp: Bool { isSignedIn }
 
     private static func state(for credential: ComposioCredential?) -> State {
         guard let credential else { return .signedOut }
@@ -240,14 +240,14 @@ public final class ComposioAccount {
         authHeaders.map { ComposioMCPClient(headers: $0, transport: transport) }
     }
 
-    /// Reloads the connected apps from Composio.
-    public func refreshApps() async {
+    /// Reloads the connected apps from Composio. `requested` is the apps to ask about, since the tool has no "list all". The default
+    /// is the twelve apps the iPhone shows.
+    public func refreshApps(requested: [(slug: String, name: String)] = ComposioMCPClient.catalog) async {
         guard await renewIfNeeded(), let client else { return }
         loadingApps = true
         defer { loadingApps = false }
         do {
-            let text = try await client.call("COMPOSIO_MANAGE_CONNECTIONS", ["action": "list", "toolkits": ComposioMCPClient.catalog.map(\.slug)])
-            let found = try ComposioMCPClient.connections(in: text, requested: ComposioMCPClient.catalog)
+            let found = try await list(requested, with: client)
             apps = found.apps
             error = nil
             adoptAccount(found.account ?? ComposioCredential.email(inToken: credential?.secret ?? ""))
@@ -255,6 +255,30 @@ public final class ComposioAccount {
             // A list from before the failure may be stale, and an empty list reads as "could not load" in Settings.
             apps = []
             self.error = error.localizedDescription
+        }
+    }
+
+    /// Asks about `requested` with the list action, which never starts a connection.
+    private func list(_ requested: [(slug: String, name: String)], with client: ComposioMCPClient) async throws -> ComposioMCPClient.Connections {
+        let slugs = requested.map(\.slug)
+        let text = try await client.call("COMPOSIO_MANAGE_CONNECTIONS", ["toolkits": ComposioMCPClient.toolkits(slugs, action: "list")])
+        return try ComposioMCPClient.connections(in: text, requested: requested)
+    }
+
+    /// Checks one app and puts its row in `apps`, adding it when the list did not have it. Returns the row. A failure keeps the
+    /// rows as they were and is reported in `error`.
+    @discardableResult
+    public func recheck(_ app: String, name: String? = nil) async -> ComposioApp? {
+        guard await renewIfNeeded(), let client else { return nil }
+        let slug = app.lowercased()
+        let label = name ?? apps.first { $0.slug == slug }?.name ?? slug
+        do {
+            guard let row = try await list([(slug, label)], with: client).apps.first else { return nil }
+            if let index = apps.firstIndex(where: { $0.slug == slug }) { apps[index] = row } else { apps.append(row) }
+            return row
+        } catch {
+            self.error = error.localizedDescription
+            return nil
         }
     }
 
@@ -267,94 +291,63 @@ public final class ComposioAccount {
         state = Self.state(for: current)
     }
 
-    /// The address where the user approves `app`'s connection. Throws Composio's own error, such as the monthly limit.
-    public func connect(_ app: String) async throws -> URL {
+    /// What pressing Connect did.
+    public enum ConnectResult: Equatable, Sendable {
+        /// Composio already has an active account for the app. Nothing was opened.
+        case connected
+        /// The page where the user approves the connection.
+        case link(URL)
+    }
+
+    /// Connects `app`. It lists the app first and, when an account is active, marks it connected and returns `.connected`. Otherwise it
+    /// asks Composio to add the app and returns the link. Throws Composio's own error, such as the monthly limit.
+    public func connect(_ app: String, name: String? = nil) async throws -> ConnectResult {
         guard await renewIfNeeded(), let client else { throw ComposioOAuth.Failure(message: "Sign in to Composio first.") }
-        // The status check already brought back a link for an app that is not connected.
-        if let known = apps.first(where: { $0.slug == app.lowercased() })?.connectURL { return known }
-        let text = try await client.call("COMPOSIO_MANAGE_CONNECTIONS", ["toolkits": [app.lowercased()]])
+        let slug = app.lowercased()
+        if let row = await recheck(slug, name: name), row.connected { return .connected }
+        // A list answer carries no link, so a new one is asked for here, for this app only.
+        let text = try await client.call("COMPOSIO_MANAGE_CONNECTIONS", ["toolkits": ComposioMCPClient.toolkits([slug], action: "add")])
         guard let link = ComposioConnectLink.find(in: text).first else {
             throw ComposioOAuth.Failure(message: "Composio gave no link to connect \(app).")
         }
-        return link.url
+        return .link(link.url)
+    }
+
+    /// Checks `app` every `interval` until it is connected, for at most `timeout`. Returns whether it became connected. The user
+    /// approves in the browser, so this is what makes the row change without a restart. Coming back to the app checks too.
+    @discardableResult
+    public func watchConnection(_ app: String, every interval: Duration = .seconds(3), for timeout: Duration = .seconds(180)) async -> Bool {
+        let deadline = ContinuousClock.now + timeout
+        while ContinuousClock.now < deadline, !Task.isCancelled {
+            try? await Task.sleep(for: interval)
+            guard !Task.isCancelled else { return false }
+            if let row = await recheck(app), row.connected { return true }
+        }
+        return false
     }
 
     // MARK: Disconnect
 
-    /// Deletes `app`'s connected accounts through Composio's REST API with the user's API key, then reloads the list. Throws when
-    /// the credential is a sign-in (no remove call exists for it) or when Composio refuses, and leaves the app connected then.
-    public func disconnect(_ app: String) async throws {
-        guard let credential, credential.kind == .apiKey else {
-            throw ComposioOAuth.Failure(message: "Remove this app on Composio's page.")
-        }
+    /// Removes every active account of `app`: it lists the app, removes each `account_id`, and lists again. Throws when Composio refuses
+    /// a remove or still shows the app connected afterwards, and the row then shows what Composio reports.
+    public func disconnect(_ app: String, name: String? = nil) async throws {
+        guard await renewIfNeeded(), let client else { throw ComposioOAuth.Failure(message: "Sign in to Composio first.") }
         let slug = app.lowercased()
-        let rest = ComposioREST(apiKey: credential.secret, transport: transport)
-        let accounts = try await rest.activeAccountIDs(toolkit: slug)
-        guard !accounts.isEmpty else { throw ComposioOAuth.Failure(message: "Composio shows no connected account for \(app).") }
+        guard let before = await recheck(slug, name: name) else { throw ComposioOAuth.Failure(message: error ?? "Composio could not be reached.") }
+        guard before.connected else { return }
         do {
-            for id in accounts { try await rest.deleteAccount(id: id) }
+            for account in before.accounts {
+                let text = try await client.call("COMPOSIO_MANAGE_CONNECTIONS",
+                                                 ["toolkits": ComposioMCPClient.toolkits([slug], action: "remove", accountID: account.id)])
+                if let failure = ComposioMCPClient.failure(in: text) { throw ComposioOAuth.Failure(message: failure) }
+            }
         } catch {
             // Some accounts may already be gone, so show what Composio has now before reporting the failure.
-            await refreshApps()
+            await recheck(slug)
             throw error
         }
         error = nil
-        await refreshApps()
-    }
-}
-
-/// Composio's REST API (`backend.composio.dev/api/v3`), which takes the project API key in `x-api-key`. The key is never put in an
-/// error message.
-public struct ComposioREST: Sendable {
-    public init(apiKey: String, transport: @escaping ComposioOAuth.Transport) { self.apiKey = apiKey; self.transport = transport }
-
-    public static let base = URL(string: "https://backend.composio.dev/api/v3")!
-
-    public var apiKey: String
-    public var transport: ComposioOAuth.Transport
-
-    /// The ids of the active connected accounts of one toolkit. Composio's reference names the filter `toolkit_slugs` in one place
-    /// and `toolkit_slug` in another, so both are sent and the answer is filtered here as well.
-    public func activeAccountIDs(toolkit: String) async throws -> [String] {
-        var parts = URLComponents(url: Self.base.appendingPathComponent("connected_accounts"), resolvingAgainstBaseURL: false)!
-        parts.queryItems = [URLQueryItem(name: "toolkit_slugs", value: toolkit), URLQueryItem(name: "toolkit_slug", value: toolkit),
-                            URLQueryItem(name: "statuses", value: "ACTIVE"), URLQueryItem(name: "limit", value: "50")]
-        var request = URLRequest(url: parts.url!)
-        request.httpMethod = "GET"
-        let (data, status) = try await send(request)
-        guard (200..<300).contains(status) else { throw ComposioOAuth.Failure(message: Self.message(status: status, body: data)) }
-        guard let object = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let items = object["items"] as? [[String: Any]] else {
-            throw ComposioOAuth.Failure(message: "Composio sent an answer IronPet could not read.")
-        }
-        return items.compactMap { item in
-            guard let id = item["id"] as? String, ((item["toolkit"] as? [String: Any])?["slug"] as? String)?.lowercased() == toolkit else { return nil }
-            let state = (item["status"] as? String)?.uppercased()
-            return state == nil || state == "ACTIVE" ? id : nil
-        }
-    }
-
-    public func deleteAccount(id: String) async throws {
-        var request = URLRequest(url: Self.base.appendingPathComponent("connected_accounts").appendingPathComponent(id))
-        request.httpMethod = "DELETE"
-        let (data, status) = try await send(request)
-        guard (200..<300).contains(status) else { throw ComposioOAuth.Failure(message: Self.message(status: status, body: data)) }
-    }
-
-    private func send(_ request: URLRequest) async throws -> (Data, Int) {
-        var request = request
-        request.timeoutInterval = 30
-        request.setValue(apiKey, forHTTPHeaderField: "x-api-key")
-        request.setValue("application/json", forHTTPHeaderField: "Accept")
-        do { return try await transport(request) } catch {
-            throw ComposioOAuth.Failure(message: "Could not reach Composio: \(error.localizedDescription)")
-        }
-    }
-
-    private static func message(status: Int, body: Data) -> String {
-        switch status {
-        case 401, 403: return "Composio refused this API key. It may lack permission to remove connections."
-        case 404: return "Composio no longer has this connection."
-        default: return "Composio answered \(status) when removing the connection."
-        }
+        let after = await recheck(slug)
+        if after?.connected == true { throw ComposioOAuth.Failure(message: "Composio still shows \(before.name) as connected.") }
     }
 }
