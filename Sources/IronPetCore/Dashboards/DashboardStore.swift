@@ -50,18 +50,20 @@ package final class DashboardStore {
     private var deletesPending = false
     /// Deletes by the store that the change log missed, with their author (nil inside: the user).
     private var missedDeletes: [String: AgentID?] = [:]
-    private var timer: Timer?
+    /// The file poll. Its interval is 2 s times `PowerState.multiplier`.
+    private var poll: RepeatingJob?
 
-    package init(paths: DashboardPaths = .standard, watch: Bool = true) {
+    /// The delay before the next file poll, nil when the store does not watch the files.
+    package var pollInterval: TimeInterval? { poll?.interval }
+
+    package init(paths: DashboardPaths = .standard, watch: Bool = true, power: PowerState? = nil, clock: JobClock? = nil) {
         self.paths = paths
         approvals = Self.readApprovals(paths.approvals)
         reload(force: true)
         assignHosts()
         if watch {
-            timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-                // The timer is scheduled on the main run loop, so this runs on the main thread.
-                MainActor.assumeIsolated { self?.reload() }
-            }
+            poll = RepeatingJob(BackgroundJobs.dashboardPoll, power: power, clock: clock) { [weak self] in self?.reload() }
+            poll?.start()
         }
     }
 

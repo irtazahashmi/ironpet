@@ -151,6 +151,10 @@ Each `editors` entry has a `name`, a `bundleId` and an optional `urlTemplate`. E
 
   See [Background jobs](/docs/automations/#background-jobs).
 
+## Battery and Low Power Mode
+
+ironpet checks its background timers less often when your Mac is not plugged in. The wait is twice as long on battery, and four times as long in Low Power Mode or when macOS reports a serious or critical thermal state. This covers the hand-edit checks of `config.json`, the automations and the dashboards (every 2 seconds on AC power), the Inbox and journal checks, and the update check for a quiet moment. A hand edit to `config.json` can take up to 8 seconds to apply in Low Power Mode. Automations still run on time, and nothing you are waiting on is slowed: a chat turn, dictation, a voice note and a meeting or call recording. There is no setting for this.
+
 ## Welcome back
 
 `welcomeBack.enabled` (on by default) shows the summary bubble when you return. How long counts as away is `reminders.idleResetMinutes`. See [Notifications](/docs/notifications/#welcome-back).

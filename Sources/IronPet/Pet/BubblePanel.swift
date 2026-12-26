@@ -13,7 +13,8 @@ final class BubblePanel {
     private var anchor: CGRect = .zero
     private var anchoredToMenuBar = false
     private var changeToken: ChangeToken?
-    private var timer: Timer?
+    /// Expires bubbles and follows content height. Runs only while a bubble is listed.
+    private var sweep: RepeatingJob?
 
     /// Hidden while the chat or a main section of the ironpet window is open; bubbles wait until it closes.
     var isSuppressed = false {
@@ -42,13 +43,16 @@ final class BubblePanel {
                 DispatchQueue.main.async { self?.update() }
             }
         }
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self, weak store] _ in
-            MainActor.assumeIsolated {
-                store?.sweep()
-                // A bubble with live content changes height without the stack changing.
-                if let self, self.panel.isVisible, abs(self.host.fittingSize.height - self.panel.frame.height) > 0.5 { self.update() }
-            }
+        sweep = RepeatingJob(BackgroundJobs.bubbleSweep) { [weak self, weak store] in
+            store?.sweep()
+            // A bubble with live content changes height without the stack changing.
+            if let self, self.panel.isVisible, abs(self.host.fittingSize.height - self.panel.frame.height) > 0.5 { self.update() }
         }
+        syncSweep()
+    }
+
+    private func syncSweep() {
+        if store.bubbles.isEmpty { sweep?.stop() } else { sweep?.start() }
     }
 
     /// Bubbles follow the pet's `window.keepOnTop`.
@@ -62,6 +66,7 @@ final class BubblePanel {
     }
 
     private func update() {
+        syncSweep()
         guard !store.bubbles.isEmpty, !isSuppressed, anchor != .zero else {
             panel.orderOut(nil)
             return

@@ -58,12 +58,17 @@ package final class AutomationStore {
     /// it, even when the file did not change, as this author's while the file is still the one the store wrote.
     private var pendingAuthor: AgentID??
     private var lastReported: String?
-    private var timer: Timer?
+    /// The file poll. Its interval is 2 s times `PowerState.multiplier`.
+    private var poll: RepeatingJob?
+
+    /// The delay before the next file poll, nil when the store does not watch the file.
+    package var pollInterval: TimeInterval? { poll?.interval }
 
     /// A new file starts with `defaults()`, which is empty in the app. ironpet adds no automation to an existing file.
     /// An existing file loses the shipped copies of automations that earlier builds added (`RetiredBuiltIns`) when the user
     /// never switched them on or edited them. One that was turned on or changed stays as the user's own.
-    package init(paths: AutomationPaths = .standard, defaults: () -> [Automation] = { [] }, watch: Bool = true) {
+    package init(paths: AutomationPaths = .standard, defaults: () -> [Automation] = { [] }, watch: Bool = true,
+                         power: PowerState? = nil, clock: JobClock? = nil) {
         self.paths = paths
         if FileManager.default.fileExists(atPath: paths.file.path) {
             reload(force: true)
@@ -86,9 +91,8 @@ package final class AutomationStore {
         }
         writeSchema()
         if watch {
-            timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.reload() }
-            }
+            poll = RepeatingJob(BackgroundJobs.automationPoll, power: power, clock: clock) { [weak self] in self?.reload() }
+            poll?.start()
         }
     }
 

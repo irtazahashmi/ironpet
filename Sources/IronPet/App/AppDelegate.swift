@@ -198,7 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         suggester.withdraw = { [weak self] in self?.announcer.bubbles.dismiss(Self.roomBubbleID) }
         return suggester
     }()
-    private var roomTimer: Timer?
+    private var roomJob: RepeatingJob?
     /// Watches for calls while voice notes are on, so a reply is not read aloud over one.
     private lazy var micIgnore = MicIgnoreModel(
         entries: { ConfigStore.shared.config.meetings.ignoredMicApps },
@@ -217,6 +217,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func syncBubbleSuppression() {
         let suppressed = pet.suppressesBubbles
         if bubblePanel.isSuppressed != suppressed { bubblePanel.isSuppressed = suppressed }
+    }
+
+    /// Background polls that run less often on battery, in Low Power Mode and when the Mac runs hot (`RepeatingJob`).
+    private var pollJobs: [RepeatingJob] = []
+    private var powerSource: MacPowerSource?
+
+    private func startJob(_ spec: JobSpec, _ action: @escaping @MainActor () -> Void) {
+        let job = RepeatingJob(spec, action: action)
+        job.start()
+        pollJobs.append(job)
     }
     private var cancellables: Set<AnyCancellable> = []
     private var chatStateToken: ChangeToken?
@@ -334,6 +344,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.mainMenu = makeMainMenu()
         DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in self?.launchSettled = true }
         config.events = events
+        let power = MacPowerSource()
+        powerSource = power
+        PowerState.shared.use(power)
         // Light or dark from Settings → General, applied app-wide. "System" clears the override and follows macOS.
         // The signal fires before `config` changes, so the new value is read one main-actor turn later.
         let applyAppearance = { [weak self] in
@@ -605,9 +618,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             MainActor.assumeIsolated { petTimer?.kick() }
         }
         petTimer.start()
-        timers.append(Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.store.sweep() }
-        })
+        startJob(BackgroundJobs.bubbleStoreSweep) { [weak self] in
+            self?.store.sweep()
+        }
 
     }
 
@@ -1093,9 +1106,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settingsModel.memory = memorySettings
         // Every minute the digest checks whether `memory.digestMinutes` have passed. A minute after launch it runs once, so the agents are
         // not started while the app is still coming up. An automated run reads only what it sends.
-        timers.append(Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak reflector, weak self] _ in
-            MainActor.assumeIsolated { reflector?.tick(); self?.runWritingStyleLearningIfDue() }
-        })
+        startJob(BackgroundJobs.memoryReflector) { [weak reflector, weak self] in
+            reflector?.tick(); self?.runWritingStyleLearningIfDue()
+        }
         if !TestControl.isEnabled {
             DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak reflector] in reflector?.tick() }
         }
@@ -1163,9 +1176,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         settingsModel.journal = journalAPI
         pet.onJournalSummary = { [weak self] text in self?.sendToChat(text, show: true, title: "Journal", busyBody: "Send the summary request to the chat?") }
         // A minute after launch it checks once, so the agent is not started while the app is still coming up.
-        timers.append(Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak service] _ in
-            MainActor.assumeIsolated { service?.tick() }
-        })
+        startJob(BackgroundJobs.journal) { [weak service] in
+            service?.tick()
+        }
         if !TestControl.isEnabled {
             DispatchQueue.main.asyncAfter(deadline: .now() + 60) { [weak service] in service?.tick() }
         }
@@ -1197,9 +1210,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         scanner.seedIfNeeded()
         inboxScanner = scanner
-        timers.append(Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak scanner] _ in
-            MainActor.assumeIsolated { scanner?.tick() }
-        })
+        startJob(BackgroundJobs.inboxScan) { [weak scanner] in
+            scanner?.tick()
+        }
         if !TestControl.isEnabled {
             DispatchQueue.main.asyncAfter(deadline: .now() + 90) { [weak scanner] in scanner?.tick() }
         }
@@ -1224,9 +1237,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         inboxReviewer = reviewer
         settingsModel.reviewInboxNow = { [weak reviewer] in reviewer?.reviewAllNow() }
-        timers.append(Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak reviewer] _ in
-            MainActor.assumeIsolated { reviewer?.tick() }
-        })
+        startJob(BackgroundJobs.inboxReview) { [weak reviewer] in
+            reviewer?.tick()
+        }
         if !TestControl.isEnabled {
             DispatchQueue.main.asyncAfter(deadline: .now() + 150) { [weak reviewer] in reviewer?.tick() }
         }
@@ -2558,9 +2571,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.announcer.welcomeBack(digest, away: away, open: { self?.open($0) }, showAll: { self?.pet.showWindow(nil) })
         }
         welcomeBack = welcome
-        timers.append(Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak welcome] _ in
-            MainActor.assumeIsolated { welcome?.tick() }
-        })
+        startJob(BackgroundJobs.welcomeBack) { [weak welcome] in
+            welcome?.tick()
+        }
     }
 
     /// A line of a summary bubble. A session that has ended since is opened from what the activity log kept about it.
@@ -2690,14 +2703,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private func syncRoomSuggestions() {
         let meetings = config.config.meetings
         if meetings.enabled && meetings.suggestRoomRecordings {
-            guard roomTimer == nil else { return }
-            roomTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.roomSuggester.poll() }
-            }
+            guard roomJob == nil else { return }
+            roomJob = RepeatingJob(BackgroundJobs.roomSuggestions) { [weak self] in self?.roomSuggester.poll() }
+            roomJob?.start()
             roomSuggester.poll()
         } else {
-            roomTimer?.invalidate()
-            roomTimer = nil
+            roomJob?.stop()
+            roomJob = nil
             announcer.bubbles.dismiss(Self.roomBubbleID)
         }
     }
