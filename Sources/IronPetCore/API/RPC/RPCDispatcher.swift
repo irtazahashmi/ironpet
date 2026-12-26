@@ -302,7 +302,7 @@ package final class RPCDispatcher {
         add("dashboards.create", "none", params: "CreateDashboardRequest", result: "RemoteDashboard") { (p: CreateDashboardRequest) in try dashboards.create(p) }
         add("dashboards.update", "none", params: "UpdateDashboardRequest", result: "RemoteDashboard") { (p: UpdateDashboardRequest) in try dashboards.update(p) }
         addVoid("dashboards.setAppearance", "PATCH /v1/dashboards/:id", params: "DashboardAppearanceRequest") { (p: DashboardAppearanceRequest) in
-            try dashboards.setAppearance(id: p.id, icon: p.icon, color: p.color, agent: .default)
+            try dashboards.setAppearance(id: p.id, title: p.title, icon: p.icon, color: p.color, agent: .default)
         }
         addVoid("dashboards.delete", "none", params: "ID") { (p: ID) in try dashboards.delete(p.id) }
         add("dashboards.approve", "POST /v1/dashboards/:id/approve", params: "DashboardDecisionRequest", result: "RemoteDashboard") { (p: DashboardDecisionRequest) in

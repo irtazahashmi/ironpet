@@ -43,9 +43,10 @@ extension IronPetClient {
         try await post(RemoteDashboard.self, APIPath.dashboardDeny(id), json: ["tokens": tokens])
     }
 
-    /// Changes the icon or the colour, or both.
-    public func setDashboardAppearance(id: String, icon: String? = nil, color: String? = nil) async throws -> RemoteDashboard {
+    /// Changes the name, the icon or the colour, or a mix. A field left nil stays.
+    public func setDashboardAppearance(id: String, title: String? = nil, icon: String? = nil, color: String? = nil) async throws -> RemoteDashboard {
         var change: [String: Any] = [:]
+        if let title { change["title"] = title }
         if let icon { change["icon"] = icon }
         if let color { change["color"] = color }
         let data = try JSONSerialization.data(withJSONObject: change)

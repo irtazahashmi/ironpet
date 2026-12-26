@@ -492,6 +492,14 @@ final class MockIronPetServer: @unchecked Sendable {
             lock.lock(); let hook = _onDashboardClick; lock.unlock()
             hook?(parts[2])
             respond(connection, 200, RemoteDashboardClick())
+        case ("dashboards", 3) where request.method == "PATCH":
+            let body = request.json
+            lock.lock(); let known = _dashboardList.first { $0.id == parts[2] }; lock.unlock()
+            var row = known ?? RemoteDashboard(id: parts[2], title: "Work", icon: "chart.bar")
+            if let title = body["title"] as? String { row.title = title }
+            if let icon = body["icon"] as? String { row.icon = icon }
+            if let color = body["color"] as? String { row.color = color }
+            respond(connection, 200, row)
         case ("dashboards", 4) where post && parts[3] == "back": respond(connection, 200, RemoteDashboardClick())
         case ("dashboards", 4) where post && parts[3] == "answer": respond(connection, 200, Data(#"{"accepted":true}"#.utf8))
         case ("dashboards", 4) where post && (parts[3] == "approve" || parts[3] == "deny"):

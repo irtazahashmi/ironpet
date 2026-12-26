@@ -12,7 +12,7 @@ struct DashboardPage: View {
     /// Shows the chat, for a click that sent the pet a prompt or asked to open it.
     var onOpenChat: () -> Void
     /// The dashboard whose icon picker is open. Set by the sidebar's context menu, cleared when the picker closes.
-    @Binding var pickingIcon: String?
+    @Binding var editing: String?
 
     @State private var view: RemoteDashboardView?
     @State private var generation = 0
@@ -121,7 +121,7 @@ struct DashboardPage: View {
             Button { generation += 1 } label: { Image(systemName: "arrow.clockwise") }
                 .buttonStyle(.borderless).help("Run the dashboard again")
             Menu {
-                Button { pickingIcon = id } label: { Label("Change icon…", systemImage: "star") }
+                Button { editing = id } label: { Label("Edit dashboard…", systemImage: "pencil") }
                 Button { editCode() } label: { Label("Edit code…", systemImage: "doc.text") }
                 Button { Task { await openApproval() } } label: { Label("Capabilities…", systemImage: "checkmark.shield") }
                 hostMenu(dashboard)
@@ -129,8 +129,8 @@ struct DashboardPage: View {
                 Button(role: .destructive) { confirmDelete = true } label: { Label("Delete dashboard…", systemImage: "trash") }
             } label: { Image(systemName: "ellipsis") }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-                .popover(isPresented: Binding(get: { pickingIcon == id }, set: { if !$0 { pickingIcon = nil } }), arrowEdge: .bottom) {
-                    DashboardIconPicker(dashboards: dashboards, dashboard: dashboard, onClose: { pickingIcon = nil })
+                .popover(isPresented: Binding(get: { editing == id }, set: { if !$0 { editing = nil } }), arrowEdge: .bottom) {
+                    DashboardEditPopup(dashboards: dashboards, dashboard: dashboard, onClose: { editing = nil })
                 }
         }
     }
@@ -364,29 +364,39 @@ struct DashboardApprovalSheet: View {
     }
 }
 
-/// The popover that changes a dashboard's icon and colour. A choice shows in the sidebar at once. Cancel puts the old one back.
-struct DashboardIconPicker: View {
+/// The popover that edits a dashboard's name, icon and colour. The edits stay in the form until Done writes them in one call.
+/// Cancel, Esc and a click outside drop them.
+struct DashboardEditPopup: View {
     @ObservedObject var dashboards: DashboardsAPI
     let dashboard: RemoteDashboard
     let onClose: () -> Void
 
+    @State private var form: DashboardEditForm
     @State private var query = ""
-    @State private var original: (icon: String, color: String)?
-    @State private var chosenIcon: String?
-    @State private var chosenColor: String?
+    @State private var error: String?
+    @FocusState private var nameFocused: Bool
 
-    private var icon: String { chosenIcon ?? dashboard.icon }
-    private var color: String { chosenColor ?? dashboard.color }
+    init(dashboards: DashboardsAPI, dashboard: RemoteDashboard, onClose: @escaping () -> Void) {
+        self.dashboards = dashboards
+        self.dashboard = dashboard
+        self.onClose = onClose
+        _form = State(initialValue: DashboardEditForm(title: dashboard.title, icon: dashboard.icon, color: dashboard.color))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 18)).foregroundStyle(DashboardColors.color(color))
-                    .frame(width: 40, height: 40).background(RoundedRectangle(cornerRadius: 9).fill(DashboardColors.color(color).opacity(0.15)))
+                Image(systemName: form.icon).font(.system(size: 18)).foregroundStyle(DashboardColors.color(form.color))
+                    .frame(width: 40, height: 40).background(RoundedRectangle(cornerRadius: 9).fill(DashboardColors.color(form.color).opacity(0.15)))
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(dashboard.title).scaledFont(13, weight: .semibold)
-                    Text("Icon and colour in the sidebar and on the iPhone").scaledFont(11).foregroundStyle(.secondary)
+                    Text("Edit dashboard").scaledFont(13, weight: .semibold)
+                    Text("Name, icon and colour").scaledFont(11).foregroundStyle(.secondary)
                 }
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                TextField("Name", text: $form.title).textFieldStyle(.roundedBorder).scaledFont(13)
+                    .focused($nameFocused).onSubmit(save).accessibilityIdentifier("dashboard-edit-name")
+                if let error { Text(error).scaledFont(11).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             }
             TextField("Search symbols", text: $query).textFieldStyle(.roundedBorder).scaledFont(13)
             ScrollView {
@@ -404,21 +414,22 @@ struct DashboardIconPicker: View {
             header("Colour")
             HStack(spacing: 8) {
                 ForEach(DashboardColors.names, id: \.self) { name in
-                    Button { pick(color: name) } label: {
+                    Button { form.color = name } label: {
                         Circle().fill(DashboardColors.color(name)).frame(width: 18, height: 18)
-                            .overlay(Circle().strokeBorder(Color.primary, lineWidth: color == name ? 2 : 0).padding(-3))
+                            .overlay(Circle().strokeBorder(Color.primary, lineWidth: form.color == name ? 2 : 0).padding(-3))
                     }
                     .buttonStyle(.plain).accessibilityLabel(name)
                 }
             }
             HStack {
                 Spacer()
-                Button("Cancel") { restore(); onClose() }.keyboardShortcut(.cancelAction)
-                Button("Done") { onClose() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                Button("Cancel") { onClose() }.keyboardShortcut(.cancelAction)
+                Button("Done") { save() }.keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent).disabled(!form.canSave)
             }
         }
         .padding(14).frame(width: 340)
-        .onAppear { original = (dashboard.icon, dashboard.color) }
+        .onAppear { nameFocused = true }
+        .onChange(of: form) { _, _ in error = nil }
     }
 
     private func header(_ text: String) -> some View {
@@ -428,24 +439,25 @@ struct DashboardIconPicker: View {
     private func grid(_ symbols: [String]) -> some View {
         LazyVGrid(columns: Array(repeating: GridItem(.fixed(34), spacing: 6), count: 8), spacing: 6) {
             ForEach(symbols, id: \.self) { symbol in
-                Button { pick(icon: symbol) } label: {
+                Button { form.icon = symbol } label: {
                     Image(systemName: symbol).font(.system(size: 14)).frame(width: 34, height: 34)
-                        .background(RoundedRectangle(cornerRadius: 7).fill(icon == symbol ? Color.accentColor.opacity(0.28) : Color.primary.opacity(0.05)))
+                        .background(RoundedRectangle(cornerRadius: 7).fill(form.icon == symbol ? Color.accentColor.opacity(0.28) : Color.primary.opacity(0.05)))
                 }
                 .buttonStyle(.plain).help(symbol).accessibilityLabel(symbol)
             }
         }
     }
 
-    private func pick(icon: String? = nil, color: String? = nil) {
-        if let icon { chosenIcon = icon }
-        if let color { chosenColor = color }
-        try? dashboards.setAppearance(id: dashboard.id, icon: icon, color: color)
-    }
-
-    private func restore() {
-        guard let original, chosenIcon != nil || chosenColor != nil else { return }
-        try? dashboards.setAppearance(id: dashboard.id, icon: original.icon, color: original.color)
+    /// One call with the fields that changed. Nothing changed sends nothing. A refusal shows under the name and keeps the popover open.
+    private func save() {
+        guard form.canSave else { return }
+        guard let change = form.change else { onClose(); return }
+        do {
+            try dashboards.setAppearance(id: dashboard.id, title: change.title, icon: change.icon, color: change.color)
+            onClose()
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 }
 

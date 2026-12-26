@@ -81,13 +81,13 @@ final class DashboardsModel: SocketModel {
         }
     }
 
-    /// Picks another icon or colour. The Mac applies it and every client follows.
-    func setAppearance(_ dashboard: RemoteDashboard, icon: String? = nil, color: String? = nil) async {
-        guard !showsLocal else { decisionNotice = NeedsMac.message; return }
-        if let updated = await run({ try await self.client.setDashboardAppearance(id: dashboard.id, icon: icon, color: color) }),
-           let index = dashboards.firstIndex(where: { $0.id == updated.id }) {
-            dashboards[index] = updated
-        }
+    /// Changes the name, the icon or the colour. The Mac applies it and every client follows. True when the Mac took it.
+    @discardableResult
+    func setAppearance(_ dashboard: RemoteDashboard, title: String? = nil, icon: String? = nil, color: String? = nil) async -> Bool {
+        guard !showsLocal else { decisionNotice = NeedsMac.message; return false }
+        guard let updated = await run({ try await self.client.setDashboardAppearance(id: dashboard.id, title: title, icon: icon, color: color) }) else { return false }
+        if let index = dashboards.firstIndex(where: { $0.id == updated.id }) { dashboards[index] = updated }
+        return true
     }
 }
 

@@ -223,7 +223,8 @@ extension OneAppModeTests {
         XCTAssertEqual(dashboards.decisionNotice, NeedsMac.message)
         await dashboards.deny(dashboard)
         XCTAssertEqual(dashboards.decisionNotice, NeedsMac.message)
-        await dashboards.setAppearance(dashboard, icon: "bolt")
+        let sent = await dashboards.setAppearance(dashboard, title: "New", icon: "bolt")
+        XCTAssertFalse(sent, "with the Mac away the rename is not sent")
         XCTAssertEqual(dashboards.decisionNotice, NeedsMac.message)
 
         let view = DashboardViewModel(id: "d", client: client, events: NoEvents(), onUnauthorized: {})
@@ -234,6 +235,21 @@ extension OneAppModeTests {
         XCTAssertEqual(view.notice, NeedsMac.message)
         XCTAssertNil(view.lastError)
         XCTAssertTrue(server.requests.isEmpty, "nothing reached the Mac")
+    }
+
+    /// The phone sends the rename and replaces the row with the Mac's answer.
+    func testRenamingADashboardReplacesTheRow() async throws {
+        server.dashboardList = [RemoteDashboard(id: "d", title: "T", icon: "star", color: "blue")]
+        let client = IronPetClient(endpoint: pairing.endpoint, token: pairing.token)
+        let dashboards = DashboardsModel(client: client, events: NoEvents(), onUnauthorized: {})
+        await dashboards.reload()
+        let row = try XCTUnwrap(dashboards.dashboards.first)
+        let ok = await dashboards.setAppearance(row, title: "Projects", icon: "hammer")
+        XCTAssertTrue(ok)
+        XCTAssertEqual(dashboards.dashboards.first?.title, "Projects")
+        XCTAssertEqual(dashboards.dashboards.first?.icon, "hammer")
+        let sent = try XCTUnwrap(server.requests.last { $0.method == "PATCH" })
+        XCTAssertEqual(sent.json["title"] as? String, "Projects")
     }
 
     /// S4: a message typed to a Mac session while the Mac is away waits in a file. A new `SessionChats` stands for the relaunch: it finds the

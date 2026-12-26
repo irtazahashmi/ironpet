@@ -269,6 +269,33 @@ final class DashboardHostTests: XCTestCase {
         XCTAssertEqual(fake.calls, [], "no relaying through another Mac")
     }
 
+    // S9
+    func testARenameOnAViewerReachesTheHostWithIdDataAndApprovalsUnchanged() throws {
+        let hostDB = try fresh(), viewerDB = try fresh()
+        use(hostDB)
+        let hostStore = DashboardStore(paths: paths("rename-host"), watch: false)
+        hostStore.node = try node(hostDB)
+        let hostAPI = DashboardsAPI(store: hostStore, sources: .init())
+        try hostAPI.create(CreateDashboardRequest(id: "work", title: "Work", capabilities: .init(prompt: true), script: script))
+        try hostAPI.approve("work")
+        try hostAPI.post(id: "work", patch: ["n": 1])
+
+        use(viewerDB)
+        let viewerStore = DashboardStore(paths: paths("rename-viewer"), watch: false)
+        viewerStore.node = try node(viewerDB)
+        try apply(hostDB, to: viewerDB, dashboards: viewerStore)
+        XCTAssertEqual(viewerStore.dashboard("work")?.manifest.title, "Work")
+        let viewerAPI = DashboardsAPI(store: viewerStore, sources: .init())
+        try viewerAPI.setAppearance(id: "work", title: "Projects", agent: .default)
+        XCTAssertTrue(try changes(viewerDB).contains { $0.recordType == SyncLog.dashboard && $0.field == "title" && $0.value == "\"Projects\"" })
+
+        try apply(viewerDB, to: hostDB, dashboards: hostStore)
+        XCTAssertEqual(hostAPI.list().map(\.title), ["Projects"])
+        XCTAssertEqual(hostStore.dashboard("work")?.manifest.host, try node(hostDB))
+        XCTAssertEqual(hostStore.undecided("work"), [])
+        XCTAssertEqual(hostStore.data("work")["n"] as? Int, 1)
+    }
+
     // MARK: S6
 
     func testChangingTheHostMovesTheScriptWithoutCopyingData() throws {

@@ -2,7 +2,7 @@ import Foundation
 import IronPetKit
 
 /// The dashboard routes, as calls on `IronPetAPI.dashboards`. The Mac runs every script, so a phone gets a finished view and sends
-/// back the id of the handler a tap runs. A phone can change a dashboard's icon and colour, and approve or deny the capabilities it
+/// back the id of the handler a tap runs. A phone can change a dashboard's name, icon and colour, and approve or deny the capabilities it
 /// shows as pending. The decision carries the token list the phone showed, and the store refuses it when that is not the list the
 /// Mac would show now. The local desktop app is a viewer too: its requests relay to the hosting Mac (`relay`).
 @MainActor
@@ -82,8 +82,10 @@ package struct RemoteDashboards {
 
     package func setAppearance(_ id: String, _ body: [String: Any]) throws -> [String: Any] {
         let icon = body["icon"] as? String, color = body["color"] as? String
-        guard icon != nil || color != nil else { throw RemoteFailure.invalid("send icon, color or both") }
-        try api.dashboards.setAppearance(id: id, icon: icon, color: color, agent: .default)
+        if body["title"] != nil, !(body["title"] is String) { throw RemoteFailure.invalid("title must be a string") }
+        let title = body["title"] as? String
+        guard title != nil || icon != nil || color != nil else { throw RemoteFailure.invalid("send title, icon, color or a mix") }
+        try api.dashboards.setAppearance(id: id, title: title, icon: icon, color: color, agent: .default)
         guard let updated = api.dashboards.list().first(where: { $0.id == id }) else { throw APIError.notFound("no dashboard \(id)") }
         return RemoteWire.object(updated)
     }

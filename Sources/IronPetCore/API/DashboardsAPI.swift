@@ -119,15 +119,18 @@ package struct DashboardAnswerRequest: Codable, Equatable {
     package var yes: Bool
 }
 
-/// A nil field keeps its value. The icon is an SF Symbol name and the colour one of `DashboardColors.names`.
+/// A nil field keeps its value. The title is at most `DashboardTitle.maxLength` characters, the icon an SF Symbol name and the colour
+/// one of `DashboardColors.names`.
 package struct DashboardAppearanceRequest: Codable, Equatable {
-    package init(id: String, icon: String? = nil, color: String? = nil) {
+    package init(id: String, title: String? = nil, icon: String? = nil, color: String? = nil) {
         self.id = id
+        self.title = title
         self.icon = icon
         self.color = color
     }
 
     package var id: String
+    package var title: String?
     package var icon: String?
     package var color: String?
 }
@@ -529,11 +532,17 @@ package final class DashboardsAPI {
         return summary(store.dashboard(request.id) ?? current)
     }
 
-    /// The user picked another icon or colour. Not a change to the code, so it never asks for approval. `agent` nil, the default, is
-    /// the user in the app; the CLI and the phone pass agent 1.
-    package func setAppearance(id: String, icon: String?, color: String?, agent: AgentID? = nil) throws {
+    /// The user picked another name, icon or colour. Not a change to the code, so it never asks for approval, and the id, the
+    /// storage and the approvals stay. `agent` nil, the default, is the user in the app; the CLI and the phone pass agent 1.
+    package func setAppearance(id: String, title: String? = nil, icon: String? = nil, color: String? = nil, agent: AgentID? = nil) throws {
         guard let current = store.dashboard(id) else { throw APIError.notFound("no dashboard \(id)") }
         var manifest = current.manifest
+        if let title {
+            guard let cleaned = DashboardTitle.cleaned(title) else {
+                throw APIError.invalid("title must be 1 to \(DashboardTitle.maxLength) characters")
+            }
+            manifest.title = cleaned
+        }
         if let icon { manifest.icon = icon }
         if let color { manifest.color = color }
         try store.update(id, manifest: manifest, agent: agent)

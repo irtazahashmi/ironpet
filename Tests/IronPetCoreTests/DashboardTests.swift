@@ -474,6 +474,69 @@ final class DashboardTests: XCTestCase {
         XCTAssertThrowsError(try api.setAppearance(id: "board", icon: nil, color: "mauve"))
     }
 
+    // S3 and S6
+    func testRenamingKeepsTheIdDataApprovalsAndSurvivesARestart() throws {
+        let api = makeAPI()
+        try api.create(CreateDashboardRequest(id: "work", title: "Work", icon: "chart.bar", capabilities: .init(prompt: true), script: countScript))
+        try api.approve("work")
+        try api.post(id: "work", patch: ["count": 3])
+        try api.setAppearance(id: "work", title: "  Projects \n", icon: "hammer", color: "teal")
+        let detail = try api.get("work")
+        for summary in [try XCTUnwrap(api.list().first), detail.dashboard] {
+            XCTAssertEqual(summary.id, "work")
+            XCTAssertEqual(summary.title, "Projects")
+            XCTAssertEqual(summary.icon, "hammer")
+            XCTAssertEqual(summary.color, "teal")
+        }
+        XCTAssertEqual(detail.manifest.title, "Projects")
+        XCTAssertEqual(api.store.undecided("work"), [])
+        XCTAssertEqual(api.store.data("work")["count"] as? Int, 3)
+        XCTAssertNoThrow(try api.post(id: "work", patch: ["count": 4]))
+        XCTAssertEqual(api.store.data("work")["count"] as? Int, 4)
+
+        let again = makeAPI()
+        XCTAssertEqual(again.list().map(\.title), ["Projects"])
+        XCTAssertEqual(again.list().first?.icon, "hammer")
+        XCTAssertEqual(again.list().first?.color, "teal")
+        XCTAssertEqual(again.store.undecided("work"), [])
+    }
+
+    func testARenameRefusesAnEmptyOrLongName() throws {
+        let api = makeAPI()
+        try api.create(CreateDashboardRequest(id: "work", title: "Work", script: countScript))
+        for bad in ["", "   ", "\n", String(repeating: "a", count: 61)] {
+            XCTAssertThrowsError(try api.setAppearance(id: "work", title: bad)) { XCTAssertEqual(($0 as? APIError)?.code, .invalid) }
+        }
+        XCTAssertEqual(api.list().first?.title, "Work")
+        XCTAssertNoThrow(try api.setAppearance(id: "work", title: String(repeating: "a", count: 60)))
+    }
+
+    // S8
+    func testTheRPCMethodRenamesWithATitleAndRefusesABadOne() async throws {
+        let rig = try ContractRig()
+        _ = try rig.api.dashboards.create(CreateDashboardRequest(id: "work", title: "Work", icon: "briefcase", script: countScript))
+        func call(_ params: String) async throws -> JSONRPCResponse {
+            let line = #"{"jsonrpc":"2.0","id":1,"method":"dashboards.setAppearance","params":\#(params)}"#
+            return try JSONDecoder().decode(JSONRPCResponse.self, from: await rig.dispatcher.handle(line: Data(line.utf8)))
+        }
+        let ok = try await call(#"{"id":"work","title":" Projects ","icon":"hammer"}"#)
+        XCTAssertNil(ok.error)
+        XCTAssertEqual(rig.api.dashboards.list().first?.title, "Projects")
+        XCTAssertEqual(rig.api.dashboards.list().first?.icon, "hammer")
+        let bad = try await call(#"{"id":"work","title":"   "}"#)
+        XCTAssertNotNil(bad.error)
+        XCTAssertEqual(rig.api.dashboards.list().first?.title, "Projects")
+    }
+
+    // S7
+    func testAnAgentUpdatingOnlyTheScriptKeepsTheRenamedTitle() throws {
+        let api = makeAPI()
+        try api.create(CreateDashboardRequest(id: "work", title: "Work", script: countScript))
+        try api.setAppearance(id: "work", title: "Projects")
+        try api.update(UpdateDashboardRequest(id: "work", script: countScript + "\n// v2"))
+        XCTAssertEqual(api.list().first?.title, "Projects")
+    }
+
     // MARK: The pet's tools
 
     // S1 and S7
@@ -537,7 +600,15 @@ final class DashboardTests: XCTestCase {
         let changed = try remote.setAppearance("work", ["icon": "hammer", "color": "teal"])
         XCTAssertEqual(changed["icon"] as? String, "hammer")
         XCTAssertEqual(changed["color"] as? String, "teal")
-        XCTAssertThrowsError(try remote.setAppearance("work", [:]))
+        let renamed = try remote.setAppearance("work", ["title": "Projects"])
+        XCTAssertEqual(renamed["title"] as? String, "Projects")
+        XCTAssertEqual(renamed["icon"] as? String, "hammer", "a title alone leaves the icon")
+        let all = try remote.setAppearance("work", ["title": "Plans", "icon": "star", "color": "red"])
+        XCTAssertEqual([all["title"], all["icon"], all["color"]] as? [String], ["Plans", "star", "red"])
+        for bad: [String: Any] in [[:], ["title": ""], ["title": "   "], ["title": String(repeating: "a", count: 61)], ["title": 5]] {
+            XCTAssertThrowsError(try remote.setAppearance("work", bad), "\(bad)")
+        }
+        XCTAssertEqual(rig.api.dashboards.list().first?.title, "Plans")
         XCTAssertThrowsError(try remote.setAppearance("missing", ["icon": "star"]))
         do { _ = try await remote.click("work", [:]); XCTFail("a click needs a handler") } catch {}
     }
