@@ -83,6 +83,59 @@ final class CaptureSchedulerTests: XCTestCase {
         scheduler.signal(.scroll, at: 2)
         XCTAssertEqual(scheduler.nextDue(now: 2), 2.4, accuracy: 1e-9)
     }
+
+    /// Runs idle captures that all find nothing new, and returns the gaps between them.
+    private func idleGaps(_ scheduler: inout CaptureScheduler, count: Int, from start: TimeInterval = 0) -> [TimeInterval] {
+        _ = scheduler.poll(now: start)
+        var gaps: [TimeInterval] = []
+        var last = start
+        while gaps.count < count {
+            let at = scheduler.nextDue(now: last)
+            XCTAssertNil(scheduler.poll(now: at - 0.5), "fired before it was due")
+            XCTAssertEqual(scheduler.poll(now: at), .idle)
+            scheduler.captured(changed: false)
+            gaps.append(at - last)
+            last = at
+        }
+        return gaps
+    }
+
+    func testUnchangedIdleCapturesBackOffFromTenSecondsToFiveMinutes() {
+        var scheduler = CaptureScheduler()
+        XCTAssertEqual(idleGaps(&scheduler, count: 7), [10, 20, 40, 80, 160, 300, 300])
+    }
+
+    func testASignalSetsTheIdleGapBackToTenSeconds() {
+        var scheduler = CaptureScheduler()
+        _ = idleGaps(&scheduler, count: 7)
+        let now = scheduler.nextDue(now: 0) + 1
+        scheduler.signal(.key, at: now)
+        XCTAssertEqual(scheduler.nextDue(now: now), now + 0.5, accuracy: 0.001, "a key is captured by the normal rule")
+        XCTAssertEqual(scheduler.poll(now: now + 0.5), .typingPause)
+        scheduler.captured(changed: false)
+        XCTAssertEqual(scheduler.nextDue(now: now + 0.5), now + 10.5, accuracy: 0.001)
+    }
+
+    func testAStoredIdleCaptureSetsTheGapBackToTenSeconds() {
+        var scheduler = CaptureScheduler()
+        _ = idleGaps(&scheduler, count: 4)
+        let at = scheduler.nextDue(now: 0)
+        XCTAssertEqual(scheduler.poll(now: at), .idle)
+        scheduler.captured(changed: true)
+        XCTAssertEqual(scheduler.nextDue(now: at), at + 10, accuracy: 0.001)
+    }
+
+    func testBatteryDoublesTheBaseAndTheCap() {
+        var scheduler = CaptureScheduler()
+        scheduler.multiplier = 2
+        XCTAssertEqual(idleGaps(&scheduler, count: 7), [20, 40, 80, 160, 320, 600, 600])
+    }
+
+    func testLowPowerModeQuadruplesTheBaseAndTheCap() {
+        var scheduler = CaptureScheduler()
+        scheduler.multiplier = 4
+        XCTAssertEqual(idleGaps(&scheduler, count: 7), [40, 80, 160, 320, 640, 1200, 1200])
+    }
 }
 
 private func XCTAssertEqual(_ a: [TimeInterval], _ b: [TimeInterval], accuracy: Double, file: StaticString = #filePath, line: UInt = #line) {

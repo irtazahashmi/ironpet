@@ -33,6 +33,8 @@ final class CaptureService: @unchecked Sendable {
         var screenLocked: () -> Bool = {
             (CGSessionCopyCurrentDictionary() as? [String: Any])?["CGSSessionScreenIsLocked"] as? Bool == true
         }
+        /// The power state the idle gap stretches with. Nil is `PowerState.shared`.
+        var power: PowerState?
         /// Whether an app holds a "keep the display awake" assertion: a call, a recording or a playing video. Time keeps counting
         /// without input while one is held. This reads the power state once per capture and adds no monitor.
         var keepsDisplayAwake: () -> Bool = {
@@ -54,12 +56,16 @@ final class CaptureService: @unchecked Sendable {
     let live: () -> Config.ScreenCapture
     /// The user's project rules, read when `time_report` runs so an edit in Settings applies at once.
     var projectRules: () -> [Config.Review.ProjectRule] = { [] }
+    /// The longest sleep between two wakes, the old idle capture interval.
+    static let ledgerTick: TimeInterval = 10
     private let deps: Dependencies
     let queue = DispatchQueue(label: "ironpet.capture", qos: .utility)
     private var config: Config.ScreenCapture
     private var source: CaptureSource?
     private var scheduler = CaptureScheduler()
     private var wake: DispatchSourceTimer?
+    /// Held on the main queue only.
+    private var powerToken: ChangeToken?
     private var permissionTimer: DispatchSourceTimer?
     private var started = false
     private var lockObservers: [NSObjectProtocol] = []
@@ -115,6 +121,7 @@ final class CaptureService: @unchecked Sendable {
         let source = deps.makeSource()
         self.source = source
         scheduler.reset()
+        watchPower()
         watchScreenLock()
         if source.isTrusted { begin(source) } else { waitForPermission() }
         prune()
@@ -126,6 +133,29 @@ final class CaptureService: @unchecked Sendable {
         source.start { [weak self] signal in
             self?.queue.async { [weak self] in self?.receive(signal) }
         }
+        reschedule()
+    }
+
+    /// Follows `PowerState`, so the idle gap stretches on battery and in Low Power Mode and shrinks again on AC.
+    private func watchPower() {
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                let power = self.deps.power ?? .shared
+                let send = { [weak self] in
+                    let multiplier = power.multiplier
+                    self?.queue.async { [weak self] in self?.setPowerMultiplier(multiplier) }
+                }
+                self.powerToken = power.changes.observe(send)
+                send()
+            }
+        }
+    }
+
+    /// Must run on `queue`. Tests call it directly.
+    func setPowerMultiplier(_ multiplier: Double) {
+        guard started, scheduler.multiplier != multiplier else { return }
+        scheduler.multiplier = multiplier
         reschedule()
     }
 
@@ -156,6 +186,7 @@ final class CaptureService: @unchecked Sendable {
         source = nil
         clock.stop(at: deps.now())
         scheduler.reset()
+        DispatchQueue.main.async { [weak self] in self?.powerToken = nil }
         for observer in lockObservers { DistributedNotificationCenter.default().removeObserver(observer) }
         lockObservers = []
         privacy.setScreenLocked(false)
@@ -177,7 +208,9 @@ final class CaptureService: @unchecked Sendable {
     /// Sleeps until the next capture is due. Nothing polls faster than that.
     private func reschedule() {
         guard started else { return }
-        let delay = max(0.02, scheduler.nextDue(now: deps.uptime()) - deps.uptime())
+        // The idle gap can reach minutes, but the time ledger reads the display-awake assertion and grows its open span on each wake.
+        // Wake at least every `ledgerTick` seconds so a video or a call counts as before. That wake takes no capture.
+        let delay = max(0.02, min(scheduler.nextDue(now: deps.uptime()) - deps.uptime(), Self.ledgerTick))
         wake?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: queue)
         timer.schedule(deadline: .now() + delay)
@@ -199,9 +232,10 @@ final class CaptureService: @unchecked Sendable {
         guard let app = source.frontmostApp(), app.bundleId != AXCaptureSource.ownBundleId else { return }
         switch pipeline.capture(app: app, trigger: trigger, source: source, ocr: config.ocr && deps.screenRecordingGranted(), now: deps.now()) {
         case .stored:
+            scheduler.captured(changed: true)
             refreshModel(captured: true)
         case .unchanged:
-            break
+            scheduler.captured(changed: false)
         case .skipped(let skip):
             noteSkip(skip)
         }
