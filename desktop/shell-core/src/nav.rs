@@ -137,10 +137,80 @@ pub enum PetChoice {
     Of(Option<String>),
 }
 
+/// The open sidebar's width before the person drags it, its limits, the width of the icon rail and the width under which a drag
+/// folds the sidebar to the rail. The Mac uses the same numbers.
+pub const SIDEBAR_WIDTH: f32 = 160.0;
+pub const SIDEBAR_MIN: f32 = 156.0;
+pub const SIDEBAR_MAX: f32 = 300.0;
+pub const RAIL_WIDTH: f32 = 78.0;
+pub const RAIL_SNAP: f32 = 117.0;
+
+/// `ids` in the saved order. Ids that are no longer there are dropped, and new ones keep their default order at the end.
+fn arrange<T: Clone>(items: &[T], saved: &[String], id: impl Fn(&T) -> String) -> Vec<T> {
+    let mut out: Vec<T> = Vec::with_capacity(items.len());
+    for name in saved {
+        if let Some(item) = items.iter().find(|i| id(i) == *name) {
+            if !out.iter().any(|o| id(o) == *name) {
+                out.push(item.clone());
+            }
+        }
+    }
+    for item in items {
+        if !out.iter().any(|o| id(o) == id(item)) {
+            out.push(item.clone());
+        }
+    }
+    out
+}
+
+/// Moves `from` to the place of `to`: after it when it comes from above, before it when it comes from below.
+fn move_to<T: PartialEq + Clone>(items: &mut Vec<T>, from: &T, to: &T) {
+    let (Some(a), Some(b)) = (items.iter().position(|i| i == from), items.iter().position(|i| i == to)) else {
+        return;
+    };
+    let item = items.remove(a);
+    items.insert(b, item);
+}
+
+/// One row of the sidebar's sections. With two or more pets on, each pet has a row where Chat is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SidebarRow {
+    Item(NavItem),
+    /// The pet at this place in the list of pet rows.
+    Pet(usize),
+}
+
+impl SidebarRow {
+    /// The section a drag of this row moves and a drop on it targets. A pet row acts as Chat, so the saved order never holds a pet.
+    pub fn nav_item(self) -> NavItem {
+        match self {
+            Self::Item(item) => item,
+            Self::Pet(_) => NavItem::Chat,
+        }
+    }
+}
+
+/// The rows the sidebar draws for `list`, each with the place of its section in `list`. Chat is replaced by `pets` pet rows.
+pub fn sidebar_rows(list: &[NavItem], pets: usize) -> Vec<(usize, SidebarRow)> {
+    let mut rows = Vec::new();
+    for (slot, item) in list.iter().enumerate() {
+        if *item == NavItem::Chat && pets > 0 {
+            rows.extend((0..pets).map(|n| (slot, SidebarRow::Pet(n))));
+        } else {
+            rows.push((slot, SidebarRow::Item(*item)));
+        }
+    }
+    rows
+}
+
 pub struct Nav {
     selected: NavItem,
     /// The pet whose chat the Chat item shows: the first pet until the person picks another.
     pet: Option<String>,
+    width: f32,
+    order: Vec<String>,
+    hidden: Vec<String>,
+    dashboard_order: Vec<String>,
     collapsed: bool,
     onboarding: bool,
     store: Option<Arc<SettingsStore>>,
@@ -153,6 +223,10 @@ impl Nav {
         Self {
             selected: NavItem::Chat,
             pet: None,
+            width: saved.sidebar_width.map_or(SIDEBAR_WIDTH, f32::from).clamp(SIDEBAR_MIN, SIDEBAR_MAX),
+            order: saved.sidebar_order,
+            hidden: saved.sidebar_hidden,
+            dashboard_order: saved.sidebar_dashboard_order,
             collapsed: saved.sidebar_collapsed,
             onboarding: !saved.onboarding_done,
             store: Some(store),
@@ -164,6 +238,10 @@ impl Nav {
         Self {
             selected: NavItem::Chat,
             pet: None,
+            width: SIDEBAR_WIDTH,
+            order: Vec::new(),
+            hidden: Vec::new(),
+            dashboard_order: Vec::new(),
             collapsed,
             onboarding,
             store: None,
@@ -205,6 +283,93 @@ impl Nav {
     pub fn sync_pets(&mut self, pets: &[crate::pet_records::PetRecord]) {
         if !self.pet.as_ref().is_some_and(|id| pets.iter().any(|p| &p.id == id)) {
             self.pet = pets.first().map(|p| p.id.clone());
+        }
+    }
+
+    pub fn width(&self) -> f32 {
+        self.width
+    }
+
+    /// Ends a drag of the sidebar's edge at `width`: under the snap width the sidebar folds, else it opens at that width.
+    pub fn finish_resize(&mut self, width: f32) {
+        if width < RAIL_SNAP {
+            self.set_collapsed(true);
+            return;
+        }
+        self.width = width.clamp(SIDEBAR_MIN, SIDEBAR_MAX);
+        self.collapsed = false;
+        let saved = self.width.round() as u16;
+        if let Some(store) = &self.store {
+            store.update(|s| {
+                s.sidebar_collapsed = false;
+                s.sidebar_width = Some(saved);
+            });
+        }
+    }
+
+    /// Every section in the person's order, hidden ones included, for the right-click list.
+    pub fn arranged(&self, journal: bool) -> Vec<NavItem> {
+        arrange(&NavItem::items(journal), &self.order, |i| i.label().to_string())
+    }
+
+    /// The sections the sidebar shows, in the person's order.
+    pub fn visible(&self, journal: bool) -> Vec<NavItem> {
+        self.arranged(journal).into_iter().filter(|i| !self.is_hidden(*i)).collect()
+    }
+
+    /// Chat always stays, as on the Mac.
+    pub fn is_hidden(&self, item: NavItem) -> bool {
+        item != NavItem::Chat && self.hidden.iter().any(|h| h == item.label())
+    }
+
+    pub fn toggle_hidden(&mut self, item: NavItem) {
+        if item == NavItem::Chat {
+            return;
+        }
+        if self.is_hidden(item) {
+            self.hidden.retain(|h| h != item.label());
+        } else {
+            self.hidden.push(item.label().to_string());
+        }
+        self.save_layout();
+    }
+
+    /// Moves a visible section to the place of another. The sections that are hidden now keep their places.
+    pub fn move_section(&mut self, from: NavItem, to: NavItem) {
+        let mut all = self.arranged(true);
+        let mut shown: Vec<NavItem> = all.iter().copied().filter(|i| !self.is_hidden(*i)).collect();
+        move_to(&mut shown, &from, &to);
+        let mut next = shown.into_iter();
+        for slot in all.iter_mut() {
+            if !self.hidden.iter().any(|h| h == slot.label()) || *slot == NavItem::Chat {
+                if let Some(item) = next.next() {
+                    *slot = item;
+                }
+            }
+        }
+        self.order = all.iter().map(|i| i.label().to_string()).collect();
+        self.save_layout();
+    }
+
+    /// The dashboards in the person's order.
+    pub fn arrange_dashboards<T: Clone>(&self, items: &[T], id: impl Fn(&T) -> String) -> Vec<T> {
+        arrange(items, &self.dashboard_order, id)
+    }
+
+    /// Moves a dashboard to the place of another. `shown` is the order on screen.
+    pub fn move_dashboard(&mut self, mut shown: Vec<String>, from: &str, to: &str) {
+        move_to(&mut shown, &from.to_string(), &to.to_string());
+        self.dashboard_order = shown;
+        self.save_layout();
+    }
+
+    fn save_layout(&self) {
+        if let Some(store) = &self.store {
+            store.update(|s| {
+                s.sidebar_order = self.order.clone();
+                s.sidebar_hidden = self.hidden.clone();
+                s.sidebar_dashboard_order = self.dashboard_order.clone();
+            });
         }
     }
 
@@ -476,5 +641,154 @@ mod tests {
         screens.sort();
         screens.dedup();
         assert_eq!(screens.len(), NavItem::MAIN.len());
+    }
+
+    #[test]
+    fn a_hidden_section_keeps_its_place_when_others_move() {
+        let mut nav = Nav::in_memory(false, false);
+        nav.toggle_hidden(NavItem::Agents);
+        nav.toggle_hidden(NavItem::Chat);
+        assert!(!nav.is_hidden(NavItem::Chat));
+        nav.move_section(NavItem::Alerts, NavItem::Tasks);
+        let labels = |v: Vec<NavItem>| v.into_iter().take(5).map(NavItem::label).collect::<Vec<_>>();
+        assert_eq!(labels(nav.arranged(false)), ["Chat", "Agents", "Notifications", "Inbox", "Alerts"]);
+        assert_eq!(labels(nav.visible(false))[..4], ["Chat", "Notifications", "Inbox", "Alerts"]);
+        nav.move_section(NavItem::Alerts, NavItem::Chat);
+        assert_eq!(nav.visible(false)[0], NavItem::Alerts);
+    }
+
+    #[test]
+    fn a_drag_under_the_snap_width_folds_and_keeps_the_width() {
+        let mut nav = Nav::in_memory(false, false);
+        nav.finish_resize(240.0);
+        assert_eq!((nav.width(), nav.collapsed()), (240.0, false));
+        nav.finish_resize(90.0);
+        assert_eq!((nav.width(), nav.collapsed()), (240.0, true));
+        nav.finish_resize(130.0);
+        assert_eq!((nav.width(), nav.collapsed()), (SIDEBAR_MIN, false));
+    }
+
+    fn temp_nav() -> (tempfile::TempDir, std::path::PathBuf) {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("desktop-settings.json");
+        (dir, path)
+    }
+
+    fn reload(path: &std::path::Path) -> Nav {
+        Nav::load(Arc::new(SettingsStore::new(path)))
+    }
+
+    fn labels(items: Vec<NavItem>) -> Vec<&'static str> {
+        items.into_iter().map(NavItem::label).collect()
+    }
+
+    #[test]
+    fn a_hidden_section_a_new_order_and_a_width_survive_a_restart() {
+        let (_dir, path) = temp_nav();
+        let mut nav = reload(&path);
+        nav.toggle_hidden(NavItem::Agents);
+        nav.move_section(NavItem::Alerts, NavItem::Tasks);
+        nav.finish_resize(220.0);
+        let (arranged, visible, width) = (labels(nav.arranged(true)), labels(nav.visible(true)), nav.width());
+        let again = reload(&path);
+        assert_eq!(labels(again.arranged(true)), arranged);
+        assert_eq!(labels(again.visible(true)), visible);
+        assert_eq!(again.width(), width);
+        assert_eq!(again.width(), 220.0);
+        assert!(again.is_hidden(NavItem::Agents));
+        assert!(!visible.contains(&"Agents"));
+        // The inbox is saved under its label, which is not the name of its variant.
+        assert!(std::fs::read_to_string(&path).unwrap().contains("\"Inbox\""));
+    }
+
+    #[test]
+    fn the_width_clamps_and_a_drag_under_117_folds_to_the_rail() {
+        let (_dir, path) = temp_nav();
+        let mut nav = reload(&path);
+        nav.finish_resize(1_000.0);
+        assert_eq!(nav.width(), SIDEBAR_MAX);
+        nav.finish_resize(RAIL_SNAP);
+        assert_eq!((nav.width(), nav.collapsed()), (SIDEBAR_MIN, false));
+        nav.finish_resize(RAIL_SNAP - 0.5);
+        assert!(nav.collapsed());
+        assert!(reload(&path).collapsed());
+        // A width saved outside the limits is clamped on load.
+        SettingsStore::new(&path).update(|s| s.sidebar_width = Some(9_999));
+        assert_eq!(reload(&path).width(), SIDEBAR_MAX);
+        SettingsStore::new(&path).update(|s| s.sidebar_width = Some(10));
+        assert_eq!(reload(&path).width(), SIDEBAR_MIN);
+    }
+
+    #[test]
+    fn chat_cannot_be_hidden_even_from_a_saved_list() {
+        let (_dir, path) = temp_nav();
+        SettingsStore::new(&path).update(|s| s.sidebar_hidden = vec!["Chat".into(), "Memory".into()]);
+        let nav = reload(&path);
+        assert!(!nav.is_hidden(NavItem::Chat));
+        assert!(nav.is_hidden(NavItem::Memory));
+        assert!(nav.visible(true).contains(&NavItem::Chat));
+    }
+
+    #[test]
+    fn a_sidebar_saved_before_the_layout_existed_opens_in_the_default_order() {
+        let (_dir, path) = temp_nav();
+        std::fs::write(&path, r#"{"sidebar_collapsed":true,"onboarding_done":true,"hotkey":"Ctrl+Alt+Space"}"#).unwrap();
+        let nav = reload(&path);
+        assert!(nav.collapsed());
+        assert_eq!(nav.width(), SIDEBAR_WIDTH);
+        assert_eq!(nav.arranged(true), NavItem::items(true));
+        assert_eq!(nav.visible(false), NavItem::items(false));
+    }
+
+    #[test]
+    fn a_saved_order_drops_an_id_that_is_gone_and_appends_a_new_section() {
+        let (_dir, path) = temp_nav();
+        SettingsStore::new(&path).update(|s| s.sidebar_order = vec!["Memory".into(), "Today".into(), "Chat".into(), "Memory".into()]);
+        let nav = reload(&path);
+        let all = labels(nav.arranged(true));
+        assert_eq!(all[..2], ["Memory", "Chat"], "the unknown id is dropped and a repeated one counts once");
+        assert_eq!(all.len(), NavItem::items(true).len());
+        assert!(!all.contains(&"Today"));
+        // Timeline comes and goes with the journal without moving the others.
+        assert_eq!(labels(nav.arranged(false)), all.iter().copied().filter(|l| *l != "Timeline").collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn the_journal_turning_on_does_not_shuffle_the_saved_order() {
+        let mut nav = Nav::in_memory(false, false);
+        nav.move_section(NavItem::Alerts, NavItem::Chat);
+        let before = labels(nav.visible(false));
+        let with: Vec<_> = labels(nav.visible(true)).into_iter().filter(|l| *l != "Timeline").collect();
+        assert_eq!(before, with);
+    }
+
+    #[test]
+    fn the_pet_rows_take_chats_place_and_a_pet_row_is_chat_when_dragged_or_dropped_on() {
+        let mut nav = Nav::in_memory(false, false);
+        let rows = |nav: &Nav| sidebar_rows(&nav.visible(false), 2);
+        let first = rows(&nav);
+        assert_eq!(first[0], (0, SidebarRow::Pet(0)));
+        assert_eq!(first[1], (0, SidebarRow::Pet(1)));
+        assert_eq!(first[2].0, 1);
+        // Chat moves down: both pet rows go with it as one group.
+        nav.move_section(NavItem::Chat, NavItem::Alerts);
+        let moved = rows(&nav);
+        let at: Vec<_> = moved.iter().filter(|(_, r)| matches!(r, SidebarRow::Pet(_))).collect();
+        let slot = nav.visible(false).iter().position(|i| *i == NavItem::Chat).unwrap();
+        assert!(slot > 0);
+        assert_eq!(at.len(), 2);
+        assert!(at.iter().all(|(s, _)| *s == slot));
+        assert_eq!(moved.iter().position(|(_, r)| *r == SidebarRow::Pet(1)).unwrap(), moved.iter().position(|(_, r)| *r == SidebarRow::Pet(0)).unwrap() + 1);
+        // The saved order holds Chat and no pet.
+        assert!(nav.arranged(true).contains(&NavItem::Chat));
+        assert!(SidebarRow::Pet(1).nav_item() == NavItem::Chat);
+        assert_eq!(SidebarRow::Item(NavItem::Memory).nav_item(), NavItem::Memory);
+        // Dropping another section on a pet row moves it to Chat's slot.
+        nav.move_section(NavItem::Memory, SidebarRow::Pet(0).nav_item());
+        let list = nav.visible(false);
+        let (memory, chat) = (list.iter().position(|i| *i == NavItem::Memory), list.iter().position(|i| *i == NavItem::Chat));
+        assert!(memory.unwrap().abs_diff(chat.unwrap()) == 1);
+        // With one pet or none there is no pet row.
+        assert!(sidebar_rows(&nav.visible(false), 0).iter().all(|(_, r)| matches!(r, SidebarRow::Item(_))));
     }
 }

@@ -39,6 +39,9 @@ pub fn open_target_for(
     target: Target,
     pet: PetChoice,
 ) {
+    // The pet is a non-activating panel, so a click on it leaves another app in front. Bring the whole app forward, for an open
+    // window and for a new one; `activate_window` alone only orders the window within the app.
+    cx.activate(true);
     let open = windows.borrow().main;
     if let Some(handle) = open {
         let shown = handle
@@ -82,8 +85,12 @@ fn main_window_options(cx: &mut App) -> WindowOptions {
         ))),
         titlebar: Some(TitlebarOptions {
             title: Some("ironpet".into()),
-            ..Default::default()
+            // On the Mac the page header is the title bar: the window buttons sit over the sidebar, in the middle of the header.
+            appears_transparent: cfg!(target_os = "macos"),
+            traffic_light_position: cfg!(target_os = "macos").then(|| gpui::point(px(9.0), px((crate::ui::HEADER_HEIGHT - 14.0) / 2.0))),
         }),
+        // The main view moves the window from its header. AppKit would delay each click there.
+        app_owns_titlebar_drag: cfg!(target_os = "macos"),
         window_min_size: Some(size(px(560.0), px(400.0))),
         app_id: Some("ai.ironpet.desktop".into()),
         ..Default::default()
@@ -200,5 +207,38 @@ mod tests {
             });
             assert_eq!(shown, item, "{target:?}");
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[gpui::test]
+    fn the_header_of_every_page_drags_the_window_but_a_field_in_it_does_not(cx: &mut TestAppContext) {
+        use gpui::MouseButton;
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| AppState::new(commands));
+        let windows = Rc::new(RefCell::new(Windows::default()));
+        let mut fields = 0;
+        for target in [Target::Chat, Target::Tasks, Target::Automations, Target::Notifications, Target::Integrations] {
+            cx.update(|cx| open_target(cx, &state, &windows, target));
+            cx.run_until_parked();
+            let handle = windows.borrow().main.expect("the main window is open");
+            let mut main = VisualTestContext::from_window(handle.into(), cx);
+            main.run_until_parked();
+            let width = main.update(|window, _| f32::from(window.viewport_size().width));
+            let mut press = |x: f32, y: f32| {
+                let at = point(px(x), px(y));
+                main.simulate_mouse_down(at, MouseButton::Left, Modifiers::none());
+                let pressed = handle.read_with(&main.cx, |view, _| view.header_pressed()).unwrap();
+                main.simulate_mouse_up(at, MouseButton::Left, Modifiers::none());
+                (pressed, crate::text_input::PRESSED_IN_FIELD.get())
+            };
+            assert_eq!(press(width / 2.0, 6.0), (true, false), "{target:?}");
+            // Across the middle of the header, only a press in a field leaves the window where it is.
+            for step in 0..40 {
+                let (pressed, in_field) = press(width * (0.3 + 0.0175 * step as f32), 26.0);
+                assert!(!(pressed && in_field), "{target:?}");
+                fields += usize::from(in_field);
+            }
+        }
+        assert!(fields > 0, "a press landed in a search field");
     }
 }

@@ -1,14 +1,14 @@
 //! The chat window: a header with the pet and its name, the transcript, tool calls folded into one row, approval cards, a status
 //! line and the composer with a send button. The Mac chat is the reference.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use gpui::{
     div, prelude::*, px, rgb, Context, Entity, EventEmitter, FocusHandle, Focusable, Font,
-    FontWeight, Hsla, KeyDownEvent, PathPromptOptions, ScrollHandle, SharedString, StyledText,
+    FontWeight, Hsla, KeyDownEvent, PathPromptOptions, Pixels, ScrollHandle, SharedString, StyledText,
     TextRun, Window,
 };
-use ironpet_shell_core::chat::{Attachments, Chip, FileState};
+use ironpet_shell_core::chat::{shorten_name, Attachments, Chip, FileState};
 use ironpet_shell_core::chat_options::{answer_is_for, OptionsModel, PetOptions};
 use ironpet_shell_core::client::{host_message, Client};
 use ironpet_shell_core::models::Approval;
@@ -49,7 +49,7 @@ pub(crate) fn styled(spans: &[Span], base: &Font, colour: Hsla, force_bold: bool
             Style::Link => link = true,
             Style::Code => {
                 font.family = MONO.into();
-                background = Some(Hsla::from(rgb(p.field_bg)));
+                background = Some(Hsla::from(crate::ui::field_fill()));
             }
         }
         if force_bold {
@@ -96,9 +96,16 @@ pub(crate) fn blocks_view_sized(blocks: &[Block], window: &Window, heading_px: f
                 div().text_size(px(heading_px)).whitespace_normal().child(styled(spans, &base, colour, true)),
             ),
             Block::Bullet(spans) => {
-                let mut with_dot = vec![Span { text: "\u{2022} ".into(), style: Style::Plain }];
-                with_dot.extend(spans.iter().cloned());
-                col.child(div().text_size(px(13.0)).pl_2().whitespace_normal().child(styled(&with_dot, &base, colour, false)))
+                // The dot has its own column, so a wrapped line starts under the text and not under the dot.
+                col.child(
+                    div()
+                        .flex()
+                        .gap_1p5()
+                        .pl_2()
+                        .text_size(px(13.0))
+                        .child(div().flex_none().text_color(colour).child("\u{2022}"))
+                        .child(div().flex_1().min_w_0().whitespace_normal().child(styled(spans, &base, colour, false))),
+                )
             }
             Block::Code(code) => {
                 let spans = [Span { text: code.clone(), style: Style::Plain }];
@@ -109,7 +116,7 @@ pub(crate) fn blocks_view_sized(blocks: &[Block], window: &Window, heading_px: f
                         .px_2()
                         .py_1p5()
                         .rounded_md()
-                        .bg(rgb(p.field_bg))
+                        .bg(crate::ui::field_fill())
                         .text_xs()
                         .whitespace_normal()
                         .child(styled(&spans, &mono, colour, false)),
@@ -125,6 +132,24 @@ pub struct ChatView {
     input: Entity<TextInput>,
     scroll: ScrollHandle,
     last_len: usize,
+    /// How many of those are messages, which are the children that can carry a marker.
+    last_rows: usize,
+    /// The last row of the last frame, to see that a reply grew or that another chat is shown.
+    last_row: Option<Row>,
+    /// The next frame goes to the end: the person sent a message or asked for the end.
+    to_end: bool,
+    /// Something new arrived below while the person was reading further up. Shows "Jump to latest".
+    new_below: bool,
+    /// The window, the column width and `foot` of the last frame. A change moves the messages.
+    last_size: (gpui::Size<Pixels>, Pixels, Pixels),
+    /// The height of the composer and what stands above it. They float over the messages, which end with this much room.
+    foot: Pixels,
+    /// The file on disk and the small picture of each attachment, by the key of its chip.
+    thumbnails: HashMap<(String, u64), (std::path::PathBuf, Option<Picture>)>,
+    /// The message that stays where it is while the window is resized: its place in the list and its distance from the top.
+    held: Option<(usize, Pixels)>,
+    /// Where the last frame's children held the extra marker of `held`.
+    marker_at: Option<usize>,
     /// The tool rows that are open, by the id of their first call.
     open_tools: HashSet<String>,
     /// Seconds east of UTC for the clock under each message. The previews fix it so a capture is the same on every run.
@@ -135,10 +160,43 @@ pub struct ChatView {
     attach_error: Option<String>,
     /// The options popover, while it is open.
     popover: Option<OptionsModel>,
+    /// The row of the settings popover whose choices are listed.
+    open_section: Option<&'static str>,
     /// The microphone, the spoken replies and their sockets.
     voice: voice::VoiceState,
     /// The pet whose draft and files the composer holds. A change of the selected pet saves them in that pet's slot and loads the other's.
     shown: Option<String>,
+    /// The pictures of the transcript by message id.
+    pictures: HashMap<String, Picture>,
+}
+
+/// A picture of the transcript, loaded once.
+enum Picture {
+    Loading,
+    Ready(std::sync::Arc<gpui::RenderImage>),
+    /// The host does not have it any more, or its format cannot be drawn. The row shows its name.
+    Missing,
+}
+
+/// How often a picture is asked for again after the host refuses a burst of requests.
+const PICTURE_RETRIES: u32 = 5;
+
+/// How long to wait before asking again after `error`, or none when it is no refusal or `tries` asks have been made already.
+fn picture_retry(error: &ironpet_shell_core::client::ClientError, tries: u32) -> Option<std::time::Duration> {
+    error.retry_after().filter(|_| tries < PICTURE_RETRIES)
+}
+
+/// The name a file of a message is saved under. The host sends the name, so only its last part counts and it cannot leave the folder.
+fn download_name(name: &str) -> std::ffi::OsString {
+    std::path::Path::new(name.trim_end_matches(['/', '\\']))
+        .file_name()
+        .filter(|n| *n != "..")
+        .map_or_else(|| "picture".into(), |n| n.to_os_string())
+}
+
+/// The key of a picture in the cache. The pet is part of it, so a picture asked for under one pet never shows under another.
+fn picture_key(pet: Option<&str>, message: &str) -> String {
+    format!("{}\u{0}{message}", pet.unwrap_or(""))
 }
 
 impl EventEmitter<OpenSettings> for ChatView {}
@@ -152,10 +210,11 @@ impl ChatView {
             cx.notify();
         })
         .detach();
-        let input = cx.new(|cx| TextInput::new("Ask Ghost...", cx));
+        let input = cx.new(|cx| TextInput::composer(format!("Ask {}\u{2026}", ironpet_shell_core::background::NEUTRAL_PET_NAME), cx));
         window.focus(&input.read(cx).focus_handle(cx), cx);
         cx.subscribe(&input, |this, _, event: &InputEvent, cx| match event {
             InputEvent::Submit => this.submit(cx),
+            InputEvent::Files(files) => this.attach_paths(files.clone(), cx),
         })
         .detach();
         cx.observe(&input, |_, _, cx| cx.notify()).detach();
@@ -164,13 +223,24 @@ impl ChatView {
             input,
             scroll: ScrollHandle::new(),
             last_len: 0,
+            last_rows: 0,
+            last_row: None,
+            to_end: false,
+            new_below: false,
+            last_size: Default::default(),
+            foot: px(60.0),
+            thumbnails: HashMap::new(),
+            held: None,
+            marker_at: None,
             open_tools: HashSet::new(),
             offset_secs: None,
             attachments: Attachments::new(),
             attach_error: None,
             popover: None,
+            open_section: None,
             voice: voice::VoiceState::new(),
             shown: None,
+            pictures: HashMap::new(),
         };
         view.sync_pet(cx);
         view.load_voice_settings(cx);
@@ -189,7 +259,15 @@ impl ChatView {
         // The popover is for the pet that was on screen.
         self.popover = None;
         let (Some(before), Some(now)) = (before, now) else {
-            // The first pet is known: the composer's text was for it.
+            // The first pet is known: the composer's text was for it, and so are the pictures chosen before.
+            if let Some(pet) = self.shown.clone() {
+                let unowned: Vec<_> = self.thumbnails.keys().filter(|(owner, _)| owner.is_empty()).cloned().collect();
+                for key in unowned {
+                    if let Some(entry) = self.thumbnails.remove(&key) {
+                        self.thumbnails.insert((pet.clone(), key.1), entry);
+                    }
+                }
+            }
             return;
         };
         let draft = self.input.read(cx).text().to_string();
@@ -206,6 +284,23 @@ impl ChatView {
         });
         self.input.update(cx, |input, cx| input.restore(&incoming.0, cx));
         self.attachments = incoming.1;
+    }
+
+    /// Two pictures of the transcript drawn, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_pictures(&mut self) {
+        for (id, (w, h), tint) in [("pic1", (640u32, 400u32), [60u8, 120, 220]), ("pic2", (300, 500), [220, 120, 60])] {
+            let mut img = image::RgbaImage::new(w, h);
+            for (x, y, px) in img.enumerate_pixels_mut() {
+                let f = (x + y) as f32 / (w + h) as f32;
+                *px = image::Rgba([(tint[0] as f32 * (1.0 - f)) as u8 + 30, (tint[1] as f32 * (1.0 - f)) as u8 + 30, (tint[2] as f32 * (1.0 - f)) as u8 + 30, 255]);
+            }
+            let mut png = std::io::Cursor::new(Vec::new());
+            img.write_to(&mut png, image::ImageFormat::Png).expect("a PNG");
+            if let Some(picture) = crate::dashboards_view::decode_picture_to(&png.into_inner(), None) {
+                self.pictures.insert(picture_key(None, id), Picture::Ready(picture));
+            }
+        }
     }
 
     /// A view with two files attached and a third uploading, for previews.
@@ -324,6 +419,7 @@ impl ChatView {
         self.attach_error = None;
         // The pet whose composer holds the chip. The upload may end after the person moved to another pet.
         let owner = self.shown.clone();
+        self.load_thumbnail(key, path.clone(), cx);
         self.on_host(
             cx,
             move |client| {
@@ -343,8 +439,95 @@ impl ChatView {
         );
     }
 
+    /// Reads the small picture of an attached picture file. Any other file shows its name.
+    fn load_thumbnail(&mut self, key: u64, path: std::path::PathBuf, cx: &mut Context<Self>) {
+        let extension = path.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+        let is_picture = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif", "tiff"].contains(&extension.as_str());
+        // The attachment keys count from the same number in every pet's composer, so the pet is part of the key.
+        let pet = self.shown.clone().unwrap_or_default();
+        let key = (pet, key);
+        self.thumbnails.insert(key.clone(), (path.clone(), is_picture.then_some(Picture::Loading)));
+        if !is_picture {
+            return;
+        }
+        let task = cx.background_spawn(async move {
+            std::fs::read(&path).ok().and_then(|bytes| crate::dashboards_view::decode_picture_to(&bytes, Some(960)))
+        });
+        cx.spawn(async move |this, cx| {
+            let picture = task.await;
+            let _ = this.update(cx, |this, cx| {
+                // The person may have removed the file meanwhile.
+                if let Some((_, slot)) = this.thumbnails.get_mut(&key) {
+                    *slot = Some(picture.map_or(Picture::Missing, Picture::Ready));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// Follows the end while the person is there, as the Mac does. Further up the chat stays where it is, and "Jump to latest" shows
+    /// once something new has arrived below. A sent message and another chat always go to the end.
+    fn follow(&mut self, rows: &[Row], typing: bool) {
+        let len = rows.len() + usize::from(typing);
+        let new_content = self.last_row.as_ref() != rows.last();
+        let other_chat = self.last_row.as_ref().is_some_and(|last| !rows.iter().rev().any(|row| row.id() == last.id()));
+        let at_end = self.scroll.offset().y <= -self.scroll.max_offset().y + px(24.0);
+        if std::mem::take(&mut self.to_end) || other_chat || at_end {
+            self.new_below = false;
+            if new_content || len != self.last_len || !at_end {
+                self.held = None;
+                self.scroll.scroll_to_bottom();
+            }
+        } else if new_content {
+            self.new_below = true;
+        }
+        self.last_len = len;
+        self.last_rows = rows.len();
+        if new_content {
+            self.last_row = rows.last().cloned();
+        }
+    }
+
+    /// Keeps the chat still while the window is resized. The scroll offset is in pixels, so when the messages above wrap differently
+    /// the same offset shows another place. At the end the chat stays at the end. Elsewhere the first message whose top is in view
+    /// stays where it is. Returns that message and its distance from the top of the view.
+    fn hold_place(&mut self, window: &Window) -> Option<(usize, Pixels)> {
+        let old_marker = self.marker_at.take();
+        let size = (window.viewport_size(), ui::gutter(14.0), self.foot);
+        if std::mem::replace(&mut self.last_size, size) == size {
+            return None;
+        }
+        let (offset, view) = (self.scroll.offset().y, self.scroll.bounds());
+        if offset <= -self.scroll.max_offset().y + px(1.0) {
+            self.held = None;
+            self.scroll.scroll_to_bottom();
+            return None;
+        }
+        // The children of the last frame, without its marker.
+        let child = |row: usize| row + usize::from(old_marker.is_some_and(|m| row >= m));
+        let top_of = |row: usize| self.scroll.bounds_for_item(child(row)).map(|b| b.top() + offset - view.top());
+        // The same message as in the last step of this resize, unless the person has scrolled since.
+        let same = self.held.filter(|(row, top)| top_of(*row).is_some_and(|now| (now - *top).abs() < px(1.0)));
+        let count = self.scroll.children_count() - usize::from(old_marker.is_some());
+        let held = same.or_else(|| {
+            let in_view = (0..count).find_map(|row| top_of(row).filter(|top| *top >= px(0.0) && *top < view.size.height).map(|top| (row, top)));
+            // One message fills the view: hold its top, which is above.
+            in_view.or_else(|| (0..count).rev().find_map(|row| top_of(row).filter(|top| *top < px(0.0)).map(|top| (row, top))))
+        });
+        self.held = held;
+        // The typing dots are the last child and no row, so no marker is drawn for them.
+        let held = held.filter(|(row, _)| *row < self.last_rows);
+        if let Some((row, _)) = held {
+            self.marker_at = Some(row);
+            self.scroll.scroll_to_top_of_item(row);
+        }
+        held
+    }
+
     fn toggle_popover(&mut self, cx: &mut Context<Self>) {
         if self.popover.take().is_some() {
+            cx.notify();
             return;
         }
         self.popover = Some(OptionsModel::new());
@@ -366,6 +549,7 @@ impl ChatView {
     }
 
     fn choose_option(&mut self, change: ironpet_shell_core::chat_options::Change, cx: &mut Context<Self>) {
+        self.open_section = None;
         let Some(mut model) = self.popover.clone() else { return };
         let asked = self.shown.clone();
         let agent = asked.clone();
@@ -415,13 +599,155 @@ impl ChatView {
         let sent = self.state.update(cx, |state, cx| state.send(&text, files, cx));
         if sent {
             self.voice_sent(&text, cx);
+            self.to_end = true;
             self.attachments.take();
+            let pet = self.shown.clone().unwrap_or_default();
+            self.thumbnails.retain(|(owner, _), _| *owner != pet);
             self.attach_error = None;
         } else {
             // A refused send keeps what the person typed.
             self.input.update(cx, |input, cx| input.restore(&text, cx));
         }
         cx.notify();
+    }
+
+    /// Asks the host for the newest picture of the transcript that is not loaded yet. One at a time, because the host refuses a burst of
+    /// requests; the draw after an answer asks for the next one.
+    fn load_pictures(&mut self, rows: &[Row], cx: &mut Context<Self>) {
+        if self.pictures.values().any(|p| matches!(p, Picture::Loading)) {
+            return;
+        }
+        let next = rows.iter().rev().find_map(|row| match row {
+            Row::Attachment { id, is_image: true, .. } if !self.pictures.contains_key(&picture_key(self.shown.as_deref(), id)) => {
+                Some(id.clone())
+            }
+            _ => None,
+        });
+        let Some(message) = next.filter(|_| self.state.read(cx).setup.is_some()) else { return };
+        let id = picture_key(self.shown.as_deref(), &message);
+        self.pictures.insert(id.clone(), Picture::Loading);
+        let asked = message;
+        self.on_host(
+            cx,
+            move |client| {
+                let mut tries = 0;
+                let bytes = loop {
+                    match client.chat_file(&asked) {
+                        Ok(bytes) => break bytes,
+                        Err(e) => {
+                            let wait = picture_retry(&e, tries)?;
+                            tries += 1;
+                            std::thread::sleep(wait);
+                        }
+                    }
+                };
+                crate::dashboards_view::decode_picture_to(&bytes, Some(1_120))
+            },
+            move |this, picture, _| {
+                this.pictures.insert(id, picture.map_or(Picture::Missing, Picture::Ready));
+            },
+        );
+    }
+
+    /// A picture or a file of a message, on the right as the message is. A click opens it in the system's app.
+    fn attachment_row(&self, id: &str, name: &str, is_image: bool, time: Option<String>, cx: &Context<Self>) -> gpui::Div {
+        let p = ui::palette();
+        let key = picture_key(self.shown.as_deref(), id);
+        let picture = match self.pictures.get(&key) {
+            Some(Picture::Ready(picture)) if is_image => Some(picture.clone()),
+            _ => None,
+        };
+        let loading = is_image && !matches!(self.pictures.get(&key), Some(Picture::Missing));
+        let body = match picture {
+            Some(picture) => {
+                let real = picture.size(0);
+                let (w, h) = (i32::from(real.width).max(1) as f32, i32::from(real.height).max(1) as f32);
+                // At most 280 by 220 points, and never larger than the picture is on a screen with two pixels per point.
+                let scale = (280.0 / w).min(220.0 / h).min(0.5_f32.max(48.0 / w.max(h)));
+                gpui::img(picture).w(px(w * scale)).h(px(h * scale)).rounded(px(12.0)).into_any_element()
+            }
+            None => div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_3()
+                .py_1p5()
+                .max_w(px(320.0))
+                .rounded(px(12.0))
+                .bg(ui::field_fill())
+                .border_1()
+                .border_color(ui::field_edge())
+                .text_size(px(12.0))
+                .child(gpui::svg().path("icons/paperclip.svg").flex_none().size(px(14.0)).text_color(rgb(p.muted)))
+                .child(div().truncate().child(SharedString::from(if loading { "Loading\u{2026}".to_string() } else { name.to_string() })))
+                .into_any_element(),
+        };
+        let (open_id, open_name) = (id.to_string(), name.to_string());
+        div().flex_none().w_full().flex().flex_col().items_end().gap_0p5().child(
+            div()
+                .id(SharedString::from(format!("file-{id}")))
+                .cursor_pointer()
+                .on_click(cx.listener(move |this, _, _, cx| this.open_file(open_id.clone(), open_name.clone(), cx)))
+                .child(body),
+        )
+        .children(time_label(time))
+    }
+
+    fn open_file(&mut self, id: String, name: String, cx: &mut Context<Self>) {
+        self.on_host(
+            cx,
+            move |client| {
+                let bytes = client.chat_file(&id).map_err(|e| host_message(&e))?;
+                let name = download_name(&name);
+                let mut path = std::env::temp_dir().join("ironpet-files").join(ironpet_shell_core::chat::new_client_id());
+                std::fs::create_dir_all(&path).map_err(|e| e.to_string())?;
+                path.push(name);
+                if path.extension().is_none() {
+                    if let Ok(format) = image::guess_format(&bytes) {
+                        path.set_extension(format.extensions_str().first().copied().unwrap_or("png"));
+                    }
+                }
+                std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+                Ok::<_, String>(path)
+            },
+            |this, path, cx| match path {
+                Ok(path) => cx.open_with_system(&path),
+                Err(e) => this.attach_error = Some(e),
+            },
+        );
+    }
+
+    /// The button in the field's bottom right corner: send, or stop while the pet answers and nothing is typed.
+    fn send_button(&self, has_text: bool, running: bool, cx: &Context<Self>) -> gpui::Stateful<gpui::Div> {
+        let p = ui::palette();
+        let stops = running && !has_text;
+        div()
+            .id("send")
+            .absolute()
+            .right(px(5.0))
+            .bottom(px(5.0))
+            .w(px(33.0))
+            .h(px(24.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(12.0))
+            .cursor_pointer()
+            .bg(if stops { rgb(p.bad) } else if has_text { rgb(p.accent) } else { ui::hover_fill() })
+            .child(if stops {
+                div().size(px(9.0)).rounded(px(2.0)).bg(rgb(p.on_accent)).into_any_element()
+            } else {
+                let colour = if has_text { p.on_accent } else { p.muted };
+                gpui::svg().path("icons/arrow-up.svg").size(px(14.0)).text_color(rgb(colour)).into_any_element()
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                cx.stop_propagation();
+                if stops {
+                    this.state.read(cx).stop();
+                } else {
+                    this.submit(cx);
+                }
+            }))
     }
 
     /// Escape stops the running turn. Everything else a field needs goes through `TextInput`.
@@ -438,8 +764,33 @@ impl ChatView {
     }
 
     /// The pet's icon in a circle, as the Mac draws it in the header and beside each reply.
-    fn avatar(&self, _cx: &Context<Self>, size: f32) -> gpui::Div {
+    /// The pet's face: its first idle frame, cut to the part the Mac shows. A paw until the sheet has loaded.
+    fn avatar(&self, cx: &Context<Self>, size: f32) -> gpui::Div {
         let p = ui::palette();
+        let state = self.state.read(cx);
+        // With several pets the face is the selected pet's own; the single pet's sheet serves otherwise.
+        let sheet = state.pets.selected().and_then(|id| state.faces.get(id)).or(state.sheet.as_ref());
+        let face = sheet
+            .and_then(|sheet| sheet.frames(&ironpet_shell_core::atlas::AtlasRow::idle())?.first().cloned());
+        if let Some(face) = face {
+            // The face is the 124 x 112 area at (34, 36) of a 192 x 208 frame.
+            let scale = size / 124.0;
+            return div()
+                .flex_none()
+                .relative()
+                .size(px(size))
+                .rounded_full()
+                .overflow_hidden()
+                .bg(gpui::rgba(if ui::mode() == ironpet_shell_core::theme::Mode::Light { 0x0000000f } else { 0xffffff0f }))
+                .child(
+                    gpui::img(face)
+                        .absolute()
+                        .left(px(-34.0 * scale))
+                        .top(px((6.0 - 36.0) * scale))
+                        .w(px(192.0 * scale))
+                        .h(px(208.0 * scale)),
+                );
+        }
         div()
             .flex_none()
             .size(px(size))
@@ -459,13 +810,35 @@ impl ChatView {
     fn tool_row(&self, ix: usize, id: &str, summary: &str, status: ToolStatus, lines: &[String], cx: &mut Context<Self>) -> gpui::Div {
         let p = ui::palette();
         let open = self.open_tools.contains(id);
-        let (glyph, colour) = match status {
-            ToolStatus::Done => ("\u{2713}", p.muted),
-            ToolStatus::Failed => ("", 0xf0932b),
-            ToolStatus::Running => ("\u{2026}", p.muted),
+        use gpui::AnimationExt as _;
+        let mark = match status {
+            // An open circle that turns while a call has no result yet, as on the Mac.
+            ToolStatus::Running => gpui::svg()
+                .path("icons/agent-spinner.svg")
+                .flex_none()
+                .size(px(12.0))
+                .text_color(rgb(p.muted))
+                .with_animation(
+                    SharedString::from(format!("running-{id}")),
+                    gpui::Animation::new(std::time::Duration::from_millis(900)).repeat(),
+                    |icon, turn| icon.with_transformation(gpui::Transformation::rotate(gpui::percentage(turn))),
+                )
+                .into_any_element(),
+            ToolStatus::Failed => div().flex_none().size(px(9.0)).rounded_full().bg(rgb(0xf0932b)).into_any_element(),
+            ToolStatus::Done => div()
+                .flex_none()
+                .size(px(12.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_1()
+                .border_color(rgb(p.muted))
+                .text_size(px(8.0))
+                .child("\u{2713}")
+                .into_any_element(),
         };
         let toggle_id = id.to_string();
-        let filled = glyph.is_empty();
         let mut col = div().flex().flex_col().gap_1().pl(px(32.0)).child(
             div()
                 .id(("tools", ix))
@@ -475,21 +848,16 @@ impl ChatView {
                 .cursor_pointer()
                 .text_size(px(11.0))
                 .text_color(rgb(p.muted))
-                .child(
-                    div()
-                        .size(px(if filled { 9.0 } else { 12.0 }))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .text_size(px(8.0))
-                        .when(filled, |d| d.bg(rgb(colour)))
-                        .when(!filled, |d| d.border_1().border_color(rgb(colour)))
-                        .text_color(rgb(colour))
-                        .child(glyph),
-                )
+                .child(mark)
                 .child(SharedString::from(summary.to_string()))
-                .child(if open { "\u{2304}" } else { "\u{203a}" })
+                .child(
+                    // Drawn as an icon: the two text glyphs sit at different heights in the font.
+                    gpui::svg()
+                        .path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" })
+                        .size(px(10.0))
+                        .flex_none()
+                        .text_color(rgb(p.muted)),
+                )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.open_tools.remove(&toggle_id) {
                         this.open_tools.insert(toggle_id.clone());
@@ -542,7 +910,7 @@ impl ChatView {
                         .px_2()
                         .py_1p5()
                         .rounded_md()
-                        .bg(rgb(p.field_bg))
+                        .bg(crate::ui::field_fill())
                         .text_xs()
                         .font_family(MONO)
                         .whitespace_normal()
@@ -568,41 +936,75 @@ impl ChatView {
 }
 
 impl ChatView {
-    /// An attached file: its name and size, or what is happening to it, and a button that removes it.
-    fn chip(&self, ix: usize, chip: &Chip, cx: &mut Context<Self>) -> gpui::Div {
+    /// An attached file inside the message field, as the Mac draws it: a small picture, or a file's icon and name, with a round
+    /// button on its corner that removes it. It is faint while it uploads and has a red edge when that failed. A click opens the file.
+    fn thumbnail(&self, ix: usize, chip: &Chip, cx: &mut Context<Self>) -> gpui::Stateful<gpui::Div> {
         let p = ui::palette();
         let key = chip.key;
-        let colour = match chip.state {
-            FileState::Failed(_) => p.bad,
-            FileState::Uploading => p.muted,
-            FileState::Ready(_) => p.text,
+        let entry = self.thumbnails.get(&(self.shown.clone().unwrap_or_default(), key));
+        let body = match entry.and_then(|(_, picture)| picture.as_ref()) {
+            Some(Picture::Ready(picture)) => {
+                let real = picture.size(0);
+                let (w, h) = (i32::from(real.width).max(1) as f32, i32::from(real.height).max(1) as f32);
+                gpui::img(picture.clone())
+                    .w(px((w * 48.0 / h).clamp(24.0, 240.0)))
+                    .h(px(48.0))
+                    .object_fit(gpui::ObjectFit::Cover)
+                    .rounded(px(8.0))
+                    .into_any_element()
+            }
+            Some(Picture::Loading) => div().size(px(48.0)).into_any_element(),
+            _ => div()
+                .h(px(48.0))
+                .pl_2()
+                .pr(px(22.0))
+                .flex()
+                .items_center()
+                .gap_1p5()
+                .text_size(px(11.5))
+                .child(gpui::svg().path("icons/dash-doc.svg").flex_none().size(px(26.0)).text_color(rgb(p.muted)))
+                .child(div().max_w(px(160.0)).truncate().child(SharedString::from(shorten_name(&chip.name, 28))))
+                .into_any_element(),
         };
+        let path = entry.map(|(path, _)| path.clone());
         div()
-            .flex()
-            .items_center()
-            .gap_1()
-            .pl_2p5()
-            .pr_1()
-            .py_0p5()
-            .rounded_full()
-            .bg(rgb(p.field_bg))
-            .text_xs()
-            .text_color(rgb(colour))
-            .child(SharedString::from(chip.label()))
+            .id(("attached-file", ix))
+            .relative()
+            .flex_none()
+            .rounded(px(8.0))
+            .bg(ui::field_fill())
+            .cursor_pointer()
+            .on_click(cx.listener(move |_, _, _, cx| {
+                cx.stop_propagation();
+                if let Some(path) = &path {
+                    cx.open_with_system(path);
+                }
+            }))
+            .child(div().when(chip.state == FileState::Uploading, |d| d.opacity(0.5)).child(body))
+            // The edge lies over the picture, so it takes no room.
+            .child(div().absolute().inset_0().rounded(px(8.0)).border_1().border_color(match chip.state {
+                FileState::Failed(_) => rgb(p.bad),
+                _ => ui::composer_edge(),
+            }))
             .child(
                 div()
                     .id(("remove-file", ix))
-                    .size(px(18.0))
+                    .absolute()
+                    .top(px(2.0))
+                    .right(px(2.0))
+                    .size(px(15.0))
                     .flex()
                     .items_center()
                     .justify_center()
                     .rounded_full()
+                    .bg(gpui::rgba(0x000000a8))
                     .cursor_pointer()
-                    .text_color(rgb(p.muted))
-                    .hover(|s| s.bg(rgb(p.field_hover)))
-                    .child("\u{d7}")
+                    .child(gpui::svg().path("icons/x.svg").size(px(9.0)).text_color(rgb(0xffffff)))
                     .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
                         this.attachments.remove(key);
+                        let pet = this.shown.clone().unwrap_or_default();
+                        this.thumbnails.remove(&(pet, key));
                         this.attach_error = None;
                         cx.notify();
                     })),
@@ -617,7 +1019,7 @@ impl ChatView {
             .occlude()
             .absolute()
             .top(px(46.0))
-            .right(px(12.0))
+            .right(crate::ui::gutter(12.0))
             .w(px(360.0))
             .max_h(px(560.0))
             .overflow_y_scroll()
@@ -626,9 +1028,10 @@ impl ChatView {
             .flex_col()
             .gap_3()
             .rounded(px(12.0))
-            .bg(crate::ui::card_fill())
+            .bg(crate::ui::popover_bg())
             .border_1()
-            .border_color(rgb(p.field_hover))
+            .border_color(crate::ui::divider())
+            .shadow_lg()
             .child(
                 div()
                     .text_sm()
@@ -645,21 +1048,82 @@ impl ChatView {
             Some(options) => {
                 let mut ix = 0usize;
                 for section in options.sections() {
-                    let mut chips = div().flex().flex_wrap().gap_1p5();
-                    let mut detail = None;
-                    for pick in &section.choices {
-                        ix += 1;
-                        if pick.chosen && !pick.detail.is_empty() {
-                            detail = Some(pick.detail.clone());
+                    // A row with the current choice. A click lists the others under it.
+                    let label = section.label;
+                    let open = self.open_section == Some(label) && !section.locked;
+                    let chosen = section.choices.iter().find(|c| c.chosen);
+                    let detail = chosen.map(|c| c.detail.clone()).filter(|d| !d.is_empty() && !open);
+                    let current = chosen.map(|c| c.label.clone()).unwrap_or_else(|| "Choose\u{2026}".into());
+                    ix += 1;
+                    let mut chips = div()
+                        .flex()
+                        .flex_col()
+                        .rounded(px(7.0))
+                        .bg(crate::ui::field_fill())
+                        .border_1()
+                        .border_color(crate::ui::field_edge())
+                        .child(
+                            div()
+                                .id(("section", ix))
+                                .flex()
+                                .items_center()
+                                .gap_2()
+                                .h(px(28.0))
+                                .px_2p5()
+                                .text_size(px(13.0))
+                                .when(section.locked, |d| d.opacity(0.5))
+                                .when(!section.locked, |d| {
+                                    d.cursor_pointer().on_click(cx.listener(move |this, _, _, cx| {
+                                        this.open_section = (!open).then_some(label);
+                                        cx.notify();
+                                    }))
+                                })
+                                .child(div().flex_1().min_w_0().truncate().child(SharedString::from(current)))
+                                .child(gpui::svg().path("icons/chevron-updown.svg").size(px(12.0)).flex_none().text_color(rgb(p.muted))),
+                        );
+                    if open {
+                        let mut choices = div()
+                            .id(("choices", ix))
+                            .max_h(px(220.0))
+                            .overflow_y_scroll()
+                            .p_1()
+                            .border_t_1()
+                            .border_color(crate::ui::field_edge())
+                            .flex()
+                            .flex_col();
+                        for pick in &section.choices {
+                            ix += 1;
+                            let change = pick.change.clone();
+                            choices = choices.child(
+                                div()
+                                    .id(("option", ix))
+                                    .flex_none()
+                                    .flex()
+                                    .items_center()
+                                    .gap_1p5()
+                                    .min_h(px(26.0))
+                                    .px_1p5()
+                                    .rounded(px(5.0))
+                                    .cursor_pointer()
+                                    .hover(|s| s.bg(crate::ui::hover_fill()))
+                                    .child(div().w(px(14.0)).flex_none().when(pick.chosen, |d| {
+                                        d.child(gpui::svg().path("icons/check.svg").size(px(12.0)).text_color(rgb(p.text)))
+                                    }))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .child(div().truncate().text_size(px(13.0)).child(SharedString::from(pick.label.clone())))
+                                            .when(!pick.detail.is_empty(), |d| {
+                                                d.child(
+                                                    div().truncate().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(pick.detail.clone())),
+                                                )
+                                            }),
+                                    )
+                                    .on_click(cx.listener(move |this, _, _, cx| this.choose_option(change.clone(), cx))),
+                            );
                         }
-                        let colour = if pick.chosen { p.accent } else { p.text };
-                        let change = pick.change.clone();
-                        let button = ui::button(("option", ix), pick.label.clone(), colour);
-                        chips = chips.child(if section.locked {
-                            button.opacity(0.5).cursor_default()
-                        } else {
-                            button.on_click(cx.listener(move |this, _, _, cx| this.choose_option(change.clone(), cx)))
-                        });
+                        chips = chips.child(choices);
                     }
                     panel = panel.child(
                         div()
@@ -698,12 +1162,16 @@ impl ChatView {
             .left(px(0.0))
             .size_full()
             .child(
-                div()
-                    .id("chat-popover-backdrop")
-                    .absolute()
-                    .top(px(0.0))
-                    .left(px(0.0))
-                    .size_full()
+                ui::claims_press(
+                    div()
+                        .id("chat-popover-backdrop")
+                        .absolute()
+                        .top(px(0.0))
+                        .left(px(0.0))
+                        .size_full()
+                        // The backdrop takes the click, so it does not reach the button under it and open the popover again.
+                        .occlude(),
+                )
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.popover = None;
                         cx.notify();
@@ -729,10 +1197,50 @@ impl Focusable for ChatView {
     }
 }
 
+/// A round button beside the message field.
+/// A solid base for what floats over the messages, so its text does not mix with theirs.
+fn over_messages() -> gpui::Div {
+    div().block_mouse_except_scroll().rounded(px(10.0)).bg(ui::composer_fill())
+}
+
+fn round_button(id: &'static str, icon: &'static str) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .block_mouse_except_scroll()
+        .flex_none()
+        .size(px(36.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .bg(ui::composer_fill())
+        .border_1()
+        .border_color(ui::composer_edge())
+        .cursor_pointer()
+        .hover(|s| s.bg(ui::field_hover_fill()))
+        .child(gpui::svg().path(icon).size(px(18.0)).text_color(rgb(ui::palette().muted)))
+}
+
+/// Three dots that fade one after the other while the pet works and has said nothing yet.
+fn typing_dots() -> gpui::Div {
+    use gpui::AnimationExt as _;
+    let dots = (0..3usize).map(|ix| {
+        div().size(px(6.0)).rounded_full().bg(rgb(ui::palette().text)).with_animation(
+            ("typing-dot", ix),
+            gpui::Animation::new(std::time::Duration::from_millis(1300)).repeat(),
+            move |dot, t| {
+                let phase = (t + 1.0 - ix as f32 / 3.0).fract();
+                dot.opacity(0.35 + 0.65 * (0.5 - 0.5 * (phase * std::f32::consts::TAU).cos()))
+            },
+        )
+    });
+    div().flex().items_center().gap(px(6.0)).px_3().h(px(24.0)).rounded_full().bg(ui::hover_fill()).children(dots)
+}
+
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();
-        let (rows, approvals, title, status, runtime_card) = {
+        let (rows, approvals, title, status, runtime_card, typing) = {
             let state = self.state.read(cx);
             let chat = state.chat();
             let mut rows = transcript::rows(chat.items(), self.offset());
@@ -747,7 +1255,12 @@ impl Render for ChatView {
                 .chat_title()
                 .or_else(|| chat.agent_name().map(str::to_string))
                 .unwrap_or_else(|| "ironpet".into());
+            let typing = chat.running()
+                && chat.approvals().is_empty()
+                && !matches!(rows.last(), Some(Row::Assistant { .. }));
             let status: SharedString = if let Some(error) = self.attach_error.clone() {
+                error.into()
+            } else if let Some(error) = self.attachments.error() {
                 error.into()
             } else if let Some(voice) = self.voice.status() {
                 voice.into()
@@ -759,8 +1272,6 @@ impl Render for ChatView {
                 error.to_string().into()
             } else if let Some(notice) = chat.notice().filter(|_| chat.runtime().is_none()) {
                 notice.to_string().into()
-            } else if chat.running() {
-                chat.activity().unwrap_or("Working...").to_string().into()
             } else {
                 "".into()
             };
@@ -770,28 +1281,37 @@ impl Render for ChatView {
                 title,
                 status,
                 chat.runtime().map(|offer| (offer.clone(), state.runtime_error.clone())),
+                typing,
             )
         };
-        // Keep the newest message in view when messages are added.
-        if rows.len() != self.last_len {
-            self.last_len = rows.len();
-            self.scroll.scroll_to_bottom();
-        }
+        self.follow(&rows, typing);
+        let marker = self.hold_place(window);
         let has_text = !self.input.read(cx).text().trim().is_empty()
             || !self.attachments.ready().is_empty();
         let chips = self.attachments.chips().to_vec();
         let popover = self.popover.clone();
+        let running = self.state.read(cx).chat().running();
+        let voice_bar = self.voice_bar();
+        self.load_pictures(&rows, cx);
 
         let mut transcript = div()
             .id("transcript")
-            .flex_1()
+            .absolute()
+            .size_full()
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
-            .p_3()
+            .pt_3()
+            // The composer floats over the messages. At the end the last one stands clear of it.
+            .pb(self.foot + px(4.0))
+            .px(crate::ui::gutter(14.0))
             .flex()
             .flex_col()
             .gap_4();
         for (ix, row) in rows.iter().enumerate() {
+            if let Some((_, top)) = marker.filter(|(at, _)| *at == ix) {
+                // Takes no room: its margin undoes the gap. It sits where the top of the view has to be for this row to stay in place.
+                transcript = transcript.child(div().flex_none().relative().top(-top).h(px(0.0)).mb(-gpui::rems(1.0)));
+            }
             transcript = transcript.child(match row {
                 Row::User { text, time, .. } => div()
                     .flex_none()
@@ -831,6 +1351,7 @@ impl Render for ChatView {
                             .children(time_label(time.clone())),
                     ),
                 Row::Tools { id, summary, status, lines } => self.tool_row(ix, id, summary, *status, lines, cx),
+                Row::Attachment { id, name, is_image, time } => self.attachment_row(id, name, *is_image, time.clone(), cx),
                 Row::Error { text, .. } => div()
                     .flex_none()
                     .w_full()
@@ -841,8 +1362,100 @@ impl Render for ChatView {
             });
         }
 
-        let ask = format!("Ask {}...", self.state.read(cx).chrome.pet_name);
+        if typing {
+            transcript = transcript.child(div().flex_none().flex().items_center().gap_2().child(self.avatar(cx, 24.0)).child(typing_dots()));
+        }
+
+        let ask = format!("Ask {}\u{2026}", self.state.read(cx).chrome.pet_name);
         self.input.update(cx, |input, cx| input.set_placeholder(ask, cx));
+        let view = cx.entity().downgrade();
+        let foot_now = self.foot;
+        let side = crate::ui::gutter_for(840.0, 12.0);
+        let foot = div()
+            .flex()
+            .flex_col()
+            .children(approvals.iter().enumerate().map(|(ix, a)| {
+                div().px(side).pb_2().child(over_messages().child(self.approval_card(ix, a, cx)))
+            }))
+            .children(runtime_card.map(|(offer, error)| {
+                div().px(side).pb_2().child(over_messages().child(crate::ui::runtime_card(
+                    &offer,
+                    error.as_deref(),
+                    cx.listener(|this, _, _, cx| {
+                        this.state.update(cx, |state, cx| state.install_runtime(cx));
+                    }),
+                )))
+            }))
+            .when(!status.is_empty(), |col| {
+                col.child(
+                    div().flex().px(side).pb_1p5().child(
+                        over_messages().min_w_0().px_2().py_0p5().truncate().text_xs().text_color(rgb(p.muted)).child(status),
+                    ),
+                )
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_end()
+                    .gap_2()
+                    .mx(side)
+                    .mb_3()
+                    .child(if voice_bar.is_some() {
+                        round_button("cancel-voice", "icons/x.svg")
+                            .on_click(cx.listener(|this, _, _, cx| this.cancel_dictation(cx)))
+                    } else {
+                        round_button("attach", "icons/paperclip.svg")
+                            .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx)))
+                    })
+                    .child(
+                        div()
+                            .id("composer")
+                            .block_mouse_except_scroll()
+                            .relative()
+                            .flex_1()
+                            .min_w_0()
+                            .min_h(px(36.0))
+                            .flex()
+                            .flex_col()
+                            .justify_center()
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .rounded(px(18.0))
+                            .bg(ui::composer_fill())
+                            .border_1()
+                            .border_color(ui::composer_edge())
+                            .text_size(px(13.5))
+                            .line_height(px(18.0))
+                            .text_color(rgb(p.text))
+                            // A click anywhere on the bar, also outside the text, gives the field the keyboard.
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                window.focus(&this.input.read(cx).focus_handle(cx), cx);
+                            }))
+                            .when(!chips.is_empty(), |field| {
+                                let files: Vec<_> = chips.iter().enumerate().map(|(ix, chip)| self.thumbnail(ix, chip, cx)).collect();
+                                field.child(div().flex().flex_wrap().gap_1p5().pt_1().pb_1p5().children(files))
+                            })
+                            // The field stays while a recording covers it, so it keeps the keyboard and Escape cancels.
+                            .child(div().min_w_0().pr(px(36.0)).when(voice_bar.is_some(), |d| d.opacity(0.0)).child(self.input.clone()))
+                            .map(|field| match voice_bar {
+                                Some(bar) => field.child(bar.absolute().left(px(4.0)).right(px(6.0)).bottom(px(3.0))),
+                                None => field.child(self.send_button(has_text, running, cx)),
+                            }),
+                    )
+                    .child(self.voice_button(cx)),
+            );
+        // The messages need to know how much room to leave under the last one. A new height is drawn in the next frame.
+        let foot = div().absolute().bottom_0().left_0().w_full().child(foot).on_children_prepainted(move |bounds, _, cx| {
+            let Some(height) = bounds.first().map(|b| b.size.height).filter(|h| *h != foot_now) else { return };
+            let view = view.clone();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.foot = height;
+                    cx.notify();
+                });
+            });
+        });
         div()
             .id("chat")
             .relative()
@@ -857,8 +1470,9 @@ impl Render for ChatView {
                     .flex()
                     .items_center()
                     .gap_2()
-                    .px_3()
-                    .h(px(52.0))
+                    // The Mac's chat uses the same header as every page, so its title sits where theirs do.
+                    .px(crate::ui::gutter(16.0))
+                    .h(px(crate::ui::HEADER_HEIGHT))
                     .border_b_1()
                     .border_color(crate::ui::divider())
                     .child(self.avatar(cx, 24.0))
@@ -870,13 +1484,12 @@ impl Render for ChatView {
                     )
                     .child(div().flex_1())
                     .child(
-                        div()
-                            .id("chat-settings")
+                        crate::ui::claims_press(div().id("chat-settings"))
                             .p_1p5()
                             .rounded_md()
                             .cursor_pointer()
-                            .when(popover.is_some(), |b| b.bg(rgb(p.hover_bg)))
-                            .hover(|s| s.bg(rgb(p.hover_bg)))
+                            .when(popover.is_some(), |b| b.bg(crate::ui::hover_fill()))
+                            .hover(|s| s.bg(crate::ui::hover_fill()))
                             .on_click(cx.listener(|this, _, _, cx| this.toggle_popover(cx)))
                             .child(
                                 gpui::svg()
@@ -886,99 +1499,32 @@ impl Render for ChatView {
                             ),
                     ),
             )
-            .child(transcript)
-            .children(approvals.iter().enumerate().map(|(ix, a)| {
-                div().px_3().pb_2().child(self.approval_card(ix, a, cx))
-            }))
-            .children(runtime_card.map(|(offer, error)| {
-                div().px_3().pb_2().child(crate::ui::runtime_card(
-                    &offer,
-                    error.as_deref(),
-                    cx.listener(|this, _, _, cx| {
-                        this.state.update(cx, |state, cx| state.install_runtime(cx));
-                    }),
-                ))
-            }))
-            .child(
-                div()
-                    .px_3()
-                    .h(px(20.0))
-                    .text_xs()
-                    .text_color(rgb(p.muted))
-                    .child(status),
-            )
-            .when(!chips.is_empty(), |col| {
-                let mut row = div().flex_none().flex().flex_wrap().gap_1p5().px_3().pb_2();
-                for (ix, chip) in chips.iter().enumerate() {
-                    row = row.child(self.chip(ix, chip, cx));
-                }
-                col.child(row)
-            })
-            .child(
-                div()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .m_3()
-                    .mt_0()
-                    .child(
-                        div()
-                            .id("attach")
-                            .flex_none()
-                            .size(px(36.0))
+            .child(div().relative().flex_1().min_h_0().child(transcript).child(foot).when(self.new_below, |body| {
+                body.child(
+                    div().absolute().bottom(self.foot + px(8.0)).left_0().w_full().flex().justify_center().child(
+                        over_messages()
+                            .id("jump-to-latest")
                             .flex()
                             .items_center()
-                            .justify_center()
+                            .gap_1p5()
+                            .px_3()
+                            .py_1p5()
                             .rounded_full()
-                            .bg(rgb(p.field_bg))
+                            .border_1()
+                            .border_color(ui::composer_edge())
+                            .shadow_md()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(p.field_hover)))
-                            .on_click(cx.listener(|this, _, _, cx| this.pick_files(cx)))
-                            .child(
-                                gpui::svg()
-                                    .path("icons/paperclip.svg")
-                                    .size(px(18.0))
-                                    .text_color(rgb(p.muted)),
-                            ),
-                    )
-                    .child(
-                div()
-                    .id("composer")
-                    .flex_1()
-                    .pl_3()
-                    .pr_1p5()
-                    .h(px(36.0))
-                    .rounded(px(18.0))
-                    .bg(rgb(p.field_bg))
-                    .text_sm()
-                    .text_color(rgb(p.text))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    // A click anywhere on the bar, also outside the text, gives the field the keyboard.
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        window.focus(&this.input.read(cx).focus_handle(cx), cx);
-                    }))
-                    .child(div().flex_1().min_w_0().child(self.input.clone()))
-                    .child(self.voice_button(cx))
-                    .child(
-                        div()
-                            .id("send")
-                            .flex_none()
-                            .size(px(28.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .rounded_full()
-                            .bg(rgb(if has_text { p.accent } else { p.field_hover }))
-                            .text_color(rgb(if has_text { p.on_accent } else { p.muted }))
-                            .cursor_pointer()
-                            .child("\u{2191}")
-                            .on_click(cx.listener(|this, _, _, cx| this.submit(cx))),
+                            .child(gpui::svg().path("icons/arrow-down.svg").size(px(12.0)).text_color(rgb(p.text)))
+                            .child("Jump to latest")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.to_end = true;
+                                cx.notify();
+                            })),
                     ),
-            ),
-            )
+                )
+            }))
             .children(popover.map(|model| self.popover_panel(&model, cx)))
     }
 }
@@ -988,6 +1534,37 @@ mod tests {
     use super::*;
     use gpui::{point, Modifiers, TestAppContext, VisualTestContext};
     use std::sync::mpsc::channel;
+    use ironpet_shell_core::client::ClientError;
+
+    #[test]
+    fn a_picture_is_asked_for_again_only_after_a_refusal_and_five_times_at_most() {
+        let refused = ClientError::Api { status: 429, code: "rate_limited".into(), message: String::new(), retry_after: Some(2) };
+        assert_eq!(picture_retry(&refused, 0), Some(std::time::Duration::from_secs(2)));
+        assert!(picture_retry(&refused, 4).is_some());
+        assert_eq!(picture_retry(&refused, 5), None);
+        let gone = ClientError::Api { status: 404, code: "not_found".into(), message: String::new(), retry_after: None };
+        assert_eq!(picture_retry(&gone, 0), None, "a picture the host no longer has is not asked for again");
+        assert_eq!(picture_retry(&ClientError::Transport("down".into()), 0), None);
+    }
+
+    #[test]
+    fn a_file_is_saved_under_the_last_part_of_the_name_the_host_sent() {
+        assert_eq!(download_name("report.pdf"), "report.pdf");
+        assert_eq!(download_name("../x"), "x");
+        assert_eq!(download_name("../../etc/passwd"), "passwd");
+        assert_eq!(download_name("/abs/path/a.log"), "a.log");
+        assert_eq!(download_name(".."), "picture");
+        assert_eq!(download_name("a/.."), "picture");
+        assert_eq!(download_name(""), "picture");
+    }
+
+    #[test]
+    fn the_picture_cache_key_includes_the_pet() {
+        assert_ne!(picture_key(Some("a"), "m1"), picture_key(Some("b"), "m1"));
+        assert_ne!(picture_key(Some("a"), "m1"), picture_key(None, "m1"));
+        assert_ne!(picture_key(Some("a"), "1m"), picture_key(Some("a1"), "m"));
+        assert_eq!(picture_key(Some("a"), "m1"), picture_key(Some("a"), "m1"));
+    }
 
     #[gpui::test]
     fn clicking_the_composer_gives_the_field_the_keyboard_and_typing_fills_it(
@@ -1020,5 +1597,152 @@ mod tests {
             .update(&mut vcx, |v, _, cx| v.input.read(cx).text().to_string())
             .unwrap();
         assert_eq!(text, "hi");
+    }
+
+    #[gpui::test]
+    fn a_second_click_on_the_settings_button_closes_the_popover(cx: &mut TestAppContext) {
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| AppState::new(commands));
+        let window = cx.add_window(|window, cx| ChatView::new(state.clone(), window, cx));
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        let open = |vcx: &mut VisualTestContext| window.update(vcx, |v, _, _| v.popover.is_some()).unwrap();
+        let width = vcx.update(|window, _| window.viewport_size().width);
+        // The settings button is at the right end of the 52 point header.
+        let button = point(width - px(24.0), px(26.0));
+        assert!(!open(&mut vcx));
+        vcx.simulate_click(button, Modifiers::none());
+        assert!(open(&mut vcx), "the first click opens it");
+        // A click on an empty part of the panel leaves it open.
+        vcx.simulate_click(point(width - px(20.0), px(52.0)), Modifiers::none());
+        assert!(open(&mut vcx), "a click inside the panel does not close it");
+        vcx.simulate_click(button, Modifiers::none());
+        assert!(!open(&mut vcx), "the second click on the button closes it and does not open it again");
+        vcx.simulate_click(button, Modifiers::none());
+        assert!(open(&mut vcx), "a third click opens it again");
+        // A click outside the panel closes it.
+        vcx.simulate_click(point(px(60.0), px(300.0)), Modifiers::none());
+        assert!(!open(&mut vcx), "a click outside closes it");
+    }
+
+    #[gpui::test]
+    fn resizing_keeps_the_message_in_view_where_it_is(cx: &mut TestAppContext) {
+        cx.update(crate::text_input::bind_keys);
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| AppState::new(commands));
+        let items: Vec<_> = (0..40)
+            .map(|n| {
+                let text = "a sentence that wraps when the window gets narrower ".repeat(3 + n % 7);
+                serde_json::json!({ "id": format!("m{n}"), "kind": if n % 3 == 0 { "user" } else { "assistant" }, "order": n, "text": text })
+            })
+            .collect();
+        let snapshot = serde_json::from_value(serde_json::json!({ "items": items })).unwrap();
+        state.update(cx, |state, _| {
+            let key = state.pets.selected_key();
+            state.pets.apply_snapshot(&key, snapshot);
+        });
+        let window = cx.add_window(|window, cx| ChatView::new(state.clone(), window, cx));
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        let resize = |width: f32, vcx: &mut VisualTestContext| {
+            ui::set_content_width(width);
+            vcx.simulate_resize(gpui::size(px(width), px(500.0)));
+            vcx.run_until_parked();
+        };
+        resize(1000.0, &mut vcx);
+        let scroll = window.update(&mut vcx, |v, _, _| v.scroll.clone()).unwrap();
+        // At the end the chat stays at the end.
+        resize(500.0, &mut vcx);
+        assert!(scroll.max_offset().y > px(1000.0), "the chat scrolls");
+        assert_eq!(scroll.offset().y, -scroll.max_offset().y);
+        resize(1000.0, &mut vcx);
+        assert_eq!(scroll.offset().y, -scroll.max_offset().y);
+        // In the middle the first message in view stays where it is.
+        scroll.set_offset(point(px(0.0), -scroll.max_offset().y / 2.0));
+        window.update(&mut vcx, |_, _, cx| cx.notify()).unwrap();
+        vcx.run_until_parked();
+        let place = |vcx: &mut VisualTestContext, row: usize| {
+            let marker = window.update(vcx, |v, _, _| v.marker_at).unwrap();
+            let child = row + usize::from(marker.is_some_and(|m| row >= m));
+            scroll.bounds_for_item(child).unwrap().top() + scroll.offset().y - scroll.bounds().top()
+        };
+        let row = (0..40).find(|r| place(&mut vcx, *r) >= px(0.0)).unwrap();
+        let (before, offset) = (place(&mut vcx, row), scroll.offset().y);
+        for width in [900.0, 800.0, 700.0, 600.0, 500.0, 650.0, 850.0, 1000.0] {
+            resize(width, &mut vcx);
+            let now = place(&mut vcx, row);
+            assert!((now - before).abs() < px(1.0), "at {width} the message moved from {before:?} to {now:?}");
+        }
+        assert!((scroll.offset().y - offset).abs() < px(1.0), "back at the first width the chat is where it was");
+        // The messages reach the bottom of the window, under the composer, and at the end the last one stands clear of it.
+        assert_eq!(scroll.bounds().bottom(), px(500.0));
+        scroll.scroll_to_bottom();
+        window.update(&mut vcx, |_, _, cx| cx.notify()).unwrap();
+        vcx.run_until_parked();
+        let clear = |vcx: &mut VisualTestContext| {
+            let foot = window.update(vcx, |v, _, _| v.foot).unwrap();
+            let last = scroll.bounds_for_item(scroll.children_count() - 1).unwrap().bottom() + scroll.offset().y;
+            (foot, px(500.0) - foot - last)
+        };
+        let (foot, room) = clear(&mut vcx);
+        assert!(room >= px(0.0) && room < px(12.0), "{room:?} between the last message and the composer");
+        // An attached picture makes the composer taller, and the chat stays at its end.
+        let file = std::env::temp_dir().join(format!("ironpet-thumb-{}.png", std::process::id()));
+        image::RgbaImage::new(60, 30).save(&file).unwrap();
+        window.update(&mut vcx, |v, _, cx| v.attach_paths(vec![file.clone()], cx)).unwrap();
+        vcx.run_until_parked();
+        let _ = std::fs::remove_file(&file);
+        let ready = window.update(&mut vcx, |v, _, _| matches!(v.thumbnails.values().next(), Some((_, Some(Picture::Ready(_)))))).unwrap();
+        assert!(ready, "the picture is loaded from the disk");
+        let (taller, room) = clear(&mut vcx);
+        assert!(taller >= foot + px(48.0), "{foot:?} grew to {taller:?}");
+        assert!(room >= px(0.0) && room < px(12.0), "{room:?} after attaching");
+    }
+
+    #[gpui::test]
+    fn a_new_message_leaves_a_reader_further_up_alone_and_offers_a_jump(cx: &mut TestAppContext) {
+        cx.update(crate::text_input::bind_keys);
+        let (commands, _unused) = channel();
+        let state = cx.new(|_| AppState::new(commands));
+        let show = |count: usize, extra: &str, cx: &mut VisualTestContext| {
+            let items: Vec<_> = (0..count)
+                .map(|n| {
+                    let text = format!("message {n} {}", if n + 1 == count { extra } else { "" });
+                    serde_json::json!({ "id": format!("m{n}"), "kind": if n % 2 == 0 { "user" } else { "assistant" }, "order": n, "text": text })
+                })
+                .collect();
+            let snapshot = serde_json::from_value(serde_json::json!({ "items": items })).unwrap();
+            state.update(cx, |state, cx| {
+                let key = state.pets.selected_key();
+                state.pets.apply_snapshot(&key, snapshot);
+                cx.notify();
+            });
+            cx.run_until_parked();
+        };
+        let window = cx.add_window(|window, cx| ChatView::new(state.clone(), window, cx));
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        ui::set_content_width(800.0);
+        vcx.simulate_resize(gpui::size(px(800.0), px(500.0)));
+        show(40, "", &mut vcx);
+        let scroll = window.update(&mut vcx, |v, _, _| v.scroll.clone()).unwrap();
+        let new_below = |vcx: &mut VisualTestContext| window.update(vcx, |v, _, _| v.new_below).unwrap();
+        let at_end = || scroll.offset().y == -scroll.max_offset().y;
+        assert!(at_end() && scroll.max_offset().y > px(500.0));
+        // At the end the chat follows a new message and a reply that grows.
+        show(42, "", &mut vcx);
+        assert!(at_end());
+        show(42, &"more words ".repeat(200), &mut vcx);
+        assert!(at_end() && !new_below(&mut vcx));
+        // Further up nothing moves, and the button shows.
+        scroll.set_offset(point(px(0.0), px(-300.0)));
+        window.update(&mut vcx, |_, _, cx| cx.notify()).unwrap();
+        vcx.run_until_parked();
+        assert!(!new_below(&mut vcx), "scrolling up alone shows no button");
+        show(44, "", &mut vcx);
+        assert_eq!(scroll.offset().y, px(-300.0));
+        assert!(new_below(&mut vcx));
+        // The button goes to the end and hides.
+        let foot = window.update(&mut vcx, |v, _, _| v.foot).unwrap();
+        vcx.simulate_click(point(px(400.0), px(500.0) - foot - px(20.0)), Modifiers::none());
+        vcx.run_until_parked();
+        assert!(at_end() && !new_below(&mut vcx));
     }
 }

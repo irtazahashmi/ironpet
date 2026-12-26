@@ -55,6 +55,9 @@ impl ClientError {
 /// The longest the shell waits on one `Retry-After`. The host's lockout is 300 s, but the person should see the chat recover.
 pub const MAX_RETRY_AFTER: Duration = Duration::from_secs(60);
 
+/// The longest wait after a 429 that a read sits out by itself.
+const SHORT_WAIT: Duration = Duration::from_secs(2);
+
 /// Turns a `Retry-After` header value into a wait between one second and `MAX_RETRY_AFTER`. A missing value waits 5 s.
 pub fn clamp_retry_after(seconds: Option<u64>) -> Duration {
     Duration::from_secs(seconds.unwrap_or(5).max(1)).min(MAX_RETRY_AFTER)
@@ -156,7 +159,24 @@ impl Client {
     }
 
     pub(crate) fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
-        Self::decode(Self::finish(self.request("GET", path).call())?)
+        Self::decode(self.read(path)?)
+    }
+
+    /// Sends a `GET`. When the host refuses it for a moment because other requests came just before, it waits and asks again, so a
+    /// short burst does not show as an error. A longer wait goes back to the caller.
+    fn read(&self, path: &str) -> Result<ureq::Response, ClientError> {
+        let mut tries = 0;
+        loop {
+            let result = Self::finish(self.request("GET", path).call());
+            let wait = result.as_ref().err().and_then(ClientError::retry_after);
+            match wait {
+                Some(wait) if wait <= SHORT_WAIT && tries < 4 => {
+                    tries += 1;
+                    std::thread::sleep(wait);
+                }
+                _ => return result,
+            }
+        }
     }
 
     pub(crate) fn post<T: DeserializeOwned>(
@@ -1105,10 +1125,24 @@ impl Client {
             .map(|_| ())
     }
 
+    /// `GET /v1/chat/messages/:id/file`: the bytes of a file that was sent with a message.
+    pub fn chat_file(&self, message_id: &str) -> Result<Vec<u8>, ClientError> {
+        let path = format!("/v1/chat/messages/{}/file", path_segment(message_id));
+        let response = self.read(&path)?;
+        const CAP: u64 = 64 * 1024 * 1024;
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), CAP + 1), &mut bytes)
+            .map_err(|e| ClientError::Transport(e.to_string()))?;
+        if bytes.len() as u64 > CAP {
+            return Err(ClientError::Transport("the file is larger than 64 MiB".to_string()));
+        }
+        Ok(bytes)
+    }
+
     /// `GET /v1/journal/apps/icon?id=`: the PNG of an app a journal entry names. An error (404) when the host has no icon for it.
     pub fn journal_app_icon(&self, bundle_id: &str) -> Result<Vec<u8>, ClientError> {
         let path = format!("/v1/journal/apps/icon?id={}", path_segment(bundle_id));
-        let response = Self::finish(self.request("GET", &path).call())?;
+        let response = self.read(&path)?;
         let mut bytes = Vec::new();
         std::io::Read::read_to_end(&mut std::io::Read::take(response.into_reader(), 1024 * 1024), &mut bytes)
             .map_err(|e| ClientError::Transport(e.to_string()))?;
@@ -1382,6 +1416,25 @@ mod tests {
             "{text}"
         );
         assert!(!text.to_lowercase().contains("cannot reach"));
+    }
+
+    #[test]
+    fn a_read_the_host_refuses_for_a_second_is_asked_again() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            for (status, extra, body) in [("429 Too Many Requests", "Retry-After: 1\r\n", "{}"), ("200 OK", "", r#"{"days":[]}"#)] {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                let reply = format!("HTTP/1.1 {status}\r\n{extra}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                stream.write_all(reply.as_bytes()).unwrap();
+            }
+        });
+        let answer: serde_json::Value = Client::new(&url, Some("t".into())).get("/v1/journal/days").unwrap();
+        assert_eq!(answer, serde_json::json!({ "days": [] }));
+        server.join().unwrap();
     }
 
     #[test]

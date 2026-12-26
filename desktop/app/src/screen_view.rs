@@ -168,7 +168,7 @@ impl ScreenView {
             .rounded(px(8.0))
             .bg(crate::ui::card_fill())
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(p.hover_bg)))
+            .hover(|s| s.bg(crate::ui::hover_fill()))
             .child(gpui::svg().path("icons/window.svg").size(px(14.0)).flex_none().text_color(rgb(p.muted)))
             .child(
                 div()
@@ -187,7 +187,7 @@ impl ScreenView {
     fn list_page(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = ui::palette();
         let offset = self.offset();
-        let mut list = div().id("screen-list").flex_1().min_h_0().overflow_y_scroll().px_4().py_3().flex().flex_col().gap_2();
+        let mut list = div().id("screen-list").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(16.0)).py_3().flex().flex_col().gap_2();
         if let Some(reason) = self.model.unavailable() {
             return list
                 .child(
@@ -221,7 +221,7 @@ impl ScreenView {
                                 .flex()
                                 .items_center()
                                 .rounded_md()
-                                .bg(rgb(p.field_hover))
+                                .bg(crate::ui::field_hover_fill())
                                 .text_size(px(11.0))
                                 .cursor_pointer()
                                 .child("Open Settings")
@@ -261,7 +261,7 @@ impl ScreenView {
     fn detail_page(&self, cx: &mut Context<Self>) -> gpui::AnyElement {
         let p = ui::palette();
         let offset = self.offset();
-        let mut page = div().id("screen-capture").flex_1().overflow_y_scroll().px_4().flex().flex_col().gap_3();
+        let mut page = div().id("screen-capture").flex_1().overflow_y_scroll().px(ui::gutter(16.0)).flex().flex_col().gap_3();
         match self.model.capture() {
             None => page = page.child(ui::muted("Loading")),
             Some(Err(e)) => page = page.child(div().text_sm().text_color(rgb(p.bad)).child(SharedString::from(e.clone()))),
@@ -285,7 +285,7 @@ impl ScreenView {
                             .child(div().text_size(px(12.0)).text_color(rgb(p.muted)).child(SharedString::from(ironpet_shell_core::transcripts::date_label(&capture.time, offset))))
                             .children(capture.reference.clone().map(|r| {
                                 div().flex().child(
-                                    div().px_1p5().h(px(18.0)).flex().items_center().rounded_md().bg(rgb(p.field_bg)).font_family(MONO).text_size(px(11.0)).child(SharedString::from(r)),
+                                    div().px_1p5().h(px(18.0)).flex().items_center().rounded_md().bg(crate::ui::field_fill()).font_family(MONO).text_size(px(11.0)).child(SharedString::from(r)),
                                 )
                             })),
                     )
@@ -304,7 +304,7 @@ impl ScreenView {
             .flex_col()
             .gap_2()
             .child(
-                div().flex().items_center().gap_2().px_4().pt_3().child(
+                div().flex().items_center().gap_2().px(ui::gutter(16.0)).pt_3().child(
                     div()
                         .id("back")
                         .flex()
@@ -365,7 +365,7 @@ impl Render for ScreenView {
             .child(body)
             .child(
                 div()
-                    .px_3()
+                    .px(ui::gutter(12.0))
                     .h(px(24.0))
                     .text_xs()
                     .text_color(rgb(if is_error { p.bad } else { p.muted }))

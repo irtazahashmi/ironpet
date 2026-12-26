@@ -102,13 +102,22 @@ enum Picture {
 
 /// Decodes the bytes of a picture into what GPUI draws. A picture with more pixels than the limit fails instead of filling memory.
 pub(crate) fn decode_picture(bytes: &[u8]) -> Option<Arc<RenderImage>> {
+    decode_picture_to(bytes, None)
+}
+
+/// The picture, made smaller when a side is longer than `longest`, so a chat full of screenshots stays small in memory.
+pub(crate) fn decode_picture_to(bytes: &[u8], longest: Option<u32>) -> Option<Arc<RenderImage>> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?;
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(8192);
     limits.max_image_height = Some(8192);
     limits.max_alloc = Some(256 * 1024 * 1024);
     reader.limits(limits);
-    let mut rgba = reader.decode().ok()?.into_rgba8();
+    let mut picture = reader.decode().ok()?;
+    if let Some(side) = longest.filter(|s| picture.width().max(picture.height()) > *s) {
+        picture = picture.resize(side, side, image::imageops::FilterType::Triangle);
+    }
+    let mut rgba = picture.into_rgba8();
     for pixel in rgba.pixels_mut() {
         pixel.0.swap(0, 2);
     }
@@ -546,8 +555,7 @@ impl Focusable for DashboardsView {
 // Drawing.
 
 fn card_frame() -> gpui::Div {
-    let p = ui::palette();
-    div().rounded(px(10.0)).bg(crate::ui::card_fill()).border_1().border_color(rgb(p.field_bg))
+    div().rounded(px(10.0)).bg(crate::ui::card_fill()).border_1().border_color(crate::ui::field_edge())
 }
 
 fn badge(text: &str, tone: Tone) -> gpui::Div {
@@ -559,7 +567,7 @@ fn badge(text: &str, tone: Tone) -> gpui::Div {
         .flex()
         .items_center()
         .rounded_full()
-        .bg(rgb(p.field_bg))
+        .bg(crate::ui::field_fill())
         .text_size(px(10.0))
         .font_weight(gpui::FontWeight::SEMIBOLD)
         .text_color(rgb(colour))
@@ -567,7 +575,6 @@ fn badge(text: &str, tone: Tone) -> gpui::Div {
 }
 
 fn small_button(id: impl Into<gpui::ElementId>, label: &str) -> gpui::Stateful<gpui::Div> {
-    let p = ui::palette();
     div()
         .id(id)
         .min_w(px(24.0))
@@ -577,10 +584,10 @@ fn small_button(id: impl Into<gpui::ElementId>, label: &str) -> gpui::Stateful<g
         .items_center()
         .justify_center()
         .rounded_md()
-        .bg(rgb(p.field_bg))
+        .bg(ui::button_fill())
         .text_size(px(12.0))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(p.field_hover)))
+        .hover(|s| s.bg(crate::ui::field_hover_fill()))
         .child(SharedString::from(label.to_string()))
 }
 
@@ -682,21 +689,20 @@ impl DashboardsView {
                     let item_tone = Tone::parse(item.tone.as_deref());
                     let mut row = div()
                         .id(id(&format!("item-{ix}")))
-                        .px_2p5()
-                        .py_2()
+                        .px_3()
+                        .py(px(7.0))
                         .flex()
                         .items_start()
                         .gap_2()
-                        .when(ix > 0, |r| r.border_t_1().border_color(rgb(p.field_bg)))
+                        .when(ix > 0, |r| r.border_t_1().border_color(crate::ui::field_edge()))
                         .when(item.symbol.is_some() || item.tone.is_some(), |r| {
-                            r.child(
-                                div()
-                                    .mt(px(5.0))
-                                    .size(px(8.0))
-                                    .flex_none()
-                                    .rounded_full()
-                                    .bg(rgb(if item_tone == Tone::Neutral { p.muted } else { tone_colour(item_tone) })),
-                            )
+                            let colour = rgb(if item_tone == Tone::Neutral { p.muted } else { tone_colour(item_tone) });
+                            r.child(match item.symbol.as_deref().and_then(dashboards::known_symbol_icon) {
+                                Some(icon) => {
+                                    gpui::svg().path(icon).mt(px(1.0)).size(px(15.0)).flex_none().text_color(colour).into_any_element()
+                                }
+                                None => div().mt(px(5.0)).size(px(8.0)).flex_none().rounded_full().bg(colour).into_any_element(),
+                            })
                         })
                         .child(
                             div()
@@ -706,7 +712,7 @@ impl DashboardsView {
                                 .flex_col()
                                 .child(
                                     div()
-                                        .text_size(px(12.0))
+                                        .text_size(px(13.0))
                                         .font_weight(gpui::FontWeight::MEDIUM)
                                         .whitespace_normal()
                                         .child(SharedString::from(item.text.clone().unwrap_or_default())),
@@ -731,7 +737,7 @@ impl DashboardsView {
                     if let Some(handler) = item.action.clone() {
                         row = row
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(p.hover_bg)))
+                            .hover(|s| s.bg(crate::ui::hover_fill()))
                             .on_click(cx.listener(move |this, _, _, cx| this.enqueue(Outgoing::click(&handler), cx)));
                     }
                     list = list.child(row);
@@ -757,7 +763,7 @@ impl DashboardsView {
                             .gap_4()
                             .pb_1p5()
                             .border_b_1()
-                            .border_color(rgb(p.field_bg))
+                            .border_color(crate::ui::field_edge())
                             .children(node.columns.iter().map(|c| cell(c, true))),
                     );
                 }
@@ -799,15 +805,35 @@ impl DashboardsView {
                 div()
                     .flex()
                     .child(
-                        ui::button(id("button"), node.label.clone().unwrap_or_default(), colour)
-                            .px_2()
-                            .py(px(2.0))
-                            .text_size(px(11.0))
+                        // The Mac's button: the tone as text on a faint fill of the same tone, with its symbol first.
+                        div()
+                            .id(id("button"))
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .gap_1p5()
+                            .min_h(px(26.0))
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .rounded(px(7.0))
+                            .bg(rgba((colour << 8) | 0x26))
+                            .hover(|s| s.bg(rgba((colour << 8) | 0x3d)))
+                            .text_size(px(12.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .text_color(rgb(colour))
+                            .cursor_pointer()
+                            .children(
+                                node.symbol
+                                    .as_deref()
+                                    .and_then(dashboards::known_symbol_icon)
+                                    .map(|icon| gpui::svg().path(icon).size(px(13.0)).flex_none().text_color(rgb(colour))),
+                            )
+                            .when_some(node.label.clone().filter(|l| !l.is_empty()), |b, l| b.child(SharedString::from(l)))
                             .on_click(cx.listener(move |this, _, _, cx| this.enqueue(Outgoing::click(&handler), cx))),
                     )
                     .into_any_element()
             }
-            "divider" => div().h(px(1.0)).w_full().bg(rgb(p.field_bg)).into_any_element(),
+            "divider" => div().h(px(1.0)).w_full().bg(crate::ui::field_fill()).into_any_element(),
             "web" => {
                 if node.html.as_deref().unwrap_or("").trim().is_empty() {
                     return div().into_any_element();
@@ -828,13 +854,13 @@ impl DashboardsView {
                         .w_full()
                         .px_2p5()
                         .py_1()
-                        .rounded_md()
+                        .rounded(px(8.0))
                         .flex()
                         .items_center()
                         .gap_2()
-                        .bg(crate::ui::card_fill())
+                        .bg(ui::field_fill())
                         .border_1()
-                        .border_color(rgb(p.field_bg))
+                        .border_color(crate::ui::field_edge())
                         .text_size(px(12.0))
                         .when(magnifier, |d| d.child(gpui::svg().path("icons/search.svg").size(px(12.0)).flex_none().text_color(rgb(p.muted))))
                         .child(div().flex_1().min_w_0().child(field.input.clone()))
@@ -876,7 +902,7 @@ impl DashboardsView {
                             .w_full()
                             .h(px(6.0))
                             .rounded_full()
-                            .bg(rgb(p.field_bg))
+                            .bg(crate::ui::field_fill())
                             .child(div().h_full().w(relative(fill_width)).rounded_full().bg(rgb(colour))),
                     )
                     .into_any_element()
@@ -906,13 +932,36 @@ impl DashboardsView {
                     .into_any_element()
             }
             "picker" => {
-                let mut options = div().flex().flex_wrap().gap_1();
+                // One track with equal segments, as the Mac draws a segmented control.
+                let mut options = div()
+                    .w_full()
+                    .flex()
+                    .p(px(2.0))
+                    .rounded(px(7.0))
+                    .bg(if ui::mode() == ironpet_shell_core::theme::Mode::Light { rgba(0x00000012) } else { rgba(0x00000038) })
+                    .border_1()
+                    .border_color(ui::field_edge());
+                let selected_fill =
+                    if ui::mode() == ironpet_shell_core::theme::Mode::Light { rgb(0xffffff) } else { rgba(0xffffff4a) };
                 for (ix, option) in node.options.iter().enumerate() {
                     let selected = *option == value;
                     let (path, handler, chosen) = (path.to_string(), handler.clone(), option.clone());
                     options = options.child(
-                        small_button(id(&format!("opt-{ix}")), option)
-                            .when(selected, |b| b.bg(rgb(p.accent)).text_color(rgb(p.on_accent)))
+                        div()
+                            .id(id(&format!("opt-{ix}")))
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(20.0))
+                            .px_1()
+                            .flex()
+                            .items_center()
+                            .justify_center()
+                            .rounded(px(5.0))
+                            .text_size(px(12.0))
+                            .font_weight(gpui::FontWeight::MEDIUM)
+                            .cursor_pointer()
+                            .when(selected, |b| b.bg(selected_fill))
+                            .child(div().truncate().child(SharedString::from(option.clone())))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 this.set_control(&path, handler.as_deref(), chosen.clone(), cx)
                             })),
@@ -989,7 +1038,7 @@ impl DashboardsView {
                                     .flex_1()
                                     .h(px(6.0))
                                     .rounded_full()
-                                    .bg(rgb(p.field_bg))
+                                    .bg(crate::ui::field_fill())
                                     .child(div().h_full().w(relative(slider_fraction(node, current) as f32)).rounded_full().bg(rgb(p.accent))),
                             )
                             .child(step(1.0, "plus", "+", cx))
@@ -1072,7 +1121,7 @@ impl DashboardsView {
             Some(Ok(v)) => v.updated.as_deref().and_then(|t| dashboards::updated_label(t, self.now.unwrap_or_else(ironpet_shell_core::inbox::now))),
             _ => None,
         };
-        let mut page = div().id("dashboard-page").flex_1().min_h_0().overflow_y_scroll().p_4().flex().flex_col().gap_3();
+        let mut page = div().id("dashboard-page").flex_1().min_h_0().overflow_y_scroll().py_4().px(ui::gutter(16.0)).flex().flex_col().gap_3();
         if let Some(notice) = open.notice.clone().or_else(|| self.problem.clone()) {
             page = page.child(
                 div()
@@ -1146,7 +1195,7 @@ impl DashboardsView {
             .flex()
             .items_center()
             .gap_2()
-            .h(px(44.0))
+            .h(px(ui::HEADER_HEIGHT))
             .px_4()
             .border_b_1()
             .border_color(ui::divider())
@@ -1160,7 +1209,7 @@ impl DashboardsView {
                         .justify_center()
                         .rounded_md()
                         .cursor_pointer()
-                        .hover(|s| s.bg(rgb(p.hover_bg)))
+                        .hover(|s| s.bg(crate::ui::hover_fill()))
                         .child(gpui::svg().path("icons/chevron-left.svg").size(px(13.0)).text_color(rgb(p.muted)))
                         .on_click(cx.listener(|this, _, _, cx| this.back(cx))),
                 )
@@ -1190,7 +1239,7 @@ impl DashboardsView {
             .justify_center()
             .rounded_md()
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(p.hover_bg)))
+            .hover(|s| s.bg(crate::ui::hover_fill()))
             .child(gpui::svg().path(icon).size(px(14.0)).text_color(rgb(p.muted)))
             .on_click(on)
     }
@@ -1235,7 +1284,14 @@ impl DashboardsView {
         cx.notify();
     }
 
-    fn open_picker(&mut self, cx: &mut Context<Self>) {
+    /// Asks before the open dashboard is deleted.
+    pub fn ask_delete(&mut self, cx: &mut Context<Self>) {
+        self.menu = false;
+        self.delete_asked = true;
+        cx.notify();
+    }
+
+    pub fn open_picker(&mut self, cx: &mut Context<Self>) {
         let Some(d) = self.model.open_id().and_then(|id| self.model.dashboards().iter().find(|d| d.id == id)) else { return };
         let original = (d.icon.clone(), d.color.clone());
         let search = cx.new(|cx| TextInput::new("Search symbols", cx));
@@ -1293,14 +1349,13 @@ impl DashboardsView {
             .text_size(px(13.0))
             .text_color(rgb(colour))
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(p.hover_bg)))
+            .hover(|s| s.bg(crate::ui::hover_fill()))
             .child(gpui::svg().path(icon).size(px(13.0)).text_color(rgb(colour)))
             .child(label)
     }
 
     /// The dropdown under the "..." button.
     fn menu_popover(&self, cx: &mut Context<Self>) -> AnyElement {
-        let p = ui::palette();
         div()
             .absolute()
             .top(px(42.0))
@@ -1308,7 +1363,7 @@ impl DashboardsView {
             .w(px(190.0))
             .p_1()
             .rounded(px(8.0))
-            .bg(rgb(p.sidebar_bg))
+            .bg(ui::popover_bg())
             .border_1()
             .border_color(ui::divider())
             .shadow_md()
@@ -1393,7 +1448,7 @@ impl DashboardsView {
             .w(px(340.0))
             .p_3()
             .rounded(px(10.0))
-            .bg(rgb(p.sidebar_bg))
+            .bg(ui::popover_bg())
             .border_1()
             .border_color(ui::divider())
             .shadow_md()
@@ -1561,7 +1616,7 @@ impl DashboardsView {
                                 .px_4()
                                 .py_3()
                                 .border_b_1()
-                                .border_color(rgb(p.field_bg))
+                                .border_color(crate::ui::field_edge())
                                 .child(
                                     div()
                                         .flex_1()
@@ -1588,7 +1643,7 @@ fn note_card(text: &str, detail: Option<String>) -> AnyElement {
     div()
         .p(px(12.0))
         .rounded(px(10.0))
-        .bg(rgb(p.field_bg))
+        .bg(crate::ui::field_fill())
         .flex()
         .flex_col()
         .gap_1()

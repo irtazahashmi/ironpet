@@ -487,12 +487,12 @@ pub struct Empty {
 }
 
 /// The empty state for a list, or None when it has days.
-pub fn empty_state(list: &DayList) -> Option<Empty> {
+pub fn empty_state(list: &DayList, pet: &str) -> Option<Empty> {
     if !list.days.is_empty() {
         return None;
     }
     Some(if list.enabled {
-        Empty { title: "No days yet", detail: "Ghost writes today's entry after your first hour of activity.".into() }
+        Empty { title: "No days yet", detail: format!("{} writes today's entry after your first hour of activity.", crate::background::sentence_name(pet)) }
     } else {
         Empty { title: "The journal is off", detail: "Turn it on in Settings, under Screen.".into() }
     })
@@ -546,9 +546,9 @@ impl TimelineModel {
         self.days().iter().map(|d| card(d, today)).collect()
     }
 
-    pub fn empty(&self) -> Option<Empty> {
+    pub fn empty(&self, pet: &str) -> Option<Empty> {
         match &self.list {
-            Some(Ok(list)) => empty_state(list),
+            Some(Ok(list)) => empty_state(list, pet),
             _ => None,
         }
     }
@@ -669,7 +669,7 @@ mod tests {
         assert!(list.days[0].body.is_empty());
         // A host that never opened a journal.
         let off: DayList = serde_json::from_str(r#"{"enabled":false,"days":[]}"#).unwrap();
-        assert_eq!(empty_state(&off).unwrap().title, "The journal is off");
+        assert_eq!(empty_state(&off, "Mochi").unwrap().title, "The journal is off");
     }
 
     #[test]
@@ -696,9 +696,11 @@ mod tests {
         let off = DayList { enabled: false, days: vec![] };
         let none = DayList { enabled: true, days: vec![] };
         let full = DayList { enabled: true, days: vec![day("2026-12-13", false)] };
-        assert_eq!(empty_state(&off).unwrap().detail, "Turn it on in Settings, under Screen.");
-        assert_eq!(empty_state(&none).unwrap().title, "No days yet");
-        assert!(empty_state(&full).is_none());
+        assert_eq!(empty_state(&off, "Mochi").unwrap().detail, "Turn it on in Settings, under Screen.");
+        assert_eq!(empty_state(&none, "Mochi").unwrap().title, "No days yet");
+        assert_eq!(empty_state(&none, "Mochi").unwrap().detail, "Mochi writes today's entry after your first hour of activity.");
+        assert_eq!(empty_state(&none, "your pet").unwrap().detail, "Your pet writes today's entry after your first hour of activity.");
+        assert!(empty_state(&full, "Mochi").is_none());
     }
 
     #[test]
@@ -781,7 +783,7 @@ mod tests {
         assert!(!model.loaded() && model.cards("2026-12-13").is_empty());
         model.apply_list(Ok(DayList { enabled: true, days: vec![day("2026-12-13", false), day("2026-12-12", true)] }));
         assert_eq!(model.cards("2026-12-13").len(), 2);
-        assert!(model.empty().is_none());
+        assert!(model.empty("Mochi").is_none());
         model.open("2026-12-12");
         assert!(model.loading_detail());
         model.apply_entry("2026-12-11", Ok(day("2026-12-11", true)));

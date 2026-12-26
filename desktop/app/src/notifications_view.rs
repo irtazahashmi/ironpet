@@ -232,7 +232,7 @@ impl NotificationsView {
             .rounded_md()
             .cursor_pointer()
             .text_size(px(12.0))
-            .hover(|s| s.bg(rgb(p.hover_bg)))
+            .hover(|s| s.bg(crate::ui::hover_fill()))
             .child(gpui::svg().path(icon).size(px(12.0)).text_color(rgb(p.text)))
             .child(SharedString::from(label))
             .child(gpui::svg().path("icons/chevron-down.svg").size(px(9.0)).text_color(rgb(p.muted)))
@@ -261,7 +261,7 @@ impl NotificationsView {
                 .rounded_md()
                 .text_size(px(13.0))
                 .cursor_pointer()
-                .hover(|s| s.bg(rgb(p.hover_bg)))
+                .hover(|s| s.bg(crate::ui::hover_fill()))
                 .child(div().w(px(12.0)).when(chosen, |c| c.child(gpui::svg().path("icons/check.svg").size(px(11.0)).text_color(rgb(p.text)))))
                 .child(SharedString::from(label))
         };
@@ -325,7 +325,7 @@ impl NotificationsView {
                     .items_center()
                     .justify_center()
                     .rounded_md()
-                    .when(unread > 0, |b| b.cursor_pointer().hover(|s| s.bg(rgb(p.hover_bg))))
+                    .when(unread > 0, |b| b.cursor_pointer().hover(|s| s.bg(crate::ui::hover_fill())))
                     .opacity(if unread > 0 { 1.0 } else { 0.4 })
                     .child(gpui::svg().path("icons/envelope-open.svg").size(px(14.0)).text_color(rgb(p.muted)))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -339,7 +339,7 @@ impl NotificationsView {
             None => div().flex_1().flex().items_center().justify_center().child(ui::muted("Loading")).into_any_element(),
             Some(Err(e)) => div().p_4().text_size(px(12.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone())).into_any_element(),
             Some(Ok(l)) if l.notifications.is_empty() => {
-                let (title, detail) = model::empty_state(self.kind.is_some(), self.source.is_some());
+                let (title, detail) = model::empty_state(self.kind.is_some(), self.source.is_some(), &self.state.read(cx).chrome.pet_name);
                 div()
                     .flex_1()
                     .flex()
@@ -349,12 +349,12 @@ impl NotificationsView {
                     .gap_1()
                     .child(gpui::svg().path("icons/tray.svg").size(px(24.0)).text_color(rgb(p.muted)))
                     .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).child(title))
-                    .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(detail))
+                    .child(div().text_size(px(11.0)).text_color(rgb(p.muted)).child(SharedString::from(detail)))
                     .into_any_element()
             }
             Some(Ok(l)) => {
                 let shown = model::filter(&l.notifications, &query);
-                let mut rows = div().id("notification-list").flex_1().min_h_0().overflow_y_scroll().px_4().py_3().flex().flex_col().gap_2();
+                let mut rows = div().id("notification-list").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(16.0)).py_3().flex().flex_col().gap_2();
                 if shown.is_empty() {
                     rows = rows.child(ui::muted("No matches"));
                 }
@@ -372,7 +372,7 @@ impl NotificationsView {
                             .rounded(px(8.0))
                             .bg(ui::card_fill())
                             .cursor_pointer()
-                            .hover(|s| s.bg(rgb(p.hover_bg)))
+                            .hover(|s| s.bg(crate::ui::hover_fill()))
                             .child(
                                 div()
                                     .flex()
@@ -457,7 +457,7 @@ impl NotificationsView {
             use chrono::Offset;
             if self.now.is_some() { 0 } else { chrono::Local::now().offset().fix().local_minus_utc() }
         };
-        let mut page = div().id("notification-detail").flex_1().min_h_0().overflow_y_scroll().px_4().py_3().flex().flex_col().gap_3();
+        let mut page = div().id("notification-detail").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(16.0)).py_3().flex().flex_col().gap_3();
         match self.open.as_ref().and_then(|(_, d)| d.as_ref()) {
             None => page = page.child(ui::muted("Loading")),
             Some(Err(e)) => page = page.child(div().text_size(px(12.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone()))),
@@ -500,7 +500,7 @@ impl NotificationsView {
                                     .flex()
                                     .items_center()
                                     .rounded_md()
-                                    .bg(rgb(p.field_bg))
+                                    .bg(crate::ui::field_fill())
                                     .font_family(crate::chat_view::MONO)
                                     .text_size(px(11.0))
                                     .child(SharedString::from(r)),

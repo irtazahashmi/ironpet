@@ -223,7 +223,7 @@ fn small_button(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, 
         .text_size(px(11.0))
         .text_color(rgb(colour))
         .cursor_pointer()
-        .hover(|s| s.bg(rgb(p.field_hover)))
+        .hover(|s| s.bg(crate::ui::field_hover_fill()))
         .child(label.into())
 }
 
@@ -281,7 +281,7 @@ impl AutomationsView {
                     .p_1()
                     .rounded_md()
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(p.hover_bg)))
+                    .hover(|s| s.bg(crate::ui::hover_fill()))
                     .child(icon("icons/ellipsis-circle.svg", 16.0, p.text))
                     .child(icon("icons/chevron-down.svg", 10.0, p.muted))
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -306,7 +306,7 @@ impl AutomationsView {
                         .text_size(px(12.0))
                         .text_color(rgb(colour))
                         .cursor_pointer()
-                        .hover(|s| s.bg(rgb(p.hover_bg)))
+                        .hover(|s| s.bg(crate::ui::hover_fill()))
                         .child(label)
                 };
                 let mut dropdown = div()
@@ -320,7 +320,7 @@ impl AutomationsView {
                     .rounded_lg()
                     .border_1()
                     .border_color(ui::divider())
-                    .bg(crate::ui::card_fill())
+                    .bg(ui::popover_bg())
                     .shadow_md()
                     .occlude();
                 if row.action.is_some() {
@@ -404,7 +404,7 @@ impl AutomationsView {
                     .id("automation-list")
                     .flex_1()
                     .overflow_y_scroll()
-                    .p_3()
+                    .py_3().px(ui::gutter(12.0))
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -475,7 +475,7 @@ impl AutomationsView {
                 div()
                     .id("automation-detail")
                     .flex_1()
-                    .overflow_y_scroll()
+                    .overflow_y_scroll().px(ui::gutter(0.0))
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -674,7 +674,8 @@ impl AutomationsView {
                     .id("automation-logs")
                     .flex_1()
                     .min_h_0()
-                    .p_3()
+                    .py_3()
+                    .px(ui::gutter(12.0))
                     .flex()
                     .flex_col()
                     .gap_2()
@@ -792,7 +793,7 @@ impl Render for AutomationsView {
             .flex_col()
             .text_color(rgb(p.text))
             .child(page)
-            .child(div().flex_none().px_3().h(px(22.0)).text_size(px(11.0)).text_color(rgb(p.muted)).child(status))
+            .child(div().flex_none().px(ui::gutter(12.0)).h(px(22.0)).text_size(px(11.0)).text_color(rgb(p.muted)).child(status))
             .when_some(sheet, |root, sheet| {
                 root.child(
                     div()

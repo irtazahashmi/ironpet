@@ -888,8 +888,8 @@ impl Render for SettingsView {
                     .rounded_md()
                     .text_size(px(13.0))
                     .cursor_pointer()
-                    .when(selected, |r| r.bg(rgb(p.field_bg)))
-                    .hover(|r| r.bg(rgb(p.hover_bg)))
+                    .when(selected, |r| r.bg(crate::ui::field_fill()))
+                    .hover(|r| r.bg(crate::ui::hover_fill()))
                     .child(
                         gpui::svg()
                             .path(tab.icon())
@@ -912,7 +912,7 @@ impl Render for SettingsView {
             .track_scroll(&self.scroll)
             .child(
                 div()
-                    .p_5()
+                    .py_5().px(ui::gutter(20.0))
                     .flex()
                     .flex_col()
                     .gap_5()

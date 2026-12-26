@@ -230,9 +230,10 @@ impl TimelineView {
                         .overflow_hidden()
                         .p_1()
                         .rounded_md()
-                        .bg(rgb(p.field_bg))
+                        .bg(crate::ui::popover_bg())
                         .border_1()
-                        .border_color(rgb(p.field_hover))
+                        .border_color(crate::ui::divider())
+                        .shadow_md()
                         .flex()
                         .flex_col()
                         .children(cards.into_iter().enumerate().map(|(ix, card)| {
@@ -244,7 +245,7 @@ impl TimelineView {
                                 .rounded_md()
                                 .text_size(px(12.0))
                                 .cursor_pointer()
-                                .hover(|s| s.bg(rgb(p.field_hover)))
+                                .hover(|s| s.bg(crate::ui::field_hover_fill()))
                                 .child(SharedString::from(format!("{}, {}", card.weekday, card.date)))
                                 .on_click(cx.listener(move |this, _, _, cx| this.open_day(day.clone(), cx)))
                         })),
@@ -323,9 +324,10 @@ impl TimelineView {
                         .w(px(150.0))
                         .p_1()
                         .rounded_md()
-                        .bg(rgb(p.field_bg))
+                        .bg(crate::ui::popover_bg())
                         .border_1()
-                        .border_color(rgb(p.field_hover))
+                        .border_color(crate::ui::divider())
+                        .shadow_md()
                         .flex()
                         .flex_col()
                         .children(ranges.into_iter().enumerate().map(|(ix, range)| {
@@ -337,7 +339,7 @@ impl TimelineView {
                                 .rounded_md()
                                 .text_sm()
                                 .cursor_pointer()
-                                .hover(|s| s.bg(rgb(p.field_hover)))
+                                .hover(|s| s.bg(crate::ui::field_hover_fill()))
                                 .child(label)
                                 .on_click(cx.listener(move |this, _, _, cx| this.summarise(range.clone(), cx)))
                         })),
@@ -364,7 +366,7 @@ impl TimelineView {
             .rounded(px(8.0))
             .bg(crate::ui::card_fill())
             .cursor_pointer()
-            .hover(|s| s.bg(rgb(p.hover_bg)))
+            .hover(|s| s.bg(crate::ui::hover_fill()))
             .on_click(cx.listener(move |this, _, _, cx| this.open_day(day.clone(), cx)))
             .child(
                 div()
@@ -510,7 +512,7 @@ impl Render for TimelineView {
                 .id("timeline-day")
                 .flex_1()
                 .overflow_y_scroll()
-                .px_3()
+                .px(ui::gutter(12.0))
                 .flex()
                 .flex_col()
                 .gap_2();
@@ -557,7 +559,7 @@ impl Render for TimelineView {
                 .child(
                     div()
                         .id("back")
-                        .px_3()
+                        .px(ui::gutter(12.0))
                         .flex()
                         .items_center()
                         .gap_1()
@@ -578,7 +580,7 @@ impl Render for TimelineView {
                         .flex()
                         .items_center()
                         .gap_2()
-                        .px_3()
+                        .px(ui::gutter(12.0))
                         .child(div().flex_1().text_size(px(20.0)).font_weight(gpui::FontWeight::BOLD).child(SharedString::from(title)))
                         .child(self.summarise_menu(day.as_deref(), cx))
                         .child(
@@ -612,11 +614,11 @@ impl Render for TimelineView {
                 .id("timeline-list")
                 .flex_1()
                 .overflow_y_scroll()
-                .px_3()
+                .px(ui::gutter(12.0))
                 .flex()
                 .flex_col()
                 .gap_2();
-            if let Some(empty) = self.model.empty() {
+            if let Some(empty) = self.model.empty(&self.state.read(cx).chrome.pet_name) {
                 list = list.child(
                     div()
                         .flex_1()
@@ -666,7 +668,7 @@ impl Render for TimelineView {
             .child(body)
             .child(
                 div()
-                    .px_3()
+                    .px(ui::gutter(12.0))
                     .h(px(24.0))
                     .text_xs()
                     .text_color(rgb(if is_error { p.bad } else { p.muted }))

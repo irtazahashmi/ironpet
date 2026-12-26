@@ -6,7 +6,16 @@ use gpui::{AssetSource, Result, SharedString};
 
 pub struct Assets;
 
-const ICONS: [(&str, &str); 132] = [
+const ICONS: [(&str, &str); 143] = [
+    ("icons/sym-trophy.svg", include_str!("../assets/icons/sym-trophy.svg")),
+    ("icons/sym-letter-book.svg", include_str!("../assets/icons/sym-letter-book.svg")),
+    ("icons/sym-lock-shield.svg", include_str!("../assets/icons/sym-lock-shield.svg")),
+    ("icons/sym-person-alert.svg", include_str!("../assets/icons/sym-person-alert.svg")),
+    ("icons/sym-paperplane.svg", include_str!("../assets/icons/sym-paperplane.svg")),
+    ("icons/sym-eye-slash.svg", include_str!("../assets/icons/sym-eye-slash.svg")),
+    ("icons/sym-lock-open.svg", include_str!("../assets/icons/sym-lock-open.svg")),
+    ("icons/sym-compass.svg", include_str!("../assets/icons/sym-compass.svg")),
+    ("icons/sym-dot-circle.svg", include_str!("../assets/icons/sym-dot-circle.svg")),
     ("icons/agent-claude.svg", include_str!("../assets/icons/agent-claude.svg")),
     ("icons/agent-cursor.svg", include_str!("../assets/icons/agent-cursor.svg")),
     ("icons/agent-gemini.svg", include_str!("../assets/icons/agent-gemini.svg")),
@@ -143,6 +152,8 @@ const ICONS: [(&str, &str); 132] = [
     ("icons/plus.svg", include_str!("../assets/icons/plus.svg")),
     ("icons/stack.svg", include_str!("../assets/icons/stack.svg")),
     ("icons/arrow-up-right.svg", include_str!("../assets/icons/arrow-up-right.svg")),
+    ("icons/arrow-up.svg", include_str!("../assets/icons/arrow-up.svg")),
+    ("icons/arrow-down.svg", include_str!("../assets/icons/arrow-down.svg")),
     ("icons/ellipsis-circle.svg", include_str!("../assets/icons/ellipsis-circle.svg")),
     ("icons/laptop.svg", include_str!("../assets/icons/laptop.svg")),
     ("icons/chevron-right.svg", include_str!("../assets/icons/chevron-right.svg")),
@@ -199,5 +210,17 @@ pub fn icon_path(item: ironpet_shell_core::nav::NavItem) -> &'static str {
         NavItem::Tasks => "icons/tasks.svg",
         NavItem::Automations => "icons/automations.svg",
         NavItem::Settings => "icons/settings.svg",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_symbol_icon_is_built_into_the_app() {
+        for (name, icon) in ironpet_shell_core::dashboards::mapped_symbols() {
+            assert!(Assets.load(icon).unwrap().is_some(), "{name} points at {icon}, which is not in ICONS");
+        }
     }
 }

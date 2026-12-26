@@ -545,7 +545,7 @@ impl OnboardingModel {
 
     /// The name of the pet that is picked now, for the lines that promise to keep it.
     pub fn picked_pet_name(&self) -> String {
-        self.pets.iter().find(|p| p.selected).map_or_else(|| "Ghost".to_string(), |p| p.name.clone())
+        self.pets.iter().find(|p| p.selected).map_or_else(|| crate::background::NEUTRAL_PET_NAME.to_string(), |p| p.name.clone())
     }
 
     pub fn platform(&self) -> Platform {

@@ -105,6 +105,9 @@ pub struct ChatItem {
     pub ok: Option<bool>,
     /// For a tool row: which tool ran.
     pub run: Option<ToolRunInfo>,
+    /// For a `screenshot` row: the file's name, and whether it is a picture. A host that does not say so sent a picture.
+    pub file_name: Option<String>,
+    pub is_image: Option<bool>,
 }
 
 /// The part of a tool row's `run` the desktop reads.

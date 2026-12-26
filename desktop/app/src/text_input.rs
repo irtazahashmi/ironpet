@@ -24,12 +24,111 @@ use unicode_segmentation::UnicodeSegmentation;
 const BLINK: Duration = Duration::from_millis(530);
 const CARET_WIDTH: f32 = 1.5;
 const CARET_COLOUR: u32 = 0xe0e0e0;
-const PLACEHOLDER_COLOUR: u32 = 0x6b7280;
+const PLACEHOLDER_COLOUR: u32 = 0x85807e;
 const SELECTION_COLOUR: u32 = 0x0a6cf066;
 /// What a masked field shows for each character.
 const MASK: char = '\u{2022}';
 /// How many lines a multiline field is tall at least.
 const MIN_LINES: f32 = 3.0;
+/// How many lines a composer grows to before its text scrolls.
+const COMPOSER_LINES: f32 = 8.0;
+/// A pasted text longer than this many characters or lines is attached as a file.
+const PASTE_CHARS: usize = 4_000;
+const PASTE_LINES: usize = 60;
+
+/// The height of a field whose wrapped text is `text` tall: a composer is one line at least and `COMPOSER_LINES` at most, a
+/// multiline field `MIN_LINES` at least.
+fn field_height(composer: bool, text: Pixels, line: Pixels) -> Pixels {
+    if composer {
+        text.max(line).min(line * COMPOSER_LINES)
+    } else {
+        text.max(line * MIN_LINES)
+    }
+}
+
+/// Where a text of height `tall` is scrolled to in a field of height `room`. `caret` is the top of the caret's row when it has to show.
+fn scrolled_to(now: Pixels, caret: Option<Pixels>, row: Pixels, room: Pixels, tall: Pixels) -> Pixels {
+    let mut at = now;
+    if let Some(caret) = caret {
+        at = at.min(caret).max(caret + row - room);
+    }
+    at.min(tall - room).max(px(0.0))
+}
+
+/// What a paste into a composer is.
+#[derive(Debug, PartialEq)]
+enum PasteKind<'a> {
+    /// Files copied in the file manager, attached as they are.
+    Files(Vec<std::path::PathBuf>),
+    /// A text over the limits, attached as a file.
+    LongText(&'a str),
+    /// A picture on the clipboard without text.
+    Picture(&'a gpui::Image),
+    /// Text to type, or something that is not attachable.
+    Type,
+}
+
+/// Decides what a paste is. Files copied in the file manager are attached as they are. Text wins over a picture of the same text,
+/// which office apps put on the clipboard too.
+fn classify_paste(item: &ClipboardItem) -> PasteKind<'_> {
+    let paths: Vec<_> = item
+        .entries()
+        .iter()
+        .filter_map(|e| match e {
+            gpui::ClipboardEntry::ExternalPaths(paths) => Some(paths.paths().to_vec()),
+            _ => None,
+        })
+        .flatten()
+        .collect();
+    if !paths.is_empty() {
+        return PasteKind::Files(paths);
+    }
+    if let Some(text) = item.entries().iter().find_map(|e| match e {
+        gpui::ClipboardEntry::String(s) if !s.text().is_empty() => Some(s.text()),
+        _ => None,
+    }) {
+        if text.chars().count() <= PASTE_CHARS && text.lines().count() <= PASTE_LINES {
+            return PasteKind::Type;
+        }
+        return PasteKind::LongText(text);
+    }
+    match item.entries().iter().find_map(|e| match e {
+        gpui::ClipboardEntry::Image(image) => Some(image),
+        _ => None,
+    }) {
+        Some(picture) => PasteKind::Picture(picture),
+        None => PasteKind::Type,
+    }
+}
+
+/// The files a paste into a composer attaches, or none when it is text to type.
+fn pasted_files(item: &ClipboardItem) -> Result<Option<Vec<std::path::PathBuf>>, String> {
+    let picture = match classify_paste(item) {
+        PasteKind::Files(paths) => return Ok(Some(paths)),
+        PasteKind::LongText(text) => return keep_paste("pasted-text.txt", text.as_bytes()).map(|p| Some(vec![p])),
+        PasteKind::Type => return Ok(None),
+        PasteKind::Picture(picture) => picture,
+    };
+    let png = if picture.format == gpui::ImageFormat::Png {
+        picture.bytes.clone()
+    } else {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::load_from_memory(&picture.bytes)
+            .and_then(|i| i.write_to(&mut out, image::ImageFormat::Png))
+            .map_err(|e| e.to_string())?;
+        out.into_inner()
+    };
+    keep_paste("pasted-image.png", &png).map(|p| Some(vec![p]))
+}
+
+/// Writes a paste into its own new folder, so two pastes with one name do not overwrite each other.
+fn keep_paste(name: &str, bytes: &[u8]) -> Result<std::path::PathBuf, String> {
+    let folder = std::env::temp_dir().join("ironpet-pastes").join(ironpet_shell_core::chat::new_client_id());
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    let path = folder.join(name);
+    std::fs::write(&path, bytes).map_err(|e| e.to_string())?;
+    Ok(path)
+}
 
 actions!(
     text_input,
@@ -51,18 +150,39 @@ actions!(
         Cut,
         Copy,
         Submit,
+        NewLine,
+        DeleteWordLeft,
+        DeleteWordRight,
+        DeleteToLineStart,
+        DeleteToLineEnd,
+        WordLeft,
+        WordRight,
+        SelectWordLeft,
+        SelectWordRight,
+        LineStart,
+        LineEnd,
+        SelectLineStart,
+        SelectLineEnd,
+        Undo,
+        Redo,
     ]
 );
 
 /// Registers the keys of every text field. Call once at start.
 pub fn bind_keys(cx: &mut App) {
+    cx.bind_keys(key_bindings());
+}
+
+/// The keys of every text field: Cmd and Option on a Mac, Ctrl elsewhere.
+fn key_bindings() -> Vec<KeyBinding> {
+    let mut keys = Vec::new();
     // Cmd on a Mac, Ctrl elsewhere.
     let (all, paste, copy, cut) = if cfg!(target_os = "macos") {
         ("cmd-a", "cmd-v", "cmd-c", "cmd-x")
     } else {
         ("ctrl-a", "ctrl-v", "ctrl-c", "ctrl-x")
     };
-    cx.bind_keys([
+    keys.extend([
         KeyBinding::new("backspace", Backspace, Some("TextInput")),
         KeyBinding::new("delete", Delete, Some("TextInput")),
         KeyBinding::new("left", Left, Some("TextInput")),
@@ -80,7 +200,46 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("up", Up, Some("TextInput")),
         KeyBinding::new("down", Down, Some("TextInput")),
         KeyBinding::new("enter", Submit, Some("TextInput")),
+        KeyBinding::new("shift-enter", NewLine, Some("TextInput")),
+        KeyBinding::new("alt-enter", NewLine, Some("TextInput")),
     ]);
+    #[cfg(target_os = "macos")]
+    keys.extend([
+        KeyBinding::new("alt-backspace", DeleteWordLeft, Some("TextInput")),
+        KeyBinding::new("alt-delete", DeleteWordRight, Some("TextInput")),
+        KeyBinding::new("cmd-backspace", DeleteToLineStart, Some("TextInput")),
+        KeyBinding::new("cmd-delete", DeleteToLineEnd, Some("TextInput")),
+        KeyBinding::new("ctrl-k", DeleteToLineEnd, Some("TextInput")),
+        KeyBinding::new("alt-left", WordLeft, Some("TextInput")),
+        KeyBinding::new("alt-right", WordRight, Some("TextInput")),
+        KeyBinding::new("alt-shift-left", SelectWordLeft, Some("TextInput")),
+        KeyBinding::new("alt-shift-right", SelectWordRight, Some("TextInput")),
+        KeyBinding::new("cmd-left", LineStart, Some("TextInput")),
+        KeyBinding::new("cmd-right", LineEnd, Some("TextInput")),
+        KeyBinding::new("cmd-shift-left", SelectLineStart, Some("TextInput")),
+        KeyBinding::new("cmd-shift-right", SelectLineEnd, Some("TextInput")),
+        KeyBinding::new("ctrl-a", LineStart, Some("TextInput")),
+        KeyBinding::new("ctrl-e", LineEnd, Some("TextInput")),
+        KeyBinding::new("cmd-up", Home, Some("TextInput")),
+        KeyBinding::new("cmd-down", End, Some("TextInput")),
+        KeyBinding::new("cmd-shift-up", SelectHome, Some("TextInput")),
+        KeyBinding::new("cmd-shift-down", SelectEnd, Some("TextInput")),
+        KeyBinding::new("cmd-z", Undo, Some("TextInput")),
+        KeyBinding::new("cmd-shift-z", Redo, Some("TextInput")),
+    ]);
+    #[cfg(not(target_os = "macos"))]
+    keys.extend([
+        KeyBinding::new("ctrl-backspace", DeleteWordLeft, Some("TextInput")),
+        KeyBinding::new("ctrl-delete", DeleteWordRight, Some("TextInput")),
+        KeyBinding::new("ctrl-left", WordLeft, Some("TextInput")),
+        KeyBinding::new("ctrl-right", WordRight, Some("TextInput")),
+        KeyBinding::new("ctrl-shift-left", SelectWordLeft, Some("TextInput")),
+        KeyBinding::new("ctrl-shift-right", SelectWordRight, Some("TextInput")),
+        KeyBinding::new("ctrl-z", Undo, Some("TextInput")),
+        KeyBinding::new("ctrl-y", Redo, Some("TextInput")),
+        KeyBinding::new("ctrl-shift-z", Redo, Some("TextInput")),
+    ]);
+    keys
 }
 
 /// The text, the caret and the selection of a field. Offsets are bytes of `text`, always on a grapheme boundary.
@@ -92,6 +251,8 @@ pub struct InputState {
     reversed: bool,
     /// The text an input method is composing, not yet committed.
     marked: Option<Range<usize>>,
+    /// Whether the field keeps line breaks. A one-line field turns them into spaces.
+    newlines: bool,
 }
 
 impl InputState {
@@ -158,6 +319,35 @@ impl InputState {
             .grapheme_indices(true)
             .find_map(|(i, _)| (i > offset).then_some(i))
             .unwrap_or(self.text.len())
+    }
+
+    /// The start of the word before `offset`, past any spaces and punctuation between them.
+    pub fn previous_word(&self, offset: usize) -> usize {
+        self.text
+            .split_word_bound_indices()
+            .filter(|(_, w)| w.chars().any(char::is_alphanumeric))
+            .take_while(|(i, _)| *i < offset)
+            .last()
+            .map_or(0, |(i, _)| i)
+    }
+
+    /// The end of the word after `offset`.
+    pub fn next_word(&self, offset: usize) -> usize {
+        self.text
+            .split_word_bound_indices()
+            .filter(|(_, w)| w.chars().any(char::is_alphanumeric))
+            .map(|(i, w)| i + w.len())
+            .find(|end| *end > offset)
+            .unwrap_or(self.text.len())
+    }
+
+    /// The start of the line `offset` is on.
+    pub fn line_start(&self, offset: usize) -> usize {
+        self.text[..offset].rfind('\n').map_or(0, |i| i + 1)
+    }
+
+    pub fn line_end(&self, offset: usize) -> usize {
+        self.text[offset..].find('\n').map_or(self.text.len(), |i| offset + i)
     }
 
     /// Puts the caret at `offset`, or extends the selection to it.
@@ -238,6 +428,14 @@ impl InputState {
         true
     }
 
+    fn with_line_breaks(&self, text: &str) -> String {
+        if self.newlines {
+            text.replace("\r\n", "\n").replace('\r', "\n")
+        } else {
+            text.replace(['\r', '\n'], " ")
+        }
+    }
+
     /// Types `text` over the composed text, else over the selection, and puts the caret after it.
     pub fn insert(&mut self, text: &str) {
         self.replace(None, text);
@@ -248,7 +446,7 @@ impl InputState {
         let range = range
             .or_else(|| self.marked.clone())
             .unwrap_or_else(|| self.selected.clone());
-        let text = text.replace(['\r', '\n'], " ");
+        let text = self.with_line_breaks(text);
         self.text.replace_range(range.clone(), &text);
         let caret = range.start + text.len();
         self.selected = caret..caret;
@@ -266,7 +464,7 @@ impl InputState {
         let range = range
             .or_else(|| self.marked.clone())
             .unwrap_or_else(|| self.selected.clone());
-        let text = text.replace(['\r', '\n'], " ");
+        let text = self.with_line_breaks(text);
         self.text.replace_range(range.clone(), &text);
         self.marked = (!text.is_empty()).then(|| range.start..range.start + text.len());
         let caret = match selected_in_text {
@@ -321,9 +519,16 @@ pub fn caret_shown(focused: bool, blink_on: bool) -> bool {
 pub enum InputEvent {
     /// Enter was pressed.
     Submit,
+    /// Images, files or a very long text were pasted into a composer. They are attached instead of typed.
+    Files(Vec<std::path::PathBuf>),
 }
 
 impl EventEmitter<InputEvent> for TextInput {}
+
+thread_local! {
+    /// Whether the last press of the mouse was in a text field. The main window clears it before each press.
+    pub static PRESSED_IN_FIELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
 
 pub struct TextInput {
     focus: FocusHandle,
@@ -334,6 +539,11 @@ pub struct TextInput {
     last_lines: Vec<(usize, WrappedLine)>,
     last_bounds: Option<Bounds<Pixels>>,
     multiline: bool,
+    /// The message field of a chat: it wraps, starts one line tall, scrolls after `COMPOSER_LINES`, and Enter submits.
+    composer: bool,
+    /// How far a composer's text is scrolled up, and whether the next draw brings the caret into view.
+    scroll_y: Pixels,
+    follow_caret: bool,
     masked: bool,
     /// How far the text is scrolled left so the caret stays in view.
     scroll_x: Pixels,
@@ -343,6 +553,61 @@ pub struct TextInput {
     /// Emits `InputEvent::Submit` when the field loses focus, as a settings field commits when the person moves on.
     commit_on_blur: bool,
     was_focused: bool,
+    history: History,
+}
+
+/// The states Undo and Redo go back and forth through.
+#[derive(Default)]
+struct History {
+    /// Earlier states for Undo, and undone ones for Redo.
+    undo: Vec<InputState>,
+    redo: Vec<InputState>,
+    /// The state after the last change, which the next change puts on the undo list.
+    before: InputState,
+    /// When the current run of typing last changed. One Undo takes back the whole run.
+    typing_since: Option<std::time::Instant>,
+}
+
+impl History {
+    /// Starts over from `state`, as when the program sets the text.
+    fn reset(&mut self, state: &InputState) {
+        self.undo.clear();
+        self.redo.clear();
+        self.before = state.clone();
+        self.typing_since = None;
+    }
+
+    /// Records the change to `state` made at `now`. Letters typed within a second of each other count as one change.
+    fn record(&mut self, state: &InputState, now: std::time::Instant) {
+        let typed = state.text().len() == self.before.text().len() + 1 && !state.text().ends_with(' ');
+        let joined = typed && self.typing_since.is_some_and(|t| now.saturating_duration_since(t).as_millis() < 1000);
+        if !joined && self.before.text() != state.text() {
+            self.undo.push(self.before.clone());
+            if self.undo.len() > 200 {
+                self.undo.remove(0);
+            }
+        }
+        self.redo.clear();
+        self.before = state.clone();
+        self.typing_since = typed.then_some(now);
+    }
+
+    /// Goes back one change from `state`, which it returns the earlier one for.
+    fn undo(&mut self, state: &InputState) -> Option<InputState> {
+        let back = self.undo.pop()?;
+        self.redo.push(state.clone());
+        self.before = back.clone();
+        self.typing_since = None;
+        Some(back)
+    }
+
+    fn redo(&mut self, state: &InputState) -> Option<InputState> {
+        let next = self.redo.pop()?;
+        self.undo.push(state.clone());
+        self.before = next.clone();
+        self.typing_since = None;
+        Some(next)
+    }
 }
 
 impl TextInput {
@@ -360,6 +625,9 @@ impl TextInput {
             last_lines: Vec::new(),
             last_bounds: None,
             multiline: false,
+            composer: false,
+            scroll_y: px(0.0),
+            follow_caret: true,
             masked: false,
             scroll_x: px(0.0),
             selecting: false,
@@ -367,12 +635,12 @@ impl TextInput {
             blink_epoch: 0,
             commit_on_blur: false,
             was_focused: false,
+            history: History::default(),
         };
         input.restart_blink(cx);
         input
     }
 
-    /// A field that wraps long lines, takes Enter as a new line and grows with its text. It never emits `InputEvent::Submit`.
     pub fn set_placeholder(&mut self, text: impl Into<SharedString>, cx: &mut Context<Self>) {
         let text = text.into();
         if self.placeholder != text {
@@ -381,9 +649,19 @@ impl TextInput {
         }
     }
 
+    /// A field that wraps long lines, takes Enter as a new line and grows with its text. It never emits `InputEvent::Submit`.
     pub fn multiline(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
         let mut input = Self::new(placeholder, cx);
         input.multiline = true;
+        input.state.newlines = true;
+        input.history.reset(&input.state);
+        input
+    }
+
+    /// The message field of a chat. Enter sends and Shift-Enter starts a new line.
+    pub fn composer(placeholder: impl Into<SharedString>, cx: &mut Context<Self>) -> Self {
+        let mut input = Self::multiline(placeholder, cx);
+        input.composer = true;
         input
     }
 
@@ -441,12 +719,14 @@ impl TextInput {
 
     pub fn set_text(&mut self, text: &str, cx: &mut Context<Self>) {
         self.state.set_text(text);
+        self.forget_edits();
         self.changed(cx);
     }
 
     /// The text, and the field empty again.
     pub fn take_text(&mut self, cx: &mut Context<Self>) -> String {
         let text = self.state.take();
+        self.forget_edits();
         self.changed(cx);
         text
     }
@@ -487,10 +767,105 @@ impl TextInput {
 
     fn moved(&mut self, window: &Window, cx: &mut Context<Self>) {
         window.notify_text_selection_changed(&self.focus);
+        self.follow_caret = true;
         self.changed(cx);
     }
 
+    fn forget_edits(&mut self) {
+        self.follow_caret = true;
+        self.history.reset(&self.state);
+    }
+
+    fn remember_edit(&mut self) {
+        self.history.record(&self.state, std::time::Instant::now());
+    }
+
+    /// Deletes the selection, or the text between the caret and `offset`.
+    fn delete_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
+        if self.state.selection().is_empty() {
+            if offset == self.state.cursor() {
+                return;
+            }
+            self.state.move_to(offset, true);
+        }
+        let selection = self.state.selection();
+        self.state.replace(Some(selection), "");
+        self.edited(window, cx);
+    }
+
+    fn delete_word_left(&mut self, _: &DeleteWordLeft, window: &mut Window, cx: &mut Context<Self>) {
+        let to = if self.masked { 0 } else { self.state.previous_word(self.state.cursor()) };
+        self.delete_to(to, window, cx);
+    }
+    fn delete_word_right(&mut self, _: &DeleteWordRight, window: &mut Window, cx: &mut Context<Self>) {
+        let to = if self.masked { self.state.text().len() } else { self.state.next_word(self.state.cursor()) };
+        self.delete_to(to, window, cx);
+    }
+    fn delete_to_line_start(&mut self, _: &DeleteToLineStart, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self.state.line_start(self.state.cursor());
+        self.delete_to(to, window, cx);
+    }
+    fn delete_to_line_end(&mut self, _: &DeleteToLineEnd, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self.state.line_end(self.state.cursor());
+        self.delete_to(to, window, cx);
+    }
+    fn word_left(&mut self, _: &WordLeft, window: &mut Window, cx: &mut Context<Self>) {
+        let to = if self.masked { 0 } else { self.state.previous_word(self.state.cursor()) };
+        self.state.move_to(to, false);
+        self.moved(window, cx);
+    }
+    fn word_right(&mut self, _: &WordRight, window: &mut Window, cx: &mut Context<Self>) {
+        let to = if self.masked { self.state.text().len() } else { self.state.next_word(self.state.cursor()) };
+        self.state.move_to(to, false);
+        self.moved(window, cx);
+    }
+    fn select_word_left(&mut self, _: &SelectWordLeft, window: &mut Window, cx: &mut Context<Self>) {
+        let to = if self.masked { 0 } else { self.state.previous_word(self.state.cursor()) };
+        self.state.move_to(to, true);
+        self.moved(window, cx);
+    }
+    fn select_word_right(&mut self, _: &SelectWordRight, window: &mut Window, cx: &mut Context<Self>) {
+        let to = if self.masked { self.state.text().len() } else { self.state.next_word(self.state.cursor()) };
+        self.state.move_to(to, true);
+        self.moved(window, cx);
+    }
+    fn line_start(&mut self, _: &LineStart, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self.state.line_start(self.state.cursor());
+        self.state.move_to(to, false);
+        self.moved(window, cx);
+    }
+    fn line_end(&mut self, _: &LineEnd, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self.state.line_end(self.state.cursor());
+        self.state.move_to(to, false);
+        self.moved(window, cx);
+    }
+    fn select_line_start(&mut self, _: &SelectLineStart, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self.state.line_start(self.state.cursor());
+        self.state.move_to(to, true);
+        self.moved(window, cx);
+    }
+    fn select_line_end(&mut self, _: &SelectLineEnd, window: &mut Window, cx: &mut Context<Self>) {
+        let to = self.state.line_end(self.state.cursor());
+        self.state.move_to(to, true);
+        self.moved(window, cx);
+    }
+    fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(state) = self.history.undo(&self.state) {
+            self.state = state;
+            window.notify_text_input_changed(&self.focus);
+            self.changed(cx);
+        }
+    }
+    fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(state) = self.history.redo(&self.state) {
+            self.state = state;
+            window.notify_text_input_changed(&self.focus);
+            self.changed(cx);
+        }
+    }
     fn edited(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.remember_edit();
+        self.follow_caret = true;
         window.notify_text_input_changed(&self.focus);
         self.changed(cx);
     }
@@ -564,7 +939,15 @@ impl TextInput {
         self.moved(window, cx);
     }
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        let Some(item) = cx.read_from_clipboard() else { return };
+        if self.composer {
+            match pasted_files(&item) {
+                Ok(Some(files)) => return cx.emit(InputEvent::Files(files)),
+                Ok(None) => {}
+                Err(e) => eprintln!("ironpet: cannot keep the pasted picture: {e}"),
+            }
+        }
+        if let Some(text) = item.text() {
             self.state.insert(&text);
             self.edited(window, cx);
         }
@@ -586,12 +969,29 @@ impl TextInput {
         }
     }
     fn submit(&mut self, _: &Submit, window: &mut Window, cx: &mut Context<Self>) {
-        if self.multiline {
+        if self.multiline && !self.composer {
             self.state.insert("\n");
             self.edited(window, cx);
         } else {
             cx.emit(InputEvent::Submit);
         }
+    }
+    fn new_line(&mut self, _: &NewLine, window: &mut Window, cx: &mut Context<Self>) {
+        if self.multiline {
+            self.state.insert("\n");
+            self.edited(window, cx);
+        } else {
+            cx.propagate();
+        }
+    }
+    /// The wheel moves a composer's text once it is taller than the field.
+    fn wheel(&mut self, event: &gpui::ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.composer {
+            return;
+        }
+        self.scroll_y -= event.delta.pixel_delta(window.line_height()).y;
+        self.follow_caret = false;
+        cx.notify();
     }
 
     fn on_mouse_down(
@@ -600,6 +1000,9 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // A drag that starts in a field selects text and does not move the window.
+        PRESSED_IN_FIELD.set(true);
+        window.prevent_default();
         window.focus(&self.focus, cx);
         self.selecting = true;
         let offset = self.index_for_position(event.position, window.line_height());
@@ -785,7 +1188,7 @@ impl EntityInputHandler for TextInput {
             let range = self.state.range_from_utf16(&range_utf16);
             let at = self.position_of(range.start, line_height).unwrap_or_default();
             return Some(Bounds::new(
-                bounds.origin + at,
+                bounds.origin + at - point(px(0.0), self.scroll_y),
                 size(px(0.0), line_height),
             ));
         }
@@ -837,6 +1240,7 @@ struct Prepaint {
     /// A multiline field's lines, each with the offset where it starts.
     lines: Vec<(usize, WrappedLine)>,
     scroll_x: Pixels,
+    scroll_y: Pixels,
     caret: Option<PaintQuad>,
     selection: Vec<PaintQuad>,
 }
@@ -891,6 +1295,14 @@ impl TextElement {
         let focused = input.focus.is_focused(window);
         let line_height = window.line_height();
         let lines = shape_lines(input, &style, bounds.size.width, window);
+        let scroll_y = if input.composer {
+            let tall = lines.iter().fold(px(0.0), |sum, (_, line)| sum + line.size(line_height).height);
+            let caret = position_in(&lines, input.state.cursor(), line_height).unwrap_or_default().y;
+            scrolled_to(input.scroll_y, input.follow_caret.then_some(caret), line_height, bounds.size.height, tall)
+        } else {
+            px(0.0)
+        };
+        let bounds = Bounds::new(bounds.origin - point(px(0.0), scroll_y), bounds.size);
 
         let selection = input.state.selection();
         let at = |offset: usize| position_in(&lines, offset, line_height).unwrap_or_default();
@@ -935,6 +1347,7 @@ impl TextElement {
             line: None,
             lines,
             scroll_x: px(0.0),
+            scroll_y,
             caret,
             selection: quads,
         }
@@ -979,7 +1392,7 @@ impl Element for TextElement {
             let height = lines
                 .iter()
                 .fold(px(0.0), |sum, (_, line)| sum + line.size(line_height).height);
-            size(width, height.max(line_height * MIN_LINES))
+            size(width, field_height(input.read(cx).composer, height, line_height))
         });
         (layout, ())
     }
@@ -1123,6 +1536,7 @@ impl Element for TextElement {
             line: Some(line),
             lines: Vec::new(),
             scroll_x,
+            scroll_y: px(0.0),
             caret,
             selection: selection_quad,
         }
@@ -1153,7 +1567,7 @@ impl Element for TextElement {
             if let Some(line) = &prepaint.line {
                 let _ = line.paint(origin, line_height, gpui::TextAlign::Left, None, window, cx);
             }
-            let mut top = bounds.origin.y;
+            let mut top = bounds.origin.y - prepaint.scroll_y;
             for (_, line) in &prepaint.lines {
                 let _ = line.paint(
                     point(bounds.origin.x, top),
@@ -1172,12 +1586,16 @@ impl Element for TextElement {
         let line = prepaint.line.clone();
         let lines = std::mem::take(&mut prepaint.lines);
         let scroll_x = prepaint.scroll_x;
+        let scroll_y = prepaint.scroll_y;
         self.input.update(cx, |input, _| {
             // A line shaped from the placeholder says nothing about where the text's characters are.
             input.last_layout = line.filter(|_| !input.state.is_empty());
             input.last_lines = if input.state.is_empty() { Vec::new() } else { lines };
-            input.last_bounds = Some(bounds);
+            // Positions in the text are measured from its first line, which a scrolled composer draws above the field.
+            input.last_bounds = Some(Bounds::from_corners(bounds.origin - point(px(0.0), scroll_y), bounds.bottom_right()));
             input.scroll_x = scroll_x;
+            input.scroll_y = scroll_y;
+            input.follow_caret = false;
         });
     }
 }
@@ -1213,6 +1631,22 @@ impl Render for TextInput {
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::submit))
+            .on_action(cx.listener(Self::new_line))
+            .on_scroll(cx.listener(Self::wheel))
+            .on_action(cx.listener(Self::delete_word_left))
+            .on_action(cx.listener(Self::delete_word_right))
+            .on_action(cx.listener(Self::delete_to_line_start))
+            .on_action(cx.listener(Self::delete_to_line_end))
+            .on_action(cx.listener(Self::word_left))
+            .on_action(cx.listener(Self::word_right))
+            .on_action(cx.listener(Self::select_word_left))
+            .on_action(cx.listener(Self::select_word_right))
+            .on_action(cx.listener(Self::line_start))
+            .on_action(cx.listener(Self::line_end))
+            .on_action(cx.listener(Self::select_line_start))
+            .on_action(cx.listener(Self::select_line_end))
+            .on_action(cx.listener(Self::undo))
+            .on_action(cx.listener(Self::redo))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_mouse_down))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::on_mouse_up))
             .on_mouse_up_out(MouseButton::Left, cx.listener(Self::on_mouse_up))
@@ -1227,6 +1661,34 @@ mod tests {
     use gpui::TestAppContext;
 
     use super::*;
+
+    #[test]
+    fn a_composer_scrolls_only_as_far_as_the_caret_needs() {
+        let at = |now: f32, caret: Option<f32>, tall: f32| f32::from(scrolled_to(px(now), caret.map(px), px(20.0), px(160.0), px(tall)));
+        assert_eq!(at(0.0, Some(0.0), 20.0), 0.0, "a short text does not scroll");
+        assert_eq!(at(0.0, Some(180.0), 200.0), 40.0, "the last line shows");
+        assert_eq!(at(40.0, Some(100.0), 200.0), 40.0, "a caret in view moves nothing");
+        assert_eq!(at(40.0, Some(20.0), 200.0), 20.0, "the caret above the field shows");
+        assert_eq!(at(500.0, None, 200.0), 40.0, "the wheel stops at the end");
+        assert_eq!(at(-30.0, None, 200.0), 0.0, "and at the start");
+    }
+
+    #[test]
+    fn a_composer_attaches_pictures_and_long_texts_and_types_the_rest() {
+        let text = |t: &str| pasted_files(&ClipboardItem::new_string(t.into())).unwrap();
+        assert_eq!(text("two\nlines"), None);
+        let long = text(&"line\n".repeat(61)).unwrap();
+        assert!(long[0].ends_with("pasted-text.txt"));
+        let mut tiff = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(3, 2).write_to(&mut tiff, image::ImageFormat::Tiff).unwrap();
+        let picture = gpui::Image::from_bytes(gpui::ImageFormat::Tiff, tiff.into_inner());
+        let files = pasted_files(&ClipboardItem::new_image(&picture)).unwrap().unwrap();
+        assert!(files[0].ends_with("pasted-image.png"));
+        assert_eq!(image::open(&files[0]).unwrap().into_rgba8().dimensions(), (3, 2));
+        for file in [&long[0], &files[0]] {
+            std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
+        }
+    }
 
     #[gpui::test]
     fn a_masked_field_shows_a_bullet_for_each_character_and_maps_offsets(cx: &mut TestAppContext) {
@@ -1430,5 +1892,159 @@ mod tests {
         assert!(caret_shown(true, true));
         assert!(!caret_shown(true, false));
         assert!(!caret_shown(false, true));
+    }
+
+    fn bound(action: &str) -> Vec<(String, gpui::Modifiers)> {
+        key_bindings()
+            .iter()
+            .filter(|b| b.action().name().ends_with(action))
+            .map(|b| {
+                let key = b.keystrokes()[0].inner();
+                (key.key.clone(), key.modifiers)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn option_backspace_on_a_mac_and_ctrl_backspace_elsewhere_delete_a_word() {
+        let word = bound("DeleteWordLeft");
+        assert_eq!(word.len(), 1);
+        assert_eq!(word[0].0, "backspace");
+        if cfg!(target_os = "macos") {
+            assert!(word[0].1.alt && !word[0].1.control);
+            let all: Vec<_> = ["LineStart", "LineEnd", "DeleteToLineEnd"].iter().flat_map(|a| bound(a)).collect();
+            let keys: Vec<_> = all.iter().map(|(k, m)| (k.as_str(), m.control)).collect();
+            assert!(keys.contains(&("a", true)) && keys.contains(&("e", true)) && keys.contains(&("k", true)));
+        } else {
+            assert!(word[0].1.control && !word[0].1.alt);
+        }
+    }
+
+    #[test]
+    fn a_word_ends_at_letters_and_digits_and_skips_punctuation_emoji_and_spaces() {
+        let s = typed("hello, world");
+        assert_eq!(s.previous_word(s.text().len()), 7);
+        assert_eq!(s.previous_word(7), 0);
+        assert_eq!(s.previous_word(0), 0);
+        assert_eq!(s.next_word(0), 5);
+        assert_eq!(s.next_word(5), s.text().len());
+        // An emoji is no word: the word before it is reached over it.
+        let e = typed("hi \u{1F44B} there");
+        assert_eq!(e.previous_word(e.text().len()), 8);
+        assert_eq!(e.previous_word(8), 0);
+        assert_eq!(e.next_word(2), e.text().len());
+        // Multi-byte letters count as letters, and offsets stay on character boundaries.
+        let m = typed("h\u{e9}llo w\u{f6}rld");
+        assert_eq!(m.previous_word(m.text().len()), 7);
+        assert_eq!(m.next_word(0), 6);
+        assert!(m.text().is_char_boundary(m.previous_word(m.text().len())));
+    }
+
+    #[test]
+    fn deleting_to_the_start_or_end_of_a_line_leaves_the_other_lines() {
+        let mut s = InputState::new();
+        s.newlines = true;
+        s.insert("one\ntwo three\nfour");
+        let caret = "one\ntwo".len();
+        assert_eq!(s.line_start(caret), 4);
+        assert_eq!(s.line_end(caret), "one\ntwo three".len());
+        s.move_to(caret, false);
+        s.move_to(s.line_start(caret), true);
+        s.insert("");
+        assert_eq!(s.text(), "one\n three\nfour");
+        let caret = "one\n".len();
+        s.move_to(caret, false);
+        s.move_to(s.line_end(caret), true);
+        s.insert("");
+        assert_eq!(s.text(), "one\n\nfour");
+    }
+
+    #[test]
+    fn letters_typed_within_a_second_are_one_undo_step_and_redo_brings_them_back() {
+        use std::time::{Duration, Instant};
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let mut history = History::default();
+        let mut s = InputState::new();
+        history.reset(&s);
+        for (text, at) in [("a", 0), ("ab", 400), ("abc", 900)] {
+            s.set_text(text);
+            history.record(&s, ms(at));
+        }
+        // More than a second after the last letter starts a new step.
+        s.set_text("abcd");
+        history.record(&s, ms(2_500));
+        // A space ends the run too.
+        s.set_text("abcd ");
+        history.record(&s, ms(2_600));
+        assert_eq!(history.undo.len(), 3);
+        let back = history.undo(&s).unwrap();
+        assert_eq!(back.text(), "abcd");
+        let back = history.undo(&back).unwrap();
+        assert_eq!(back.text(), "abc");
+        let back = history.undo(&back).unwrap();
+        assert_eq!(back.text(), "");
+        assert!(history.undo(&back).is_none());
+        let forward = history.redo(&back).unwrap();
+        assert_eq!(forward.text(), "abc");
+        // A new edit drops what was undone.
+        let mut s = forward;
+        s.set_text("abcx");
+        history.record(&s, ms(9_000));
+        assert!(history.redo(&s).is_none());
+    }
+
+    #[test]
+    fn a_composer_is_one_line_tall_at_least_and_eight_at_most() {
+        let line = px(20.0);
+        let tall = |lines: f32| f32::from(field_height(true, line * lines, line));
+        assert_eq!(tall(0.0), 20.0);
+        assert_eq!(tall(1.0), 20.0);
+        assert_eq!(tall(5.0), 100.0);
+        assert_eq!(tall(8.0), 160.0);
+        assert_eq!(tall(10.0), 160.0, "a 10 line message stops growing at 8 lines");
+        assert_eq!(f32::from(field_height(false, line, line)), 60.0, "a multiline field is three lines at least");
+        assert_eq!(f32::from(field_height(false, line * 12.0, line)), 240.0);
+    }
+
+    #[test]
+    fn a_paste_is_files_a_long_text_a_picture_or_text_to_type() {
+        let kind = |item: &ClipboardItem| match classify_paste(item) {
+            PasteKind::Files(_) => "files",
+            PasteKind::LongText(_) => "long",
+            PasteKind::Picture(_) => "picture",
+            PasteKind::Type => "type",
+        };
+        let text = |t: String| kind(&ClipboardItem::new_string(t));
+        assert_eq!(text("hello".into()), "type");
+        assert_eq!(text("x".repeat(PASTE_CHARS)), "type");
+        assert_eq!(text("x".repeat(PASTE_CHARS + 1)), "long");
+        assert_eq!(text("a\n".repeat(PASTE_LINES)), "type");
+        assert_eq!(text("a\n".repeat(PASTE_LINES + 1)), "long");
+        assert_eq!(text(String::new()), "type");
+        for format in [
+            gpui::ImageFormat::Png,
+            gpui::ImageFormat::Jpeg,
+            gpui::ImageFormat::Gif,
+            gpui::ImageFormat::Webp,
+            gpui::ImageFormat::Tiff,
+            gpui::ImageFormat::Bmp,
+        ] {
+            let picture = gpui::Image::from_bytes(format, vec![1, 2, 3]);
+            assert_eq!(kind(&ClipboardItem::new_image(&picture)), "picture", "{format:?}");
+        }
+        let files = ClipboardItem {
+            entries: vec![gpui::ClipboardEntry::ExternalPaths(gpui::ExternalPaths(vec![std::path::PathBuf::from("/tmp/a.txt")].into()))],
+        };
+        assert_eq!(kind(&files), "files");
+        // Text plus a picture of that text pastes the text.
+        let picture = gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![1]);
+        let both = ClipboardItem {
+            entries: vec![
+                gpui::ClipboardEntry::String(gpui::ClipboardString::new("short".into())),
+                gpui::ClipboardEntry::Image(picture),
+            ],
+        };
+        assert_eq!(kind(&both), "type");
     }
 }

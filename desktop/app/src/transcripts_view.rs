@@ -531,7 +531,7 @@ impl TranscriptsView {
                     })),
             )
             .child(ui::search_box(self.search.clone()));
-        let mut list = div().id("meeting-list").flex_1().min_h_0().overflow_y_scroll().px_4().py_3().flex().flex_col().gap_2();
+        let mut list = div().id("meeting-list").flex_1().min_h_0().overflow_y_scroll().px(ui::gutter(16.0)).py_3().flex().flex_col().gap_2();
         let pet = self.state.read(cx).chrome.pet_name.clone();
         match &self.library {
             None => list = list.child(div().text_size(px(12.0)).text_color(rgb(p.muted)).child("Loading")),
@@ -632,7 +632,7 @@ impl TranscriptsView {
 
         // The switch, then Ask, Regenerate, Reveal and Trash.
         let switch = {
-            let mut row = div().flex().rounded_md().bg(rgb(p.field_bg)).p(px(1.0));
+            let mut row = div().flex().rounded_md().bg(crate::ui::field_fill()).p(px(1.0));
             for (i, page) in [Page::Summary, Page::Transcript].into_iter().enumerate() {
                 let on = self.page == page;
                 row = row.child(
@@ -645,7 +645,7 @@ impl TranscriptsView {
                         .rounded(px(5.0))
                         .text_size(px(11.0))
                         .font_weight(if on { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::NORMAL })
-                        .when(on, |d| d.bg(rgb(p.field_hover)))
+                        .when(on, |d| d.bg(crate::ui::field_hover_fill()))
                         .cursor_pointer()
                         .child(page.title())
                         .on_click(cx.listener(move |this, _, _, cx| {
@@ -748,7 +748,7 @@ impl TranscriptsView {
                             .flex()
                             .items_center()
                             .rounded_md()
-                            .bg(rgb(p.field_bg))
+                            .bg(crate::ui::field_fill())
                             .font_family(crate::chat_view::MONO)
                             .text_size(px(11.0))
                             .child(SharedString::from(r)),
@@ -793,7 +793,7 @@ impl TranscriptsView {
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
-                    .px_4()
+                    .px(ui::gutter(16.0))
                     .py_3()
                     .flex()
                     .flex_col()

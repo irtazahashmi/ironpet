@@ -72,6 +72,11 @@ impl Command {
             _ => None,
         }
     }
+
+    /// A read that can wait for its turn: the refreshes above and the read of one pet's chat.
+    fn is_refresh(&self) -> bool {
+        self.refresh_key().is_some() || matches!(self, Command::RefreshChatOf(_))
+    }
 }
 
 /// Drops a refresh when the same refresh is already in the batch. Every chat event asks for a refresh, so a streaming reply queued
@@ -101,6 +106,29 @@ pub fn coalesce(commands: Vec<Command>) -> Vec<Command> {
             }
         })
         .collect()
+}
+
+/// The shortest time between two rounds of refreshes. Each piece of a streaming reply asks for one, and the host allows 5 requests a
+/// second for the whole app.
+const REFRESH_EVERY: Duration = Duration::from_millis(400);
+
+/// Collects the commands that wait. Refreshes are held until `refresh_at`, so more of them become one. Any other command ends the wait.
+fn gather(first: Command, commands: &Receiver<Command>, refresh_at: Instant) -> Vec<Command> {
+    let mut only_refreshes = first.is_refresh();
+    let mut batch = vec![first];
+    while only_refreshes {
+        match commands.recv_timeout(refresh_at.saturating_duration_since(Instant::now())) {
+            Ok(next) => {
+                only_refreshes = next.is_refresh();
+                batch.push(next);
+            }
+            Err(_) => break,
+        }
+    }
+    while let Ok(next) = commands.try_recv() {
+        batch.push(next);
+    }
+    batch
 }
 
 // An update is sent once and read once, so the size of its largest variant costs nothing worth a Box.
@@ -303,6 +331,7 @@ fn run_worker(
     let mut online: Option<bool> = None;
     let mut announced = Announced::new();
     let mut blocked_until: Option<Instant> = None;
+    let mut last_refresh = Instant::now().checked_sub(REFRESH_EVERY).unwrap_or_else(Instant::now);
 
     let mut report = |result: &Result<(), String>, updates: &Sender<Update>| {
         let now = result.is_ok();
@@ -337,13 +366,13 @@ fn run_worker(
         if let Some(until) = blocked_until.take() {
             thread::sleep(until.saturating_duration_since(Instant::now()));
         }
-        let mut batch = vec![first];
+        let mut batch = gather(first, &commands, last_refresh + REFRESH_EVERY);
+        if batch.iter().any(Command::is_refresh) {
+            last_refresh = Instant::now();
+        }
         if polled {
             // A poll reads the pets too, in case one was turned on or off elsewhere.
             batch.push(Command::RefreshPets);
-        }
-        while let Ok(next) = commands.try_recv() {
-            batch.push(next);
         }
         for command in coalesce(batch) {
             match command {
@@ -767,5 +796,28 @@ mod tests {
         assert_eq!(kept.len(), 2);
         let kept = coalesce(vec![Command::RefreshChatOf(Some("agent-2".into())), Command::RefreshChat, Command::RefreshPets, Command::RefreshPets]);
         assert!(matches!(kept.as_slice(), [Command::RefreshChat, Command::RefreshPets]));
+    }
+
+    #[test]
+    fn refreshes_wait_for_their_turn_and_a_message_does_not() {
+        let (tx, rx) = channel();
+        let sender = tx.clone();
+        thread::spawn(move || {
+            for _ in 0..5 {
+                let _ = sender.send(Command::RefreshChat);
+                thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let start = Instant::now();
+        let batch = gather(Command::RefreshChat, &rx, start + Duration::from_millis(400));
+        assert!(start.elapsed() >= Duration::from_millis(400));
+        assert_eq!(batch.len(), 6);
+        assert_eq!(coalesce(batch).len(), 1, "one request for the whole wait");
+
+        tx.send(Command::Stop { agent: None }).unwrap();
+        let start = Instant::now();
+        let batch = gather(Command::RefreshChat, &rx, start + Duration::from_secs(20));
+        assert!(start.elapsed() < Duration::from_secs(5), "a command of the person goes out at once");
+        assert_eq!(batch.len(), 2);
     }
 }

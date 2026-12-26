@@ -315,9 +315,9 @@ impl Node {
         matches!(self.kind.as_str(), "textfield" | "search")
     }
 
-    /// Whether a child takes an equal share of the leftover room: `grow`, or a `stat` in a row unless `grow` is false.
+    /// Whether a child takes an equal share of the leftover room: `grow`, or a `stat` or `picker` in a row unless `grow` is false.
     pub fn grows(&self, in_row: bool) -> bool {
-        self.grow.unwrap_or(in_row && self.kind == "stat")
+        self.grow.unwrap_or(in_row && matches!(self.kind.as_str(), "stat" | "picker"))
     }
 }
 
@@ -611,9 +611,61 @@ pub const SYMBOLS: [(&str, &str, &str); 43] = [
     ("airplane", "travel flight", "icons/dash-plane.svg"),
 ];
 
-/// The icon for a stored symbol. A symbol outside the list, which an agent may choose, gets the grid.
+/// Symbols an agent may choose that the picker does not list.
+const MORE_SYMBOLS: [(&str, &str); 31] = [
+    ("trophy", "icons/sym-trophy.svg"),
+    ("character.book.closed", "icons/sym-letter-book.svg"),
+    ("lock.shield", "icons/sym-lock-shield.svg"),
+    ("person.crop.circle.badge.exclamationmark", "icons/sym-person-alert.svg"),
+    ("person.crop.circle", "icons/person-circle.svg"),
+    ("person.text.rectangle", "icons/person-circle.svg"),
+    ("person", "icons/person.svg"),
+    ("paperplane", "icons/sym-paperplane.svg"),
+    ("eye.slash", "icons/sym-eye-slash.svg"),
+    ("eye", "icons/eye.svg"),
+    ("lock.open", "icons/sym-lock-open.svg"),
+    ("safari", "icons/sym-compass.svg"),
+    ("smallcircle.filled.circle", "icons/sym-dot-circle.svg"),
+    ("chevron.left", "icons/chevron-left.svg"),
+    ("chevron.right", "icons/chevron-right.svg"),
+    ("chevron.up", "icons/chevron-up.svg"),
+    ("chevron.down", "icons/chevron-down.svg"),
+    ("bubble", "icons/bubble.svg"),
+    ("arrow.clockwise", "icons/refresh.svg"),
+    ("arrow.up.forward", "icons/arrow-up-right.svg"),
+    ("arrow.up.right", "icons/arrow-up-right.svg"),
+    ("macwindow", "icons/window.svg"),
+    ("checkmark.circle", "icons/check-circle.svg"),
+    ("checkmark", "icons/check.svg"),
+    ("xmark", "icons/x.svg"),
+    ("wand.and.stars", "icons/wand.svg"),
+    ("play", "icons/play.svg"),
+    ("pause", "icons/pause.svg"),
+    ("link", "icons/link.svg"),
+    ("trash", "icons/trash.svg"),
+    ("plus", "icons/plus.svg"),
+];
+
+/// Every symbol name with an icon, the picker's and the extra ones.
+pub fn mapped_symbols() -> impl Iterator<Item = (&'static str, &'static str)> {
+    SYMBOLS.iter().map(|(n, _, icon)| (*n, *icon)).chain(MORE_SYMBOLS.iter().copied())
+}
+
+/// The icon for a symbol, or None when the app has no drawing for it. A variant such as `briefcase.fill` gets its base symbol.
+pub fn known_symbol_icon(symbol: &str) -> Option<&'static str> {
+    let mut name = symbol;
+    loop {
+        let listed = SYMBOLS.iter().find(|(n, _, _)| *n == name).map(|(_, _, icon)| *icon);
+        if let Some(icon) = listed.or_else(|| MORE_SYMBOLS.iter().find(|(n, _)| *n == name).map(|(_, icon)| *icon)) {
+            return Some(icon);
+        }
+        name = name.rsplit_once('.')?.0;
+    }
+}
+
+/// The icon for a stored symbol. A symbol the app has no drawing for gets the grid.
 pub fn symbol_icon(symbol: &str) -> &'static str {
-    SYMBOLS.iter().find(|(name, _, _)| *name == symbol).map_or("icons/dash-grid.svg", |(_, _, icon)| icon)
+    known_symbol_icon(symbol).unwrap_or("icons/dash-grid.svg")
 }
 
 /// The symbols whose name or words contain every word of `query`, as the Mac's picker matches. An empty query lists them all.
@@ -1000,6 +1052,23 @@ fn fetch_image_limited(url: &str, limit: usize, timeout: std::time::Duration) ->
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_mapped_symbol_has_an_icon_file_and_variants_use_the_base_symbol() {
+        let folder = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../app/assets");
+        for (name, icon) in mapped_symbols() {
+            assert!(folder.join(icon).is_file(), "{name} points at {icon}, which is not in app/assets");
+            assert_eq!(known_symbol_icon(name), Some(icon), "{name}");
+        }
+        assert_eq!(known_symbol_icon("briefcase.fill"), known_symbol_icon("briefcase"));
+        assert!(known_symbol_icon("briefcase").is_some());
+        assert_eq!(known_symbol_icon("trophy.fill"), Some("icons/sym-trophy.svg"));
+        assert_eq!(known_symbol_icon("person.crop.circle.fill"), known_symbol_icon("person.crop.circle"));
+        assert_eq!(known_symbol_icon("eye.slash.fill"), known_symbol_icon("eye.slash"));
+        assert_eq!(known_symbol_icon("no.such.symbol"), None);
+        assert_eq!(known_symbol_icon(""), None);
+        assert_eq!(symbol_icon("no.such.symbol"), "icons/dash-grid.svg");
+    }
+
     use super::*;
     use crate::client::fake::serve;
 

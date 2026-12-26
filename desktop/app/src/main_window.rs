@@ -2,13 +2,13 @@
 //! sidebar collapses to an icon rail. The first-run screens take the whole window until they are finished.
 
 use gpui::{
-    div, prelude::*, px, rgb, svg, Context, Entity, Focusable, Subscription, Window,
-    WindowAppearance,
+    anchored, deferred, div, prelude::*, px, rgb, svg, Context, CursorStyle, Entity, Focusable, MouseButton,
+    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, SharedString, Subscription, Window, WindowAppearance,
 };
 use ironpet_shell_core::browse::Kind;
 use ironpet_shell_core::background::Chrome;
 use ironpet_shell_core::atlas::{AtlasRow, CELL_HEIGHT, CELL_WIDTH};
-use ironpet_shell_core::nav::{Nav, NavItem, PetChoice, Screen};
+use ironpet_shell_core::nav::{Nav, NavItem, PetChoice, Screen, SidebarRow, RAIL_SNAP, RAIL_WIDTH, SIDEBAR_MAX, SIDEBAR_MIN, sidebar_rows};
 use ironpet_shell_core::pet_chats::{PetRow, RowState};
 use ironpet_shell_core::notify::Target;
 use ironpet_shell_core::theme::Mode;
@@ -29,10 +29,57 @@ use crate::tasks_view::TasksView;
 use crate::timeline_view::{OpenChat, TimelineView};
 use crate::ui;
 
-pub const EXPANDED_WIDTH: f32 = 160.0;
-pub const COLLAPSED_WIDTH: f32 = 78.0;
+/// The count a dashboard row shows. A count of 0 shows no badge, as on the Mac.
+fn dashboard_badge(count: Option<i64>) -> Option<i64> {
+    count.filter(|n| *n != 0)
+}
+
+/// The size of a sidebar icon in the rail and in the open sidebar. The SVGs keep a margin inside their 24 x 24 box, so these are larger
+/// than the Mac's symbols on paper and match them on screen.
+const RAIL_ICON: f32 = 26.0;
+const ROW_ICON: f32 = 18.0;
 /// The element ids of the pet rows start here, clear of the fixed items and the dashboards.
 const PET_ROW_BASE: usize = 1000;
+/// A drag of the sidebar's edge that is still going on.
+#[derive(Clone, Copy)]
+struct Resize {
+    start_x: f32,
+    start_width: f32,
+    width: f32,
+}
+
+/// What a right-click in the sidebar opened.
+#[derive(Clone)]
+enum SidebarMenu {
+    /// Every section, with a check on the ones that show.
+    Sections,
+    Dashboard(String),
+}
+
+/// A section or a dashboard on its way to another place in the sidebar, and where it came from.
+#[derive(Clone)]
+struct DragSection(NavItem, usize);
+#[derive(Clone)]
+struct DragDashboard(String, usize);
+
+/// The small label under the pointer while a row is dragged, and the name of a rail icon under the pointer.
+struct RowLabel(SharedString);
+
+impl Render for RowLabel {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .px_2()
+            .py_1()
+            .rounded_md()
+            .bg(ui::popover_bg())
+            .border_1()
+            .border_color(ui::divider())
+            .shadow_md()
+            .text_size(px(12.0))
+            .text_color(rgb(ui::palette().text))
+            .child(self.0.clone())
+    }
+}
 
 /// The screens the content area switches between.
 pub struct Screens {
@@ -48,6 +95,32 @@ pub struct Screens {
     /// The read-only lists, one view each.
     pub browse: Vec<(Kind, Entity<BrowseView>)>,
     pub onboarding: Entity<OnboardingView>,
+}
+
+/// How far the pointer moves from a press in the header before the press becomes a window move.
+const HEADER_DRAG_SLOP: f32 = 3.0;
+
+/// What a left press means for the header. Below the header, or in a field that took the press, it means nothing.
+#[derive(Debug, PartialEq, Eq)]
+enum HeaderPress {
+    Ignore,
+    DoubleClick,
+    Start,
+}
+
+fn header_press(y: f32, click_count: usize, claimed: bool) -> HeaderPress {
+    if y > ui::HEADER_HEIGHT || claimed {
+        HeaderPress::Ignore
+    } else if click_count == 2 {
+        HeaderPress::DoubleClick
+    } else {
+        HeaderPress::Start
+    }
+}
+
+/// Whether the pointer has moved far enough from `start` to move the window.
+fn header_drag_started(start: Point<Pixels>, now: Point<Pixels>) -> bool {
+    (now - start).magnitude() > f64::from(HEADER_DRAG_SLOP)
 }
 
 pub struct MainView {
@@ -67,6 +140,10 @@ pub struct MainView {
     _open_screen: Subscription,
     _notification_links: Subscription,
     _dashboards: Vec<Subscription>,
+    resize: Option<Resize>,
+    /// Where the mouse went down on the header, until it moves far enough to drag the window.
+    header_press: Option<Point<Pixels>>,
+    menu: Option<(Point<Pixels>, SidebarMenu)>,
 }
 
 impl MainView {
@@ -97,42 +174,62 @@ impl MainView {
         view
     }
 
-    /// Reads the background, the pet's name, the journal switch and the Agents and Alerts counts now and every half minute.
+    /// Reads the background, the pet's name, the journal switch and the Agents and Alerts counts now and every half minute. The name
+    /// and background are kept, so the next start shows them before the host answers. Until the first read works it asks every 3 seconds.
     fn watch_chrome(&self, cx: &mut Context<Self>) {
-        cx.spawn(async move |this, cx| loop {
-            let Ok(setup) = this.update(cx, |this, cx| this.state.read(cx).setup.clone()) else {
-                return;
-            };
-            if let Some(setup) = setup {
-                let client = setup.client.clone();
-                let read = cx
-                    .background_spawn(async move {
-                        (
-                            client.settings().ok().map(|s| Chrome::from_settings(&s)),
-                            client.agent_sessions().ok().map(|a| a.len()),
-                            client.alerts().ok().map(|a| a.len()),
-                        )
-                    })
-                    .await;
-                let ok = this.update(cx, |this, cx| {
-                    this.state.update(cx, |state, cx| {
-                        if let Some(chrome) = read.0 {
-                            state.chrome = chrome;
-                        }
-                        if let Some(n) = read.1 {
-                            state.counts.agents = n;
-                        }
-                        if let Some(n) = read.2 {
-                            state.counts.alerts = n;
-                        }
-                        cx.notify();
-                    });
-                });
-                if ok.is_err() {
+        cx.spawn(async move |this, cx| {
+            let mut first_read_done = false;
+            loop {
+                let Ok(setup) = this.update(cx, |this, cx| this.state.read(cx).setup.clone()) else {
                     return;
+                };
+                if let Some(setup) = setup {
+                    if !first_read_done {
+                        let saved = Chrome::from_saved(&setup.settings.load());
+                        let _ = this.update(cx, |this, cx| {
+                            this.state.update(cx, |state, cx| {
+                                if state.chrome == Chrome::default() {
+                                    state.chrome = saved;
+                                    cx.notify();
+                                }
+                            })
+                        });
+                    }
+                    let client = setup.client.clone();
+                    let read = cx
+                        .background_spawn(async move {
+                            (
+                                client.settings().ok().map(|s| Chrome::from_settings(&s)),
+                                client.agent_sessions().ok().map(|a| a.len()),
+                                client.alerts().ok().map(|a| a.len()),
+                            )
+                        })
+                        .await;
+                    if let Some(chrome) = &read.0 {
+                        first_read_done = true;
+                        chrome.remember(&setup.settings);
+                    }
+                    let ok = this.update(cx, |this, cx| {
+                        this.state.update(cx, |state, cx| {
+                            if let Some(chrome) = read.0 {
+                                state.chrome = chrome;
+                            }
+                            if let Some(n) = read.1 {
+                                state.counts.agents = n;
+                            }
+                            if let Some(n) = read.2 {
+                                state.counts.alerts = n;
+                            }
+                            cx.notify();
+                        });
+                    });
+                    if ok.is_err() {
+                        return;
+                    }
                 }
+                let wait = if first_read_done { 30 } else { 3 };
+                cx.background_executor().timer(std::time::Duration::from_secs(wait)).await;
             }
-            cx.background_executor().timer(std::time::Duration::from_secs(30)).await;
         })
         .detach();
     }
@@ -239,6 +336,9 @@ impl MainView {
             _open_screen: open_screen,
             _notification_links: notification_links,
             _dashboards: dashboards_watch,
+            resize: None,
+            header_press: None,
+            menu: None,
         };
         // Each screen takes the focus when it is built. The one on show must have it.
         view.focus_screen(window, cx);
@@ -278,6 +378,11 @@ impl MainView {
         self.nav.select_pet(id);
         self.push_pet(cx);
         self.select(NavItem::Chat, window, cx);
+    }
+
+    #[cfg(test)]
+    pub fn header_pressed(&self) -> bool {
+        self.header_press.is_some()
     }
 
     #[cfg(test)]
@@ -357,9 +462,145 @@ impl MainView {
         handle.focus(window, cx);
     }
 
+    /// Whether the sidebar is the icon rail now. During a drag this follows the pointer.
+    fn shows_rail(&self) -> bool {
+        self.resize.map_or(self.nav.collapsed(), |r| r.width < RAIL_SNAP)
+    }
+
+    fn sidebar_width(&self) -> f32 {
+        match self.resize {
+            Some(r) if r.width < RAIL_SNAP => r.width,
+            Some(r) => r.width.max(SIDEBAR_MIN),
+            None if self.nav.collapsed() => RAIL_WIDTH,
+            None => self.nav.width(),
+        }
+    }
+
+    fn end_resize(&mut self, cx: &mut Context<Self>) {
+        if let Some(r) = self.resize.take() {
+            self.nav.finish_resize(r.width);
+            cx.notify();
+        }
+    }
+
+    /// The strip on the sidebar's edge that takes the drag. While a drag goes on it covers the window, so the pointer may leave the
+    /// edge.
+    fn resize_handle(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let dragging = self.resize.is_some();
+        let width = self.sidebar_width();
+        div()
+            .id("sidebar-resize")
+            .absolute()
+            .top_0()
+            .occlude()
+            .cursor(CursorStyle::ResizeLeftRight)
+            .map(|d| if dragging { d.left_0().size_full() } else { d.left(px(width - 4.0)).w(px(9.0)).h_full() })
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.resize = Some(Resize { start_x: f32::from(event.position.x), start_width: width, width });
+                    cx.notify();
+                }),
+            )
+            .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                let Some(r) = this.resize.as_mut() else { return };
+                r.width = (r.start_width + f32::from(event.position.x) - r.start_x).clamp(RAIL_WIDTH, SIDEBAR_MAX);
+                cx.notify();
+            }))
+            .on_mouse_up(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_resize(cx)))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(|this, _: &MouseUpEvent, _, cx| this.end_resize(cx)))
+    }
+
+    /// One line of a right-click menu.
+    fn menu_line(id: impl Into<gpui::ElementId>, label: impl Into<SharedString>, checked: bool, enabled: bool, colour: u32) -> gpui::Stateful<gpui::Div> {
+        div()
+            .id(id)
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .h(px(24.0))
+            .px_1p5()
+            .rounded(px(5.0))
+            .text_size(px(13.0))
+            .text_color(rgb(colour))
+            .when(!enabled, |d| d.opacity(0.45))
+            .when(enabled, |d| d.cursor_pointer().hover(|s| s.bg(ui::hover_fill())))
+            .child(
+                div().w(px(14.0)).flex_none().when(checked, |d| {
+                    d.child(svg().path("icons/check.svg").size(px(12.0)).text_color(rgb(colour)))
+                }),
+            )
+            .child(label.into())
+    }
+
+    /// The open right-click menu, over a layer that closes it.
+    fn sidebar_menu(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let (at, menu) = self.menu.clone()?;
+        let p = ui::palette();
+        let mut panel = div()
+            .id("sidebar-menu")
+            .occlude()
+            .w(px(200.0))
+            .p_1()
+            .flex()
+            .flex_col()
+            .rounded(px(8.0))
+            .bg(ui::popover_bg())
+            .border_1()
+            .border_color(ui::divider())
+            .shadow_lg();
+        match menu {
+            SidebarMenu::Sections => {
+                let journal = self.state.read(cx).chrome.journal_on;
+                for (ix, item) in self.nav.arranged(journal).into_iter().enumerate() {
+                    let shown = !self.nav.is_hidden(item);
+                    let line = Self::menu_line(("section", ix), item.label(), shown, item != NavItem::Chat, p.text);
+                    panel = panel.child(line.on_click(cx.listener(move |this, _, _, cx| {
+                        if item != NavItem::Chat {
+                            this.nav.toggle_hidden(item);
+                            this.menu = None;
+                            cx.notify();
+                        }
+                    })));
+                }
+            }
+            SidebarMenu::Dashboard(id) => {
+                let other = id.clone();
+                panel = panel
+                    .child(Self::menu_line("dash-icon", "Change icon\u{2026}", false, true, p.text).on_click(cx.listener(move |this, _, window, cx| {
+                        this.menu = None;
+                        this.select_dashboard(&id, window, cx);
+                        this.screens.dashboards.update(cx, |v, cx| v.open_picker(cx));
+                    })))
+                    .child(div().my_1().h(px(1.0)).bg(ui::divider()))
+                    .child(Self::menu_line("dash-delete", "Delete dashboard\u{2026}", false, true, p.bad).on_click(cx.listener(move |this, _, window, cx| {
+                        this.menu = None;
+                        this.select_dashboard(&other, window, cx);
+                        this.screens.dashboards.update(cx, |v, cx| v.ask_delete(cx));
+                    })));
+            }
+        }
+        let close = |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
+            this.menu = None;
+            cx.notify();
+        };
+        Some(
+            div()
+                .id("sidebar-menu-backdrop")
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full()
+                .occlude()
+                .on_mouse_down(MouseButton::Left, cx.listener(close))
+                .on_mouse_down(MouseButton::Right, cx.listener(close))
+                .child(deferred(anchored().position(at).snap_to_window().child(panel))),
+        )
+    }
+
     fn item_row(&self, item: NavItem, ix: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();
-        let collapsed = self.nav.collapsed();
+        let collapsed = self.shows_rail();
         let selected = self.nav.selected() == item && self.nav.screen() != Screen::Onboarding;
         let badge = Nav::badge(item, &self.state.read(cx).badges());
         let light = ui::mode() == Mode::Light;
@@ -367,7 +608,7 @@ impl MainView {
         let fill = if !selected {
             gpui::rgba(0x00000000)
         } else if collapsed {
-            gpui::rgba((p.accent << 8) | 0x40)
+            gpui::rgba((p.accent << 8) | 0x47)
         } else if light {
             gpui::rgba(0x00000018)
         } else {
@@ -375,7 +616,7 @@ impl MainView {
         };
         let icon_colour = if collapsed && selected { p.accent } else { p.text };
         div()
-            .id(("nav", ix))
+            .id((item.label(), 0usize))
             .relative()
             .flex()
             .items_center()
@@ -386,24 +627,35 @@ impl MainView {
             .bg(fill)
             .text_color(rgb(p.text))
             .cursor_pointer()
-            .when(collapsed, |row| row.justify_center().px_0().mx_auto().size(px(40.0)))
-            .when(!selected, |row| row.hover(|s| s.bg(rgb(p.hover_bg))))
+            .when(collapsed, |row| row.justify_center().px_0().mx_auto().w(px(40.0)).h(px(38.0)))
             .on_click(cx.listener(move |this, _, window, cx| this.select(item, window, cx)))
+            .when(collapsed, |row| row.tooltip(move |_, cx| cx.new(|_| RowLabel(item.label().into())).into()))
+            .when(item != NavItem::Settings, |row| {
+                row.on_drag(DragSection(item, ix), |drag, _, _, cx| {
+                    let name = drag.0.label();
+                    cx.new(|_| RowLabel(name.into()))
+                })
+                .drag_over::<DragSection>(move |style, drag, _, _| drop_line(style, drag.1, ix))
+                .on_drop(cx.listener(move |this, drag: &DragSection, _, cx| {
+                    this.nav.move_section(drag.0, item);
+                    cx.notify();
+                }))
+            })
             .child(
                 svg()
                     .path(icon_path(item))
-                    .size(px(if collapsed { 24.0 } else { 16.0 }))
+                    .size(px(if collapsed { RAIL_ICON } else { ROW_ICON }))
                     .flex_none()
                     .text_color(rgb(icon_colour)),
             )
             .when(!collapsed, |row| {
-                row.child(div().flex_1().text_size(px(13.0)).child(item.label()))
+                row.child(div().flex_1().min_w_0().truncate().text_size(px(13.0)).child(item.label()))
                     .when_some(badge, |row, count| {
                         row.child(
                             div()
                                 .px_1p5()
                                 .rounded_full()
-                                .bg(rgb(p.field_bg))
+                                .bg(ui::hover_fill())
                                 .text_size(px(11.0))
                                 .text_color(rgb(p.muted))
                                 .child(count.to_string()),
@@ -435,9 +687,9 @@ impl MainView {
     }
 
     /// The row of one pet where Chat is: its face, its name and, on the right, whether it is answering or needs the person.
-    fn pet_row(&self, row: &PetRow, ix: usize, cx: &mut Context<Self>) -> impl IntoElement {
+    fn pet_row(&self, row: &PetRow, ix: usize, chat_slot: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();
-        let collapsed = self.nav.collapsed();
+        let collapsed = self.shows_rail();
         let state = self.state.read(cx);
         let selected = self.nav.selected() == NavItem::Chat && self.nav.pet() == Some(row.id.as_str()) && self.nav.screen() != Screen::Onboarding;
         let status = state.pets.row_state(&row.id);
@@ -478,10 +730,19 @@ impl MainView {
             .bg(fill)
             .text_color(rgb(p.text))
             .cursor_pointer()
-            .when(collapsed, |row| row.justify_center().px_0().mx_auto().size(px(40.0)))
-            .when(!selected, |row| row.hover(|s| s.bg(rgb(p.hover_bg))))
+            .when(collapsed, |row| row.justify_center().px_0().mx_auto().w(px(40.0)).h(px(38.0)))
             .tooltip(ui::tooltip(name.clone()))
             .on_click(cx.listener(move |this, _, window, cx| this.select_pet(&id, window, cx)))
+            // A pet row is Chat's place in the sidebar: dragging it moves Chat, and a drop on it is a drop on Chat.
+            .on_drag(DragSection(NavItem::Chat, chat_slot), |drag, _, _, cx| {
+                let name = drag.0.label();
+                cx.new(|_| RowLabel(name.into()))
+            })
+            .drag_over::<DragSection>(move |style, drag, _, _| drop_line(style, drag.1, chat_slot))
+            .on_drop(cx.listener(move |this, drag: &DragSection, _, cx| {
+                this.nav.move_section(drag.0, NavItem::Chat);
+                cx.notify();
+            }))
             .child(face)
             .when(!collapsed, |r| {
                 r.child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.0)).child(name))
@@ -507,22 +768,25 @@ impl MainView {
     /// The row of one dashboard: its own icon in its own colour, its title and the count it shows.
     fn dashboard_row(&self, item: crate::dashboards_view::SidebarItem, ix: usize, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();
-        let collapsed = self.nav.collapsed();
+        let collapsed = self.shows_rail();
         let selected = self.nav.selected() == NavItem::Dashboards && self.screens.dashboards.read(cx).open_id() == Some(item.id.as_str());
         let light = ui::mode() == Mode::Light;
         let fill = if !selected {
             gpui::rgba(0x00000000)
         } else if collapsed {
-            gpui::rgba((item.color << 8) | 0x40)
+            gpui::rgba((item.color << 8) | 0x47)
         } else if light {
             gpui::rgba(0x00000018)
         } else {
             gpui::rgba(0xffffff26)
         };
         let id = item.id.clone();
-        let full_title = gpui::SharedString::from(item.title.clone());
+        let (menu_id, drop_id) = (id.clone(), id.clone());
+        let title = SharedString::from(item.title.clone());
+        let tip = title.clone();
+        let full_title = title.clone();
         div()
-            .id(("nav", ix))
+            .id(gpui::ElementId::from(SharedString::from(format!("dashboard-{id}"))))
             .relative()
             .flex()
             .items_center()
@@ -533,19 +797,34 @@ impl MainView {
             .bg(fill)
             .text_color(rgb(p.text))
             .cursor_pointer()
-            .when(collapsed, |row| row.justify_center().px_0().mx_auto().size(px(40.0)))
-            .when(!selected, |row| row.hover(|s| s.bg(rgb(p.hover_bg))))
+            .when(collapsed, |row| row.justify_center().px_0().mx_auto().w(px(40.0)).h(px(38.0)))
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, _, cx| {
+                    this.menu = Some((event.position, SidebarMenu::Dashboard(menu_id.clone())));
+                    cx.stop_propagation();
+                    cx.notify();
+                }),
+            )
+            .when(collapsed, |row| row.tooltip(move |_, cx| cx.new(|_| RowLabel(tip.clone())).into()))
             .when(!collapsed, |row| row.tooltip(ui::tooltip(full_title)))
+            .on_drag(DragDashboard(id.clone(), ix), move |_, _, _, cx| cx.new(|_| RowLabel(title.clone())))
+            .drag_over::<DragDashboard>(move |style, drag, _, _| drop_line(style, drag.1, ix))
+            .on_drop(cx.listener(move |this, drag: &DragDashboard, _, cx| {
+                let shown = this.dashboards(cx).into_iter().map(|d| d.id).collect();
+                this.nav.move_dashboard(shown, &drag.0, &drop_id);
+                cx.notify();
+            }))
             .on_click(cx.listener(move |this, _, window, cx| this.select_dashboard(&id, window, cx)))
-            .child(svg().path(item.icon).size(px(if collapsed { 24.0 } else { 16.0 })).flex_none().text_color(rgb(item.color)))
+            .child(svg().path(item.icon).size(px(if collapsed { RAIL_ICON } else { ROW_ICON })).flex_none().text_color(rgb(item.color)))
             .when(!collapsed, |row| {
                 row.child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.0)).child(gpui::SharedString::from(item.title.clone())))
-                    .when_some(item.count, |row, count| {
-                        row.child(div().flex_none().px_1p5().rounded_full().bg(rgb(p.field_bg)).text_size(px(11.0)).text_color(rgb(p.muted)).child(count.to_string()))
+                    .when_some(dashboard_badge(item.count), |row, count| {
+                        row.child(div().flex_none().px_1p5().rounded_full().bg(ui::hover_fill()).text_size(px(11.0)).text_color(rgb(p.muted)).child(count.to_string()))
                     })
             })
             .when(collapsed, |row| {
-                row.when_some(item.count, |row, count| {
+                row.when_some(dashboard_badge(item.count), |row, count| {
                     row.child(
                         div()
                             .absolute()
@@ -568,22 +847,33 @@ impl MainView {
             })
     }
 
+    /// The dashboards in the order the person gave them.
+    fn dashboards(&self, cx: &gpui::App) -> Vec<crate::dashboards_view::SidebarItem> {
+        self.nav.arrange_dashboards(&self.screens.dashboards.read(cx).sidebar_items(), |d| d.id.clone())
+    }
+
     fn sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = ui::palette();
-        let collapsed = self.nav.collapsed();
+        let collapsed = self.shows_rail();
         let column = div()
-            .w(px(if collapsed { COLLAPSED_WIDTH } else { EXPANDED_WIDTH }))
+            .w(px(self.sidebar_width()))
             .h_full()
             .flex_none()
             .flex()
             .flex_col()
             .gap_1()
             .px_2p5()
-            .pt_4()
+            .pt(px(if cfg!(target_os = "macos") { ui::HEADER_HEIGHT } else { 16.0 }))
             .pb_3()
             .bg(gpui::rgba(backdrop::veil(ui::mode())))
             .border_r_1()
-            .border_color(ui::divider());
+            .border_color(ui::divider())
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(|this, event: &MouseDownEvent, _, cx| {
+                    this.menu = Some((event.position, SidebarMenu::Sections));
+                    cx.notify();
+                }),
+            );
         // The items scroll when the window is too short for them, and Settings stays at the bottom.
         let mut items = div()
             .id("nav-items")
@@ -594,20 +884,20 @@ impl MainView {
             .flex_col()
             .gap_1();
         let journal = self.state.read(cx).chrome.journal_on;
-        let list = NavItem::items(journal);
+        let list = self.nav.visible(journal);
         // With two or more pets on, each pet has a row where Chat is.
         let pet_rows = self.state.read(cx).pets.rows();
-        for (ix, item) in list.iter().enumerate() {
-            if *item == NavItem::Chat && !pet_rows.is_empty() {
-                for (n, row) in pet_rows.iter().enumerate() {
-                    items = items.child(self.pet_row(row, PET_ROW_BASE + n, cx));
-                }
-            } else {
-                items = items.child(self.item_row(*item, ix, cx));
-            }
+        for (slot, row) in sidebar_rows(&list, pet_rows.len()) {
+            items = match row {
+                SidebarRow::Pet(n) => items.child(self.pet_row(&pet_rows[n], PET_ROW_BASE + n, slot, cx)),
+                SidebarRow::Item(item) => items.child(self.item_row(item, slot, cx)),
+            };
         }
         // Each dashboard has its own item after the fixed ones.
-        let dashboards = self.screens.dashboards.read(cx).sidebar_items();
+        let dashboards = self.dashboards(cx);
+        if collapsed && !dashboards.is_empty() {
+            items = items.child(div().flex_none().mx_auto().my_1().w(px(28.0)).h(px(1.0)).bg(ui::divider()));
+        }
         for (i, item) in dashboards.into_iter().enumerate() {
             items = items.child(self.dashboard_row(item, list.len() + 1 + i, cx));
         }
@@ -617,21 +907,18 @@ impl MainView {
             .items_center()
             .gap_1()
             .when(collapsed, |f| f.flex_col().items_center())
-            .child(div().when(!collapsed, |d| d.flex_1()).child(self.item_row(NavItem::Settings, list.len(), cx)))
-            .child(
-                div()
-                    .id("collapse-button")
-                    .p_1p5()
-                    .rounded_md()
-                    .cursor_pointer()
-                    .hover(|s| s.bg(rgb(p.hover_bg)))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.nav.toggle_collapsed();
-                        cx.notify();
-                    }))
-                    .child(svg().path("icons/sidebar.svg").size(px(16.0)).text_color(rgb(p.muted))),
-            );
+            .child(div().when(!collapsed, |d| d.flex_1()).child(self.item_row(NavItem::Settings, list.len(), cx)));
         column.child(items).child(footer)
+    }
+}
+
+/// The line that shows where a dragged row lands: under the target when it comes from above, over it when it comes from below.
+fn drop_line(style: gpui::StyleRefinement, from: usize, to: usize) -> gpui::StyleRefinement {
+    let accent = rgb(ui::palette().accent);
+    match from.cmp(&to) {
+        std::cmp::Ordering::Less => style.border_b_2().border_color(accent),
+        std::cmp::Ordering::Greater => style.border_t_2().border_color(accent),
+        std::cmp::Ordering::Equal => style,
     }
 }
 
@@ -644,12 +931,46 @@ impl Render for MainView {
         );
         ui::set_mode(self.state.read(cx).theme.resolve(system_is_light));
         let background = self.state.read(cx).chrome.background.clone();
+        ui::set_content_width(f32::from(window.viewport_size().width) - self.sidebar_width());
         let root = div()
+            .id("main")
+            .on_action(cx.listener(|_, _: &crate::app_menu::CloseWindow, window, _| window.remove_window()))
+            .on_action(cx.listener(|_, _: &crate::app_menu::Minimize, window, _| window.minimize_window()))
+            .on_action(cx.listener(|this, _: &crate::app_menu::OpenSettings, window, cx| this.select(NavItem::Settings, window, cx)))
+            .on_action(cx.listener(|this, _: &crate::app_menu::ToggleSidebar, _, cx| {
+                this.nav.toggle_collapsed();
+                cx.notify();
+            }))
             .relative()
             .size_full()
             .flex()
             .bg(rgb(ui::palette().content_bg))
             .text_color(rgb(ui::palette().text))
+            // On the Mac the header is the title bar: a drag from it moves the window and a double click zooms it.
+            .when(cfg!(target_os = "macos"), |root| {
+                // A press in a text field, or on a control that claimed it, is not a press on the title bar. The pages' own focus
+                // handling prevents the default on every press, so that cannot be used to tell them apart.
+                root.capture_any_mouse_down(|_, _, _| crate::text_input::PRESSED_IN_FIELD.set(false)).on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, event: &MouseDownEvent, window, _| {
+                        match header_press(f32::from(event.position.y), event.click_count, crate::text_input::PRESSED_IN_FIELD.get()) {
+                            HeaderPress::Ignore => {}
+                            HeaderPress::DoubleClick => window.titlebar_double_click(),
+                            HeaderPress::Start => this.header_press = Some(event.position),
+                        }
+                    }),
+                )
+                .on_mouse_up(MouseButton::Left, cx.listener(|this, _, _, _| this.header_press = None))
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, window, _| {
+                    let Some(start) = this.header_press else { return };
+                    if event.pressed_button != Some(MouseButton::Left) {
+                        this.header_press = None;
+                    } else if header_drag_started(start, event.position) {
+                        this.header_press = None;
+                        window.start_window_move();
+                    }
+                }))
+            })
             .child(backdrop::backdrop(&background, ui::mode()));
         let screen = self.nav.screen();
         if screen == Screen::Onboarding {
@@ -673,5 +994,77 @@ impl Render for MainView {
         };
         root.child(self.sidebar(cx))
             .child(div().flex_1().h_full().min_w(px(0.0)).child(content))
+            .child(self.resize_handle(cx))
+            .children(self.sidebar_menu(cx))
+    }
+}
+
+#[cfg(test)]
+mod badge_tests {
+    use super::dashboard_badge;
+
+    #[test]
+    fn a_dashboard_with_a_count_of_zero_shows_no_badge() {
+        assert_eq!(dashboard_badge(None), None);
+        assert_eq!(dashboard_badge(Some(0)), None);
+        assert_eq!(dashboard_badge(Some(2)), Some(2));
+    }
+}
+
+#[cfg(test)]
+mod header_tests {
+    use super::*;
+
+    #[test]
+    fn a_press_in_the_header_starts_a_move_and_a_double_click_zooms() {
+        let top = ui::HEADER_HEIGHT;
+        assert_eq!(header_press(10.0, 1, false), HeaderPress::Start);
+        assert_eq!(header_press(top, 1, false), HeaderPress::Start);
+        assert_eq!(header_press(10.0, 2, false), HeaderPress::DoubleClick);
+        assert_eq!(header_press(top + 1.0, 1, false), HeaderPress::Ignore, "under the header");
+        assert_eq!(header_press(top + 1.0, 2, false), HeaderPress::Ignore);
+        assert_eq!(header_press(10.0, 1, true), HeaderPress::Ignore, "a field took the press");
+        assert_eq!(header_press(10.0, 2, true), HeaderPress::Ignore);
+    }
+
+    #[test]
+    fn a_drag_of_more_than_three_points_moves_the_window() {
+        let at = |x: f32, y: f32| gpui::point(px(x), px(y));
+        assert!(!header_drag_started(at(100.0, 20.0), at(100.0, 20.0)));
+        assert!(!header_drag_started(at(100.0, 20.0), at(102.0, 22.0)), "under 3 points is still a click");
+        assert!(!header_drag_started(at(100.0, 20.0), at(103.0, 20.0)), "exactly 3 points is not enough");
+        assert!(header_drag_started(at(100.0, 20.0), at(103.5, 20.0)));
+        assert!(header_drag_started(at(100.0, 20.0), at(100.0, 15.0)), "any direction");
+    }
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::*;
+    use gpui::{point, Modifiers, TestAppContext, VisualTestContext};
+
+    #[gpui::test]
+    fn a_second_right_click_on_the_sidebar_closes_its_menu(cx: &mut TestAppContext) {
+        let (commands, _unused) = std::sync::mpsc::channel();
+        let state = cx.new(|_| AppState::new(commands));
+        let window = cx.add_window(|window, cx| MainView::new(state.clone(), Nav::in_memory(false, false), window, cx));
+        let mut vcx = VisualTestContext::from_window(window.into(), cx);
+        let open = |vcx: &mut VisualTestContext| window.update(vcx, |v, _, _| v.menu.is_some()).unwrap();
+        // The menu opens at the pointer, so the second click is elsewhere on the sidebar, outside the menu.
+        let right = |vcx: &mut VisualTestContext, spot| {
+            vcx.simulate_mouse_down(spot, MouseButton::Right, Modifiers::none());
+            vcx.simulate_mouse_up(spot, MouseButton::Right, Modifiers::none());
+        };
+        let (first, second) = (point(px(80.0), px(500.0)), point(px(80.0), px(120.0)));
+        assert!(!open(&mut vcx));
+        right(&mut vcx, first);
+        assert!(open(&mut vcx), "a right click on the sidebar opens the list of sections");
+        right(&mut vcx, second);
+        assert!(!open(&mut vcx), "a second right click closes it and does not open it again");
+        right(&mut vcx, first);
+        assert!(open(&mut vcx));
+        vcx.simulate_mouse_down(point(px(600.0), px(300.0)), MouseButton::Left, Modifiers::none());
+        vcx.simulate_mouse_up(point(px(600.0), px(300.0)), MouseButton::Left, Modifiers::none());
+        assert!(!open(&mut vcx), "a click outside closes it");
     }
 }

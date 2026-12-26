@@ -69,7 +69,7 @@ impl Render for ActionsView {
                     .rounded_lg()
                     .bg(gpui::rgba((p.field_bg << 8) | 0x99))
                     .cursor_pointer()
-                    .hover(|s| s.bg(rgb(p.field_hover)))
+                    .hover(|s| s.bg(crate::ui::field_hover_fill()))
                     .on_click(cx.listener(move |this, _, _, cx| this.perform(name, cx)))
                     .child(svg().path(*icon).size(px(24.0)).text_color(rgb(p.accent)))
                     .child(
@@ -101,7 +101,7 @@ impl Render for ActionsView {
                     .id("actions-body")
                     .flex_1()
                     .overflow_y_scroll()
-                    .p_4()
+                    .py_4().px(ui::gutter(16.0))
                     .flex()
                     .flex_col()
                     .gap_2()
