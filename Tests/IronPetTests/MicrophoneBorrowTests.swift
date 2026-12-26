@@ -97,7 +97,11 @@ private final class SharedMic: ConversationListening, SampleObservable {
     private var observer: (@Sendable ([Int16], Float) -> Void)?
     var hasObserver: Bool { observer != nil }
 
-    func start() async throws { startCount += 1; isOpen = true }
+    var failStart = false
+    func start() async throws {
+        if failStart { throw VoiceError.noInput }
+        startCount += 1; isOpen = true
+    }
     func stop() { isOpen = false }
     func cutNow() {}
     func observeSamples(_ observer: (@Sendable ([Int16], Float) -> Void)?) { self.observer = observer }
@@ -208,6 +212,47 @@ final class WakeMicBorrowTests: XCTestCase {
         second.giveBack()
         await eventually("off") { self.listener.status == .off }
         XCTAssertFalse(mics.last!.isOpen)
+    }
+
+    func testTheMicClosesWhileTheScreenIsAsleepAndOpensWhenItWakes() async {
+        quiet = "the screen is asleep"
+        listener.checkQuietNow()
+        XCTAssertEqual(listener.status, .paused("the screen is asleep"))
+        XCTAssertFalse(mics[0].isOpen)
+        quiet = nil
+        await eventually("waiting again") { self.listener.status == .waiting }
+        XCTAssertEqual(mics.count, 2)
+        XCTAssertTrue(mics[1].isOpen)
+    }
+
+    func testALentMicSurvivesTheScreenSleepingUntilItIsGivenBack() async {
+        let (loan, _) = borrow()
+        quiet = "the screen is asleep"
+        listener.checkQuietNow()
+        XCTAssertEqual(listener.status, .waiting)
+        XCTAssertTrue(mics[0].isOpen)
+        loan.giveBack()
+        await eventually("paused") { self.listener.status == .paused("the screen is asleep") }
+        XCTAssertFalse(mics[0].isOpen)
+    }
+
+    func testAReopenAfterWakeThatFailsOnceSucceedsOnRetry() async {
+        quiet = "the screen is asleep"
+        listener.checkQuietNow()
+        let base = mics.count
+        var failNext = true
+        listener.makeMic = { [unowned self] in
+            let mic = SharedMic()
+            mic.failStart = failNext
+            failNext = false
+            mics.append(mic)
+            return mic
+        }
+        quiet = nil
+        await eventually("unavailable") { if case .unavailable = self.listener.status { return true } else { return false } }
+        listener.retry()
+        await eventually("waiting") { self.listener.status == .waiting }
+        XCTAssertEqual(mics.count, base + 2)
     }
 
     func testAFailureOfTheWakeMicGoesToTheBorrowerAndThenTheListener() async {

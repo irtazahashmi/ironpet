@@ -31,6 +31,10 @@ final class WakeWordController {
     private var voiceNotes: [WeakVoice] = []
     private struct WeakVoice { weak var controller: VoiceController? }
     private var inputWatcher: DefaultInputWatcher?
+    private var displayObservers: [NSObjectProtocol] = []
+    /// True between `screensDidSleepNotification` and `screensDidWakeNotification`. Core Audio holds a sleep assertion for as long as
+    /// the microphone runs, so the microphone closes while the displays sleep and idle system sleep can happen.
+    private(set) var displaysAsleep = false
 
     private init() {}
 
@@ -41,7 +45,12 @@ final class WakeWordController {
         listener.desktopName = { ConfigStore.shared.config.desktopWakeName }
         listener.microphoneAllowed = { await VoiceController.microphoneAllowed() }
         listener.makeMic = { Self.makeWakeMic() }
-        listener.quietReason = { Self.screenLocked() ? "a locked screen" : quietReason() }
+        listener.quietReason = { [weak self] in
+            if Self.screenLocked() { return "a locked screen" }
+            if self?.displaysAsleep == true { return Self.displayAsleepReason }
+            return quietReason()
+        }
+        watchDisplaySleep()
         listener.unavailableReason = { Self.speechModelProblem() }
         // Desktop mode holds the microphone too, so a Settings toggle of the wake phrase while it is on must not open a second one.
         listener.conversationActive = { [weak spoken, weak self] in
@@ -115,6 +124,25 @@ final class WakeWordController {
             }
         }
         return mic
+    }
+
+    static let displayAsleepReason = "the screen is asleep"
+
+    /// Follows the displays. Both notifications check the listener at once, so the microphone closes and opens without waiting for
+    /// the next quiet check.
+    private func watchDisplaySleep() {
+        guard displayObservers.isEmpty else { return }
+        let center = NSWorkspace.shared.notificationCenter
+        for (name, asleep) in [(NSWorkspace.screensDidSleepNotification, true), (NSWorkspace.screensDidWakeNotification, false)] {
+            displayObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.setDisplaysAsleep(asleep) }
+            })
+        }
+    }
+
+    func setDisplaysAsleep(_ asleep: Bool) {
+        displaysAsleep = asleep
+        listener.checkQuietNow()
     }
 
     /// Levels as dB, so the log reads like the room: the level scale has -50 dB at 0 and 0 dB at 1.
