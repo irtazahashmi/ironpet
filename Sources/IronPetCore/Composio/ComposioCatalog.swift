@@ -26,6 +26,9 @@ package struct ComposioCatalog: Sendable {
         }
     }
 
+    /// How an app connects. `direct` is the app's own MCP server at `Entry.url`, with a browser sign-in. `composio` goes through Composio.
+    package enum Route: String, Codable, Sendable { case direct, composio }
+
     package struct Entry: Codable, Equatable, Identifiable, Sendable {
         package var slug: String
         package var name: String
@@ -33,10 +36,32 @@ package struct ComposioCatalog: Sendable {
         package var description: String?
         package var category: String?
         package var order: Int?
+        /// `composio` unless the catalogue names a direct server.
+        package var route: Route = .composio
+        /// The MCP endpoint of a direct app.
+        package var url: URL?
         package var id: String { slug }
         package var isPicked: Bool { order != nil }
 
-        private enum CodingKeys: String, CodingKey { case slug, name, signIn = "sign_in", description, category, order }
+        private enum CodingKeys: String, CodingKey { case slug, name, signIn = "sign_in", description, category, order, route, url }
+
+        package init(from decoder: Decoder) throws {
+            let values = try decoder.container(keyedBy: CodingKeys.self)
+            slug = try values.decode(String.self, forKey: .slug)
+            name = try values.decode(String.self, forKey: .name)
+            signIn = try values.decode(SignIn.self, forKey: .signIn)
+            description = try values.decodeIfPresent(String.self, forKey: .description)
+            category = try values.decodeIfPresent(String.self, forKey: .category)
+            order = try values.decodeIfPresent(Int.self, forKey: .order)
+            route = try values.decodeIfPresent(Route.self, forKey: .route) ?? .composio
+            url = try values.decodeIfPresent(URL.self, forKey: .url)
+        }
+
+        package init(slug: String, name: String, signIn: SignIn, description: String? = nil, category: String? = nil, order: Int? = nil,
+                     route: Route = .composio, url: URL? = nil) {
+            self.slug = slug; self.name = name; self.signIn = signIn; self.description = description; self.category = category
+            self.order = order; self.route = route; self.url = url
+        }
     }
 
     /// The most results a search returns.
