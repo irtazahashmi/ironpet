@@ -139,6 +139,10 @@ A dashboard is JavaScript that Ghost writes into `~/.ironpet/dashboards/<id>/mai
 - **The phone.** It receives the finished view and the list of capabilities, and can change an icon or colour. No remote route approves a capability, and the phone never runs a script.
 - **Automations.** A script automation's `dashboard` action writes to a dashboard's storage only, and fails if the dashboard is gone.
 
+## Chat widgets run an agent's script without capabilities
+
+The agent's `chat_widget_show` tool saves a script, its data and a text version on a chat message, in the thread file under `~/.ironpet`. The Mac runs the script in the dashboards engine with no capabilities: it cannot run commands, use the network, read or change ironpet data, or draw terminal, web, sheet or secure-field nodes or an image from a URL or path. Only `ironpet.prompt` (sends text as the person's message) and `ironpet.open` (a link the client opens) work. Paired phones and the desktop app receive the drawn tree, never the script or its data, and send clicks back to the Mac, which runs the handler. Limits: script 32 KiB, data 32 KiB, state 16 KiB, tree 64 KiB, 400 nodes, depth 16, 2 s per run, 5 widgets per turn. Automation, job and review sessions cannot show widgets.
+
 ## Screen capture reads other apps and stores their text
 
 Screen capture is off by default. Turning it on in Settings asks macOS for Accessibility access. Screen Recording is asked for only when you also turn on the screenshot fallback.

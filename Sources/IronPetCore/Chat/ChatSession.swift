@@ -24,8 +24,10 @@ package final class ChatSession {
             metaSent: Bool? = nil,
             sender: ChatSender? = nil,
             run: ToolRun? = nil,
-            handover: ChatHandover? = nil
+            handover: ChatHandover? = nil,
+            widget: ChatWidget? = nil
         ) {
+            self.widget = widget
             self.handover = handover
             self.sender = sender
             self.run = run
@@ -68,6 +70,9 @@ package final class ChatSession {
         package var selection: FrontSelection?
         /// Set when the desktop helper heard this user message and handed it over. The text is still the user's words.
         package var handover: ChatHandover?
+        /// The widget an `assistant` message carries, drawn under its text. The text is the version a client without widget support shows.
+        /// A saved value this build cannot read is no widget.
+        @LenientChatWidget package var widget: ChatWidget? = nil
         /// The bubble says "From the desktop helper".
         package var isFromHelper: Bool { handover != nil }
         /// The name of the model that answered the turn this message started, set only when it was not the chat model, which is the
@@ -624,6 +629,8 @@ package final class ChatSession {
     /// The reply that was still streaming when a steered message landed below it. Further text of the same turn extends it, so the
     /// reply stays in one bubble above that message. A tool step or a new turn clears it. It stays after the turn ends so the turn's answer can still be found, and text only joins it while a turn runs.
     private var splitReply: UUID?
+    /// How many widgets the running turn showed. A turn may show `ChatWidgetRuntime.maxWidgetsPerTurn`.
+    private var widgetsThisTurn = 0
     /// Decisions made during the current run, so a repeated identical check isn't asked twice.
     /// Reads replies aloud. The Mac passes its speech player; without one nothing is spoken.
     package let speech: SpeechOutput
@@ -718,6 +725,32 @@ package final class ChatSession {
     }
 
     package func removeItem(_ id: UUID) { items.removeAll { $0.id == id } }
+
+    /// Adds an assistant message that carries `widget`, with `text` as its text version. Only while a turn runs: the widget belongs to
+    /// the answer being written. Text the agent streams afterwards opens a new message. Returns the new message's id, or the reason
+    /// the agent can act on.
+    package func showWidget(text: String, widget: ChatWidget) -> Result<UUID, ChatWidgetRuntime.Failure> {
+        guard isRunning else { return .failure(.init("chat_widget_show works only while you answer in the chat")) }
+        guard widgetsThisTurn < ChatWidgetRuntime.maxWidgetsPerTurn else {
+            return .failure(.init("a turn may show at most \(ChatWidgetRuntime.maxWidgetsPerTurn) widgets"))
+        }
+        widgetsThisTurn += 1
+        let item = Item(kind: .assistant(text), widget: widget)
+        splitReply = nil
+        backgroundReply = nil
+        items.append(item)
+        saveThread()
+        return .success(item.id)
+    }
+
+    /// Replaces the widget of a message this chat holds, after a click. False when the chat does not hold the message.
+    @discardableResult
+    package func updateWidget(_ id: UUID, to widget: ChatWidget) -> Bool {
+        guard let index = items.firstIndex(where: { $0.id == id && $0.widget != nil }) else { return false }
+        items[index].widget = widget
+        saveThread(immediately: true)
+        return true
+    }
 
     /// The item with this id: one the chat holds, or a saved one before them, read from the store.
     package func item(_ id: UUID) -> Item? {
@@ -1141,7 +1174,7 @@ package final class ChatSession {
         thread.previousSessions = previousSessions.isEmpty ? nil : previousSessions
         thread.handoff = pendingHandoff
         // The reply still streaming is logged once, with its final text, by the save at the end of the turn.
-        if isRunning, let last = items.last, case .assistant = last.kind { thread.streaming = last.id }
+        if isRunning, let last = items.last, case .assistant = last.kind, last.widget == nil { thread.streaming = last.id }
         if immediately { threadSaver.scheduleNow(thread) } else { threadSaver.schedule(thread) }
         var summary = thread
         summary.items = []
@@ -1287,6 +1320,7 @@ package final class ChatSession {
         let origin = client?.client ?? (automation != nil ? Self.automationOrigin : spoken ? Self.voiceOrigin : nil)
         let sender = client?.sender
         splitReply = nil
+        widgetsThisTurn = 0
         let spokenTurn = !silent && automation == nil && (spoken || readAloudBySender || voiceInput)
         let modelForTurn = turnModel(spoken: spokenTurn)
         if !silent {
@@ -2232,11 +2266,12 @@ package final class ChatSession {
         switch event {
         case .assistant(let text):
             if isRunning, activity != "Writing" { activity = "Writing" }
-            if case .assistant(let previous) = items.last?.kind, isRunning || items.last?.id == backgroundReply {
+            // Text after a widget opens a new message: the widget's message keeps its text version.
+            if case .assistant(let previous) = items.last?.kind, items.last?.widget == nil, isRunning || items.last?.id == backgroundReply {
                 onlyLastItemEdited = true
                 items[items.count - 1].kind = .assistant(previous + text)
             } else if isRunning, let id = splitReply, let index = items.firstIndex(where: { $0.id == id }),
-                      case .assistant(let previous) = items[index].kind, !Self.endsSentence(previous) {
+                      items[index].widget == nil, case .assistant(let previous) = items[index].kind, !Self.endsSentence(previous) {
                 items[index].kind = .assistant(previous + text)
             } else {
                 let item = Item(kind: .assistant(text))

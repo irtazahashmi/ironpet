@@ -490,6 +490,17 @@ package struct RemoteChat {
         return try await Self.image(of: found)
     }
 
+    /// A click on the widget of the message `item` in the session `id` (`POST /v1/chat/threads/:id/items/:item/widget/click`). The body
+    /// is `{handler, value?, revision}`. A prompt the widget sends goes into the session as this device's message. The chat must be made
+    /// with `init(thread:)`.
+    package func widgetClick(thread id: String, item: String, _ body: [String: Any]) async throws -> [String: Any] {
+        guard let uuid = UUID(uuidString: item) else { throw Self.unknownMessage }
+        guard let handler = body["handler"] as? String, !handler.isEmpty else { throw RemoteFailure.invalid("handler is required") }
+        guard let revision = (body["revision"] as? Int) ?? (body["revision"] as? Double).flatMap({ Int(exactly: $0) }) else { throw RemoteFailure.invalid("revision is required") }
+        let result = try await chat.widgetClick(thread: id, item: uuid, handler: handler, value: body["value"] as? String, revision: revision, origin: origin)
+        return RemoteWire.object(result.wire)
+    }
+
     /// The quote of a user or assistant message, as the Mac builds it. A tool step, a screenshot or an error cannot be replied to.
     private func replyTo(_ id: UUID, selection: String?) async throws -> ChatReply {
         let item: ChatItem
@@ -638,7 +649,8 @@ package struct RemoteChat {
     package nonisolated static func inlineJSON(_ item: ChatItem) -> [String: Any]? {
         switch item.kind {
         case .user(let text), .assistant(let text), .error(let text), .tool(let text, _), .notice(let text):
-            guard text.utf8.count <= maxInlineTextBytes else { return nil }
+            // A widget's view can be 64 KiB: the phone reads that message itself.
+            guard text.utf8.count <= maxInlineTextBytes, item.widget == nil else { return nil }
             return json(item)
         case .screenshot, .form: return nil
         }
@@ -655,7 +667,11 @@ package struct RemoteChat {
         if let selection = item.selection { object["selection"] = json(selection) }
         switch item.kind {
         case .user(let text): object["kind"] = "user"; object["text"] = text
-        case .assistant(let text): object["kind"] = "assistant"; object["text"] = text
+        case .assistant(let text):
+            object["kind"] = "assistant"
+            object["text"] = text
+            // A client that does not know the key shows the text.
+            if let widget = item.widget { object["widget"] = RemoteWire.object(widget.wire) }
         case .error(let text): object["kind"] = "error"; object["text"] = text
         case .tool(let text, let ok):
             object["kind"] = "tool"

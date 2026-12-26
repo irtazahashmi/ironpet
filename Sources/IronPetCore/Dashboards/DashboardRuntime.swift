@@ -47,6 +47,13 @@ package enum DashboardRuntime {
     package static let minTimerMilliseconds = 1000
     package static let maxTimers = 50
 
+    /// What a script may reach. A dashboard has what the user approved. A chat widget, the script an agent attaches to a chat message,
+    /// has no capability at all: it draws data, keeps its own state and can ask for a prompt or a link. The profile only removes things.
+    package enum Profile: Equatable {
+        case dashboard
+        case chatWidget
+    }
+
     package struct Failure: Error, LocalizedError, Equatable {
         package init(message: String) { self.message = message }
         package let message: String
@@ -155,21 +162,21 @@ package enum DashboardRuntime {
 
     /// Builds the view from `data`. `allowed` is the set of capability tokens the user approved.
     package static func render(script: String, data: [String: Any], allowed: Set<String>, host: Host,
-                               deadline: TimeInterval = renderDeadline) async throws -> Rendered {
-        try await onScriptThread { try renderBlocking(script: script, data: data, allowed: allowed, host: host, deadline: deadline) }
+                               deadline: TimeInterval = renderDeadline, profile: Profile = .dashboard) async throws -> Rendered {
+        try await onScriptThread { try renderBlocking(script: script, data: data, allowed: allowed, host: host, deadline: deadline, profile: profile) }
     }
 
     /// Builds the view again, then runs the handler `handler` the view named, and returns what it asked for.
     package static func click(script: String, data: [String: Any], allowed: Set<String>, host: Host, handler: String, value: String? = nil,
-                              secret: String? = nil, deadline: TimeInterval = clickDeadline) async throws -> Clicked {
-        try await onScriptThread { try clickBlocking(script: script, data: data, allowed: allowed, host: host, handler: handler, value: value, secret: secret, deadline: deadline) }
+                              secret: String? = nil, deadline: TimeInterval = clickDeadline, profile: Profile = .dashboard) async throws -> Clicked {
+        try await onScriptThread { try clickBlocking(script: script, data: data, allowed: allowed, host: host, handler: handler, value: value, secret: secret, deadline: deadline, profile: profile) }
     }
 
     /// Checks that the script parses and has a default export with a `view`. Nothing else runs.
-    package static func check(_ script: String) -> String? {
+    package static func check(_ script: String, profile: Profile = .dashboard) -> String? {
         do {
             return try onScriptStackSync {
-                let sandbox = try Sandbox(script: script, data: [:], allowed: [], host: Host(), deadline: 2, effectsEnabled: false)
+                let sandbox = try Sandbox(script: script, data: [:], allowed: [], host: Host(), deadline: 2, effectsEnabled: false, profile: profile)
                 _ = sandbox
                 return nil as String?
             }
@@ -185,8 +192,9 @@ package enum DashboardRuntime {
         }) ?? false
     }
 
-    package static func renderBlocking(script: String, data: [String: Any], allowed: Set<String>, host: Host, deadline: TimeInterval) throws -> Rendered {
-        let sandbox = try Sandbox(script: script, data: data, allowed: allowed, host: host, deadline: deadline, effectsEnabled: false)
+    package static func renderBlocking(script: String, data: [String: Any], allowed: Set<String>, host: Host, deadline: TimeInterval,
+                                       profile: Profile = .dashboard) throws -> Rendered {
+        let sandbox = try Sandbox(script: script, data: data, allowed: allowed, host: host, deadline: deadline, effectsEnabled: false, profile: profile)
         let text = try sandbox.evaluate("__render()")
         return try decodeRendered(text, logs: sandbox.logs, allowed: allowed)
     }
@@ -217,9 +225,10 @@ package enum DashboardRuntime {
         }
     }
 
-    package static func clickBlocking(script: String, data: [String: Any], allowed: Set<String>, host: Host, handler: String, value: String? = nil, secret: String? = nil, deadline: TimeInterval) throws -> Clicked {
+    package static func clickBlocking(script: String, data: [String: Any], allowed: Set<String>, host: Host, handler: String, value: String? = nil, secret: String? = nil, deadline: TimeInterval,
+                                      profile: Profile = .dashboard) throws -> Clicked {
         // The view runs first, as it does for a render, with no effects and no inbox changes. Only the handler may act.
-        let sandbox = try Sandbox(script: script, data: data, allowed: allowed, host: host, deadline: deadline, effectsEnabled: false)
+        let sandbox = try Sandbox(script: script, data: data, allowed: allowed, host: host, deadline: deadline, effectsEnabled: false, profile: profile)
         _ = try sandbox.evaluate("__render()")
         sandbox.enableEffects()
         _ = try sandbox.evaluate("(__effects.length = 0, __patch = {}, 'ok')")
@@ -277,6 +286,29 @@ package enum DashboardRuntime {
 
     /// The second argument of `__click`: the text of an input as a string literal, or `undefined` for a click.
     package static func valueArgument(_ value: String?) -> String { value.map(jsonStringLiteral) ?? "undefined" }
+
+    /// Turns an engine error ("message", then "    at name (main.js:N)" lines) into "line N: message", where N is the first frame in the
+    /// script. `Sandbox.rewrite` keeps the script's line numbers, so N is the line the agent wrote. An error with no frame in the
+    /// script keeps its message alone.
+    package static func lineMessage(_ text: String) -> String {
+        var reason: [String] = []
+        var line: Int?
+        for raw in text.components(separatedBy: "\n") {
+            let trimmed = raw.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("at ") {
+                if line == nil, let range = trimmed.range(of: #"main\.js:(\d+)"#, options: .regularExpression) {
+                    line = Int(trimmed[range].dropFirst("main.js:".count))
+                }
+            } else if !trimmed.isEmpty {
+                reason.append(trimmed)
+            }
+        }
+        var message = reason.joined(separator: " ")
+        if message.hasPrefix("Error: ") { message = String(message.dropFirst(7)) }
+        if message.isEmpty { message = "the script failed" }
+        guard let line else { return message }
+        return "line \(line): \(message)"
+    }
 
     package static func jsonStringLiteral(_ text: String) -> String {
         let data = (try? JSONSerialization.data(withJSONObject: [text])) ?? Data("[\"\"]".utf8)
@@ -411,11 +443,13 @@ package enum DashboardRuntime {
         private var calls = 0
         private let allowed: Set<String>
         private let host: Host
+        private let profile: Profile
         private var effectsEnabled: Bool
         package private(set) var logs: [String] = []
 
         package init(script: String, data: [String: Any], allowed: Set<String>, host: Host, deadline: TimeInterval, effectsEnabled: Bool,
-                     minTimerMilliseconds: Int = DashboardRuntime.minTimerMilliseconds) throws {
+                     minTimerMilliseconds: Int = DashboardRuntime.minTimerMilliseconds, profile: Profile = .dashboard) throws {
+            self.profile = profile
             guard script.utf8.count <= DashboardRuntime.maxScriptBytes else {
                 throw Failure(message: "the script is longer than \(DashboardRuntime.maxScriptBytes / 1024) KiB")
             }
@@ -441,9 +475,13 @@ package enum DashboardRuntime {
             let hostsText = (try? JSONSerialization.data(withJSONObject: hosts)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
             try evaluateSource("globalThis.__hosts = JSON.parse(\(DashboardRuntime.jsonStringLiteral(hostsText)));", type: .global, name: "prelude.js")
             try evaluateSource("globalThis.__data = JSON.parse(\(DashboardRuntime.jsonStringLiteral(dataText)));", type: .global, name: "prelude.js")
+            if profile == .chatWidget { try evaluateSource(Self.chatWidgetOverrides, type: .global, name: "prelude.js") }
             try evaluateSource(Self.rewrite(script), type: .global, name: "main.js")
             let kind = try evaluate("__shape()")
             if kind != "ok", kind != "class" { throw Failure(message: kind) }
+            if profile == .chatWidget, kind == "class" {
+                throw Failure(message: "a chat widget cannot be a class that extends Dashboard; export an object with a view(ctx) function")
+            }
             isClass = kind == "class"
         }
 
@@ -533,6 +571,7 @@ package enum DashboardRuntime {
         /// One host call from the script. Everything that reaches outside the sandbox is decided here.
         private func handle(_ name: String, _ argument: Any) -> Result<Any, Failure> {
             calls += 1
+            if profile == .chatWidget, let refusal = Self.chatWidgetRefusal(name) { return .failure(Failure(message: refusal)) }
             guard calls <= DashboardRuntime.maxHostCalls else { return .failure(Failure(message: "too many host calls in one run (\(DashboardRuntime.maxHostCalls))")) }
             let object = argument as? [String: Any] ?? [:]
             switch name {
@@ -633,7 +672,7 @@ package enum DashboardRuntime {
 
         private func evaluateSource(_ source: String, type: JSContext.EvalType, name: String) throws {
             do { _ = try context.evaluate(source, options: EvalOptions(type: type, filename: name, strict: true)) }
-            catch { throw Failure(message: Self.describe(error)) }
+            catch { throw Failure(message: message(for: error)) }
         }
 
         package func evaluate(_ expression: String) throws -> String {
@@ -644,9 +683,47 @@ package enum DashboardRuntime {
             } catch let failure as Failure {
                 throw failure
             } catch {
-                throw Failure(message: Self.describe(error))
+                throw Failure(message: message(for: error))
             }
         }
+
+        /// The text of a script error. A chat widget's starts with the line of the script it came from, so the agent can fix it.
+        private func message(for error: Error) -> String {
+            let text = Self.describe(error)
+            return profile == .chatWidget ? DashboardRuntime.lineMessage(text) : text
+        }
+
+        /// What a chat widget may not do, by host call, or nil when the call is allowed. The script's own overrides refuse most of
+        /// these first; this is the check that does not depend on them.
+        static func chatWidgetRefusal(_ name: String) -> String? {
+            switch name {
+            case "run", "terminal": return "a chat widget cannot run commands"
+            case "fetch": return "a chat widget cannot use the network"
+            case "read", "inboxDone", "inboxRemove", "inboxAdd", "inboxEdit", "alertDismiss", "notificationRead", "agentFocus", "agentAcknowledge":
+                return "a chat widget cannot read or change IronPet data"
+            case "openFile": return "a chat widget cannot open files"
+            case "openChat": return "a chat widget cannot open the chat"
+            case "confirm": return "a chat widget cannot ask for a confirmation"
+            default: return nil
+            }
+        }
+
+        /// Runs after the prelude in a chat widget. Components that reach outside the message are replaced by functions that refuse,
+        /// and the calls that need a window or a timer refuse too.
+        static let chatWidgetOverrides = """
+            (() => {
+              const refuse = (what) => () => { throw new Error(what + " is not available in a chat widget"); };
+              for (const name of ["Terminal", "Web", "Sheet", "SecureField"]) globalThis[name] = refuse(name);
+              const image = globalThis.Image;
+              globalThis.Image = (...args) => { const node = image(...args); delete node.url; delete node.path; return node; };
+              const no = (what) => () => { throw new Error("a chat widget cannot " + what); };
+              ironpet.openFile = no("open files");
+              ironpet.openChat = no("open the chat");
+              ironpet.confirm = no("ask for a confirmation");
+              __cx.timer.every = no("use timers");
+              __cx.timer.after = no("use timers");
+            })();
+            """
 
         package static func describe(_ error: Error) -> String {
             switch error as? JSError {

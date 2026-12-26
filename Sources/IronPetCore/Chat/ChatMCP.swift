@@ -3,14 +3,28 @@ import Foundation
 /// The chat tool agents see (served by `MCPEndpoint` at `POST /mcp`). It only reads, through `ChatAPI`.
 @MainActor
 package enum ChatMCP {
-    package static let names: Set<String> = ["chat_threads_list"]
+    package static let names: Set<String> = ["chat_threads_list", widgetShowName]
+
+    /// Shows a widget in the chat. Only the user's chat gets it: a background job, a review and an automation's session answer no
+    /// one in the chat, so `MCPEndpoint` leaves the tool out of their lists and refuses a call by name.
+    package static let widgetShowName = "chat_widget_show"
+    /// The tools only the user's own chat sees.
+    package static let chatOnly: Set<String> = [widgetShowName]
 
     package static var tools: [[String: Any]] {
         [["name": "chat_threads_list",
           "description": "List an agent's saved chat threads, newest first: id, title, folder, update time and owner. Defaults to the calling agent's threads.",
           "inputSchema": ["type": "object",
                           "properties": ["agentId": ["type": "string", "description": "The agent whose threads to list, such as agent_default for agent 1. Defaults to the calling agent."]],
-                          "required": [String]()]]]
+                          "required": [String]()]],
+         ["name": widgetShowName,
+          "description": "Show a small interface in the chat, under a message of yours. You write the script, give it data and a text version. The script is JavaScript that default-exports an object with a view(ctx) function returning components such as Column, Stat, List and Button, and reads its data from ctx.data. A click runs the script's handlers on the user's Mac. The text is shown where widgets are not drawn, so it must say the same thing. Works only while you answer in the chat. At most 5 per turn.",
+          "inputSchema": ["type": "object",
+                          "properties": ["script": ["type": "string", "description": "The widget's script, at most 32 KiB."],
+                                         "data": ["type": "object", "description": "The JSON object the script reads as ctx.data, at most 32 KiB."],
+                                         "text": ["type": "string", "description": "The same content as plain text, for clients that do not draw widgets."],
+                                         "title": ["type": "string", "description": "A short title, optional."]],
+                          "required": ["script", "text"]]]]
     }
 
     /// `agent` is the agent the call comes from, used when the arguments name none.
@@ -22,6 +36,14 @@ package enum ChatMCP {
                 return .success(["threads": threads.map(json)])
             } catch {
                 return .failure(.init(message: (error as? APIError)?.message ?? error.localizedDescription))
+            }
+        case widgetShowName:
+            guard let script = arguments["script"] as? String else { return .failure(.init(message: "script is required")) }
+            let data = arguments["data"] ?? [String: Any]()
+            guard let object = data as? [String: Any] else { return .failure(.init(message: "data must be a JSON object")) }
+            switch await api.showWidget(agent: agent, script: script, data: object, text: arguments["text"] as? String ?? "", title: arguments["title"] as? String) {
+            case .success(let id): return .success(["shown": true, "id": id.uuidString])
+            case .failure(let failure): return .failure(.init(message: failure.message))
             }
         default:
             return .failure(.init(message: "unknown chat tool \(name)"))

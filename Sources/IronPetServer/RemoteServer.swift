@@ -1400,6 +1400,12 @@ package final class RemoteServer {
             let id = Self.parameter(context, "id"), item = Self.parameter(context, "item")
             return await self.sessionFile(id, item: item, context)
         }
+        // A click on a widget a message carries. The Mac runs the widget's script and answers with the widget as it is now.
+        router.post("/v1/chat/threads/:id/items/:item/widget/click") { [self] request, context in
+            let id = Self.parameter(context, "id"), item = Self.parameter(context, "item")
+            let body = try await Self.object(request, context)
+            return await self.session(id, context) { try await $0.widgetClick(thread: id, item: item, body) }
+        }
         router.post("/v1/chat/current/stop") { [self] request, context in await self.chat(context, request) { await $0.stop() } }
         router.post("/v1/chat/background/clear") { [self] request, context in await self.chat(context, request) { await $0.clearFinishedBackground() } }
         router.post("/v1/chat/background/:id/stop") { [self] request, context in

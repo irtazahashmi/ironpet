@@ -330,6 +330,7 @@ The open chat with Ghost.
 | `chat.newChat` | `AgentScopeRequest` | `null` | `POST /v1/chat/new` |
 | `chat.openThread` | `ChatOpenRequest` | `null` | `POST /v1/chat/open/:id` |
 | `chat.send` | `SendChatRequest` | `ChatSendResult` | `POST /v1/chat/current/messages` |
+| `chat.widgetClick` | `ChatWidgetClickCall` | `RemoteChatWidgetClick` | `POST /v1/chat/threads/:id/items/:item/widget/click` |
 | `chat.setMode` | `SetMode` | `null` | none |
 | `chat.skipForm` | `ChatFormTarget` | `null` | `POST /v1/chat/forms/:id/skip` |
 | `chat.snapshot` | `AgentScopeRequest` | `ChatSnapshot` | `GET /v1/chat/current` |
@@ -898,6 +899,7 @@ audio, or an area that is not on the wire yet.
 | `POST /v1/chat/threads/:id/messages` | none |
 | `GET /v1/chat/threads/:id/items/:item/file` | none |
 | `POST /v1/chat/current/messages` | `chat.send` |
+| `POST /v1/chat/threads/:id/items/:item/widget/click` | `chat.widgetClick` |
 | `POST /v1/chat/current/stop` | `chat.stop` |
 | `POST /v1/chat/background/:id/stop` | none |
 | `POST /v1/chat/background/clear` | none |
@@ -968,6 +970,16 @@ Since sync step 4 a paired device can chat in a given session of a Mac, not only
 - `GET /v1/chat/threads/:id/items/:item/file` answers the image of a `screenshot` message in the session as raw bytes, `no-store`, with the
   same refusals as `GET /v1/chat/messages/:id/file`. The open session is read as it is now, another one from its file.
 - A session another device runs (a thread synced to this Mac) answers `403 read_only` on both. An unknown one is `404`.
+
+### Chat widgets
+
+An agent in the Mac chat can attach a widget to an assistant message with its `chat_widget_show` tool: a script, data and a text version. The Mac runs the script in the dashboards engine with no capability (no commands, network, IronPet data, terminal, web view, sheet, password field, image address or file, timers or class form), saves the view on the message and keeps the widget's state. The message's `text` is the version for a client that does not draw widgets, so such a client, and any client that ignores unknown keys, shows the message as it always did.
+
+- An item of kind `assistant` can carry `widget`: `{"tree": DashboardNode, "title"?: string, "revision": int}`. The tree is the one `GET /v1/dashboards/:id/view` sends, and a client draws the types it knows. The script and its data never leave the Mac. A widget this client cannot read is left out and the item keeps its text. Because the view can reach 64 KiB, a `chat.item` event does not carry a message with a widget inline: the client reads it with `GET /v1/chat/messages/:id`.
+- `POST /v1/chat/threads/:id/items/:item/widget/click` takes `{"handler", "value"?, "revision"}`: `handler` is the id a node named in `action` or `submit`, `value` is the text of an input (`true` or `false` for a toggle), and `revision` is the one the client drew. The Mac runs the handler and answers `RemoteChatWidgetClick`: `{"widget", "effects", "problem"?}`. `widget` is the widget as it is now, which the client draws in place of its own. `revision` goes up by one when a click changed the widget. A click on an older revision runs nothing and answers the current widget with `problem` "the widget changed; try again". A handler that fails, runs too long (2 s) or breaks a limit (state 16 KiB, view 64 KiB, 400 nodes, depth 16) leaves the widget as it was and sets `problem` to the reason.
+- `effects` lists what the client does itself: `{"kind": "open", "value": url}` for a link. A prompt the widget asks for (`ironpet.prompt(text)`) is already sent: the Mac adds `text` to the widget's thread as the clicking device's message, the way `POST /v1/chat/threads/:id/messages` does, so it queues behind a running turn. A thread that is not open opens first, unless the chat is busy with a turn, in which case `problem` says so.
+- The same refusals as the other session routes apply: `404` for an unknown thread, message, or message without a widget, and `403 read_only` for a session another device runs. A request with no `handler` or no `revision` is `400`.
+- Limits an agent meets: script 32 KiB, data 32 KiB, 5 widgets per turn. `chat_widget_show` is for the user's own chat, so it is not in `tools/list` for an automation's or a background job's session, and it works only while a turn runs.
 
 Each message carries the device that sent it, as `sender: {"device_id", "kind", "name"}` on the item: `kind` is `phone` or `mac`, `name`
 is the device's name on the Mac that ran the turn, and `origin` is `ios` or `mac`. The session syncs with its messages, so every device

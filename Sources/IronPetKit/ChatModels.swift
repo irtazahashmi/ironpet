@@ -168,6 +168,55 @@ public struct RanOnLabels: Equatable, Sendable {
     }
 }
 
+/// The view of a widget on a chat message. The script and its data stay on the Mac: a click sends the handler id and the revision
+/// back, and the Mac runs the script.
+public struct RemoteChatWidget: Codable, Equatable, Hashable, Sendable {
+    public var tree: DashboardNode
+    public var title: String?
+    /// Goes up by one each time a click changes the widget. A click names the revision it saw.
+    public var revision: Int
+
+    public init(tree: DashboardNode, title: String? = nil, revision: Int = 0) {
+        self.tree = tree; self.title = title; self.revision = revision
+    }
+}
+
+/// The body of `POST /v1/chat/threads/:id/items/:item/widget/click`.
+public struct ChatWidgetClickRequest: Codable, Equatable, Sendable {
+    /// The handler id a node named in `action` or `submit`.
+    public var handler: String
+    /// The text of an input, or `true` or `false` for a toggle, as the dashboards send it. Nil for a click.
+    public var value: String?
+    /// The widget's revision the client drew.
+    public var revision: Int
+
+    public init(handler: String, value: String? = nil, revision: Int) {
+        self.handler = handler; self.value = value; self.revision = revision
+    }
+}
+
+/// What a widget click did. `widget` is the widget as it is now, which the client draws in place of its own. A prompt is already sent
+/// by the Mac. `effects` lists what the client does itself, such as `open` with a link. `problem` says why the click did nothing, or
+/// what failed, in words to show.
+public struct RemoteChatWidgetClick: Codable, Equatable, Sendable {
+    public var widget: RemoteChatWidget
+    public var effects: [RemoteDashboardEffect]
+    public var problem: String?
+
+    public init(widget: RemoteChatWidget, effects: [RemoteDashboardEffect] = [], problem: String? = nil) {
+        self.widget = widget; self.effects = effects; self.problem = problem
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        widget = try c.decode(RemoteChatWidget.self, forKey: .widget)
+        effects = (try? c.decodeIfPresent([RemoteDashboardEffect].self, forKey: .effects)) ?? []
+        problem = try c.decodeIfPresent(String.self, forKey: .problem)
+    }
+
+    enum CodingKeys: String, CodingKey { case widget, effects, problem }
+}
+
 public struct RemoteChatItem: Codable, Equatable, Hashable, Identifiable, Sendable {
     public var id: String
     /// `user`, `assistant`, `tool`, `error`, `screenshot` or `form` today. The Mac may add more.
@@ -190,17 +239,20 @@ public struct RemoteChatItem: Codable, Equatable, Hashable, Identifiable, Sendab
     public var lines: [RemoteFormLine]?
     /// The tool, asking node and agent, and running node of a tool row. Nil from an older Mac and for old rows.
     public var run: ToolRun?
+    /// The widget an `assistant` message carries: the view to draw under its text. `text` is the version for a client that does not draw
+    /// widgets. Nil from an older Mac, for a message without one and when the value cannot be read.
+    public var widget: RemoteChatWidget?
 
     enum CodingKeys: String, CodingKey {
-        case id, kind, date, order, origin, sender, reply, selection, text, ok, skipped, lines, run
+        case id, kind, date, order, origin, sender, reply, selection, text, ok, skipped, lines, run, widget
         case fileName = "file_name"
         case isImage = "is_image"
     }
 
     public init(id: String, kind: String, date: Date? = nil, order: Int64? = nil, origin: String? = nil, reply: RemoteChatReply? = nil, selection: RemoteChatSelection? = nil, text: String? = nil,
                 ok: Bool? = nil, fileName: String? = nil, isImage: Bool? = nil, skipped: Bool? = nil, lines: [RemoteFormLine]? = nil,
-                sender: RemoteChatSender? = nil, run: ToolRun? = nil) {
-        self.sender = sender; self.run = run
+                sender: RemoteChatSender? = nil, run: ToolRun? = nil, widget: RemoteChatWidget? = nil) {
+        self.sender = sender; self.run = run; self.widget = widget
         self.id = id; self.kind = kind; self.date = date; self.order = order; self.origin = origin; self.reply = reply; self.selection = selection; self.text = text; self.ok = ok
         self.fileName = fileName; self.isImage = isImage; self.skipped = skipped; self.lines = lines
     }
@@ -223,6 +275,8 @@ public struct RemoteChatItem: Codable, Equatable, Hashable, Identifiable, Sendab
         skipped = try c.decodeIfPresent(Bool.self, forKey: .skipped)
         lines = try? c.decodeIfPresent([RemoteFormLine].self, forKey: .lines)
         run = try? c.decodeIfPresent(ToolRun.self, forKey: .run)
+        // A widget this app cannot read leaves the message with its text.
+        widget = try? c.decodeIfPresent(RemoteChatWidget.self, forKey: .widget)
     }
 
     public var row: RemoteChatRow {
