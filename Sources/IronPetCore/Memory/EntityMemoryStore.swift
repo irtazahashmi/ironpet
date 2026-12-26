@@ -123,7 +123,23 @@ package final class EntityMemoryStore: MemoryStore {
     /// Where Export writes Markdown copies of the pages. Read at each export, so a test can point it at a temp folder.
     package nonisolated(unsafe) static var exportDirectory = Paths.root.appendingPathComponent("memory-export")
 
-    private static var current: EntityMemoryStore?
+    private nonisolated static let currentLock = NSLock()
+    private nonisolated(unsafe) static var storedCurrent: EntityMemoryStore?
+    private nonisolated static var current: EntityMemoryStore? {
+        get {
+            currentLock.lock()
+            defer { currentLock.unlock() }
+            return storedCurrent
+        }
+        set {
+            currentLock.lock()
+            storedCurrent = newValue
+            currentLock.unlock()
+        }
+    }
+
+    /// The app's store when `shared` has made it, for a read off the main actor. `shared` makes it on the main actor.
+    package nonisolated static var openStore: EntityMemoryStore? { current }
     /// The app's store. `AppDelegate` sets it once the database is open. A store asked for before that runs in memory.
     package static var shared: EntityMemoryStore {
         get {
@@ -135,8 +151,8 @@ package final class EntityMemoryStore: MemoryStore {
         set { current = newValue }
     }
 
-    package let database: Database
-    package let index: MemoryIndex
+    package nonisolated let database: Database
+    package nonisolated let index: MemoryIndex
     package var now: () -> Date = Date.init
     package var calendar = Calendar.current
     /// The agent the writes are stamped with in the claims and the change log. Set only for the length of `acting(as:_:)`.
@@ -191,7 +207,7 @@ package final class EntityMemoryStore: MemoryStore {
     // MARK: Reading
 
     /// Every entity, the user's page first, then people, projects and the rest by name.
-    package func entities() -> [MemoryEntity] {
+    package nonisolated func entities() -> [MemoryEntity] {
         let rows = (try? database.read { try Self.entityRows($0) }) ?? []
         return rows.sorted { a, b in
             if (a.type == .me) != (b.type == .me) { return a.type == .me }
@@ -210,12 +226,12 @@ package final class EntityMemoryStore: MemoryStore {
     }
 
     /// Every entity's record, for the matcher.
-    private func records() -> [EntityRecord] {
+    private nonisolated func records() -> [EntityRecord] {
         ((try? database.read { try Self.entityRows($0) }) ?? []).map(\.record)
     }
 
     /// The valid claims of one entity, newest first.
-    package func claims(of entity: String) -> [MemoryClaim] {
+    package nonisolated func claims(of entity: String) -> [MemoryClaim] {
         (try? database.read { try Self.claims($0, where: "entity = ? AND invalid_at IS NULL", [entity]) }) ?? []
     }
 
@@ -261,7 +277,7 @@ package final class EntityMemoryStore: MemoryStore {
         }) ?? []
     }
 
-    private func names(_ ids: [String]) -> [String] {
+    private nonisolated func names(_ ids: [String]) -> [String] {
         let all = entities()
         return ids.map { id in all.first { $0.id == id }?.name ?? id }
     }
@@ -1299,7 +1315,7 @@ package final class EntityMemoryStore: MemoryStore {
 
     /// One scope's valid claims for a prompt: whole notes, newest first, within `bytes`. For people, the ones the message names come
     /// first, then the ones that have come up often enough to be named unasked.
-    package func recall(_ scope: MemoryScope, project: ProjectKey?, bytes: Int, naming message: String) -> String {
+    package nonisolated func recall(_ scope: MemoryScope, project: ProjectKey?, bytes: Int, naming message: String) -> String {
         switch scope {
         case .me:
             return Self.pinnedFirst(claims(of: "me"), bytes: bytes)
@@ -1339,7 +1355,7 @@ package final class EntityMemoryStore: MemoryStore {
         return result
     }
 
-    package func location(_ scope: MemoryScope, project: ProjectKey?, entity: String? = nil) -> String? {
+    package nonisolated func location(_ scope: MemoryScope, project: ProjectKey?, entity: String? = nil) -> String? {
         switch scope {
         case .me: return "me"
         case .people: return "people"
@@ -1349,11 +1365,11 @@ package final class EntityMemoryStore: MemoryStore {
         }
     }
 
-    private func notes(of entity: String) -> [(note: MemoryNote, section: String?)] {
+    private nonisolated func notes(of entity: String) -> [(note: MemoryNote, section: String?)] {
         claims(of: entity).reversed().map { ($0.note, nil) }
     }
 
-    private func peopleNotes(naming message: String) -> [(note: MemoryNote, section: String?)] {
+    private nonisolated func peopleNotes(naming message: String) -> [(note: MemoryNote, section: String?)] {
         let words = Set(message.lowercased().split { !$0.isLetter && !$0.isNumber && $0 != "-" && $0 != "'" }.map(String.init))
         let text = message.lowercased()
         let people = entities().filter { $0.type == .person }
@@ -1374,7 +1390,7 @@ package final class EntityMemoryStore: MemoryStore {
 
     /// The pinned claims, oldest first, then the newest others that fit in what is left of `bytes`. Pinned claims are always listed, so
     /// newer notes never push them out. When they alone pass `bytes`, that is logged, since a scan that pins too much grows the prompt.
-    package static func pinnedFirst(_ claims: [MemoryClaim], bytes: Int) -> String {
+    package nonisolated static func pinnedFirst(_ claims: [MemoryClaim], bytes: Int) -> String {
         let pinned = claims.filter(\.pinned).sorted { $0.id < $1.id }.map(\.note.line)
         let used = pinned.reduce(0) { $0 + $1.utf8.count + 1 }
         if used > bytes { NSLog("ironpet: \(pinned.count) pinned notes take \(used) bytes, over the \(bytes) for the user's page") }
@@ -1443,7 +1459,7 @@ package final class EntityMemoryStore: MemoryStore {
 
     /// Newest first, as whole lines, until the next one would pass `bytes`. Grouped under `## name` headings when `grouped`, which
     /// is how people are shown. When some are left out, one more line says how many and where to find them.
-    package static func budget(_ notes: [(note: MemoryNote, section: String?)], bytes: Int, grouped: Bool) -> String {
+    package nonisolated static func budget(_ notes: [(note: MemoryNote, section: String?)], bytes: Int, grouped: Bool) -> String {
         let ordered = notes.enumerated().sorted { a, b in
             let (da, db) = (a.element.note.date ?? "", b.element.note.date ?? "")
             return da != db ? da > db : a.offset > b.offset
@@ -1589,7 +1605,7 @@ package final class EntityMemoryStore: MemoryStore {
         }
     }
 
-    private func resolve(_ scope: MemoryScope, person: String?, project: ProjectKey?, entity: String?) -> Result<Target, MemoryError> {
+    private nonisolated func resolve(_ scope: MemoryScope, person: String?, project: ProjectKey?, entity: String?) -> Result<Target, MemoryError> {
         switch scope {
         case .me:
             return .success(Target(id: "me", type: .me, name: "About me", identifiers: [], person: nil))
@@ -1623,7 +1639,7 @@ package final class EntityMemoryStore: MemoryStore {
 
     /// The page of a project, organization, topic or tool by the name it was given. A known name, alias or identifier finds the page that
     /// has it; a name that matches nothing makes a new page. Two pages with the name are refused, not guessed.
-    private func named(_ type: EntityType, _ name: String) -> Result<Target, MemoryError> {
+    private nonisolated func named(_ type: EntityType, _ name: String) -> Result<Target, MemoryError> {
         switch EntityMatcher.match(name: name, identifiers: [name], type: type, in: records()) {
         case .found(let id):
             guard let existing = entities().first(where: { $0.id == id }) else { return .failure(MemoryError(message: "no page named \(name)")) }
@@ -1639,7 +1655,7 @@ package final class EntityMemoryStore: MemoryStore {
 
     /// The page of another type that a name finds by its name, alias or acronym. Never the user's page or a person's, and only when
     /// exactly one page fits, so a new page is not made for a name an existing page already has.
-    private static func otherType(_ name: String, _ type: EntityType, in known: [EntityRecord]) -> EntityRecord? {
+    private nonisolated static func otherType(_ name: String, _ type: EntityType, in known: [EntityRecord]) -> EntityRecord? {
         let others = known.filter { $0.type != type && $0.type != .me && $0.type != .person }
         // The same name on another type is deliberately another page ("Band" the app and "Band" the team).
         let exact = EntityMatcher.normalize(name)
@@ -1649,14 +1665,14 @@ package final class EntityMemoryStore: MemoryStore {
     }
 
     /// True when the name or an identifier is one of the user's own: the name, an alias or an identifier of the `me` page.
-    private static func isUser(_ name: String, identifiers: [String] = [], in known: [EntityRecord]) -> Bool {
+    private nonisolated static func isUser(_ name: String, identifiers: [String] = [], in known: [EntityRecord]) -> Bool {
         EntityMatcher.isUser(name: name, identifiers: identifiers, in: known)
     }
 
     /// The id of a page made from a name: `project:ironpet`, `org:acme`. A project found by its repo has `project:<repo key>` instead.
-    private static func namedID(_ type: EntityType, _ name: String) -> String { type.rawValue + ":" + EntityMatcher.normalize(name) }
+    private nonisolated static func namedID(_ type: EntityType, _ name: String) -> String { type.rawValue + ":" + EntityMatcher.normalize(name) }
 
-    package static func projectID(_ project: ProjectKey) -> String { "project:" + project.key }
+    package nonisolated static func projectID(_ project: ProjectKey) -> String { "project:" + project.key }
 
     nonisolated private static func title(_ target: Target) -> String {
         switch target.type {
@@ -1748,7 +1764,7 @@ package final class EntityMemoryStore: MemoryStore {
         return rows.contains { row in (row[0] as? String) == key || NearDuplicate.areNear(row[1] as? String ?? "", text) }
     }
 
-    private static func entityRows(_ db: Database.Connection) throws -> [MemoryEntity] {
+    private nonisolated static func entityRows(_ db: Database.Connection) throws -> [MemoryEntity] {
         try db.rows("SELECT id, type, name, aliases, identifiers, mentions, ref, sources FROM memory_entities").compactMap { row in
             guard let id = row[0] as? String, let type = (row[1] as? String).flatMap(EntityType.init(rawValue:)),
                   let name = row[2] as? String, let ref = row[6] as? String else { return nil }

@@ -126,7 +126,7 @@ package enum MemoryMCP {
     package nonisolated static let jobCaller = "job:"
 
     /// The project for a folder, or nil for the no-project folder.
-    package static func project(_ folder: URL?) -> ProjectKey? {
+    package nonisolated static func project(_ folder: URL?) -> ProjectKey? {
         guard let folder, folder.standardizedFileURL != ChatSession.scratchWorkspace.standardizedFileURL else { return nil }
         return ProjectKey.of(folder)
     }

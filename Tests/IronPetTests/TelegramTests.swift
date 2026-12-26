@@ -278,8 +278,8 @@ final class TelegramTests: XCTestCase {
         bridge.handle(update)
         for _ in 0..<50 where session.state != .done { try? await Task.sleep(nanoseconds: 20_000_000) }
         XCTAssertEqual(runs.count, 1)
-        XCTAssertTrue(runs[0].contains("> the earlier answer"), runs[0])
-        XCTAssertTrue(runs[0].hasSuffix("\n\nwhat about this?"), runs[0])
+        XCTAssertEqual(runs.item(0)?.contains("> the earlier answer"), true, runs.first ?? "no run")
+        XCTAssertEqual(runs.item(0)?.hasSuffix("\n\nwhat about this?"), true, runs.first ?? "no run")
     }
 
     func testMacTurnsAreNotMirroredAndTelegramMessageWaitsForABusyAgent() async {

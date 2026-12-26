@@ -16,7 +16,7 @@ final class BackgroundWorkTests: XCTestCase {
         session.backgroundClock = { [unowned self] in clock }
     }
 
-    private func settle() async { for _ in 0..<20 { await Task.yield() } }
+    private func settle() async { for _ in 0..<20 { await Task.yield() }; await ChatSession.finishLaunching(); await Task.yield() }
 
     private func spawn(_ id: String, type: String, description: String, output: String? = nil, canStop: Bool = true) -> AsyncTaskUpdate {
         AsyncTaskUpdate(phase: .spawned, id: id, taskType: type, description: description, outputFile: output, canStop: canStop)

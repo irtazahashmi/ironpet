@@ -31,7 +31,7 @@ final class ChatSpeechTests: XCTestCase {
         }
     }
 
-    private func settle() async { for _ in 0..<10 { await Task.yield() } }
+    private func settle() async { for _ in 0..<10 { await Task.yield() }; await ChatSession.finishLaunching(); await Task.yield() }
 
     private func say(_ text: String) async {
         await h.model.sendSpokenNow(text)
@@ -46,8 +46,8 @@ final class ChatSpeechTests: XCTestCase {
 
     private func answer(_ index: Int, _ text: String, error: String? = nil) async {
         await settle()
-        deliver[index](.assistant(text))
-        deliver[index](.finished(error: error))
+        deliver.at(index)(.assistant(text))
+        deliver.at(index)(.finished(error: error))
         await settle()
     }
 
@@ -82,16 +82,16 @@ final class ChatSpeechTests: XCTestCase {
     func testEachSentenceIsSpokenAsSoonAsItIsComplete() async {
         await say("what changed?")
         await settle()
-        deliver[0](.assistant("Two files"))
+        deliver.at(0)(.assistant("Two files"))
         await settle()
         XCTAssertEqual(spoken, [], "the sentence is not complete yet")
-        deliver[0](.assistant(" changed. Both are"))
+        deliver.at(0)(.assistant(" changed. Both are"))
         await settle()
         XCTAssertEqual(spoken, ["Two files changed."], "spoken while the rest of the reply is still being written")
-        deliver[0](.assistant(" tests. And done."))
+        deliver.at(0)(.assistant(" tests. And done."))
         await settle()
         XCTAssertEqual(spoken, ["Two files changed.", "Both are tests."], "the last full stop waits for what follows it")
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(spoken, ["Two files changed.", "Both are tests.", "And done."], "nothing is read twice")
     }
@@ -99,17 +99,17 @@ final class ChatSpeechTests: XCTestCase {
     func testAMessageBeforeAToolIsSpokenWhileTheToolRuns() async {
         await say("fix the build")
         await settle()
-        deliver[0](.assistant("Looking into it"))
+        deliver.at(0)(.assistant("Looking into it"))
         await settle()
         XCTAssertEqual(spoken, [], "no punctuation yet")
         let written = Date()
-        deliver[0](.toolStarted(id: "t1", summary: "Run tests"))
+        deliver.at(0)(.toolStarted(id: "t1", summary: "Run tests"))
         await settle()
         XCTAssertEqual(spoken, ["Looking into it"], "the message is complete once the tool starts, and the tool is still running")
         XCTAssertLessThan(Date().timeIntervalSince(written), 1.5, "heard within 1.5 seconds, before the tool finishes")
-        deliver[0](.toolFinished(id: "t1", ok: true))
-        deliver[0](.assistant("All fixed."))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.toolFinished(id: "t1", ok: true))
+        deliver.at(0)(.assistant("All fixed."))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(spoken, ["Looking into it", "All fixed."])
     }
@@ -117,18 +117,18 @@ final class ChatSpeechTests: XCTestCase {
     func testTwoToolCallsAreNarratedBeforeAndAfterEachOne() async {
         await say("fix the build")
         await settle()
-        deliver[0](.assistant("Okay, I need to check a few things."))
-        deliver[0](.toolStarted(id: "t1", summary: "Read Package.swift"))
+        deliver.at(0)(.assistant("Okay, I need to check a few things."))
+        deliver.at(0)(.toolStarted(id: "t1", summary: "Read Package.swift"))
         await settle()
         XCTAssertEqual(spoken, ["Okay, I need to check a few things."], "the acknowledgement is heard before the first tool finishes")
-        deliver[0](.toolFinished(id: "t1", ok: true))
-        deliver[0](.assistant("The manifest is missing a target. I will add it."))
-        deliver[0](.toolStarted(id: "t2", summary: "Edit Package.swift"))
+        deliver.at(0)(.toolFinished(id: "t1", ok: true))
+        deliver.at(0)(.assistant("The manifest is missing a target. I will add it."))
+        deliver.at(0)(.toolStarted(id: "t2", summary: "Edit Package.swift"))
         await settle()
         XCTAssertEqual(spoken.count, 3, "the line about the first result is heard while the second tool runs")
-        deliver[0](.toolFinished(id: "t2", ok: true))
-        deliver[0](.assistant("The target is added. The build passes."))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.toolFinished(id: "t2", ok: true))
+        deliver.at(0)(.assistant("The target is added. The build passes."))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(spoken, ["Okay, I need to check a few things.", "The manifest is missing a target.", "I will add it.",
                                 "The target is added.", "The build passes."], "in the order the agent wrote them, the answer last")
@@ -148,8 +148,8 @@ final class ChatSpeechTests: XCTestCase {
 
     func testTheAgentIsToldToBeVeryBrief() async {
         await say("status?")
-        XCTAssertTrue(turns[0].prompt.hasSuffix(ReplySpeech.note))
-        XCTAssertTrue(turns[0].prompt.hasPrefix("status?"))
+        XCTAssertEqual(turns.item(0)?.prompt.hasSuffix(ReplySpeech.note), true)
+        XCTAssertEqual(turns.item(0)?.prompt.hasPrefix("status?"), true)
         XCTAssertTrue(ReplySpeech.note.contains("read out loud"))
         XCTAssertTrue(ReplySpeech.note.contains("very brief"))
         XCTAssertTrue(ReplySpeech.note.contains("natural conversation"))
@@ -165,12 +165,12 @@ final class ChatSpeechTests: XCTestCase {
     func testSpeakingOverTheReplyDropsTheRestOfTheTurn() async {
         await say("what changed?")
         await settle()
-        deliver[0](.assistant("First sentence. "))
+        deliver.at(0)(.assistant("First sentence. "))
         await settle()
         XCTAssertEqual(spoken, ["First sentence."])
         session.speech.stop()
-        deliver[0](.assistant("Second sentence. Third one."))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("Second sentence. Third one."))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(spoken, ["First sentence."], "nothing of the turn is read after the stop")
     }
@@ -182,14 +182,14 @@ final class ChatSpeechTests: XCTestCase {
         await answer(0, "Two files changed.")
         XCTAssertEqual(spoken, ["Two files changed."])
         await type("and the tests?")
-        XCTAssertFalse(turns[1].prompt.contains(ReplySpeech.note), "no brief reply is asked for when nothing is read")
+        XCTAssertEqual(turns.item(1)?.prompt.contains(ReplySpeech.note), false, "no brief reply is asked for when nothing is read")
         await answer(1, "They pass.")
         XCTAssertEqual(spoken, ["Two files changed."], "speech output received nothing for the typed turn")
     }
 
     func testATypedMessageAloneIsNeverSpoken() async {
         await type("what changed?")
-        XCTAssertFalse(turns[0].prompt.contains(ReplySpeech.note))
+        XCTAssertEqual(turns.item(0)?.prompt.contains(ReplySpeech.note), false)
         await answer(0, "Two files changed.\n\nDetails.")
         XCTAssertEqual(spoken, [])
     }
@@ -198,7 +198,7 @@ final class ChatSpeechTests: XCTestCase {
         h.model.sendAfterDictation = true
         h.model.receiveTranscript("what changed?")
         await settle()
-        XCTAssertFalse(turns[0].prompt.contains(ReplySpeech.note))
+        XCTAssertEqual(turns.item(0)?.prompt.contains(ReplySpeech.note), false)
         await answer(0, "Two files changed.")
         XCTAssertEqual(spoken, [])
     }
@@ -206,7 +206,7 @@ final class ChatSpeechTests: XCTestCase {
     func testWithoutASpeechModelAVoiceModeReplyStaysSilentButStillShows() async throws {
         session.speech.isEnabled = { false }
         await say("what changed?")
-        XCTAssertFalse(turns[0].prompt.contains(ReplySpeech.note))
+        XCTAssertEqual(turns.item(0)?.prompt.contains(ReplySpeech.note), false)
         await answer(0, "Two files changed.\n\nDetails.")
         XCTAssertEqual(spoken, [])
         XCTAssertTrue(session.items.contains { if case .user("what changed?") = $0.kind { true } else { false } })
@@ -219,7 +219,7 @@ final class ChatSpeechTests: XCTestCase {
     func testSpokenTypedSpokenShareOneSessionAndThread() async throws {
         await say("one")
         await settle()
-        deliver[0](.session("agent-session"))
+        deliver.at(0)(.session("agent-session"))
         await answer(0, "First.")
         let thread = try XCTUnwrap(session.threadID)
         await type("two")
@@ -242,7 +242,7 @@ final class ChatSpeechTests: XCTestCase {
         XCTAssertTrue(session.submitFromAutomation("check CI", automation: "ci"))
         await answer(1, "CI passed.")
         XCTAssertEqual(spoken, [])
-        XCTAssertFalse(turns[0].prompt.contains(ReplySpeech.note))
+        XCTAssertEqual(turns.item(0)?.prompt.contains(ReplySpeech.note), false)
     }
 
     func testQuietDuringACall() async {
@@ -339,7 +339,7 @@ final class ChatSpeechTests: XCTestCase {
         await answer(0, "One.")
         await answer(1, "Two.")
         XCTAssertEqual(turns.count, 3)
-        XCTAssertTrue(turns[2].prompt.contains("spoken"))
+        XCTAssertEqual(turns.item(2)?.prompt.contains("spoken"), true)
     }
 
     func testTwoSpokenMessagesInOneTurnAreDeliveredInTheOrderSpoken() async {
@@ -348,15 +348,15 @@ final class ChatSpeechTests: XCTestCase {
         await say("two")
         XCTAssertEqual(queuedTexts(), ["one", "two"])
         await answer(0, "A.")
-        XCTAssertTrue(turns[1].prompt.contains("one"))
+        XCTAssertEqual(turns.item(1)?.prompt.contains("one"), true)
         await answer(1, "B.")
-        XCTAssertTrue(turns[2].prompt.contains("two"))
+        XCTAssertEqual(turns.item(2)?.prompt.contains("two"), true)
     }
 
     func testSpeechThatInterruptsReadingAloudStopsItAndIsStillQueued() async {
         session.player.synthesize = { _ in try await Task.sleep(nanoseconds: 10_000_000_000); return Data() }
         await say("status?")
-        deliver[0](.assistant("Summary line.\n\nMore."))
+        deliver.at(0)(.assistant("Summary line.\n\nMore."))
         await settle()
         XCTAssertTrue(session.speech.isSpeaking)
         await say("one more thing")

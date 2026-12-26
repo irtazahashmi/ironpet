@@ -23,11 +23,11 @@ final class ChatQueueTests: XCTestCase {
     }
 
     /// Lets the Task that starts a turn run.
-    private func settle() async { for _ in 0..<5 { await Task.yield() } }
+    private func settle() async { for _ in 0..<5 { await Task.yield() }; await ChatSession.finishLaunching(); await Task.yield() }
 
     private func complete(_ index: Int, error: String? = nil) async {
         await settle()
-        deliver[index](.finished(error: error))
+        deliver.at(index)(.finished(error: error))
         await settle()
     }
 
@@ -54,12 +54,12 @@ final class ChatQueueTests: XCTestCase {
         session.onThreadLeft = { left.append($0) }
         session.onAutomationAnswer = { id, answer in answers.append("\(id): \(answer)") }
         await type("hello")
-        deliver[0](.session("thread-1"))
+        deliver.at(0)(.session("thread-1"))
         await complete(0)
         XCTAssertEqual(ended, ["thread-1"])
         session.submitFromAutomation("check things", automation: "watcher")
         await settle()
-        deliver[1](.assistant("All quiet."))
+        deliver.at(1)(.assistant("All quiet."))
         await complete(1)
         XCTAssertEqual(answers, ["watcher: All quiet."])
         session.newChat()
@@ -70,7 +70,7 @@ final class ChatQueueTests: XCTestCase {
 
     func testBackgroundResultAfterTheTurnShowsAsItsOwnReplyAndKeepsTheChatIdle() async {
         await type("start it")
-        deliver[0](.assistant("started"))
+        deliver.at(0)(.assistant("started"))
         await complete(0)
         XCTAssertFalse(session.isRunning)
         session.handleBackground(.assistant("RESULT "))
@@ -94,35 +94,35 @@ final class ChatQueueTests: XCTestCase {
 
     func testSubagentToolCallsDoNotSplitTheReply() async {
         await type("go")
-        deliver[0](.assistant("an offer to start "))
-        deliver[0](.toolStarted(id: "agent", summary: "Research"))
-        deliver[0](.assistant("then "))
-        deliver[0](.subagentTool(parent: "agent", id: "s1", summary: "Ran `ls`", ok: nil))
-        deliver[0](.assistant("recording."))
-        deliver[0](.subagentTool(parent: "agent", id: "s1", summary: "Ran `ls`", ok: true))
+        deliver.at(0)(.assistant("an offer to start "))
+        deliver.at(0)(.toolStarted(id: "agent", summary: "Research"))
+        deliver.at(0)(.assistant("then "))
+        deliver.at(0)(.subagentTool(parent: "agent", id: "s1", summary: "Ran `ls`", ok: nil))
+        deliver.at(0)(.assistant("recording."))
+        deliver.at(0)(.subagentTool(parent: "agent", id: "s1", summary: "Ran `ls`", ok: true))
         XCTAssertEqual(itemKinds.dropFirst(), ["assistant:an offer to start ", "tool:Research · 1 tool call", "assistant:then recording."])
     }
 
     func testSubagentCallBetweenTextChunksKeepsOneMessage() async {
         await type("go")
-        deliver[0](.toolStarted(id: "agent", summary: "Research"))
-        deliver[0](.assistant("an offer to start "))
-        deliver[0](.subagentTool(parent: "agent", id: "s1", summary: "Ran `ls`", ok: nil))
-        deliver[0](.assistant("recording."))
+        deliver.at(0)(.toolStarted(id: "agent", summary: "Research"))
+        deliver.at(0)(.assistant("an offer to start "))
+        deliver.at(0)(.subagentTool(parent: "agent", id: "s1", summary: "Ran `ls`", ok: nil))
+        deliver.at(0)(.assistant("recording."))
         XCTAssertEqual(assistantTexts, ["an offer to start recording."])
     }
 
     func testMainAgentToolStillSplitsTheReplyInline() async {
         await type("go")
-        deliver[0](.assistant("before "))
-        deliver[0](.toolStarted(id: "t", summary: "Ran `ls`"))
-        deliver[0](.assistant("after"))
+        deliver.at(0)(.assistant("before "))
+        deliver.at(0)(.toolStarted(id: "t", summary: "Ran `ls`"))
+        deliver.at(0)(.assistant("after"))
         XCTAssertEqual(itemKinds.dropFirst(), ["assistant:before ", "tool:Ran `ls`", "assistant:after"])
     }
 
     func testSubagentCallAfterTheTurnUpdatesItsParentRow() async {
         await type("go")
-        deliver[0](.toolStarted(id: "agent", summary: "Research"))
+        deliver.at(0)(.toolStarted(id: "agent", summary: "Research"))
         await complete(0)
         session.handleBackground(.subagentTool(parent: "agent", id: "s1", summary: "Ran `ls`", ok: nil))
         session.handleBackground(.subagentTool(parent: "agent", id: "s2", summary: "Read a.txt", ok: nil))

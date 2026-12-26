@@ -44,7 +44,7 @@ final class RemoteChatSessionsTests: XCTestCase {
         try? FileManager.default.removeItem(at: files)
     }
 
-    private func settle() async { for _ in 0..<10 { await Task.yield() } }
+    private func settle() async { for _ in 0..<10 { await Task.yield() }; await ChatSession.finishLaunching(); await Task.yield() }
 
     private func save(_ id: String, _ items: [ChatItem], owner: String? = nil) {
         ThreadStore.save(ChatThread(id: id, title: id, workspace: "/tmp/web-app", updatedAt: Date(), items: items, agent: chat.agent.id, owner: owner))
@@ -70,6 +70,8 @@ final class RemoteChatSessionsTests: XCTestCase {
         XCTAssertEqual(result.outcome, "sent")
         XCTAssertEqual(result.threadID, "t-saved")
         XCTAssertEqual(chat.threadID, "t-saved", "the Mac opened the session")
+        // The turn starts once the memory notes are built off the main actor.
+        for _ in 0..<300 where turns.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertEqual(turns.count, 1, "its agent runs the turn")
         XCTAssertEqual(turns.first?.resume, "t-saved", "the turn resumes that session")
 
@@ -78,8 +80,8 @@ final class RemoteChatSessionsTests: XCTestCase {
         XCTAssertEqual(user.origin, ChatOrigin.iosClient)
         XCTAssertEqual(user.sender, ChatSender(device: deviceID, kind: "phone", name: "Ana's iPhone"))
 
-        deliver[0](.assistant("Here you go."))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("Here you go."))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         let detail = try await phone.chatThread(id: "t-saved")
         let sent = try XCTUnwrap(detail.items.first { $0.text == "and now?" })
@@ -93,6 +95,7 @@ final class RemoteChatSessionsTests: XCTestCase {
         save("t-other", [ChatItem(kind: .user("q"))])
         _ = try await phone.sendMessage(text: "work on the open chat")
         await settle()
+        for _ in 0..<300 where turns.isEmpty { try await Task.sleep(nanoseconds: 10_000_000) }
         XCTAssertTrue(chat.isRunning)
         let openBefore = chat.threadID
         let clientID = UUID().uuidString
@@ -106,7 +109,7 @@ final class RemoteChatSessionsTests: XCTestCase {
         XCTAssertEqual(chat.threadID, openBefore, "the open chat stays")
         XCTAssertEqual(turns.count, 1)
 
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         let retried = try await phone.sendMessage(threadID: "t-other", text: "later", clientID: clientID)
         XCTAssertEqual(retried.outcome, "sent")

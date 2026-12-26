@@ -106,11 +106,13 @@ final class RemoteChatSocketTests: XCTestCase {
         let second = try await connection.sendChat(clientID: id, text: "once only", reply: nil)
         XCTAssertEqual(second, first)
         XCTAssertEqual(userTexts, ["once only"])
+        await ChatSession.finishLaunching()
         XCTAssertEqual(turns.count, 1)
         // The same id over HTTPS, as a retry after the socket dropped, is the same message too.
         let http = try await h.request("POST", "/v1/chat/current/messages", token: token, body: ["text": "once only", "client_id": id])
         XCTAssertEqual(http.status, 200)
         XCTAssertEqual(userTexts, ["once only"])
+        await ChatSession.finishLaunching()
         XCTAssertEqual(turns.count, 1)
         // Another id is another message. The turn is still running, so it waits in the queue.
         _ = try await connection.sendChat(clientID: UUID().uuidString.lowercased(), text: "second", reply: nil)
@@ -131,6 +133,7 @@ final class RemoteChatSocketTests: XCTestCase {
         let second = try await reconnected.sendChat(clientID: id, text: "ack lost", reply: nil)
         XCTAssertEqual(second, first, "the resend gets the first ack")
         XCTAssertEqual(userTexts, ["ack lost"])
+        await ChatSession.finishLaunching()
         XCTAssertEqual(turns.count, 1)
     }
 
@@ -145,6 +148,7 @@ final class RemoteChatSocketTests: XCTestCase {
         for _ in 0..<100 where userTexts.isEmpty { try await Task.sleep(nanoseconds: 20_000_000) }
         try await Task.sleep(nanoseconds: 200_000_000)
         XCTAssertEqual(userTexts, ["race"])
+        await ChatSession.finishLaunching()
         XCTAssertEqual(turns.count, 1)
     }
 

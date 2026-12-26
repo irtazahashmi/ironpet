@@ -64,7 +64,7 @@ final class SeveralAgentsTests: XCTestCase {
         }
     }
 
-    private func settle() async { for _ in 0..<8 { await Task.yield() } }
+    private func settle() async { for _ in 0..<8 { await Task.yield() }; await ChatSession.finishLaunching(); await Task.yield() }
 
     private func rpc(_ method: String, _ params: [String: Any]? = nil) async throws -> [String: Any] {
         let dispatcher = RPCDispatcher(api: api)

@@ -27,15 +27,15 @@ final class ChatResetTests: XCTestCase {
 
     override func tearDown() async throws { ChatLog.sink = nil }
 
-    private func settle() async { for _ in 0..<5 { await Task.yield() } }
+    private func settle() async { for _ in 0..<5 { await Task.yield() }; await ChatSession.finishLaunching(); await Task.yield() }
 
     private func chatted(thread: String = "s1") async {
         h.model.input = "hello"
         await h.model.sendNow()
         await settle()
-        deliver[0](.session(thread))
-        deliver[0](.assistant("hi"))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.session(thread))
+        deliver.at(0)(.assistant("hi"))
+        deliver.at(0)(.finished(error: nil))
         await settle()
     }
 
@@ -78,7 +78,7 @@ final class ChatResetTests: XCTestCase {
         h.model.input = "again"
         await h.model.sendNow()
         await settle()
-        deliver[1](.finished(error: "The agent stopped"))
+        deliver.at(1)(.finished(error: "The agent stopped"))
         await settle()
         XCTAssertEqual(session.threadID, "s1")
         XCTAssertEqual(Array(session.items.map(\.id).prefix(before.count)), before)
@@ -90,8 +90,8 @@ final class ChatResetTests: XCTestCase {
         await h.model.sendNow()
         await settle()
         // The agent could not load s1 and made a new session.
-        deliver[1](.session("fresh"))
-        deliver[1](.finished(error: nil))
+        deliver.at(1)(.session("fresh"))
+        deliver.at(1)(.finished(error: nil))
         await settle()
         XCTAssertEqual(session.threadID, "s1")
         XCTAssertGreaterThanOrEqual(session.items.count, 3)

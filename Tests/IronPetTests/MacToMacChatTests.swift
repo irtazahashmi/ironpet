@@ -121,6 +121,7 @@ final class MacToMacChatTests: XCTestCase {
         let sentToB = try await toB.sendMessage(threadID: "b-session", text: "from A", clientID: UUID().uuidString)
         XCTAssertEqual(sentToB.outcome, "sent")
         XCTAssertEqual(chatB.threadID, "b-session")
+        try await poll { self.turnsB.count == 1 }
         XCTAssertEqual(turnsB.count, 1, "B's agent runs it")
         XCTAssertTrue(turnsA.isEmpty)
         let fromA = try XCTUnwrap(lastUser(chatB))
@@ -134,6 +135,7 @@ final class MacToMacChatTests: XCTestCase {
         let sentToA = try await toA.sendMessage(threadID: "a-session", text: "from B", clientID: UUID().uuidString)
         XCTAssertEqual(sentToA.outcome, "sent")
         XCTAssertEqual(chatA.threadID, "a-session")
+        try await poll { self.turnsA.count == 1 }
         XCTAssertEqual(turnsA.count, 1, "A's agent runs it")
         let fromB = try XCTUnwrap(lastUser(chatA))
         let deviceB = try XCTUnwrap(macA.service.devices.first { $0.nodeID == nodeB })

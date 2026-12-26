@@ -23,7 +23,7 @@ final class ChatSteeringTests: XCTestCase {
         session.steerRunner = { [unowned self] turn in steered.append(turn.prompt); steeredModels.append(turn.model); return outcome }
     }
 
-    private func settle() async { for _ in 0..<8 { await Task.yield() } }
+    private func settle() async { for _ in 0..<8 { await Task.yield() }; await ChatSession.finishLaunching(); await Task.yield() }
 
     /// Waits for a condition instead of a fixed number of yields. Each steered message hops through a task and the
     /// steer runner, and under CPU load those hops need more turns than `settle` gives them.
@@ -74,7 +74,7 @@ final class ChatSteeringTests: XCTestCase {
         _ = session.submitLocal("also the tests", files: [], reply: nil, spoken: true)
         await settle()
         XCTAssertEqual(session.queue.map(\.text), ["also the tests"])
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(turns.count, 2)
         XCTAssertEqual(turns.last?.model, "voice-model", "the next turn starts on the voice model")
@@ -86,10 +86,10 @@ final class ChatSteeringTests: XCTestCase {
         session.steerRunner = nil
         await type("first")
         _ = session.submitLocal("second", files: [], reply: nil, spoken: true)
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(ended, [], "the queued message started a turn, so voice mode keeps listening")
-        deliver[1](.finished(error: nil))
+        deliver.at(1)(.finished(error: nil))
         await settle()
         XCTAssertEqual(ended, [false])
     }
@@ -102,7 +102,7 @@ final class ChatSteeringTests: XCTestCase {
         await waitUntil("the steer was tried") { steered.count == 1 }
         await settle()
         XCTAssertEqual(session.queue.map(\.text), ["also the tests"])
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(turns.count, 2)
     }
@@ -132,7 +132,7 @@ final class ChatSteeringTests: XCTestCase {
         await type("second")
         XCTAssertEqual(session.queue.map(\.text), ["second"])
         XCTAssertTrue(steered.isEmpty)
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(turns.count, 2)
         XCTAssertEqual(userTexts, ["first", "second"])
@@ -164,6 +164,22 @@ final class ChatSteeringTests: XCTestCase {
         XCTAssertTrue(steered.isEmpty)
     }
 
+    func testAStopDuringTheMemoryLookupOfASteeredMessageSteersNothingAndKeepsTheDraft() async {
+        let saved = ChatSession.autoRecallBuilderSync
+        defer { ChatSession.autoRecallBuilderSync = saved }
+        await type("first")
+        ChatSession.autoRecallBuilderSync = { _, _ in Thread.sleep(forTimeInterval: 0.4); return nil }
+        h.model.input = "while you work"
+        await h.model.sendNow()
+        session.stop()
+        try? await Task.sleep(nanoseconds: 900_000_000)
+        await settle()
+        XCTAssertTrue(steered.isEmpty, "a stop before the lookup ended sends nothing to the agent")
+        XCTAssertEqual(userTexts, ["first"])
+        XCTAssertTrue(session.queue.isEmpty)
+        XCTAssertEqual(h.model.input, "while you work", "the message is back in the draft, not lost")
+    }
+
     func testMessageFromAnotherClientTakesTheSamePathAndHearsTheTurnEnd() async {
         var events: [ChatSession.TurnEvent] = []
         session.onTurn = { _, event in events.append(event) }
@@ -173,8 +189,8 @@ final class ChatSteeringTests: XCTestCase {
         await settle()
         XCTAssertEqual(steered, ["from the phone"])
         XCTAssertTrue(session.queue.isEmpty)
-        deliver[0](.assistant("done"))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("done"))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertTrue(events.contains(.finished("done")), "the phone is told how the turn it joined ended")
     }
@@ -185,7 +201,7 @@ final class ChatSteeringTests: XCTestCase {
         await type("second")
         XCTAssertEqual(session.queue.map(\.text), ["second"])
         XCTAssertEqual(steered.count, 1, "no retry loop")
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(turns.count, 2)
         XCTAssertEqual(userTexts, ["first", "second"])
@@ -205,11 +221,11 @@ final class ChatSteeringTests: XCTestCase {
 
     func testReplyStreamingWhenAMessageIsSentStaysInOneBubbleAboveIt() async {
         await type("first")
-        deliver[0](.assistant("Its workt"))
+        deliver.at(0)(.assistant("Its workt"))
         await type("okay let's build the debt")
         await waitUntil("the steered message") { userTexts.count == 2 }
-        deliver[0](.assistant("ree is ready."))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("ree is ready."))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(assistantTexts, ["Its worktree is ready."])
         let kinds = session.items.map { item -> String in
@@ -223,35 +239,35 @@ final class ChatSteeringTests: XCTestCase {
         session.onTurn = { _, event in events.append(event) }
         await type("first")
         let phone = ChatOrigin(client: "ios", ref: "phone-1")
-        deliver[0](.assistant("Its workt"))
+        deliver.at(0)(.assistant("Its workt"))
         session.submit("from the phone", from: phone)
         await waitUntil("the steered message") { userTexts.count == 2 }
-        deliver[0](.assistant("ree is ready."))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("ree is ready."))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertTrue(events.contains(.finished("Its worktree is ready.")))
     }
 
     func testAToolStepAfterTheMessageStartsANewReplyBelowIt() async {
         await type("first")
-        deliver[0](.assistant("Looking."))
+        deliver.at(0)(.assistant("Looking."))
         await type("also check the tests")
         await waitUntil("the steered message") { userTexts.count == 2 }
-        deliver[0](.toolStarted(id: "t1", summary: "Ran swift test"))
-        deliver[0](.assistant("Passed."))
+        deliver.at(0)(.toolStarted(id: "t1", summary: "Ran swift test"))
+        deliver.at(0)(.assistant("Passed."))
         XCTAssertEqual(assistantTexts, ["Looking.", "Passed."])
         XCTAssertEqual(session.items.last.map { if case .assistant = $0.kind { true } else { false } }, true)
     }
 
     func testTheNextTurnAfterAFinishedReplyOpensANewReplyBelowTheMessage() async {
         await type("first")
-        deliver[0](.assistant("Its workt"))
+        deliver.at(0)(.assistant("Its workt"))
         await type("second")
         await waitUntil("the steered message") { userTexts.count == 2 }
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         await type("third")
-        deliver[1](.assistant("Answer."))
+        deliver.at(1)(.assistant("Answer."))
         XCTAssertEqual(assistantTexts, ["Its workt", "Answer."])
         XCTAssertEqual(session.items.last.map { if case .assistant = $0.kind { true } else { false } }, true)
     }
@@ -269,7 +285,7 @@ final class ChatSteeringTests: XCTestCase {
         let again = session.submit("from the phone", from: phone, clientID: clientA)
         await settle()
         XCTAssertEqual(again, .duplicate(waiting: false))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         session.submit("from the phone", from: phone, clientID: clientA)
         await settle()
@@ -286,7 +302,7 @@ final class ChatSteeringTests: XCTestCase {
             await type("first")
             session.submit("from the phone", from: ChatOrigin(client: "ios", ref: "phone-1"), clientID: clientA)
             await settle()
-            deliver[0](.finished(error: nil))
+            deliver.at(0)(.finished(error: nil))
             await settle()
             XCTAssertEqual(turns.count, 2, "\(refused)")
             XCTAssertEqual(userTexts.filter { $0 == "from the phone" }.count, 1, "\(refused)")

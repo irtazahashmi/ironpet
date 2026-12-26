@@ -120,7 +120,9 @@ package struct ChatUpload: Codable, Equatable {
 package struct SendChatRequest: Codable, Equatable {
     package init(text: String, origin: ChatOrigin? = nil, files: [URL] = [], uploads: [ChatUpload] = [], reply: ChatReply? = nil,
                  selection: FrontSelection? = nil, agentId: String? = nil, spoken: Bool? = nil, voiceInput: Bool? = nil, clientID: String? = nil,
-                 handover: ChatHandover? = nil) {
+                 handover: ChatHandover? = nil, itemID: UUID? = nil, fileItemIDs: [UUID]? = nil) {
+        self.itemID = itemID
+        self.fileItemIDs = fileItemIDs
         self.clientID = clientID
         self.handover = handover
         self.voiceInput = voiceInput
@@ -156,6 +158,10 @@ package struct SendChatRequest: Codable, Equatable {
     package var clientID: String?
     /// The desktop helper heard the text and handed it over. The text stays the user's words. Only the Mac's own input takes it.
     package var handover: ChatHandover?
+    /// The id of the user message the chat adds, when the sender shows it before the chat does (the Mac's input box). Only the Mac's own input takes it.
+    package var itemID: UUID?
+    /// The ids of the screenshot messages the files become, one per file in `files`, in order.
+    package var fileItemIDs: [UUID]?
 }
 
 package enum ChatSendOutcome: String, Codable {
@@ -1036,7 +1042,8 @@ package final class ChatAPI {
         guard let origin = request.origin else {
             return ChatSendResult(outcome: Self.outcome(session.submitLocal(text, files: files, reply: request.reply,
                                                                             selection: request.selection, spoken: request.spoken == true,
-                                                                            voiceInput: request.voiceInput == true, handover: request.handover)))
+                                                                            voiceInput: request.voiceInput == true, handover: request.handover,
+                                                                            itemID: request.itemID, fileItemIDs: request.fileItemIDs)))
         }
         // A thread of another device runs no turn here: `submit` tells the sender it failed, and nothing was sent.
         guard session.isLocalThread else {
