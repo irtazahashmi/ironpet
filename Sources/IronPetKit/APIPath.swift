@@ -70,6 +70,8 @@ public enum APIPath {
     public static func chatThreadMessages(_ id: String) -> String { "/v1/chat/threads/\(id)/messages" }
     /// GET the image of a message in a session by id.
     public static func chatThreadItemFile(_ id: String, item: String) -> String { "/v1/chat/threads/\(id)/items/\(item)/file" }
+    /// POST a click on the widget of a message. The Mac runs the widget's script and answers with the widget as it is now.
+    public static func chatThreadItemWidgetClick(_ id: String, item: String) -> String { "/v1/chat/threads/\(id)/items/\(item)/widget/click" }
     public static let chatSend = "/v1/chat/current/messages"
     public static let chatStop = "/v1/chat/current/stop"
     /// Stops one row of the background work list. A background id can hold `:`, so the client escapes it.

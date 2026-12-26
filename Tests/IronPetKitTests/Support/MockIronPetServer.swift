@@ -55,6 +55,7 @@ final class MockIronPetServer: @unchecked Sendable {
     private var _dashboardViews: [String: RemoteDashboardView] = [:]
     private var _dashboardList: [RemoteDashboard] = []
     private var _onDashboardClick: ((String) -> Void)?
+    private var _chatWidgetClick = RemoteChatWidgetClick(widget: RemoteChatWidget(tree: DashboardNode(type: "text", text: "after"), revision: 1))
     private var _today: [String: RemoteToday] = ["brief": MockIronPetServer.sampleBrief, "recap": MockIronPetServer.sampleRecap]
     private var _assetData: [String: Data] = [:]
     private var _assets: [RemoteAsset] = []
@@ -179,6 +180,8 @@ final class MockIronPetServer: @unchecked Sendable {
     var dashboardViews: [String: RemoteDashboardView] { get { lock.lock(); defer { lock.unlock() }; return _dashboardViews } set { lock.lock(); _dashboardViews = newValue; lock.unlock() } }
     /// Runs when a `click` request arrives, before the answer. A test publishes `dashboards.changed` from it, as the Mac does for a handler that writes data.
     var onDashboardClick: ((String) -> Void)? { get { lock.lock(); defer { lock.unlock() }; return _onDashboardClick } set { lock.lock(); _onDashboardClick = newValue; lock.unlock() } }
+    /// What a click on a chat widget answers.
+    var chatWidgetClick: RemoteChatWidgetClick { get { lock.lock(); defer { lock.unlock() }; return _chatWidgetClick } set { lock.lock(); _chatWidgetClick = newValue; lock.unlock() } }
     var alerts: [RemoteAlert] { get { lock.lock(); defer { lock.unlock() }; return _alerts } set { lock.lock(); _alerts = newValue; lock.unlock() } }
     /// The sheet the Mac serves as `pet.sprite`. Setting a new one changes the manifest, like picking another pet on the Mac.
     func setSprite(_ data: Data) {
@@ -884,6 +887,9 @@ extension MockIronPetServer {
             lock.unlock()
             respond(connection, 200, RemoteSendResult(outcome: "sent", threadID: id, itemID: item))
             publish(RemoteEvent.chatItem, id: item)
+        case (8, "threads") where post && parts[4] == "items" && parts[6] == "widget" && parts[7] == "click":
+            lock.lock(); let answer = _chatWidgetClick; lock.unlock()
+            respond(connection, 200, answer)
         case (7, "threads") where get && parts[4] == "items" && parts[6] == "file":
             lock.lock(); let image = _chatImages[parts[5]]; _chatImageHits += 1; lock.unlock()
             guard let image else { fail(connection, 404, "not_found", "the file is no longer on the Mac"); return true }

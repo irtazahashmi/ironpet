@@ -398,6 +398,14 @@ public final class IronPetClient: @unchecked Sendable {
         return try await post(RemoteSendResult.self, APIPath.chatThreadMessages(threadID), json: body)
     }
 
+    /// Runs a handler of the widget on the message `itemID` in the session `threadID`. `revision` is the widget's revision the caller drew.
+    /// The answer holds the widget as it is now, also when the click was refused (`problem`).
+    public func chatWidgetClick(thread: String, item: String, handler: String, value: String? = nil, revision: Int) async throws -> RemoteChatWidgetClick {
+        var body: [String: Any] = ["handler": handler, "revision": revision]
+        if let value { body["value"] = value }
+        return try await post(RemoteChatWidgetClick.self, APIPath.chatThreadItemWidgetClick(thread, item: item), json: body)
+    }
+
     /// The image of the message `itemID` in the session `threadID`, from the Mac that runs it. It throws the Mac's reason, such as
     /// "the file is no longer on the Mac".
     public func downloadChatImage(threadID: String, itemID: String) async throws -> Data {

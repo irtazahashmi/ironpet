@@ -205,6 +205,7 @@ package final class IronPetAPI {
         chat = ChatAPI(session: stores.chat, files: stores.files)
         chat.registry = stores.agents
         chats = AgentChats(defaultChat: chat, registry: stores.agents)
+        chat.chatFor = { [chats] in try chats.api(for: $0) }
         chats.events = events
         chat.background = stores.permissions
         backgroundPermissions = stores.permissions

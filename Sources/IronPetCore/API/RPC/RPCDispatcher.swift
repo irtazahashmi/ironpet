@@ -358,6 +358,9 @@ package final class RPCDispatcher {
                 .map { ChatFindMatch(item: $0.item.uuidString, segment: $0.segment, occurrence: $0.occurrence) }
         }
         add("chat.threads", "GET /v1/chat/threads", params: "AgentScopeRequest", result: "[ChatThreadInfo]") { (p: AgentScopeRequest) in try await chat.threads(agentId: p.agentId) }
+        add("chat.widgetClick", "POST /v1/chat/threads/:id/items/:item/widget/click", params: "ChatWidgetClickCall", result: "RemoteChatWidgetClick") { (p: ChatWidgetClickCall) in
+            try await api.chat(for: p.agentId).widgetClick(p)
+        }
         add("chat.send", "POST /v1/chat/current/messages", params: "SendChatRequest", result: "ChatSendResult") { (p: SendChatRequest) in try await api.chat(for: p.agentId).send(p) }
         add("chat.stop", "POST /v1/chat/current/stop", params: "AgentScopeRequest", result: "ChatStopResult") { (p: AgentScopeRequest) in await try api.chat(for: p.agentId).stop() }
         addVoid("chat.newChat", "POST /v1/chat/new", params: "AgentScopeRequest") { (p: AgentScopeRequest) in await try api.chat(for: p.agentId).newChat() }

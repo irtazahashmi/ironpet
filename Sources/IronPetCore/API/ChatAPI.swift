@@ -691,6 +691,9 @@ package final class ChatAPI {
     private var moveListeners: [UUID: (ChatSession.Move) -> Void] = [:]
     private var backgroundListeners: [UUID: (BackgroundPermissions.Request?, UUID?, BackgroundPermissions.Outcome?) -> Void] = [:]
     private var stopBackground: (() -> Void)?
+    /// The chat of an agent, set by the API that owns every agent's chat. `showWidget` uses it to reach the chat of the agent that
+    /// called. Without it the call goes to this chat.
+    package var chatFor: ((String?) throws -> ChatAPI)?
 
     /// Permission requests from jobs and automation sessions. They show up in `approvals()` next to the chat's own, with the same
     /// options, and `decide` answers them. `status().pendingApprovals` leaves them out: they do not hold the chat.

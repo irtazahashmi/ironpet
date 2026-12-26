@@ -108,7 +108,13 @@ package enum MCPEndpoint {
             return reply([:])
         case "tools/list":
             if reviewScope { return reply(["tools": tools.filter { reviewTools.contains($0["name"] as? String ?? "") }]) }
-            let own = jobScope ? tools.filter { !jobOnlyHidden.contains($0["name"] as? String ?? "") } : tools
+            // The chat tools (`ChatMCP.chatOnly`) are for the user's own chat: not for a job, not for an automation's session.
+            let chatTools = caller == nil && !jobScope
+            let own = tools.filter { tool in
+                let name = tool["name"] as? String ?? ""
+                if jobScope, jobOnlyHidden.contains(name) { return false }
+                return chatTools || !ChatMCP.chatOnly.contains(name)
+            }
             // The other devices' tools follow reachability: a device that does not answer has none in the list. A background job gets none.
             let others = jobScope ? [] : await devices?.list().tools ?? []
             // The apps' tools are never listed one by one: the three app tools cover direct, custom and Composio apps. A job gets them too.
@@ -154,6 +160,9 @@ package enum MCPEndpoint {
             }
             if jobScope, jobOnlyHidden.contains(name) {
                 return toolResult("\(name) is not available inside a background job", isError: true)
+            }
+            if ChatMCP.chatOnly.contains(name), caller != nil || jobScope || reviewScope {
+                return toolResult("\(name) works only while you answer in the chat", isError: true)
             }
             if AssistantMCP.handles(name) {
                 guard let assistant else { return toolResult("ironpet's assistant tools are not available right now", isError: true) }
