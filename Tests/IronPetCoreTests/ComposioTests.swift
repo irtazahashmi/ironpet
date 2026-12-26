@@ -217,7 +217,7 @@ final class ComposioTests: XCTestCase {
         }
     }
 
-    func testIronpetsServerListsComposioToolsAndForwardsCalls() async throws {
+    func testIronpetsServerNoLongerListsComposioToolsButStillForwardsCallsByName() async throws {
         let composio = api()
         await composio.signIn(browser: approvingBrowser())
         func ask(_ message: [String: Any]) async throws -> [String: Any] {
@@ -226,7 +226,7 @@ final class ComposioTests: XCTestCase {
         }
         let list = try await ask(["jsonrpc": "2.0", "id": 1, "method": "tools/list"])
         let names = ((list["result"] as? [String: Any])?["tools"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
-        XCTAssertTrue(names.contains("COMPOSIO_SEARCH_TOOLS"))
+        XCTAssertFalse(names.contains("COMPOSIO_SEARCH_TOOLS"), "the app tools replace Composio's own list")
         XCTAssertTrue(names.contains("automations_list"), "ironpet's own tools stay")
         let call = try await ask(["jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": ["name": "COMPOSIO_SEARCH_TOOLS", "arguments": [String: Any]()]])
         XCTAssertEqual(Self.text(call), "used Bearer access-1")

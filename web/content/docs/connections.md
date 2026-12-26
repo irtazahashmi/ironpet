@@ -43,12 +43,16 @@ The **N connected** button next to the search field opens the list of connected 
 
 ## Using your apps
 
-While you are signed in, every chat agent, background job and automation session gets Composio's tools. Ask for what you want, for example "what needs a reply today?".
+Every chat agent, background job and automation session gets three tools for your apps, however many you connect: `apps_search`, `apps_describe` and `apps_call`. They cover apps connected directly, custom servers and Composio, so the agent never needs to know which route an app takes. Ask for what you want, for example "what needs a reply today?", and the agent searches your connected apps for a tool that does it.
 
-If the agent needs an app you have not connected, a link appears in the chat. Approve it in your browser and the agent continues. The connect screens show Composio, not IronPet, and Composio stores the connections.
+When no connected app can do what you ask, the agent says so and, if the app is in the catalogue, shows a **Connect** link under the search. The link opens Settings → Connect apps at that app's connect step. For an app that goes through Composio, the connect link from Composio still appears in the chat. The connect screens show Composio, not IronPet, and Composio stores those connections.
+
+If one of your custom servers is down, the search still answers from your other apps and names the server it could not reach.
 
 ## What asks first
 
-Actions that send, post, delete or pay ask you before they run in background jobs and automations. Reading and drafting do not. In a chat, your agent's mode decides when it asks, as it does for every tool.
+IronPet asks before a tool sends, posts, deletes or pays, in chats, background jobs and automations alike, whatever mode the agent runs in. The card names the tool, its app and its arguments, and offers Allow once, Always allow and Deny. Deny tells the agent that you declined and nothing runs. Always allow remembers that one tool of that app and nothing else. Tools of apps connected through Composio offer Allow once and Deny only.
+
+Reading and drafting do not ask. For an app connected directly, a tool runs without asking when the server marks it read-only or its name only reads (`list_issues`, `get_page`). Every tool of a custom server asks until you allow it, because IronPet does not trust what a custom server says about itself. The agent's own permission request for `apps_call` is answered by IronPet without a card, so one call never shows two.
 
 Composio's free plan has a monthly limit on tool calls. When you reach it, IronPet shows Composio's message as it is.

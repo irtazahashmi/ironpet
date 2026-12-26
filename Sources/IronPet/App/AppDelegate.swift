@@ -26,6 +26,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             let (data, response) = try await URLSession.shared.data(for: request)
             return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
         }, known: TelegramAPI.testMode ? ComposioKnownApps() : ComposioKnownApps.standard())
+    /// Direct and custom MCP connections, and the three app tools agents get over them and Composio.
+    private lazy var connections = ConnectionsAPI(store: TelegramAPI.testMode ? ConnectionStore() : ConnectionStore.standard(),
+                                                  secrets: ConnectionSecrets(store: TelegramAPI.testMode ? InMemorySecretStore() : platform.secrets), composio: composio)
+    private lazy var appsService = AppsService(connections: connections, composio: composio, approver: api.appsApprover())
     /// The bot token's store. Memory in `--test-mode`, where a Keychain approval dialog would block an automated run.
     private lazy var telegramTokens: TelegramTokenStore = TelegramAPI.testMode ? MemoryTokenStore() : TelegramToken(secrets: platform.secrets, keys: apiKeys)
     let store = SessionStore()
@@ -2249,6 +2253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                               notifications: { self?.api?.notifications }, records: { self?.api?.records }, agentRecords: { self?.api?.agentRecords },
                               chat: { self?.api?.chat }, dashboards: { self?.api?.dashboards }, journal: { self?.api?.journal },
                               devices: { self?.deviceTools }, composio: { self?.composio },
+                              apps: { self?.appsService },
                               settings: {
                                   guard let self, let api = self.api else { return nil }
                                   return SettingsMCP.Services(api: api, composio: self.composio) { [weak self] approval in

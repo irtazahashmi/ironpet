@@ -65,9 +65,9 @@ package final class BackgroundPermissions {
 
     /// Raises the alert and holds `respond` until someone answers. `timedOut` gets the line for the run's history.
     @discardableResult
-    package func ask(owner: String, source: String, call: ACPToolCall, respond: @escaping (ApprovalDecision) -> Void,
-                     timedOut: @escaping (String) -> Void) -> UUID {
-        let card = ApprovalRules.card(for: call)
+    package func ask(owner: String, source: String, call: ACPToolCall, card override: (title: String, detail: String)? = nil,
+                     respond: @escaping (ApprovalDecision) -> Void, timedOut: @escaping (String) -> Void) -> UUID {
+        let card = override ?? ApprovalRules.card(for: call)
         let tool = call.mcp?.tool ?? call.toolName ?? (call.title.isEmpty ? call.kind : call.title)
         let request = Request(id: UUID(), owner: owner, source: source, tool: tool, title: card.title, detail: card.detail,
                               options: call.permissionOptions, date: Date())

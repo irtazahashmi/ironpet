@@ -158,6 +158,16 @@ package enum ApprovalRules {
         return server == nil || server == "ironpet"
     }
 
+    /// Whether a call is to one of IronPet's app tools. `apps_call` judges the tool inside it and asks about that one, so the agent's own
+    /// permission request for it is answered without a card. A bare name is what an agent reports when it leaves out the server.
+    package static func isAppsTool(_ call: ACPToolCall, among names: Set<String> = AppsMCP.names) -> Bool {
+        let mcp = call.mcp
+        guard mcp == nil || mcp?.server == "ironpet" else { return false }
+        return names.contains(mcp?.tool ?? call.toolName ?? call.title)
+    }
+
+    package static func isAppsCall(_ call: ACPToolCall) -> Bool { isAppsTool(call, among: [AppsMCP.callName]) }
+
     /// What a request's card says. A chat shows one for every request the agent sends, whatever its kind.
     package static func card(for call: ACPToolCall) -> (title: String, detail: String) {
         switch call.kind {
@@ -189,6 +199,8 @@ package enum ApprovalRules {
     /// tool, ironpet's own tools) or must ask. The agent only asks about calls its mode treats as risky, and ironpet applies no
     /// pattern of its own: no command is judged by its text. A chat does not use this, it shows a card for every request.
     package static func policy(for call: ACPToolCall) -> ApprovalPolicy {
+        // The three app tools: `apps_call` asks about the tool inside it, and the other two only read.
+        if isAppsTool(call) { return .allow }
         // Composio's rule comes before the kind, because an agent may label a Composio send as a "fetch" and the kind must not allow it.
         if let composio = ComposioApproval.policy(server: call.mcp?.server, tool: call.mcp?.tool ?? call.toolName ?? call.title, input: call.input) { return composio }
         switch call.kind {
