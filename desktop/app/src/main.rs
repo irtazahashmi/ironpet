@@ -31,6 +31,7 @@ mod phone;
 #[cfg(feature = "previews")]
 mod previews;
 mod screen_view;
+mod selectable_text;
 mod settings_view;
 mod state;
 mod tasks_view;
@@ -98,6 +99,7 @@ fn main() {
         .with_quit_mode(QuitMode::Explicit)
         .run(move |cx: &mut App| {
             text_input::bind_keys(cx);
+            chat_view::bind_keys(cx);
             app_menu::install(cx);
             let first_run = !setup.settings.load().onboarding_done;
             let saved_hotkey = setup.settings.load().hotkey;

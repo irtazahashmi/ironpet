@@ -7,12 +7,12 @@ use std::sync::Arc;
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 
 use crate::inbox::epoch;
-use crate::models::ChatItem;
+use crate::models::{ChatItem, ItemReply};
 
 /// A row of the transcript.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Row {
-    User { id: String, text: String, time: Option<String> },
+    User { id: String, text: String, time: Option<String>, reply: Option<ItemReply> },
     Assistant { id: String, blocks: Arc<[Block]>, time: Option<String> },
     /// Consecutive tool calls, folded. The steps show when the row is opened.
     Tools { id: String, steps: Vec<ToolStep> },
@@ -240,7 +240,7 @@ pub fn rows(items: &[ChatItem], offset_secs: i32, cache: &mut MarkdownCache, pet
         }
         let time = item.date.as_deref().and_then(|d| clock(d, offset_secs));
         let row = match item.kind.as_str() {
-            "user" => Row::User { id: item.id.clone(), text, time },
+            "user" => Row::User { id: item.id.clone(), text, time, reply: item.reply.clone() },
             "assistant" => Row::Assistant { id: item.id.clone(), blocks: cache.blocks(pet, &item.id, &text), time },
             "error" => Row::Error { id: item.id.clone(), text },
             _ => continue,
@@ -644,6 +644,27 @@ mod tests {
             text: Some(text.into()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn a_user_message_keeps_the_quote_the_host_made_of_the_message_it_answers() {
+        let item: ChatItem = serde_json::from_value(serde_json::json!({
+            "id": "u1", "kind": "user", "text": "why?",
+            "reply": { "item_id": "a1", "sender": "Ghost", "text": "the part", "selection": true, "from_user": false }
+        }))
+        .unwrap();
+        let rows = rows_of(&[item]);
+        let Row::User { reply: Some(reply), .. } = &rows[0] else { panic!("a user row with a reply") };
+        assert_eq!((reply.sender.as_str(), reply.text.as_str(), reply.selection, reply.from_user), ("Ghost", "the part", Some(true), Some(false)));
+        // A message without one, and a reply with only some of the fields, still read.
+        let plain = rows_of(&[item_plain()]);
+        assert!(matches!(&plain[0], Row::User { reply: None, .. }));
+        let thin: ChatItem = serde_json::from_value(serde_json::json!({ "id": "u2", "kind": "user", "text": "x", "reply": { "sender": "You" } })).unwrap();
+        assert!(matches!(&rows_of(&[thin])[0], Row::User { reply: Some(r), .. } if r.sender == "You" && r.text.is_empty()));
+    }
+
+    fn item_plain() -> ChatItem {
+        item("u3", "user", "hello")
     }
 
     fn rows_of(items: &[ChatItem]) -> Vec<Row> {

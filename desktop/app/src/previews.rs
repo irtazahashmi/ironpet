@@ -293,10 +293,15 @@ enum ChatCase {
     BackgroundFailed,
     /// The finished chat with the Mac's sample of background work.
     BackgroundList,
+    /// A question and a reply with paragraphs, a list, a quote, a table and code, to select text in.
+    Select,
+    /// A question, a reply and an answer that quotes part of the reply.
+    Quoted,
 }
 
 /// One reply with every element the chat draws.
 const RICH_TEXT: &str = "# Plan\n## Steps\n### Notes\n\nSee [#12](https://example.com/12), https://example.com/a. or <mailto:a@example.com>. **Bold with a [link](https://example.com) and `code`**, ***both***, ~~gone~~ and \\*not italic\\*.\nA second line of the paragraph.\n\n> a quote\n> over two lines";
+const SELECT_REPLY: &str = "Selecting works across the **blocks** of a reply. See the [docs](https://example.com/docs) for more.\n\nThe steps are short:\n\n- one\n- two\n\n> a quoted line\n\n| Name | Size |\n|---|---|\n| a | 1 |\n\n```rust\nfn main() {\n    run();\n}\n```";
 const RICH_BLOCKS: &str = "3. three\n4. four\n   - inner item\n- [x] done\n- [ ] to do\n\n---\n\n| Name | Count | Note |\n|---|---|---|\n| **bold** [site](https://example.com) | 12 | fine |\n| only one |\n| long | 3 | a wide cell that makes this table wider than the chat window can show on one line |\n\n```rust\nfn main() { println!(\"a long line that scrolls sideways instead of wrapping around the edge\"); }\n```\n\n```\nplain\n```";
 
 fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
@@ -345,6 +350,18 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
         }
         ChatCase::RichText => (vec![dated(item("1", "user", 1, "show me what you can draw")), dated(item("2", "assistant", 2, RICH_TEXT))], false, None),
         ChatCase::RichBlocks => (vec![dated(item("2", "assistant", 2, RICH_BLOCKS))], false, None),
+        ChatCase::Select => (vec![dated(item("u1", "user", 1, "Can you show how selecting text works?")), dated(item("a1", "assistant", 2, SELECT_REPLY))], false, None),
+        ChatCase::Quoted => {
+            let quote = ironpet_shell_core::models::ItemReply {
+                item_id: Some("a1".into()),
+                sender: "Ghost".into(),
+                text: "The steps are short".into(),
+                selection: Some(true),
+                from_user: Some(false),
+            };
+            let asked = ChatItem { reply: Some(quote), ..item("u2", "user", 3, "What do you mean by short?") };
+            (vec![dated(item("u1", "user", 1, "Can you show how selecting text works?")), dated(item("a1", "assistant", 2, SELECT_REPLY)), dated(asked)], false, None)
+        }
         ChatCase::RichTools => {
             let step = |id: &str, order: i64, ok: Option<bool>, ran: Option<&str>, text: &str| ChatItem {
                 ok,
@@ -1602,6 +1619,14 @@ enum PanelCase {
     ChatPopover,
     /// The background work list open with its first row open.
     BackgroundList,
+    /// Text selected from a paragraph to the code block of a reply, with the "Ask about this" button.
+    ChatSelection,
+    /// Text selected in the person's own message.
+    ChatSelectionUser,
+    /// The right-click menu of a reply.
+    ChatMenu,
+    /// A quote above the composer, and a sent message that has one.
+    ChatQuote,
     /// The microphone held down, 7 seconds in.
     ChatVoiceRecording,
     /// A host that has no voice, whose words show on the status line.
@@ -1697,7 +1722,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 120] = [
+const SHOTS: [Shot; 124] = [
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -2946,6 +2971,58 @@ const SHOTS: [Shot; 120] = [
         panel: PanelCase::None,
     },
     Shot {
+        name: "main-chat-selection",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::Select),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatSelection,
+    },
+    Shot {
+        name: "main-chat-selection-user",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::Select),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatSelectionUser,
+    },
+    Shot {
+        name: "main-chat-menu",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::Select),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatMenu,
+    },
+    Shot {
+        name: "main-chat-quote",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::Quoted),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::ChatQuote,
+    },
+    Shot {
         name: "main-chat-empty",
         item: NavItem::Chat,
         collapsed: false,
@@ -3163,6 +3240,10 @@ fn open_shot(
                     PanelCase::ChatPictures => view.preview_pictures(),
                     PanelCase::ChatPopover => view.preview_popover(sample_chat_options()),
                     PanelCase::BackgroundList => view.preview_background(&["toolu_1"], cx),
+                    PanelCase::ChatSelection => view.preview_selection("a1", (&[0], 10), (&[5], 19)),
+                    PanelCase::ChatSelectionUser => view.preview_selection("u1", (&[0], 8), (&[0], 26)),
+                    PanelCase::ChatMenu => view.preview_menu("a1", (440.0, 250.0)),
+                    PanelCase::ChatQuote => view.preview_reply("a1", "Ghost", "Selecting works across the blocks of a reply.", Some("Selecting works across the blocks of a reply.")),
                     PanelCase::ChatVoiceRecording => view.preview_voice(true),
                     PanelCase::ChatVoiceUnavailable => view.preview_voice(false),
                     _ => {}

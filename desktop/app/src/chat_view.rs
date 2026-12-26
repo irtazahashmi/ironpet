@@ -2,17 +2,22 @@
 //! line and the composer with a send button. The Mac chat is the reference.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use gpui::{
-    div, prelude::*, px, rgb, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
-    KeyDownEvent, PathPromptOptions, Pixels, ScrollHandle, SharedString, Window,
+    actions, anchored, App, canvas, deferred, div, prelude::*, px, rgb, ClipboardItem, Context, Entity, EventEmitter, FocusHandle, Focusable,
+    FontWeight, Hsla, KeyBinding, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, PathPromptOptions, Pixels, Point,
+    ScrollHandle, SharedString, StyledText, Window, Bounds, point, size,
 };
-use ironpet_shell_core::chat::{shorten_name, Attachments, Chip, FileState};
+use ironpet_shell_core::chat::{shorten_name, Attachments, Chip, FileState, ReplyTo};
+use ironpet_shell_core::models::ItemReply;
+use ironpet_shell_core::text_selection::{PieceKey, PieceKind};
 use ironpet_shell_core::chat_options::{answer_is_for, OptionsModel, PetOptions};
 use ironpet_shell_core::client::{host_message, Client};
 use ironpet_shell_core::models::Approval;
 use ironpet_shell_core::transcript::{self, MarkdownCache, Row};
 
+use crate::selectable_text::{self, SelectableText};
 use crate::state::AppState;
 use crate::text_input::{InputEvent, TextInput};
 use crate::ui;
@@ -25,7 +30,93 @@ mod markdown;
 mod tools;
 mod voice;
 
+#[cfg(test)]
+mod selection_tests;
+
 pub(crate) use markdown::{blocks_view, blocks_view_sized, styled, Headings, Look};
+use markdown::{blocks_view_selectable, Select};
+
+actions!(chat_transcript, [CopySelection, SelectAllText, ClearSelection]);
+
+/// The keys of the transcript: copy, select all and clear. They apply while the transcript has the keyboard, so the composer's own
+/// Cmd or Ctrl+C and +A are not touched. Cmd on a Mac, Ctrl elsewhere.
+pub fn bind_keys(cx: &mut gpui::App) {
+    let (copy, all) = if cfg!(target_os = "macos") { ("cmd-c", "cmd-a") } else { ("ctrl-c", "ctrl-a") };
+    cx.bind_keys([
+        KeyBinding::new(copy, CopySelection, Some("ChatTranscript")),
+        KeyBinding::new(all, SelectAllText, Some("ChatTranscript")),
+        KeyBinding::new("escape", ClearSelection, Some("ChatTranscript")),
+    ]);
+}
+
+/// The right-click menu of a message, while it is open: the message, whether the person wrote it, and where the pointer was.
+#[derive(Clone)]
+struct RowMenu {
+    message: String,
+    at: Point<Pixels>,
+}
+
+/// The message the composer answers: what the host needs to find it, and what the quote above the composer shows.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ReplyDraft {
+    item_id: String,
+    sender: String,
+    /// The selected text when the person quoted a part, else the whole message.
+    text: String,
+    /// The selected text, sent to the host as `selection_text`.
+    selection: Option<String>,
+}
+
+/// The size of the "Ask about this" button: 11.5 point text and a 12 point icon with 10 by 5 padding.
+const ASK_WIDTH: f32 = 116.0;
+const ASK_HEIGHT: f32 = 26.0;
+
+/// How much of a quoted text the quote shows.
+const QUOTE_CHARS: usize = 300;
+
+/// The start of a quoted text: at most `QUOTE_CHARS` characters, cut on a character boundary.
+fn quote_start(text: &str) -> String {
+    text.chars().take(QUOTE_CHARS).collect()
+}
+
+/// The quoted message above the composer or inside a message's bubble: an accent bar, the sender and the first two lines.
+/// `on_user` is the look on the accent bubble: white bar and fill, white text.
+fn reply_quote(sender: &str, text: &str, on_user: bool) -> gpui::Div {
+    let p = ui::palette();
+    let (bar, fill_colour, colour) = if on_user {
+        (Hsla::from(rgb(0xffffff)).opacity(0.8), Hsla::from(rgb(0xffffff)).opacity(0.18), rgb(p.on_accent))
+    } else {
+        (Hsla::from(rgb(p.accent)), Hsla::from(rgb(p.text)).opacity(0.07), rgb(p.text))
+    };
+    div()
+        .flex()
+        .gap(px(6.0))
+        .p(px(6.0))
+        .rounded(px(8.0))
+        .bg(fill_colour)
+        .text_color(colour)
+        .child(div().flex_none().w(px(3.0)).rounded(px(1.5)).bg(bar))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(1.0))
+                .child(div().text_size(px(11.0)).font_weight(FontWeight::SEMIBOLD).child(SharedString::from(sender.to_string())))
+                .child(div().text_size(px(11.5)).whitespace_normal().line_clamp(2).child(SharedString::from(quote_start(text)))),
+        )
+}
+
+/// The reply quote the host sent with a message, as it draws in the bubble.
+fn sent_quote(reply: &ItemReply) -> gpui::Div {
+    reply_quote(&reply.sender, &reply.text, true)
+}
+
+/// The selection colour over the accent bubble: dark, so the white text stays readable.
+fn bubble_selection_colour() -> Hsla {
+    Hsla::from(rgb(0x000000)).opacity(0.3)
+}
 
 #[cfg(target_os = "macos")]
 pub(crate) const MONO: &str = "Menlo";
@@ -96,6 +187,17 @@ pub struct ChatView {
     pictures: HashMap<String, Picture>,
     /// The background work list: open or not, which rows are open, the clock.
     background: background::BackgroundUi,
+    /// What each piece of message text registered in the last frame, and the selection over them.
+    select: selectable_text::Shared,
+    /// The transcript's own keyboard focus, which the keys for copy and select all need. Pressing in the text gives it the keyboard.
+    transcript_focus: FocusHandle,
+    /// The right-click menu of a message, while it is open.
+    menu: Option<RowMenu>,
+    /// The quote above the composer.
+    reply: Option<ReplyDraft>,
+    /// The code block that shows "Copied", by its element id, and a counter that lets the newest press end the label.
+    copied: Option<String>,
+    copy_press: u64,
 }
 
 /// A picture of the transcript, loaded once.
@@ -176,6 +278,12 @@ impl ChatView {
             shown: None,
             pictures: HashMap::new(),
             background: Default::default(),
+            select: selectable_text::shared(),
+            transcript_focus: cx.focus_handle(),
+            menu: None,
+            reply: None,
+            copied: None,
+            copy_press: 0,
         };
         view.sync_pet(cx);
         view.load_voice_settings(cx);
@@ -194,6 +302,9 @@ impl ChatView {
         // The popover and the background list are for the pet that was on screen.
         self.popover = None;
         self.reset_background();
+        self.reply = None;
+        self.menu = None;
+        self.select.borrow_mut().clear();
         let (Some(before), Some(now)) = (before, now) else {
             // The first pet is known: the composer's text was for it, and so are the pictures chosen before.
             if let Some(pet) = self.shown.clone() {
@@ -265,6 +376,26 @@ impl ChatView {
         } else {
             self.voice.preview_unavailable();
         }
+    }
+
+    /// Some text selected in a message, from a place in one piece to a place in another, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_selection(&mut self, message: &str, from: (&[u32], usize), to: (&[u32], usize)) {
+        use ironpet_shell_core::text_selection::{Selection, SelectionPoint};
+        let point = |(path, offset): (&[u32], usize)| SelectionPoint { piece: PieceKey::new(message, path), offset };
+        self.select.borrow_mut().set_selection(Selection { anchor: point(from), head: point(to) });
+    }
+
+    /// The right-click menu of a message open at a point, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_menu(&mut self, message: &str, at: (f32, f32)) {
+        self.menu = Some(RowMenu { message: message.to_string(), at: gpui::point(px(at.0), px(at.1)) });
+    }
+
+    /// A quote above the composer, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_reply(&mut self, item_id: &str, sender: &str, text: &str, selection: Option<&str>) {
+        self.reply = Some(ReplyDraft { item_id: item_id.into(), sender: sender.into(), text: text.into(), selection: selection.map(str::to_string) });
     }
 
     /// The options popover open with these options, for previews.
@@ -547,8 +678,10 @@ impl ChatView {
         }
         let text = self.input.update(cx, |input, cx| input.take_text(cx));
         let files = self.attachments.ready();
-        let sent = self.state.update(cx, |state, cx| state.send(&text, files, cx));
+        let reply = self.reply.as_ref().map(|r| ReplyTo { item_id: r.item_id.clone(), selection_text: r.selection.clone() });
+        let sent = self.state.update(cx, |state, cx| state.send(&text, files, reply, cx));
         if sent {
+            self.reply = None;
             self.voice_sent(&text, cx);
             self.to_end = true;
             self.attachments.take();
@@ -723,8 +856,30 @@ impl ChatView {
     }
 
     /// Escape stops the running turn. Everything else a field needs goes through `TextInput`.
-    fn key_down(&mut self, event: &KeyDownEvent, _window: &mut Window, cx: &mut Context<Self>) {
-        if event.keystroke.key == "escape" {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keys = &event.keystroke;
+        // A letter typed while the transcript has the keyboard goes into the composer, which takes the keyboard.
+        if self.transcript_focus.is_focused(window) && !keys.modifiers.control && !keys.modifiers.platform && !keys.modifiers.alt && !keys.modifiers.function {
+            if let Some(text) = keys.key_char.clone().filter(|t| !t.is_empty() && !t.chars().any(char::is_control)) {
+                self.select.borrow_mut().clear();
+                self.menu = None;
+                let input = self.input.read(cx).focus_handle(cx);
+                window.focus(&input, cx);
+                self.input.update(cx, |input, cx| input.type_text(&text, window, cx));
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
+        }
+        if keys.key == "escape" {
+            // Escape closes the menu, then clears the selection. The turn stops only when neither was there.
+            let closed = self.menu.take().is_some();
+            let cleared = self.select.borrow_mut().clear();
+            if closed || cleared {
+                cx.stop_propagation();
+                cx.notify();
+                return;
+            }
             if self.voice.in_conversation() {
                 self.end_conversation(cx);
             } else if self.voice.dictation_busy() {
@@ -733,6 +888,268 @@ impl ChatView {
                 self.state.read(cx).stop();
             }
         }
+    }
+
+    /// A press of the left button anywhere in the window. On message text it starts a selection and gives the transcript the
+    /// keyboard. Anywhere else, except on the parts that act on a press themselves, it clears the selection.
+    fn text_down(&mut self, event: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        if event.button != MouseButton::Left || self.menu.is_some() {
+            return;
+        }
+        let mut select = self.select.borrow_mut();
+        if select.in_shield(event.position) {
+            return;
+        }
+        if select.press(event, window) {
+            drop(select);
+            window.focus(&self.transcript_focus, cx);
+            cx.notify();
+        } else if select.clear() {
+            drop(select);
+            cx.notify();
+        }
+    }
+
+    /// The pointer moved. Does nothing unless a press on text is active.
+    fn text_move(&mut self, event: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let mut select = self.select.borrow_mut();
+        if !select.dragging() {
+            return;
+        }
+        if event.pressed_button != Some(MouseButton::Left) {
+            // The button went up where this window did not see it.
+            select.release(event.position);
+            drop(select);
+            cx.notify();
+        } else if select.drag_to(event.position) {
+            drop(select);
+            cx.notify();
+        }
+    }
+
+    /// The button went up: ends a drag, and opens the link a press without a drag was on.
+    fn text_up(&mut self, event: &MouseUpEvent, cx: &mut Context<Self>) {
+        if event.button != MouseButton::Left || !self.select.borrow().dragging() {
+            return;
+        }
+        let (url, opener) = {
+            let mut select = self.select.borrow_mut();
+            (select.release(event.position), select.opener.clone())
+        };
+        if let Some(url) = url {
+            opener(&url);
+        }
+        cx.notify();
+    }
+
+    fn copy_selection(&mut self, _: &CopySelection, _: &mut Window, cx: &mut Context<Self>) {
+        let text = self.select.borrow().selected_text();
+        if let Some((_, text)) = text.filter(|(_, text)| !text.is_empty()) {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+    }
+
+    fn select_all_text(&mut self, _: &SelectAllText, _: &mut Window, cx: &mut Context<Self>) {
+        if self.select.borrow_mut().select_all() {
+            cx.notify();
+        }
+    }
+
+    /// Escape in the transcript: closes the menu, else clears the selection, else is left for the window, where it stops the turn.
+    fn clear_selection(&mut self, _: &ClearSelection, _: &mut Window, cx: &mut Context<Self>) {
+        let closed = self.menu.take().is_some();
+        let cleared = self.select.borrow_mut().clear();
+        if closed || cleared {
+            cx.notify();
+        } else {
+            cx.propagate();
+        }
+    }
+
+    /// A code block's Copy button was pressed: it reads "Copied" for 1.5 seconds. One timer ends the label, and a newer press
+    /// replaces an older one.
+    pub(super) fn code_copied(&mut self, key: String, cx: &mut Context<Self>) {
+        self.copied = Some(key);
+        self.copy_press += 1;
+        let press = self.copy_press;
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.copy_press == press {
+                    this.copied = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The text of a user or assistant message as the host sent it, and whether the person wrote it.
+    fn message_text(&self, id: &str, cx: &App) -> Option<(bool, String)> {
+        self.state.read(cx).chat().items().iter().find(|item| item.id == id).and_then(|item| match item.kind.as_str() {
+            "user" => Some((true, item.text.clone().unwrap_or_default())),
+            "assistant" => Some((false, item.text.clone().unwrap_or_default())),
+            _ => None,
+        })
+    }
+
+    /// Puts a quote of the message above the composer and gives the composer the keyboard. With `part`, the selected text of that
+    /// message is quoted when there is one; otherwise the whole message is.
+    fn quote(&mut self, message: &str, part: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((from_user, whole)) = self.message_text(message, cx) else { return };
+        let picked = part
+            .then(|| self.select.borrow().selected_text())
+            .flatten()
+            .filter(|(id, _)| &**id == message)
+            .map(|(_, text)| text.trim().to_string())
+            .filter(|text| !text.is_empty());
+        let sender = if from_user { "You".to_string() } else { self.state.read(cx).chrome.pet_name.clone() };
+        self.reply = Some(ReplyDraft { item_id: message.to_string(), sender, text: picked.clone().unwrap_or(whole), selection: picked });
+        self.menu = None;
+        self.select.borrow_mut().clear();
+        let input = self.input.read(cx).focus_handle(cx);
+        window.focus(&input, cx);
+        cx.notify();
+    }
+
+    /// The "Ask about this" button: quotes the selected text.
+    fn ask_about_selection(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let message = self.select.borrow().selected_text().map(|(message, _)| message.to_string());
+        if let Some(message) = message {
+            self.quote(&message, true, window, cx);
+        }
+    }
+
+    /// The menu's Copy: the selection when it is in that message, else the whole message as the host sent it.
+    fn copy_message(&mut self, message: &str, cx: &mut Context<Self>) {
+        let selected = self.select.borrow().selected_text().filter(|(id, _)| &**id == message).map(|(_, text)| text);
+        if let Some(text) = selected.or_else(|| self.message_text(message, cx).map(|(_, text)| text)) {
+            cx.write_to_clipboard(ClipboardItem::new_string(text));
+        }
+        self.menu = None;
+        cx.notify();
+    }
+
+    /// Opens the menu of `message` at the pointer.
+    fn open_menu(&mut self, message: &str, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.menu = Some(RowMenu { message: message.to_string(), at });
+        cx.notify();
+    }
+
+    /// The "Ask about this" button near the end of the selection: shown when something is selected and no press is held, and
+    /// while the end of the selection is on screen. It sits where the Mac puts it, 70 right of the end and 24 below it. The layer
+    /// places it while the window prepaints, after the messages have registered where they are, so it follows a scroll at once.
+    fn ask_layer(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let (select, foot, view) = (self.select.clone(), self.foot, cx.entity());
+        canvas(
+            move |bounds, window, cx| {
+                let end = {
+                    let select = select.borrow();
+                    if select.dragging() || !select.has_selection() {
+                        return None;
+                    }
+                    // Only a user or assistant message can be quoted, not a tool step.
+                    let (message, _) = select.selected_text()?;
+                    view.read(cx).message_text(&message, cx)?;
+                    select.end_position()?
+                };
+                if end.y < bounds.top() || end.y > bounds.bottom() - foot {
+                    return None;
+                }
+                let at = |value: Pixels| f32::from(value);
+                let (x, y) = ironpet_shell_core::text_selection::ask_button_centre(
+                    (at(end.x), at(end.y)),
+                    (at(bounds.left()), at(bounds.top())),
+                    (at(bounds.size.width), at(bounds.size.height)),
+                );
+                let origin = point(bounds.left() + px(x - ASK_WIDTH / 2.0), bounds.top() + px(y - ASK_HEIGHT / 2.0));
+                let extent = size(px(ASK_WIDTH), px(ASK_HEIGHT));
+                let p = ui::palette();
+                let mut button = ui::claims_press(div().id("ask-about-selection"))
+                    .debug_selector(|| "ask-about-selection".to_string())
+                    .size_full()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_1p5()
+                    .rounded_full()
+                    .bg(ui::composer_fill())
+                    .border_1()
+                    .border_color(ui::composer_edge())
+                    .shadow_md()
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(rgb(p.text))
+                    .cursor_pointer()
+                    .child(gpui::svg().path("icons/reply.svg").size(px(12.0)).text_color(rgb(p.text)))
+                    .child("Ask about this")
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |this, cx| this.ask_about_selection(window, cx));
+                    })
+                    .into_any_element();
+                button.prepaint_as_root(origin, extent.map(gpui::AvailableSpace::Definite), window, cx);
+                // A press on the button is its own: it does not clear the selection it quotes.
+                select.borrow_mut().add_shield(Bounds::new(origin, extent));
+                Some(button)
+            },
+            |_, button, window, cx| {
+                if let Some(mut button) = button {
+                    button.paint(window, cx);
+                }
+            },
+        )
+        .absolute()
+        .size_full()
+    }
+
+    /// The right-click menu of a message: Reply, Ask about selection and Copy, at the pointer.
+    fn row_menu(&self, menu: &RowMenu, cx: &mut Context<Self>) -> impl IntoElement {
+        let item = |id: &'static str, label: &'static str| {
+            div()
+                .id(id)
+                .debug_selector(|| id.to_string())
+                .flex()
+                .items_center()
+                .h(px(24.0))
+                .px_1p5()
+                .rounded(px(5.0))
+                .text_size(px(13.0))
+                .cursor_pointer()
+                .hover(|s| s.bg(ui::hover_fill()))
+                .child(label)
+        };
+        let (reply_id, ask_id, copy_id) = (menu.message.clone(), menu.message.clone(), menu.message.clone());
+        let panel = div()
+            .id("row-menu")
+            .occlude()
+            .w(px(190.0))
+            .p_1()
+            .flex()
+            .flex_col()
+            .rounded(px(8.0))
+            .bg(ui::popover_bg())
+            .border_1()
+            .border_color(ui::divider())
+            .shadow_lg()
+            .text_color(rgb(ui::palette().text))
+            .child(item("menu-reply", "Reply").on_click(cx.listener(move |this, _, window, cx| this.quote(&reply_id, false, window, cx))))
+            .child(item("menu-ask", "Ask about selection").on_click(cx.listener(move |this, _, window, cx| this.quote(&ask_id, true, window, cx))))
+            .child(item("menu-copy", "Copy").on_click(cx.listener(move |this, _, _, cx| this.copy_message(&copy_id, cx))));
+        let close = |this: &mut Self, _: &MouseDownEvent, _: &mut Window, cx: &mut Context<Self>| {
+            this.menu = None;
+            cx.notify();
+        };
+        div()
+            .id("row-menu-backdrop")
+            .absolute()
+            .top_0()
+            .left_0()
+            .size_full()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, cx.listener(close))
+            .on_mouse_down(MouseButton::Right, cx.listener(close))
+            .child(deferred(anchored().position(menu.at).snap_to_window().child(panel)))
     }
 
     /// The pet's icon in a circle, as the Mac draws it in the header and beside each reply.
@@ -1139,6 +1556,9 @@ fn typing_dots() -> gpui::Div {
 impl Render for ChatView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = ui::palette();
+        // The pieces of text register again as the frame is prepainted.
+        self.select.borrow_mut().begin_frame();
+        let selectable = Select { state: self.select.clone(), view: cx.entity().downgrade(), copied: self.copied.clone() };
         let (rows, approvals, title, status, runtime_card, typing) = {
             let state = self.state.read(cx);
             let chat = state.chat();
@@ -1148,6 +1568,7 @@ impl Render for ChatView {
                     id: format!("pending-{n}"),
                     text: pending.shown_text(),
                     time: None,
+                    reply: None,
                 });
             }
             let title = state
@@ -1197,6 +1618,11 @@ impl Render for ChatView {
 
         let mut transcript = div()
             .id("transcript")
+            .key_context("ChatTranscript")
+            .track_focus(&self.transcript_focus)
+            .on_action(cx.listener(Self::copy_selection))
+            .on_action(cx.listener(Self::select_all_text))
+            .on_action(cx.listener(Self::clear_selection))
             .absolute()
             .size_full()
             .overflow_y_scroll()
@@ -1214,31 +1640,61 @@ impl Render for ChatView {
                 transcript = transcript.child(div().flex_none().relative().top(-top).h(px(0.0)).mb(-gpui::rems(1.0)));
             }
             transcript = transcript.child(match row {
-                Row::User { text, time, .. } => div()
-                    .flex_none()
-                    .w_full()
-                    .flex()
-                    .flex_col()
-                    .items_end()
-                    .gap_0p5()
-                    .child(
-                        div()
-                            .max_w(px(560.0))
-                            .px_3()
-                            .py_1p5()
-                            .rounded(px(16.0))
-                            .bg(rgb(p.accent))
-                            .text_size(px(13.0))
-                            .text_color(rgb(p.on_accent))
-                            .whitespace_normal()
-                            .child(SharedString::from(text.clone())),
-                    )
-                    .children(time_label(time.clone())),
+                Row::User { id, text, time, reply } => {
+                    let shown = SharedString::from(text.clone());
+                    let body: gpui::AnyElement = if id.starts_with("pending-") {
+                        shown.into_any_element()
+                    } else {
+                        SelectableText::new(
+                            format!("chat-{id}-text"),
+                            StyledText::new(shown.clone()),
+                            shown,
+                            Rc::new(Vec::new()),
+                            PieceKey::new(id.as_str(), &[0]),
+                            PieceKind::Text,
+                            self.select.clone(),
+                            bubble_selection_colour(),
+                        )
+                        .into_any_element()
+                    };
+                    div()
+                        .flex_none()
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .items_end()
+                        .gap_0p5()
+                        .when(!id.starts_with("pending-"), |row| {
+                            let id = id.clone();
+                            row.on_mouse_down(MouseButton::Right, cx.listener(move |this, event: &MouseDownEvent, _, cx| this.open_menu(&id, event.position, cx)))
+                        })
+                        .child(
+                            div()
+                                .max_w(px(560.0))
+                                .px_3()
+                                .py_1p5()
+                                .rounded(px(16.0))
+                                .bg(rgb(p.accent))
+                                .text_size(px(13.0))
+                                .text_color(rgb(p.on_accent))
+                                .whitespace_normal()
+                                .flex()
+                                .flex_col()
+                                .gap(px(4.0))
+                                .children(reply.as_ref().map(sent_quote))
+                                .child(div().child(body)),
+                        )
+                        .children(time_label(time.clone()))
+                }
                 Row::Assistant { id, blocks, time } => div()
                     .flex_none()
                     .w_full()
                     .flex()
                     .gap_2()
+                    .on_mouse_down(MouseButton::Right, {
+                        let id = id.clone();
+                        cx.listener(move |this, event: &MouseDownEvent, _, cx| this.open_menu(&id, event.position, cx))
+                    })
                     .child(self.avatar(cx, 20.0))
                     .child(
                         div()
@@ -1248,7 +1704,7 @@ impl Render for ChatView {
                             .flex()
                             .flex_col()
                             .gap_0p5()
-                            .child(blocks_view(blocks, window, &format!("chat-{id}")))
+                            .child(blocks_view_selectable(blocks, window, &format!("chat-{id}"), &selectable, id))
                             .children(time_label(time.clone())),
                     ),
                 Row::Tools { id, steps } => self.tool_row(ix, id, steps, window, cx),
@@ -1334,6 +1790,31 @@ impl Render for ChatView {
                             .on_click(cx.listener(|this, _, window, cx| {
                                 window.focus(&this.input.read(cx).focus_handle(cx), cx);
                             }))
+                            .when_some(self.reply.clone(), |field, reply| {
+                                field.child(
+                                    div()
+                                        .id("composer-quote")
+                                        .flex()
+                                        .items_start()
+                                        .gap_1()
+                                        .pb_1()
+                                        .child(div().flex_1().min_w_0().child(reply_quote(&reply.sender, &reply.text, false)))
+                                        .child(
+                                            div()
+                                                .id("reply-cancel")
+                                                .debug_selector(|| "reply-cancel".to_string())
+                                                .flex_none()
+                                                .p_1()
+                                                .cursor_pointer()
+                                                .child(gpui::svg().path("icons/x.svg").size(px(12.0)).text_color(rgb(p.muted)))
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    cx.stop_propagation();
+                                                    this.reply = None;
+                                                    cx.notify();
+                                                })),
+                                        ),
+                                )
+                            })
                             .when(!chips.is_empty(), |field| {
                                 let files: Vec<_> = chips.iter().enumerate().map(|(ix, chip)| self.thumbnail(ix, chip, cx)).collect();
                                 field.child(div().flex().flex_wrap().gap_1p5().pt_1().pb_1p5().children(files))
@@ -1401,7 +1882,29 @@ impl Render for ChatView {
                             ),
                     ),
             )
-            .child(div().relative().flex_1().min_h_0().child(transcript).child(foot).when(self.new_below, |body| {
+            .child(canvas(|_, _, _| (), {
+                let view = cx.entity();
+                move |_, _, window, _| {
+                    // One set of listeners for the whole chat: a press may begin anywhere, and a drag goes on outside the text.
+                    let (down, moved, up) = (view.clone(), view.clone(), view.clone());
+                    window.on_mouse_event(move |event: &MouseDownEvent, phase, window, cx| {
+                        if phase == gpui::DispatchPhase::Capture {
+                            down.update(cx, |this, cx| this.text_down(event, window, cx));
+                        }
+                    });
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                        if phase == gpui::DispatchPhase::Capture {
+                            moved.update(cx, |this, cx| this.text_move(event, cx));
+                        }
+                    });
+                    window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                        if phase == gpui::DispatchPhase::Capture {
+                            up.update(cx, |this, cx| this.text_up(event, cx));
+                        }
+                    });
+                }
+            }).absolute().size_full())
+            .child(div().relative().flex_1().min_h_0().child(transcript).child(self.ask_layer(cx)).child(foot).when(self.new_below, |body| {
                 body.child(
                     div().absolute().bottom(self.foot + px(8.0)).left_0().w_full().flex().justify_center().child(
                         over_messages()
@@ -1428,6 +1931,7 @@ impl Render for ChatView {
                 )
             }))
             .children(popover.map(|model| self.popover_panel(&model, cx)))
+            .children(self.menu.clone().map(|menu| self.row_menu(&menu, cx)))
     }
 }
 

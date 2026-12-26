@@ -17,6 +17,8 @@ pub struct Pending {
     /// The uploads that go with it, by the id the host gave them, and the names to show.
     pub upload_ids: Vec<String>,
     pub files: Vec<String>,
+    /// The message it answers, when the person quoted one.
+    pub reply: Option<ReplyTo>,
 }
 
 impl Pending {
@@ -37,6 +39,27 @@ pub struct Outgoing {
     pub text: String,
     /// The ids `POST /v1/uploads` answered for the files that go with the message.
     pub upload_ids: Vec<String>,
+    /// The message this one answers, with the selected text when the person quoted only a part.
+    pub reply: Option<ReplyTo>,
+}
+
+/// The host's `reply` of a sent message: the quoted message's id and, for a part of it, the selected text. The host takes the sender
+/// and the whole text from its own copy of the message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReplyTo {
+    pub item_id: String,
+    pub selection_text: Option<String>,
+}
+
+impl ReplyTo {
+    /// `{item_id, selection_text?}`, without `selection_text` when the whole message is quoted.
+    pub fn json(&self) -> serde_json::Value {
+        let mut object = serde_json::json!({ "item_id": self.item_id });
+        if let Some(text) = self.selection_text.as_ref().filter(|t| !t.trim().is_empty()) {
+            object["selection_text"] = serde_json::json!(text);
+        }
+        object
+    }
 }
 
 /// A file the host holds for the next message.
@@ -52,6 +75,9 @@ impl Outgoing {
         let mut body = serde_json::json!({ "text": self.text, "client_id": self.client_id });
         if !self.upload_ids.is_empty() {
             body["upload_ids"] = serde_json::json!(self.upload_ids);
+        }
+        if let Some(reply) = &self.reply {
+            body["reply"] = reply.json();
         }
         body
     }
@@ -153,6 +179,17 @@ impl ChatModel {
         client_id: String,
         files: Vec<Attached>,
     ) -> Option<Outgoing> {
+        self.begin_reply(text, client_id, files, None)
+    }
+
+    /// As `begin_send_with`, for a message that quotes another one.
+    pub fn begin_reply(
+        &mut self,
+        text: &str,
+        client_id: String,
+        files: Vec<Attached>,
+        reply: Option<ReplyTo>,
+    ) -> Option<Outgoing> {
         let text = text.trim();
         // Only a message still on its way blocks the composer. A sent one the host has not echoed yet (it may have changed the
         // text) must not lock the composer for good.
@@ -173,11 +210,13 @@ impl ChatModel {
             error: None,
             upload_ids: upload_ids.clone(),
             files: files.into_iter().map(|f| f.name).collect(),
+            reply: reply.clone(),
         });
         Some(Outgoing {
             client_id,
             text: text.to_string(),
             upload_ids,
+            reply,
         })
     }
 
@@ -192,6 +231,7 @@ impl ChatModel {
             client_id: p.client_id.clone(),
             text: p.text.clone(),
             upload_ids: p.upload_ids.clone(),
+            reply: p.reply.clone(),
         })
     }
 
@@ -584,6 +624,7 @@ mod tests {
                 client_id: "c1".into(),
                 text: "hello".into(),
                 upload_ids: vec![],
+                reply: None,
             }
         );
         assert_eq!(m.pending().len(), 1);
@@ -745,8 +786,19 @@ mod tests {
             serde_json::json!({"text": "", "client_id": "c1", "upload_ids": ["u1", "u2"]})
         );
         assert_eq!(m.pending()[0].shown_text(), "a.pdf, b.png");
-        let plain = Outgoing { client_id: "c2".into(), text: "hi".into(), upload_ids: vec![] };
+        let plain = Outgoing { client_id: "c2".into(), text: "hi".into(), upload_ids: vec![], reply: None };
         assert_eq!(plain.body(), serde_json::json!({"text": "hi", "client_id": "c2"}));
+        let whole = Outgoing { reply: Some(ReplyTo { item_id: "m1".into(), selection_text: None }), ..plain.clone() };
+        assert_eq!(whole.body()["reply"], serde_json::json!({"item_id": "m1"}));
+        let part = Outgoing { reply: Some(ReplyTo { item_id: "m1".into(), selection_text: Some("the part".into()) }), ..plain.clone() };
+        assert_eq!(part.body()["reply"], serde_json::json!({"item_id": "m1", "selection_text": "the part"}));
+        // A selection of blanks quotes the whole message, as the host trims it.
+        let blank = Outgoing { reply: Some(ReplyTo { item_id: "m1".into(), selection_text: Some("  ".into()) }), ..plain.clone() };
+        assert_eq!(blank.body()["reply"], serde_json::json!({"item_id": "m1"}));
+        let mut chat = ChatModel::new();
+        let sent = chat.begin_reply("why", "c3".into(), vec![], Some(ReplyTo { item_id: "m2".into(), selection_text: None })).unwrap();
+        assert_eq!(sent.body()["reply"]["item_id"], "m2");
+        assert_eq!(chat.pending()[0].reply, sent.reply);
     }
 
     #[test]

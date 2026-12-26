@@ -31,6 +31,8 @@ pub enum Command {
         text: String,
         client_id: String,
         upload_ids: Vec<String>,
+        /// The message this one answers.
+        reply: Option<ironpet_shell_core::chat::ReplyTo>,
     },
     Stop {
         agent: ChatKey,
@@ -390,9 +392,10 @@ fn run_worker(
                     text,
                     client_id,
                     upload_ids,
+                    reply,
                 } => {
                     let result = client
-                        .send_message(&text, &client_id, &upload_ids, agent.as_deref())
+                        .send_reply(&text, &client_id, &upload_ids, agent.as_deref(), reply.as_ref())
                         .map_err(|e| e.to_string());
                     let _ = updates.send(Update::SendDone {
                         agent: agent.clone(),
@@ -761,7 +764,7 @@ mod tests {
         assert!(wait_for(&seen, "GET /v1/chat/current?agentId=agent-1"), "{:?}", seen.lock().unwrap());
         backend
             .commands
-            .send(Command::Send { agent: Some("agent-2".into()), text: "hi bunny".into(), client_id: "c1".into(), upload_ids: vec![] })
+            .send(Command::Send { agent: Some("agent-2".into()), text: "hi bunny".into(), client_id: "c1".into(), upload_ids: vec![], reply: None })
             .unwrap();
         assert!(wait_for(&seen, "POST /v1/chat/current/messages?agentId=agent-2"), "{:?}", seen.lock().unwrap());
         let lines = seen.lock().unwrap().clone();
@@ -792,7 +795,7 @@ mod tests {
         assert!(wait_for(&seen, "GET /v1/agent-records"));
         backend
             .commands
-            .send(Command::Send { agent: None, text: "hi".into(), client_id: "c1".into(), upload_ids: vec![] })
+            .send(Command::Send { agent: None, text: "hi".into(), client_id: "c1".into(), upload_ids: vec![], reply: None })
             .unwrap();
         assert!(wait_for(&seen, "POST /v1/chat/current/messages"));
         thread::sleep(Duration::from_millis(300));
