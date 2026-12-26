@@ -53,13 +53,13 @@ final class SyncPetTests: XCTestCase {
         }
     }
 
-    /// S1, the pet set: records that include another Mac's agent 1 give one pet, one process and one switcher choice.
+    /// S1, the pet set: records that include another Mac's agent 1 give one pet, one process and no second row.
     func testThePetSetSkipsAnotherMacsAgentOne() async {
         let own = AgentRecord(id: "agent_default", number: 1, name: "Bunny", agentCli: "cursor")
         let other = AgentRecord(id: "abc123/agent_default", number: 2, name: "Ghost", agentCli: "cursor")
         let extra = AgentRecord(id: "agent_x", number: 3, name: "Rex", agentCli: "cursor")
         XCTAssertEqual(AgentPetSet.slots(for: [own, other, extra]).map(\.agentID), ["agent_default", "agent_x"])
-        XCTAssertEqual(AgentSwitcher(records: [own, other], current: "agent_default").choices.map(\.id), ["agent_default"])
+        XCTAssertFalse(AgentPetSet.hasSeveral([own, other]))
         let launcher = FakeLauncher()
         let supervisor = AgentSupervisor(records: { [own, other] }, launcher: launcher)
         supervisor.reconcile()

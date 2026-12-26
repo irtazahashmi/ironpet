@@ -51,6 +51,11 @@ final class PetController: NSObject {
     /// A voice conversation's mood, which wins over agents, alerts and nudges while it runs.
     var voiceMood: () -> PetMood? = { nil }
     var onChatToggle: (() -> Void)?
+    /// Set on a pet whose chat is a row in agent 1's window. Every request to show a window goes to the host, so this pet never builds
+    /// a window of its own.
+    var host: WindowHost?
+    /// A pet's row was picked in the sidebar of this pet's window.
+    var onSelectPet: ((String) -> Void)?
     /// Called when the user clicks this pet, so the app can make its agent the active one.
     var onSelected: (() -> Void)?
     /// True while this pet's agent is the active one and more than one pet is on screen.
@@ -97,6 +102,8 @@ final class PetController: NSObject {
     /// The window closed, by Esc, a close button or ⌘W, or because ironpet lost focus off Chat.
     var onWindowClosed: (() -> Void)?
     private var chatShown = false
+    /// The pet whose chat was on screen when `chatShown` last changed.
+    private var shownAgent = AgentOwner.defaultID
     /// ironpet's window or region capture is running; the window does not auto-hide or come back meanwhile.
     var isCapturing = false
     /// "Tell Ghost…" in the Tasks section: send this text to the chat.
@@ -189,9 +196,24 @@ final class PetController: NSObject {
     }
 
     var isWindowVisible: Bool { builtWindow?.isVisible ?? false }
-    var suppressesBubbles: Bool { isWindowVisible && windowModel.section.hidesBubbles }
-    var isChatVisible: Bool { isWindowVisible && windowModel.section == .chat }
+    /// The window model that decides what is on screen: agent 1's for a pet that has a host.
+    private var shownModel: IronPetWindowModel { host?.model ?? windowModel }
+    private var isShownWindowVisible: Bool { host?.isVisible() ?? isWindowVisible }
+    var suppressesBubbles: Bool { isShownWindowVisible && shownModel.section.hidesBubbles }
+    /// Whether this pet's chat is the page on screen.
+    var isChatVisible: Bool {
+        guard isShownWindowVisible, shownModel.section == .chat else { return false }
+        return host == nil || shownModel.chatAgentID == agentID
+    }
     var windowNumber: Int { builtWindow?.windowNumber ?? 0 }
+    /// Shows the window on `agent`'s chat. Agent 1's controller owns the window, so this is called on it.
+    func showChat(of agent: String) {
+        windowModel.open(pet: agent)
+        showWindow(.chat)
+    }
+
+    /// Whether this pet has built a window of its own. A pet with a `host` never does.
+    var hasBuiltWindow: Bool { builtWindow != nil }
 
     func snapshotWindow(to url: URL) -> Bool { builtWindow?.snapshot(to: url) ?? false }
 
@@ -314,6 +336,7 @@ final class PetController: NSObject {
     /// A click on the number badge opens the section the number counts, as `needingAttention` picks it.
     func handleBadgeClick() {
         lastActivity = Date()
+        if let host { return host.show(nil) }
         let target = IronPetSection.needingAttention(agents: agentList, alerts: alertList, tasks: taskList)
         if let builtWindow, builtWindow.isVisible, windowModel.section == target {
             toggleWindow()
@@ -332,12 +355,13 @@ final class PetController: NSObject {
     }
 
     /// Opens the window on the section it last showed, as Cmd+Tab and the Dock icon do.
-    func reopenWindow() { showWindow(windowModel.section) }
+    func reopenWindow() { showWindow(shownModel.section) }
 
     /// Opens the ironpet window on `section`, or on whatever needs attention when nil. Switches the section when it is
     /// already open.
     func showWindow(_ section: IronPetSection?) {
         lastActivity = Date()
+        if let host { return host.show(section) }
         let tracked = windowModel.agentsTracked
         windowModel.section = section?.opened(agentsTracked: tracked)
             ?? IronPetSection.needingAttention(agents: agentList, alerts: alertList, tasks: taskList, agentsTracked: tracked)
@@ -364,7 +388,12 @@ final class PetController: NSObject {
 
     /// A bubble was clicked: show the Notifications page with this entry open.
     func openNotification(_ id: String) {
-        windowModel.focusNotification = id
+        if host != nil {
+            // A notification about this pet's chat: the window comes up with this pet selected, and it becomes the active agent.
+            onSelected?()
+            shownModel.select(pet: agentID)
+        }
+        shownModel.focusNotification = id
         showWindow(.notifications)
     }
 
@@ -376,14 +405,16 @@ final class PetController: NSObject {
             if let session = store.sessions[id] { return jump(to: session) }
             onOpenSession?(id)
         }
-        opener.openTask = { [weak self] _ in self?.windowModel.section = .inbox }
-        opener.openAlert = { [weak self] _ in self?.windowModel.section = .alerts }
+        opener.openTask = { [weak self] _ in self?.shownModel.section = .inbox }
+        opener.openAlert = { [weak self] _ in self?.shownModel.section = .alerts }
         return opener
     }
 
     private func syncChat() {
-        guard isChatVisible != chatShown else { return }
+        let agent = windowModel.chatAgentID
+        guard isChatVisible != chatShown || (chatShown && agent != shownAgent) else { return }
         chatShown = isChatVisible
+        shownAgent = agent
         onChatShown?(chatShown)
     }
 
@@ -411,10 +442,13 @@ final class PetController: NSObject {
                 onOpenSession?(id)
             },
             onSettings: { [weak self] in self?.onSettings?() },
+            onSelectPet: { [weak self] id in self?.onSelectPet?(id) },
             onScreenSettings: { [weak self] in self?.onScreenSettings?() },
             onMemorySettings: { [weak self] in self?.onMemorySettings?() },
             onJournalSummary: { [weak self] text in self?.onJournalSummary?(text) })
-        let window = IronPetPanel(model: windowModel, session: chatModel, frameKey: frameKey, content: IronPetWindowView(
+        let window = IronPetPanel(model: windowModel, session: chatModel, selectedSession: { [weak self] in
+            self?.windowModel.selectedChat(fallback: self?.chatModel)
+        }, frameKey: frameKey, content: IronPetWindowView(
             model: windowModel, agents: agentList, alerts: alertList, tasks: taskList, dashboards: dashboardList, notifications: notifications ?? .empty, chat: chatModel,
             meetings: meetingsAPI, settings: settings, journal: journal, review: review, needsYou: needsYou, actions: actions))
         window.onVisibilityChange = { [weak self] visible in
@@ -431,6 +465,10 @@ final class PetController: NSObject {
                 self?.syncChat()
                 self?.refreshMood()
             }
+            .store(in: &cancellables)
+        windowModel.$chatAgentID
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.syncChat() }
             .store(in: &cancellables)
         return window
     }
@@ -627,5 +665,21 @@ final class PetController: NSObject {
         }
         let screen = NSScreen.main?.visibleFrame ?? CGRect(x: 0, y: 0, width: 1440, height: 900)
         return CGPoint(x: screen.maxX - size.width - 40 - offsetX, y: screen.minY + 40)
+    }
+}
+/// Agent 1's window as another pet sees it: what is on screen, and the one way to ask for something else.
+@MainActor
+struct WindowHost {
+    let model: IronPetWindowModel
+    let isVisible: () -> Bool
+    /// Shows the window on `section`, or on whatever needs attention when nil. The pet that asked is selected when the section is Chat.
+    let show: (IronPetSection?) -> Void
+
+    /// The host of `agent`'s pet: agent 1's window `main`. A request for the chat (or no section) goes to `openChat`, which selects the
+    /// agent and shows its chat. Any other section opens in `main`.
+    static func hosted(by main: PetController, agent: String, openChat: @escaping (String) -> Void) -> WindowHost {
+        WindowHost(model: main.windowModel, isVisible: { main.isWindowVisible }, show: { section in
+            if section == nil || section == .chat { openChat(agent) } else { main.showWindow(section) }
+        })
     }
 }

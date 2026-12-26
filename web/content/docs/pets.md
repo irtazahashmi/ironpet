@@ -26,9 +26,9 @@ Picking a pet also renames it, but only while the name is still a default one (a
 
 ## Several pets
 
-One pet is enough: it watches every agent session, and its chat can switch agents with the agent picker. More pets let you keep separate chats side by side, each with its own setup. **Add pet** in Settings → General → Pets makes a new one, and clicking a pet opens its details: its name, its image, the harness it runs (Cursor, Claude Code, Codex and the others you have), the model (empty for the harness's default) and its own instructions.
+One pet is enough: it watches every agent session. More pets let you keep separate chats, each with its own setup. **Add pet** in Settings → General → Pets makes a new one, and clicking a pet opens its details: its name, its image, the harness it runs (Cursor, Claude Code, Codex and the others you have), the model (empty for the harness's default) and its own instructions.
 
-Every pet that is on runs its own chat and stands on your screen, so Bunny can work in Claude Code while Ghost works in Cursor. Each one asks for approvals in its own bubble, and clicking a pet opens its chat. When two or more pets are on, the chat header has a switcher between them. Voice notes and spoken replies follow the pet you clicked last.
+Every pet that is on runs its own chat and stands on your screen, so Bunny can work in Claude Code while Ghost works in Cursor. Each one asks for approvals in its own bubble, and clicking a pet opens its chat in the main window. When two or more pets are on, the sidebar lists each pet's face and name in place of the Chat row, and picking a row switches the window to that pet's chat. A row shows pulsing dots while its pet answers and a dot when it needs you, and the rail shows the face with the pet's name on hover. Each chat keeps its own draft and scroll place. Voice notes and spoken replies follow the pet you clicked last.
 
 Turning a pet off stops its chat and hides it; its chats and automations stay, and come back when you turn it on again. Removing a pet keeps its chats and automations on disk but stops listing them. The first pet always stays.
 

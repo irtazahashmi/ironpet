@@ -104,6 +104,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var supervisor: AgentSupervisor?
     var agentPets: AgentPets?
     var agentSessionTokens: [String: ChangeToken] = [:]
+    /// The pet whose chat is on screen in the window, and so whose session is visible. Nil while the Chat page is not shown.
+    var visibleChatAgent: String?
     /// Follows the active agent, so the highlight moves when the user selects another pet.
     var activeAgentToken: ChangeToken?
     var spokenSpeechToken: ChangeToken?
@@ -404,7 +406,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         pet.extraMenuItems = { [weak self] in self?.hookMenuItems() ?? [] }
         pet.chatMood = { [weak self] in self?.chat.mood }
         pet.voiceMood = { [weak self] in self?.spokenMessages.recorder.mood }
-        pet.onChatToggle = { [weak self] in self?.toggleChat() }
+        pet.onChatToggle = { [weak self] in self?.toggleChat(agent: AgentOwner.defaultID) }
+        pet.onSelectPet = { [weak self] id in self?.selectAgent(id) }
         menuBar.onLeftClick = { [weak self] in self?.toggleChat() }
         menuBar.makeMenu = { [weak self] in self?.makeMenuBarMenu() ?? NSMenu() }
         pet.windowModel.pickerActions = PickerAppActions(
@@ -434,7 +437,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         applyPetVisibility(config.config.window.showPet, initial: true)
 
-        wispr.onDictation = { [weak self] text in self?.chatModel.receiveDictation(text) }
+        wispr.onDictation = { [weak self] text in self.flatMap { $0.pet.windowModel.selectedChat(fallback: $0.chatModel) }?.receiveDictation(text) }
         pet.onChatShown = { [weak self] shown in self?.chatShown(shown) }
         pet.onWindowClosed = { [weak self] in self?.restorePreviousApp() }
         meeting.onLabelSpeakers = { [weak self] in self?.showSettings(tab: "meetings") }
@@ -929,10 +932,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         spokenSpeechToken = chat.speech.changes.observe { [weak controller] in
             DispatchQueue.main.async { MainActor.assumeIsolated { controller?.speechChanged() } }
         }
-        controller.chatVisible = { [weak self] in self?.pet.isChatVisible ?? false }
+        controller.chatVisible = { [weak self] in self?.agentOneChatVisible ?? false }
         controller.recorder.onFailure = { [weak self] message in
             guard let self else { return }
-            if SpokenMessageController.failsInChat(chatVisible: pet.isChatVisible) { return chatModel.spokenFailed(message) }
+            if SpokenMessageController.failsInChat(chatVisible: agentOneChatVisible) { return chatModel.spokenFailed(message) }
             announcer.automation(AutomationNotice(id: "voice-message", symbol: "mic.slash.fill", tint: .warn, title: "Voice",
                                                         body: message, expires: 15))
         }
@@ -940,7 +943,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             self?.pet.refreshMood()
             let active = controller?.recorder.isActive ?? false
             self?.chatModel?.spokenActive = active
-            self?.chatModel?.spokenInChat = active && (self?.pet.isChatVisible ?? false)
+            self?.chatModel?.spokenInChat = active && (self?.agentOneChatVisible ?? false)
         }
         let wake = WakeWordController.shared
         wake.attach(to: controller, quietReason: { [weak controller] in controller?.quietReason() },
@@ -2281,41 +2284,71 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         return token
     }
 
-    private func toggleChat() {
-        pet.isChatVisible && pet.window.isKeyWindow && NSApp.isActive ? pet.closeWindow() : showChat()
+    /// The chat of `agent`, or of the pet the window shows when none is named: closes the window when that chat is on screen and
+    /// focused, and shows it otherwise.
+    func toggleChat(agent: String? = nil) {
+        let id = agent ?? pet.windowModel.chatAgentID
+        if pet.isChatVisible, pet.windowModel.chatAgentID == id, pet.window.isKeyWindow, NSApp.isActive {
+            pet.closeWindow()
+        } else {
+            showChat(agent: id)
+        }
+    }
+
+    /// Whether agent 1's own chat is the page on screen. Spoken messages and the voice controller ask this about agent 1 only.
+    var agentOneChatVisible: Bool { pet.isChatVisible && pet.windowModel.chatAgentID == AgentOwner.defaultID }
+
+    /// The chat session of an agent: agent 1's, or the one its pet runs.
+    func chatSession(_ id: String) -> ChatSession? {
+        id == AgentOwner.defaultID ? chat : agentPets?.pets[id]?.session
+    }
+
+    /// The chat model of an agent, as `chatSession` has the session.
+    func chatViewModel(_ id: String) -> ChatViewModel? {
+        id == AgentOwner.defaultID ? chatModel : agentPets?.pets[id]?.chat
     }
 
     /// Cmd+Tab and the Dock icon: Chat opens as `showChat()` does, any other section reopens as it was.
     private func reopenWindow() {
-        if pet.windowModel.section == .chat { showChat() } else { pet.reopenWindow() }
+        if pet.windowModel.section == .chat { showChat(agent: pet.windowModel.chatAgentID) } else { pet.reopenWindow() }
     }
 
-    /// Opening the chat never changes its session or folder. Only the user does, with New Chat, the folder picker,
-    /// a saved thread or the agent switch.
-    func showChat() {
+    /// Opening the chat never changes its session or folder. Only the user does, with New Chat, the folder picker
+    /// or a saved thread. Shows the window on `agent`'s chat. Agent 1's unless a caller names another pet.
+    func showChat(agent: String = AgentOwner.defaultID) {
         let front = NSWorkspace.shared.frontmostApplication
+        let model = chatViewModel(agent) ?? chatModel
         if front?.processIdentifier != ProcessInfo.processInfo.processIdentifier {
             previousApp = front
             // Read before ironpet activates, so focus has not left the other app. No selection clears any previous chip.
-            chatModel.attachedSelection = FrontSelectionReader.read(from: front)
+            model?.attachedSelection = FrontSelectionReader.read(from: front)
         }
-        pet.showWindow(.chat)
+        pet.showChat(of: agent)
     }
 
-    /// The Chat section came on screen (the hotkey, a click on Ghost, the sidebar) or left it.
+    /// The Chat section came on screen (the hotkey, a click on a pet, the sidebar), switched to another pet, or left the screen.
+    /// Only the pet on screen has a visible session, which is what unread counts, bubbles and spoken replies follow.
     private func chatShown(_ shown: Bool) {
-        chatModel.spokenInChat = shown && (spokenMessages.recorder.isActive)
+        let agent = pet.windowModel.chatAgentID
+        chatModel.spokenInChat = shown && agent == AgentOwner.defaultID && spokenMessages.recorder.isActive
         spokenMessages.chatVisibilityChanged()
-        guard shown else {
+        let previous = visibleChatAgent
+        visibleChatAgent = shown ? agent : nil
+        if let previous, previous != visibleChatAgent { chatSession(previous)?.isVisible = false }
+        guard shown, let session = chatSession(agent) else {
             wispr.stop()
             chat.isVisible = false
             pet.refreshMood()
+            agentPets?.refreshMoods()
+            refreshWindowMoods()
             return
         }
-        chat.prepareForShow()
-        chat.isVisible = true
+        session.prepareForShow()
+        session.isVisible = true
         wispr.start()
         pet.refreshMood()
+        agentPets?.refreshMoods()
+        refreshWindowMoods()
         pet.window.focusInput()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
             guard let self, pet.isChatVisible else { return }
@@ -2824,7 +2857,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
 
         menu.addItem(item("Chat with \(name)", shortcut: cfg.hotkeys.chat, action: #selector(menuBarOpenChat(_:))))
-        if let extras = agentPets?.pets.values.sorted(by: { $0.slot.name.localizedCaseInsensitiveCompare($1.slot.name) == .orderedAscending }), !extras.isEmpty {
+        if let extras = agentPets?.pets.values.sorted(by: { $0.slot.index < $1.slot.index }), !extras.isEmpty {
             for extra in extras {
                 menu.addItem(item("Chat with \(extra.slot.name)", action: #selector(menuBarOpenAgentChat(_:)), represented: extra.slot.agentID))
             }

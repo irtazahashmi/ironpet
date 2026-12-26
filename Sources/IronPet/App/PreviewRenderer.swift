@@ -1921,7 +1921,7 @@ enum PreviewRenderer {
         ])
 
     /// The Usage tab with a week of made-up events: cost mode, requests mode and the hourly Today range.
-    /// Two agents on one Mac: their two pets side by side, the chat of the second with the agent switcher in its header, and Settings → Pets.
+    /// Two agents on one Mac: their two pets side by side, the window with a row for each pet, and Settings → Pets.
     private static func renderSeveralAgents(to dir: URL, spriteA: String?, spriteB: String?) {
         guard let database = try? Database(path: nil, migrations: AppMigrations.all) else { return }
         let registry = AgentRegistry(database: database)
@@ -1941,14 +1941,28 @@ enum PreviewRenderer {
             pet("Bunny", sprite: spriteB, row: .waiting)
         }.padding(20).background(Color(white: 0.1)), to: dir, "agents-two-pets")
 
-        // Bunny's chat. The header shows the agent switcher because two agents are enabled.
+        // One window with a row for each pet: Bunny's chat is open, Ghost is working and a third pet waits for an answer.
         let session = ChatSession(restore: false, agentID: bunny.id)
         session.loadPreview(.done)
         let model = chatModel(session)
         model.agentName = "Bunny"
         model.avatar = AvatarSprite(path: spriteB)
-        model.agentRecords = { registry.list() }
-        render(ChatView(session: model).frame(width: 520, height: 640).panel(), to: dir, "chat-agent-switcher")
+        let ghostModel = chatModel(ChatSession(restore: false))
+        let fox = chatModel(ChatSession(restore: false, agentID: "agent_fox"))
+        fox.agentName = "Fox"
+        let sessions = SessionStore()
+        let signals = SignalStore()
+        for (name, collapsed) in [("window-pets-sidebar", false), ("window-pets-rail", true)] {
+            let window = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
+            window.sidebarCollapsed = collapsed
+            window.setPets([WindowPet(agentID: AgentOwner.defaultID, name: nil, avatar: nil, model: ghostModel, mood: .working),
+                            WindowPet(agentID: bunny.id, name: "Bunny", avatar: AvatarSprite(path: spriteB), model: model, mood: nil),
+                            WindowPet(agentID: "agent_fox", name: "Fox", avatar: AvatarSprite(path: spriteA), model: fox, mood: .needsInput)])
+            window.open(pet: bunny.id)
+            let view = IronPetWindowView(model: window, agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: sampleTasks(),
+                                         chat: ghostModel, actions: .none)
+            render(view.frame(width: 780, height: 560).panel(), to: dir, name)
+        }
 
         let gallery = PetGalleryModel(sprite: { spriteB })
         render(Form { PetsSection(api: records, gallery: gallery, buildPet: { _ in }) }.formStyle(.grouped).frame(width: 540, height: 360).panel(), to: dir, "settings-pets")

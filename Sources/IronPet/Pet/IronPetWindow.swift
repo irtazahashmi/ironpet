@@ -106,6 +106,18 @@ enum IronPetSection: String, CaseIterable, Identifiable {
     }
 }
 
+/// One pet the window lists: the agent, the name and sprite its row shows, its chat, and the mood of that chat.
+struct WindowPet: Identifiable {
+    let agentID: String
+    /// Nil for agent 1, whose name and sprite follow the pet set in Settings.
+    var name: String?
+    var avatar: AvatarSprite?
+    let model: ChatViewModel
+    var mood: PetMood?
+
+    var id: String { agentID }
+}
+
 @MainActor
 final class IronPetWindowModel: ObservableObject {
     static let sidebarCollapsedKey = "ironpetSidebarCollapsed"
@@ -129,6 +141,10 @@ final class IronPetWindowModel: ObservableObject {
     static func showsRail(atWidth width: CGFloat) -> Bool { width < snapWidth }
 
     @Published var section: IronPetSection = .chat
+    /// The agent whose chat the Chat section shows. Agent 1 until the user picks another pet.
+    @Published private(set) var chatAgentID = AgentOwner.defaultID
+    /// The pets the window lists, agent 1 first. One entry gives the plain Chat row, two or more give a row each.
+    @Published private(set) var pets: [WindowPet] = []
     /// The dashboard shown while `section` is `.dashboard`.
     @Published var dashboardID: String?
     /// The dashboard whose icon picker is open, from the sidebar's context menu.
@@ -175,6 +191,38 @@ final class IronPetWindowModel: ObservableObject {
     }
 
     func toggleSidebar() { sidebarCollapsed.toggle() }
+
+    /// Replaces the listed pets. A selected pet that is gone leaves the window on agent 1's chat, in the same section.
+    func setPets(_ list: [WindowPet]) {
+        pets = list
+        chatAgentID = AgentPetSet.selection(current: chatAgentID, among: list.map(\.agentID))
+    }
+
+    /// Updates each listed pet's mood, which its row's dots follow. A pet that is not listed is ignored.
+    func setMoods(_ moods: [String: PetMood?]) {
+        var next = pets
+        for index in next.indices { if let mood = moods[next[index].agentID] { next[index].mood = mood } }
+        if next.map(\.mood) != pets.map(\.mood) { pets = next }
+    }
+
+    /// Shows a pet's chat. An agent that is not listed opens agent 1's.
+    func open(pet agentID: String) {
+        chatAgentID = AgentPetSet.selection(current: agentID, among: pets.map(\.agentID))
+        section = .chat
+    }
+
+    /// Makes a pet the one whose chat the Chat page shows, without leaving the page that is open.
+    func select(pet agentID: String) {
+        chatAgentID = AgentPetSet.selection(current: agentID, among: pets.map(\.agentID))
+    }
+
+    /// Whether the sidebar lists a row for each pet.
+    var listsPets: Bool { pets.count > 1 }
+
+    /// The chat the Chat section shows: the selected pet's, or `fallback` when no pets are listed.
+    func selectedChat(fallback: ChatViewModel?) -> ChatViewModel? {
+        pets.first { $0.agentID == chatAgentID }?.model ?? fallback
+    }
 
     /// Whether the action picker (the search over every action) is open over the window.
     @Published var actionPickerOpen = false
@@ -223,7 +271,11 @@ final class IronPetWindowModel: ObservableObject {
     }
 
     /// The id of the sidebar row that is selected: a section's raw value, or `dashboard:<id>`.
-    var selectedRowID: String { section == .dashboard ? SidebarRow.dashboardRowID(dashboardID ?? "") : section.rawValue }
+    var selectedRowID: String {
+        if section == .dashboard { return SidebarRow.dashboardRowID(dashboardID ?? "") }
+        if section == .chat, listsPets { return SidebarRow.petRowID(chatAgentID) }
+        return section.rawValue
+    }
 
     /// A bubble was clicked: show the Notifications page with this entry open.
     func openNotification(_ id: String) {
@@ -330,8 +382,32 @@ struct SidebarRow: Identifiable, Equatable {
     /// The icon's colour. Nil draws it in the sidebar's own style.
     var tint: String?
     var count = 0
+    /// The agent of a pet row. Nil for every other row.
+    var agentID: String?
+    /// The sprite a pet row draws its face from. Nil draws agent 1's.
+    var avatar: AvatarSprite?
+    var petState = PetRowState.none
 
     static func dashboardRowID(_ id: String) -> String { "dashboard:\(id)" }
+    static func petRowID(_ agentID: String) -> String { "chat:\(agentID)" }
+
+    /// A pet's row, in place of Chat. `selected` is true while that pet's chat is the page on screen.
+    static func pet(_ pet: WindowPet, name: String, selected: Bool) -> SidebarRow {
+        SidebarRow(id: petRowID(pet.agentID), title: name, symbol: IronPetSection.chat.symbol, section: .chat, agentID: pet.agentID,
+                   avatar: pet.avatar, petState: PetRowState(mood: pet.mood, selectedAndVisible: selected))
+    }
+
+    /// The label of this row's rail icon and the shortcut it shows. A pet's is its name and Chat's shortcut.
+    func railLabel(in sections: [IronPetSection], modifiers: KeyCombo.Modifiers?) -> (name: String, shortcut: String?) {
+        (title, section == .dashboard ? nil : section.shortcutLabel(in: sections, modifiers: modifiers))
+    }
+
+    /// The tooltip of the expanded row.
+    func hint(in sections: [IronPetSection], modifiers: KeyCombo.Modifiers?) -> String {
+        guard section != .dashboard else { return title }
+        guard let shortcut = section.shortcutLabel(in: sections, modifiers: modifiers) else { return title }
+        return "\(title) (\(shortcut))"
+    }
 
     static func section(_ section: IronPetSection, count: Int = 0) -> SidebarRow {
         SidebarRow(id: section.rawValue, title: section.title, symbol: section.symbol, section: section, count: count)
@@ -341,9 +417,32 @@ struct SidebarRow: Identifiable, Equatable {
         SidebarRow(id: dashboardRowID(d.id), title: d.title, symbol: d.icon, section: .dashboard, dashboardID: d.id, tint: d.color, count: d.count ?? 0)
     }
 
-    /// The rows to list: `sections` in their order, then the dashboards in theirs.
-    static func rows(sections: [IronPetSection], dashboards: [RemoteDashboard], count: (IronPetSection) -> Int) -> [SidebarRow] {
-        sections.map { .section($0, count: count($0)) } + dashboards.map(SidebarRow.dashboard)
+    /// The rows to list: `sections` in their order, then the dashboards in theirs. With two or more `pets`, a row for each of them
+    /// stands where Chat is. `selectedPet` is the pet whose chat is on screen. `petName` is the name a pet without one shows.
+    static func rows(sections: [IronPetSection], dashboards: [RemoteDashboard], pets: [WindowPet] = [], selectedPet: String? = nil,
+                     petName: String = IronPetSection.chat.title, count: (IronPetSection) -> Int) -> [SidebarRow] {
+        let built = sections.flatMap { section -> [SidebarRow] in
+            guard section == .chat, pets.count > 1 else { return [.section(section, count: count(section))] }
+            return pets.map { .pet($0, name: $0.name ?? petName, selected: $0.agentID == selectedPet) }
+        }
+        return built + dashboards.map(SidebarRow.dashboard)
+    }
+
+    /// The move of sections a move of rows means, for `rows` (the built-in rows, in order). Offsets over pet rows count as one move of
+    /// Chat, and a drop between two pet rows lands before the group. Nil when the move changes nothing.
+    static func sectionMove(rows: [SidebarRow], offsets: IndexSet, destination: Int) -> (offsets: IndexSet, destination: Int)? {
+        var sectionIndex: [Int] = []
+        var count = 0
+        for (index, row) in rows.enumerated() {
+            if index > 0, rows[index - 1].section == row.section { sectionIndex.append(count - 1) } else {
+                sectionIndex.append(count)
+                count += 1
+            }
+        }
+        let moved = IndexSet(offsets.compactMap { sectionIndex.indices.contains($0) ? sectionIndex[$0] : nil })
+        guard !moved.isEmpty else { return nil }
+        let target = destination >= rows.count ? count : sectionIndex[max(0, destination)]
+        return (moved, target)
     }
 }
 
@@ -366,7 +465,8 @@ struct IronPetWindowView: View {
     @ObservedObject var dashboards: DashboardsAPI = .unavailable
     /// The Notifications page. Left at `empty` in tests and previews that do not show it; its row is hidden then.
     @ObservedObject var notifications = NotificationsModel.empty
-    /// Nil in previews and tests that do not show it; its row is hidden then.
+    /// Nil in previews and tests that do not show it; its row is hidden then. With pets listed in the model, the selected pet's chat
+    /// is drawn instead.
     var chat: ChatViewModel?
     var meetings: MeetingsAPI?
     /// Nil in previews, which cannot build the Automations section; its row is hidden then.
@@ -479,16 +579,25 @@ struct IronPetWindowView: View {
 
     /// Every sidebar row in order: the built-in sections, then the dashboards.
     private var rows: [SidebarRow] {
-        SidebarRow.rows(sections: shown, dashboards: model.orderedDashboards(dashboards.list()), count: count)
+        SidebarRow.rows(sections: shown, dashboards: model.orderedDashboards(dashboards.list()), pets: model.pets,
+                        selectedPet: model.section == .chat ? model.chatAgentID : nil, petName: config.config.pet.name, count: count)
     }
 
     private func select(_ row: SidebarRow) {
-        if let id = row.dashboardID { model.open(dashboard: id) } else { model.section = row.section }
+        if let id = row.dashboardID {
+            model.open(dashboard: id)
+        } else if let agent = row.agentID {
+            model.clearRailTip()
+            actions.onSelectPet(agent)
+            model.open(pet: agent)
+        } else {
+            model.section = row.section
+        }
     }
 
     /// The sections that can be listed, whether or not the user hid them.
     private var available: [IronPetSection] {
-        IronPetSection.shown(chat: chat != nil, transcripts: meetings != nil, automations: settings != nil,
+        IronPetSection.shown(chat: chat != nil || !model.pets.isEmpty, transcripts: meetings != nil, automations: settings != nil,
                              notifications: notifications !== NotificationsModel.empty,
                              agents: model.agentsTracked, time: model.timeShown && review != nil, timeline: journal != nil)
     }
@@ -552,7 +661,11 @@ struct IronPetWindowView: View {
         List(selection: Binding(get: { model.selectedRowID }, set: { id in if let row = rows.first(where: { $0.id == id }) { select(row) } })) {
             // Only the built-in rows move. The dashboards follow them in the order the store lists them.
             ForEach(rows.filter { $0.dashboardID == nil }) { row($0) }
-                .onMove { model.moveRows(from: $0, to: $1, in: available) }
+                .onMove { offsets, destination in
+                    let builtIn = rows.filter { $0.dashboardID == nil }
+                    guard let move = SidebarRow.sectionMove(rows: builtIn, offsets: offsets, destination: destination) else { return }
+                    model.moveRows(from: move.offsets, to: move.destination, in: available)
+                }
             ForEach(rows.filter { $0.dashboardID != nil }) { row($0) }
                 .onMove { model.moveDashboards(from: $0, to: $1, in: dashboards.list().map(\.id)) }
         }
@@ -590,8 +703,7 @@ struct IronPetWindowView: View {
                 let selected = model.selectedRowID == row.id
                 let tint = row.tint.map(DashboardColors.color)
                 // A tap gesture, not a Button: a Button takes the mouse-down, so `.onDrag` never starts on it.
-                Image(systemName: row.symbol)
-                    .font(.system(size: 21))
+                railIcon(row)
                     .frame(width: 40, height: 38)
                     .background {
                         if selected {
@@ -599,10 +711,12 @@ struct IronPetWindowView: View {
                         }
                     }
                     .overlay(alignment: .topTrailing) { railBadge(row.count) }
+                    .overlay(alignment: .topTrailing) { petDot(row.petState, size: 9).offset(x: -2, y: 3) }
                     .contentShape(Rectangle())
                     .onTapGesture { model.clearRailTip(); select(row) }
                     .foregroundStyle(tint ?? (selected ? Color.accentColor : Color.primary))
-                    .railHover(model, name: row.title, shortcut: row.section == .dashboard ? nil : row.section.shortcutLabel(in: shown, modifiers: sidebarModifiers))
+                    .railHover(model, name: row.railLabel(in: shown, modifiers: sidebarModifiers).name,
+                               shortcut: row.railLabel(in: shown, modifiers: sidebarModifiers).shortcut)
                     .accessibilityLabel(row.title)
                     .accessibilityAddTraits(.isButton)
                     .blocksWindowDrag()
@@ -643,17 +757,47 @@ struct IronPetWindowView: View {
         }
     }
 
+    /// A rail icon: the section's symbol, or a pet's face.
+    @ViewBuilder private func railIcon(_ row: SidebarRow) -> some View {
+        if row.agentID != nil {
+            PetAvatar(size: 21).environment(\.petAvatar, row.avatar)
+        } else {
+            Image(systemName: row.symbol).font(.system(size: 21))
+        }
+    }
+
+    /// The working dots or the attention dot of a pet's row.
+    @ViewBuilder private func petDot(_ state: PetRowState, size: CGFloat) -> some View {
+        switch state {
+        case .none: EmptyView()
+        case .working:
+            PulsingDots().frame(width: 24, height: 8).accessibilityLabel("Working")
+        case .attention:
+            Circle().fill(Color.accentColor).frame(width: size, height: size).accessibilityLabel("Needs you")
+        }
+    }
+
     private func row(_ row: SidebarRow) -> some View {
         Label {
-            Text(row.title)
+            HStack(spacing: 6) {
+                Text(row.title)
+                if row.agentID != nil {
+                    Spacer(minLength: 0)
+                    petDot(row.petState, size: 7)
+                }
+            }
         } icon: {
-            Image(systemName: row.symbol).foregroundStyle(row.tint.map(DashboardColors.color) ?? Color.primary)
+            if row.agentID != nil {
+                PetAvatar(size: 16).environment(\.petAvatar, row.avatar)
+            } else {
+                Image(systemName: row.symbol).foregroundStyle(row.tint.map(DashboardColors.color) ?? Color.primary)
+            }
         }
         .labelStyle(.ironPetSidebar)
         .scaledFont(13)
         .badge(row.count)
         .tag(row.id)
-        .help(row.section == .dashboard ? row.title : shortcutHint(row.section))
+        .help(row.hint(in: shown, modifiers: sidebarModifiers))
         .contextMenu { dashboardMenu(row) }
     }
 
@@ -664,8 +808,6 @@ struct IronPetWindowView: View {
             Button("Delete dashboard…", role: .destructive) { model.clearRailTip(); deleting = row }
         }
     }
-
-    private func shortcutHint(_ section: IronPetSection) -> String { section.hint(in: shown, modifiers: sidebarModifiers) }
 
     private func count(_ section: IronPetSection) -> Int {
         switch section {
@@ -678,9 +820,10 @@ struct IronPetWindowView: View {
     }
 
     @ViewBuilder private var detail: some View {
-        if model.section == .chat, let chat {
-            // The chat draws its own floating header up to the top edge.
-            ChatView(session: chat)
+        if model.section == .chat, let chat = model.selectedChat(fallback: chat) {
+            // The chat draws its own floating header up to the top edge. One view for each pet, so a switch keeps neither's
+            // find bar, selection nor scroll state.
+            ChatView(session: chat).id(model.chatAgentID)
         } else {
             VStack(spacing: 0) {
                 switch model.section {
@@ -741,6 +884,8 @@ struct SessionActions {
     var onOpenThread: (String) -> Void
     var onOpenSession: (String) -> Void
     var onSettings: () -> Void = {}
+    /// A pet's row was picked in the sidebar. The app makes that pet's agent the active one, as a click on the pet does.
+    var onSelectPet: (String) -> Void = { _ in }
     /// Opens Settings on the Screen tab.
     var onScreenSettings: () -> Void = {}
     /// Opens Settings on the Memory tab.
