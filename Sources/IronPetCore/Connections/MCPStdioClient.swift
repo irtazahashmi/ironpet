@@ -20,6 +20,12 @@ package final class MCPStdioClient: @unchecked Sendable { // `pending`, `buffer`
         var environment = ["PATH": path.isEmpty ? "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin" : path, "HOME": home,
                            "LANG": "en_US.UTF-8", "TMPDIR": NSTemporaryDirectory()]
         if let user = ProcessInfo.processInfo.environment["USER"] { environment["USER"] = user }
+        #if os(Windows)
+        // Windows programs fail to start without these.
+        for name in ["SystemRoot", "SystemDrive", "ComSpec", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "USERNAME"] {
+            if let value = ProcessInfo.processInfo.environment[name] { environment[name] = value }
+        }
+        #endif
         return environment
     }
 

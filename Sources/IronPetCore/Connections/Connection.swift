@@ -179,14 +179,19 @@ package final class ConnectionStore: @unchecked Sendable { // `cached` is touche
             guard let data = try? encoder.encode(Root(connections: list)) else { return false }
             do {
                 try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
-                // The temporary file is created with mode 0600 and then replaces the old one, so the data is never readable by others.
+                #if os(Windows)
+                // Windows has no mode bits, and `replaceItemAt` is not implemented there. The other stores write the same way.
+                try data.write(to: file, options: .atomic)
+                #else
+                // The temporary file is created with mode 0600 and then renamed over the old one, so the data is never readable by
+                // others. `replaceItemAt` is not implemented in Foundation on Linux, so rename(2) does the swap.
                 let temporary = file.deletingLastPathComponent().appendingPathComponent(".\(Self.fileName).\(UUID().uuidString).tmp")
                 guard FileManager.default.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]) else { return false }
-                if FileManager.default.fileExists(atPath: file.path) {
-                    _ = try FileManager.default.replaceItemAt(file, withItemAt: temporary)
-                } else {
-                    try FileManager.default.moveItem(at: temporary, to: file)
+                guard rename(temporary.path, file.path) == 0 else {
+                    try? FileManager.default.removeItem(at: temporary)
+                    return false
                 }
+                #endif
                 try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
                 return true
             } catch {

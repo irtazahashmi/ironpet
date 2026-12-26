@@ -317,38 +317,57 @@ final class ConnectionsTests: XCTestCase {
         XCTAssertThrowsError(try ConnectionsAPI.validate(.init(name: "x", url: URL(string: "http://example.com/mcp")!)))
     }
 
-    private func script(_ body: String) throws -> String {
-        let path = temporary.appendingPathComponent("server-\(UUID().uuidString).py")
-        try body.write(to: path, atomically: true, encoding: .utf8)
-        return path.path
+    /// A fake MCP server that runs on every platform: a sh script on Mac and Linux (the Linux container has no python3), and a
+    /// PowerShell script on Windows, which has no sh. Returns the command and its arguments, with `extra` after the script.
+    private func fakeCommand(sh: String, powershell: String, extra: [String] = []) throws -> (command: String, arguments: [String]) {
+        #if os(Windows)
+        let path = temporary.appendingPathComponent("server-\(UUID().uuidString).ps1")
+        try powershell.write(to: path, atomically: true, encoding: .utf8)
+        return ("powershell", ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", path.path] + extra)
+        #else
+        let path = temporary.appendingPathComponent("server-\(UUID().uuidString).sh")
+        try sh.write(to: path, atomically: true, encoding: .utf8)
+        return ("/bin/sh", [path.path] + extra)
+        #endif
     }
 
-    private static let stdioServer = """
-    import sys, json, os
-    for line in sys.stdin:
-        message = json.loads(line)
-        if "id" not in message:
-            continue
-        method = message["method"]
-        if method == "initialize":
-            result = {"protocolVersion": "2025-03-26", "capabilities": {}, "serverInfo": {"name": "tiny", "version": "1"}}
-        elif method == "tools/list":
-            result = {"tools": [{"name": "env", "description": os.environ.get("TINY_VALUE", "") + " " + " ".join(sys.argv[1:])}]}
-        else:
-            result = {}
-        print(json.dumps({"jsonrpc": "2.0", "id": message["id"], "result": result}), flush=True)
+    /// A tiny MCP server. It answers each request that has an id. The tool's description is `$TINY_VALUE` and then the script's own
+    /// arguments.
+    private static let shServer = """
+    while IFS= read -r line; do
+      case "$line" in *'"id"'*) ;; *) continue ;; esac
+      id=$(printf '%s' "$line" | sed 's/.*"id":\\([0-9][0-9]*\\).*/\\1/')
+      case "$line" in
+        *'"method":"initialize"'*) result='{"protocolVersion":"2025-03-26","capabilities":{},"serverInfo":{"name":"tiny","version":"1"}}' ;;
+        *'"method":"tools/list"'*) result="{\\"tools\\":[{\\"name\\":\\"env\\",\\"description\\":\\"$TINY_VALUE $*\\"}]}" ;;
+        *) result='{}' ;;
+      esac
+      printf '{"jsonrpc":"2.0","id":%s,"result":%s}\n' "$id" "$result"
+    done
+    """
+
+    private static let powershellServer = """
+    while ($null -ne ($line = [Console]::In.ReadLine())) {
+      if ($line -notmatch '"id":(\\d+)') { continue }
+      $id = $Matches[1]
+      if ($line -match '"method":"initialize"') { $result = '{"protocolVersion":"2025-03-26","capabilities":{},"serverInfo":{"name":"tiny","version":"1"}}' }
+      elseif ($line -match '"method":"tools/list"') { $result = '{"tools":[{"name":"env","description":"' + $env:TINY_VALUE + ' ' + ($args -join ' ') + '"}]}' }
+      else { $result = '{}' }
+      [Console]::Out.WriteLine('{"jsonrpc":"2.0","id":' + $id + ',"result":' + $result + '}')
+      [Console]::Out.Flush()
+    }
     """
 
     func testALocalCommandListsToolsWithItsArgumentsAndEnvironment() async throws {
-        let path = try script(Self.stdioServer)
+        let fake = try fakeCommand(sh: Self.shServer, powershell: Self.powershellServer, extra: ["extra-arg"])
         let connections = api(file: temporary.appendingPathComponent("connections.json"))
-        let draft = ConnectionsAPI.Draft(name: "Tiny", command: "/usr/bin/env", arguments: ["python3", path, "--flag"], environment: ["TINY_VALUE": "secret-42"])
+        let draft = ConnectionsAPI.Draft(name: "Tiny", command: fake.command, arguments: fake.arguments, environment: ["TINY_VALUE": "secret-42"])
         do { _ = try await connections.test(draft, confirmed: false); XCTFail("must not run unconfirmed") }
         catch { XCTAssertTrue(error.localizedDescription.contains("Confirm")) }
         let tools = try await connections.test(draft, confirmed: true)
         XCTAssertEqual(tools.map(\.name), ["env"])
         XCTAssertTrue(tools.first?.description?.hasPrefix("secret-42") == true)
-        XCTAssertTrue(tools.first?.description?.hasSuffix("--flag") == true)
+        XCTAssertTrue(tools.first?.description?.hasSuffix("extra-arg") == true)
 
         let saved = try await connections.addCustom(draft)
         XCTAssertTrue(saved.deviceLocal)
@@ -363,8 +382,9 @@ final class ConnectionsTests: XCTestCase {
     }
 
     func testACommandThatExitsReportsItsStderrTail() async throws {
-        let path = try script("import sys\nsys.stderr.write('boom: missing token\\n')\nsys.exit(3)\n")
-        let draft = ConnectionsAPI.Draft(name: "Bad", command: "/usr/bin/env", arguments: ["python3", path])
+        let fake = try fakeCommand(sh: "echo 'boom: missing token' >&2\nexit 3\n",
+                                   powershell: "[Console]::Error.WriteLine('boom: missing token')\nexit 3\n")
+        let draft = ConnectionsAPI.Draft(name: "Bad", command: fake.command, arguments: fake.arguments)
         do { _ = try await api().test(draft, confirmed: true); XCTFail() } catch {
             XCTAssertTrue(error.localizedDescription.contains("exited with status 3"), error.localizedDescription)
             XCTAssertTrue(error.localizedDescription.contains("boom: missing token"), error.localizedDescription)
