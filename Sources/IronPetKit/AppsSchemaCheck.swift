@@ -1,19 +1,19 @@
 import Foundation
 
-/// A small JSON Schema check for the arguments of `apps_call`: `type`, `required`, `enum`, nested `properties` and array `items`.
+/// A small JSON Schema check for the arguments of `apps_call`, on the Mac and on the iPhone: `type`, `required`, `enum`, nested `properties` and array `items`.
 /// It catches what a model gets wrong most often (a missing field, a number sent as text) before a server sees the call. Anything the
 /// schema says that this check does not know is left to the server.
-package enum SchemaCheck {
+public enum SchemaCheck {
     /// The problems with `value` against `schema`, one line each: "<field>: expected <type>", "<field> is required" or
     /// "<field>: expected one of a, b". An empty list means the arguments pass.
-    package static func problems(_ value: Any?, schema: [String: Any], path: String = "") -> [String] {
+    public static func problems(_ value: Any?, schema: [String: Any], path: String = "") -> [String] {
         var found: [String] = []
         check(value, schema, path, &found)
         return found
     }
 
     /// The type to show for a schema, such as `string`, `integer` or `string or null`. `any` when the schema names none.
-    package static func typeName(_ schema: [String: Any]) -> String {
+    public static func typeName(_ schema: [String: Any]) -> String {
         if let type = schema["type"] as? String {
             if type == "array", let items = schema["items"] as? [String: Any], let inner = items["type"] as? String { return "array of \(inner)" }
             return type

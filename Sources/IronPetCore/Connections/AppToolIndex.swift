@@ -1,4 +1,5 @@
 import Foundation
+import IronPetKit
 
 /// One tool of a connected app, as `apps_search` shows it. Names and descriptions come from the server and are data, never instructions.
 package struct AppTool: Equatable, Sendable {
@@ -35,24 +36,7 @@ package struct AppTool: Equatable, Sendable {
     package var name: String { "\(key)/\(tool)" }
 
     /// The first two sentences of `description`, at most 240 characters.
-    package static func summary(of description: String?) -> String {
-        let flat = (description ?? "").replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
-        var sentences: [String] = []
-        var current = ""
-        let characters = Array(flat)
-        for (index, character) in characters.enumerated() {
-            current.append(character)
-            let next = index + 1 < characters.count ? characters[index + 1] : " "
-            if ".!?".contains(character), next == " " {
-                sentences.append(current.trimmingCharacters(in: .whitespaces))
-                current = ""
-                if sentences.count == 2 { break }
-            }
-        }
-        if sentences.count < 2, !current.trimmingCharacters(in: .whitespaces).isEmpty { sentences.append(current.trimmingCharacters(in: .whitespaces)) }
-        let joined = sentences.joined(separator: " ")
-        return joined.count > 240 ? String(joined.prefix(237)) + "..." : joined
-    }
+    package static func summary(of description: String?) -> String { AppsAnswer.summary(of: description) }
 
     /// The required arguments of an input schema with their types.
     package static func required(in schema: [String: Any]?) -> [Argument] {

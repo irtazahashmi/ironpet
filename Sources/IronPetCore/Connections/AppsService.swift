@@ -384,24 +384,7 @@ package final class AppsService {
     // MARK: Results
 
     /// Keeps only `fields` of a JSON result. A result that is not JSON, or no fields, passes unchanged.
-    static func keep(_ fields: [String], in text: String) -> String {
-        guard !fields.isEmpty, let data = text.data(using: .utf8),
-              let value = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { return text }
-        let wanted = Set(fields)
-        func project(_ value: Any) -> Any? {
-            if let list = value as? [Any] {
-                let kept = list.compactMap(project)
-                return kept.isEmpty ? nil : kept
-            }
-            guard let object = value as? [String: Any] else { return nil }
-            if object.keys.contains(where: wanted.contains) { return object.filter { wanted.contains($0.key) } }
-            // A wrapper such as `{"data": {"items": [...]}}`: look inside it.
-            let inner = object.compactMapValues(project)
-            return inner.isEmpty ? nil : inner
-        }
-        guard let kept = project(value) else { return "[]" }
-        return Self.compact(kept)
-    }
+    static func keep(_ fields: [String], in text: String) -> String { AppsAnswer.keep(fields, in: text) }
 
     /// The first `sizeLimit` characters, with a cursor for the rest.
     private func cut(_ text: String) -> (text: String, isError: Bool) {
@@ -458,11 +441,6 @@ package final class AppsService {
 
     static func text(_ value: Any) -> String {
         let data = (try? JSONSerialization.data(withJSONObject: value, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed])) ?? Data()
-        return String(decoding: data, as: UTF8.self)
-    }
-
-    private static func compact(_ value: Any) -> String {
-        let data = (try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys, .withoutEscapingSlashes, .fragmentsAllowed])) ?? Data()
         return String(decoding: data, as: UTF8.self)
     }
 }
