@@ -163,9 +163,10 @@ final class AlertsOfflineTests: XCTestCase {
         try server.start()
         let live = IronPetClient(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token)
         let model = model(try syncedPhone(), node: mac, actions: live)
+        model.petName = { "Mochi" }
         await model.reload()
         await model.ask(try XCTUnwrap(model.alerts.first { $0.id == "al-ci" }))
         XCTAssertEqual(server.count("POST /v1/alerts/al-ci/ask"), 1)
-        XCTAssertEqual(model.notice, "Sent to Ghost. The answer is in the chat on your Mac.")
+        XCTAssertEqual(model.notice, "Sent to Mochi. The answer is in the chat on your Mac.")
     }
 }

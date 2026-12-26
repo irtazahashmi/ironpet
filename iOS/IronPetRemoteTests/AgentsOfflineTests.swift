@@ -120,6 +120,7 @@ final class AgentsOfflineTests: XCTestCase {
         try server.start()
         let live = IronPetClient(endpoint: ServerEndpoint(baseURL: server.baseURL), token: server.token)
         let model = model(try syncedPhone(), node: mac, actions: live)
+        model.petName = { "Mochi" }
         await model.reload()
         let taken = await model.acknowledge(try XCTUnwrap(model.finished.first))
         XCTAssertTrue(taken)
@@ -127,6 +128,6 @@ final class AgentsOfflineTests: XCTestCase {
         XCTAssertTrue(model.finished.isEmpty)
         await model.ask(try XCTUnwrap(model.needsInput.first))
         XCTAssertEqual(server.count("POST /v1/agents/s-needs/ask"), 1)
-        XCTAssertEqual(model.notice, "Sent to Ghost. The answer is in the chat on your Mac.")
+        XCTAssertEqual(model.notice, "Sent to Mochi. The answer is in the chat on your Mac.")
     }
 }

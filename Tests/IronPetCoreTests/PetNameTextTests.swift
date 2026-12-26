@@ -4,10 +4,13 @@ import XCTest
 /// on a line that holds the word "Ghost" outside a comment, unless the line is on the allow list below.
 final class PetNameTextTests: XCTestCase {
     /// Directories under the repository root that the scan reads.
-    static let roots = ["Sources"]
+    static let roots = ["Sources", "iOS"]
 
     /// Files that hold sample data for previews, which names the sample pet on purpose.
     static let excludedFiles = ["PreviewRenderer.swift", "PreviewVideos.swift"]
+
+    /// Path fragments the scan skips: the iOS tests and UI tests, and the demo mode, whose pet is Ghost.
+    static let excludedPaths = ["iOS/IronPetRemoteTests/", "iOS/IronPetRemoteUITests/", "iOS/IronPetRemote/Demo/"]
 
     struct Allowed {
         var fileSuffix: String
@@ -28,6 +31,7 @@ final class PetNameTextTests: XCTestCase {
         Allowed(fileSuffix: "IronPetKit/PhaseFourModels.swift", lineContains: "public init(name: String = \"Ghost\"", reason: "default name of RemoteConfig.Pet, the bundled pet"),
         Allowed(fileSuffix: "IronPetKit/PhoneAgent/PhoneAgentSkills.swift", lineContains: "name: String = \"Ghost\"", reason: "default name of the bundled pet, tests call it without a name"),
         Allowed(fileSuffix: "IronPetKit/Standalone/SyncedPet.swift", lineContains: "name: \"Ghost\"", reason: "the bundled pet"),
+        Allowed(fileSuffix: "IronPetRemote/PhoneAgent/StandaloneAgentModel.swift", lineContains: "?? \"Ghost\"", reason: "a legacy pet saved with an empty name is the bundled Ghost"),
     ]
 
     struct Hit: CustomStringConvertible {
@@ -79,7 +83,7 @@ final class PetNameTextTests: XCTestCase {
     func testNoFixedPetNameInText() {
         var hits: [Hit] = []
         for root in Self.roots {
-            for url in Self.files(under: root, matching: { $0.pathExtension == "swift" && !Self.excludedFiles.contains($0.lastPathComponent) }) {
+            for url in Self.files(under: root, matching: { $0.pathExtension == "swift" && !Self.excludedFiles.contains($0.lastPathComponent) && !Self.excludedPaths.contains(where: Self.relative($0).contains) }) {
                 guard let text = try? String(contentsOf: url, encoding: .utf8) else { continue }
                 hits += Self.hits(in: text, file: Self.relative(url))
             }

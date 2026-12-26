@@ -4,7 +4,7 @@ import WidgetKit
 
 struct PetStatusProvider: TimelineProvider {
     func placeholder(in context: Context) -> PetStatusEntry {
-        PetStatusEntry(date: Date(), snapshot: PetSnapshot(name: "Ghost", mood: "idle", badge: 0))
+        PetStatusEntry(date: Date(), snapshot: PetSnapshot(name: PetSnapshotStore.load()?.name ?? "IronPet", mood: "idle", badge: 0))
     }
 
     func getSnapshot(in context: Context, completion: @escaping (PetStatusEntry) -> Void) {

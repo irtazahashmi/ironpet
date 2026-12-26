@@ -40,6 +40,8 @@ class SocketModel {
     @ObservationIgnored let events: any EventSignalSource
     @ObservationIgnored var onUnauthorized: () -> Void
     @ObservationIgnored let network: NetworkHealth
+    /// The pet's name for notices such as "Sent to Mochi". The owner of the model sets it to read the current name.
+    @ObservationIgnored var petName: () -> String = { PetDisplayName.unnamed }
     @ObservationIgnored private var listener: Task<Void, Never>?
     @ObservationIgnored private var reconnectListener: Task<Void, Never>?
     @ObservationIgnored private var readsWorked = 0
@@ -457,7 +459,7 @@ final class AgentsModel: SocketModel {
     func ask(_ agent: RemoteAgent) async {
         notice = nil
         guard let remote = actions ?? (localOnly ? nil : client) else { notice = Self.needsMac; return }
-        notice = await run({ try await remote.askAboutAgent(id: agent.id) }) != nil ? "Sent to Ghost. The answer is in the chat on your Mac." : failureNotice()
+        notice = await run({ try await remote.askAboutAgent(id: agent.id) }) != nil ? PetDisplayName.sentNotice(petName()) : failureNotice()
     }
 
     /// An answer of the Mac in its own words, else that the Mac is needed.
@@ -519,7 +521,7 @@ final class AlertsModel: SocketModel {
     func ask(_ alert: RemoteAlert) async {
         notice = nil
         guard let remote = actions ?? (localOnly ? nil : client) else { notice = Self.needsMac; return }
-        notice = await run({ try await remote.askAboutAlert(id: alert.id) }) != nil ? "Sent to Ghost. The answer is in the chat on your Mac." : failureNotice()
+        notice = await run({ try await remote.askAboutAlert(id: alert.id) }) != nil ? PetDisplayName.sentNotice(petName()) : failureNotice()
     }
 
     /// An answer of the Mac in its own words, else that the Mac is needed.

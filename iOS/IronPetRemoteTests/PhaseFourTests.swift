@@ -54,6 +54,7 @@ final class PhaseFourTests: XCTestCase {
     func testPauseResumeRunNowDeleteAndCreateGoToTheMac() async throws {
         let client = client()
         let model = AutomationsModel(client: client, events: events(client), onUnauthorized: {})
+        model.petName = { "Mochi" }
         await model.refresh()
         let water = try XCTUnwrap(model.automations.first)
         await model.setPaused(water, true)
@@ -77,6 +78,7 @@ final class PhaseFourTests: XCTestCase {
         let asked = await model.request("tell me when CI breaks")
         XCTAssertTrue(asked)
         XCTAssertEqual(server.requests.last { $0.line == "POST /v1/automations/request" }?.json["text"] as? String, "tell me when CI breaks")
+        XCTAssertEqual(model.notice, "Sent to Mochi. The answer is in the chat on your Mac.")
     }
 
     // MARK: Meetings open without a lock
@@ -172,7 +174,9 @@ final class PhaseFourTests: XCTestCase {
         let meeting = try XCTUnwrap(model.meetings.last)
         await model.regenerate(meeting, summaryOnly: true)
         XCTAssertEqual(server.requests.last { $0.path.hasSuffix("/regenerate") }?.query, "mode=summary")
+        model.petName = { "Mochi" }
         await model.ask(meeting)
+        XCTAssertEqual(model.notice, "Sent to Mochi. The answer is in the chat on your Mac.")
         XCTAssertEqual(server.count("POST /v1/meetings/2026-11-14-1400/ask"), 1)
         await model.delete(meeting)
         XCTAssertEqual(server.count("DELETE /v1/meetings/2026-11-14-1400"), 1)

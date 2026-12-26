@@ -65,6 +65,10 @@ struct AppTabs: View {
         today.localOnly = true
         _today = State(initialValue: today)
         let live = pairing.map { MacLiveScreens(pairing: $0, model: model, network: phone.sync.health, sync: phone.sync, database: phone.agent.database, node: macNode) }
+        let resolveName: () -> String = { [weak phone] in Self.petName(live: live, phone: phone) }
+        agents.petName = resolveName
+        alerts.petName = resolveName
+        automations.petName = resolveName
         agents.actions = live?.client
         alerts.actions = live?.client
         _live = State(initialValue: live)
@@ -82,6 +86,13 @@ struct AppTabs: View {
 
     /// The client of the models that read the phone's data. It is never used, and nothing listens at its address.
     private static var inertClient: IronPetClient { IronPetClient(endpoint: ServerEndpoint(baseURL: URL(string: "http://127.0.0.1:9")!), token: "") }
+
+    /// The name of the pet for texts: the Mac's pet, else the synced record, else the last name the phone saw.
+    private var petName: String { Self.petName(live: live, phone: phone) }
+
+    private static func petName(live: MacLiveScreens?, phone: PhoneCore?) -> String {
+        PetDisplayName.resolve(mac: live?.pet.pet?.name, synced: phone?.agent.recordedPetName, lastKnown: PetSnapshotStore.load()?.name, paired: live != nil)
+    }
 
     /// Whether the Mac tracks coding agents. Off removes the Agents tab. Reads as on until the Mac has answered.
     private var tracksAgents: Bool { live?.settings.config?.agents.trackAgents ?? true }
@@ -113,6 +124,7 @@ struct AppTabs: View {
         // The Mac's accent colour, when it has one. `nil` leaves the app's own tint, the system blue.
         .tint(live?.pet.accent)
         .environment(\.macAccent, live?.pet.accent ?? .accentColor)
+        .environment(\.petName, petName)
         .environment(\.openInboxItem, { id in
             inbox.focusItem = id
             tab = .tasks
@@ -156,7 +168,7 @@ struct AppTabs: View {
         if live != nil {
             AgentsView(model: agents)
         } else {
-            NeedsComputerView(title: "Agents", detail: "Coding agents that Ghost watches on a computer show up here. Pair one in Settings.", open: openSettings, symbol: SharedSymbols.agents)
+            NeedsComputerView(title: "Agents", detail: "Coding agents that \(petName) watches on a computer show up here. Pair one in Settings.", open: openSettings, symbol: SharedSymbols.agents)
         }
     }
 
