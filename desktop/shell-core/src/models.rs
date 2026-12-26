@@ -164,6 +164,10 @@ pub struct ChatSnapshot {
     /// Questions the agent asked that wait for an answer. The shell shows no form, only that one waits.
     #[serde(default)]
     pub forms: Vec<serde_json::Value>,
+    /// The agents, shells, monitors, workflows and jobs that run for the chat. The host leaves it out when there are none. An entry
+    /// that does not decode is dropped.
+    #[serde(default, deserialize_with = "crate::background_work::lossy")]
+    pub background: Vec<crate::background_work::BackgroundItem>,
 }
 
 /// The one-time download of the runtime that runs the agent's adapter when the machine has no Node new enough: Node.js on a

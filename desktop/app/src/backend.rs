@@ -35,6 +35,15 @@ pub enum Command {
     Stop {
         agent: ChatKey,
     },
+    /// The person pressed Stop on an item of the background work list.
+    StopBackground {
+        agent: ChatKey,
+        id: String,
+    },
+    /// The person pressed Clear finished in the background work list.
+    ClearBackground {
+        agent: ChatKey,
+    },
     /// The person allowed the one-time runtime download (`install`) or turned it down.
     Runtime {
         install: bool,
@@ -409,6 +418,14 @@ fn run_worker(
                 }
                 Command::Stop { agent } => {
                     let _ = client.stop_chat(agent.as_deref());
+                    chats.refresh(&client, &agent, &updates, &mut report, &mut blocked_until);
+                }
+                Command::StopBackground { agent, id } => {
+                    let _ = client.stop_background(agent.as_deref(), &id);
+                    chats.refresh(&client, &agent, &updates, &mut report, &mut blocked_until);
+                }
+                Command::ClearBackground { agent } => {
+                    let _ = client.clear_finished_background(agent.as_deref());
                     chats.refresh(&client, &agent, &updates, &mut report, &mut blocked_until);
                 }
                 Command::Tasks(command) => {

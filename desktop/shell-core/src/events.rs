@@ -159,6 +159,19 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_background_change_is_a_chat_state_event() {
+        assert_eq!(
+            parse_frame(r#"{"seq":5,"kind":"chat.state","id":"background"}"#),
+            Some(Event::Changed {
+                seq: 5,
+                kind: "chat.state".into(),
+                id: Some("background".into()),
+                agent_id: None,
+            })
+        );
+    }
+
+    #[test]
     fn parses_the_frames_of_the_protocol() {
         assert_eq!(
             parse_frame(

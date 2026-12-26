@@ -287,6 +287,12 @@ enum ChatCase {
     RichBlocks,
     /// An open tool group with each kind of step.
     RichTools,
+    /// The finished chat with two agents running in the background.
+    BackgroundRunning,
+    /// The finished chat with a failed agent and a running one.
+    BackgroundFailed,
+    /// The finished chat with the Mac's sample of background work.
+    BackgroundList,
 }
 
 /// One reply with every element the chat draws.
@@ -355,7 +361,7 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
             ];
             (all, true, None)
         }
-        ChatCase::Done => {
+        ChatCase::Done | ChatCase::BackgroundRunning | ChatCase::BackgroundFailed | ChatCase::BackgroundList => {
             let mut all = first.to_vec();
             all.push(tool("5", 6, "Edit", true, "src/auth/login.ts"));
             all.push(tool("5b", 7, "Bash", true, "npm test -- login: 20 passed"));
@@ -390,6 +396,46 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
         }),
         approvals,
         forms: vec![],
+        background: sample_background(case),
+    }
+}
+
+/// What the host sends in `background` for a chat case. The previews fix the clock at `PREVIEW_NOW`.
+fn sample_background(case: ChatCase) -> Vec<ironpet_shell_core::background_work::BackgroundItem> {
+    let item = |value: serde_json::Value| serde_json::from_value(value).expect("a background item");
+    let agent = |id: &str, title: &str, state: &str, started: &str, ended: Option<&str>, now: Option<&str>, lines: &[&str], result: Option<&str>| {
+        item(serde_json::json!({
+            "id": id, "kind": "agent", "title": title, "state": state, "now": now, "steps": lines.len(), "started_at": started,
+            "ended_at": ended, "result": result, "can_stop": false, "stop_hint": "Subagents stop when the main agent does.", "lines": lines,
+        }))
+    };
+    match case {
+        ChatCase::BackgroundRunning => vec![
+            agent("toolu_1", "Draft Langfuse prompts RFC", "running", "2026-12-14T09:31:20Z", None, Some("Ran `gh pr view 5990`"), &["Read docs/prompts/README.md"], None),
+            agent("toolu_2", "Check the release notes", "running", "2026-12-14T09:43:00Z", None, Some("Reading CHANGELOG.md"), &[], None),
+        ],
+        ChatCase::BackgroundFailed => vec![
+            agent("toolu_1", "Draft Langfuse prompts RFC", "running", "2026-12-14T09:31:20Z", None, Some("Reading docs"), &[], None),
+            agent("toolu_2", "Design new IronPet inbox", "failed", "2026-12-14T09:35:00Z", Some("2026-12-14T09:37:00Z"), None, &[], Some("The agent stopped before it saved a design.")),
+        ],
+        ChatCase::BackgroundList => vec![
+            agent(
+                "toolu_1", "Draft Langfuse prompts RFC", "running", "2026-12-14T09:31:20Z", None, Some("Ran `gh pr view 5990`"),
+                &["Read docs/prompts/README.md", "Ran `langfuse prompts list --limit 20`", "Ran `gh pr view 5990`"], None,
+            ),
+            item(serde_json::json!({"id": "sh-1", "kind": "shell", "title": "Run ChatSession tests", "state": "done", "started_at": "2026-12-14T09:35:00Z",
+                "ended_at": "2026-12-14T09:36:12Z", "result": "Executed 48 tests, with 0 failures", "lines": ["Executed 48 tests, with 0 failures"]})),
+            item(serde_json::json!({"id": "sh-2", "kind": "shell", "title": "npm run dev", "state": "running", "started_at": "2026-12-14T09:35:00Z",
+                "can_stop": true, "now": "ready on http://localhost:3000", "lines": ["> dev", "> vite", "ready on http://localhost:3000"]})),
+            item(serde_json::json!({"id": "mon-1", "kind": "monitor", "title": "Watch IronPet main CI", "state": "running", "started_at": "2026-12-14T09:35:00Z",
+                "stop_hint": "Monitors stop when the chat ends."})),
+            item(serde_json::json!({"id": "wf-1", "kind": "workflow", "title": "Review PR 402", "state": "running", "started_at": "2026-12-14T09:35:00Z",
+                "can_stop": true, "now": "Summarising review comments", "steps": 31})),
+            agent("toolu_2", "Design new IronPet inbox", "failed", "2026-12-14T09:35:00Z", Some("2026-12-14T09:37:00Z"), None, &["Write 01-inbox.html"], Some("The agent stopped before it saved a design.")),
+            item(serde_json::json!({"id": "job:demo", "kind": "job", "title": "Run screen review over today's captures", "state": "waiting",
+                "started_at": "2026-12-14T09:35:00Z", "waiting_for": "Allow ironpet tasks update 412?", "now": "Run tasks update 412"})),
+        ],
+        _ => vec![],
     }
 }
 
@@ -1554,6 +1600,8 @@ enum PanelCase {
     InboxPage,
     /// The chat's options popover.
     ChatPopover,
+    /// The background work list open with its first row open.
+    BackgroundList,
     /// The microphone held down, 7 seconds in.
     ChatVoiceRecording,
     /// A host that has no voice, whose words show on the status line.
@@ -1649,7 +1697,59 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 116] = [
+const SHOTS: [Shot; 120] = [
+    Shot {
+        name: "chat-background-idle",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::Done),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "chat-background-running",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::BackgroundRunning),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "chat-background-failed",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::BackgroundFailed),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "background-list",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::BackgroundList),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::BackgroundList,
+    },
     Shot {
         name: "main-chat-files",
         item: NavItem::Chat,
@@ -3062,6 +3162,7 @@ fn open_shot(
                     PanelCase::ChatAttach => view.preview_attachments(cx),
                     PanelCase::ChatPictures => view.preview_pictures(),
                     PanelCase::ChatPopover => view.preview_popover(sample_chat_options()),
+                    PanelCase::BackgroundList => view.preview_background(&["toolu_1"], cx),
                     PanelCase::ChatVoiceRecording => view.preview_voice(true),
                     PanelCase::ChatVoiceUnavailable => view.preview_voice(false),
                     _ => {}

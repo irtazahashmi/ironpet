@@ -6,7 +6,7 @@ use gpui::{AssetSource, Result, SharedString};
 
 pub struct Assets;
 
-const ICONS: [(&str, &str); 143] = [
+const ICONS: [(&str, &str); 148] = [
     ("icons/sym-trophy.svg", include_str!("../assets/icons/sym-trophy.svg")),
     ("icons/sym-letter-book.svg", include_str!("../assets/icons/sym-letter-book.svg")),
     ("icons/sym-lock-shield.svg", include_str!("../assets/icons/sym-lock-shield.svg")),
@@ -174,6 +174,11 @@ const ICONS: [(&str, &str); 143] = [
     ("icons/trick-sulk.svg", include_str!("../assets/icons/trick-sulk.svg")),
     ("icons/trick-nap.svg", include_str!("../assets/icons/trick-nap.svg")),
     ("icons/trick-speak.svg", include_str!("../assets/icons/trick-speak.svg")),
+    ("icons/exclamation-circle.svg", include_str!("../assets/icons/exclamation-circle.svg")),
+    ("icons/x-circle.svg", include_str!("../assets/icons/x-circle.svg")),
+    ("icons/stop-circle.svg", include_str!("../assets/icons/stop-circle.svg")),
+    ("icons/stop-fill.svg", include_str!("../assets/icons/stop-fill.svg")),
+    ("icons/workflow.svg", include_str!("../assets/icons/workflow.svg")),
 ];
 
 impl AssetSource for Assets {
@@ -221,6 +226,13 @@ mod tests {
     fn every_symbol_icon_is_built_into_the_app() {
         for (name, icon) in ironpet_shell_core::dashboards::mapped_symbols() {
             assert!(Assets.load(icon).unwrap().is_some(), "{name} points at {icon}, which is not in ICONS");
+        }
+    }
+
+    #[test]
+    fn every_icon_of_the_background_work_list_is_built_into_the_app() {
+        for icon in ironpet_shell_core::background_work::icon_paths() {
+            assert!(Assets.load(icon).unwrap().is_some(), "{icon} is not in ICONS");
         }
     }
 }

@@ -194,6 +194,27 @@ impl AppState {
         });
     }
 
+    /// Stop on an item of the background work list of the shown pet.
+    pub fn stop_background(&self, id: &str) {
+        let _ = self.commands.send(Command::StopBackground {
+            agent: self.pets.selected_agent(),
+            id: id.to_string(),
+        });
+    }
+
+    /// Clear finished in the background work list of the shown pet.
+    pub fn clear_background(&self) {
+        let _ = self.commands.send(Command::ClearBackground {
+            agent: self.pets.selected_agent(),
+        });
+    }
+
+    /// The list opened: the shown pet's failures count as seen.
+    pub fn mark_background_seen(&mut self) {
+        let key = self.pets.selected_agent();
+        self.pets.slot(&key).chat.mark_background_seen();
+    }
+
     /// The chat the chat view draws: the selected pet's.
     pub fn chat(&self) -> &ChatModel {
         self.pets.selected_chat()

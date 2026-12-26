@@ -4,6 +4,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::background_work::BackgroundWork;
 use crate::models::{Approval, ChatItem, ChatSnapshot, RuntimeOffer, SendResult};
 
 /// A message the person typed that the host has not yet shown back as a chat item.
@@ -68,6 +69,7 @@ pub struct ChatModel {
     forms: usize,
     agent_name: Option<String>,
     cursor: Option<(i64, String)>,
+    background: BackgroundWork,
 }
 
 impl ChatModel {
@@ -110,6 +112,16 @@ impl ChatModel {
     /// How many questions of the agent wait for an answer.
     pub fn forms_waiting(&self) -> usize {
         self.forms
+    }
+
+    /// The agents, shells, monitors, workflows and jobs that run for this chat.
+    pub fn background(&self) -> &BackgroundWork {
+        &self.background
+    }
+
+    /// The list opened: the failures in it count as seen.
+    pub fn mark_background_seen(&mut self) {
+        self.background.mark_seen();
     }
 
     /// The name of the agent the chat uses, for the header.
@@ -238,6 +250,8 @@ impl ChatModel {
         self.runtime = snapshot.runtime;
         self.approvals = snapshot.approvals;
         self.forms = snapshot.forms.len();
+        // The host sends the whole list on a delta read too, and leaves it out when nothing runs.
+        self.background.apply(snapshot.background);
         if let Some(agent) = snapshot.agent {
             self.agent_name = Some(agent.name);
         }
@@ -515,12 +529,49 @@ mod tests {
             agent: None,
             approvals: vec![],
             forms: vec![],
+            background: vec![],
             items,
             epoch: Some("e1".into()),
             seq: Some(seq),
             delta,
             reset: false,
         }
+    }
+
+    fn background_snapshot(delta: bool, body: serde_json::Value) -> ChatSnapshot {
+        let mut snapshot = snap(vec![], false, delta, 1);
+        snapshot.background = serde_json::from_value::<ChatSnapshot>(serde_json::json!({ "background": body })).unwrap().background;
+        snapshot
+    }
+
+    #[test]
+    fn a_full_or_delta_read_replaces_the_background_list_and_one_without_it_empties_it() {
+        use crate::background_work::Capsule;
+        let mut m = ChatModel::new();
+        let two = serde_json::json!([{"id":"a","state":"running"},{"id":"b","state":"waiting"}]);
+        m.apply_snapshot(background_snapshot(false, two.clone()));
+        assert_eq!(m.background().items().len(), 2);
+        assert_eq!(m.background().capsule(), Capsule::Waiting(1));
+        m.apply_snapshot(background_snapshot(true, serde_json::json!([{"id":"c","state":"running"}])));
+        assert_eq!(m.background().items().len(), 1);
+        assert_eq!(m.background().capsule(), Capsule::Running(1));
+        // The host leaves `background` out when nothing runs, on a delta read as on a full one.
+        m.apply_snapshot(background_snapshot(false, two));
+        m.apply_snapshot(snap(vec![], false, true, 2));
+        assert!(m.background().items().is_empty());
+        assert_eq!(m.background().capsule(), Capsule::Idle);
+    }
+
+    #[test]
+    fn the_chat_keeps_which_failures_the_person_saw() {
+        use crate::background_work::Capsule;
+        let mut m = ChatModel::new();
+        m.apply_snapshot(background_snapshot(false, serde_json::json!([{"id":"f","state":"failed"},{"id":"r","state":"running"}])));
+        assert_eq!(m.background().capsule(), Capsule::Failed(1));
+        m.mark_background_seen();
+        assert_eq!(m.background().capsule(), Capsule::Running(1));
+        m.apply_snapshot(background_snapshot(true, serde_json::json!([{"id":"f","state":"failed"},{"id":"r","state":"running"}])));
+        assert_eq!(m.background().capsule(), Capsule::Running(1), "the same failure stays seen across reads");
     }
 
     #[test]

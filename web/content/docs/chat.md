@@ -120,7 +120,7 @@ Other agents take the same command and argument in their MCP settings. ironpet d
 
 When the chat's agent spawns background work — subagents, background shells, monitors, workflows, or ironpet [background jobs](/docs/automations/#background-jobs) — a pill appears centered above the chat input showing how many are running, waiting for approval, or failed. It stays hidden while nothing needs attention.
 
-Click the pill to open the **Background work** list (a popover on Mac, a sheet on iPhone):
+Click the pill to open the **Background work** list (a popover on Mac and in the desktop app, a sheet on iPhone):
 
 - Click a row to expand its progress, recent steps, or the last 40 lines of a shell or monitor's output file (with a button to open the file).
 - Stop a running shell, workflow or background job directly from its row. Subagents and monitors can't be stopped from the list.

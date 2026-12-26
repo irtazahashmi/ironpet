@@ -20,6 +20,7 @@ use crate::ui;
 /// The "Settings" link in the chat's options popover was pressed. The main window shows Settings.
 pub struct OpenSettings;
 
+mod background;
 mod markdown;
 mod tools;
 mod voice;
@@ -93,6 +94,8 @@ pub struct ChatView {
     shown: Option<String>,
     /// The pictures of the transcript by message id.
     pictures: HashMap<String, Picture>,
+    /// The background work list: open or not, which rows are open, the clock.
+    background: background::BackgroundUi,
 }
 
 /// A picture of the transcript, loaded once.
@@ -132,6 +135,7 @@ impl ChatView {
             this.sync_pet(cx);
             this.voice_chat_changed(cx);
             this.take_voice_presses(cx);
+            this.sync_background_ticker(cx);
             cx.notify();
         })
         .detach();
@@ -171,6 +175,7 @@ impl ChatView {
             voice: voice::VoiceState::new(),
             shown: None,
             pictures: HashMap::new(),
+            background: Default::default(),
         };
         view.sync_pet(cx);
         view.load_voice_settings(cx);
@@ -186,8 +191,9 @@ impl ChatView {
             return;
         }
         let before = std::mem::replace(&mut self.shown, now.clone());
-        // The popover is for the pet that was on screen.
+        // The popover and the background list are for the pet that was on screen.
         self.popover = None;
+        self.reset_background();
         let (Some(before), Some(now)) = (before, now) else {
             // The first pet is known: the composer's text was for it, and so are the pictures chosen before.
             if let Some(pet) = self.shown.clone() {
@@ -265,6 +271,15 @@ impl ChatView {
     #[cfg(feature = "previews")]
     pub fn preview_popover(&mut self, options: ironpet_shell_core::chat_options::ChatOptions) {
         self.popover = Some(OptionsModel::with_options(options));
+    }
+
+    /// The background work list open with these rows open, and the clock at the previews' fixed time, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_background(&mut self, expanded: &[&str], cx: &mut Context<Self>) {
+        self.background.open = true;
+        self.background.expanded = expanded.iter().map(|s| s.to_string()).collect();
+        self.background.fixed_now = ironpet_shell_core::inbox::epoch(crate::previews::PREVIEW_NOW);
+        self.state.update(cx, |state, _| state.mark_background_seen());
     }
 
     /// Runs a call against the host off the UI thread. A view without a host does nothing.
@@ -1176,6 +1191,7 @@ impl Render for ChatView {
         let popover = self.popover.clone();
         let running = self.state.read(cx).chat().running();
         let voice_bar = self.voice_bar();
+        let background = self.shown_background(cx);
         self.load_pictures(&rows, cx);
         self.load_owner(&rows, cx);
 
@@ -1271,6 +1287,7 @@ impl Render for ChatView {
                     }),
                 )))
             }))
+            .children(self.background_capsule(&background, cx).map(|capsule| div().flex().flex_col().px(side).pb_2().child(capsule)))
             .when(!status.is_empty(), |col| {
                 col.child(
                     div().flex().px(side).pb_1p5().child(
@@ -1507,6 +1524,236 @@ mod tests {
         // A click outside the panel closes it.
         vcx.simulate_click(point(px(60.0), px(300.0)), Modifiers::none());
         assert!(!open(&mut vcx), "a click outside closes it");
+    }
+
+    fn snapshot_with_background(body: serde_json::Value) -> ironpet_shell_core::models::ChatSnapshot {
+        serde_json::from_value(serde_json::json!({ "items": [], "background": body })).unwrap()
+    }
+
+    fn two_running() -> serde_json::Value {
+        serde_json::json!([
+            {"id":"toolu_1","kind":"agent","title":"Explore the repo","state":"running","now":"Reading main.rs","steps":3,
+             "started_at":"2026-12-26T10:00:00Z","can_stop":false,"stop_hint":"Subagents stop with the main agent."},
+            {"id":"sh-1","kind":"shell","title":"npm run dev","state":"running","now":"ready on :3000",
+             "started_at":"2026-12-26T10:00:00Z","can_stop":true,"lines":["a","b"]},
+        ])
+    }
+
+    /// A chat window whose first chat holds `background`. The receiver sees what the window sends to the host.
+    fn with_background(
+        cx: &mut TestAppContext,
+        background: serde_json::Value,
+    ) -> (Entity<AppState>, gpui::WindowHandle<ChatView>, VisualTestContext, std::sync::mpsc::Receiver<crate::backend::Command>) {
+        let (commands, received) = channel();
+        let state = cx.new(|_| AppState::new(commands));
+        state.update(cx, |state, _| state.pets.apply_snapshot(&None, snapshot_with_background(background)));
+        let window = cx.add_window(|window, cx| ChatView::new(state.clone(), window, cx));
+        let vcx = VisualTestContext::from_window(window.into(), cx);
+        vcx.run_until_parked();
+        (state, window, vcx, received)
+    }
+
+    fn centre(bounds: gpui::Bounds<Pixels>) -> gpui::Point<Pixels> {
+        bounds.center()
+    }
+
+    fn click_on(vcx: &mut VisualTestContext, selector: &'static str) {
+        let bounds = vcx.debug_bounds(selector).unwrap_or_else(|| panic!("{selector} is not on screen"));
+        vcx.simulate_click(centre(bounds), Modifiers::none());
+        vcx.run_until_parked();
+    }
+
+    fn list_open(window: gpui::WindowHandle<ChatView>, vcx: &mut VisualTestContext) -> bool {
+        window.update(vcx, |v, _, _| v.background.open).unwrap()
+    }
+
+    #[gpui::test]
+    fn two_running_items_show_a_capsule_and_a_click_lists_both_rows(cx: &mut TestAppContext) {
+        let (_state, window, mut vcx, _rx) = with_background(cx, two_running());
+        assert!(vcx.debug_bounds("background-capsule").is_some(), "the capsule shows");
+        assert_eq!(vcx.debug_bounds("background-row-sh-1"), None, "the list starts closed");
+        click_on(&mut vcx, "background-capsule");
+        assert!(list_open(window, &mut vcx));
+        assert!(vcx.debug_bounds("background-list").is_some());
+        assert!(vcx.debug_bounds("background-row-toolu_1").is_some());
+        assert!(vcx.debug_bounds("background-row-sh-1").is_some());
+        let label = window
+            .update(&mut vcx, |v, _, cx| v.shown_background(cx).capsule.label())
+            .unwrap();
+        assert_eq!(label, "2 running");
+    }
+
+    #[gpui::test]
+    fn nothing_in_the_background_shows_no_capsule(cx: &mut TestAppContext) {
+        let (state, _window, mut vcx, _rx) = with_background(cx, serde_json::json!([]));
+        assert_eq!(vcx.debug_bounds("background-capsule"), None);
+        // A finished item alone does not call for one either.
+        state.update(&mut vcx, |state, cx| {
+            state.pets.apply_snapshot(&None, snapshot_with_background(serde_json::json!([{"id":"d","state":"done"}])));
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        assert_eq!(vcx.debug_bounds("background-capsule"), None);
+    }
+
+    #[gpui::test]
+    fn an_open_row_has_stop_only_when_the_host_allows_it_and_stop_asks_the_host(cx: &mut TestAppContext) {
+        use crate::backend::Command;
+        let (_state, _window, mut vcx, rx) = with_background(cx, two_running());
+        click_on(&mut vcx, "background-capsule");
+        click_on(&mut vcx, "background-row-sh-1");
+        assert!(vcx.debug_bounds("background-stop-sh-1").is_some(), "a stoppable item has Stop");
+        click_on(&mut vcx, "background-row-toolu_1");
+        assert_eq!(vcx.debug_bounds("background-stop-toolu_1"), None, "a subagent has the hint instead");
+        assert!(vcx.debug_bounds("background-hint-toolu_1").is_some(), "the stop hint shows for an unstoppable unfinished item");
+        assert_eq!(vcx.debug_bounds("background-hint-sh-1"), None, "a stoppable item shows no hint");
+        click_on(&mut vcx, "background-stop-sh-1");
+        match rx.try_recv() {
+            Ok(Command::StopBackground { agent, id }) => assert_eq!((agent, id.as_str()), (None, "sh-1")),
+            _ => panic!("Stop sends StopBackground"),
+        }
+    }
+
+    #[gpui::test]
+    fn a_click_on_a_row_opens_and_closes_it_and_keeps_the_list(cx: &mut TestAppContext) {
+        let (_state, window, mut vcx, _rx) = with_background(cx, two_running());
+        click_on(&mut vcx, "background-capsule");
+        let open_rows = |vcx: &mut VisualTestContext| window.update(vcx, |v, _, _| v.background.expanded.len()).unwrap();
+        click_on(&mut vcx, "background-row-sh-1");
+        assert_eq!(open_rows(&mut vcx), 1);
+        assert!(list_open(window, &mut vcx), "a click on a row keeps the list open");
+        click_on(&mut vcx, "background-row-sh-1");
+        assert_eq!(open_rows(&mut vcx), 0, "a second click closes the row");
+        assert!(list_open(window, &mut vcx));
+    }
+
+    #[gpui::test]
+    fn the_capsule_toggles_the_list_and_a_click_outside_closes_it(cx: &mut TestAppContext) {
+        let (_state, window, mut vcx, _rx) = with_background(cx, two_running());
+        click_on(&mut vcx, "background-capsule");
+        assert!(list_open(window, &mut vcx));
+        click_on(&mut vcx, "background-capsule");
+        assert!(!list_open(window, &mut vcx), "the second click on the capsule closes it and does not open it again");
+        click_on(&mut vcx, "background-capsule");
+        assert!(list_open(window, &mut vcx));
+        // The transcript, high in the window.
+        vcx.simulate_click(point(px(40.0), px(80.0)), Modifiers::none());
+        assert!(!list_open(window, &mut vcx), "a click outside closes it");
+        click_on(&mut vcx, "background-capsule");
+        assert!(list_open(window, &mut vcx), "the capsule opens it again after a click outside");
+        click_on(&mut vcx, "background-row-sh-1");
+        assert!(list_open(window, &mut vcx));
+    }
+
+    #[gpui::test]
+    fn clear_finished_shows_only_with_a_finished_item_and_asks_the_host(cx: &mut TestAppContext) {
+        use crate::backend::Command;
+        let (state, _window, mut vcx, rx) = with_background(cx, two_running());
+        click_on(&mut vcx, "background-capsule");
+        assert_eq!(vcx.debug_bounds("background-clear"), None);
+        state.update(&mut vcx, |state, cx| {
+            let mut body = two_running();
+            body.as_array_mut().unwrap().push(serde_json::json!({"id":"old","state":"done","title":"Old"}));
+            state.pets.apply_snapshot(&None, snapshot_with_background(body));
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        click_on(&mut vcx, "background-clear");
+        assert!(matches!(rx.try_recv(), Ok(Command::ClearBackground { agent: None })));
+    }
+
+    #[gpui::test]
+    fn opening_the_list_marks_a_failure_seen(cx: &mut TestAppContext) {
+        let failed = serde_json::json!([{"id":"f","state":"failed"},{"id":"r","state":"running"}]);
+        let (state, _window, mut vcx, _rx) = with_background(cx, failed);
+        let capsule = |state: &Entity<AppState>, vcx: &mut VisualTestContext| {
+            state.read_with(vcx, |s, _| s.chat().background().capsule())
+        };
+        assert_eq!(capsule(&state, &mut vcx), ironpet_shell_core::background_work::Capsule::Failed(1));
+        click_on(&mut vcx, "background-capsule");
+        assert_eq!(capsule(&state, &mut vcx), ironpet_shell_core::background_work::Capsule::Running(1));
+    }
+
+    #[gpui::test]
+    fn the_list_stays_while_it_is_open_and_empty_and_says_nothing_ran(cx: &mut TestAppContext) {
+        let (state, window, mut vcx, _rx) = with_background(cx, serde_json::json!([{"id":"d","state":"running"}]));
+        click_on(&mut vcx, "background-capsule");
+        state.update(&mut vcx, |state, cx| {
+            state.pets.apply_snapshot(&None, snapshot_with_background(serde_json::json!([])));
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        assert!(list_open(window, &mut vcx));
+        assert!(vcx.debug_bounds("background-list").is_some(), "the empty list shows its text");
+    }
+
+    #[gpui::test]
+    fn switching_the_pet_closes_the_list(cx: &mut TestAppContext) {
+        use ironpet_shell_core::pet_records::PetRecord;
+        let (state, window, mut vcx, _rx) = with_background(cx, two_running());
+        let record = |id: &str, number: i64| PetRecord {
+            id: id.into(),
+            number,
+            name: id.into(),
+            pet: None,
+            agent_cli: "claude".into(),
+            model: None,
+            instructions: String::new(),
+            enabled: true,
+        };
+        state.update(&mut vcx, |state, cx| {
+            state.pets.set_pets(ironpet_shell_core::pet_chats::sidebar_pets(&[record("agent-1", 1), record("agent-2", 2)]));
+            state.pets.select("agent-1");
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        click_on(&mut vcx, "background-capsule");
+        assert!(list_open(window, &mut vcx));
+        state.update(&mut vcx, |state, cx| {
+            state.pets.select("agent-2");
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        assert!(!list_open(window, &mut vcx), "the other pet's list starts closed");
+        assert_eq!(vcx.debug_bounds("background-capsule"), None, "the other pet has no background work");
+    }
+
+    #[gpui::test]
+    fn stop_and_clear_for_the_second_pet_carry_its_agent_id(cx: &mut TestAppContext) {
+        use crate::backend::Command;
+        use ironpet_shell_core::pet_records::PetRecord;
+        let (state, _window, mut vcx, rx) = with_background(cx, serde_json::json!([]));
+        let record = |id: &str, number: i64| PetRecord {
+            id: id.into(),
+            number,
+            name: id.into(),
+            pet: None,
+            agent_cli: "claude".into(),
+            model: None,
+            instructions: String::new(),
+            enabled: true,
+        };
+        state.update(&mut vcx, |state, cx| {
+            state.pets.set_pets(ironpet_shell_core::pet_chats::sidebar_pets(&[record("agent-1", 1), record("agent-2", 2)]));
+            state.pets.select("agent-2");
+            let mut body = two_running();
+            body.as_array_mut().unwrap().push(serde_json::json!({"id":"old","state":"done"}));
+            state.pets.apply_snapshot(&Some("agent-2".to_string()), snapshot_with_background(body));
+            cx.notify();
+        });
+        vcx.run_until_parked();
+        click_on(&mut vcx, "background-capsule");
+        click_on(&mut vcx, "background-row-sh-1");
+        click_on(&mut vcx, "background-stop-sh-1");
+        match rx.try_recv() {
+            Ok(Command::StopBackground { agent, id }) => assert_eq!((agent.as_deref(), id.as_str()), (Some("agent-2"), "sh-1")),
+            _ => panic!("Stop sends StopBackground"),
+        }
+        click_on(&mut vcx, "background-clear");
+        match rx.try_recv() {
+            Ok(Command::ClearBackground { agent }) => assert_eq!(agent.as_deref(), Some("agent-2")),
+            _ => panic!("Clear finished sends ClearBackground"),
+        }
     }
 
     #[gpui::test]

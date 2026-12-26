@@ -308,6 +308,29 @@ mod tests {
     }
 
     #[test]
+    fn each_pets_chat_holds_its_own_background_work_and_seen_failures() {
+        use crate::background_work::Capsule;
+        let mut chats = chats();
+        let ghost = Some("agent-1".to_string());
+        let bunny = Some("agent-2".to_string());
+        let with = |body: serde_json::Value| -> ChatSnapshot {
+            serde_json::from_value(serde_json::json!({ "items": [], "background": body })).unwrap()
+        };
+        chats.apply_snapshot(&ghost, with(serde_json::json!([{"id":"a","state":"running"}])));
+        chats.apply_snapshot(&bunny, with(serde_json::json!([{"id":"f","state":"failed"},{"id":"b","state":"running"}])));
+        let capsule = |chats: &PetChats, key: &ChatKey| chats.slot_ref(key).unwrap().chat.background().capsule();
+        assert_eq!(capsule(&chats, &ghost), Capsule::Running(1));
+        assert_eq!(capsule(&chats, &bunny), Capsule::Failed(1));
+        chats.slot(&bunny).chat.mark_background_seen();
+        assert_eq!(capsule(&chats, &bunny), Capsule::Running(1));
+        assert_eq!(capsule(&chats, &ghost), Capsule::Running(1));
+        chats.select("agent-2");
+        assert_eq!(chats.selected_chat().background().items()[0].id, "f");
+        chats.select("agent-1");
+        assert_eq!(chats.selected_chat().background().items()[0].id, "a");
+    }
+
+    #[test]
     fn two_pets_have_one_row_each_in_number_order_with_the_name_as_tooltip() {
         let pets = sidebar_pets(&two());
         let rows = pet_rows(&pets);
