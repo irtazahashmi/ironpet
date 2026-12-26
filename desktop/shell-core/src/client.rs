@@ -846,6 +846,29 @@ impl Client {
             .map(|_| ())
     }
 
+    /// `POST /v1/chat/background/:id/stop`: stops one agent, shell, monitor, workflow or job of the chat. The new list arrives with the
+    /// next chat read.
+    pub fn stop_background(&self, agent: Option<&str>, id: &str) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(
+            &with_agent(format!("/v1/chat/background/{}/stop", path_segment(id)), agent),
+            Self::agent_body(agent),
+        )
+        .map(|_| ())
+    }
+
+    /// `POST /v1/chat/background/clear`: removes the finished items from the list.
+    pub fn clear_finished_background(&self, agent: Option<&str>) -> Result<(), ClientError> {
+        self.post::<serde_json::Value>(&with_agent("/v1/chat/background/clear".to_string(), agent), Self::agent_body(agent))
+            .map(|_| ())
+    }
+
+    fn agent_body(agent: Option<&str>) -> serde_json::Value {
+        match agent {
+            Some(agent) => json!({ "agentId": agent }),
+            None => json!({}),
+        }
+    }
+
     // Settings pages (docs/protocol.md, "Routes for the desktop app")
 
     /// `GET /v1/settings`: the phone's keys and the sections the Mac's Settings pages edit.
@@ -1514,6 +1537,32 @@ mod tests {
         assert_eq!(body["agentId"], "agent-2");
         assert_eq!(seen[3].line, "POST /v1/chat/current/stop?agentId=agent-2 HTTP/1.1");
         assert_eq!(seen[4].line, "POST /v1/chat/approvals/a1?agentId=agent-2 HTTP/1.1");
+    }
+
+    #[test]
+    fn background_work_is_stopped_and_cleared_with_the_pets_agent_id() {
+        let fake = serve(vec![
+            (200, r#"{"stopped":true}"#),
+            (200, r#"{"stopped":true}"#),
+            (200, r#"{"stopped":true}"#),
+            (200, r#"{"cleared":true}"#),
+            (200, r#"{"cleared":true}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.stop_background(None, "sh-1").unwrap();
+        client.stop_background(Some("agent-2"), "sh-1").unwrap();
+        client.stop_background(Some("agent-2"), "job:abc").unwrap();
+        client.clear_finished_background(None).unwrap();
+        client.clear_finished_background(Some("agent-2")).unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "POST /v1/chat/background/sh-1/stop HTTP/1.1");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&seen[0].body).unwrap(), json!({}));
+        assert_eq!(seen[1].line, "POST /v1/chat/background/sh-1/stop?agentId=agent-2 HTTP/1.1");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&seen[1].body).unwrap(), json!({"agentId":"agent-2"}));
+        assert_eq!(seen[2].line, "POST /v1/chat/background/job%3Aabc/stop?agentId=agent-2 HTTP/1.1");
+        assert_eq!(seen[3].line, "POST /v1/chat/background/clear HTTP/1.1");
+        assert_eq!(seen[4].line, "POST /v1/chat/background/clear?agentId=agent-2 HTTP/1.1");
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&seen[4].body).unwrap(), json!({"agentId":"agent-2"}));
     }
 
     #[test]
