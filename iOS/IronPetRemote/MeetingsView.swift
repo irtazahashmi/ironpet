@@ -91,6 +91,7 @@ struct MeetingsView: View {
 struct MeetingDetailView: View {
     let model: MeetingsModel
     let meeting: RemoteMeeting
+    @Environment(\.petName) private var petName
     @State private var kind = "summary"
     @State private var text: String?
     @State private var loading = true
@@ -125,7 +126,7 @@ struct MeetingDetailView: View {
         .toolbar {
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button("Ask Ghost") { Task { await model.ask(meeting) } }.accessibilityIdentifier("ask-meeting")
+                    Button("Ask \(petName)") { Task { await model.ask(meeting) } }.accessibilityIdentifier("ask-meeting")
                     Button("Rebuild summary") { Task { await model.regenerate(meeting, summaryOnly: true) } }.accessibilityIdentifier("rebuild-summary")
                     if meeting.hasAudio { Button("Transcribe again…") { confirmingRebuild = true }.accessibilityIdentifier("rebuild-full") }
                 } label: { Image(systemName: SharedSymbols.more) }

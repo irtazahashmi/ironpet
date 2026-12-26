@@ -3,6 +3,7 @@ import SwiftUI
 
 struct AgentsView: View {
     let model: AgentsModel
+    @Environment(\.petName) private var petName
     @State private var path: [String] = []
 
     var body: some View {
@@ -13,7 +14,7 @@ struct AgentsView: View {
                     section("Running", id: "running", model.running)
                     section("Finished", id: "finished", model.finished)
                     if model.loaded, model.agents.isEmpty {
-                        ContentUnavailableView("No agents", systemImage: SharedSymbols.agents, description: Text("Coding agents that Ghost watches on the Mac show up here."))
+                        ContentUnavailableView("No agents", systemImage: SharedSymbols.agents, description: Text("Coding agents that \(petName) watches on the Mac show up here."))
                     }
             
                 }.listRowBackground(SharedTheme.card)
@@ -79,6 +80,7 @@ struct AgentDetailView: View {
     let id: String
     @State private var agent: RemoteAgent?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.petName) private var petName
 
     var body: some View {
         List {
@@ -100,7 +102,7 @@ struct AgentDetailView: View {
                         if agent.canAcknowledge {
                             Button("Mark as seen") { Task { if await model.acknowledge(agent) { dismiss() } } }.accessibilityIdentifier("acknowledge-button")
                         }
-                        Button("Ask Ghost about this") { Task { await model.ask(agent) } }.accessibilityIdentifier("ask-agent-button")
+                        Button("Ask \(petName) about this") { Task { await model.ask(agent) } }.accessibilityIdentifier("ask-agent-button")
                     } footer: {
                         if let notice = model.notice { Text(notice).accessibilityIdentifier("agent-notice") }
                     }

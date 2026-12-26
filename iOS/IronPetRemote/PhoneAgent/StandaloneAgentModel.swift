@@ -87,6 +87,8 @@ final class StandaloneAgentModel {
     var phoneAgentEnabled: Bool { didSet { settings.phoneAgentEnabled = phoneAgentEnabled } }
     /// The pet every device shows: the synced `pet` record, else the pet this phone picked before it was shared, else Ghost.
     private(set) var pet: SyncedPet = .ghost
+    /// The name in the synced `pet` record, nil while no device logged a pet. `pet` falls back to the bundled Ghost then, this does not.
+    private(set) var recordedPetName: String?
     /// A session of another device opened from the Chats list (sync step 4d). The phone runs no turn in it: it shows the session read-only,
     /// or as a chat with the Mac that runs it while that Mac is reachable. The phone's own open conversation stays as it was underneath.
     private(set) var syncedSession: StoredConversation?
@@ -238,6 +240,7 @@ final class StandaloneAgentModel {
         database.setPet(next)
         settings.clearLegacyPet()
         pet = next
+        recordedPetName = next.name
     }
 
     /// Reads the pet again after a sync brought a computer's, and merges the pet this phone stored before the pet was shared.
@@ -246,7 +249,9 @@ final class StandaloneAgentModel {
             let synced = database.peers.all().contains { $0.lastSuccess != nil }
             if database.mergeLegacyPet(legacy, computerSynced: !macDevices().isEmpty && synced) { settings.clearLegacyPet() }
         }
-        pet = database.pet ?? settings.legacyPet ?? .ghost
+        let record = database.pet
+        recordedPetName = record?.name
+        pet = record ?? settings.legacyPet ?? .ghost
     }
 
     // MARK: Settings

@@ -6,6 +6,7 @@ struct AlertsView: View {
     let model: AlertsModel
     @State private var confirming = false
     @Environment(\.openURL) private var openURL
+    @Environment(\.petName) private var petName
 
     var body: some View {
         List {
@@ -21,7 +22,7 @@ struct AlertsView: View {
                         if !alert.subtitle.isEmpty { Text(alert.subtitle).font(.subheadline).foregroundStyle(.secondary) }
                         HStack {
                             if let link = alert.url.flatMap(URL.init(string:)) { Button("Open") { openURL(link) }.accessibilityIdentifier("open-\(alert.id)") }
-                            if alert.canAsk { Button("Ask Ghost") { Task { await model.ask(alert) } }.accessibilityIdentifier("ask-\(alert.id)") }
+                            if alert.canAsk { Button("Ask \(petName)") { Task { await model.ask(alert) } }.accessibilityIdentifier("ask-\(alert.id)") }
                             Button("Dismiss", role: .destructive) { Task { await model.dismiss(alert) } }.accessibilityIdentifier("dismiss-\(alert.id)")
                         }
                         .buttonStyle(.bordered)

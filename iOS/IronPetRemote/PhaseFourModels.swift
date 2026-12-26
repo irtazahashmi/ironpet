@@ -74,7 +74,7 @@ final class AutomationsModel: SocketModel {
 
     func request(_ text: String) async -> Bool {
         let done: Void? = await run { try await self.client.requestAutomation(text) }
-        if done != nil { notice = "Sent to Ghost. The answer is in the chat on your Mac." }
+        if done != nil { notice = PetDisplayName.sentNotice(petName()) }
         return done != nil
     }
 
@@ -151,7 +151,7 @@ final class MeetingsModel: SocketModel {
 
     func ask(_ meeting: RemoteMeeting) async {
         let done: Void? = await run { try await self.client.askAboutMeeting(id: meeting.id) }
-        if done != nil { notice = "Sent to Ghost. The answer is in the chat on your Mac." }
+        if done != nil { notice = PetDisplayName.sentNotice(petName()) }
     }
 
     func delete(_ meeting: RemoteMeeting) async {

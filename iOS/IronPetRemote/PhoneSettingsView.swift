@@ -31,7 +31,7 @@ struct PhoneSettingsView: View {
                         Toggle("Add follow-ups from meetings", isOn: binding(config.tasks.meetingSuggestions) { ["tasks": ["meetingSuggestions": $0]] })
                     }
                     if let voice { VoiceSettingsSection(voice: voice) }
-                    Section("Ghost") {
+                    Section(PetDisplayName.capitalized(config.pet.name)) {
                         Toggle("Welcome-back summary", isOn: binding(config.welcomeBack.enabled) { ["welcomeBack": ["enabled": $0]] })
                     }
                     Section {

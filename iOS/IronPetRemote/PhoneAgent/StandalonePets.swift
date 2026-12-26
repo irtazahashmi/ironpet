@@ -32,7 +32,7 @@ struct StandalonePetStep: View {
     var body: some View {
         Section("Pick your pet") {
             if pets.isEmpty {
-                Label("The pets could not be loaded. Ghost stays as the symbol.", systemImage: SharedSymbols.warning).font(.footnote)
+                Label("The pets could not be loaded. The pet symbol shows instead.", systemImage: SharedSymbols.warning).font(.footnote)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 14) {

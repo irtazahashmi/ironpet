@@ -52,11 +52,19 @@ struct DemoTabs: View {
         }, onUnauthorized: unauthorized)
         _chats = State(initialValue: agentChats)
         _today = State(initialValue: TodayModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
-        _agents = State(initialValue: AgentsModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
+        let agentsModel = AgentsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
+        agentsModel.petName = { [weak pet] in pet?.pet?.name ?? PetDisplayName.unnamed }
+        _agents = State(initialValue: agentsModel)
         _memory = State(initialValue: MemoryModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
-        _alerts = State(initialValue: AlertsModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
-        _automations = State(initialValue: AutomationsModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
-        _meetings = State(initialValue: MeetingsModel(client: client, events: events, network: network, onUnauthorized: unauthorized))
+        let alertsModel = AlertsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
+        alertsModel.petName = { [weak pet] in pet?.pet?.name ?? PetDisplayName.unnamed }
+        _alerts = State(initialValue: alertsModel)
+        let automationsModel = AutomationsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
+        automationsModel.petName = { [weak pet] in pet?.pet?.name ?? PetDisplayName.unnamed }
+        _automations = State(initialValue: automationsModel)
+        let meetingsModel = MeetingsModel(client: client, events: events, network: network, onUnauthorized: unauthorized)
+        meetingsModel.petName = { [weak pet] in pet?.pet?.name ?? PetDisplayName.unnamed }
+        _meetings = State(initialValue: meetingsModel)
         let recorder = MeetingRecorder.shared(for: backend.recordings)
         let reported = MeetingProcessingReport(transport: client, place: .mac) { [weak recorder] id, stage, final in
             Task { @MainActor in recorder?.processing(id, stage, final: final) }
@@ -137,6 +145,7 @@ struct DemoTabs: View {
         // The Mac's accent colour, when it has one. `nil` leaves the app's own tint, the system blue.
         .tint(pet.accent)
         .environment(\.macAccent, pet.accent ?? .accentColor)
+        .environment(\.petName, pet.pet?.name ?? PetDisplayName.unnamed)
         // The alert count and the waiting approvals are on their tabs before the user opens it.
         .task { phoneSettings.start(); alerts.start(); dashboards.start(); chat.start(); chats.start(); pet.start(); automations.start(); startMeetingUploads(); voice.onTranscript = { [chat] text, mode in if mode == .draft { chat.insertDictation(text) } }; voice.onSend = { [chat] in chat.voiceEvent($0) }; chat.resendVoice = { [voice] in await voice.resend($0) }; chat.transcribeSaved = { [voice] in await voice.transcribeSaved($0, $1) }; voice.hasComposerContent = { [chat] in chat.hasComposerContent }; voice.hasEarlierMessages = { [chat] in chat.hasEarlierMessages }; voice.replyText = { [chat] id in chat.items.first { $0.id == id }?.text }; chat.isVoiceMode = { [voice] in voice.voiceModeOn } }
         .onChange(of: scenePhase) { _, phase in

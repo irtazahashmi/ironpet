@@ -6,6 +6,7 @@ let waitingForApproveText = "Waiting for Approve on the Mac"
 
 struct AutomationsView: View {
     let model: AutomationsModel
+    @Environment(\.petName) private var petName
     @State private var asking = false
     @State private var request = ""
     @State private var creating = false
@@ -57,7 +58,7 @@ struct AutomationsView: View {
                             TextField("What should it do, and when?", text: $request, axis: .vertical).lineLimit(3...8)
                                 .accessibilityIdentifier("automation-request-field")
                         } footer: {
-                            Text("Ghost builds it in the chat on your Mac. Anything that runs a command waits for Approve there.")
+                            Text("\(PetDisplayName.capitalized(petName)) builds it in the chat on your Mac. Anything that runs a command waits for Approve there.")
                         }
                 
                     }.listRowBackground(SharedTheme.card)
