@@ -666,7 +666,7 @@ impl DashboardsView {
                 if text.trim().is_empty() {
                     return div().into_any_element();
                 }
-                blocks_view(&transcript::markdown(&text), window).into_any_element()
+                blocks_view(&transcript::markdown(&text), window, &format!("dash-{path}")).into_any_element()
             }
             "stat" => card_frame()
                 .p(px(12.0))

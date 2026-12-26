@@ -512,7 +512,7 @@ impl NotificationsView {
                 }
                 if sections.contains(&"Details") {
                     let blocks = transcript::markdown(&n.description);
-                    page = page.child(titled("Details", div().p(px(14.0)).child(crate::chat_view::blocks_view(&blocks, window).text_size(px(13.0))).into_any_element()));
+                    page = page.child(titled("Details", div().p(px(14.0)).child(crate::chat_view::blocks_view(&blocks, window, &format!("note-{}", n.id)).text_size(px(13.0))).into_any_element()));
                 }
                 if sections.contains(&"Links") {
                     let mut links = div().flex().flex_col();

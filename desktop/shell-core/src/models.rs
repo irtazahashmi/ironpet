@@ -115,6 +115,9 @@ pub struct ChatItem {
 pub struct ToolRunInfo {
     /// The agent's own name for the tool, such as `Bash`.
     pub name: Option<String>,
+    /// The node id of the device that ran the tool. Missing for a step saved before steps recorded their device.
+    #[serde(default)]
+    pub ran_node: Option<String>,
 }
 
 /// A tool call that waits for the person to allow or deny it.
