@@ -38,7 +38,9 @@ A window with no readable text is skipped, unless you turn on the screenshot fal
 | Pause in typing | 0.5 s after the last key |
 | End of scrolling | 0.4 s later |
 | Click | 0.2 s later |
-| Nothing else happened | Every 10 s |
+| Nothing else happened | Every 10 s, then 20 s, 40 s and so on up to 5 minutes while nothing changes |
+
+The idle gap goes back to 10 s on the next key, click, scroll, app switch or window change, or when a capture finds something new. On battery the gaps are twice as long, and in Low Power Mode four times as long.
 
 Captures are at least 0.2 s apart, and nothing is captured per keystroke. Key events are used only for timing. No key is read.
 
