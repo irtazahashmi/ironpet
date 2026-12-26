@@ -1420,7 +1420,8 @@ package final class ConfigStore {
     package weak var events: APIEventBus?
     package private(set) var error: String? { willSet { changes.send() } }
     private var stamp: Date?
-    private var timer: Timer?
+    /// The file poll. Its interval is 2 s times `PowerState.multiplier`.
+    private var poll: RepeatingJob?
 
     /// False for a store that only lives in memory (tests, previews): it never reads or writes `config.json`.
     private let persists: Bool
@@ -1431,10 +1432,21 @@ package final class ConfigStore {
         apiKeyMirror.set(config.apiKeys)
         PetName.set(config.pet.name)
         stamp = Self.modificationDate()
-        timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.reloadIfChanged() }
-        }
+        poll = RepeatingJob(BackgroundJobs.configPoll) { [weak self] in self?.reloadIfChanged() }
+        poll?.start()
     }
+
+    /// A store that keeps `config` in memory only, with the file poll running so a test sees its interval. The poll reads nothing.
+    package init(memory config: Config, polling power: PowerState, clock: JobClock) {
+        persists = false
+        self.config = config.sanitized()
+        apiKeyMirror.set(self.config.apiKeys)
+        poll = RepeatingJob(BackgroundJobs.configPoll, power: power, clock: clock) { [weak self] in self?.reloadIfChanged() }
+        poll?.start()
+    }
+
+    /// The delay before the next file poll, nil when the store does not poll.
+    package var pollInterval: TimeInterval? { poll?.interval }
 
     /// A store that keeps `config` in memory only.
     package init(memory config: Config) {
@@ -1445,7 +1457,7 @@ package final class ConfigStore {
 
     /// For `--render-previews`: uses `config` in memory only, never saves it, and stops watching the file.
     package func usePreview(_ config: Config) {
-        timer?.invalidate()
+        poll?.stop()
         self.config = config
         error = nil
     }

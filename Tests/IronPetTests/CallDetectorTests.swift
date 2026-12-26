@@ -464,3 +464,81 @@ final class CallOfferTests: XCTestCase {
         XCTAssertEqual(log, ["close", "record", "notNow", "close"])
     }
 }
+
+@MainActor
+final class CallMonitorIdleReadsTests: XCTestCase {
+    final class FakeChanges: AudioChangeSource, @unchecked Sendable { // the tests touch it from the main thread only
+        var handler: (@Sendable () -> Void)?
+        var works = true
+        func observe(_ handler: @escaping @Sendable () -> Void) -> Bool { self.handler = works ? handler : nil; return works }
+        func stopObserving() { handler = nil }
+    }
+
+    private var time = Date(timeIntervalSince1970: 1000)
+
+    private func make(power: PowerState? = nil, clock: FakeJobClock, changes: FakeChanges,
+                      clients: LockedValue<[MicClient]>, reads: LockedCounter) -> CallMonitor {
+        let d = CallDetector(source: { [] }, now: { [unowned self] in time }, debounce: 10, ownPID: 100, ownBundleID: "dev.ironpet")
+        return CallMonitor(detector: d, power: power ?? PowerState(source: FakePowerSource()), clock: clock, query: { reads.increment(); return clients.value }, changes: changes)
+    }
+
+    private func settle(_ m: CallMonitor, reads: LockedCounter, expect count: Int) {
+        let deadline = Date().addingTimeInterval(5)
+        while reads.value < count, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+        // Let the read's main-queue completion run.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    }
+
+    func testIdleMinuteOnACReadsOnlyTwiceBeyondTheFirst() {
+        let clock = FakeJobClock(), reads = LockedCounter()
+        let m = make(clock: clock, changes: FakeChanges(), clients: LockedValue([]), reads: reads)
+        m.start()
+        settle(m, reads: reads, expect: 1)
+        for _ in 0..<60 { clock.advance(1); settle(m, reads: reads, expect: reads.value) }
+        XCTAssertLessThanOrEqual(reads.value, 3, "one read at start and a safety read every 30 s, not one every 2 s")
+        XCTAssertGreaterThanOrEqual(reads.value, 2)
+        m.stop()
+    }
+
+    func testAProcessThatStartsInputIsSeenAtOnceAndThenReadEveryTwoSeconds() {
+        let clock = FakeJobClock(), reads = LockedCounter(), changes = FakeChanges()
+        let clients = LockedValue<[MicClient]>([])
+        let m = make(clock: clock, changes: changes, clients: clients, reads: reads)
+        m.start()
+        settle(m, reads: reads, expect: 1)
+        let whatsapp = MicClient(pid: 200, bundleID: "net.whatsapp.WhatsApp")
+        clients.value = [whatsapp]
+        changes.handler?()
+        settle(m, reads: reads, expect: 2)
+        XCTAssertEqual(m.detector.activeApps, [])
+        XCTAssertEqual(reads.value, 2)
+        // While it holds the microphone the monitor reads every 2 s.
+        clock.advance(2); settle(m, reads: reads, expect: 3)
+        clock.advance(2); settle(m, reads: reads, expect: 4)
+        XCTAssertEqual(reads.value, 4)
+        m.stop()
+    }
+
+    func testWithoutAChangeSourceItPollsEveryTwoSecondsTimesTheMultiplier() {
+        let source = FakePowerSource(), clock = FakeJobClock(), changes = FakeChanges()
+        changes.works = false
+        let m = make(power: PowerState(source: source), clock: clock, changes: changes, clients: LockedValue([]), reads: LockedCounter())
+        m.start()
+        XCTAssertEqual(clock.delays.last, 2)
+        source.set(battery: true)
+        XCTAssertEqual(clock.delays.last, 4)
+        source.set(lowPower: true)
+        XCTAssertEqual(clock.delays.last, 8)
+        m.stop()
+    }
+}
+
+final class LockedValue<T>: @unchecked Sendable { // `lock` guards `stored`
+    private let lock = NSLock()
+    private var stored: T
+    init(_ value: T) { stored = value }
+    var value: T {
+        get { lock.lock(); defer { lock.unlock() }; return stored }
+        set { lock.lock(); stored = newValue; lock.unlock() }
+    }
+}

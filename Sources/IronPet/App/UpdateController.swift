@@ -38,7 +38,7 @@ final class UpdateController: NSObject, ObservableObject, SPUUpdaterDelegate {
     private var userDriver: SPUStandardUserDriver?
     /// Sparkle's own callback that installs the downloaded update and relaunches. Kept until the update is installed.
     private var installHandler: (() -> Void)?
-    private var idleTimer: Timer?
+    private var idleJob: RepeatingJob?
 
     /// `SUPublicEDKey` from Info.plist. Sparkle rejects every update whose signature does not verify against it.
     private let publicKey: String?
@@ -118,15 +118,14 @@ final class UpdateController: NSObject, ObservableObject, SPUUpdaterDelegate {
         let busy = UpdatePolicy.busyReason(activity())
         set(.ready(version: version))
         onReadyAndWaiting?(version, busy)
-        idleTimer?.invalidate()
-        idleTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.installIfQuiet() } // the timer is scheduled on the main run loop
-        }
+        idleJob?.stop()
+        idleJob = RepeatingJob(BackgroundJobs.updateQuietMoment) { [weak self] in self?.installIfQuiet() }
+        idleJob?.start()
     }
 
     func installIfQuiet() {
         guard isReady, UpdatePolicy.mayInstallNow(activity(), userApproved: false) else { return }
-        idleTimer?.invalidate()
+        idleJob?.stop()
         installNow()
     }
 

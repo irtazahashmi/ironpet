@@ -159,7 +159,7 @@ package final class IronPetAPI {
     /// Which Mac runs the background jobs. Set by the app with the database.
     package private(set) var jobHost: JobHostAPI?
     private var processingHost: MeetingProcessingHost?
-    private var processingTimer: Timer?
+    private var processingJob: RepeatingJob?
     private var processingRunning = false
     /// The sync loops to the Macs this Mac paired to. Set by the app after `attach(sync:)`.
     package private(set) var syncClients: SyncClients?
@@ -389,10 +389,9 @@ package final class IronPetAPI {
         let node = NodeIdentity.nodeID(in: database)
         processingHost = meetings.processing(decode: decode).host(
             database: database, node: { node }, jobHost: { JobHost.hostNode(database, thisNode: node) })
-        processingTimer?.invalidate()
-        processingTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated { self?.runMeetingProcessing() } // the timer is scheduled on the main run loop
-        }
+        processingJob?.stop()
+        processingJob = RepeatingJob(BackgroundJobs.meetingProcessing) { [weak self] in self?.runMeetingProcessing() }
+        processingJob?.start()
         runMeetingProcessing()
     }
 
