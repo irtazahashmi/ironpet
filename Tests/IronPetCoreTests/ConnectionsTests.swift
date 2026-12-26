@@ -112,7 +112,8 @@ final class ConnectionsTests: XCTestCase {
     private let server = FakeServer()
     private let secretStore = InMemorySecretStore()
     private var clock = Date(timeIntervalSince1970: 1_000_000)
-    private lazy var temporary: URL = {
+    // Linux runs tearDown off the main actor, so the folder is a nonisolated constant.
+    private nonisolated let temporary: URL = {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("connections-\(UUID().uuidString)")
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
