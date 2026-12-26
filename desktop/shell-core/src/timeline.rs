@@ -5,7 +5,7 @@
 use serde::Deserialize;
 
 use crate::client::{host_message, Client};
-use crate::transcript::{self, Block, Span, Style};
+use crate::transcript::{self, Block};
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq, Eq)]
 pub struct App {
@@ -269,71 +269,15 @@ pub fn links(body: &str) -> Vec<Link> {
     found
 }
 
-const LINK_OPEN: char = '\u{E000}';
-const LINK_CLOSE: char = '\u{E001}';
-
-/// `[label](url)` replaced by its label between two private markers, so Markdown parsing leaves it whole.
-fn mark_links(body: &str) -> String {
-    let mut out = String::with_capacity(body.len());
-    let mut rest = body;
-    while let Some(open) = rest.find('[') {
-        let after = &rest[open + 1..];
-        let link = after.find("](").and_then(|close| {
-            let label = &after[..close];
-            let tail = &after[close + 2..];
-            let end = tail.find(')')?;
-            (!label.contains(['\n', '[', ']']) && !tail[..end].contains(char::is_whitespace)).then_some((label, close + 2 + end + 1))
-        });
-        match link {
-            Some((label, used)) => {
-                out.push_str(&rest[..open]);
-                out.push(LINK_OPEN);
-                out.push_str(label);
-                out.push(LINK_CLOSE);
-                rest = &after[used..];
-            }
-            None => {
-                out.push_str(&rest[..=open]);
-                rest = after;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// Cuts each span at the link markers and gives what lies between them the link look.
-fn split_links(spans: Vec<Span>) -> Vec<Span> {
-    let mut out = Vec::new();
-    for span in spans {
-        let mut inside = false;
-        let mut current = String::new();
-        for c in span.text.chars() {
-            if c == LINK_OPEN || c == LINK_CLOSE {
-                if !current.is_empty() {
-                    out.push(Span { text: std::mem::take(&mut current), style: if inside { Style::Link } else { span.style } });
-                }
-                inside = c == LINK_OPEN;
-            } else {
-                current.push(c);
-            }
-        }
-        if !current.is_empty() {
-            out.push(Span { text: current, style: if inside { Style::Link } else { span.style } });
-        }
-    }
-    out
-}
-
 /// The body as the day view draws it. A line that is all bold is a section name, as on the Mac. Bullets and `#` headings are the
 /// chat's Markdown. A link shows as its label with the link look.
 pub fn entry_blocks(body: &str) -> Vec<Block> {
-    transcript::markdown(&mark_links(body))
+    transcript::markdown(body)
         .into_iter()
         .map(|block| match block {
-            Block::Paragraph(spans) if spans.len() == 1 && spans[0].style == Style::Bold => Block::Heading(spans),
-            Block::Paragraph(spans) => Block::Paragraph(split_links(spans)),
-            Block::Bullet(spans) => Block::Bullet(split_links(spans)),
+            Block::Paragraph(spans) if spans.len() == 1 && spans[0].style.bold && spans[0].style.link.is_none() => {
+                Block::Heading { level: 3, spans }
+            }
             other => other,
         })
         .collect()
@@ -596,6 +540,7 @@ impl TimelineModel {
 mod tests {
     use super::*;
     use crate::client::fake::serve;
+    use crate::transcript::{ListItem, Marker, Span, Style};
 
     fn day(key: &str, finalized: bool) -> Day {
         Day { day: key.into(), finalized, updated: "2026-12-03T17:30:00Z".into(), ..Day::default() }
@@ -606,11 +551,15 @@ mod tests {
         let blocks = entry_blocks("- Filed [#628](https://x/628) today");
         assert_eq!(
             blocks,
-            vec![Block::Bullet(vec![
-                Span { text: "Filed ".into(), style: Style::Plain },
-                Span { text: "#628".into(), style: Style::Link },
-                Span { text: " today".into(), style: Style::Plain },
-            ])]
+            vec![Block::List(vec![ListItem {
+                indent: 0,
+                marker: Marker::Bullet,
+                spans: vec![
+                    Span::new("Filed ", Style::plain()),
+                    Span::new("#628", Style::link("https://x/628")),
+                    Span::new(" today", Style::plain()),
+                ],
+            }])]
         );
     }
 
@@ -707,15 +656,15 @@ mod tests {
     fn an_entry_reads_as_headings_bullets_and_text() {
         let body = "**Morning**\n- Fixed the [login test](https://github.com/irtazahashmi/ironpet/pull/1) and a **flaky** mock\n\n## Evening\nShort walk.";
         let blocks = entry_blocks(body);
-        assert!(matches!(&blocks[0], Block::Heading(s) if s[0].text == "Morning"));
+        assert!(matches!(&blocks[0], Block::Heading { spans, .. } if spans[0].text == "Morning"));
         match &blocks[1] {
-            Block::Bullet(spans) => {
-                let text: String = spans.iter().map(|s| s.text.as_str()).collect();
+            Block::List(items) => {
+                let text: String = items[0].spans.iter().map(|s| s.text.as_str()).collect();
                 assert_eq!(text, "Fixed the login test and a flaky mock");
             }
             other => panic!("{other:?}"),
         }
-        assert!(matches!(&blocks[2], Block::Heading(s) if s[0].text == "Evening"));
+        assert!(matches!(&blocks[2], Block::Heading { spans, .. } if spans[0].text == "Evening"));
         assert!(matches!(&blocks[3], Block::Paragraph(_)));
         // A bold word inside a sentence is not a heading.
         assert!(matches!(&entry_blocks("A **big** day")[0], Block::Paragraph(_)));

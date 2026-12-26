@@ -766,7 +766,7 @@ impl TranscriptsView {
                 Text::Loading => div().text_size(px(13.0)).text_color(rgb(p.muted)).child("Loading").into_any_element(),
                 Text::Missing => div().text_size(px(13.0)).text_color(rgb(p.muted)).child(SharedString::from(format!("No {} for this meeting.", title.to_lowercase()))).into_any_element(),
                 Text::Failed(e) => div().text_size(px(13.0)).text_color(rgb(p.bad)).child(SharedString::from(e.clone())).into_any_element(),
-                Text::Shown(blocks) => crate::chat_view::blocks_view_sized(blocks, window, 16.0).text_size(px(13.0)).into_any_element(),
+                Text::Shown(blocks) => crate::chat_view::blocks_view_sized(blocks, window, &format!("transcript-{}", self.selection.as_deref().unwrap_or("")), crate::chat_view::Look { base: 13.0, headings: crate::chat_view::Headings::FirstLevel(16.0) }).into_any_element(),
             };
             div()
                 .flex()

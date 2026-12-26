@@ -398,7 +398,7 @@ impl TasksView {
         );
         if !task.notes.trim().is_empty() {
             let blocks = ironpet_shell_core::transcript::markdown(&task.notes);
-            page = page.child(card().child(heading("Notes")).child(crate::chat_view::blocks_view(&blocks, window)));
+            page = page.child(card().child(heading("Notes")).child(crate::chat_view::blocks_view(&blocks, window, &format!("task-{}", task.id))));
         }
         if !task.sources.is_empty() {
             let mut sources = card().child(heading("Sources"));
@@ -495,9 +495,9 @@ impl Focusable for TasksView {
     }
 }
 
-/// Opens a web address in the person's browser.
+/// Opens a web address in the person's browser, or a mailto address in the mail app. Any other address does nothing.
 pub(crate) fn open_in_browser(url: &str) {
-    if !(url.starts_with("https://") || url.starts_with("http://")) {
+    if !ironpet_shell_core::transcript::link_is_openable(url) {
         return;
     }
     #[cfg(target_os = "macos")]

@@ -281,7 +281,17 @@ enum ChatCase {
     Empty,
     Streaming,
     Done,
+    /// A reply with links, nested styles, headings and a quote.
+    RichText,
+    /// A reply with lists, a rule, a wide table and code.
+    RichBlocks,
+    /// An open tool group with each kind of step.
+    RichTools,
 }
+
+/// One reply with every element the chat draws.
+const RICH_TEXT: &str = "# Plan\n## Steps\n### Notes\n\nSee [#12](https://example.com/12), https://example.com/a. or <mailto:a@example.com>. **Bold with a [link](https://example.com) and `code`**, ***both***, ~~gone~~ and \\*not italic\\*.\nA second line of the paragraph.\n\n> a quote\n> over two lines";
+const RICH_BLOCKS: &str = "3. three\n4. four\n   - inner item\n- [x] done\n- [ ] to do\n\n---\n\n| Name | Count | Note |\n|---|---|---|\n| **bold** [site](https://example.com) | 12 | fine |\n| only one |\n| long | 3 | a wide cell that makes this table wider than the chat window can show on one line |\n\n```rust\nfn main() { println!(\"a long line that scrolls sideways instead of wrapping around the edge\"); }\n```\n\n```\nplain\n```";
 
 fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
     // The Mac sample: a failed command and a read before the first reply, an edit and a passing command before the second.
@@ -293,6 +303,7 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
         ok: Some(ok),
         run: Some(ironpet_shell_core::models::ToolRunInfo {
             name: Some(name.into()),
+            ran_node: None,
         }),
         ..item(id, "tool", order, text)
     };
@@ -325,6 +336,24 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
             let mut all = first.to_vec();
             all.push(tool("5", 6, "Edit", true, "src/auth/login.ts"));
             (all, true, Some("Ghost is working.".to_string()))
+        }
+        ChatCase::RichText => (vec![dated(item("1", "user", 1, "show me what you can draw")), dated(item("2", "assistant", 2, RICH_TEXT))], false, None),
+        ChatCase::RichBlocks => (vec![dated(item("2", "assistant", 2, RICH_BLOCKS))], false, None),
+        ChatCase::RichTools => {
+            let step = |id: &str, order: i64, ok: Option<bool>, ran: Option<&str>, text: &str| ChatItem {
+                ok,
+                run: Some(ironpet_shell_core::models::ToolRunInfo { name: Some("Bash".into()), ran_node: ran.map(str::to_string) }),
+                ..item(id, "tool", order, text)
+            };
+            let all = vec![
+                step("t1", 2, Some(true), None, "Ran `npm test -- login`"),
+                step("t2", 3, Some(false), None, "Ran `echo `date``"),
+                step("t3", 4, Some(true), Some("n2"), "Read src/auth/session.ts"),
+                step("t4", 5, Some(true), Some("n9"), "Ran `cargo build --workspace --locked --features previews && cargo test --workspace --locked -- --nocapture --test-threads=1`"),
+                step("t5", 6, Some(true), None, "Ran `for f in *.rs; do\n  wc -l $f\ndone`"),
+                step("t6", 7, None, None, "Ran `sleep 30`"),
+            ];
+            (all, true, None)
         }
         ChatCase::Done => {
             let mut all = first.to_vec();
@@ -1620,7 +1649,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 113] = [
+const SHOTS: [Shot; 116] = [
     Shot {
         name: "main-chat-files",
         item: NavItem::Chat,
@@ -2773,6 +2802,45 @@ const SHOTS: [Shot; 113] = [
         inbox: None,
         automations_open: &[],
         open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-chat-markdown-text",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::RichText),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-chat-markdown-blocks",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::RichBlocks),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-chat-tool-steps",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: Some(ChatCase::RichTools),
+        inbox: None,
+        automations_open: &[],
+        open_tools: &["t1", "step:t5"],
         settings_tab: SettingsTab::General,
         pages: PagesCase::Standard,
         panel: PanelCase::None,

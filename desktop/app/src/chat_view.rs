@@ -4,15 +4,14 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    div, prelude::*, px, rgb, Context, Entity, EventEmitter, FocusHandle, Focusable, Font,
-    FontWeight, Hsla, KeyDownEvent, PathPromptOptions, Pixels, ScrollHandle, SharedString, StyledText,
-    TextRun, Window,
+    div, prelude::*, px, rgb, Context, Entity, EventEmitter, FocusHandle, Focusable, FontWeight,
+    KeyDownEvent, PathPromptOptions, Pixels, ScrollHandle, SharedString, Window,
 };
 use ironpet_shell_core::chat::{shorten_name, Attachments, Chip, FileState};
 use ironpet_shell_core::chat_options::{answer_is_for, OptionsModel, PetOptions};
 use ironpet_shell_core::client::{host_message, Client};
 use ironpet_shell_core::models::Approval;
-use ironpet_shell_core::transcript::{self, Block, Row, Span, Style, ToolStatus};
+use ironpet_shell_core::transcript::{self, MarkdownCache, Row};
 
 use crate::state::AppState;
 use crate::text_input::{InputEvent, TextInput};
@@ -21,7 +20,11 @@ use crate::ui;
 /// The "Settings" link in the chat's options popover was pressed. The main window shows Settings.
 pub struct OpenSettings;
 
+mod markdown;
+mod tools;
 mod voice;
+
+pub(crate) use markdown::{blocks_view, blocks_view_sized, styled, Headings, Look};
 
 #[cfg(target_os = "macos")]
 pub(crate) const MONO: &str = "Menlo";
@@ -30,44 +33,6 @@ pub(crate) const MONO: &str = "Consolas";
 #[cfg(not(any(target_os = "macos", windows)))]
 pub(crate) const MONO: &str = "monospace";
 
-/// Text in runs: plain, bold, italic and code, laid out and wrapped as one piece.
-pub(crate) fn styled(spans: &[Span], base: &Font, colour: Hsla, force_bold: bool) -> StyledText {
-    let p = ui::palette();
-    let mut text = String::new();
-    let mut runs = Vec::new();
-    for span in spans {
-        if span.text.is_empty() {
-            continue;
-        }
-        let mut font = base.clone();
-        let mut background = None;
-        let mut link = false;
-        match span.style {
-            Style::Plain => {}
-            Style::Bold => font.weight = FontWeight::BOLD,
-            Style::Italic => font.style = gpui::FontStyle::Italic,
-            Style::Link => link = true,
-            Style::Code => {
-                font.family = MONO.into();
-                background = Some(Hsla::from(crate::ui::field_fill()));
-            }
-        }
-        if force_bold {
-            font.weight = FontWeight::BOLD;
-        }
-        text.push_str(&span.text);
-        runs.push(TextRun {
-            len: span.text.len(),
-            font,
-            color: if link { Hsla::from(rgb(p.accent)) } else { colour },
-            background_color: background,
-            underline: None,
-            strikethrough: None,
-        });
-    }
-    StyledText::new(text).with_runs(runs)
-}
-
 fn time_label(time: Option<String>) -> Option<gpui::Div> {
     time.map(|t| {
         div()
@@ -75,56 +40,6 @@ fn time_label(time: Option<String>) -> Option<gpui::Div> {
             .text_color(rgb(ui::palette().muted))
             .child(SharedString::from(t))
     })
-}
-
-pub(crate) fn blocks_view(blocks: &[Block], window: &Window) -> gpui::Div {
-    blocks_view_sized(blocks, window, 16.0)
-}
-
-/// The blocks with a heading size of the caller's choosing: the Timeline's section names are as small as its text.
-pub(crate) fn blocks_view_sized(blocks: &[Block], window: &Window, heading_px: f32) -> gpui::Div {
-    let p = ui::palette();
-    let base = window.text_style().font();
-    let colour = Hsla::from(rgb(p.text));
-    let mut col = div().flex().flex_col().gap_1p5().min_w_0();
-    for block in blocks {
-        col = match block {
-            Block::Paragraph(spans) => col.child(
-                div().text_size(px(13.0)).whitespace_normal().child(styled(spans, &base, colour, false)),
-            ),
-            Block::Heading(spans) => col.child(
-                div().text_size(px(heading_px)).whitespace_normal().child(styled(spans, &base, colour, true)),
-            ),
-            Block::Bullet(spans) => {
-                // The dot has its own column, so a wrapped line starts under the text and not under the dot.
-                col.child(
-                    div()
-                        .flex()
-                        .gap_1p5()
-                        .pl_2()
-                        .text_size(px(13.0))
-                        .child(div().flex_none().text_color(colour).child("\u{2022}"))
-                        .child(div().flex_1().min_w_0().whitespace_normal().child(styled(spans, &base, colour, false))),
-                )
-            }
-            Block::Code(code) => {
-                let spans = [Span { text: code.clone(), style: Style::Plain }];
-                let mut mono = base.clone();
-                mono.family = MONO.into();
-                col.child(
-                    div()
-                        .px_2()
-                        .py_1p5()
-                        .rounded_md()
-                        .bg(crate::ui::field_fill())
-                        .text_xs()
-                        .whitespace_normal()
-                        .child(styled(&spans, &mono, colour, false)),
-                )
-            }
-        };
-    }
-    col
 }
 
 pub struct ChatView {
@@ -152,6 +67,16 @@ pub struct ChatView {
     marker_at: Option<usize>,
     /// The tool rows that are open, by the id of their first call.
     open_tools: HashSet<String>,
+    /// The steps that show their whole text, by step id.
+    open_steps: HashSet<String>,
+    /// The steps whose line did not fit, found when it was drawn.
+    cut: tools::Cut,
+    /// The parsed replies, so a message that did not change is not parsed again on each frame.
+    markdown: MarkdownCache,
+    /// The node of the host that owns the chat and the names of the machines it lists, from the job host. Without them no
+    /// step says where it ran.
+    owner: Option<(String, Vec<(String, String)>)>,
+    owner_asked: bool,
     /// Seconds east of UTC for the clock under each message. The previews fix it so a capture is the same on every run.
     offset_secs: Option<i32>,
     /// The files attached to the message being written.
@@ -233,6 +158,11 @@ impl ChatView {
             held: None,
             marker_at: None,
             open_tools: HashSet::new(),
+            open_steps: HashSet::new(),
+            cut: Default::default(),
+            markdown: MarkdownCache::default(),
+            owner: None,
+            owner_asked: false,
             offset_secs: None,
             attachments: Attachments::new(),
             attach_error: None,
@@ -577,7 +507,13 @@ impl ChatView {
     ) -> Self {
         let mut view = Self::new(state, window, cx);
         view.offset_secs = Some(0);
-        view.open_tools = open_tools.iter().map(|s| s.to_string()).collect();
+        for id in open_tools {
+            match id.strip_prefix("step:") {
+                Some(step) => view.open_steps.insert(step.to_string()),
+                None => view.open_tools.insert(id.to_string()),
+            };
+        }
+        view.preview_owner("n1", &[("n1", "Studio"), ("n2", "Laptop")]);
         view
     }
 
@@ -609,6 +545,27 @@ impl ChatView {
             self.input.update(cx, |input, cx| input.restore(&text, cx));
         }
         cx.notify();
+    }
+
+    /// Asks the host which machine owns the chat, once, when a step says it ran on some node. A host that does not answer leaves
+    /// the "Ran on" label out.
+    fn load_owner(&mut self, rows: &[Row], cx: &mut Context<Self>) {
+        if self.owner_asked || !rows.iter().any(|r| matches!(r, Row::Tools { steps, .. } if steps.iter().any(|s| s.ran_node.is_some()))) {
+            return;
+        }
+        self.owner_asked = true;
+        self.on_host(
+            cx,
+            |client| client.job_host().ok().and_then(|hosts| hosts.owner_and_names()),
+            |this, owner, _| this.owner = owner,
+        );
+    }
+
+    /// The machine that owns the chat and the names of the machines, for previews.
+    #[cfg(feature = "previews")]
+    pub fn preview_owner(&mut self, owner: &str, names: &[(&str, &str)]) {
+        self.owner = Some((owner.to_string(), names.iter().map(|(n, name)| (n.to_string(), name.to_string())).collect()));
+        self.owner_asked = true;
     }
 
     /// Asks the host for the newest picture of the transcript that is not loaded yet. One at a time, because the host refuses a burst of
@@ -805,79 +762,6 @@ impl ChatView {
                     .size(px(size * 0.55))
                     .text_color(rgb(p.text)),
             )
-    }
-
-    fn tool_row(&self, ix: usize, id: &str, summary: &str, status: ToolStatus, lines: &[String], cx: &mut Context<Self>) -> gpui::Div {
-        let p = ui::palette();
-        let open = self.open_tools.contains(id);
-        use gpui::AnimationExt as _;
-        let mark = match status {
-            // An open circle that turns while a call has no result yet, as on the Mac.
-            ToolStatus::Running => gpui::svg()
-                .path("icons/agent-spinner.svg")
-                .flex_none()
-                .size(px(12.0))
-                .text_color(rgb(p.muted))
-                .with_animation(
-                    SharedString::from(format!("running-{id}")),
-                    gpui::Animation::new(std::time::Duration::from_millis(900)).repeat(),
-                    |icon, turn| icon.with_transformation(gpui::Transformation::rotate(gpui::percentage(turn))),
-                )
-                .into_any_element(),
-            ToolStatus::Failed => div().flex_none().size(px(9.0)).rounded_full().bg(rgb(0xf0932b)).into_any_element(),
-            ToolStatus::Done => div()
-                .flex_none()
-                .size(px(12.0))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .border_1()
-                .border_color(rgb(p.muted))
-                .text_size(px(8.0))
-                .child("\u{2713}")
-                .into_any_element(),
-        };
-        let toggle_id = id.to_string();
-        let mut col = div().flex().flex_col().gap_1().pl(px(32.0)).child(
-            div()
-                .id(("tools", ix))
-                .flex()
-                .items_center()
-                .gap_2()
-                .cursor_pointer()
-                .text_size(px(11.0))
-                .text_color(rgb(p.muted))
-                .child(mark)
-                .child(SharedString::from(summary.to_string()))
-                .child(
-                    // Drawn as an icon: the two text glyphs sit at different heights in the font.
-                    gpui::svg()
-                        .path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" })
-                        .size(px(10.0))
-                        .flex_none()
-                        .text_color(rgb(p.muted)),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if !this.open_tools.remove(&toggle_id) {
-                        this.open_tools.insert(toggle_id.clone());
-                    }
-                    cx.notify();
-                })),
-        );
-        if open {
-            for line in lines {
-                col = col.child(
-                    div()
-                        .pl(px(22.0))
-                        .text_xs()
-                        .text_color(rgb(p.muted))
-                        .whitespace_normal()
-                        .child(SharedString::from(line.clone())),
-                );
-            }
-        }
-        col
     }
 
     fn approval_card(&self, ix: usize, approval: &Approval, cx: &mut Context<Self>) -> gpui::Div {
@@ -1243,7 +1127,7 @@ impl Render for ChatView {
         let (rows, approvals, title, status, runtime_card, typing) = {
             let state = self.state.read(cx);
             let chat = state.chat();
-            let mut rows = transcript::rows(chat.items(), self.offset());
+            let mut rows = transcript::rows(chat.items(), self.offset(), &mut self.markdown, self.shown.as_deref().unwrap_or(""));
             for (n, pending) in chat.pending().iter().enumerate() {
                 rows.push(Row::User {
                     id: format!("pending-{n}"),
@@ -1293,6 +1177,7 @@ impl Render for ChatView {
         let running = self.state.read(cx).chat().running();
         let voice_bar = self.voice_bar();
         self.load_pictures(&rows, cx);
+        self.load_owner(&rows, cx);
 
         let mut transcript = div()
             .id("transcript")
@@ -1333,7 +1218,7 @@ impl Render for ChatView {
                             .child(SharedString::from(text.clone())),
                     )
                     .children(time_label(time.clone())),
-                Row::Assistant { blocks, time, .. } => div()
+                Row::Assistant { id, blocks, time } => div()
                     .flex_none()
                     .w_full()
                     .flex()
@@ -1347,10 +1232,10 @@ impl Render for ChatView {
                             .flex()
                             .flex_col()
                             .gap_0p5()
-                            .child(blocks_view(blocks, window))
+                            .child(blocks_view(blocks, window, &format!("chat-{id}")))
                             .children(time_label(time.clone())),
                     ),
-                Row::Tools { id, summary, status, lines } => self.tool_row(ix, id, summary, *status, lines, cx),
+                Row::Tools { id, steps } => self.tool_row(ix, id, steps, window, cx),
                 Row::Attachment { id, name, is_image, time } => self.attachment_row(id, name, *is_image, time.clone(), cx),
                 Row::Error { text, .. } => div()
                     .flex_none()

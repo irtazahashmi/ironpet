@@ -60,6 +60,15 @@ pub struct JobHosts {
     pub choices: Vec<JobHostChoice>,
 }
 
+impl JobHosts {
+    /// The node of the machine that answers, which owns the chat the desktop shows, and the names of every machine listed.
+    /// Nothing when the host does not mark itself.
+    pub fn owner_and_names(&self) -> Option<(String, Vec<(String, String)>)> {
+        let owner = self.choices.iter().find(|c| c.this_mac)?;
+        Some((owner.node.clone(), self.choices.iter().map(|c| (c.node.clone(), c.name.clone())).collect()))
+    }
+}
+
 #[derive(Debug, Deserialize)]
 pub struct DeviceList {
     #[serde(default)]
@@ -443,6 +452,16 @@ mod tests {
         model.load(&host);
         assert_eq!(model.rows(NOW).len(), 3);
         assert_eq!(model.message(), Some("The host is not reachable."));
+    }
+
+    #[test]
+    fn the_chats_owner_is_the_machine_that_answers() {
+        let choice = |node: &str, name: &str, this_mac: bool| JobHostChoice { node: node.into(), name: name.into(), this_mac, host: false };
+        let hosts = JobHosts { runs_jobs: true, choices: vec![choice("n1", "Studio", true), choice("n2", "Laptop", false)] };
+        let (owner, names) = hosts.owner_and_names().unwrap();
+        assert_eq!(owner, "n1");
+        assert_eq!(names[1], ("n2".to_string(), "Laptop".to_string()));
+        assert!(JobHosts { runs_jobs: false, choices: vec![choice("n2", "Laptop", false)] }.owner_and_names().is_none());
     }
 
     #[test]

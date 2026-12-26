@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use gpui::RenderImage;
 
-use crate::chat_view::{blocks_view_sized, styled};
+use crate::chat_view::{blocks_view_sized, styled, Headings, Look};
 use ironpet_shell_core::transcript::{Span, Style};
 use crate::state::AppState;
 use crate::tasks_view::open_in_browser;
@@ -382,7 +382,7 @@ impl TimelineView {
             .children(card.bullets.iter().map(|pieces| {
                 let spans: Vec<Span> = pieces
                     .iter()
-                    .map(|(text, link)| Span { text: text.clone(), style: if *link { Style::Link } else { Style::Plain } })
+                    .map(|(text, link)| Span::new(text, if *link { Style::link("") } else { Style::plain() }))
                     .collect();
                 let base = window.text_style().font();
                 div()
@@ -522,7 +522,7 @@ impl Render for TimelineView {
                     page = page.child(div().text_sm().text_color(rgb(p.muted)).child(SharedString::from(text)));
                 }
                 Ok(detail) => {
-                    page = page.child(blocks_view_sized(&detail.blocks, window, 13.0).gap_2());
+                    page = page.child(blocks_view_sized(&detail.blocks, window, &format!("day-{}", detail.day), Look { base: 13.0, headings: Headings::Flat(13.0) }).gap_2());
                     if !detail.times.is_empty() {
                         page = page
                             .child(group_title("Time per project"))
