@@ -150,6 +150,15 @@ final class RemoteResourcesTests: XCTestCase {
         XCTAssertTrue(seen.contains { $0.kind == .bubbleDismissed && $0.id == "due" })
     }
 
+    func testThePairingBubbleSymbolFollowsTheDeviceKind() {
+        func symbol(_ kind: SyncPeerKind) -> String {
+            Announcer.remotePairingBubble(RemotePairingRequest(id: "p", deviceName: "D", created: Date(), kind: kind), machine: "M", allow: {}, deny: {}).symbol
+        }
+        XCTAssertEqual(symbol(.windows), "desktopcomputer")
+        XCTAssertEqual(symbol(.phone), SharedSymbols.sourceIPhone)
+        XCTAssertEqual(symbol(.mac), "laptopcomputer")
+    }
+
     func testBubblesWithMacOnlyDecisionsCarryNoButtonsAndRefusePresses() async throws {
         var allowed = 0
         let pairing = Announcer.remotePairingBubble(RemotePairingRequest(id: "p1", deviceName: "Phone", created: Date()), machine: "Mac", allow: { allowed += 1 }, deny: {})

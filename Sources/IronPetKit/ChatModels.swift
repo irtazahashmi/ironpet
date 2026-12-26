@@ -67,7 +67,7 @@ public enum RemoteChatRow: Equatable, Sendable {
     case unsupported(String)
 }
 
-/// The paired device that sent a chat message: the id of its token on the Mac that ran the turn, `phone` or `mac`, and its name.
+/// The paired device that sent a chat message: the id of its token on the Mac that ran the turn, `phone`, `mac` or `windows`, and its name.
 public struct RemoteChatSender: Codable, Equatable, Hashable, Sendable {
     public var deviceID: String
     public var kind: String

@@ -1584,7 +1584,7 @@ private struct UserBubble: View {
                     Text("Desktop agent").scaledFont(10)
                 }
                 if source == ChatOrigin.iosClient || source == ChatOrigin.macClient {
-                    Image(systemName: source == ChatOrigin.macClient ? SharedSymbols.sourceMac : SharedSymbols.sourceIPhone).scaledFont(9)
+                    Image(systemName: ChatOrigin.badge(for: source, sender: sender)?.symbol ?? SharedSymbols.sourceIPhone).scaledFont(9)
                     Text(ChatOrigin.badge(for: source, sender: sender)?.label ?? "").scaledFont(10)
                 }
                 if let answeredBy { Text("Answered by \(answeredBy)").scaledFont(10) }
