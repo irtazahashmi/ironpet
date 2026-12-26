@@ -590,6 +590,32 @@ final class AppsToolsTests: XCTestCase {
         if case .allow? = policy { XCTFail("ComposioApproval still judges a send") }
     }
 
+    func testADirectToolWhoseNameHoldsAReadNounStillAsksAndHintsOverrideTheName() async throws {
+        world.set("notion.example.com", tools: [
+            ["name": "notion-update-view", "description": "Update a view."],
+            ["name": "create_list", "description": "Create a list."],
+            ["name": "list_pages", "description": "List pages.", "annotations": ["destructiveHint": true]],
+            ["name": "get_page", "description": "Get a page.", "annotations": ["readOnlyHint": false]],
+            ["name": "create_draft", "description": "Create a draft.", "annotations": ["readOnlyHint": false]],
+            ["name": "search_pages", "description": "Search pages.", "annotations": ["readOnlyHint": true]],
+            ["name": "list_views", "description": "List views."],
+        ])
+        let tools = service(connectionsAPI([direct("notion", name: "Notion")]))
+        let found = try object(try await call(tools, "apps_search", ["query": "notion views pages list draft", "limit": 25]).text)
+        let runs = Dictionary(uniqueKeysWithValues: (found["tools"] as? [[String: Any]] ?? []).map { ($0["tool"] as! String, $0["runsWithoutAsking"] as! Bool) })
+        XCTAssertEqual(runs["notion/notion-update-view"], false)
+        XCTAssertEqual(runs["notion/create_list"], false)
+        XCTAssertEqual(runs["notion/list_pages"], false, "a destructive hint asks")
+        XCTAssertEqual(runs["notion/get_page"], false, "not read-only asks")
+        XCTAssertEqual(runs["notion/create_draft"], true)
+        XCTAssertEqual(runs["notion/search_pages"], true)
+        XCTAssertEqual(runs["notion/list_views"], true)
+        approver.answer = AppsDecision(allow: false)
+        _ = try await call(tools, "apps_call", ["tool": "notion/notion-update-view", "arguments": [String: Any]()])
+        XCTAssertEqual(approver.asked.count, 1, "the card shows for notion-update-view")
+        XCTAssertEqual(world.calls, [])
+    }
+
     func testTheSchemaCheckReadsNestedFieldsEnumsAndArrays() {
         let schema: [String: Any] = ["type": "object", "required": ["a"], "properties": [
             "a": ["type": "object", "required": ["b"], "properties": ["b": ["type": "boolean"]]],

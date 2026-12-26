@@ -133,10 +133,9 @@ package final class AppsService {
     /// Whether a direct or custom tool runs without asking. A custom server's hints are not trusted: its tools ask unless the user
     /// allowed that tool. A direct app's read-only hint counts, and so does a name that only reads.
     static func runsWithoutAsking(_ tool: MCPTool, in connection: Connection) -> Bool {
-        if connection.allowedTools.contains(tool.name) { return true }
-        guard connection.route == .direct else { return false }
-        if tool.readOnlyHint == true, tool.destructiveHint != true { return true }
-        return ComposioActions.runsWithoutAsking(slug: tool.name)
+        guard connection.route == .direct else { return connection.allowedTools.contains(tool.name) }
+        return ComposioActions.directToolRunsWithoutAsking(name: tool.name, readOnlyHint: tool.readOnlyHint, destructiveHint: tool.destructiveHint,
+                                                          allowed: connection.allowedTools)
     }
 
     private func search(_ arguments: [String: Any]) async -> (text: String, isError: Bool) {
