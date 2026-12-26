@@ -680,7 +680,7 @@ impl OnboardingModel {
 
     /// Asks Composio for the address where the person approves the app. The view opens it.
     pub fn connect_app(&mut self, host: &dyn PagesHost, slug: &str) {
-        if let Some(url) = self.connections.connect(host, slug) {
+        if let crate::connections::Connect::Open(url) = self.connections.connect(host, slug) {
             self.open_url = Some(url);
         }
     }
@@ -940,7 +940,7 @@ mod tests {
             state: state.into(),
             apps: TILES
                 .iter()
-                .map(|t| App { slug: t.slug.into(), name: t.name.into(), connected: connected.contains(&t.slug), account: None })
+                .map(|t| App { slug: t.slug.into(), name: t.name.into(), connected: connected.contains(&t.slug), ..Default::default() })
                 .collect(),
             ..Default::default()
         }

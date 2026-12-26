@@ -1,0 +1,207 @@
+[
+  {
+    "slug": "gmail",
+    "description": "Read, search and draft email.",
+    "category": "Email and calendar"
+  },
+  {
+    "slug": "googlecalendar",
+    "description": "See your schedule and create events.",
+    "category": "Email and calendar"
+  },
+  {
+    "slug": "outlook",
+    "description": "Read, search and draft email and events.",
+    "category": "Email and calendar"
+  },
+  {
+    "slug": "calendly",
+    "description": "See your meetings and booking links.",
+    "category": "Email and calendar"
+  },
+  {
+    "slug": "slack",
+    "description": "Read channels and messages, and post replies.",
+    "category": "Chat and meetings"
+  },
+  {
+    "slug": "microsoft_teams",
+    "description": "Read chats and channels, and post messages.",
+    "category": "Chat and meetings"
+  },
+  {
+    "slug": "discord",
+    "description": "Read servers and channels, and post messages.",
+    "category": "Chat and meetings"
+  },
+  {
+    "slug": "zoom",
+    "description": "List meetings and create new ones.",
+    "category": "Chat and meetings"
+  },
+  {
+    "slug": "googlemeet",
+    "description": "Create meetings and read their details.",
+    "category": "Chat and meetings"
+  },
+  {
+    "slug": "googledrive",
+    "description": "Find, read and organize files.",
+    "category": "Docs and files"
+  },
+  {
+    "slug": "googledocs",
+    "description": "Read, create and edit documents.",
+    "category": "Docs and files"
+  },
+  {
+    "slug": "googlesheets",
+    "description": "Read and update spreadsheets.",
+    "category": "Docs and files"
+  },
+  {
+    "slug": "googleslides",
+    "description": "Read and create presentations.",
+    "category": "Docs and files"
+  },
+  {
+    "slug": "notion",
+    "description": "Search pages and databases, and write notes.",
+    "category": "Docs and files"
+  },
+  {
+    "slug": "one_drive",
+    "description": "Find, read and organize files.",
+    "category": "Docs and files"
+  },
+  {
+    "slug": "dropbox",
+    "description": "Find, read and organize files.",
+    "category": "Docs and files"
+  },
+  {
+    "slug": "box",
+    "description": "Find, read and organize files.",
+    "category": "Docs and files"
+  },
+  {
+    "slug": "airtable",
+    "description": "Read and update bases and records.",
+    "category": "Docs and files"
+  },
+  {
+    "slug": "confluence",
+    "description": "Search and edit wiki pages.",
+    "category": "Docs and files"
+  },
+  {
+    "slug": "asana",
+    "description": "Read and update tasks and projects.",
+    "category": "Projects and tasks"
+  },
+  {
+    "slug": "linear",
+    "description": "Read and update issues and projects.",
+    "category": "Projects and tasks"
+  },
+  {
+    "slug": "jira",
+    "description": "Search and update issues.",
+    "category": "Projects and tasks"
+  },
+  {
+    "slug": "trello",
+    "description": "Read and update boards and cards.",
+    "category": "Projects and tasks"
+  },
+  {
+    "slug": "monday",
+    "description": "Read and update boards and items.",
+    "category": "Projects and tasks"
+  },
+  {
+    "slug": "clickup",
+    "description": "Read and update tasks and lists.",
+    "category": "Projects and tasks"
+  },
+  {
+    "slug": "todoist",
+    "description": "Read, add and finish tasks.",
+    "category": "Projects and tasks"
+  },
+  {
+    "slug": "googletasks",
+    "description": "Read, add and finish tasks.",
+    "category": "Projects and tasks"
+  },
+  {
+    "slug": "github",
+    "description": "Read repositories, issues and pull requests.",
+    "category": "Developer tools"
+  },
+  {
+    "slug": "gitlab",
+    "description": "Read projects, issues and merge requests.",
+    "category": "Developer tools"
+  },
+  {
+    "slug": "sentry",
+    "description": "Read errors and issues.",
+    "category": "Developer tools"
+  },
+  {
+    "slug": "supabase",
+    "description": "Manage projects and read databases.",
+    "category": "Developer tools"
+  },
+  {
+    "slug": "figma",
+    "description": "Read files, comments and components.",
+    "category": "Design"
+  },
+  {
+    "slug": "canva",
+    "description": "Find and create designs.",
+    "category": "Design"
+  },
+  {
+    "slug": "miro",
+    "description": "Read and update boards.",
+    "category": "Design"
+  },
+  {
+    "slug": "hubspot",
+    "description": "Read and update contacts, deals and companies.",
+    "category": "Sales, support and payments"
+  },
+  {
+    "slug": "salesforce",
+    "description": "Read and update leads, accounts and deals.",
+    "category": "Sales, support and payments"
+  },
+  {
+    "slug": "zendesk",
+    "description": "Read and answer support tickets.",
+    "category": "Sales, support and payments"
+  },
+  {
+    "slug": "intercom",
+    "description": "Read conversations and contacts.",
+    "category": "Sales, support and payments"
+  },
+  {
+    "slug": "stripe",
+    "description": "Read customers, payments and subscriptions.",
+    "category": "Sales, support and payments"
+  },
+  {
+    "slug": "linkedin",
+    "description": "Read your profile and post updates.",
+    "category": "Social and video"
+  },
+  {
+    "slug": "youtube",
+    "description": "Search videos and read your channel.",
+    "category": "Social and video"
+  }
+]

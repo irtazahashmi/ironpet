@@ -229,7 +229,7 @@ struct SettingsView: View {
         Page(tag: "writing", title: "Writing style", symbol: "pencil.and.list.clipboard"),
         Page(tag: "automations", title: "Automations", symbol: "clock.arrow.2.circlepath"),
         Page(tag: "integrations", title: "Integrations", symbol: "puzzlepiece.extension"),
-        Page(tag: "connections", title: "Connections", symbol: "link"),
+        Page(tag: "connections", title: "Connect apps", symbol: "link"),
         Page(tag: "keys", title: "API keys", symbol: "key"),
         Page(tag: "voice", title: "Voice", symbol: SharedSymbols.microphone),
         Page(tag: "models", title: "Models", symbol: "square.stack.3d.down.right"),

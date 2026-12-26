@@ -1512,25 +1512,57 @@ enum PreviewRenderer {
         }
     }
 
-    /// Settings > Connections signed in with Gmail connected to an account, and when the connection lookup fails.
+    /// A Composio that answers a list with the apps in `connected` active, each with the email and id given, and everything else initiated.
+    private static func composioPreview(connected: [String: [String]] = [:], signedIn: Bool = true) -> ComposioAPI {
+        let secrets = ComposioCredentialStore(store: InMemorySecretStore())
+        if signedIn { secrets.save(ComposioCredential(kind: .apiKey, secret: "preview", account: "ada@example.com")) }
+        let composio = ComposioAPI(store: secrets, transport: { request in
+            let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any] ?? [:]
+            let toolkits = ((body["params"] as? [String: Any])?["arguments"] as? [String: Any])?["toolkits"] as? [[String: Any]] ?? []
+            var results: [String: Any] = [:]
+            for slug in toolkits.compactMap({ $0["name"] as? String }) {
+                let emails = connected[slug] ?? []
+                results[slug] = ["toolkit": slug, "status": emails.isEmpty ? "initiated" : "active",
+                                 "accounts": emails.enumerated().map { ["id": "\(slug)_preview\($0.offset)", "status": "active", "user_info": ["email": $0.element]] as [String: Any] }]
+            }
+            let text = String(decoding: (try? JSONSerialization.data(withJSONObject: ["data": ["results": results]])) ?? Data(), as: UTF8.self)
+            let result: [String: Any] = ["content": [["type": "text", "text": text]], "isError": false]
+            return ((try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 2, "result": result])) ?? Data(), 200)
+        })
+        Task { await composio.loadCredential(); await composio.refreshApps() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        return composio
+    }
+
+    /// Settings > Connect apps: signed in with Gmail and Slack connected, signed out, a search that finds an app with no bundled icon and
+    /// one of each sign-in mark, the connected list, and the API key failure. Each is drawn at the Settings page width.
     private static func renderConnections(to dir: URL) {
-        func model(_ answer: String?) -> ComposioAPI {
+        let connected = composioPreview(connected: ["gmail": ["ada@example.com"], "slack": ["ada@example.com", "ada@work.example.com"], "github": ["ada@example.com"]])
+        let signedOut = composioPreview(signedIn: false)
+        let failed = ComposioAPI(store: {
             let secrets = ComposioCredentialStore(store: InMemorySecretStore())
             secrets.save(ComposioCredential(kind: .apiKey, secret: "preview", account: "ada@example.com"))
-            let composio = ComposioAPI(store: secrets, transport: { _ in
-                guard let answer else { throw URLError(.notConnectedToInternet) }
-                let result: [String: Any] = ["content": [["type": "text", "text": answer]], "isError": false]
-                return ((try? JSONSerialization.data(withJSONObject: ["jsonrpc": "2.0", "id": 2, "result": result])) ?? Data(), 200)
-            })
-            Task { await composio.loadCredential(); await composio.refreshApps() }
-            RunLoop.main.run(until: Date().addingTimeInterval(0.5))
-            return composio
-        }
-        let connected = model(#"{"data":{"results":{"gmail":{"status":"ACTIVE","connected_account":{"email":"ada@example.com"}},"slack":{"status":"INITIATED","redirect_url":"https://connect.composio.dev/link/slack"}}}}"#)
-        let failed = model(nil)
+            return secrets
+        }(), transport: { _ in throw URLError(.notConnectedToInternet) })
+        Task { await failed.loadCredential(); await failed.refreshApps() }
+        RunLoop.main.run(until: Date().addingTimeInterval(0.5))
+        let catalog = ComposioCatalog.shared
+        func mark(_ kind: ComposioCatalog.SignIn) -> String { catalog.entries.first { $0.signIn == kind && !$0.isPicked && AppIcon.image($0.slug) == nil }?.name ?? "" }
+        let searchQuery = "basecamp"
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
-            render(ConnectionsBody(composio: connected).formStyle(.grouped).frame(width: 520, height: 640), to: dir, "connections-connected-\(suffix)", scheme: scheme)
-            render(ConnectionsBody(composio: failed).formStyle(.grouped).frame(width: 520, height: 640), to: dir, "connections-load-failed-\(suffix)", scheme: scheme)
+            func page(_ composio: ComposioAPI, query: String = "", category: String? = nil, showConnected: Bool = false, promptSignIn: Bool = false) -> some View {
+                ConnectionsBody(composio: composio, query: query, category: category, showConnected: showConnected, promptSignIn: promptSignIn)
+                    .formStyle(.grouped).frame(width: 540, height: 900)
+            }
+            render(page(connected), to: dir, "connections-connected-\(suffix)", scheme: scheme)
+            render(page(connected, category: "Docs and files"), to: dir, "connections-category-\(suffix)", scheme: scheme)
+            render(page(signedOut, promptSignIn: true), to: dir, "connections-signed-out-\(suffix)", scheme: scheme)
+            render(page(connected, query: searchQuery), to: dir, "connections-search-\(suffix)", scheme: scheme)
+            for kind in [ComposioCatalog.SignIn.apiKey, .ownApp, .dcrOAuth] {
+                render(page(connected, query: mark(kind)), to: dir, "connections-search-\(kind.rawValue)-\(suffix)", scheme: scheme)
+            }
+            render(page(connected, showConnected: true), to: dir, "connections-connected-list-\(suffix)", scheme: scheme)
+            render(page(failed), to: dir, "connections-load-failed-\(suffix)", scheme: scheme)
         }
     }
 
@@ -1541,10 +1573,11 @@ enum PreviewRenderer {
         secrets.save(ComposioCredential(kind: .apiKey, secret: "preview"))
         let signedIn = ComposioAPI(store: secrets, transport: { request in
             let body = (try? JSONSerialization.jsonObject(with: request.httpBody ?? Data())) as? [String: Any] ?? [:]
-            let toolkits = ((body["params"] as? [String: Any])?["arguments"] as? [String: Any])?["toolkits"] as? [String] ?? []
+            let toolkits = (((body["params"] as? [String: Any])?["arguments"] as? [String: Any])?["toolkits"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
             var results: [String: Any] = [:]
             for slug in toolkits {
-                results[slug] = ["gmail", "googlecalendar"].contains(slug) ? ["status": "ACTIVE"] : ["status": "INITIATED", "redirect_url": "https://connect.composio.dev/link/\(slug)"]
+                let on = ["gmail", "googlecalendar"].contains(slug)
+                results[slug] = ["toolkit": slug, "status": on ? "active" : "initiated", "accounts": on ? [["id": "\(slug)_preview", "status": "active"]] : []]
             }
             let text = String(decoding: (try? JSONSerialization.data(withJSONObject: ["data": ["results": results]])) ?? Data(), as: UTF8.self)
             let result: [String: Any] = ["content": [["type": "text", "text": text]], "isError": false]
