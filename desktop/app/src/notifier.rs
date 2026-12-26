@@ -13,7 +13,7 @@ pub type Notifier = Arc<dyn Fn(NotificationRequest) + Send + Sync>;
 pub fn system_notifier(clicks: Sender<Click>) -> Notifier {
     use tauri_winrt_notification::Toast;
     Arc::new(move |request: NotificationRequest| {
-        let click = (request.target, request.notification.clone());
+        let click = request.click();
         let tx = clicks.clone();
         // The app has no installed shortcut yet, so it has no AppUserModelID of its own. The toast names PowerShell as its origin
         // until the installer registers one (phase 4).

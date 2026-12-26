@@ -12,13 +12,26 @@ pub trait OptionsHost {
     fn change(&self, body: &Value) -> Result<(), String>;
 }
 
-impl OptionsHost for Client {
+/// The host seen for one pet: every read and change names its agent id, `None` for the first pet.
+pub struct PetOptions<'a> {
+    pub client: &'a Client,
+    pub agent: Option<String>,
+}
+
+impl OptionsHost for PetOptions<'_> {
     fn chat_state(&self) -> Result<Value, String> {
-        Client::chat_state(self).map_err(|e| host_message(&e))
+        self.client.chat_state(self.agent.as_deref()).map_err(|e| host_message(&e))
     }
     fn change(&self, body: &Value) -> Result<(), String> {
-        self.patch_chat_options(body).map_err(|e| host_message(&e))
+        self.client
+            .patch_chat_options(body, self.agent.as_deref())
+            .map_err(|e| host_message(&e))
     }
+}
+
+/// Whether an answer for pet `asked` still belongs on screen, where pet `shown` is.
+pub fn answer_is_for(asked: &Option<String>, shown: &Option<String>) -> bool {
+    asked == shown
 }
 
 /// One thing the host offers: an agent, a model, a folder or a mode.
@@ -397,6 +410,30 @@ mod tests {
         assert_eq!(*host.calls.borrow(), ["read", r#"patch {"agent":"cursor"}"#, "read"]);
         assert_eq!(model.error(), None);
         assert!(model.loaded());
+    }
+
+    #[test]
+    fn a_choice_for_bunny_goes_to_bunny_and_its_read_names_bunny_too() {
+        let fake = crate::client::fake::serve(vec![
+            (200, "{}"),
+            (200, r#"{"state":"idle","items":[],"options":{}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let host = PetOptions { client: &client, agent: Some("bunny".into()) };
+        let mut model = OptionsModel::new();
+        model.choose(&host, &Change::Model(None));
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "PATCH /v1/chat/options?agentId=bunny HTTP/1.1");
+        assert_eq!(seen[1].line, "GET /v1/chat/current?agentId=bunny HTTP/1.1");
+    }
+
+    #[test]
+    fn an_answer_for_another_pet_is_dropped() {
+        let bunny = Some("bunny".to_string());
+        assert!(answer_is_for(&bunny, &bunny));
+        assert!(!answer_is_for(&bunny, &None));
+        assert!(!answer_is_for(&bunny, &Some("ghost".to_string())));
+        assert!(answer_is_for(&None, &None));
     }
 
     #[test]

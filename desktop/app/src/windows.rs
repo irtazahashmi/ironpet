@@ -7,7 +7,7 @@ use gpui::{
     px, size, App, AppContext as _, Bounds, TitlebarOptions, WindowBackgroundAppearance,
     WindowBounds, WindowHandle, WindowKind, WindowOptions,
 };
-use ironpet_shell_core::nav::Nav;
+use ironpet_shell_core::nav::{Nav, PetChoice};
 use ironpet_shell_core::notify::Target;
 
 use crate::main_window::MainView;
@@ -28,11 +28,22 @@ pub fn open_target(
     windows: &Rc<RefCell<Windows>>,
     target: Target,
 ) {
+    open_target_for(cx, state, windows, target, PetChoice::Keep);
+}
+
+/// Like `open_target`, and a notification's pet choice picks the chat that Chat shows.
+pub fn open_target_for(
+    cx: &mut App,
+    state: &gpui::Entity<AppState>,
+    windows: &Rc<RefCell<Windows>>,
+    target: Target,
+    pet: PetChoice,
+) {
     let open = windows.borrow().main;
     if let Some(handle) = open {
         let shown = handle
             .update(cx, |view, window, cx| {
-                view.open(target, window, cx);
+                view.open_for(target, &pet, window, cx);
                 window.activate_window();
             })
             .is_ok();
@@ -49,7 +60,7 @@ pub fn open_target(
         };
         cx.new(|cx| {
             let mut view = MainView::new(state, nav, window, cx);
-            view.open(target, window, cx);
+            view.open_for(target, &pet, window, cx);
             view
         })
     });

@@ -127,6 +127,16 @@ impl NavItem {
     }
 }
 
+/// Which pet's chat a window opening shows.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum PetChoice {
+    /// The selected pet stays: the tray, the hotkey and the pet window open Chat this way.
+    #[default]
+    Keep,
+    /// A pet named by a notification, or the first pet when the notification names none.
+    Of(Option<String>),
+}
+
 pub struct Nav {
     selected: NavItem,
     /// The pet whose chat the Chat item shows: the first pet until the person picks another.
@@ -176,6 +186,17 @@ impl Nav {
     /// Shows one pet's chat in the same window.
     pub fn select_pet(&mut self, id: &str) {
         self.pet = Some(id.to_string());
+        self.select(NavItem::Chat);
+    }
+
+    /// Opens Chat for the pet a notification names. A listed id selects it. A missing id, or one that is not listed because the pet
+    /// was turned off, selects the first pet. While the list is still empty (a new window) the id is kept, and `sync_pets` drops it
+    /// later if the host does not list it.
+    pub fn open_chat_for(&mut self, pet: Option<&str>, pets: &[crate::pet_records::PetRecord]) {
+        self.pet = pet
+            .filter(|id| pets.is_empty() || pets.iter().any(|p| p.id == *id))
+            .map(str::to_string)
+            .or_else(|| pets.first().map(|p| p.id.clone()));
         self.select(NavItem::Chat);
     }
 
@@ -285,6 +306,45 @@ mod tests {
         assert_eq!(nav.pet(), Some("a1"));
         nav.sync_pets(&[]);
         assert_eq!(nav.pet(), None);
+    }
+
+    #[test]
+    fn a_notification_opens_chat_for_its_pet_or_the_first() {
+        let pets = [pet("a1", 1), pet("a2", 2)];
+        let mut nav = Nav::in_memory(false, false);
+        nav.sync_pets(&pets);
+        nav.select(NavItem::Tasks);
+        nav.open_chat_for(Some("a2"), &pets);
+        assert_eq!((nav.pet(), nav.selected()), (Some("a2"), NavItem::Chat));
+        nav.select(NavItem::Tasks);
+        nav.open_chat_for(None, &pets);
+        assert_eq!((nav.pet(), nav.selected()), (Some("a1"), NavItem::Chat));
+        nav.open_chat_for(Some("a2"), &pets);
+        nav.open_chat_for(Some("gone"), &pets);
+        assert_eq!(nav.pet(), Some("a1"));
+    }
+
+    #[test]
+    fn a_pet_chosen_before_the_list_arrives_survives_when_it_is_listed() {
+        let mut nav = Nav::in_memory(false, false);
+        nav.open_chat_for(Some("a2"), &[]);
+        assert_eq!(nav.pet(), Some("a2"));
+        nav.sync_pets(&[pet("a1", 1), pet("a2", 2)]);
+        assert_eq!(nav.pet(), Some("a2"));
+        let mut nav = Nav::in_memory(false, false);
+        nav.open_chat_for(Some("gone"), &[]);
+        nav.sync_pets(&[pet("a1", 1)]);
+        assert_eq!(nav.pet(), Some("a1"));
+    }
+
+    #[test]
+    fn opening_chat_with_no_pet_choice_keeps_the_selected_pet() {
+        let mut nav = Nav::in_memory(false, false);
+        nav.sync_pets(&[pet("a1", 1), pet("a2", 2)]);
+        nav.select_pet("a2");
+        nav.select(NavItem::Tasks);
+        nav.open(Target::Chat);
+        assert_eq!((nav.pet(), nav.selected()), (Some("a2"), NavItem::Chat));
     }
 
     #[test]

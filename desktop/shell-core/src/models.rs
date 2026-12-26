@@ -313,6 +313,9 @@ pub struct Bubble {
     /// The stored notification the bubble announces. A click on its toast opens that entry.
     #[serde(default)]
     pub notification_id: Option<String>,
+    /// The pet whose chat raised the bubble. Absent for the first pet's chat, for a bubble that belongs to no chat, and on an older host.
+    #[serde(default)]
+    pub agent_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

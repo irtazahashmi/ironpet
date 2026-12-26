@@ -82,11 +82,13 @@ package struct BubbleDraft {
 
     package init(id: String, symbol: String, tint: BubbleTint, title: String, subtitle: String? = nil, body: String? = nil,
          lines: [Row] = [], actions: [Button] = [], onTap: (() -> Void)? = nil, expires: Date? = nil,
-         contentKind: Bubble.ContentKind = .standard, macOnly: Bool = false, notificationID: String? = nil) {
+         contentKind: Bubble.ContentKind = .standard, macOnly: Bool = false, notificationID: String? = nil,
+         agentID: String? = nil) {
         bubble = Bubble(id: id, symbol: symbol, tint: tint, title: title, subtitle: subtitle, body: body,
                         lines: lines.map { Bubble.Line(id: $0.id, symbol: $0.symbol, tint: $0.tint, text: $0.text) },
                         actions: actions.map { Bubble.Action(id: $0.id, title: $0.title, style: $0.style) },
-                        tappable: onTap != nil, expires: expires, contentKind: contentKind, macOnly: macOnly, notificationID: notificationID)
+                        tappable: onTap != nil, expires: expires, contentKind: contentKind, macOnly: macOnly, notificationID: notificationID,
+                        agentID: agentID)
         handlers = BubbleActionTable.Handlers(actions: Dictionary(actions.map { ($0.id, $0.run) }, uniquingKeysWith: { first, _ in first }),
                                               lines: Dictionary(lines.map { ($0.id, $0.run) }, uniquingKeysWith: { first, _ in first }),
                                               tap: onTap)
