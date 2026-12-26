@@ -1529,6 +1529,8 @@ enum PanelCase {
     TimelineOff,
     /// The release dashboard open.
     DashboardView,
+    /// A sidebar whose dashboards have names wider than the row, with and without a count.
+    DashboardLongNames,
     /// The header menu (0) or the icon popover (1) of the open Work dashboard.
     DashboardPopover(u8),
     /// A dashboard that asks to run a command, open.
@@ -1610,7 +1612,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 104] = [
+const SHOTS: [Shot; 105] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -2457,6 +2459,19 @@ const SHOTS: [Shot; 104] = [
         panel: PanelCase::DashboardView,
     },
     Shot {
+        name: "main-dashboard-long-names",
+        item: NavItem::Dashboards,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::DashboardLongNames,
+    },
+    Shot {
         name: "main-dashboard-menu",
         item: NavItem::Dashboards,
         collapsed: false,
@@ -2857,7 +2872,23 @@ fn open_shot(
                 TimelineView::for_preview(state.clone(), list, open, now, cx)
             }),
             dashboards: cx.new(|cx| {
-                let (list, release, focus) = sample_dashboards();
+                let (mut list, release, focus) = sample_dashboards();
+                if matches!(panel, PanelCase::DashboardLongNames) {
+                    let long = |id: &str, title: &str, shows_count: bool, count: Option<i64>| ironpet_shell_core::dashboards::Dashboard {
+                        id: id.into(),
+                        title: title.into(),
+                        icon: "chart.bar".into(),
+                        color: "purple".into(),
+                        shows_count,
+                        count,
+                        approval: "approved".into(),
+                        decided: true,
+                        ..Default::default()
+                    };
+                    list.push(long("demo-dash-spend", "Claude spend by origin", false, None));
+                    list.push(long("demo-dash-prs", "Pull requests waiting for review", true, Some(3)));
+                    list.push(long("demo-dash-builds", "Nightly build failures across repos", true, Some(128)));
+                }
                 let open = match panel {
                     PanelCase::DashboardView | PanelCase::DashboardPopover(_) => Some(("demo-dash-work", release)),
                     PanelCase::DashboardApproval => Some(("demo-dash-work", focus)),
