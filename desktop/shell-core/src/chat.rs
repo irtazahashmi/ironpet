@@ -65,6 +65,7 @@ pub struct ChatModel {
     notice: Option<String>,
     runtime: Option<RuntimeOffer>,
     approvals: Vec<Approval>,
+    forms: usize,
     agent_name: Option<String>,
     cursor: Option<(i64, String)>,
 }
@@ -104,6 +105,11 @@ impl ChatModel {
     /// Tool calls that wait for Allow or Deny.
     pub fn approvals(&self) -> &[Approval] {
         &self.approvals
+    }
+
+    /// How many questions of the agent wait for an answer.
+    pub fn forms_waiting(&self) -> usize {
+        self.forms
     }
 
     /// The name of the agent the chat uses, for the header.
@@ -231,6 +237,7 @@ impl ChatModel {
         self.notice = snapshot.notice;
         self.runtime = snapshot.runtime;
         self.approvals = snapshot.approvals;
+        self.forms = snapshot.forms.len();
         if let Some(agent) = snapshot.agent {
             self.agent_name = Some(agent.name);
         }
@@ -507,6 +514,7 @@ mod tests {
             runtime: None,
             agent: None,
             approvals: vec![],
+            forms: vec![],
             items,
             epoch: Some("e1".into()),
             seq: Some(seq),

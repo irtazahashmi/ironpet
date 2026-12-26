@@ -155,6 +155,9 @@ pub struct ChatSnapshot {
     /// Tool calls that wait for an answer.
     #[serde(default)]
     pub approvals: Vec<Approval>,
+    /// Questions the agent asked that wait for an answer. The shell shows no form, only that one waits.
+    #[serde(default)]
+    pub forms: Vec<serde_json::Value>,
 }
 
 /// The one-time download of the runtime that runs the agent's adapter when the machine has no Node new enough: Node.js on a

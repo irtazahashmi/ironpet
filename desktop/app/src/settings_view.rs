@@ -737,6 +737,10 @@ impl SettingsView {
         cx.spawn(async move |this, cx| {
             let (pages, effect) = task.await;
             let _ = this.update(cx, |this, cx| {
+                // The sidebar lists the pets, so it reads them again when Settings changed one.
+                if this.pages.pets.records() != pages.pets.records() {
+                    this.state.read(cx).refresh_pets();
+                }
                 this.pages = pages;
                 this.busy = false;
                 this.sync_inputs(cx);

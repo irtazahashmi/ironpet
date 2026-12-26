@@ -1,5 +1,6 @@
 //! The threads that talk to the host. The window code never blocks on the network: it sends a `Command` and reads `Update`s.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::{channel, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -17,30 +18,41 @@ use ironpet_shell_core::notify::{
     announcement_for_event, request_for_approval, request_for_bubble, Announced, Announcement,
 };
 use ironpet_shell_core::pairing::Pairing;
+use ironpet_shell_core::pet_chats::{sidebar_pets, ChatKey, ChatRouting};
+use ironpet_shell_core::pet_records::{sheet_asset, PetRecord};
 use ironpet_shell_core::tasks::{run_task_command, TaskCommand, TasksOutcome};
 
 use crate::notifier::Notifier;
 
 pub enum Command {
     Send {
+        /// The pet's chat, as `ChatRouting::key` names it: none unless two or more pets are on.
+        agent: ChatKey,
         text: String,
         client_id: String,
         upload_ids: Vec<String>,
     },
-    Stop,
+    Stop {
+        agent: ChatKey,
+    },
     /// The person allowed the one-time runtime download (`install`) or turned it down.
     Runtime {
         install: bool,
     },
     /// The person pressed Allow or Deny on a tool call that waits.
     Decide {
+        agent: ChatKey,
         id: String,
         allow: bool,
     },
-    /// A `chat.item` or `chat.state` event arrived, or the person asked for a refresh.
+    /// Read every pet's chat: a start, a poll or the person's refresh.
     RefreshChat,
-    /// The host cannot replay events. Read the chat in full.
+    /// A `chat.item` or `chat.state` event arrived. It carries the `agentId` of the event, and none means the first pet's.
+    RefreshChatOf(Option<String>),
+    /// The host cannot replay events. Read every chat in full.
     ResyncChat,
+    /// Read the pets of the host again, on start and when Settings changed one.
+    RefreshPets,
     RefreshPet,
     Tasks(TaskCommand),
     Automations(AutomationCommand),
@@ -56,6 +68,7 @@ impl Command {
             Command::RefreshPet => Some(1),
             Command::Tasks(TaskCommand::Refresh) => Some(2),
             Command::Automations(AutomationCommand::Refresh) => Some(3),
+            Command::RefreshPets => Some(4),
             _ => None,
         }
     }
@@ -64,16 +77,28 @@ impl Command {
 /// Drops a refresh when the same refresh is already in the batch. Every chat event asks for a refresh, so a streaming reply queued
 /// dozens of identical requests, enough to pass the host's limit of 5 requests a second per device.
 pub fn coalesce(commands: Vec<Command>) -> Vec<Command> {
-    let mut seen = [false; 4];
+    let mut seen = [false; 5];
+    // A read of every chat covers the read of one pet's.
+    let all = commands.iter().any(|c| matches!(c, Command::RefreshChat));
+    let mut of: Vec<Option<String>> = Vec::new();
     commands
         .into_iter()
-        .filter(|c| match c.refresh_key() {
-            Some(k) if seen[k] => false,
-            Some(k) => {
-                seen[k] = true;
-                true
+        .filter(|c| {
+            if let Command::RefreshChatOf(agent) = c {
+                if all || of.contains(agent) {
+                    return false;
+                }
+                of.push(agent.clone());
+                return true;
             }
-            None => true,
+            match c.refresh_key() {
+                Some(k) if seen[k] => false,
+                Some(k) => {
+                    seen[k] = true;
+                    true
+                }
+                None => true,
+            }
         })
         .collect()
 }
@@ -85,8 +110,17 @@ pub enum Update {
         pet: Pet,
         sheet: Option<Arc<Sheet>>,
     },
-    Chat(ChatSnapshot),
+    Chat {
+        agent: ChatKey,
+        snapshot: ChatSnapshot,
+    },
+    /// The pets the sidebar lists: the enabled ones whose chat the host serves, in number order, with the sheet of each pet's face.
+    Pets {
+        pets: Vec<PetRecord>,
+        faces: Vec<(String, Arc<Sheet>)>,
+    },
     SendDone {
+        agent: ChatKey,
         client_id: String,
         result: Result<SendResult, String>,
     },
@@ -181,6 +215,7 @@ pub fn start(pairing: Pairing, notifier: Notifier) -> Backend {
     thread::spawn(move || run_worker(pairing, command_rx, update_tx, notifier));
 
     let _ = command_tx.send(Command::RefreshPet);
+    let _ = command_tx.send(Command::RefreshPets);
     let _ = command_tx.send(Command::RefreshChat);
     let _ = command_tx.send(Command::Tasks(TaskCommand::Refresh));
     let _ = command_tx.send(Command::Automations(AutomationCommand::Refresh));
@@ -211,6 +246,7 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Updat
                 // Events may have passed before the socket opened.
                 let _ = commands.send(Command::RefreshChat);
                 let _ = commands.send(Command::RefreshPet);
+                let _ = commands.send(Command::RefreshPets);
                 let _ = commands.send(Command::Tasks(TaskCommand::Refresh));
                 let _ = commands.send(Command::Automations(AutomationCommand::Refresh));
                 loop {
@@ -221,15 +257,16 @@ fn run_events(pairing: Pairing, commands: Sender<Command>, updates: Sender<Updat
                         Ok(Some(Event::Resync { .. })) => {
                             let _ = commands.send(Command::ResyncChat);
                             let _ = commands.send(Command::RefreshPet);
+                            let _ = commands.send(Command::RefreshPets);
                             let _ = commands.send(Command::Tasks(TaskCommand::Refresh));
                             let _ = commands.send(Command::Automations(AutomationCommand::Refresh));
                         }
-                        Ok(Some(Event::Changed { seq, kind, id })) => {
+                        Ok(Some(Event::Changed { seq, kind, id, agent_id })) => {
                             if let Some(epoch) = &epoch {
                                 last = Some((seq, epoch.clone()));
                             }
                             if kind.starts_with("chat.") {
-                                let _ = commands.send(Command::RefreshChat);
+                                let _ = commands.send(Command::RefreshChatOf(agent_id));
                             } else if kind.starts_with("pet.") || kind == "assets.changed" {
                                 let _ = commands.send(Command::RefreshPet);
                             } else if kind == "suggestions.changed" {
@@ -261,7 +298,7 @@ fn run_worker(
     notifier: Notifier,
 ) {
     let client = Client::new(&pairing.base_url, Some(pairing.token.clone()));
-    let mut cursor: Option<(i64, String)> = None;
+    let mut chats = ChatReader::default();
     let mut sheet_sha: Option<String> = None;
     let mut online: Option<bool> = None;
     let mut announced = Announced::new();
@@ -287,9 +324,13 @@ fn run_worker(
                     .max(Duration::from_millis(1))
             })
             .unwrap_or(Duration::from_secs(20));
+        let mut polled = false;
         let first = match commands.recv_timeout(poll) {
             Ok(c) => c,
-            Err(RecvTimeoutError::Timeout) => Command::RefreshChat,
+            Err(RecvTimeoutError::Timeout) => {
+                polled = true;
+                Command::RefreshChat
+            }
             Err(RecvTimeoutError::Disconnected) => return,
         };
         // After a 429 the host gets the quiet it asked for before the next request.
@@ -297,27 +338,30 @@ fn run_worker(
             thread::sleep(until.saturating_duration_since(Instant::now()));
         }
         let mut batch = vec![first];
+        if polled {
+            // A poll reads the pets too, in case one was turned on or off elsewhere.
+            batch.push(Command::RefreshPets);
+        }
         while let Ok(next) = commands.try_recv() {
             batch.push(next);
         }
         for command in coalesce(batch) {
             match command {
                 Command::Send {
+                    agent,
                     text,
                     client_id,
                     upload_ids,
                 } => {
                     let result = client
-                        .send_message(&text, &client_id, &upload_ids)
+                        .send_message(&text, &client_id, &upload_ids, agent.as_deref())
                         .map_err(|e| e.to_string());
-                    let _ = updates.send(Update::SendDone { client_id, result });
-                    refresh_chat(
-                        &client,
-                        &mut cursor,
-                        &updates,
-                        &mut report,
-                        &mut blocked_until,
-                    );
+                    let _ = updates.send(Update::SendDone {
+                        agent: agent.clone(),
+                        client_id,
+                        result,
+                    });
+                    chats.refresh(&client, &agent, &updates, &mut report, &mut blocked_until);
                 }
                 Command::Runtime { install } => {
                     let result = if install {
@@ -328,33 +372,15 @@ fn run_worker(
                     if let Err(e) = result {
                         let _ = updates.send(Update::RuntimeFailed(e.to_string()));
                     }
-                    refresh_chat(
-                        &client,
-                        &mut cursor,
-                        &updates,
-                        &mut report,
-                        &mut blocked_until,
-                    );
+                    chats.refresh_all(&client, &updates, &mut report, &mut blocked_until);
                 }
-                Command::Decide { id, allow } => {
-                    let _ = client.decide_approval(&id, allow);
-                    refresh_chat(
-                        &client,
-                        &mut cursor,
-                        &updates,
-                        &mut report,
-                        &mut blocked_until,
-                    );
+                Command::Decide { agent, id, allow } => {
+                    let _ = client.decide_approval(&id, allow, agent.as_deref());
+                    chats.refresh(&client, &agent, &updates, &mut report, &mut blocked_until);
                 }
-                Command::Stop => {
-                    let _ = client.stop_chat();
-                    refresh_chat(
-                        &client,
-                        &mut cursor,
-                        &updates,
-                        &mut report,
-                        &mut blocked_until,
-                    );
+                Command::Stop { agent } => {
+                    let _ = client.stop_chat(agent.as_deref());
+                    chats.refresh(&client, &agent, &updates, &mut report, &mut blocked_until);
                 }
                 Command::Tasks(command) => {
                     let outcome = run_task_command(&client, command);
@@ -367,22 +393,21 @@ fn run_worker(
                 Command::Announce(announcement) => {
                     announce(&client, &announcement, &mut announced, &notifier)
                 }
-                Command::RefreshChat => refresh_chat(
-                    &client,
-                    &mut cursor,
-                    &updates,
-                    &mut report,
-                    &mut blocked_until,
-                ),
+                Command::RefreshChat => {
+                    chats.refresh_all(&client, &updates, &mut report, &mut blocked_until)
+                }
+                Command::RefreshChatOf(agent_id) => {
+                    // An id of a pet that is not listed is not ours to read.
+                    if let Some(key) = chats.routing.event_key(agent_id.as_deref()) {
+                        chats.refresh(&client, &key, &updates, &mut report, &mut blocked_until);
+                    }
+                }
                 Command::ResyncChat => {
-                    cursor = None;
-                    refresh_chat(
-                        &client,
-                        &mut cursor,
-                        &updates,
-                        &mut report,
-                        &mut blocked_until,
-                    );
+                    chats.cursors.clear();
+                    chats.refresh_all(&client, &updates, &mut report, &mut blocked_until);
+                }
+                Command::RefreshPets => {
+                    chats.refresh_pets(&client, &updates, &mut report, &mut blocked_until)
                 }
                 Command::RefreshPet => match client.pet() {
                     Ok(pet) => {
@@ -401,6 +426,135 @@ fn run_worker(
                 },
             }
         }
+    }
+}
+
+/// The worker's side of the pets: which chats exist, the cursor of each and the faces already downloaded.
+#[derive(Default)]
+struct ChatReader {
+    /// The `after` and `epoch` of the last read of each chat. Each pet has its own, since one is a position in that chat.
+    cursors: HashMap<ChatKey, (i64, String)>,
+    routing: ChatRouting,
+    /// The pets the host lists, whatever their chat answered.
+    records: Vec<PetRecord>,
+    /// Pets whose chat the host does not serve (`unavailable`), left out until the pets are read again.
+    unavailable: HashSet<String>,
+    /// The faces already cut, by the sha of the sheet.
+    sheets: HashMap<String, Arc<Sheet>>,
+}
+
+impl ChatReader {
+    fn refresh_all(
+        &mut self,
+        client: &Client,
+        updates: &Sender<Update>,
+        report: &mut impl FnMut(&Result<(), String>, &Sender<Update>),
+        blocked_until: &mut Option<Instant>,
+    ) {
+        for key in self.routing.keys() {
+            self.refresh(client, &key, updates, report, blocked_until);
+        }
+    }
+
+    fn refresh(
+        &mut self,
+        client: &Client,
+        key: &ChatKey,
+        updates: &Sender<Update>,
+        report: &mut impl FnMut(&Result<(), String>, &Sender<Update>),
+        blocked_until: &mut Option<Instant>,
+    ) {
+        let after = self.cursors.get(key).map(|(seq, epoch)| (*seq, epoch.as_str()));
+        match client.chat(after, key.as_deref()) {
+            Ok(snapshot) => {
+                if let (Some(seq), Some(epoch)) = (snapshot.seq, snapshot.epoch.clone()) {
+                    self.cursors.insert(key.clone(), (seq, epoch));
+                }
+                let _ = updates.send(Update::Chat { agent: key.clone(), snapshot });
+                report(&Ok(()), updates);
+            }
+            Err(e) if e.is_unauthorized() => {
+                let _ = updates.send(Update::Unpaired);
+            }
+            Err(e) if e.is_rate_limited() => limit(&e, updates, blocked_until),
+            // A host that is not a Mac may not serve a pet's chat. That pet is not listed.
+            Err(e) if e.is_unavailable() && key.is_some() => {
+                if let Some(id) = key {
+                    self.unavailable.insert(id.clone());
+                }
+                // The chats to read changed, and a single pet left has its chat read now.
+                if self.publish(client, updates) {
+                    self.refresh_all(client, updates, report, blocked_until);
+                }
+            }
+            Err(e) => report(&Err(e.to_string()), updates),
+        }
+    }
+
+    /// Reads the pets of the host and the face of each one.
+    fn refresh_pets(
+        &mut self,
+        client: &Client,
+        updates: &Sender<Update>,
+        report: &mut impl FnMut(&Result<(), String>, &Sender<Update>),
+        blocked_until: &mut Option<Instant>,
+    ) {
+        match client.pet_records() {
+            Ok(records) => {
+                // A pet that came back is tried again.
+                if records != self.records {
+                    self.unavailable.clear();
+                }
+                self.records = records;
+                // New chats to read when the pets changed.
+                if self.publish(client, updates) {
+                    self.refresh_all(client, updates, report, blocked_until);
+                }
+            }
+            Err(e) if e.is_unauthorized() => {
+                let _ = updates.send(Update::Unpaired);
+            }
+            Err(e) if e.is_rate_limited() => limit(&e, updates, blocked_until),
+            // A host with no pet records has the one chat, which the single Chat row shows.
+            Err(_) => {}
+        }
+    }
+
+    /// Sends the pets that have a chat. True when the chats to read are not the ones read before.
+    fn publish(&mut self, client: &Client, updates: &Sender<Update>) -> bool {
+        let mut pets = sidebar_pets(&self.records);
+        pets.retain(|p| !self.unavailable.contains(&p.id));
+        let routing = ChatRouting::new(&pets);
+        let changed = routing != self.routing;
+        if changed {
+            // The keys of the chats changed, so every cursor is a position in another chat.
+            self.cursors.clear();
+        }
+        self.routing = routing;
+        let mut faces = Vec::new();
+        if self.routing.multi() {
+            if let Ok(assets) = client.asset_manifest() {
+                for pet in &pets {
+                    let Some(asset) = sheet_asset(pet.pet.as_deref(), &assets) else {
+                        continue;
+                    };
+                    if !self.sheets.contains_key(&asset.sha256) {
+                        let sheet = client
+                            .download_asset(&asset.sha256)
+                            .ok()
+                            .and_then(|bytes| Sheet::decode(&bytes).ok());
+                        if let Some(sheet) = sheet {
+                            self.sheets.insert(asset.sha256.clone(), Arc::new(sheet));
+                        }
+                    }
+                    if let Some(sheet) = self.sheets.get(&asset.sha256) {
+                        faces.push((pet.id.clone(), Arc::clone(sheet)));
+                    }
+                }
+            }
+        }
+        let _ = updates.send(Update::Pets { pets, faces });
+        changed
     }
 }
 
@@ -449,30 +603,6 @@ fn announce(
     }
 }
 
-fn refresh_chat(
-    client: &Client,
-    cursor: &mut Option<(i64, String)>,
-    updates: &Sender<Update>,
-    report: &mut impl FnMut(&Result<(), String>, &Sender<Update>),
-    blocked_until: &mut Option<Instant>,
-) {
-    let after = cursor.as_ref().map(|(seq, epoch)| (*seq, epoch.as_str()));
-    match client.chat(after) {
-        Ok(snapshot) => {
-            if let (Some(seq), Some(epoch)) = (snapshot.seq, snapshot.epoch.clone()) {
-                *cursor = Some((seq, epoch));
-            }
-            let _ = updates.send(Update::Chat(snapshot));
-            report(&Ok(()), updates);
-        }
-        Err(e) if e.is_unauthorized() => {
-            let _ = updates.send(Update::Unpaired);
-        }
-        Err(e) if e.is_rate_limited() => limit(&e, updates, blocked_until),
-        Err(e) => report(&Err(e.to_string()), updates),
-    }
-}
-
 /// Downloads the sheet the host names, once per content hash. `None` means keep the sheet the window already has.
 fn load_sheet(client: &Client, pet: &Pet, current: &mut Option<String>) -> Option<Arc<Sheet>> {
     let id = pet.sprite.as_deref()?;
@@ -494,5 +624,148 @@ fn load_sheet(client: &Client, pet: &Pet, current: &mut Option<String>) -> Optio
             eprintln!("ironpet: cannot read the pet sheet: {e}");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader, Read, Write};
+    use std::net::TcpListener;
+    use std::sync::Mutex;
+
+    /// A host with two pets whose chats answer, recording each request line with its body.
+    fn host(records: &'static str) -> (String, Arc<Mutex<Vec<String>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let log = seen.clone();
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(stream) = stream else { return };
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                let mut length = 0usize;
+                loop {
+                    let mut h = String::new();
+                    reader.read_line(&mut h).unwrap();
+                    if h.trim().is_empty() {
+                        break;
+                    }
+                    if let Some((k, v)) = h.split_once(':') {
+                        if k.eq_ignore_ascii_case("content-length") {
+                            length = v.trim().parse().unwrap_or(0);
+                        }
+                    }
+                }
+                let mut body = vec![0u8; length];
+                reader.read_exact(&mut body).unwrap();
+                let line = line.trim_end().to_string();
+                let answer = if line.starts_with("GET /v1/agent-records") {
+                    records.to_string()
+                } else if line.starts_with("GET /v1/chat/current") {
+                    r#"{"items":[],"running":false,"seq":1,"epoch":"e1"}"#.to_string()
+                } else if line.starts_with("POST /v1/chat/current/messages") {
+                    r#"{"outcome":"started"}"#.to_string()
+                } else {
+                    "{}".to_string()
+                };
+                log.lock().unwrap().push(format!("{line} {}", String::from_utf8_lossy(&body)));
+                let reply = format!(
+                    "HTTP/1.1 200 X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                    answer.len()
+                );
+                let mut out = stream;
+                let _ = out.write_all(reply.as_bytes());
+            }
+        });
+        (url, seen)
+    }
+
+    fn pairing(url: &str) -> Pairing {
+        Pairing {
+            base_url: url.to_string(),
+            token: "tok".into(),
+            device_id: "d1".into(),
+            node_id: None,
+            host_name: None,
+            fingerprint: None,
+        }
+    }
+
+    fn wait_for(seen: &Arc<Mutex<Vec<String>>>, needle: &str) -> bool {
+        for _ in 0..100 {
+            if seen.lock().unwrap().iter().any(|l| l.contains(needle)) {
+                return true;
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+        false
+    }
+
+    const TWO_PETS: &str = r#"{"agents":[{"id":"agent-1","number":1,"name":"Ghost","agentCli":"claude","enabled":true},{"id":"agent-2","number":2,"name":"Bunny","agentCli":"claude","enabled":true}]}"#;
+    const ONE_PET: &str = r#"{"agents":[{"id":"agent-1","number":1,"name":"Ghost","agentCli":"claude","enabled":true},{"id":"agent-2","number":2,"name":"Bunny","agentCli":"claude","enabled":false}]}"#;
+
+    #[test]
+    fn with_two_pets_every_chat_request_names_its_pet_and_a_send_to_bunny_carries_agent_id() {
+        let (url, seen) = host(TWO_PETS);
+        let backend = start(pairing(&url), Arc::new(|_| {}));
+        assert!(wait_for(&seen, "GET /v1/chat/current?agentId=agent-2"), "{:?}", seen.lock().unwrap());
+        assert!(wait_for(&seen, "GET /v1/chat/current?agentId=agent-1"), "{:?}", seen.lock().unwrap());
+        backend
+            .commands
+            .send(Command::Send { agent: Some("agent-2".into()), text: "hi bunny".into(), client_id: "c1".into(), upload_ids: vec![] })
+            .unwrap();
+        assert!(wait_for(&seen, "POST /v1/chat/current/messages?agentId=agent-2"), "{:?}", seen.lock().unwrap());
+        let lines = seen.lock().unwrap().clone();
+        let send = lines.iter().find(|l| l.starts_with("POST /v1/chat/current/messages")).unwrap();
+        assert!(send.contains(r#""agentId":"agent-2""#) && send.contains("hi bunny"), "{send}");
+        // Each pet's chat is read from its own cursor: the second read of Bunny's chat names Bunny's.
+        let reads: Vec<_> = lines.iter().filter(|l| l.contains("after=1&epoch=e1")).collect();
+        assert!(reads.iter().all(|l| l.contains("agentId=")), "{reads:?}");
+        // The updates name the pets and carry each chat with its pet.
+        let mut agents = Vec::new();
+        let mut pets = None;
+        while let Ok(update) = backend.updates.recv_timeout(Duration::from_millis(500)) {
+            match update {
+                Update::Chat { agent, .. } => agents.push(agent),
+                Update::Pets { pets: list, .. } => pets = Some(list.into_iter().map(|p| p.name).collect::<Vec<_>>()),
+                _ => {}
+            }
+        }
+        assert_eq!(pets, Some(vec!["Ghost".to_string(), "Bunny".to_string()]));
+        assert!(agents.contains(&Some("agent-2".to_string())) && agents.contains(&Some("agent-1".to_string())), "{agents:?}");
+        assert!(!agents.contains(&None) || agents.iter().filter(|a| a.is_none()).count() <= 1, "only the read before the pets were known");
+    }
+
+    #[test]
+    fn with_one_pet_no_chat_request_carries_agent_id() {
+        let (url, seen) = host(ONE_PET);
+        let backend = start(pairing(&url), Arc::new(|_| {}));
+        assert!(wait_for(&seen, "GET /v1/agent-records"));
+        backend
+            .commands
+            .send(Command::Send { agent: None, text: "hi".into(), client_id: "c1".into(), upload_ids: vec![] })
+            .unwrap();
+        assert!(wait_for(&seen, "POST /v1/chat/current/messages"));
+        thread::sleep(Duration::from_millis(300));
+        let lines = seen.lock().unwrap().clone();
+        let chat: Vec<_> = lines.iter().filter(|l| l.contains("/v1/chat/")).collect();
+        assert!(!chat.is_empty());
+        assert!(chat.iter().all(|l| !l.contains("agentId")), "{chat:?}");
+    }
+
+    #[test]
+    fn a_read_of_every_chat_covers_the_reads_of_single_pets_and_equal_events_collapse() {
+        let kept = coalesce(vec![
+            Command::RefreshChatOf(Some("agent-2".into())),
+            Command::RefreshChatOf(Some("agent-2".into())),
+            Command::RefreshChatOf(None),
+            Command::RefreshChatOf(Some("agent-2".into())),
+        ]);
+        assert_eq!(kept.len(), 2);
+        let kept = coalesce(vec![Command::RefreshChatOf(Some("agent-2".into())), Command::RefreshChat, Command::RefreshPets, Command::RefreshPets]);
+        assert!(matches!(kept.as_slice(), [Command::RefreshChat, Command::RefreshPets]));
     }
 }

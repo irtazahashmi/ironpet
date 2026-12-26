@@ -7,7 +7,9 @@ use gpui::{
 };
 use ironpet_shell_core::browse::Kind;
 use ironpet_shell_core::background::Chrome;
+use ironpet_shell_core::atlas::{AtlasRow, CELL_HEIGHT, CELL_WIDTH};
 use ironpet_shell_core::nav::{Nav, NavItem, Screen};
+use ironpet_shell_core::pet_chats::{PetRow, RowState};
 use ironpet_shell_core::notify::Target;
 use ironpet_shell_core::theme::Mode;
 
@@ -29,6 +31,8 @@ use crate::ui;
 
 pub const EXPANDED_WIDTH: f32 = 160.0;
 pub const COLLAPSED_WIDTH: f32 = 78.0;
+/// The element ids of the pet rows start here, clear of the fixed items and the dashboards.
+const PET_ROW_BASE: usize = 1000;
 
 /// The screens the content area switches between.
 pub struct Screens {
@@ -141,7 +145,11 @@ impl MainView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        cx.observe(&state, |_, _, cx| cx.notify()).detach();
+        cx.observe(&state, |this, _, cx| {
+            this.sync_pets(cx);
+            cx.notify();
+        })
+        .detach();
         // A change of the system appearance redraws the window in the other palette.
         cx.observe_window_appearance(window, |_, _, cx| cx.notify())
             .detach();
@@ -214,7 +222,7 @@ impl MainView {
         let notification_links = cx.subscribe_in(&screens.notifications, window, |this, _, event: &crate::browse_view::OpenSection, window, cx| {
             this.select(event.0, window, cx);
         });
-        let view = Self {
+        let mut view = Self {
             state,
             nav,
             screens,
@@ -234,7 +242,42 @@ impl MainView {
         };
         // Each screen takes the focus when it is built. The one on show must have it.
         view.focus_screen(window, cx);
+        view.sync_pets(cx);
+        view.watch_chat(cx);
         view
+    }
+
+    /// The pets changed. The nav picks the first pet when its own is gone, and the chats follow the nav.
+    fn sync_pets(&mut self, cx: &mut Context<Self>) {
+        let pets = self.state.read(cx).pets.pets().to_vec();
+        self.nav.sync_pets(&pets);
+        self.push_pet(cx);
+    }
+
+    /// Tells the chats which pet the nav shows. Nothing is sent when they agree, so the state's own change does not come back here.
+    fn push_pet(&self, cx: &mut Context<Self>) {
+        let Some(id) = self.nav.pet().map(str::to_string) else {
+            return;
+        };
+        if self.state.read(cx).pets.selected() != Some(id.as_str()) {
+            self.state.update(cx, |state, cx| {
+                state.pets.select(&id);
+                cx.notify();
+            });
+        }
+    }
+
+    /// Whether the chat is on screen decides if a reply that ends is seen.
+    fn watch_chat(&self, cx: &mut Context<Self>) {
+        let watching = self.nav.screen() == Screen::Chat;
+        self.state.update(cx, |state, _| state.pets.set_watching(watching));
+    }
+
+    /// Shows one pet's chat in this window.
+    fn select_pet(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.nav.select_pet(id);
+        self.push_pet(cx);
+        self.select(NavItem::Chat, window, cx);
     }
 
     #[cfg(test)]
@@ -282,6 +325,7 @@ impl MainView {
                 view.update(cx, |v, cx| v.reload(cx));
             }
         }
+        self.watch_chat(cx);
         self.focus_screen(window, cx);
         cx.notify();
     }
@@ -384,6 +428,68 @@ impl MainView {
             })
     }
 
+    /// The row of one pet where Chat is: its face, its name and, on the right, whether it is answering or needs the person.
+    fn pet_row(&self, row: &PetRow, ix: usize, cx: &mut Context<Self>) -> impl IntoElement {
+        let p = ui::palette();
+        let collapsed = self.nav.collapsed();
+        let state = self.state.read(cx);
+        let selected = self.nav.selected() == NavItem::Chat && self.nav.pet() == Some(row.id.as_str()) && self.nav.screen() != Screen::Onboarding;
+        let status = state.pets.row_state(&row.id);
+        let face = state
+            .faces
+            .get(&row.id)
+            .and_then(|sheet| sheet.frames(&AtlasRow::idle()))
+            .and_then(|frames| frames.first().cloned());
+        let light = ui::mode() == Mode::Light;
+        let fill = if !selected {
+            gpui::rgba(0x00000000)
+        } else if collapsed {
+            gpui::rgba((p.accent << 8) | 0x40)
+        } else if light {
+            gpui::rgba(0x00000018)
+        } else {
+            gpui::rgba(0xffffff26)
+        };
+        let size = if collapsed { 24.0 } else { 16.0 };
+        let id = row.id.clone();
+        let name = gpui::SharedString::from(row.name.clone());
+        let face = match face {
+            Some(frame) => gpui::img(frame).h(px(size)).w(px(size * CELL_WIDTH as f32 / CELL_HEIGHT as f32)).flex_none().into_any_element(),
+            None => svg().path("icons/paw.svg").size(px(size)).flex_none().text_color(rgb(p.text)).into_any_element(),
+        };
+        let dots = || {
+            div().flex_none().flex().items_center().gap(px(2.0)).children((0..3).map(|_| div().size(px(3.0)).rounded_full().bg(rgb(p.muted))))
+        };
+        div()
+            .id(("nav", ix))
+            .relative()
+            .flex()
+            .items_center()
+            .gap_2()
+            .h(px(28.0))
+            .px_2p5()
+            .rounded_md()
+            .bg(fill)
+            .text_color(rgb(p.text))
+            .cursor_pointer()
+            .when(collapsed, |row| row.justify_center().px_0().mx_auto().size(px(40.0)))
+            .when(!selected, |row| row.hover(|s| s.bg(rgb(p.hover_bg))))
+            .tooltip(ui::tooltip(name.clone()))
+            .on_click(cx.listener(move |this, _, window, cx| this.select_pet(&id, window, cx)))
+            .child(face)
+            .when(!collapsed, |r| {
+                r.child(div().flex_1().min_w_0().overflow_hidden().whitespace_nowrap().text_ellipsis().text_size(px(13.0)).child(name))
+                    .when(status == RowState::Working, |r| r.child(dots()))
+                    .when(status == RowState::Attention, |r| r.child(div().flex_none().size(px(8.0)).rounded_full().bg(rgb(p.accent))))
+            })
+            .when(collapsed, |r| {
+                r.when(status == RowState::Attention, |r| {
+                    r.child(div().absolute().top(px(2.0)).right(px(2.0)).size(px(8.0)).rounded_full().bg(rgb(p.accent)))
+                })
+                .when(status == RowState::Working, |r| r.child(div().absolute().bottom(px(2.0)).right(px(4.0)).child(dots())))
+            })
+    }
+
     /// Opens one dashboard, as the Mac's sidebar item for it does.
     fn select_dashboard(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.select(NavItem::Dashboards, window, cx);
@@ -483,8 +589,16 @@ impl MainView {
             .gap_1();
         let journal = self.state.read(cx).chrome.journal_on;
         let list = NavItem::items(journal);
+        // With two or more pets on, each pet has a row where Chat is.
+        let pet_rows = self.state.read(cx).pets.rows();
         for (ix, item) in list.iter().enumerate() {
-            items = items.child(self.item_row(*item, ix, cx));
+            if *item == NavItem::Chat && !pet_rows.is_empty() {
+                for (n, row) in pet_rows.iter().enumerate() {
+                    items = items.child(self.pet_row(row, PET_ROW_BASE + n, cx));
+                }
+            } else {
+                items = items.child(self.item_row(*item, ix, cx));
+            }
         }
         // Each dashboard has its own item after the fixed ones.
         let dashboards = self.screens.dashboards.read(cx).sidebar_items();

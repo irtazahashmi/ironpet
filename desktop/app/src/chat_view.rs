@@ -137,6 +137,8 @@ pub struct ChatView {
     popover: Option<OptionsModel>,
     /// The microphone, the spoken replies and their sockets.
     voice: voice::VoiceState,
+    /// The pet whose draft and files the composer holds. A change of the selected pet saves them in that pet's slot and loads the other's.
+    shown: Option<String>,
 }
 
 impl EventEmitter<OpenSettings> for ChatView {}
@@ -144,6 +146,7 @@ impl EventEmitter<OpenSettings> for ChatView {}
 impl ChatView {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe(&state, |this, _, cx| {
+            this.sync_pet(cx);
             this.voice_chat_changed(cx);
             this.take_voice_presses(cx);
             cx.notify();
@@ -167,10 +170,40 @@ impl ChatView {
             attach_error: None,
             popover: None,
             voice: voice::VoiceState::new(),
+            shown: None,
         };
+        view.sync_pet(cx);
         view.load_voice_settings(cx);
         view.take_voice_presses(cx);
         view
+    }
+
+    /// Keeps each pet's half-written message and files with that pet: the selected pet changed, so the composer's draft goes to the
+    /// pet it was for and the new pet's own comes back.
+    fn sync_pet(&mut self, cx: &mut Context<Self>) {
+        let now = self.state.read(cx).pets.selected().map(str::to_string);
+        if now == self.shown {
+            return;
+        }
+        let before = std::mem::replace(&mut self.shown, now.clone());
+        let (Some(before), Some(now)) = (before, now) else {
+            // The first pet is known: the composer's text was for it.
+            return;
+        };
+        let draft = self.input.read(cx).text().to_string();
+        let files = std::mem::take(&mut self.attachments);
+        self.attach_error = None;
+        let incoming = self.state.update(cx, |state, _| {
+            let key = state.pets.routing().key(Some(&before));
+            let slot = state.pets.slot(&key);
+            slot.draft = draft;
+            slot.attachments = files;
+            let key = state.pets.routing().key(Some(&now));
+            let slot = state.pets.slot(&key);
+            (std::mem::take(&mut slot.draft), std::mem::take(&mut slot.attachments))
+        });
+        self.input.update(cx, |input, cx| input.restore(&incoming.0, cx));
+        self.attachments = incoming.1;
     }
 
     /// A view with two files attached and a third uploading, for previews.
@@ -287,13 +320,24 @@ impl ChatView {
             }
         };
         self.attach_error = None;
+        // The pet whose composer holds the chip. The upload may end after the person moved to another pet.
+        let owner = self.shown.clone();
         self.on_host(
             cx,
             move |client| {
                 let bytes = std::fs::read(&path).map_err(|e| format!("cannot read the file: {e}"))?;
                 client.upload(&name, &bytes).map_err(|e| host_message(&e))
             },
-            move |this, result, _| this.attachments.finished(key, result),
+            move |this, result, cx| {
+                if this.shown == owner {
+                    this.attachments.finished(key, result);
+                } else if let Some(owner) = owner {
+                    this.state.update(cx, |state, _| {
+                        let slot_key = state.pets.routing().key(Some(&owner));
+                        state.pets.slot(&slot_key).attachments.finished(key, result);
+                    });
+                }
+            },
         );
     }
 
@@ -684,7 +728,7 @@ impl Render for ChatView {
         let p = ui::palette();
         let (rows, approvals, title, status, runtime_card) = {
             let state = self.state.read(cx);
-            let chat = &state.chat;
+            let chat = state.chat();
             let mut rows = transcript::rows(chat.items(), self.offset());
             for (n, pending) in chat.pending().iter().enumerate() {
                 rows.push(Row::User {
@@ -694,9 +738,7 @@ impl Render for ChatView {
                 });
             }
             let title = state
-                .pet
-                .as_ref()
-                .map(|pet| pet.name.clone())
+                .chat_title()
                 .or_else(|| chat.agent_name().map(str::to_string))
                 .unwrap_or_else(|| "ironpet".into());
             let status: SharedString = if let Some(error) = self.attach_error.clone() {

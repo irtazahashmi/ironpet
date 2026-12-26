@@ -31,6 +31,7 @@ pub mod onboarding_agent;
 pub mod onboarding_shell;
 pub mod onboarding_steps;
 pub mod pages;
+pub mod pet_chats;
 pub mod pet_records;
 pub mod pairing;
 pub mod permissions;

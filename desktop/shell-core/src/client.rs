@@ -34,6 +34,11 @@ impl ClientError {
         matches!(self, Self::Api { status: 429, .. })
     }
 
+    /// 503 `unavailable`: the part of the host that serves the call is off, such as the chat of a pet that is not running.
+    pub fn is_unavailable(&self) -> bool {
+        matches!(self, Self::Api { code, .. } if code == "unavailable")
+    }
+
     /// How long to wait before the next request after a 429. At least one second, at most `MAX_RETRY_AFTER`.
     pub fn retry_after(&self) -> Option<Duration> {
         match self {
@@ -720,13 +725,14 @@ impl Client {
 
     // Chat
 
-    /// The chat the host has open. With a cursor from an earlier read, only the messages that changed since.
-    pub fn chat(&self, after: Option<(i64, &str)>) -> Result<ChatSnapshot, ClientError> {
+    /// The chat the host has open. With a cursor from an earlier read, only the messages that changed since. `agent` names a pet's
+    /// chat with `agentId`, and `None` asks for agent 1's as before.
+    pub fn chat(&self, after: Option<(i64, &str)>, agent: Option<&str>) -> Result<ChatSnapshot, ClientError> {
         let path = match after {
             Some((seq, epoch)) => format!("/v1/chat/current?after={seq}&epoch={epoch}"),
             None => "/v1/chat/current".to_string(),
         };
-        self.get(&path)
+        self.get(&with_agent(path, agent))
     }
 
     /// The agent the chat uses and the agents the host found installed, read from the chat the host has open.
@@ -761,16 +767,18 @@ impl Client {
         text: &str,
         client_id: &str,
         upload_ids: &[String],
+        agent: Option<&str>,
     ) -> Result<SendResult, ClientError> {
-        self.post(
-            "/v1/chat/current/messages",
-            crate::chat::Outgoing {
-                client_id: client_id.to_string(),
-                text: text.to_string(),
-                upload_ids: upload_ids.to_vec(),
-            }
-            .body(),
-        )
+        let mut body = crate::chat::Outgoing {
+            client_id: client_id.to_string(),
+            text: text.to_string(),
+            upload_ids: upload_ids.to_vec(),
+        }
+        .body();
+        if let Some(agent) = agent {
+            body["agentId"] = json!(agent);
+        }
+        self.post(&with_agent("/v1/chat/current/messages".to_string(), agent), body)
     }
 
     /// `POST /v1/uploads`: one file as the raw body, up to 20 MiB. The answer's id goes into `send_message`.
@@ -800,16 +808,21 @@ impl Client {
     }
 
     /// `POST /v1/chat/approvals/:id`: allows or denies a tool call that waits.
-    pub fn decide_approval(&self, id: &str, allow: bool) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>(
-            &format!("/v1/chat/approvals/{}", path_segment(id)),
-            json!({ "allow": allow }),
-        )
-        .map(|_| ())
+    pub fn decide_approval(&self, id: &str, allow: bool, agent: Option<&str>) -> Result<(), ClientError> {
+        let mut body = json!({ "allow": allow });
+        if let Some(agent) = agent {
+            body["agentId"] = json!(agent);
+        }
+        self.post::<serde_json::Value>(&with_agent(format!("/v1/chat/approvals/{}", path_segment(id)), agent), body)
+            .map(|_| ())
     }
 
-    pub fn stop_chat(&self) -> Result<(), ClientError> {
-        self.post::<serde_json::Value>("/v1/chat/current/stop", json!({}))
+    pub fn stop_chat(&self, agent: Option<&str>) -> Result<(), ClientError> {
+        let body = match agent {
+            Some(agent) => json!({ "agentId": agent }),
+            None => json!({}),
+        };
+        self.post::<serde_json::Value>(&with_agent("/v1/chat/current/stop".to_string(), agent), body)
             .map(|_| ())
     }
 
@@ -1161,6 +1174,14 @@ pub fn host_message(error: &ClientError) -> String {
     }
 }
 
+/// Adds `agentId` to a path's query when a pet's chat is meant.
+fn with_agent(path: String, agent: Option<&str>) -> String {
+    match agent {
+        Some(id) => format!("{path}{}agentId={}", if path.contains('?') { '&' } else { '?' }, path_segment(id)),
+        None => path,
+    }
+}
+
 /// An id as one path segment. Host ids are plain, so this only guards a segment from `/`, `?` and `#`.
 pub(crate) fn path_segment(id: &str) -> String {
     let mut out = String::with_capacity(id.len());
@@ -1312,7 +1333,7 @@ mod tests {
     fn calls_carry_the_bearer_token() {
         let fake = serve(vec![(200, r#"{"outcome":"started","item_id":"i1"}"#)]);
         let client = Client::new(&fake.url, Some("tok".into()));
-        let result = client.send_message("hi", "c1", &[]).unwrap();
+        let result = client.send_message("hi", "c1", &[], None).unwrap();
         assert_eq!(result.outcome, "started");
         let seen = fake.seen.lock().unwrap();
         assert_eq!(seen[0].line, "POST /v1/chat/current/messages HTTP/1.1");
@@ -1380,7 +1401,7 @@ mod tests {
             (200, r#"{"accepted":true}"#),
         ]);
         let client = Client::new(&fake.url, Some("t".into()));
-        let snapshot = client.chat(None).unwrap();
+        let snapshot = client.chat(None, None).unwrap();
         let offer = snapshot.runtime.unwrap();
         assert_eq!(offer.button(), "Install Node.js");
         assert!(offer.prompt().starts_with("No Node 22 or newer was found"));
@@ -1409,12 +1430,37 @@ mod tests {
     fn chat_cursor_goes_in_the_query() {
         let fake = serve(vec![(200, r#"{"items":[],"running":false}"#)]);
         Client::new(&fake.url, Some("t".into()))
-            .chat(Some((7, "e1")))
+            .chat(Some((7, "e1")), None)
             .unwrap();
         assert_eq!(
             fake.seen.lock().unwrap()[0].line,
             "GET /v1/chat/current?after=7&epoch=e1 HTTP/1.1"
         );
+    }
+
+    #[test]
+    fn a_pets_chat_calls_carry_agent_id_and_the_first_pets_do_not() {
+        let fake = serve(vec![
+            (200, r#"{"items":[],"running":false}"#),
+            (200, r#"{"items":[],"running":false}"#),
+            (200, r#"{"outcome":"started"}"#),
+            (200, "{}"),
+            (200, "{}"),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.chat(None, Some("agent-2")).unwrap();
+        client.chat(Some((7, "e1")), Some("agent-2")).unwrap();
+        client.send_message("hi", "c1", &[], Some("agent-2")).unwrap();
+        client.stop_chat(Some("agent-2")).unwrap();
+        client.decide_approval("a1", true, Some("agent-2")).unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "GET /v1/chat/current?agentId=agent-2 HTTP/1.1");
+        assert_eq!(seen[1].line, "GET /v1/chat/current?after=7&epoch=e1&agentId=agent-2 HTTP/1.1");
+        assert_eq!(seen[2].line, "POST /v1/chat/current/messages?agentId=agent-2 HTTP/1.1");
+        let body: serde_json::Value = serde_json::from_str(&seen[2].body).unwrap();
+        assert_eq!(body["agentId"], "agent-2");
+        assert_eq!(seen[3].line, "POST /v1/chat/current/stop?agentId=agent-2 HTTP/1.1");
+        assert_eq!(seen[4].line, "POST /v1/chat/approvals/a1?agentId=agent-2 HTTP/1.1");
     }
 
     #[test]
@@ -1521,7 +1567,7 @@ mod tests {
         let client = Client::new(&fake.url, Some("t".into()));
         let id = client.upload("my notes.txt", b"hello").unwrap();
         assert_eq!(id, "up-1");
-        client.send_message("read it", "c1", &[id]).unwrap();
+        client.send_message("read it", "c1", &[id], None).unwrap();
         assert!(client.chat_state().unwrap().get("agent").is_some());
         client.patch_chat_options(&json!({"model": null})).unwrap();
         let seen = fake.seen.lock().unwrap();
