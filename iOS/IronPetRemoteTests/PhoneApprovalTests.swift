@@ -156,13 +156,48 @@ final class PhoneApprovalTests: XCTestCase {
         agent.approvalPolicy.mode = .dontAsk
         XCTAssertTrue(agent.approvals.policy === agent.approvalPolicy)
         // `makeTools` is the one place the chat, voice mode and the Action button build their tools.
-        let run = try XCTUnwrap(agent.makeTools().first { $0.name == "composio_run" })
+        let run = try XCTUnwrap(agent.makeTools().first { $0.name == "apps_call" })
         do {
-            _ = try await run.run(["tools": [["tool_slug": "GMAIL_SEND_EMAIL", "arguments": [:]]]])
+            _ = try await run.run(["tool": "composio/GMAIL_SEND_EMAIL", "arguments": [String: Any]()])
         } catch {
             XCTAssertFalse((error as? AgentError)?.message.contains("declined") ?? false, "no card was asked; the call failed on the network")
         }
         XCTAssertNil(agent.approvals.pending)
+    }
+
+    /// S4: an action the user told the phone to remember runs through apps_call without a card.
+    func testARememberedActionRunsThroughAppsCallWithoutACard() async throws {
+        let policy = PhoneApprovalPolicy(defaults: defaults)
+        policy.allow([PhoneAllowedTool(kind: .composio, name: "GMAIL_SEND_EMAIL")])
+        let center = center(policy)
+        struct Calls: ComposioCalling {
+            func call(_ tool: String, _ arguments: [String: Any]) async throws -> String { tool == "COMPOSIO_MULTI_EXECUTE_TOOL" ? "sent" : #"{"data":{"tool_schemas":{}}}"# }
+        }
+        let call = try XCTUnwrap(ComposioTools.all(Calls(), approver: center).first { $0.name == "apps_call" })
+        let answer = try await call.run(["tool": "composio/GMAIL_SEND_EMAIL", "arguments": [String: Any]()])
+        XCTAssertEqual(answer, "sent")
+        XCTAssertNil(center.pending)
+    }
+
+    /// The app tools exist only while Composio is signed in, and the chat labels them by their new names.
+    func testTheAppToolsExistOnlyWhileSignedInAndHaveLabels() throws {
+        let name = "approval-tools-\(UUID().uuidString)"
+        let suite = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { suite.removePersistentDomain(forName: name) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let agent = StandaloneAgentModel(keys: MemoryAgentKeyStore(), composio: PhoneComposioModel(store: MemoryApprovalComposioStore(), transport: { _ in throw URLError(.notConnectedToInternet) }),
+                                         settings: StandaloneSettings(defaults: suite), directory: directory)
+        let appTools: Set<String> = ["apps_search", "apps_describe", "apps_call"]
+        XCTAssertTrue(Set(agent.makeTools().map(\.name)).isDisjoint(with: appTools.union(["composio_search", "composio_run"])))
+        agent.composio.saveAPIKey("ck_test")
+        let names = agent.makeTools().map(\.name)
+        XCTAssertTrue(appTools.isSubset(of: Set(names)))
+        XCTAssertFalse(names.contains("composio_search") || names.contains("composio_run"))
+        XCTAssertEqual(PhoneChatMessage.toolLabel("apps_search"), "Looking for an app action")
+        XCTAssertEqual(PhoneChatMessage.toolLabel("apps_describe"), "Reading an app action")
+        XCTAssertEqual(PhoneChatMessage.toolLabel("apps_call"), "Using your apps")
+        XCTAssertEqual(PhoneChatMessage.toolLabel("composio_run"), "Working", "the old name has no label")
     }
 
     /// S8
