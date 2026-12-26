@@ -8,6 +8,7 @@ use ironpet_shell_core::automations::{AutomationCommand, AutomationsModel};
 use ironpet_shell_core::background::Chrome;
 use ironpet_shell_core::nav::Badges;
 use ironpet_shell_core::chat::{new_client_id, Attached, ChatModel};
+use ironpet_shell_core::pet_chats::PetChats;
 use ironpet_shell_core::client::Client;
 use ironpet_shell_core::desktop_settings::SettingsStore;
 use ironpet_shell_core::models::Pet;
@@ -26,7 +27,10 @@ pub struct Setup {
 }
 
 pub struct AppState {
-    pub chat: ChatModel,
+    /// The chat, draft and attachments of each pet, and which pet the chat view draws.
+    pub pets: PetChats,
+    /// The face of each pet that has a row, by the pet's id.
+    pub faces: std::collections::HashMap<String, Arc<Sheet>>,
     pub tasks: TasksModel,
     pub automations: AutomationsModel,
     pub pet: Option<Pet>,
@@ -57,7 +61,8 @@ pub struct AppState {
 impl AppState {
     pub fn new(commands: Sender<Command>) -> Self {
         Self {
-            chat: ChatModel::new(),
+            pets: PetChats::new(),
+            faces: std::collections::HashMap::new(),
             tasks: TasksModel::new(),
             automations: AutomationsModel::new(),
             pet: None,
@@ -88,12 +93,16 @@ impl AppState {
                     self.sheet = sheet;
                 }
             }
-            Update::Chat(snapshot) => {
+            Update::Chat { agent, snapshot } => {
                 self.throttled_for = None;
-                self.chat.apply_snapshot(snapshot)
+                self.pets.apply_snapshot(&agent, snapshot)
             }
-            Update::SendDone { client_id, result } => {
-                self.chat.send_finished(&client_id, result);
+            Update::Pets { pets, faces } => {
+                self.pets.set_pets(pets);
+                self.faces = faces.into_iter().collect();
+            }
+            Update::SendDone { agent, client_id, result } => {
+                self.pets.slot(&agent).chat.send_finished(&client_id, result);
             }
             Update::Connection { online, detail } => {
                 self.online = online;
@@ -109,10 +118,12 @@ impl AppState {
 
     /// Sends the text with the files the host already holds. False when there is nothing to send, so the window keeps the draft.
     pub fn send(&mut self, text: &str, files: Vec<Attached>, cx: &mut Context<Self>) -> bool {
-        let Some(outgoing) = self.chat.begin_send_with(text, new_client_id(), files) else {
+        let agent = self.pets.selected_agent();
+        let Some(outgoing) = self.pets.slot(&agent).chat.begin_send_with(text, new_client_id(), files) else {
             return false;
         };
         let _ = self.commands.send(Command::Send {
+            agent,
             text: outgoing.text,
             client_id: outgoing.client_id,
             upload_ids: outgoing.upload_ids,
@@ -123,8 +134,10 @@ impl AppState {
 
     #[allow(dead_code)]
     pub fn retry(&mut self, client_id: &str, cx: &mut Context<Self>) {
-        if let Some(outgoing) = self.chat.retry(client_id) {
+        let agent = self.pets.selected_agent();
+        if let Some(outgoing) = self.pets.slot(&agent).chat.retry(client_id) {
             let _ = self.commands.send(Command::Send {
+                agent,
                 text: outgoing.text,
                 client_id: outgoing.client_id,
                 upload_ids: outgoing.upload_ids,
@@ -169,13 +182,35 @@ impl AppState {
     /// Allow or Deny on a tool call that waits.
     pub fn decide(&self, id: &str, allow: bool) {
         let _ = self.commands.send(Command::Decide {
+            agent: self.pets.selected_agent(),
             id: id.to_string(),
             allow,
         });
     }
 
     pub fn stop(&self) {
-        let _ = self.commands.send(Command::Stop);
+        let _ = self.commands.send(Command::Stop {
+            agent: self.pets.selected_agent(),
+        });
+    }
+
+    /// The chat the chat view draws: the selected pet's.
+    pub fn chat(&self) -> &ChatModel {
+        self.pets.selected_chat()
+    }
+
+    /// The name in the chat header: the selected pet's own with several pets, the one pet's otherwise.
+    pub fn chat_title(&self) -> Option<String> {
+        if self.pets.rows().is_empty() {
+            self.pet.as_ref().map(|p| p.name.clone())
+        } else {
+            self.pets.selected_name().map(str::to_string)
+        }
+    }
+
+    /// The pets of the host again, after Settings changed one.
+    pub fn refresh_pets(&self) {
+        let _ = self.commands.send(Command::RefreshPets);
     }
 
     /// Adds a task from the typed draft. False when the draft is blank, so the window keeps it.
@@ -285,12 +320,14 @@ mod tests {
             Command::RefreshChat,
             Command::RefreshPet,
             Command::Send {
+                agent: None,
                 text: "a".into(),
                 client_id: "1".into(),
                 upload_ids: vec![],
             },
             Command::RefreshChat,
             Command::Send {
+                agent: None,
                 text: "b".into(),
                 client_id: "2".into(),
                 upload_ids: vec![],

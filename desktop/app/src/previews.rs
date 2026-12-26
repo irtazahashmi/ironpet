@@ -342,6 +342,7 @@ fn chat_snapshot(case: ChatCase) -> ChatSnapshot {
             name: "Ghost".into(),
         }),
         approvals,
+        forms: vec![],
     }
 }
 
@@ -408,7 +409,7 @@ fn sample_state(
         // The log first: its outcome carries no list, and the list after it replaces the empty one.
         state.apply(Update::Automations(sample_log()), cx);
         state.apply(Update::Automations(lists.automations), cx);
-        state.apply(Update::Chat(chat_snapshot(case)), cx);
+        state.apply(Update::Chat { agent: None, snapshot: chat_snapshot(case) }, cx);
         state
     })
 }
@@ -1506,6 +1507,8 @@ enum PanelCase {
     ChatVoiceRecording,
     /// A host that has no voice, whose words show on the status line.
     ChatVoiceUnavailable,
+    /// Three pets on: the sidebar lists a row for each, one answering and one with an approval waiting.
+    PetRows,
     /// The Timeline with today's entry open.
     TimelineDay,
     /// The Timeline of a host whose journal is off.
@@ -1595,7 +1598,33 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 104] = [
+const SHOTS: [Shot; 106] = [
+    Shot {
+        name: "main-pets-sidebar",
+        item: NavItem::Chat,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::PetRows,
+    },
+    Shot {
+        name: "main-pets-rail",
+        item: NavItem::Chat,
+        collapsed: true,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::General,
+        pages: PagesCase::Standard,
+        panel: PanelCase::PetRows,
+    },
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -2650,6 +2679,37 @@ const SHOTS: [Shot; 104] = [
     },
 ];
 
+/// Three pets on, as the host lists them: Ghost, Bunny answering, and a pet with a long name that waits for an approval.
+fn apply_sample_pets(state: &mut AppState, cx: &mut gpui::Context<AppState>) {
+    let pets: Vec<ironpet_shell_core::pet_records::PetRecord> = [
+        ("agent-3", 3, "Captain Bartholomew Featherstone the Third"),
+        ("agent-1", 1, "Ghost"),
+        ("agent-2", 2, "Bunny"),
+    ]
+    .into_iter()
+    .map(|(id, number, name)| {
+        serde_json::from_value(serde_json::json!({"id": id, "number": number, "name": name, "agentCli": "claude", "enabled": true})).unwrap()
+    })
+    .collect();
+    let pets = ironpet_shell_core::pet_chats::sidebar_pets(&pets);
+    let sheet = Arc::new(sample_sheet());
+    let faces = pets.iter().map(|p| (p.id.clone(), sheet.clone())).collect();
+    state.apply(Update::Pets { pets, faces }, cx);
+    state.apply(Update::Chat { agent: Some("agent-1".into()), snapshot: chat_snapshot(ChatCase::Done) }, cx);
+    // Bunny is answering with no approval waiting, so its row shows the working dots.
+    let mut answering = chat_snapshot(ChatCase::Streaming);
+    answering.approvals.clear();
+    answering.running = true;
+    state.apply(Update::Chat { agent: Some("agent-2".into()), snapshot: answering }, cx);
+    let mut waiting = chat_snapshot(ChatCase::Done);
+    waiting.approvals = vec![ironpet_shell_core::models::Approval {
+        id: "a1".into(),
+        title: "Run a command".into(),
+        detail: "swift test".into(),
+    }];
+    state.apply(Update::Chat { agent: Some("agent-3".into()), snapshot: waiting }, cx);
+}
+
 fn open_shot(
     cx: &mut App,
     state: &gpui::Entity<AppState>,
@@ -2791,6 +2851,9 @@ fn open_shot(
         s.chrome.journal_on = journal_on;
         s.counts = ironpet_shell_core::nav::Badges { agents: 5, alerts: 3, inbox: 0, notifications: 1 };
     });
+    if matches!(shot.panel, PanelCase::PetRows) {
+        state.update(cx, |s, cx| apply_sample_pets(s, cx));
+    }
     let mut opts = if shot.onboarding_step.is_some() { options(900.0, 640.0, false) } else { options(780.0, 560.0, false) };
     opts.titlebar = None;
     let memory_page = match shot.panel {

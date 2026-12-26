@@ -129,6 +129,8 @@ impl NavItem {
 
 pub struct Nav {
     selected: NavItem,
+    /// The pet whose chat the Chat item shows: the first pet until the person picks another.
+    pet: Option<String>,
     collapsed: bool,
     onboarding: bool,
     store: Option<Arc<SettingsStore>>,
@@ -140,6 +142,7 @@ impl Nav {
         let saved = store.load();
         Self {
             selected: NavItem::Chat,
+            pet: None,
             collapsed: saved.sidebar_collapsed,
             onboarding: !saved.onboarding_done,
             store: Some(store),
@@ -150,6 +153,7 @@ impl Nav {
     pub fn in_memory(collapsed: bool, onboarding: bool) -> Self {
         Self {
             selected: NavItem::Chat,
+            pet: None,
             collapsed,
             onboarding,
             store: None,
@@ -162,6 +166,25 @@ impl Nav {
 
     pub fn collapsed(&self) -> bool {
         self.collapsed
+    }
+
+    /// The id of the pet the chat shows, once the host's pets are known.
+    pub fn pet(&self) -> Option<&str> {
+        self.pet.as_deref()
+    }
+
+    /// Shows one pet's chat in the same window.
+    pub fn select_pet(&mut self, id: &str) {
+        self.pet = Some(id.to_string());
+        self.select(NavItem::Chat);
+    }
+
+    /// A new list of the pets that are on, in number order. A selected pet that is missing from it, because it was turned off or
+    /// deleted, gives way to the first pet.
+    pub fn sync_pets(&mut self, pets: &[crate::pet_records::PetRecord]) {
+        if !self.pet.as_ref().is_some_and(|id| pets.iter().any(|p| &p.id == id)) {
+            self.pet = pets.first().map(|p| p.id.clone());
+        }
     }
 
     pub fn screen(&self) -> Screen {
@@ -241,6 +264,27 @@ mod tests {
             })
             .unwrap();
         store
+    }
+
+    fn pet(id: &str, number: i64) -> crate::pet_records::PetRecord {
+        serde_json::from_value(serde_json::json!({"id": id, "number": number, "name": id, "agentCli": "claude"})).unwrap()
+    }
+
+    #[test]
+    fn the_first_pet_is_selected_and_a_missing_one_gives_way_to_it() {
+        let mut nav = Nav::in_memory(false, false);
+        assert_eq!(nav.pet(), None);
+        nav.sync_pets(&[pet("a1", 1), pet("a2", 2)]);
+        assert_eq!(nav.pet(), Some("a1"));
+        nav.select(NavItem::Tasks);
+        nav.select_pet("a2");
+        assert_eq!((nav.pet(), nav.selected()), (Some("a2"), NavItem::Chat));
+        nav.sync_pets(&[pet("a1", 1), pet("a2", 2)]);
+        assert_eq!(nav.pet(), Some("a2"));
+        nav.sync_pets(&[pet("a1", 1)]);
+        assert_eq!(nav.pet(), Some("a1"));
+        nav.sync_pets(&[]);
+        assert_eq!(nav.pet(), None);
     }
 
     #[test]

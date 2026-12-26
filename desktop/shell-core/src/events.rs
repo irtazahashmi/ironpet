@@ -26,6 +26,8 @@ pub enum Event {
         seq: i64,
         kind: String,
         id: Option<String>,
+        /// The agent a `chat.*` event is about. Left out for agent 1.
+        agent_id: Option<String>,
     },
     /// Any other frame, such as `chat.ack`. The shell ignores it.
     Other,
@@ -37,6 +39,8 @@ struct Frame {
     seq: Option<i64>,
     epoch: Option<String>,
     id: Option<String>,
+    #[serde(rename = "agentId")]
+    agent_id: Option<String>,
     #[serde(default)]
     capabilities: Vec<String>,
 }
@@ -58,6 +62,7 @@ pub fn parse_frame(text: &str) -> Option<Event> {
             seq,
             kind,
             id: frame.id,
+            agent_id: frame.agent_id,
         },
         _ => Event::Other,
     })
@@ -178,7 +183,17 @@ mod tests {
             Some(Event::Changed {
                 seq: 13,
                 kind: "chat.item".into(),
-                id: Some("7C0D".into())
+                id: Some("7C0D".into()),
+                agent_id: None,
+            })
+        );
+        assert_eq!(
+            parse_frame(r#"{"seq":14,"kind":"chat.state","agentId":"agent-2"}"#),
+            Some(Event::Changed {
+                seq: 14,
+                kind: "chat.state".into(),
+                id: None,
+                agent_id: Some("agent-2".into()),
             })
         );
         assert_eq!(
@@ -245,7 +260,8 @@ mod tests {
             Some(Event::Changed {
                 seq: 2,
                 kind: "chat.item".into(),
-                id: Some("m1".into())
+                id: Some("m1".into()),
+                agent_id: None,
             })
         );
         assert!(matches!(stream.next(t), Err(EventError::Closed)));

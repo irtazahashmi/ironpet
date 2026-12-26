@@ -281,7 +281,7 @@ impl ChatView {
                 );
             }
         }
-        if !self.voice.reading() && !self.state.read(cx).chat.running() {
+        if !self.voice.reading() && !self.state.read(cx).chat().running() {
             if let Some(line) = self.voice.conversation.as_mut().and_then(|c| c.to_say.pop_front()) {
                 let actions = self.voice.speech.speak(&line);
                 self.run_speech(actions, cx);
@@ -293,7 +293,7 @@ impl ChatView {
     fn conversation_tick(&mut self, cx: &mut Context<Self>) {
         self.job_updates_tick(cx);
         let Some(since) = self.voice.conversation.as_ref().and_then(|c| c.waiting_since) else { return };
-        let busy = self.state.read(cx).chat.running() || self.voice.reading() || self.voice.dictation.busy();
+        let busy = self.state.read(cx).chat().running() || self.voice.reading() || self.voice.dictation.busy();
         if !busy && since.elapsed() > Duration::from_millis(800) {
             self.listen(cx);
         }
@@ -348,7 +348,7 @@ impl ChatView {
         if dictated {
             self.voice.replies.dictated();
         }
-        let items = self.state.read(cx).chat.items().to_vec();
+        let items = self.state.read(cx).chat().items().to_vec();
         self.voice.replies.sent(&items);
     }
 
@@ -356,7 +356,7 @@ impl ChatView {
     pub(super) fn voice_chat_changed(&mut self, cx: &mut Context<Self>) {
         let reply = {
             let state = self.state.read(cx);
-            self.voice.replies.reply(state.chat.items(), state.chat.running(), self.voice.settings.speech)
+            self.voice.replies.reply(state.chat().items(), state.chat().running(), self.voice.settings.speech)
         };
         if let Some(item) = reply {
             let actions = self.voice.speech.speak(&item);
