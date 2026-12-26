@@ -4,14 +4,14 @@ import Foundation
 // nodes, so the phone draws it with native components and never runs the script. Keys are the snake_case ones `RemoteWire` writes.
 
 /// One element of a dashboard's view. `type` is one of `column`, `row`, `card`, `text`, `stat`, `list`, `item`, `table`,
-/// `chart`, `button`, `divider`, `markdown`, `web`, `terminal`, `textfield`, `search`, `securefield`, `sheet`, `image`, `progress`, `toggle`, `picker`, `datepicker`, `stepper`, `slider`. A client draws the types it knows and skips the rest, so a newer Mac can add one.
+/// `chart`, `button`, `divider`, `markdown`, `web`, `terminal`, `textfield`, `search`, `securefield`, `sheet`, `image`, `progress`, `toggle`, `picker`, `datepicker`, `stepper`, `slider`, `tabs`, `more`, `range`. A client draws the types it knows and skips the rest, so a newer Mac can add one.
 public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var type: String
     /// The identity of this node among its siblings, set by the script's `key` option. A client keeps a node's state with its key when siblings are inserted or removed before it. Nil means the position is the identity. An older client ignores the key.
     public var key: String?
-    /// The content of a `text`, the markdown source of a `markdown`, or the title of a `card`, `chart`, `item` or `sheet`.
+    /// The content of a `text`, the title of `tabs`, the label of a `range`, the markdown source of a `markdown`, or the title of a `card`, `chart`, `item` or `sheet`.
     public var text: String?
-    /// `title`, `heading`, `caption` or `code` for a `text`.
+    /// `title`, `heading`, `caption` or `code` for a `text`. `scroll` for a `row` that scrolls sideways at the natural width of its children.
     public var style: String?
     /// The label of a `stat` or a `button`.
     public var label: String?
@@ -27,7 +27,7 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     /// Table column headings.
     public var columns: [String]?
     public var rows: [[String]]?
-    /// The values of a `chart`, drawn in order, and the label under each one.
+    /// The values of a `chart`, drawn in order, and the label under each one. For a `range`: the low and high end of the filled part, with `min` and `max` the ends of the track and `text` its label.
     public var points: [Double]?
     public var labels: [String]?
     /// `line` or `bar`.
@@ -60,7 +60,7 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var actions: [DashboardItemAction]?
     /// The check circle of an `item`, drawn before its symbol and title as its own tap target. Nil means none. An older client ignores the key.
     public var check: DashboardItemCheck?
-    /// The choices of a `picker`. Its `style` is `menu` or `segmented`.
+    /// The choices of a `picker`. Its `style` is `menu` or `segmented`. The options of `tabs`, one child each.
     public var options: [String]?
     /// The limits of a `stepper` or `slider`, and the size of one step. Nil means no limit, or, for `step`, a continuous `slider`.
     /// The `value` of a `toggle` is `true` or `false`, of a `stepper` or `slider` a number, and of a `datepicker` an ISO date (`2026-12-24`).
@@ -72,7 +72,7 @@ public struct DashboardNode: Codable, Equatable, Hashable, Sendable {
     public var tooltip: DashboardNodeBox?
     /// One tooltip per `chart` point or `table` row, in order, with nil where an entry has none. An older client ignores the key.
     public var tooltips: [DashboardNode?]?
-    /// For a `textfield`: the number of lines it shows when empty, from 1 to 20. Nil is a one-line field. Return submits, Option-Return inserts a newline on the Mac.
+    /// For a `more`: how many children show before the "Show more" button. For a `textfield`: the number of lines it shows when empty, from 1 to 20. Nil is a one-line field. Return submits, Option-Return inserts a newline on the Mac.
     public var lines: Int?
     /// For a `sheet`: nodes pinned below the scrolling `children`, at the bottom right, usually buttons. Nil means no footer.
     public var footer: [DashboardNode]?

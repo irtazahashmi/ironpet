@@ -838,7 +838,7 @@ package enum DashboardRuntime {
             const __maxWidth = (o) => (o && typeof o.maxWidth === "number" && isFinite(o.maxWidth) && o.maxWidth > 0) ? o.maxWidth : undefined;
             const __alignSelf = (o) => (o && o.alignSelf === "center") ? "center" : undefined;
             globalThis.Column = (children, o) => ({ type: "column", tone: __str(o && o.tone), grow: __grow(o), maxWidth: __maxWidth(o), alignSelf: __alignSelf(o), children: __kids(children) });
-            globalThis.Row = (children, o) => ({ type: "row", grow: __grow(o), maxWidth: __maxWidth(o), alignSelf: __alignSelf(o), children: __kids(children) });
+            globalThis.Row = (children, o) => ({ type: "row", style: (o && o.scroll === true) ? "scroll" : undefined, grow: __grow(o), maxWidth: __maxWidth(o), alignSelf: __alignSelf(o), children: __kids(children) });
             globalThis.Card = (o) => ({ type: "card", grow: __grow(o), text: __str(o.title), caption: __str(o.caption), tone: __str(o.tone), badge: __str(o.badge), action: __action(o.onClick), children: __kids(o.children || []) });
             globalThis.Text = (text, o) => ({ type: "text", grow: __grow(o), text: String(text), style: __str(o && o.style), tone: __str(o && o.tone), tooltip: __tooltip(o && o.tooltip) });
             globalThis.Heading = (text) => ({ type: "text", text: String(text), style: "heading" });
@@ -912,11 +912,40 @@ package enum DashboardRuntime {
               const v = o && o.value !== undefined && o.value !== null ? Number(o.value) : NaN;
               return { type: "progress", grow: __grow(o), fraction: isFinite(v) ? Math.min(1, Math.max(0, v)) : undefined, text: __str(o && o.label), tone: __str(o && o.tone) };
             };
+            // Tabs show the child of the picked option. The client switches by itself and sends nothing. Children and options pair up by position.
+            globalThis.Tabs = (o) => {
+              const s = o || {};
+              const options = (Array.isArray(s.options) ? s.options : []).map(String);
+              const kids = __kids(s.children || []);
+              const children = options.map((_, i) => i < kids.length ? kids[i] : { type: "column", children: [] });
+              return { type: "tabs", grow: __grow(s), text: __str(s.title), options, value: __str(s.value), children };
+            };
+            // More shows the first `count` children (5 by default) and a button for the rest. A client toggles it by itself.
+            globalThis.More = (o) => {
+              const s = o || {};
+              const n = Number(s.count);
+              return { type: "more", grow: __grow(s), lines: (s.count !== undefined && s.count !== null && isFinite(n) && n >= 0) ? Math.floor(n) : 5, label: __str(s.label), children: __kids(s.children || []) };
+            };
+            // A range bar: the part from low to high is filled. Values outside min..max are clamped and a low above high is swapped.
+            globalThis.Range = (o) => {
+              const s = o || {};
+              const num = (v) => (v === undefined || v === null || v === "" || !isFinite(Number(v))) ? undefined : Number(v);
+              let min = num(s.min); let max = num(s.max);
+              if (min === undefined) min = 0;
+              if (max === undefined) max = 1;
+              if (min > max) { const t = min; min = max; max = t; }
+              const clamp = (v) => Math.min(max, Math.max(min, v));
+              let lo = num(s.low); let hi = num(s.high);
+              lo = clamp(lo === undefined ? min : lo);
+              hi = clamp(hi === undefined ? max : hi);
+              if (lo > hi) { const t = lo; lo = hi; hi = t; }
+              return { type: "range", grow: __grow(s), min, max, points: [lo, hi], text: __str(s.label), caption: __str(s.caption), tone: __str(s.tone) };
+            };
             globalThis.Divider = () => ({ type: "divider" });
             globalThis.Spacer = () => ({ type: "spacer" });
             // An optional `key` on a component is its identity among its siblings. A client keeps a row's state (a text field's text and
             // focus) with its key when rows are inserted above it. A key that is not a string or a number is dropped.
-            for (const name of ["Column", "Row", "Card", "Text", "Stat", "Table", "Chart", "Button", "TextField", "SecureField", "Search", "Markdown", "Web", "Terminal", "Image", "Progress", "Toggle", "Picker", "DatePicker", "Stepper", "Slider"]) {
+            for (const name of ["Column", "Row", "Card", "Text", "Stat", "Table", "Chart", "Button", "TextField", "SecureField", "Search", "Markdown", "Web", "Terminal", "Image", "Progress", "Toggle", "Picker", "DatePicker", "Stepper", "Slider", "Tabs", "More", "Range"]) {
               const build = globalThis[name];
               if (typeof build !== "function") continue;
               const optionsAt = (name === "Column" || name === "Row" || name === "Text") ? 1 : 0;

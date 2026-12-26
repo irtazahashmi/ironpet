@@ -23,7 +23,7 @@ Each dashboard has a row in the sidebar, and an icon in the collapsed rail after
 A dashboard is code, in the shape of a Herdr mod. It lives in `~/.ironpet/dashboards/<id>/`:
 
 - **`manifest.json`** has the title, an SF Symbol `icon`, a `color`, `count` (whether the sidebar icon shows a number) and the `capabilities` the dashboard asks for.
-- **`main.js`** default-exports a view built from native components (`Column`, `Row`, `Card`, `Text`, `Markdown`, `Web`, `Sheet`, `Stat`, `List`, `Table`, `Chart`, `Button`, `TextField`, `Search`, `SecureField`, `Toggle`, `Picker`, `DatePicker`, `Stepper`, `Slider`, `Image`, `Progress`, `Divider`, `Spacer`) with click handlers. `Web` shows HTML your script builds, and nothing else in a dashboard is a web view. It runs in the same QuickJS engine as [script automations](/docs/automations/#scripts).
+- **`main.js`** default-exports a view built from native components (`Column`, `Row`, `Card`, `Text`, `Markdown`, `Web`, `Sheet`, `Stat`, `List`, `Table`, `Chart`, `Button`, `TextField`, `Search`, `SecureField`, `Toggle`, `Picker`, `DatePicker`, `Stepper`, `Slider`, `Image`, `Progress`, `Tabs`, `More`, `Range`, `Divider`, `Spacer`) with click handlers. `Web` shows HTML your script builds, and nothing else in a dashboard is a web view. It runs in the same QuickJS engine as [script automations](/docs/automations/#scripts).
 - **`storage.json`** is the dashboard's own saved data, a JSON object up to 256 KiB. It's separate from `ironpet.db`.
 
 A small `main.js`:
@@ -279,6 +279,29 @@ export default {
 - `alt` is the text for a picture that does not load, and the label VoiceOver reads.
 - `Progress({ value })` takes `value` from 0 to 1 and fills the bar that far. A number outside the range is cut to it. `Progress({})`, or a `value` that is not a number, draws an indeterminate bar. `label` is an optional line above the bar and `tone` (`good`, `warn`, `bad` or `info`) colours it.
 - A Mac or phone older than this release skips an `Image` or `Progress` it does not know.
+
+### Tabs, more, range and scrolling rows
+
+Four components that a client handles by itself, with nothing to run in your script.
+
+```js
+export default {
+  view(ctx) {
+    return Column([
+      Tabs({ title: "Units", options: ["°C", "°F"], value: "°C", children: [Text("20"), Text("68")] }),
+      More({ count: 3, children: [Text("a"), Text("b"), Text("c"), Text("d"), Text("e")] }),
+      Range({ min: 0, max: 30, low: 8, high: 21, tone: "warn", label: "Today" }),
+      Row(days.map((d) => Stat({ label: d.name, value: d.high })), { scroll: true }),
+    ]);
+  },
+};
+```
+
+- `Tabs({ title, options, value, children })` draws a segmented control with `title` before it and the child of the picked option below. `children` holds one child per option. Extra children are dropped and a missing one is an empty column. The first option shown is `value`, or the first option. Picking another one shows its child at once. No handler runs and nothing goes to the script.
+- `More({ count, label, children })` shows the first `count` children (5 by default) and a "Show more" button. The button shows the rest and then reads "Show less". `label` replaces "Show more". With `count` children or fewer there is no button.
+- `Range({ min, max, low, high, label, caption, tone })` draws a horizontal track with the part from `low` to `high` filled. A value outside `min` to `max` is cut to it, and a `low` above `high` is swapped. `label` is the line above the bar, `caption` the line below, and `tone` colours the filled part. VoiceOver reads the label and "8 to 21".
+- `Row(children, { scroll: true })` keeps the children at their natural width and scrolls sideways. A row without `scroll` stacks its children when they do not fit.
+- A Mac or phone older than this release skips a `Tabs`, `More` or `Range` it does not know, and draws the rest.
 
 ### Tooltips
 
