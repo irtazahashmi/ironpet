@@ -22,7 +22,7 @@ final class AutomationChatTests: AutomationTestCase {
         }
     }
 
-    private func settle() async { for _ in 0..<5 { await Task.yield() } }
+    private func settle() async { for _ in 0..<5 { await Task.yield() }; await ChatSession.finishLaunching(); await Task.yield() }
 
     private func loop(_ id: String = "loop", prompt: String = "Check my tasks", by: String = "user") -> Automation {
         Automation(id: id, name: "Loop", trigger: .init(type: "interval", minutes: 5, clock: "wall"),
@@ -74,7 +74,7 @@ final class AutomationChatTests: AutomationTestCase {
         XCTAssertEqual(chat.queue.count, 1)
         XCTAssertEqual(h.model.input, "my draft")
         XCTAssertEqual(h.model.attachments, [URL(fileURLWithPath: "/tmp/shot.png")])
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(turns.count, 2)
         XCTAssertEqual(userTexts.last, "Automation \"Loop\" (every 5 min):\n\nCheck my tasks")
@@ -90,7 +90,7 @@ final class AutomationChatTests: AutomationTestCase {
         await settle()
         XCTAssertEqual(userTexts.count, 1)
         XCTAssertTrue(history(rig).contains("skipped: skipped: previous run still in the chat"))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         run(rig, minutes: 5)
         await settle()
@@ -140,14 +140,14 @@ final class AutomationChatTests: AutomationTestCase {
         run(rig, minutes: 5)
         await settle()
         XCTAssertTrue(history(rig).contains("sent: sent to chat"))
-        deliver[0](.assistant("a very long answer"))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("a very long answer"))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertTrue(history(rig).contains("ok: finished in the chat"))
         XCTAssertFalse(history(rig).contains { $0.contains("very long answer") })
         run(rig, minutes: 5)
         await settle()
-        deliver[1](.finished(error: "boom"))
+        deliver.at(1)(.finished(error: "boom"))
         await settle()
         XCTAssertTrue(history(rig).contains("failed: failed in the chat: boom"))
     }

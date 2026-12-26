@@ -41,7 +41,7 @@ final class SessionRolloverTests: AutomationTestCase {
         try await super.tearDown()
     }
 
-    private func settle() async { for _ in 0..<8 { await Task.yield() } }
+    private func settle() async { for _ in 0..<8 { await Task.yield() }; await ChatSession.finishLaunching(); await Task.yield() }
 
     private func transcript(_ id: String, bytes: Int) throws -> URL {
         let folder = AgentTranscript.root.appendingPathComponent(AgentTranscript.slug(workspace.path))
@@ -56,11 +56,11 @@ final class SessionRolloverTests: AutomationTestCase {
         h.model.input = text
         await h.model.sendNow()
         await settle()
-        deliver[deliver.count - 1](.session("s1"))
+        deliver.at(deliver.count - 1)(.session("s1"))
     }
 
     private func finishTurn(_ reply: String = "hi there") async {
-        let emit = deliver[deliver.count - 1]
+        let emit = deliver.at(deliver.count - 1)
         emit(.assistant(reply))
         emit(.finished(error: nil))
         await settle()
@@ -98,10 +98,10 @@ final class SessionRolloverTests: AutomationTestCase {
         XCTAssertEqual(turns.count, 1, "a turn is running, so nothing starts")
         await finishTurn()
         XCTAssertEqual(turns.count, 2)
-        XCTAssertEqual(turns[1].prompt, SessionHandoff.prompt)
+        XCTAssertEqual(turns.item(1)?.prompt, SessionHandoff.prompt)
         XCTAssertEqual(turns[1].resume, "s1")
-        deliver[1](.assistant("We were fixing the parser."))
-        deliver[1](.finished(error: nil))
+        deliver.at(1)(.assistant("We were fixing the parser."))
+        deliver.at(1)(.finished(error: nil))
         await settle()
         XCTAssertEqual(notices, 1)
         session.rolloverIfDue()
@@ -127,7 +127,7 @@ final class SessionRolloverTests: AutomationTestCase {
         await settle()
         XCTAssertNotNil(answered)
         XCTAssertEqual(turns.count, 2, "answering it makes the chat idle, so the rollover starts")
-        XCTAssertEqual(turns[1].prompt, SessionHandoff.prompt)
+        XCTAssertEqual(turns.item(1)?.prompt, SessionHandoff.prompt)
     }
 
     func testAQueuedMessageGoesBeforeTheRollover() async throws {
@@ -137,7 +137,7 @@ final class SessionRolloverTests: AutomationTestCase {
         XCTAssertEqual(session.queue.count, 1)
         await finishTurn()
         XCTAssertEqual(turns.count, 2)
-        XCTAssertEqual(turns[1].prompt.contains("and one more thing"), true, "the queued message is the next turn, not the summary")
+        XCTAssertEqual(turns.item(1)?.prompt.contains("and one more thing"), true, "the queued message is the next turn, not the summary")
         XCTAssertEqual(notices, 0)
     }
 
@@ -146,8 +146,8 @@ final class SessionRolloverTests: AutomationTestCase {
         _ = try transcript("s1", bytes: 500)
         await startTurn("hello")
         await finishTurn("first answer")
-        deliver[1](.assistant("We were fixing the parser."))
-        deliver[1](.finished(error: nil))
+        deliver.at(1)(.assistant("We were fixing the parser."))
+        deliver.at(1)(.finished(error: nil))
         await settle()
         XCTAssertNil(session.agentSessionID)
         session.threadSaver.flush()
@@ -166,9 +166,9 @@ final class SessionRolloverTests: AutomationTestCase {
         XCTAssertTrue(preamble.contains("memory_search"))
         XCTAssertLessThan(try XCTUnwrap(preamble.range(of: "We were fixing")).lowerBound, try XCTUnwrap(preamble.range(of: "User request:", options: .backwards)).lowerBound)
 
-        deliver[2](.session("s2"))
-        deliver[2](.assistant("ok"))
-        deliver[2](.finished(error: nil))
+        deliver.at(2)(.session("s2"))
+        deliver.at(2)(.assistant("ok"))
+        deliver.at(2)(.finished(error: nil))
         await settle()
         session.threadSaver.flush()
         let stored = try XCTUnwrap(ThreadStore.load("s1"))
@@ -194,7 +194,7 @@ final class SessionRolloverTests: AutomationTestCase {
         _ = try transcript("s1", bytes: 500)
         await startTurn("fix the parser please")
         await finishTurn("Done, parser fixed.")
-        deliver[1](.finished(error: "agent crashed"))
+        deliver.at(1)(.finished(error: "agent crashed"))
         await settle()
         XCTAssertEqual(notices, 1)
         await startTurn2("next")
@@ -350,7 +350,7 @@ final class SessionRolloverTests: AutomationTestCase {
         turns = []
         await run()
         XCTAssertEqual(turns.count, 2)
-        XCTAssertEqual(turns[0].prompt, SessionHandoff.prompt)
+        XCTAssertEqual(turns.item(0)?.prompt, SessionHandoff.prompt)
         XCTAssertEqual(turns[0].resume, "own-1")
         let fresh = turns[1]
         XCTAssertNil(fresh.resume)

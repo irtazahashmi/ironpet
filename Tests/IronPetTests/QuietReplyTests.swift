@@ -22,7 +22,7 @@ final class QuietReplyTests: AutomationTestCase {
         }
     }
 
-    private func settle() async { for _ in 0..<5 { await Task.yield() } }
+    private func settle() async { for _ in 0..<5 { await Task.yield() }; await ChatSession.finishLaunching(); await Task.yield() }
 
     private func wired(_ automations: [Automation]? = nil) -> Rig {
         let rig = makeRig(automations ?? [quietAutomation("watch-x", quiet: "ALL_CLEAR")])
@@ -42,8 +42,8 @@ final class QuietReplyTests: AutomationTestCase {
     }
 
     private func reply(_ text: String) async {
-        deliver[0](.assistant(text))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant(text))
+        deliver.at(0)(.finished(error: nil))
         await settle()
     }
 
@@ -76,9 +76,9 @@ final class QuietReplyTests: AutomationTestCase {
         let rig = wired([quietAutomation("watch-x", quiet: "ALL_CLEAR")])
         run(rig, minutes: 10)
         await settle()
-        deliver[0](.assistant("Moved one task to done."))
-        deliver[0](.assistant("ALL_CLEAR"))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("Moved one task to done."))
+        deliver.at(0)(.assistant("ALL_CLEAR"))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertFalse(chat.items.isEmpty)
         XCTAssertTrue(history(rig, "watch-x").contains("ok: finished in the chat"))
@@ -88,10 +88,10 @@ final class QuietReplyTests: AutomationTestCase {
         let rig = wired([quietAutomation("watch-x", quiet: "ALL_CLEAR")])
         run(rig, minutes: 10)
         await settle()
-        deliver[0](.toolStarted(id: "t1", summary: "Ran gh pr list"))
-        deliver[0](.toolFinished(id: "t1", ok: true))
-        deliver[0](.assistant("ALL_CLEAR"))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.toolStarted(id: "t1", summary: "Ran gh pr list"))
+        deliver.at(0)(.toolFinished(id: "t1", ok: true))
+        deliver.at(0)(.assistant("ALL_CLEAR"))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertTrue(chat.items.isEmpty)
         XCTAssertTrue(history(rig, "watch-x").contains("ok: no changes"))
@@ -101,10 +101,10 @@ final class QuietReplyTests: AutomationTestCase {
         let rig = wired([quietAutomation("watch-x", quiet: "ALL_CLEAR")])
         run(rig, minutes: 10)
         await settle()
-        deliver[0](.toolStarted(id: "t1", summary: "Ran gh pr list"))
-        deliver[0](.toolFinished(id: "t1", ok: true))
-        deliver[0](.assistant("ALL_CLEAR plus one PR needs you"))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.toolStarted(id: "t1", summary: "Ran gh pr list"))
+        deliver.at(0)(.toolFinished(id: "t1", ok: true))
+        deliver.at(0)(.assistant("ALL_CLEAR plus one PR needs you"))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertFalse(chat.items.isEmpty)
     }
@@ -114,8 +114,8 @@ final class QuietReplyTests: AutomationTestCase {
         run(rig, minutes: 10)
         await settle()
         chat.items.append(.init(kind: .form(ElicitationRecord(message: "Which?", skipped: true, lines: []))))
-        deliver[0](.assistant("ALL_CLEAR"))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("ALL_CLEAR"))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertFalse(chat.items.isEmpty)
     }
@@ -125,8 +125,8 @@ final class QuietReplyTests: AutomationTestCase {
         run(rig, minutes: 10)
         await settle()
         chat.handlePermission(ACPToolCall(id: "p1", title: "Run rm -rf x", kind: "execute", rawInput: nil)) { _ in }
-        deliver[0](.assistant("ALL_CLEAR"))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("ALL_CLEAR"))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertFalse(chat.items.isEmpty)
     }
@@ -137,8 +137,8 @@ final class QuietReplyTests: AutomationTestCase {
         await settle()
         h.model.input = "hello"
         await h.model.sendNow()
-        deliver[0](.assistant("ALL_CLEAR"))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("ALL_CLEAR"))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         // The automation turn is gone, and the queued message started as the next turn.
         XCTAssertEqual(chat.items.compactMap { if case .user(let t) = $0.kind { t } else { nil } }, ["hello"])

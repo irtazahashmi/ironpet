@@ -51,7 +51,11 @@ final class RemoteVoiceDedupeTests: XCTestCase {
         XCTAssertTrue(condition(), "timed out waiting for \(what)")
     }
 
-    private func settle() async { try? await Task.sleep(for: .milliseconds(150)) }
+    private func settle() async {
+        try? await Task.sleep(for: .milliseconds(150))
+        await ChatSession.finishLaunching()
+        await Task.yield()
+    }
 
     // MARK: S1
 

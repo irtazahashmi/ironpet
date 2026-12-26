@@ -36,7 +36,7 @@ final class VoiceModelTests: XCTestCase {
         clearDefaults()
     }
 
-    private func settle() async { for _ in 0..<20 { await Task.yield() } }
+    private func settle() async { for _ in 0..<20 { await Task.yield() }; await ChatSession.finishLaunching(); await Task.yield() }
 
     private func finishTurn() async {
         deliver.last?(.finished(error: nil))
@@ -76,7 +76,7 @@ final class VoiceModelTests: XCTestCase {
         session.submit("a voice note from the phone", from: .ios(device: "phone-1"), voiceInput: true)
         await settle()
         XCTAssertEqual(turns.map(\.model), ["haiku"])
-        XCTAssertFalse(turns[0].prompt.contains("summary"), "no spoken summary is asked for")
+        XCTAssertEqual(turns.item(0)?.prompt.contains("summary"), false, "no spoken summary is asked for")
     }
 
     func testTheDefaultVoiceModelIsSameAsChat() async {

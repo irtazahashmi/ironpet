@@ -27,9 +27,10 @@ final class ChatSessionCoreTests: XCTestCase {
         var deliver: [(AgentEvent) -> Void] = []
         session.turnRunner = { _, onEvent in deliver.append(onEvent) }
         XCTAssertEqual(session.submitLocal("hi", files: [], reply: nil, spoken: true), .sent)
-        for _ in 0..<10 { await Task.yield() }
-        deliver[0](.assistant("Two files changed."))
-        deliver[0](.finished(error: nil))
+        // The turn starts after the memory notes are built off the main actor.
+        for _ in 0..<300 where deliver.isEmpty { try? await Task.sleep(nanoseconds: 10_000_000) }
+        deliver.at(0)(.assistant("Two files changed."))
+        deliver.at(0)(.finished(error: nil))
         for _ in 0..<10 { await Task.yield() }
         XCTAssertEqual(fake.spoken.map(\.text), ["Two files changed."])
     }
@@ -51,19 +52,20 @@ final class ChatSessionCoreTests: XCTestCase {
         let token = session.changes.observe { sends += 1 }
         _ = session.submitLocal("go", files: [], reply: nil)
         for _ in 0..<10 { await Task.yield() }
+        await ChatSession.finishLaunching()
         let afterSend = sends
         XCTAssertGreaterThan(afterSend, 0)
         let chunks = (0..<20).map { "chunk\($0) " }
         var expected = ""
         for (index, chunk) in chunks.enumerated() {
-            if index == 10 { deliver[0](.toolStarted(id: "t1", summary: "Running tests")); deliver[0](.toolFinished(id: "t1", ok: true)) }
+            if index == 10 { deliver.at(0)(.toolStarted(id: "t1", summary: "Running tests")); deliver.at(0)(.toolFinished(id: "t1", ok: true)) }
             let before = sends
-            deliver[0](.assistant(chunk))
+            deliver.at(0)(.assistant(chunk))
             expected += chunk
             XCTAssertGreaterThan(sends, before, "chunk \(index) did not notify")
         }
         states.append(session.state)
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.finished(error: nil))
         XCTAssertEqual(states, [.running])
         XCTAssertEqual(session.state, .done)
         let texts = session.items.compactMap { item -> String? in if case .assistant(let t) = item.kind { t } else { nil } }

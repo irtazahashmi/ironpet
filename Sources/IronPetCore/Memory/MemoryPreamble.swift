@@ -13,14 +13,61 @@ package enum MemoryPreamble {
     /// What the system prompt says about memory. Editable: `prompts/memory-instructions.md`.
     package static var memoryInstructions: String { Prompts.text("memory-instructions") }
 
+    /// What the memory build reads from the main actor: the pet's name, the byte budgets, the recall settings and the memory
+    /// instructions. `ChatSession.start` takes it when a message is sent, so the build can run off the main actor.
+    package struct Settings: Sendable {
+        package var petName: String
+        package var budgets: [MemoryScope: Int]
+        package var autoRecall: Bool
+        package var autoRecallTokens: Int
+        package var memoryInstructions: String
+
+        package init(petName: String, memory: Config.Memory, memoryInstructions: String) {
+            self.petName = petName
+            budgets = [.me: memory.recallBytesMe, .project: memory.recallBytesProject, .people: memory.recallBytesPeople]
+            autoRecall = memory.autoRecall
+            autoRecallTokens = memory.autoRecallTokens
+            self.memoryInstructions = memoryInstructions
+        }
+
+        /// The settings as the app has them now.
+        @MainActor package static func current() -> Settings {
+            Settings(petName: ConfigStore.shared.config.pet.name, memory: ConfigStore.shared.config.memory, memoryInstructions: MemoryPreamble.memoryInstructions)
+        }
+    }
+
+    private nonisolated static let latestLock = NSLock()
+    private nonisolated(unsafe) static var latestSettings: Settings?
+
+    /// Reads the settings on the main actor and keeps them for the builders that run off it. Call it before a build starts.
+    package static func refreshSettings() {
+        _ = EntityMemoryStore.shared
+        let settings = Settings.current()
+        latestLock.lock()
+        latestSettings = settings
+        latestLock.unlock()
+    }
+
+    /// The settings `refreshSettings` took last. Without one, the defaults.
+    package nonisolated static var settings: Settings {
+        latestLock.lock()
+        defer { latestLock.unlock() }
+        return latestSettings ?? Settings(petName: Config.Pet().name, memory: Config.Memory(), memoryInstructions: PromptStore.text("memory-instructions"))
+    }
+
     /// The layout is `prompts/chat-preamble.md`; the notes and their paths are filled in here.
-    package static func build(store: MemoryStore, workspace: URL, firstMessage: String) -> String {
-        let name = Config.load().config.pet.name
+    package static func build(store: EntityMemoryStore, workspace: URL, firstMessage: String) -> String {
+        buildOffMain(store: store, workspace: workspace, firstMessage: firstMessage, settings: .current())
+    }
+
+    /// The notes `build` makes, for the chat's first turn. It reads only the database and the files of the project folder, so it runs
+    /// off the main actor. `settings` carries what `build` reads from the main actor.
+    package nonisolated static func buildOffMain(store: EntityMemoryStore, workspace: URL, firstMessage: String, settings: Settings) -> String {
         let project = MemoryMCP.project(workspace)
         func block(_ scope: MemoryScope, about: String? = nil) -> String {
             let label = store.location(scope, project: project, entity: nil) ?? scope.rawValue
             let subject = about.map { " about=\"\($0)\"" } ?? ""
-            let notes = store.recall(scope, project: project, bytes: budget[scope]!, naming: firstMessage)
+            let notes = store.recall(scope, project: project, bytes: settings.budgets[scope]!, naming: firstMessage)
             return "<memory page=\"\(label)\"\(subject)>\n\(notes.isEmpty ? "(none yet)" : notes)\n</memory>"
         }
         var blocks = [block(.me)]
@@ -29,9 +76,9 @@ package enum MemoryPreamble {
         }
         blocks.append(block(.people))
         return Prompts.render(id: "chat-preamble", [
-            "name": name,
+            "name": settings.petName,
             "blocks": blocks.joined(separator: "\n"),
-            "memory": memoryInstructions,
+            "memory": settings.memoryInstructions,
         ])
     }
 
@@ -128,13 +175,24 @@ package enum MemoryPreamble {
         enabled: Bool? = nil,
         tokenBudget: Int? = nil
     ) -> String? {
-        let memory = ConfigStore.shared.config.memory
-        let isEnabled = enabled ?? memory.autoRecall
-        let budget = tokenBudget ?? memory.autoRecallTokens
-        guard isEnabled, budget > 0, !isTrivialRecallQuery(query) else { return nil }
+        var settings = Settings.current()
+        if let enabled { settings.autoRecall = enabled }
+        if let tokenBudget { settings.autoRecallTokens = tokenBudget }
+        return autoRecallOffMain(query: query, store: store, index: index, excludingPreamble: preamble, settings: settings)
+    }
+
+    /// `buildAutoRecallSync` for a caller off the main actor. It reads only the database and the index.
+    package nonisolated static func autoRecallOffMain(
+        query: String,
+        store: EntityMemoryStore,
+        index: MemoryIndex? = nil,
+        excludingPreamble preamble: String? = nil,
+        settings: Settings
+    ) -> String? {
+        guard settings.autoRecall, settings.autoRecallTokens > 0, !isTrivialRecallQuery(query) else { return nil }
         let result = MemoryRecall.recallSync(
             query: query,
-            tokenBudget: budget,
+            tokenBudget: settings.autoRecallTokens,
             database: store.database,
             index: index ?? store.index,
             kinds: [.note]

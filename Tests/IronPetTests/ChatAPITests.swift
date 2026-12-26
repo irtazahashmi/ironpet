@@ -42,7 +42,7 @@ final class ChatAPITests: XCTestCase {
         try? FileManager.default.removeItem(at: threads)
     }
 
-    private func settle() async { for _ in 0..<5 { await Task.yield() } }
+    private func settle() async { for _ in 0..<5 { await Task.yield() }; await ChatSession.finishLaunching(); await Task.yield() }
 
     private let phone = ChatOrigin(client: "ios", ref: "device-1")
 
@@ -57,8 +57,8 @@ final class ChatAPITests: XCTestCase {
         XCTAssertEqual(turns.map(\.prompt), ["What changed today?"])
         var status = await api.chat.status()
         XCTAssertTrue(status.running)
-        deliver[0](.assistant("Two files."))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("Two files."))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         status = await api.chat.status()
         XCTAssertFalse(status.running)
@@ -90,11 +90,11 @@ final class ChatAPITests: XCTestCase {
         let user = try XCTUnwrap(session.items.first)
         XCTAssertTrue(seen.contains { $0.kind == .chatItem && $0.id == user.id.uuidString })
         seen = []
-        deliver[0](.assistant("Hi"))
+        deliver.at(0)(.assistant("Hi"))
         let reply = try XCTUnwrap(session.items.last)
         XCTAssertEqual(seen.filter { $0.kind == .chatItem }.map(\.id), [reply.id.uuidString], "a new reply is announced by its own id")
         seen = []
-        deliver[0](.assistant(" there"))
+        deliver.at(0)(.assistant(" there"))
         XCTAssertEqual(seen.filter { $0.kind == .chatItem }.map(\.id), [reply.id.uuidString], "streamed text names the reply it extends, not the last message")
         let message = try await api.chat.message(reply.id)
         if case .assistant(let text) = message.kind { XCTAssertEqual(text, "Hi there") } else { XCTFail("not a reply") }
@@ -103,11 +103,11 @@ final class ChatAPITests: XCTestCase {
     func testAnEditToAnEarlierMessageNamesThatMessage() async throws {
         _ = try await send("run it", from: phone)
         await settle()
-        deliver[0](.toolStarted(id: "t1", summary: "Reading"))
-        deliver[0](.assistant("Working on it."))
+        deliver.at(0)(.toolStarted(id: "t1", summary: "Reading"))
+        deliver.at(0)(.assistant("Working on it."))
         let tool = try XCTUnwrap(session.items.first { if case .tool = $0.kind { return true } else { return false } })
         seen = []
-        deliver[0](.toolFinished(id: "t1", ok: true))
+        deliver.at(0)(.toolFinished(id: "t1", ok: true))
         XCTAssertEqual(seen.filter { $0.kind == .chatItem }.map(\.id), [tool.id.uuidString], "the finished tool is named, though a reply comes after it")
     }
 
@@ -129,7 +129,7 @@ final class ChatAPITests: XCTestCase {
         await settle()
         bus.publish(.agentsChanged, id: "keep-me")
         let before = bus.lastSeq
-        for _ in 0..<500 { deliver[0](.assistant("word ")) }
+        for _ in 0..<500 { deliver.at(0)(.assistant("word ")) }
         XCTAssertGreaterThan(bus.lastSeq - before, 400, "every delta still reaches live subscribers")
         let replay = bus.replay(after: before - 1)
         XCTAssertTrue(replay.events.contains { $0.kind == .agentsChanged && $0.id == "keep-me" }, "the buffer still holds the earlier event")
@@ -231,9 +231,9 @@ final class ChatAPITests: XCTestCase {
     func testThreadsListOpenAndNewChat() async throws {
         _ = try await send("remember the milk", from: phone)
         await settle()
-        deliver[0](.session("thread-1"))
-        deliver[0](.assistant("Noted."))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.session("thread-1"))
+        deliver.at(0)(.assistant("Noted."))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         let all = await api.chat.threads()
         let saved = try XCTUnwrap(all.first)
@@ -290,7 +290,7 @@ final class ChatAPITests: XCTestCase {
     func testEverythingARemoteClientReadsRoundTripsAsJSON() async throws {
         _ = try await send("hi", from: phone)
         await settle()
-        deliver[0](.assistant("Hello"))
+        deliver.at(0)(.assistant("Hello"))
         let snapshot = api.chat.snapshot()
         let encoder = JSONEncoder()
         encoder.dateEncodingStrategy = .iso8601

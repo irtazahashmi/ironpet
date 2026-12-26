@@ -23,7 +23,7 @@ final class ChatVoiceModeSpeechTests: XCTestCase {
         session.steerRunner = { _ in .delivered }
     }
 
-    private func settle() async { for _ in 0..<10 { await Task.yield() } }
+    private func settle() async { for _ in 0..<10 { await Task.yield() }; await ChatSession.finishLaunching(); await Task.yield() }
 
     private func waitForUserMessages(_ count: Int, file: StaticString = #filePath, line: UInt = #line) async {
         let deadline = Date().addingTimeInterval(10)
@@ -36,11 +36,11 @@ final class ChatVoiceModeSpeechTests: XCTestCase {
         voiceMode = true
         XCTAssertEqual(session.submitLocal("first", files: [], reply: nil, spoken: true), .sent)
         await settle()
-        deliver[0](.assistant("Looking at it. "))
+        deliver.at(0)(.assistant("Looking at it. "))
         XCTAssertEqual(session.submitLocal("here is a picture", files: [], reply: nil, spoken: false), .queued)
         await waitForUserMessages(2)
-        deliver[0](.assistant("It is a cat. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("It is a cat. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text), ["Looking at it.", "It is a cat."])
     }
@@ -48,13 +48,13 @@ final class ChatVoiceModeSpeechTests: XCTestCase {
     func testSpokenMessageSteeredIntoATypedTurnReadsTheRestOfTheReply() async {
         XCTAssertEqual(session.submitLocal("first", files: [], reply: nil, spoken: false), .sent)
         await settle()
-        deliver[0](.assistant("Before the voice message. "))
+        deliver.at(0)(.assistant("Before the voice message. "))
         voiceMode = true
         XCTAssertEqual(session.submitLocal("and the tests", files: [], reply: nil, spoken: true), .queued)
         await waitForUserMessages(2)
         XCTAssertTrue(session.readsReply)
-        deliver[0](.assistant("Tests pass. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("Tests pass. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text), ["Tests pass."])
     }
@@ -63,8 +63,8 @@ final class ChatVoiceModeSpeechTests: XCTestCase {
         XCTAssertEqual(session.submitLocal("hello", files: [], reply: nil, spoken: false), .sent)
         await settle()
         XCTAssertFalse(session.readsReply)
-        deliver[0](.assistant("Hi there. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("Hi there. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertTrue(fake.spoken.isEmpty)
     }
@@ -74,13 +74,13 @@ final class ChatVoiceModeSpeechTests: XCTestCase {
         XCTAssertEqual(session.submitLocal("typed", files: [], reply: nil, spoken: false), .sent)
         await settle()
         XCTAssertTrue(session.readsReply)
-        deliver[0](.assistant("Typed reply. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("Typed reply. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(session.submitLocal("spoken", files: [], reply: nil, spoken: true), .sent)
         await settle()
-        deliver[1](.assistant("Spoken reply. "))
-        deliver[1](.finished(error: nil))
+        deliver.at(1)(.assistant("Spoken reply. "))
+        deliver.at(1)(.finished(error: nil))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text), ["Typed reply.", "Spoken reply."])
     }

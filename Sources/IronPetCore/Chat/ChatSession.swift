@@ -135,8 +135,12 @@ package final class ChatSession {
             readAloudBySender: Bool = false,
             voiceInput: Bool = false,
             clientID: String? = nil,
-            handover: ChatHandover? = nil
+            handover: ChatHandover? = nil,
+            id: UUID = UUID(),
+            fileItemIDs: [UUID]? = nil
         ) {
+            self.id = id
+            self.fileItemIDs = fileItemIDs
             self.clientID = clientID?.lowercased()
             self.handover = handover
             self.voiceInput = voiceInput
@@ -151,7 +155,10 @@ package final class ChatSession {
             self.readAloudBySender = readAloudBySender
         }
 
-        package let id = UUID()
+        /// The id of the user message this becomes, so a client that showed it already (the Mac chat) finds the same row.
+        package let id: UUID
+        /// The ids of the screenshot items its files become, one per file in order, when the sender made them.
+        package let fileItemIDs: [UUID]?
         package let text: String
         package let attachments: [URL]
         /// Who sent it when it was not typed on the Mac. Those are never put back in the Mac input.
@@ -1225,7 +1232,7 @@ package final class ChatSession {
     /// A message typed on this Mac. A running turn queues it, a running background job in this thread takes it, and with no
     /// folder chosen it is refused so the picker can show. The caller keeps the draft until the answer says it was taken.
     package func submitLocal(_ text: String, files: [URL], reply: Reply?, selection: FrontSelection? = nil, spoken: Bool = false,
-                              voiceInput: Bool = false, handover: ChatHandover? = nil) -> LocalSend {
+                              voiceInput: Bool = false, handover: ChatHandover? = nil, itemID: UUID? = nil, fileItemIDs: [UUID]? = nil) -> LocalSend {
         let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !prompt.isEmpty || !files.isEmpty, isLocalThread else { return .ignored }
         onMoved?(.userSent)
@@ -1236,17 +1243,19 @@ package final class ChatSession {
         // quoted prompt, attachments as their paths.
         let message = Self.jobMessage(prompt, reply: reply, files: files, selection: selection, handover: handover)
         if !isRunning, let threadID, jobFollowUp?(threadID, message) == true {
-            let item = Item(kind: .user(prompt.isEmpty ? "Attached files" : prompt), origin: Self.jobOrigin, reply: reply, handover: handover)
+            let item = Item(id: itemID ?? UUID(), kind: .user(prompt.isEmpty ? "Attached files" : prompt), origin: Self.jobOrigin, reply: reply, handover: handover)
             items.append(item)
             jobMessages.append((item, message))
             return .toJob
         }
         if isRunning {
-            queue.append(QueuedMessage(text: prompt, attachments: files, reply: reply, selection: selection, spoken: spoken, voiceInput: voiceInput, handover: handover))
+            queue.append(QueuedMessage(text: prompt, attachments: files, reply: reply, selection: selection, spoken: spoken, voiceInput: voiceInput, handover: handover,
+                                       id: itemID ?? UUID(), fileItemIDs: fileItemIDs))
             steerNext()
             return .queued
         }
-        return start(prompt: prompt, shots: files, reply: reply, selection: selection, spoken: spoken, voiceInput: voiceInput, handover: handover) ? .sent : .needsFolder
+        return start(prompt: prompt, shots: files, reply: reply, selection: selection, spoken: spoken, voiceInput: voiceInput, handover: handover,
+                     itemID: itemID, fileItemIDs: fileItemIDs) ? .sent : .needsFolder
     }
 
     /// Starts a turn. Returns false, without sending, when no folder is chosen or the hooks are missing.
@@ -1254,7 +1263,7 @@ package final class ChatSession {
     private func start(prompt: String, shots: [URL], from client: ChatOrigin? = nil, reply: Reply? = nil,
                        selection: FrontSelection? = nil, automation: String? = nil, silent: Bool = false, spoken: Bool = false,
                        readAloudBySender: Bool = false, voiceInput: Bool = false, clientID: String? = nil,
-                       handover: ChatHandover? = nil) -> Bool {
+                       handover: ChatHandover? = nil, itemID: UUID? = nil, fileItemIDs: [UUID]? = nil) -> Bool {
         // The last guard: whatever asked for the turn, none runs in a thread of another device.
         guard isLocalThread else { return false }
         var prompt = prompt
@@ -1281,23 +1290,28 @@ package final class ChatSession {
         let spokenTurn = !silent && automation == nil && (spoken || readAloudBySender || voiceInput)
         let modelForTurn = turnModel(spoken: spokenTurn)
         if !silent {
-            items += shots.map { Item(kind: .screenshot($0.path), origin: origin, sender: sender) }
-            var user = Item(kind: .user(prompt), origin: origin, reply: reply, selection: selection, sender: sender, handover: handover)
+            items += shots.enumerated().map { index, shot in
+                Item(id: fileItemIDs.flatMap { $0.indices.contains(index) ? $0[index] : nil } ?? UUID(), kind: .screenshot(shot.path), origin: origin, sender: sender)
+            }
+            var user = Item(id: itemID ?? UUID(), kind: .user(prompt), origin: origin, reply: reply, selection: selection, sender: sender, handover: handover)
             user.answeredBy = answeringModelName(modelForTurn)
             items.append(user)
         }
-        // The first turn of every new agent session carries the memory notes, including the one after a rollover. Building them reads the
-        // memory store and the config from disk. A client's message waits for its ack on this actor, so for a client the build moves
-        // after the ack (see `run`). A message typed on the Mac builds it here, as before.
+        // The first turn of every new agent session carries the memory notes. Building them and recalling the memories for this message read
+        // the memory store, so `run` does both off the main actor after the message is on screen. What they need from this actor is taken here.
         let handoff = pendingHandoff
-        let buildPreamble: (() -> String?)? = agentSessionID == nil ? {
-            var built = Self.preambleBuilder(workspace, prompt)
+        let instructions = self.instructions
+        let deviceBlock = ChatDevices.shared?.current().agentBlock
+        let firstPrompt = prompt
+        let recallQuery = (!silent && automation == nil) ? prompt : nil
+        if agentSessionID == nil || recallQuery != nil { MemoryPreamble.refreshSettings() }
+        let notesBuilder: @Sendable () -> String? = {
+            var built = Self.preambleBuilder(workspace, firstPrompt)
             if let handoff, let notes = built { built = SessionHandoff.insert(handoff, into: notes) }
-            if let devices = ChatDevices.shared?.current() { built = [built, devices.agentBlock].compactMap { $0 }.joined(separator: "\n\n") }
-            return Self.withWordList(Self.withInstructions(self.instructions, built))
-        } : nil
-        var preamble: String?
-        if client == nil { preamble = buildPreamble?() }
+            if let deviceBlock { built = [built, deviceBlock].compactMap { $0 }.joined(separator: "\n\n") }
+            return Self.withWordList(Self.withInstructions(instructions, built))
+        }
+        let buildPreamble: (@Sendable () -> String?)? = agentSessionID == nil ? notesBuilder : nil
         turnOrigin = client
         turnIsHandover = handover != nil
         turnSpeaks = client == nil && automation == nil && !silent && replySpoken(afterSpokenMessage: spoken, handover: handover != nil)
@@ -1318,15 +1332,10 @@ package final class ChatSession {
         // A dictated or voice-mode message ends with the spoken marker, so the agent knows a misheard word may be the transcript's.
         var text = silent ? MetaTag.triggerLead : ReplySpeech.prompt(WordListAgent.marked(sent, spoken: spokenTurn), on: turnSpeaks || turnReadAloudBySender)
         if !pendingMeta.isEmpty { text += "\n\n" + MetaTag.block(pendingMeta) }
-        let recallQuery = (!silent && automation == nil) ? prompt : nil
-        if client == nil, let recallQuery, let recalled = Self.autoRecallBuilderSync(recallQuery, preamble) {
-            text = MemoryPreamble.injectAutoRecall(recalled, into: text)
-        }
         if !silent { markHandedOver(clientID) }
-        run(ACPTurn(prompt: text, preamble: preamble, workspace: workspace, resume: agentSessionID, model: modelForTurn,
+        run(ACPTurn(prompt: text, preamble: nil, workspace: workspace, resume: agentSessionID, model: modelForTurn,
                     images: shots.filter(FolderFileIntake.isImageFile), files: shots.filter { !FolderFileIntake.isImageFile($0) }),
-            laterPreamble: client == nil ? nil : buildPreamble,
-            autoRecallQuery: client == nil ? nil : recallQuery)
+            laterPreamble: buildPreamble, autoRecallQuery: recallQuery)
         return true
     }
 
@@ -1352,8 +1361,10 @@ package final class ChatSession {
     }
 
     /// Builds the memory notes for a new agent session. A test replaces it to make the build slow.
-    package static var preambleBuilder: (URL, String) -> String? = { workspace, firstMessage in
-        MemoryPreamble.build(store: EntityMemoryStore.shared, workspace: workspace, firstMessage: firstMessage)
+    /// It runs off the main actor, so a replacement must not touch main-actor state.
+    package nonisolated(unsafe) static var preambleBuilder: @Sendable (URL, String) -> String? = { workspace, firstMessage in
+        guard let store = EntityMemoryStore.openStore else { return nil }
+        return MemoryPreamble.buildOffMain(store: store, workspace: workspace, firstMessage: firstMessage, settings: MemoryPreamble.settings)
     }
 
     /// Builds the per-turn recalled memory block for a user turn (async, used for remote clients).
@@ -1361,15 +1372,17 @@ package final class ChatSession {
         await MemoryPreamble.buildAutoRecall(query: query, store: EntityMemoryStore.shared, excludingPreamble: preamble)
     }
 
-    /// Synchronous per-turn recalled memory builder for local Mac turns and steered messages.
-    package static var autoRecallBuilderSync: (String, String?) -> String? = { query, preamble in
-        MemoryPreamble.buildAutoRecallSync(query: query, store: EntityMemoryStore.shared, excludingPreamble: preamble)
+    /// Synchronous per-turn recalled memory builder for Mac turns and steered messages. It runs off the main actor.
+    package nonisolated(unsafe) static var autoRecallBuilderSync: @Sendable (String, String?) -> String? = { query, preamble in
+        guard let store = EntityMemoryStore.openStore else { return nil }
+        return MemoryPreamble.autoRecallOffMain(query: query, store: store, excludingPreamble: preamble, settings: MemoryPreamble.settings)
     }
 
-    /// Starts the turn. With `laterPreamble`, the turn is marked running at once but the notes are built and the agent started after one
-    /// yield, so a caller that is waiting on this actor (the phone's ack) is not held up by the disk reads.
-    /// When `autoRecallQuery` is set, relevant memory claims are recalled asynchronously and prepended to `turn.prompt` before launch.
-    private func run(_ turn: ACPTurn, laterPreamble: (() -> String?)? = nil, autoRecallQuery: String? = nil) {
+    /// Starts the turn. With `laterPreamble` or `autoRecallQuery`, the turn is marked running at once and the notes are built and the
+    /// memories recalled off the main actor, so the message that started it stays on screen and a caller waiting on this actor (the
+    /// phone's ack) is not held up by the disk reads. The agent starts when they are done, unless a stop came first.
+    /// When `autoRecallQuery` is set, relevant memory claims are recalled and prepended to `turn.prompt` before launch.
+    private func run(_ turn: ACPTurn, laterPreamble: (@Sendable () -> String?)? = nil, autoRecallQuery: String? = nil) {
         lastTurn = turn
         runtimeOffer = nil
         signInOptions = []
@@ -1380,31 +1393,57 @@ package final class ChatSession {
         let id = UUID()
         turnID = id
         if laterPreamble != nil || autoRecallQuery != nil {
-            Task { [weak self] in
-                if laterPreamble != nil { await Task.yield() }
+            let launching = Task { [weak self] in
+                defer { Self.launches[id] = nil }
                 guard let self, self.turnID == id else { return }
-                var turn = turn
-                if let laterPreamble { turn.preamble = laterPreamble() }
-                if let query = autoRecallQuery, let recalled = Self.autoRecallBuilderSync(query, turn.preamble) {
-                    turn.prompt = MemoryPreamble.injectAutoRecall(recalled, into: turn.prompt)
-                }
+                let existing = turn.preamble
+                let (preamble, recalled) = await Task.detached(priority: .userInitiated) { () -> (String?, String?) in
+                    let built = laterPreamble?()
+                    let recalled = autoRecallQuery.flatMap { Self.autoRecallBuilderSync($0, laterPreamble == nil ? existing : built) }
+                    return (built, recalled)
+                }.value
                 guard self.turnID == id else { return }
+                var turn = turn
+                if laterPreamble != nil { turn.preamble = preamble }
+                if let recalled { turn.prompt = MemoryPreamble.injectAutoRecall(recalled, into: turn.prompt) }
                 self.launch(turn, id: id)
             }
+            Self.launches[id] = launching
             return
         }
         launch(turn, id: id)
     }
 
+    /// The turns of every session that are building notes and recalling memories before they start, for a test to wait on.
+    private static var launches: [UUID: Task<Void, Never>] = [:]
+
+    /// Waits until no turn is still in the memory work: each has launched, or a stop ended it.
+    package static func finishLaunching() async {
+        while true {
+            if let task = launches.values.first { await task.value; continue }
+            if startingRunners > 0 { await Task.yield(); continue }
+            return
+        }
+    }
+
+    /// Turns whose agent task is created but has not yet begun its first step, so a test can wait until the runner has been called.
+    private static var startingRunners = 0
+
     private func launch(_ turn: ACPTurn, id: UUID) {
         lastTurn = turn
         if let turnRunner {
-            Task { [weak self] in await turnRunner(turn) { event in self?.handle(event, turn: id) } }
+            Self.startingRunners += 1
+            Task { [weak self] in
+                Self.startingRunners -= 1
+                await turnRunner(turn) { event in self?.handle(event, turn: id) }
+            }
             return
         }
         if agent.id == "cursor", Config.load().config.integrations.shareMCPSignIns { MCPAuthSharing.prepare(workspace: turn.workspace) }
         let backend = acp?.agent == agent ? acp! : makeBackend()
+        Self.startingRunners += 1
         Task { [weak self] in
+            Self.startingRunners -= 1
             await backend.runTurn(turn) { event in self?.handle(event, turn: id) }
         }
     }
@@ -1486,10 +1525,23 @@ package final class ChatSession {
         steeringClientID = message.clientID
         let generation = stops
         queue.removeAll { $0.id == message.id }
-        let turn = steerTurn(message)
-        Task { [weak self] in
+        let steerBase = steerTurn(message)
+        let recallQuery = message.automation == nil ? Self.displayText(message) : nil
+        if recallQuery != nil { MemoryPreamble.refreshSettings() }
+        let steerID = UUID()
+        Self.launches[steerID] = Task { [weak self] in
+            var turn = steerBase
+            if let recallQuery {
+                let recalled = await Task.detached(priority: .userInitiated) { Self.autoRecallBuilderSync(recallQuery, nil) }.value
+                if let recalled { turn.prompt = MemoryPreamble.injectAutoRecall(recalled, into: turn.prompt) }
+            }
+            // Only the memory work is tracked for a test. The steer call below may take as long as the agent does.
+            Self.launches[steerID] = nil
             let outcome: ACPBackend.SteerOutcome
-            if let run = self?.steerRunner { outcome = await run(turn) } else { outcome = await self?.acp?.steer(turn) ?? .notRunning }
+            if self?.stops != generation {
+                // Stop came during the memory lookup. The message goes back to the draft, not to the agent.
+                outcome = .notRunning
+            } else if let run = self?.steerRunner { outcome = await run(turn) } else { outcome = await self?.acp?.steer(turn) ?? .notRunning }
             self?.steered(message, outcome: outcome, generation: generation)
         }
     }
@@ -1501,10 +1553,7 @@ package final class ChatSession {
     private func steerTurn(_ message: QueuedMessage) -> ACPTurn {
         let prompt = Self.displayText(message)
         let sent = MetaTag.escape(Self.outgoingPrompt(text: prompt, reply: message.reply, selection: message.selection, handover: message.handover))
-        var text = ReplySpeech.prompt(sent, on: message.origin == nil && message.automation == nil && replySpoken(afterSpokenMessage: message.spoken, handover: message.handover != nil))
-        if message.automation == nil, let recalled = Self.autoRecallBuilderSync(prompt, nil) {
-            text = MemoryPreamble.injectAutoRecall(recalled, into: text)
-        }
+        let text = ReplySpeech.prompt(sent, on: message.origin == nil && message.automation == nil && replySpoken(afterSpokenMessage: message.spoken, handover: message.handover != nil))
         return ACPTurn(prompt: text,
                        preamble: nil, workspace: workspace ?? Self.scratchWorkspace,
                        resume: agentSessionID, model: lastTurn?.model,
@@ -1528,9 +1577,12 @@ package final class ChatSession {
                replySpoken(afterSpokenMessage: message.spoken, handover: message.handover != nil) {
                 turnSpeaks = true
             }
-            items += message.attachments.map { Item(kind: .screenshot($0.path), origin: origin, sender: message.origin?.sender) }
+            items += message.attachments.enumerated().map { index, file in
+                Item(id: message.fileItemIDs.flatMap { $0.indices.contains(index) ? $0[index] : nil } ?? UUID(), kind: .screenshot(file.path), origin: origin,
+                     sender: message.origin?.sender)
+            }
             let prompt = Self.displayText(message)
-            var user = Item(kind: .user(prompt), origin: origin, reply: message.reply, selection: message.selection, sender: message.origin?.sender,
+            var user = Item(id: message.id, kind: .user(prompt), origin: origin, reply: message.reply, selection: message.selection, sender: message.origin?.sender,
                             handover: message.handover)
             user.answeredBy = answeringModelName(lastTurn?.model)
             items.append(user)
@@ -1563,7 +1615,7 @@ package final class ChatSession {
         if start(prompt: next.text, shots: next.attachments, from: next.origin, reply: next.reply, selection: next.selection,
                  automation: next.automation, silent: next.notice, spoken: next.spoken,
                  readAloudBySender: next.readAloudBySender, voiceInput: next.voiceInput, clientID: next.clientID,
-                 handover: next.handover) {
+                 handover: next.handover, itemID: next.id, fileItemIDs: next.fileItemIDs) {
             queue.removeFirst()
         } else {
             restoreQueue()

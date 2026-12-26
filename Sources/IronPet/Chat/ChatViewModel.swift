@@ -80,6 +80,11 @@ final class ChatViewModel: ObservableObject {
     private var storedQuery = ""
     private var storedThread: String?
     private var pendingMessage: ChatItem?
+    /// Messages this window showed when they were sent, before the chat confirmed them, in the order sent. A reload of the thread that
+    /// does not hold them yet keeps them at the end, so they do not flicker away. The chat confirms one by sending an item with its id.
+    private var localItems: [ChatItem] = []
+    /// The same for a message shown as a queue row, until the chat's queue holds it or its item arrives.
+    private var localQueue: [ChatQueuedInfo] = []
     private var messageFlush: Task<Void, Never>?
     private var lastMessageApply: Date?
     @Published private(set) var status = ChatStatus(state: "idle", running: false, title: "New chat", threadID: nil, queued: 0,
@@ -190,7 +195,7 @@ final class ChatViewModel: ObservableObject {
         case (.chatState, "approvals"?): read { $0.approvals = await $0.api.approvals(); await $0.refreshStatus() }
         case (.chatState, "forms"?): read { $0.forms = await $0.api.forms(); await $0.refreshStatus() }
         case (.chatState, "background"?): read { await $0.refreshBackground() }
-        case (.chatState, "queue"?): read { $0.queue = await $0.api.queue(); await $0.refreshStatus() }
+        case (.chatState, "queue"?): read { $0.queue = $0.withLocalQueue(await $0.api.queue()); await $0.refreshStatus() }
         case (.chatState, "options"?): read { await $0.refreshOptions(); await $0.refreshCommands() }
         case (.chatState, "commands"?): read { await $0.refreshCommands() }
         case (.chatState, "threads"?): read { $0.history = await $0.api.threads() }
@@ -204,13 +209,13 @@ final class ChatViewModel: ObservableObject {
     /// Replaces the copy with what the chat holds now.
     func apply(_ snapshot: ChatSnapshot) {
         pendingMessage = nil
-        items = snapshot.messages
+        items = withLocalItems(snapshot.messages, sameThread: snapshot.status.threadID == itemsThread)
         hasEarlier = snapshot.hasEarlier
         itemsThread = snapshot.status.threadID
         status = snapshot.status
         approvals = snapshot.approvals
         forms = snapshot.forms
-        queue = snapshot.queue
+        queue = withLocalQueue(snapshot.queue)
         background = snapshot.background
         backgroundIndicator = snapshot.backgroundIndicator
         backgroundIdleSummary = api.backgroundIdleSummary()
@@ -247,7 +252,7 @@ final class ChatViewModel: ObservableObject {
         let thread = await api.status().threadID
         let size = thread == itemsThread ? max(items.count, api.heldCount, ChatAPI.pageSize) : max(api.heldCount, ChatAPI.pageSize)
         guard let page = try? await api.page(before: nil, limit: size) else { return }
-        items = page.items
+        items = withLocalItems(page.items, sameThread: thread == itemsThread)
         hasEarlier = page.hasMore
         itemsThread = thread
     }
@@ -335,6 +340,36 @@ final class ChatViewModel: ObservableObject {
         flushPendingMessage()
         lastMessageApply = Date()
         if let index = items.lastIndex(where: { $0.id == item.id }) { items[index] = item } else { items.append(item) }
+        confirmLocal(item.id)
+    }
+
+    /// The chat has the message with this id, so its local copy is no longer needed: a queue row gives way to the message itself.
+    private func confirmLocal(_ id: UUID) {
+        localItems.removeAll { $0.id == id }
+        if localQueue.contains(where: { $0.id == id }) {
+            localQueue.removeAll { $0.id == id }
+            queue.removeAll { $0.id == id }
+        }
+    }
+
+    /// `loaded` with the local copies it does not hold at the end. A copy it holds is confirmed. Another thread drops every copy.
+    private func withLocalItems(_ loaded: [ChatItem], sameThread: Bool) -> [ChatItem] {
+        guard sameThread else {
+            localItems = []
+            localQueue = []
+            return loaded
+        }
+        let held = Set(loaded.map(\.id))
+        localItems.removeAll { held.contains($0.id) }
+        localQueue.removeAll { held.contains($0.id) }
+        return loaded + localItems
+    }
+
+    /// The chat's queue with the local rows it does not hold yet. A row it holds is confirmed.
+    private func withLocalQueue(_ queued: [ChatQueuedInfo]) -> [ChatQueuedInfo] {
+        let held = Set(queued.map(\.id))
+        localQueue.removeAll { held.contains($0.id) }
+        return queued + localQueue
     }
 
     private func flushPendingMessage() {
@@ -344,6 +379,7 @@ final class ChatViewModel: ObservableObject {
         pendingMessage = nil
         lastMessageApply = Date()
         if let index = items.lastIndex(where: { $0.id == item.id }) { items[index] = item } else { items.append(item) }
+        confirmLocal(item.id)
     }
 
     func refreshStatus() async {
@@ -590,26 +626,99 @@ final class ChatViewModel: ObservableObject {
         !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty
     }
 
-    /// Sends the draft. The input clears at once; if the chat has no folder yet the draft comes back so nothing is lost.
-    func send() { read { await $0.sendNow() } }
+    /// A send that cleared the draft and is waiting for the chat to take it.
+    private struct PendingSend {
+        let id: UUID
+        let fileIDs: [UUID]
+        let text: String
+        let files: [URL]
+        let reply: ChatReply?
+        let selection: FrontSelection?
+        let viaVoice: Bool
+        /// Whether the window showed a copy. A thread of another Mac gets none, so none is added when the chat answers.
+        let copied: Bool
+    }
+
+    /// Sends the draft. The input clears and the message shows in the chat before this returns. The chat takes it afterwards. If the chat has
+    /// no folder yet the draft comes back so nothing is lost.
+    func send() {
+        guard let pending = beginSend() else { return }
+        read { await $0.finishSend(pending) }
+    }
 
     func sendNow() async {
+        guard let pending = beginSend() else { return }
+        await finishSend(pending)
+    }
+
+    /// Takes the draft and shows it as a sent message, or as a queue row while a turn runs. The chat answers later which of the two it was.
+    private func beginSend() -> PendingSend? {
         let text = input.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty || !attachments.isEmpty else { return }
+        guard !text.isEmpty || !attachments.isEmpty else { return nil }
         let (files, reply, selection) = (attachments, replyingTo, attachedSelection)
-        let viaVoice = draftHasVoice
+        let pending = PendingSend(id: UUID(), fileIDs: files.map { _ in UUID() }, text: text, files: files, reply: reply, selection: selection,
+                                  viaVoice: draftHasVoice, copied: sessionDevice == nil)
         input = ""
         attachments = []
         replyingTo = nil
         attachedSelection = nil
-        let result = try? await api.send(SendChatRequest(text: text, origin: nil, files: files, reply: reply, selection: selection,
-                                                         voiceInput: viaVoice ? true : nil))
+        // The thread of another Mac takes only text, and that Mac shows it when it answers.
+        if pending.copied { status.running ? showAsQueued(pending) : showAsSent(pending) }
+        return pending
+    }
+
+    private func finishSend(_ pending: PendingSend) async {
+        let result = try? await api.send(SendChatRequest(text: pending.text, origin: nil, files: pending.files, reply: pending.reply,
+                                                         selection: pending.selection, voiceInput: pending.viaVoice ? true : nil,
+                                                         itemID: pending.id, fileItemIDs: pending.fileIDs))
+        switch result?.outcome {
+        case .queued where pending.copied: showAsQueued(pending)
+        case .sent where pending.copied: showAsSent(pending)
+        case .queued, .sent: break
+        case .toJob:
+            showAsSent(pending)
+            dropLocal(pending, keepingMessage: true)
+        default: dropLocal(pending)
+        }
         // Another device's session takes only text, and nothing while read-only: the draft stays.
         if result?.outcome == .needsFolder || result == nil || (result?.outcome == .ignored && sessionDevice != nil) {
-            draftHasVoice = viaVoice
-            restore(ChatRestoredDraft(text: text, files: files, reply: reply, selection: selection))
+            draftHasVoice = pending.viaVoice
+            restore(ChatRestoredDraft(text: pending.text, files: pending.files, reply: pending.reply, selection: pending.selection),
+                    queuedRowsComeBack: false)
             await refreshOptions()
         }
+    }
+
+    /// The copy of a sent message the chat will send again with the same ids: a screenshot for each file, then the message.
+    private func showAsSent(_ pending: PendingSend) {
+        localQueue.removeAll { $0.id == pending.id }
+        queue.removeAll { $0.id == pending.id }
+        guard !items.contains(where: { $0.id == pending.id }) else { return }
+        var copies = zip(pending.files, pending.fileIDs).map { ChatItem(id: $1, kind: .screenshot($0.path)) }
+        // An empty text reads as the chat shows it.
+        copies.append(ChatItem(id: pending.id, kind: .user(pending.text.isEmpty ? "Help me with what's on my screen." : pending.text),
+                               reply: pending.reply, selection: pending.selection))
+        items += copies
+        localItems += copies
+    }
+
+    private func showAsQueued(_ pending: PendingSend) {
+        let ids = Set(pending.fileIDs + [pending.id])
+        items.removeAll { ids.contains($0.id) }
+        localItems.removeAll { ids.contains($0.id) }
+        guard !queue.contains(where: { $0.id == pending.id }) else { return }
+        let row = ChatQueuedInfo(id: pending.id, text: pending.text, files: pending.files, reply: pending.reply, fromMac: true)
+        queue.append(row)
+        localQueue.append(row)
+    }
+
+    /// Takes a message back out of the chat: the chat did not take it, or it went to a job, which shows no screenshots of its own.
+    private func dropLocal(_ pending: PendingSend, keepingMessage: Bool = false) {
+        let ids = Set(pending.fileIDs + (keepingMessage ? [] : [pending.id]))
+        items.removeAll { ids.contains($0.id) }
+        localItems.removeAll { ids.contains($0.id) }
+        localQueue.removeAll { $0.id == pending.id }
+        queue.removeAll { $0.id == pending.id }
     }
 
     /// Sends text as its own message and leaves the draft as it was, for the app's own prompts (ask Ghost, a task, an automation).
@@ -632,7 +741,13 @@ final class ChatViewModel: ObservableObject {
     }
 
     /// Puts messages the chat gave back in the draft, after any text already there.
-    private func restore(_ draft: ChatRestoredDraft) {
+    private func restore(_ draft: ChatRestoredDraft, queuedRowsComeBack: Bool = true) {
+        // Queued messages that come back to the draft are no longer rows. A refused send already removed its own row.
+        if queuedRowsComeBack {
+            let rows = Set(localQueue.map(\.id))
+            localQueue = []
+            queue.removeAll { rows.contains($0.id) }
+        }
         let existing = input.trimmingCharacters(in: .whitespacesAndNewlines)
         input = existing.isEmpty ? draft.text : (draft.text.isEmpty ? existing : existing + "\n\n" + draft.text)
         attachments += draft.files.filter { !attachments.contains($0) }
@@ -658,7 +773,10 @@ final class ChatViewModel: ObservableObject {
 
     func submitForm(_ id: UUID) { read { _ in try? await self.api.submitForm(id) } }
     func skipForm(_ id: UUID) { read { _ in try? await self.api.skipForm(id) } }
-    func removeQueued(_ id: UUID) { read { _ in await self.api.removeQueued(id) } }
+    func removeQueued(_ id: UUID) {
+        localQueue.removeAll { $0.id == id }
+        read { _ in await self.api.removeQueued(id) }
+    }
 
     // MARK: Threads, agent and folder
 

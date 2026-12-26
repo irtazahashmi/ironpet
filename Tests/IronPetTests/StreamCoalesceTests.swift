@@ -17,6 +17,8 @@ final class StreamCoalesceTests: XCTestCase {
 
     private func settle() async {
         for _ in 0..<5 { await Task.yield() }
+        await ChatSession.finishLaunching()
+        await Task.yield()
         await h.model.settle()
     }
 
@@ -33,7 +35,7 @@ final class StreamCoalesceTests: XCTestCase {
         let subscription = h.events.subscribe { if $0.kind == .chatItem { published.append($0.id) } }
         defer { subscription.cancel() }
         let chunks = (0..<500).map { "w\($0) " }
-        chunks.forEach { deliver[0](.assistant($0)) }
+        chunks.forEach { deliver.at(0)(.assistant($0)) }
         guard case .assistant(let text) = h.session.items.last?.kind else { return XCTFail("no reply") }
         XCTAssertEqual(text, chunks.joined())
         XCTAssertEqual(published.count, 500)
@@ -46,7 +48,7 @@ final class StreamCoalesceTests: XCTestCase {
         var status = 0
         let subscription = h.events.subscribe { if $0.kind == .chatState, $0.id == "status" { status += 1 } }
         defer { subscription.cancel() }
-        for i in 0..<200 { deliver[0](.assistant("c\(i)")) }
+        for i in 0..<200 { deliver.at(0)(.assistant("c\(i)")) }
         XCTAssertEqual(h.session.activity, "Writing")
         XCTAssertEqual(status, 1)
     }

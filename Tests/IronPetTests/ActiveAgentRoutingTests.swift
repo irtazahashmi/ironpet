@@ -47,12 +47,12 @@ final class ActiveAgentRoutingTests: XCTestCase {
                               model: { [unowned self] id in id == AgentOwner.defaultID ? one.model : id == bunnyID ? bunny.model : nil })
     }
 
-    private func settle() async { for _ in 0..<10 { await Task.yield() } }
+    private func settle() async { for _ in 0..<10 { await Task.yield() }; await ChatSession.finishLaunching(); await Task.yield() }
 
     private func finish(_ id: String, _ text: String) async {
         await settle()
-        deliver[id]?[0](.assistant(text))
-        deliver[id]?[0](.finished(error: nil))
+        deliver[id]?.at(0)(.assistant(text))
+        deliver[id]?.at(0)(.finished(error: nil))
         await settle()
     }
 

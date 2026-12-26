@@ -50,7 +50,7 @@ final class RemoteChatTests: XCTestCase {
         try? FileManager.default.removeItem(at: uploads)
     }
 
-    private func settle() async { for _ in 0..<10 { await Task.yield() } }
+    private func settle() async { for _ in 0..<10 { await Task.yield() }; await ChatSession.finishLaunching(); await Task.yield() }
     private func get(_ path: String) async throws -> RemoteReply { try await h.request("GET", path, token: token) }
     private func post(_ path: String, _ body: [String: Any] = [:]) async throws -> RemoteReply { try await h.request("POST", path, token: token, body: body) }
     private func items(_ reply: RemoteReply) -> [[String: Any]] { reply.json["items"] as? [[String: Any]] ?? [] }
@@ -59,12 +59,12 @@ final class RemoteChatTests: XCTestCase {
         _ = try await post("/v1/chat/current/messages", ["text": "dictated words", "voice_input": true])
         await settle()
         XCTAssertTrue(turns.first?.prompt.contains(WordListAgent.spokenMarker) == true, turns.first?.prompt ?? "no turn")
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         _ = try await post("/v1/chat/current/messages", ["text": "typed words"])
         await settle()
         XCTAssertEqual(turns.count, 2)
-        XCTAssertFalse(turns[1].prompt.contains(WordListAgent.spokenMarker))
+        XCTAssertEqual(turns.item(1)?.prompt.contains(WordListAgent.spokenMarker), false)
     }
 
     // ETag: the same chat answers 304 to the ETag the phone saved, and a changed chat answers 200 with a new one.
@@ -273,7 +273,7 @@ final class RemoteChatTests: XCTestCase {
         let started = ContinuousClock.now
         for index in 1...50 {
             text += "w\(index) "
-            deliver[0](.assistant("w\(index) "))
+            deliver.at(0)(.assistant("w\(index) "))
             try await Task.sleep(for: .milliseconds(20))
         }
         let ended = ContinuousClock.now
@@ -301,12 +301,12 @@ final class RemoteChatTests: XCTestCase {
         let socket = socket()
         defer { socket.cancel(with: .goingAway, reason: nil) }
         _ = try await socket.receive()   // hello
-        deliver[0](.assistant("short reply"))
+        deliver.at(0)(.assistant("short reply"))
         let short = try await nextItemFrame(socket)
         XCTAssertEqual((short["item"] as? [String: Any])?["text"] as? String, "short reply")
         XCTAssertEqual((short["item"] as? [String: Any])?["id"] as? String, short["id"] as? String)
         try await Task.sleep(for: .milliseconds(150))
-        deliver[0](.assistant(String(repeating: "x", count: RemoteChat.maxInlineTextBytes + 1)))
+        deliver.at(0)(.assistant(String(repeating: "x", count: RemoteChat.maxInlineTextBytes + 1)))
         let long = try await nextItemFrame(socket)
         XCTAssertNil(long["item"], "text over the cap is read with a GET")
         XCTAssertNotNil(long["id"])
@@ -453,7 +453,7 @@ final class RemoteChatTests: XCTestCase {
             XCTAssertEqual(chat.threadID, threadBefore)
             XCTAssertTrue(chat.isRunning)
         }
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         var decision: ApprovalDecision?
         chat.handlePermission(ACPToolCall(id: "1", title: "Run", kind: "execute", rawInput: ["command": "ls"])) { decision = $0 }
@@ -479,8 +479,8 @@ final class RemoteChatTests: XCTestCase {
     private func offerModels() async throws {
         _ = try await post("/v1/chat/current/messages", ["text": "hi"])
         await settle()
-        deliver[0](.models(current: nil, [ChatModel(id: "m1", name: "Model one"), ChatModel(id: "m2", name: "Model two")]))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.models(current: nil, [ChatModel(id: "m1", name: "Model one"), ChatModel(id: "m2", name: "Model two")]))
+        deliver.at(0)(.finished(error: nil))
         await settle()
     }
 
@@ -979,7 +979,7 @@ final class RemoteChatTests: XCTestCase {
         XCTAssertEqual((user["reply"] as? [String: Any])?["item_id"] as? String, answer.id.uuidString)
         XCTAssertTrue(try XCTUnwrap(turns.first?.prompt).contains("The build is green."))
         XCTAssertTrue(try XCTUnwrap(turns.first?.prompt).hasSuffix("why?"))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         let selection = try await post("/v1/chat/current/messages", ["text": "and?", "reply": ["item_id": answer.id.uuidString, "selection_text": "green"]])
         XCTAssertEqual(selection.status, 200)
@@ -1011,8 +1011,8 @@ final class RemoteChatTests: XCTestCase {
         chat.player.synthesize = { text in spoken.append(text); throw CancellationError() }
         _ = try await post("/v1/chat/current/messages", ["text": "status?"])
         await settle()
-        deliver[0](.assistant("All green."))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("All green."))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(spoken, [])
     }

@@ -21,7 +21,7 @@ final class ChatMidTurnSpeechTests: XCTestCase {
         session.steerRunner = { [unowned self] turn in steered.append(turn.prompt); return .delivered }
     }
 
-    private func settle() async { for _ in 0..<10 { await Task.yield() } }
+    private func settle() async { for _ in 0..<10 { await Task.yield() }; await ChatSession.finishLaunching(); await Task.yield() }
 
     private func waitUntil(_ what: String, _ check: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
         let deadline = Date().addingTimeInterval(10)
@@ -40,15 +40,15 @@ final class ChatMidTurnSpeechTests: XCTestCase {
     private func startSpokenTurn() async {
         XCTAssertEqual(session.submitLocal("first", files: [], reply: nil, spoken: true), .sent)
         await settle()
-        deliver[0](.assistant("Looking at it. "))
+        deliver.at(0)(.assistant("Looking at it. "))
     }
 
     func testSpokenMessageMidTurnKeepsTheRestOfTheReplySpoken() async {
         await startSpokenTurn()
         XCTAssertEqual(session.submitLocal("and the tests", files: [], reply: nil, spoken: true), .queued)
         await waitUntil("the steered message") { userTexts.count == 2 }
-        deliver[0](.assistant("Tests pass. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("Tests pass. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text), ["Looking at it.", "Tests pass."])
     }
@@ -58,8 +58,8 @@ final class ChatMidTurnSpeechTests: XCTestCase {
         fake.stop()
         XCTAssertEqual(session.submitLocal("and the tests", files: [], reply: nil, spoken: true), .queued)
         await waitUntil("the steered message") { userTexts.count == 2 }
-        deliver[0](.assistant("Tests pass. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("Tests pass. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text).last, "Tests pass.")
     }
@@ -69,8 +69,8 @@ final class ChatMidTurnSpeechTests: XCTestCase {
         XCTAssertEqual(session.submitLocal("and the tests", files: [], reply: nil, spoken: true), .queued)
         fake.stop()
         await waitUntil("the steered message") { userTexts.count == 2 }
-        deliver[0](.assistant("Tests pass. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("Tests pass. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text).last, "Tests pass.")
     }
@@ -79,8 +79,8 @@ final class ChatMidTurnSpeechTests: XCTestCase {
         await startSpokenTurn()
         XCTAssertEqual(session.submitLocal("and the tests", files: [], reply: nil), .queued)
         await waitUntil("the steered message") { userTexts.count == 2 }
-        deliver[0](.assistant("Tests pass. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("Tests pass. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text), ["Looking at it.", "Tests pass."])
     }
@@ -90,8 +90,8 @@ final class ChatMidTurnSpeechTests: XCTestCase {
         fake.stop()
         session.submit("from the phone", from: ChatOrigin(client: "test", ref: "1"))
         await waitUntil("the steered message") { userTexts.count == 2 }
-        deliver[0](.assistant("More text. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("More text. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text), ["Looking at it."])
     }
@@ -99,23 +99,23 @@ final class ChatMidTurnSpeechTests: XCTestCase {
     func testStopKeepsTheRestOfTheTurnSilent() async {
         await startSpokenTurn()
         fake.stop()
-        deliver[0](.assistant("More text. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("More text. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text), ["Looking at it."])
     }
 
     func testEveryTextBlockAroundAMidTurnMessageShowsInOrder() async {
         await startSpokenTurn()
-        deliver[0](.toolStarted(id: "t1", summary: "Ran ls"))
-        deliver[0](.toolFinished(id: "t1", ok: true))
-        deliver[0](.assistant("Found two files."))
+        deliver.at(0)(.toolStarted(id: "t1", summary: "Ran ls"))
+        deliver.at(0)(.toolFinished(id: "t1", ok: true))
+        deliver.at(0)(.assistant("Found two files."))
         XCTAssertEqual(session.submitLocal("and the tests", files: [], reply: nil, spoken: true), .queued)
         await waitUntil("the steered message") { userTexts.count == 2 }
-        deliver[0](.assistant("Now the tests."))
-        deliver[0](.toolStarted(id: "t2", summary: "Ran swift test"))
-        deliver[0](.assistant("They pass."))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("Now the tests."))
+        deliver.at(0)(.toolStarted(id: "t2", summary: "Ran swift test"))
+        deliver.at(0)(.assistant("They pass."))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(assistantTexts.joined(separator: "|"), "Looking at it. |Found two files.|Now the tests.|They pass.")
         let kinds = session.items.map { item -> String in

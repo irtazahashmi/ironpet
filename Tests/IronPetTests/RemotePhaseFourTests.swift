@@ -164,6 +164,7 @@ final class RemotePhaseFourTests: XCTestCase {
         let reply = try await post("/v1/automations/request", ["text": "tell me when CI breaks"])
         XCTAssertEqual(reply.status, 200)
         for _ in 0..<10 { await Task.yield() }
+        await ChatSession.finishLaunching()
         let prompt = try XCTUnwrap(turns.first?.prompt)
         XCTAssertTrue(prompt.contains("tell me when CI breaks"))
         XCTAssertTrue(prompt.contains("new ironpet automation"))

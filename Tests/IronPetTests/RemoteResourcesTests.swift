@@ -255,6 +255,8 @@ final class RemoteResourcesTests: XCTestCase {
         _ = try await RemoteResources(api: h.api, device: "dev-studio", sender: mac).askAboutAlert("a")
         _ = try await RemoteAutomations(api: h.api, device: "dev-studio", sender: mac).request(["text": "Remind me at 5"])
         for _ in 0..<5 { await Task.yield() }
+        await ChatSession.finishLaunching()
+        await Task.yield()
         let users = (try await h.api.chat.messages().items).filter { if case .user = $0.kind { true } else { false } }
         XCTAssertEqual(users.count, 1)
         XCTAssertEqual(users.first?.origin, ChatOrigin.macClient)
@@ -269,6 +271,8 @@ final class RemoteResourcesTests: XCTestCase {
         let reply = try await post("/v1/alerts/a/ask")
         XCTAssertEqual(reply.status, 200)
         for _ in 0..<5 { await Task.yield() }
+        await ChatSession.finishLaunching()
+        await Task.yield()
         XCTAssertEqual(turns.map(\.prompt), ["Why did CI fail?"])
         let messages = try await h.api.chat.messages().items
         XCTAssertEqual(messages.filter { $0.origin == "ios" }.count, 1)

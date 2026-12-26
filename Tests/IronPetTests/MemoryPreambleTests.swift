@@ -109,7 +109,7 @@ final class MemoryPreambleTests: XCTestCase {
             await MemoryPreamble.buildAutoRecall(query: query, store: store!, excludingPreamble: preamble)
         }
         ChatSession.autoRecallBuilderSync = { [store] query, preamble in
-            MemoryPreamble.buildAutoRecallSync(query: query, store: store!, excludingPreamble: preamble)
+            MemoryPreamble.autoRecallOffMain(query: query, store: store!, excludingPreamble: preamble, settings: MemoryPreamble.settings)
         }
 
         var on = savedConfig

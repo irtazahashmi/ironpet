@@ -24,7 +24,7 @@ final class ChatHandoverSpeechTests: XCTestCase {
         session.steerRunner = { [unowned self] turn in steered.append(turn.prompt); return .delivered }
     }
 
-    private func settle() async { for _ in 0..<10 { await Task.yield() } }
+    private func settle() async { for _ in 0..<10 { await Task.yield() }; await ChatSession.finishLaunching(); await Task.yield() }
 
     private func waitUntil(_ what: String, _ check: () -> Bool, file: StaticString = #filePath, line: UInt = #line) async {
         let deadline = Date().addingTimeInterval(10)
@@ -60,14 +60,14 @@ final class ChatHandoverSpeechTests: XCTestCase {
         await settle()
         // No timeout is anywhere in the path: the events can come at any time. The first words arrive after a long wait, with tools between.
         try? await Task.sleep(nanoseconds: 50_000_000)
-        deliver[0](.toolStarted(id: "t1", summary: "Read mail"))
-        deliver[0](.toolFinished(id: "t1", ok: true))
-        deliver[0](.assistant("You have three new emails. "))
-        deliver[0](.toolStarted(id: "t2", summary: "Read mail"))
-        deliver[0](.toolFinished(id: "t2", ok: true))
-        deliver[0](.assistant("One is from Nora about Thursday. "))
-        deliver[0](.assistant("The other two are newsletters."))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.toolStarted(id: "t1", summary: "Read mail"))
+        deliver.at(0)(.toolFinished(id: "t1", ok: true))
+        deliver.at(0)(.assistant("You have three new emails. "))
+        deliver.at(0)(.toolStarted(id: "t2", summary: "Read mail"))
+        deliver.at(0)(.toolFinished(id: "t2", ok: true))
+        deliver.at(0)(.assistant("One is from Nora about Thursday. "))
+        deliver.at(0)(.assistant("The other two are newsletters."))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text), ["You have three new emails.", "One is from Nora about Thursday.", "The other two are newsletters."])
     }
@@ -77,8 +77,8 @@ final class ChatHandoverSpeechTests: XCTestCase {
         session.speaksReplies = { true }
         XCTAssertEqual(session.submitLocal("what is this", files: [], reply: nil, selection: chip, spoken: true), .sent)
         await settle()
-        deliver[0](.assistant("It is a chart. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("It is a chart. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text), ["It is a chart."])
     }
@@ -92,8 +92,8 @@ final class ChatHandoverSpeechTests: XCTestCase {
         await settle()
         XCTAssertFalse(prompts[0].contains(ReplySpeech.note), "no spoken summary is asked for")
         XCTAssertTrue(prompts[0].contains(WordListAgent.spokenMarker), "the words were still transcribed speech")
-        deliver[0](.assistant("It is a chart. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("It is a chart. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertTrue(fake.spoken.isEmpty)
     }
@@ -102,8 +102,8 @@ final class ChatHandoverSpeechTests: XCTestCase {
         session.speakHandoverReplies = { true }
         XCTAssertEqual(session.submitLocal("what is this", files: [], reply: nil, selection: chip, spoken: true, handover: handover), .sent)
         await settle()
-        deliver[0](.assistant("It is a chart. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("It is a chart. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text), ["It is a chart."])
     }
@@ -112,8 +112,8 @@ final class ChatHandoverSpeechTests: XCTestCase {
         session.speakHandoverReplies = { false }
         XCTAssertEqual(session.submitLocal("what is this", files: [], reply: nil, spoken: true), .sent)
         await settle()
-        deliver[0](.assistant("It is a chart. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("It is a chart. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text), ["It is a chart."])
     }
@@ -125,15 +125,15 @@ final class ChatHandoverSpeechTests: XCTestCase {
         session.isVisible = true
         XCTAssertEqual(session.submitLocal("what is this", files: [], reply: nil, selection: chip, spoken: true, handover: handover), .sent)
         await settle()
-        deliver[0](.assistant("It is a chart."))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("It is a chart."))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertTrue(cards.isEmpty, "the reply is already in front of him")
         session.isVisible = false
         XCTAssertEqual(session.submitLocal("and this", files: [], reply: nil, selection: chip, spoken: true, handover: handover), .sent)
         await waitUntil("the second turn") { deliver.count == 2 }
-        deliver[1](.assistant("It is a table."))
-        deliver[1](.finished(error: nil))
+        deliver.at(1)(.assistant("It is a table."))
+        deliver.at(1)(.finished(error: nil))
         await settle()
         XCTAssertEqual(cards, ["It is a table.\nFull reply in the chat."])
     }
@@ -142,8 +142,8 @@ final class ChatHandoverSpeechTests: XCTestCase {
         session.isQuiet = { true }
         XCTAssertEqual(session.submitLocal("check my email", files: [], reply: nil, selection: chip, spoken: true), .sent)
         await settle()
-        deliver[0](.assistant("Three new emails. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("Three new emails. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertTrue(fake.spoken.isEmpty)
         XCTAssertTrue(session.items.contains { if case .assistant = $0.kind { true } else { false } })
@@ -169,8 +169,8 @@ final class ChatHandoverSpeechTests: XCTestCase {
         await settle()
         XCTAssertEqual(userTexts, ["first"], "it waits")
         XCTAssertEqual(session.queue.count, 1)
-        deliver[0](.assistant("Done. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("Done. "))
+        deliver.at(0)(.finished(error: nil))
         await waitUntil("the queued request") { prompts.count == 2 }
         XCTAssertEqual(userTexts.last, "check my email")
     }
@@ -180,16 +180,16 @@ final class ChatHandoverSpeechTests: XCTestCase {
     func testTalkingOverALineStopsThatMessageAndTheNextOneAfterAToolCallIsRead() async {
         XCTAssertEqual(session.submitLocal("check my email", files: [], reply: nil, selection: chip, spoken: true), .sent)
         await settle()
-        deliver[0](.assistant("You have three new emails. "))
+        deliver.at(0)(.assistant("You have three new emails. "))
         XCTAssertEqual(fake.spoken.map(\.text), ["You have three new emails."])
         let stops = fake.stops
         session.cutReply()
         XCTAssertEqual(fake.stops, stops + 1)
-        deliver[0](.assistant("One is from Nora. "))
-        deliver[0](.toolStarted(id: "t1", summary: "Read mail"))
-        deliver[0](.toolFinished(id: "t1", ok: true))
-        deliver[0](.assistant("Nora asks about Thursday. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("One is from Nora. "))
+        deliver.at(0)(.toolStarted(id: "t1", summary: "Read mail"))
+        deliver.at(0)(.toolFinished(id: "t1", ok: true))
+        deliver.at(0)(.assistant("Nora asks about Thursday. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text), ["You have three new emails.", "Nora asks about Thursday."],
                        "the rest of the cut message is skipped, what follows the tool call is read")
@@ -198,11 +198,11 @@ final class ChatHandoverSpeechTests: XCTestCase {
     func testTheStopButtonStillEndsTheReadingForTheWholeTurn() async {
         XCTAssertEqual(session.submitLocal("check my email", files: [], reply: nil, selection: chip, spoken: true), .sent)
         await settle()
-        deliver[0](.assistant("You have three new emails. "))
+        deliver.at(0)(.assistant("You have three new emails. "))
         fake.stop()
-        deliver[0](.toolStarted(id: "t1", summary: "Read mail"))
-        deliver[0](.assistant("Nora asks about Thursday. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.toolStarted(id: "t1", summary: "Read mail"))
+        deliver.at(0)(.assistant("Nora asks about Thursday. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text), ["You have three new emails."])
     }
@@ -213,8 +213,8 @@ final class ChatHandoverSpeechTests: XCTestCase {
         let stops = fake.stops
         session.cutReply()
         XCTAssertEqual(fake.stops, stops, "nothing was playing, so nothing was stopped")
-        deliver[0](.assistant("Three new emails. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.assistant("Three new emails. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text), ["Three new emails."])
     }
@@ -222,11 +222,11 @@ final class ChatHandoverSpeechTests: XCTestCase {
     func testAnEscDuringACutMessageStillEndsTheTurnsReading() async {
         XCTAssertEqual(session.submitLocal("check my email", files: [], reply: nil, selection: chip, spoken: true), .sent)
         await settle()
-        deliver[0](.assistant("You have three new emails. "))
+        deliver.at(0)(.assistant("You have three new emails. "))
         session.cutReply()
         session.stop()
-        deliver[0](.toolStarted(id: "t1", summary: "Read mail"))
-        deliver[0](.assistant("Nora asks about Thursday. "))
+        deliver.at(0)(.toolStarted(id: "t1", summary: "Read mail"))
+        deliver.at(0)(.assistant("Nora asks about Thursday. "))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text), ["You have three new emails."])
     }
@@ -234,13 +234,13 @@ final class ChatHandoverSpeechTests: XCTestCase {
     func testCuttingAfterTheMessageEndedAtItsToolCallStillReadsTheNextMessage() async {
         XCTAssertEqual(session.submitLocal("check my email", files: [], reply: nil, selection: chip, spoken: true), .sent)
         await settle()
-        deliver[0](.assistant("You have three new emails. "))
-        deliver[0](.toolStarted(id: "t1", summary: "Read mail"))
+        deliver.at(0)(.assistant("You have three new emails. "))
+        deliver.at(0)(.toolStarted(id: "t1", summary: "Read mail"))
         // The first line is still playing when the user talks over it: that message was already over, so the next one is not cut.
         session.cutReply()
-        deliver[0](.toolFinished(id: "t1", ok: true))
-        deliver[0](.assistant("Nora asks about Thursday. "))
-        deliver[0](.finished(error: nil))
+        deliver.at(0)(.toolFinished(id: "t1", ok: true))
+        deliver.at(0)(.assistant("Nora asks about Thursday. "))
+        deliver.at(0)(.finished(error: nil))
         await settle()
         XCTAssertEqual(fake.spoken.map(\.text), ["You have three new emails.", "Nora asks about Thursday."])
     }
