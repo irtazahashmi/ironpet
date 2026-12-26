@@ -1,0 +1,442 @@
+{
+ "floor": 0.9,
+ "tools": [
+  {
+   "app": "Linear",
+   "name": "list_issues",
+   "description": "List issues in the user's Linear workspace. Filter by assignee, state or team."
+  },
+  {
+   "app": "Linear",
+   "name": "get_issue",
+   "description": "Get one Linear issue by its id, with comments and status."
+  },
+  {
+   "app": "Linear",
+   "name": "create_issue",
+   "description": "Create a new issue in a Linear team. Needs a title and a team."
+  },
+  {
+   "app": "Linear",
+   "name": "update_issue",
+   "description": "Change the title, state or assignee of a Linear issue."
+  },
+  {
+   "app": "Linear",
+   "name": "delete_issue",
+   "description": "Delete a Linear issue."
+  },
+  {
+   "app": "Linear",
+   "name": "list_projects",
+   "description": "List the projects of the Linear workspace."
+  },
+  {
+   "app": "Linear",
+   "name": "create_comment",
+   "description": "Add a comment to a Linear issue."
+  },
+  {
+   "app": "GitHub",
+   "name": "list_pull_requests",
+   "description": "List pull requests of a repository. Filter by state or author."
+  },
+  {
+   "app": "GitHub",
+   "name": "create_pull_request",
+   "description": "Open a new pull request from a branch."
+  },
+  {
+   "app": "GitHub",
+   "name": "merge_pull_request",
+   "description": "Merge a pull request into its base branch."
+  },
+  {
+   "app": "GitHub",
+   "name": "list_issues",
+   "description": "List issues of a GitHub repository."
+  },
+  {
+   "app": "GitHub",
+   "name": "create_issue",
+   "description": "Create an issue in a GitHub repository."
+  },
+  {
+   "app": "GitHub",
+   "name": "search_code",
+   "description": "Search code across repositories."
+  },
+  {
+   "app": "GitHub",
+   "name": "get_file_contents",
+   "description": "Read a file from a repository."
+  },
+  {
+   "app": "GitHub",
+   "name": "list_commits",
+   "description": "List the commits of a branch."
+  },
+  {
+   "app": "Gmail",
+   "name": "GMAIL_SEND_EMAIL",
+   "description": "Send an email from the user's Gmail account to one or more recipients."
+  },
+  {
+   "app": "Gmail",
+   "name": "GMAIL_FETCH_EMAILS",
+   "description": "Fetch emails from the Gmail inbox. Filter by sender, label or unread."
+  },
+  {
+   "app": "Gmail",
+   "name": "GMAIL_CREATE_EMAIL_DRAFT",
+   "description": "Create a draft email without sending it."
+  },
+  {
+   "app": "Gmail",
+   "name": "GMAIL_DELETE_MESSAGE",
+   "description": "Delete an email message permanently."
+  },
+  {
+   "app": "Gmail",
+   "name": "GMAIL_REPLY_TO_THREAD",
+   "description": "Reply to an email thread."
+  },
+  {
+   "app": "Slack",
+   "name": "send_message",
+   "description": "Post a message to a Slack channel or person."
+  },
+  {
+   "app": "Slack",
+   "name": "list_channels",
+   "description": "List the Slack channels of the workspace."
+  },
+  {
+   "app": "Slack",
+   "name": "search_messages",
+   "description": "Search messages in Slack."
+  },
+  {
+   "app": "Slack",
+   "name": "get_channel_history",
+   "description": "Read the latest messages of a Slack channel."
+  },
+  {
+   "app": "Slack",
+   "name": "add_reaction",
+   "description": "Add an emoji reaction to a Slack message."
+  },
+  {
+   "app": "Google Calendar",
+   "name": "list_events",
+   "description": "List upcoming events of the user's calendar, such as meetings."
+  },
+  {
+   "app": "Google Calendar",
+   "name": "create_event",
+   "description": "Create a calendar event or meeting with attendees."
+  },
+  {
+   "app": "Google Calendar",
+   "name": "delete_event",
+   "description": "Delete a calendar event."
+  },
+  {
+   "app": "Google Calendar",
+   "name": "find_free_time",
+   "description": "Find free time slots in the calendar for a meeting."
+  },
+  {
+   "app": "Notion",
+   "name": "search_pages",
+   "description": "Search pages and notes in the Notion workspace."
+  },
+  {
+   "app": "Notion",
+   "name": "create_page",
+   "description": "Create a new Notion page with content."
+  },
+  {
+   "app": "Notion",
+   "name": "update_page",
+   "description": "Update the content or properties of a Notion page."
+  },
+  {
+   "app": "Notion",
+   "name": "query_database",
+   "description": "Query rows of a Notion database."
+  },
+  {
+   "app": "Asana",
+   "name": "list_tasks",
+   "description": "List tasks of an Asana project."
+  },
+  {
+   "app": "Asana",
+   "name": "create_task",
+   "description": "Create a task in an Asana project."
+  },
+  {
+   "app": "Asana",
+   "name": "complete_task",
+   "description": "Mark an Asana task as done."
+  },
+  {
+   "app": "Jira",
+   "name": "search_issues",
+   "description": "Search Jira issues with a query."
+  },
+  {
+   "app": "Jira",
+   "name": "create_issue",
+   "description": "Create a Jira issue in a project."
+  },
+  {
+   "app": "Jira",
+   "name": "transition_issue",
+   "description": "Move a Jira issue to another status."
+  },
+  {
+   "app": "Google Drive",
+   "name": "list_files",
+   "description": "List files in Google Drive."
+  },
+  {
+   "app": "Google Drive",
+   "name": "search_files",
+   "description": "Search documents and files in Google Drive by name or content."
+  },
+  {
+   "app": "Google Drive",
+   "name": "upload_file",
+   "description": "Upload a file to Google Drive."
+  },
+  {
+   "app": "Google Drive",
+   "name": "share_file",
+   "description": "Share a Drive file with people."
+  },
+  {
+   "app": "Stripe",
+   "name": "list_invoices",
+   "description": "List invoices of the Stripe account."
+  },
+  {
+   "app": "Stripe",
+   "name": "create_payment_link",
+   "description": "Create a link to collect a payment."
+  },
+  {
+   "app": "Stripe",
+   "name": "refund_payment",
+   "description": "Refund a payment to a customer."
+  },
+  {
+   "app": "Stripe",
+   "name": "list_customers",
+   "description": "List customers of the Stripe account."
+  }
+ ],
+ "requests": [
+  {
+   "language": "en",
+   "query": "my open Linear issues",
+   "expect": "Linear/list_issues"
+  },
+  {
+   "language": "en",
+   "query": "create a ticket in Linear for the login bug",
+   "expect": "Linear/create_issue"
+  },
+  {
+   "language": "en",
+   "query": "send an email to Anna",
+   "expect": "Gmail/GMAIL_SEND_EMAIL"
+  },
+  {
+   "language": "en",
+   "query": "what meetings do I have tomorrow",
+   "expect": "Google Calendar/list_events"
+  },
+  {
+   "language": "en",
+   "query": "open pull requests in the repo",
+   "expect": "GitHub/list_pull_requests"
+  },
+  {
+   "language": "en",
+   "query": "post a message in the team channel",
+   "expect": "Slack/send_message"
+  },
+  {
+   "language": "en",
+   "query": "find the budget document in my drive",
+   "expect": "Google Drive/search_files"
+  },
+  {
+   "language": "en",
+   "query": "unread emails",
+   "expect": "Gmail/GMAIL_FETCH_EMAILS"
+  },
+  {
+   "language": "en",
+   "query": "refund a customer payment",
+   "expect": "Stripe/refund_payment"
+  },
+  {
+   "language": "en",
+   "query": "mark the Asana task as done",
+   "expect": "Asana/complete_task"
+  },
+  {
+   "language": "de",
+   "query": "meine offenen Linear Tickets",
+   "expect": "Linear/list_issues"
+  },
+  {
+   "language": "de",
+   "query": "sende eine E-Mail an Anna",
+   "expect": "Gmail/GMAIL_SEND_EMAIL"
+  },
+  {
+   "language": "de",
+   "query": "welche Termine habe ich morgen",
+   "expect": "Google Calendar/list_events"
+  },
+  {
+   "language": "de",
+   "query": "erstelle eine neue Aufgabe in Asana",
+   "expect": "Asana/create_task"
+  },
+  {
+   "language": "de",
+   "query": "suche die Rechnung in meinen Dateien",
+   "expect": "Google Drive/search_files"
+  },
+  {
+   "language": "de",
+   "query": "zeige alle Rechnungen in Stripe",
+   "expect": "Stripe/list_invoices"
+  },
+  {
+   "language": "de",
+   "query": "schicke eine Nachricht an den Kanal",
+   "expect": "Slack/send_message"
+  },
+  {
+   "language": "de",
+   "query": "lösche den Termin im Kalender",
+   "expect": "Google Calendar/delete_event"
+  },
+  {
+   "language": "de",
+   "query": "erstelle eine Notiz in Notion",
+   "expect": "Notion/create_page"
+  },
+  {
+   "language": "de",
+   "query": "offene Pull Requests anzeigen",
+   "expect": "GitHub/list_pull_requests"
+  },
+  {
+   "language": "es",
+   "query": "mis incidencias abiertas en Linear",
+   "expect": "Linear/list_issues"
+  },
+  {
+   "language": "es",
+   "query": "envía un correo a Anna",
+   "expect": "Gmail/GMAIL_SEND_EMAIL"
+  },
+  {
+   "language": "es",
+   "query": "qué reuniones tengo mañana",
+   "expect": "Google Calendar/list_events"
+  },
+  {
+   "language": "es",
+   "query": "crea una tarea nueva en Asana",
+   "expect": "Asana/create_task"
+  },
+  {
+   "language": "es",
+   "query": "busca el archivo del presupuesto en Drive",
+   "expect": "Google Drive/search_files"
+  },
+  {
+   "language": "es",
+   "query": "lista mis clientes de Stripe",
+   "expect": "Stripe/list_customers"
+  },
+  {
+   "language": "es",
+   "query": "envía un mensaje al canal de Slack",
+   "expect": "Slack/send_message"
+  },
+  {
+   "language": "es",
+   "query": "borra el evento del calendario",
+   "expect": "Google Calendar/delete_event"
+  },
+  {
+   "language": "es",
+   "query": "busca mis notas en Notion",
+   "expect": "Notion/search_pages"
+  },
+  {
+   "language": "es",
+   "query": "crea un issue en GitHub",
+   "expect": "GitHub/create_issue"
+  },
+  {
+   "language": "fr",
+   "query": "mes tickets ouverts dans Linear",
+   "expect": "Linear/list_issues"
+  },
+  {
+   "language": "fr",
+   "query": "envoie un courriel à Anna",
+   "expect": "Gmail/GMAIL_SEND_EMAIL"
+  },
+  {
+   "language": "fr",
+   "query": "quelles réunions ai-je demain",
+   "expect": "Google Calendar/list_events"
+  },
+  {
+   "language": "fr",
+   "query": "crée une nouvelle tâche dans Asana",
+   "expect": "Asana/create_task"
+  },
+  {
+   "language": "fr",
+   "query": "cherche le fichier du budget dans Drive",
+   "expect": "Google Drive/search_files"
+  },
+  {
+   "language": "fr",
+   "query": "liste les factures Stripe",
+   "expect": "Stripe/list_invoices"
+  },
+  {
+   "language": "fr",
+   "query": "envoie un message dans le canal Slack",
+   "expect": "Slack/send_message"
+  },
+  {
+   "language": "fr",
+   "query": "supprime l'événement du calendrier",
+   "expect": "Google Calendar/delete_event"
+  },
+  {
+   "language": "fr",
+   "query": "cherche mes notes dans Notion",
+   "expect": "Notion/search_pages"
+  },
+  {
+   "language": "fr",
+   "query": "ajoute un commentaire sur le ticket Linear",
+   "expect": "Linear/create_comment"
+  }
+ ]
+}

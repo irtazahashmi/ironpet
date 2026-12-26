@@ -58,8 +58,10 @@ package final class HostApp {
 
     /// The Composio account, whose credential stays in this process: agents reach Composio's tools through `agentListener` and never hold it.
     package let composio: ComposioAPI
-    /// Direct and custom MCP connections. Nothing reads it yet.
+    /// Direct and custom MCP connections.
     package let connections: ConnectionsAPI
+    /// The three app tools (`apps_search`, `apps_describe`, `apps_call`) over the connections and Composio.
+    private lazy var apps = AppsService(connections: connections, composio: composio, approver: api.appsApprover())
     /// The loopback listener behind `ironpet mcp`, running while the host does.
     private var agentListener: AgentListener?
     /// The port this host wrote to `Paths.portFile`, nil when it left a running app's file alone.
@@ -274,13 +276,13 @@ package final class HostApp {
         if let caller { headers[MCPEndpoint.callerHeader] = caller }
         if let agent { headers[MCPEndpoint.agentHeader] = agent }
         let request = HTTPRequest(method: "POST", path: path, headers: headers, body: body)
-        let api = api, composio = composio
+        let api = api, composio = composio, apps = apps
         return await withCheckedContinuation { continuation in
             MCPEndpoint.route(request, automations: { api.automations }, tasks: { api.tasks }, screen: { api.screen },
                               desktop: { api.desktop }, memory: { api.memory }, assistant: { api.assistant },
                               notifications: { api.notifications }, records: { api.records }, agentRecords: { api.agentRecords },
                               chat: { api.chat }, dashboards: { api.dashboards }, journal: { api.journal }, composio: { composio },
-                              settings: {
+                              apps: { apps }, settings: {
                                   SettingsMCP.Services(api: api, composio: composio) { approval in
                                       if let override = DesktopService.approver { return await override(approval) }
                                       return false

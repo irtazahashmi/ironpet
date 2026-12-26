@@ -83,13 +83,14 @@ final class HostAgentMCPTests: XCTestCase {
                        String(decoding: try JSONSerialization.data(withJSONObject: servers, options: .sortedKeys), as: UTF8.self))
     }
 
-    /// With the local token the listener lists Composio's tools beside ironpet's and forwards a call. Without it, or with another, it refuses.
+    /// With the local token the listener lists the three app tools beside ironpet's and still forwards a `COMPOSIO_*` call by name. Without it, or with another, it refuses.
     func testTheListenerServesComposioToolsOnlyWithTheLocalToken() async throws {
         _ = try await startHost()
         let token = try String(contentsOf: Paths.tokenFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
         let list = try await post(["jsonrpc": "2.0", "id": 1, "method": "tools/list"], token: token)
         XCTAssertEqual(list.status, 200)
-        XCTAssertTrue(names(list.json).contains("COMPOSIO_SEARCH_TOOLS"))
+        XCTAssertFalse(names(list.json).contains("COMPOSIO_SEARCH_TOOLS"))
+        XCTAssertTrue(AppsMCP.names.isSubset(of: Set(names(list.json))))
         XCTAssertTrue(names(list.json).contains("automations_list"), "ironpet's own tools stay")
 
         let call = try await post(["jsonrpc": "2.0", "id": 2, "method": "tools/call",

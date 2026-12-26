@@ -155,4 +155,11 @@ final class ApprovalRulesTests: XCTestCase {
         XCTAssertEqual(ACPToolCall(id: "1", title: "", kind: "edit", paths: ["/a/b/c.ts"]).summary, "Edited c.ts")
         XCTAssertEqual(ACPToolCall(id: "1", title: "Do the thing", kind: "other").summary, "Do the thing")
     }
+
+    func testTheAppToolsNeedNoCardOfTheAgentsOwn() {
+        for name in ["mcp__ironpet__apps_call", "apps_call", "mcp__ironpet__apps_search", "mcp__ironpet__apps_describe"] {
+            XCTAssertEqual(ApprovalRules.policy(for: ACPToolCall(id: "1", title: name, kind: "other")), .allow, name)
+        }
+        if case .allow = ApprovalRules.policy(for: ACPToolCall(id: "1", title: "mcp__other__apps_call", kind: "other")) { XCTFail("another server must ask") }
+    }
 }

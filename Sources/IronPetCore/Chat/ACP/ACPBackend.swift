@@ -1001,6 +1001,11 @@ package final class ACPBackend {
 
     /// Composio answers a call for an app that is not connected with a link to approve it. Show the link in the chat, once.
     private func announceConnectLinks(_ update: JSON, _ call: ACPToolCall) {
+        // `apps_search` names an app the user has not connected: show a link that opens its connect step.
+        if ApprovalRules.isAppsTool(call, among: [AppsMCP.searchName]), let link = AppsConnectLink.find(inUpdate: update),
+           let url = link.url, announcedLinks.insert(url).inserted {
+            emitTranscript(.assistant(link.markdown + "\n\n"))
+        }
         guard ComposioApproval.owns(server: call.mcp?.server, tool: call.mcp?.tool ?? call.toolName ?? call.title) else { return }
         for link in ComposioConnectLink.find(inUpdate: update) where announcedLinks.insert(link.url).inserted {
             emitTranscript(.assistant(link.markdown + "\n\n"))

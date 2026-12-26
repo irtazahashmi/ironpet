@@ -113,6 +113,12 @@ package final class IronPetAPI {
     package let chat: ChatAPI
     /// The chat of every running agent, by agent id.
     package let chats: AgentChats
+    private let backgroundPermissions: BackgroundPermissions?
+
+    /// Asks the user about the app tools `apps_call` runs: on the calling agent's chat, or as a background permission request.
+    package func appsApprover() -> AppsApprovals {
+        AppsApprovals(chats: { [chats] in chats.session(for: $0) }, background: { [backgroundPermissions] in backgroundPermissions })
+    }
     /// The chat sessions of every device and the one each device has open (sync step 4).
     package let chatSessions = ChatSessionsAPI()
     package let meetings: MeetingsAPI
@@ -201,6 +207,7 @@ package final class IronPetAPI {
         chats = AgentChats(defaultChat: chat, registry: stores.agents)
         chats.events = events
         chat.background = stores.permissions
+        backgroundPermissions = stores.permissions
         alerts.permissions = stores.permissions
         stores.meeting.events = events
         stores.meetingLibrary.events = events
