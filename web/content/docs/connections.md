@@ -1,45 +1,63 @@
 ---
 title: Connect apps
-description: Sign in to Composio once, then connect Gmail, Calendar, Slack and any of 2,580 other apps for every agent to use.
+description: Connect Gmail, Calendar, Slack, Linear and any of 2,580 other apps with your own account, directly or through Composio, and add your own MCP server.
 section: Features
 order: 20
 ---
 
-**Settings → Connect apps** links your agents to the apps you use through [Composio](https://composio.dev). The Windows and Linux app has the same page. Connecting an app needs the Composio sign-in below.
+**Settings → Connect apps** links your agents to the apps you use. Every app is in one catalogue and connects with your own account. A tile says **Direct** or **Through Composio** in small text under the app's name.
 
-## Signing in
+- **Direct.** IronPet signs in to the app's own server in your browser, and the app issues a sign-in only IronPet holds. Notion, Linear, Jira, Confluence, Sentry, Stripe, Intercom and Canva connect this way. Composio is not involved.
+- **Through Composio.** [Composio](https://composio.dev) is a service that holds the access to the app. Gmail, Slack, GitHub and most other apps connect this way, and it needs a Composio sign-in once.
 
-Press **Sign up or sign in with Composio**. Your browser opens Composio's page, where you can sign in or create an account. When you finish, IronPet shows you as signed in. There is nothing to copy or paste, and IronPet runs no server in between.
-
-The sign-in is kept in the Keychain (`ironpet.composio`) and renewed on its own, so it still works after a restart. **Sign out** deletes it, and agents started afterwards cannot reach Composio.
-
-If you prefer your own Composio API key, pick one in the **Use my own API key** drop-down, or choose **Add new key…** to save one. See [API keys](/docs/api-keys/).
+An app that Composio already reports as connected stays **Through Composio**, even when the catalogue would connect it directly, so an update never drops a working connection.
 
 ## Connecting an app
 
-Below the Composio account, the page shows 41 popular apps in eight groups: Email and calendar, Chat and meetings, Docs and files, Projects and tasks, Developer tools, Design, Sales, support and payments, and Social and video. Each tile has the app's icon, one line on what an agent can do there, and a **Connect**, **Connected** or **Disconnect** control. Each group shows six tiles. **View all** opens the rest, and the group buttons above the grid show one group at a time.
+The page shows 41 popular apps in eight groups: Email and calendar, Chat and meetings, Docs and files, Projects and tasks, Developer tools, Design, Sales, support and payments, and Social and video. Each tile has the app's icon, one line on what an agent can do there, and a **Connect**, **Connected** or **Disconnect** control. Each group shows six tiles. **View all** opens the rest, and the group buttons above the grid show one group at a time.
 
-Press **Connect**. IronPet first asks Composio whether the app is already connected. If it is, the tile shows **Connected** and nothing opens. If not, your browser opens Composio's page, where you approve the app. When you come back to IronPet the tile changes to **Connected**, with no restart. While the page is open IronPet also checks every few seconds for up to three minutes.
+Press **Connect**.
 
-Without a Composio sign-in the page still lists the apps. **Connect** then shows a prompt to sign in and opens nothing.
+- A direct app opens its own sign-in in your browser. When you approve it, the tile shows **Connected**.
+- The first Composio app opens a short step that says what Composio is and that Composio holds the access. **Continue with Composio** opens Composio's sign-in, where you can also create an account. **Use an API key** takes your own Composio key instead. When Composio is signed in, the app's own sign-in page opens on its own. You do not press Connect again.
+- Later Composio apps skip the step. IronPet asks Composio whether the app is already connected. If it is, the tile shows **Connected** and nothing opens.
+
+While the app's page is open, IronPet checks every few seconds for up to three minutes, and again when you come back to IronPet.
+
+A **Connect &lt;App&gt;** link in a chat opens Settings on this page and starts the same step for that app.
 
 ## Search
 
-The search field covers all 2,580 apps Composio offers. It matches the app's name and its Composio name, puts names that start with your text first, and shows up to 50 results. The list of apps is part of IronPet, so searching sends nothing to Composio, and an app without a bundled icon shows its first letter.
+The search field covers all 2,580 apps. It matches the app's name and its catalogue name, puts names that start with your text first, and shows up to 50 results. The list of apps is part of IronPet, so searching sends nothing to Composio, and an app without a bundled icon shows its first letter.
 
-Some apps need more than a click. Before you press **Connect**, a result can say:
+Some Composio apps need more than a click. Before you press **Connect**, a result can say:
 
 - **Needs an API key.** Composio asks for a key from that app when you connect.
 - **Needs your own OAuth app.** Composio has no sign-in of its own for this app, so you register one with the app's provider.
 - **Sign-in may need extra steps.** The app uses a sign-in that registers a client on the fly, and some of them ask for more than one approval.
 
-Apps with a plain browser sign-in show no mark.
-
 ## Connected apps
 
-The **N connected** button next to the search field opens the list of connected apps, each with its account (the email Composio shows) and **Disconnect**. An app can have more than one account, and each is listed. An app you connected through a chat appears here too, even when it is not one of the 41.
+The **N connected** button next to the search field opens the connected list. It shows direct apps, Composio apps with each account (the email Composio shows), and your custom servers. An app can have more than one Composio account, and each is listed. An app you connected through a chat appears here too, even when it is not one of the 41.
 
-**Disconnect** removes every account of the app from Composio right away, whether you signed in with the browser or use your own API key. If Composio refuses, IronPet shows its message and opens Composio's page, where connections can be removed by hand.
+**Disconnect** on a direct app revokes the sign-in at the app when the app offers that, then deletes it from the Keychain. On a Composio app it removes every account from Composio right away. If Composio refuses, IronPet shows its message and opens Composio's page, where connections can be removed by hand.
+
+### Composio account
+
+While a Composio sign-in or a selected API key is in use, the list ends with a **Composio account** row. It shows the account, the API key picker when a key is used, and **Sign out**. Sign out asks first and names the connected apps that go through Composio, because they stop working until you sign in again. Direct apps and custom servers are not affected. Without a sign-in or a key, the row is not there.
+
+## Custom servers
+
+**Add custom server**, in the header and at the end of the connected list, connects any MCP server. Enter a name and one of these:
+
+- **A server address** (it must start with `https://`) with a browser sign-in, a token, a header name and value, or no sign-in.
+- **A local command** with its arguments and environment values.
+
+**Test** connects and lists the tools it found, or shows the error. **Save** stays off until the fields as they are now passed the test. A browser sign-in cannot be tested before it happens, so for that choice the button is **Sign in and save** and the sign-in is the test.
+
+A local command shows its full command line and asks before it first runs. Only you can add one: no agent tool and no remote request can create it. Tokens, header values and environment values are kept in the Keychain (`ironpet.connections`), never in `~/.ironpet/connections.json`.
+
+In the connected list a custom server can be turned off, edited and removed. When IronPet cannot reach it, the row says why, and the rest of the page keeps working.
 
 ## Using your apps
 
@@ -47,7 +65,7 @@ Every chat agent, background job and automation session gets three tools for you
 
 When no connected app can do what you ask, the agent says so and, if the app is in the catalogue, shows a **Connect** link under the search. The link opens Settings → Connect apps at that app's connect step. For an app that goes through Composio, the connect link from Composio still appears in the chat. The connect screens show Composio, not IronPet, and Composio stores those connections.
 
-If one of your custom servers is down, the search still answers from your other apps and names the server it could not reach.
+If one of your custom servers is down, the search still answers from your other apps and names the server it could not reach. IronPet keeps each sign-in in the Keychain and forwards the agents' calls to the app. No agent gets a credential.
 
 ## What asks first
 

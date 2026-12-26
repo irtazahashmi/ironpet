@@ -177,14 +177,14 @@ final class ComposioConnectTests: XCTestCase {
 
     // MARK: S4 signed out
 
-    func testSignedOutTheScreenStillListsTheAppsAndConnectIsTheSignInPrompt() {
+    func testSignedOutTheScreenStillListsTheAppsAndConnectStartsTheFlow() {
         let model = ConnectAppsModel(signedIn: false, apps: [])
         XCTAssertEqual(model.sections.map(\.category), ComposioCatalog.shared.categories)
         XCTAssertEqual(model.sections.flatMap(\.tiles).count, 41)
-        XCTAssertTrue(model.sections.flatMap(\.tiles).allSatisfy { $0.control == .signIn && !$0.connected })
+        XCTAssertTrue(model.sections.flatMap(\.tiles).allSatisfy { $0.control == .connect && !$0.connected })
         XCTAssertTrue(model.sections.allSatisfy { $0.shown.count <= ConnectAppsModel.tilesPerSection })
         XCTAssertEqual(model.connectedCount, 0)
-        XCTAssertTrue(ConnectAppsModel(signedIn: false, apps: [], query: "basecamp").results.allSatisfy { $0.control == .signIn })
+        XCTAssertTrue(ConnectAppsModel(signedIn: false, apps: [], query: "basecamp").results.allSatisfy { $0.control == .connect })
     }
 
     func testViewAllAndTheChipsShowEveryTileOfACategory() {
@@ -313,7 +313,7 @@ final class ComposioConnectTests: XCTestCase {
         XCTAssertEqual(model.connectedTitle, "2 connected")
         XCTAssertEqual(model.connectedRows.map(\.name), ["Gmail", "Slack"])
         XCTAssertEqual(model.connectedRows.first?.accounts, ["person@example.com", "other@example.com"])
-        XCTAssertEqual(ConnectAppsModel(signedIn: false, apps: composio.apps).connectedCount, 0)
+        XCTAssertEqual(ConnectAppsModel(signedIn: false, apps: composio.apps).connectedCount, 0, "a signed-out Composio has no apps of its own")
     }
 
     // MARK: List answer shapes

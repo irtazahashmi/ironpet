@@ -4,22 +4,28 @@ import enum IronPetKit.SharedSymbols
 import IronPetCore
 import SwiftUI
 
-/// The Apps step: sign up or in with Composio, then connect the main apps. Every control that changes something is a button the
-/// user presses; nothing connects by itself.
+/// The Apps step: connect the main apps. Each tile runs the same connect flow as Settings: a direct app opens its own sign-in, and the
+/// first Composio app shows the Composio step first. Every control that changes something is a button the user presses.
 struct OnboardingAppsStep: View {
     @ObservedObject var model: OnboardingModel
-    @ObservedObject var composio: ComposioAPI
-    @State private var connecting: String?
+    @ObservedObject private var flow: ConnectFlow
+    @ObservedObject private var composio: ComposioAPI
     @State private var notice: String?
 
-    private var apps: OnboardingApps { OnboardingApps(state: composio.state, apps: composio.apps) }
+    init(model: OnboardingModel) {
+        self.model = model
+        _flow = ObservedObject(wrappedValue: model.connect)
+        _composio = ObservedObject(wrappedValue: model.composio)
+    }
+
+    private var apps: OnboardingAppTiles { model.apps }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            if apps.signedIn { signedIn } else { signedOut }
+            intro
             grid
-            if apps.signedIn { footnote }
-            if let message = composio.error ?? notice {
+            footnote
+            if let message = composio.error ?? notice ?? flow.message {
                 Label(message, systemImage: SharedSymbols.warning).font(.caption).foregroundStyle(.orange).padding(.leading, 40)
                     .accessibilityIdentifier("onboarding.apps.error")
             }
@@ -29,124 +35,75 @@ struct OnboardingAppsStep: View {
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if composio.isSignedIn, !composio.loadingApps { Task { await composio.refreshApps() } }
         }
+        .onChange(of: flow.state) { _, state in
+            switch state {
+            case .connected: notice = nil; flow.dismiss()
+            case .failed(_, let reason): notice = reason; flow.dismiss()
+            default: break
+            }
+        }
+        .connectStepSheet(flow)
     }
 
-    // MARK: Signed out
+    // MARK: Intro
 
-    @ViewBuilder private var signedOut: some View {
+    @ViewBuilder private var intro: some View {
         PetBubble { Text("Connect your apps so I can help with mail, calendar and chats.") }
-        PetBubble(avatar: false) {
-            Text("I use **Composio** for this. It handles the sign-in with each app, so I can read and act only where you allow it.")
-        }
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                if apps.signingIn {
-                    HStack(spacing: 8) {
-                        ProgressView().controlSize(.small)
-                        Text("Finish signing in in your browser…")
-                    }
-                    Spacer()
-                    Button("Cancel") { cancelSignIn() }.buttonStyle(.link).accessibilityIdentifier("onboarding.apps.cancel")
-                } else {
-                    Button { signIn() } label: { Label("Sign up or sign in with Composio", systemImage: "powerplug") }
-                        .buttonStyle(.borderedProminent).controlSize(.large)
-                        .accessibilityIdentifier("onboarding.apps.signIn")
-                }
-                Spacer()
-                laterButton
+        if apps.connectedNames.isEmpty {
+            PetBubble(avatar: false) {
+                Text("Each app signs in with your own account. Some connect straight to the app. Others go through **Composio**, which asks you to sign in to it once first.")
             }
-            Label("Composio stores the connections. IronPet never sees your passwords, and you can disconnect any app from Composio or from Settings.",
-                  systemImage: "lock")
-                .font(.system(size: 11.5)).foregroundStyle(.secondary)
+        } else {
+            PetBubble { Text(summary) }
         }
-        .padding(14)
-        .cardBackground()
+    }
+
+    private var summary: String {
+        let names = apps.connectedNames
+        let list = ConnectAppsModel.list(names)
+        return names.count == 1 ? "\(list) is connected, so I can start there." : "\(list) are connected."
+    }
+
+    private var footnote: some View {
+        HStack {
+            Label("IronPet keeps each sign-in in your Keychain. You can disconnect any app in Settings.", systemImage: "lock")
+                .font(.system(size: 11.5)).foregroundStyle(.secondary)
+            Spacer()
+            laterButton.font(.system(size: 11.5))
+        }
         .padding(.leading, 40)
     }
 
-    /// Visible whether signed out, signing in or signed in, as the brief asks. It leaves the step like Skip apps does.
+    /// Leaves the step like Skip apps does.
     private var laterButton: some View {
         Button("I'll do this later in Settings") { model.skip() }
             .buttonStyle(.link)
             .accessibilityIdentifier("onboarding.apps.later")
     }
 
-    // MARK: Signed in
-
-    @ViewBuilder private var signedIn: some View {
-        PetBubble { Text("Connect your apps so I can help with mail, calendar and chats.") }.opacity(0.55)
-        HStack { Spacer(); UserBubble(text: "Signed in with Composio") }
-        PetBubble { Text(summary) }
-        if apps.connected.count < OnboardingApps.tiles.count {
-            PetBubble(avatar: false) { Text("Want to add the others now? Each one opens its own sign-in page.") }
-        }
-    }
-
-    private var summary: String {
-        let names = apps.connectedNames
-        switch names.count {
-        case 0: return "You're in. Pick the apps you want me to use."
-        case 1: return "You're in. \(names[0]) is connected, so I can start there."
-        default: return "You're in. \(names.dropLast().joined(separator: ", ")) and \(names[names.count - 1]) are connected."
-        }
-    }
-
-    private var footnote: some View {
-        HStack {
-            Label("Connections live in your Composio account. Manage or remove them any time.", systemImage: "lock")
-                .font(.system(size: 11.5)).foregroundStyle(.secondary)
-            Spacer()
-            Button("Manage in Composio") { NSWorkspace.shared.open(Self.manageURL) }.buttonStyle(.link).font(.system(size: 11.5))
-            laterButton.font(.system(size: 11.5))
-        }
-        .padding(.leading, 40)
-    }
-
     // MARK: Tiles
 
     private var grid: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+        let screen = ConnectAppsModel(composio: composio, connections: model.connections)
+        return LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
             ForEach(OnboardingApps.tiles) { tile in
-                AppTile(tile: tile, connected: apps.isConnected(tile), enabled: apps.tilesEnabled, opening: connecting == tile.slug,
-                        busy: connecting != nil) { connect(tile) }
+                let entry = ComposioCatalog.shared.entry(tile.slug)
+                AppTile(tile: tile, label: entry.map { ConnectAppsModel.routeLabel(screen.route(of: $0)) } ?? "", connected: apps.isConnected(tile),
+                        opening: flow.isBusy && flow.slug == tile.slug, busy: flow.isBusy) {
+                    notice = nil
+                    Task { await flow.start(tile.slug) }
+                }
             }
         }
         .padding(.leading, 40)
-    }
-
-    // MARK: Actions
-
-    private static let manageURL = URL(string: "https://platform.composio.dev")!
-
-    private func signIn() {
-        notice = nil
-        Task { await composio.signIn(browser: ComposioBrowserSignIn.browser()) }
-    }
-
-    private func cancelSignIn() {
-        notice = nil
-        composio.cancelSignIn()
-    }
-
-    private func connect(_ tile: OnboardingApps.Tile) {
-        connecting = tile.slug
-        notice = nil
-        Task {
-            defer { connecting = nil }
-            do {
-                switch try await composio.connect(tile.slug) {
-                case .connected: break
-                case .link(let url): NSWorkspace.shared.open(url)
-                }
-            } catch { notice = error.localizedDescription }
-        }
     }
 }
 
 private struct AppTile: View {
     let tile: OnboardingApps.Tile
+    /// "Direct" or "Through Composio".
+    let label: String
     let connected: Bool
-    let enabled: Bool
     let opening: Bool
     let busy: Bool
     let connect: () -> Void
@@ -154,13 +111,13 @@ private struct AppTile: View {
     var body: some View {
         HStack(spacing: 8) {
             AppIcon(slug: tile.slug).frame(width: 28, height: 28)
-            Text(tile.name).font(.system(size: 13.5)).lineLimit(2).fixedSize(horizontal: false, vertical: true).layoutPriority(-1)
+            VStack(alignment: .leading, spacing: 0) {
+                Text(tile.name).font(.system(size: 13.5)).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Text(label).font(.system(size: 10.5)).foregroundStyle(.secondary).accessibilityIdentifier("onboarding.apps.route.\(tile.slug)")
+            }
+            .layoutPriority(-1)
             Spacer(minLength: 4)
-            if !enabled {
-                Text("Sign in first").font(.system(size: 11)).foregroundStyle(.tertiary)
-                    .padding(.horizontal, 7).padding(.vertical, 2)
-                    .background(Color.primary.opacity(0.06), in: Capsule()).fixedSize()
-            } else if connected {
+            if connected {
                 Label("Connected", systemImage: "checkmark").font(.system(size: 11.5)).foregroundStyle(.green).fixedSize()
                     .accessibilityIdentifier("onboarding.apps.connected.\(tile.slug)")
             } else {
@@ -172,7 +129,6 @@ private struct AppTile: View {
         .padding(.horizontal, 10).padding(.vertical, 10)
         .frame(minHeight: 50)
         .cardBackground()
-        .opacity(enabled ? 1 : 0.5)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("onboarding.apps.tile.\(tile.slug)")
     }
