@@ -8,7 +8,6 @@ use gpui::{
     div, prelude::*, px, rgb, svg, AnyElement, Context, Entity, EventEmitter, ScrollHandle, SharedString, Window,
 };
 use ironpet_shell_core::atlas::AtlasRow;
-use ironpet_shell_core::connections::Account;
 use ironpet_shell_core::onboarding_shell::privacy_line;
 use ironpet_shell_core::onboarding_steps::Question;
 #[cfg(feature = "previews")]
@@ -31,6 +30,8 @@ pub struct OnboardingView {
     state: Entity<AppState>,
     model: OnboardingModel,
     composio_key: Entity<TextInput>,
+    /// The Composio step shows its API key field.
+    apps_key_open: bool,
     voice_url: Entity<TextInput>,
     voice_model: Entity<TextInput>,
     voice_key: Entity<TextInput>,
@@ -79,7 +80,7 @@ impl OnboardingView {
         let builtin_key = cx.new(|cx| TextInput::masked(ironpet_shell_core::onboarding_shell::BUILTIN_KEY_PLACEHOLDER, cx));
         let pet_prompt = cx.new(|cx| TextInput::new(ironpet_shell_core::onboarding_shell::PET_FIELD, cx));
         // Enter in a field sends it, as the button next to it does.
-        cx.subscribe(&composio_key, |this, _, _: &InputEvent, cx| this.sign_in_composio(cx)).detach();
+        cx.subscribe(&composio_key, |this, _, _: &InputEvent, cx| this.use_composio_key(cx)).detach();
         cx.subscribe(&voice_key, |this, _, _: &InputEvent, cx| this.confirm_voice(cx)).detach();
         cx.subscribe(&about_other, |this, _, _: &InputEvent, cx| this.submit_about(cx)).detach();
         cx.subscribe(&builtin_key, |this, _, _: &InputEvent, cx| this.save_builtin_key(cx)).detach();
@@ -88,6 +89,7 @@ impl OnboardingView {
             state,
             model,
             composio_key,
+            apps_key_open: false,
             voice_url,
             voice_model,
             voice_key,
@@ -172,12 +174,6 @@ impl OnboardingView {
                     open_in_browser(&url);
                 }
                 this.seed_voice(cx);
-                // A key is sent once, so the field is empty again when the host took it.
-                if this.model.connections().account() == Account::SignedIn {
-                    this.composio_key.update(cx, |i, cx| {
-                        i.take_text(cx);
-                    });
-                }
                 if this.model.step() != Step::Voice {
                     this.voice_key.update(cx, |i, cx| {
                         i.take_text(cx);
@@ -391,11 +387,11 @@ impl OnboardingView {
         self.enter(cx);
     }
 
-    fn sign_in_composio(&mut self, cx: &mut Context<Self>) {
-        let key = self.composio_key.read(cx).text().to_string();
-        self.run(cx, move |model, client| {
-            model.sign_in_composio(client, &key);
-        });
+    /// "Use key" in the Composio step. The key is sent once and the field is emptied.
+    fn use_composio_key(&mut self, cx: &mut Context<Self>) {
+        let key = self.composio_key.update(cx, |i, cx| i.take_text(cx));
+        self.apps_key_open = false;
+        self.run(cx, move |model, client| model.use_api_key(client, &key));
     }
 
     fn confirm_voice(&mut self, cx: &mut Context<Self>) {

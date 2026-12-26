@@ -5,7 +5,7 @@ section: Features
 order: 20
 ---
 
-**Settings → Connect apps** links your agents to the apps you use. Every app is in one catalogue and connects with your own account. A tile says **Direct** or **Through Composio** in small text under the app's name.
+**Settings → Connect apps** links your agents to the apps you use. Every app is in one catalogue and connects with your own account. A tile says **Direct** or **Through Composio** in small text under the app's name. The Windows and Linux app has the same page. Its host runs the browser sign-ins and keeps every secret, and the app never sees one.
 
 - **Direct.** IronPet signs in to the app's own server in your browser, and the app issues a sign-in only IronPet holds. Notion, Linear, Jira, Confluence, Sentry, Stripe, Intercom and Canva connect this way. Composio is not involved.
 - **Through Composio.** [Composio](https://composio.dev) is a service that holds the access to the app. Gmail, Slack, GitHub and most other apps connect this way, and it needs a Composio sign-in once.

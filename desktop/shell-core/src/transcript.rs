@@ -323,6 +323,9 @@ pub enum Block {
     Code { language: Option<String>, text: String },
     Table { header: Vec<Vec<Span>>, rows: Vec<Vec<Vec<Span>>> },
     Rule,
+    /// A line that is only a `[Connect Notion](ironpet://connect/notion)` link. The chat draws a button that opens Settings, Connect
+    /// apps, at that app's step.
+    Connect { label: String, slug: String },
 }
 
 /// The text of some spans, without their looks.
@@ -629,7 +632,46 @@ pub fn markdown(text: &str) -> Vec<Block> {
     }
     // Text the parser left open at the end of the input still shows.
     builder.end_paragraph();
-    builder.sinks.swap_remove(0)
+    connect_blocks(builder.sinks.swap_remove(0))
+}
+
+/// The label and app of spans that are only a connect link, such as `[Connect Notion](ironpet://connect/notion)`.
+fn connect_of(spans: &[Span]) -> Option<(String, String)> {
+    let [span] = spans else { return None };
+    let slug = crate::connections::connect_link_slug(span.style.link.as_deref()?)?;
+    (!span.text.is_empty()).then(|| (span.text.clone(), slug))
+}
+
+/// Turns each paragraph or list item that is only a connect link into a `Block::Connect`. A link inside a sentence stays text.
+fn connect_blocks(blocks: Vec<Block>) -> Vec<Block> {
+    let mut out = Vec::new();
+    for block in blocks {
+        match block {
+            Block::Paragraph(spans) => match connect_of(&spans) {
+                Some((label, slug)) => out.push(Block::Connect { label, slug }),
+                None => out.push(Block::Paragraph(spans)),
+            },
+            Block::List(items) => {
+                let mut rest = Vec::new();
+                for item in items {
+                    match connect_of(&item.spans) {
+                        Some((label, slug)) if item.indent == 0 => {
+                            if !rest.is_empty() {
+                                out.push(Block::List(std::mem::take(&mut rest)));
+                            }
+                            out.push(Block::Connect { label, slug });
+                        }
+                        _ => rest.push(item),
+                    }
+                }
+                if !rest.is_empty() {
+                    out.push(Block::List(rest));
+                }
+            }
+            other => out.push(other),
+        }
+    }
+    out
 }
 
 #[cfg(test)]
@@ -669,6 +711,19 @@ mod tests {
 
     fn rows_of(items: &[ChatItem]) -> Vec<Row> {
         rows(items, 0, &mut MarkdownCache::default(), "pet")
+    }
+
+    #[test]
+    fn a_line_that_is_only_a_connect_link_becomes_a_connect_block() {
+        let blocks = markdown("Notion is not connected.\n\n[Connect Notion](ironpet://connect/notion)\n\n- [Connect Slack](ironpet://connect/Slack)");
+        assert_eq!(blocks.len(), 3);
+        assert!(matches!(&blocks[0], Block::Paragraph(_)));
+        assert_eq!(blocks[1], Block::Connect { label: "Connect Notion".into(), slug: "notion".into() });
+        assert_eq!(blocks[2], Block::Connect { label: "Connect Slack".into(), slug: "slack".into() });
+        // Any other link, or a connect link inside a sentence, stays text.
+        for text in ["[Docs](https://example.com)", "See [Connect Notion](ironpet://connect/notion) now", "[Connect](ironpet://pair?c=1)", "[](ironpet://connect/notion)"] {
+            assert!(markdown(text).iter().all(|b| !matches!(b, Block::Connect { .. })), "{text}");
+        }
     }
 
     #[test]
@@ -936,6 +991,7 @@ mod tests {
                     header.iter().chain(rows.iter().flatten()).for_each(|c| out.push_str(&plain_text(c)));
                 }
                 Block::Rule => {}
+                Block::Connect { label, .. } => out.push_str(label),
             }
             out.push(' ');
         }

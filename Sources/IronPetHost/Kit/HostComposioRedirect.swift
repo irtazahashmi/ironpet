@@ -3,8 +3,8 @@ import IronPetCore
 import NIOCore
 import NIOPosix
 
-/// The redirect half of the Composio browser sign-in on the host. It listens on a free port of 127.0.0.1 for the one redirect that
-/// Composio's page makes, answers a "close this tab" page, and hands the address to the sign-in. Nothing but `GET /callback` is
+/// The redirect half of a browser sign-in on the host, for Composio and for any MCP server. It listens on a free port of 127.0.0.1 for
+/// the one redirect that the server's sign-in page makes, answers a "close this tab" page, and hands the address to the sign-in. Nothing but `GET /callback` is
 /// accepted, and the listener closes after the first answer or after `timeout` seconds.
 nonisolated final class HostComposioRedirect: ComposioRedirectListener, @unchecked Sendable { // The fields are touched only under `lock`.
     struct Failure: LocalizedError {
@@ -35,7 +35,7 @@ nonisolated final class HostComposioRedirect: ComposioRedirectListener, @uncheck
             port = number
         }
         group.next().scheduleTask(in: .seconds(Int64(timeout))) { [self] in
-            finish(.failure(Failure(errorDescription: "The Composio sign-in was not finished in time.")))
+            finish(.failure(Failure(errorDescription: "The sign-in was not finished in time.")))
         }
         return "http://127.0.0.1:\(number)/callback"
     }
@@ -51,6 +51,10 @@ nonisolated final class HostComposioRedirect: ComposioRedirectListener, @uncheck
                 lock.unlock()
             }
         }
+    }
+
+    func cancel() {
+        finish(.failure(Failure(errorDescription: "The sign-in was cancelled.")))
     }
 
     fileprivate var listeningPort: Int { lock.withLock { port } }

@@ -46,7 +46,7 @@ final class HostComposioRedirectTests: XCTestCase {
             _ = try await listener.result()
             XCTFail("no redirect came")
         } catch {
-            XCTAssertEqual(error.localizedDescription, "The Composio sign-in was not finished in time.")
+            XCTAssertEqual(error.localizedDescription, "The sign-in was not finished in time.")
         }
     }
 }

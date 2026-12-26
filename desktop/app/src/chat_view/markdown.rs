@@ -211,6 +211,11 @@ fn render(blocks: &[Block], ctx: &Ctx, colour: Hsla, scope: &str, path: &[u32]) 
             Block::Code { language, text } => col.child(code_block(language.as_deref(), text, ctx, colour, &id, &here)),
             Block::Table { header, rows } => col.child(table(header, rows, ctx, colour, &id, &here)),
             Block::Rule => col.child(div().flex_none().w_full().h(px(1.0)).my(px(2.0)).bg(tint(0.12))),
+            // The chat draws its own button for this (see `ConnectApp`). Elsewhere it reads as its label.
+            Block::Connect { label, .. } => {
+                let spans = [Span { text: label.clone(), style: ironpet_shell_core::transcript::Style::plain() }];
+                col.child(div().text_size(px(size)).whitespace_normal().child(ctx.piece(id, &spans, colour, None, &here, PieceKind::Text)))
+            }
         };
     }
     col

@@ -177,6 +177,7 @@ package final class HostApp {
         server.identityRotated = { [weak self] in try? self?.writeIdentity() }
         server.serveFront = true
         server.composio = composio
+        server.connections = connections
         server.composioRedirect = { HostComposioRedirect() }
         server.reviewInbox = { [reviewer] in reviewer.reviewAllNow() }
         // Telegram runs on this host too. A pairing request shows as a bubble the desktop app can answer, and the Integrations page lists it too.

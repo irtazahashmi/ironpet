@@ -1076,6 +1076,72 @@ impl Client {
         )
     }
 
+    /// `GET /v1/connections`: the connections made straight to a server, direct apps and custom servers, with no secret in them. With
+    /// `check`, the host also tries each custom server and lists why one cannot be reached.
+    pub fn connections(&self, check: bool) -> Result<crate::connections::ConnectionList, ClientError> {
+        self.get(if check { "/v1/connections?check=1" } else { "/v1/connections" })
+    }
+
+    /// `POST /v1/connections/apps/:slug/connect`: starts a direct app's browser sign-in. The host listens for the redirect and finishes
+    /// the sign-in itself. The answer is the page to open and the sign-in's id, or `connected` when the app already is.
+    pub fn connections_connect(&self, slug: &str) -> Result<crate::connections::ConnectAnswer, ClientError> {
+        let request = self.request("POST", &format!("/v1/connections/apps/{}/connect", path_segment(slug))).timeout(Duration::from_secs(60));
+        let answer: crate::connections::ConnectAnswer = Self::decode(Self::finish(request.send_json(json!({})))?)?;
+        if !answer.connected && (answer.url.is_none() || answer.sign_in.is_none()) {
+            return Err(ClientError::Decode("the host sent no address".into()));
+        }
+        Ok(answer)
+    }
+
+    /// `GET /v1/connections/sign-ins/:id`: how a sign-in the host drives is going.
+    pub fn connections_sign_in(&self, id: &str) -> Result<crate::connections::SignInState, ClientError> {
+        self.get(&format!("/v1/connections/sign-ins/{}", path_segment(id)))
+    }
+
+    /// `DELETE /v1/connections/sign-ins/:id`: stops waiting for the browser.
+    pub fn connections_cancel_sign_in(&self, id: &str) -> Result<(), ClientError> {
+        self.delete::<serde_json::Value>(&format!("/v1/connections/sign-ins/{}", path_segment(id))).map(|_| ())
+    }
+
+    /// `DELETE /v1/connections/:id`: the host revokes the sign-in, deletes its secret and removes the record.
+    pub fn connections_remove(&self, id: &str) -> Result<crate::connections::ConnectionList, ClientError> {
+        self.delete(&format!("/v1/connections/{}", path_segment(id)))
+    }
+
+    /// `PATCH /v1/connections/:id`: turns a connection on or off.
+    pub fn connections_enable(&self, id: &str, enabled: bool) -> Result<crate::connections::ConnectionList, ClientError> {
+        self.patch(&format!("/v1/connections/{}", path_segment(id)), json!({ "enabled": enabled }))
+    }
+
+    /// `POST /v1/connections/custom/test`: connects to a custom server that is not saved yet and lists its tools. A local command runs
+    /// only when the draft says `confirmed`.
+    pub fn connections_test(&self, draft: &serde_json::Value) -> Result<Vec<crate::connections::Tool>, ClientError> {
+        #[derive(serde::Deserialize)]
+        struct Found {
+            #[serde(default)]
+            tools: Vec<crate::connections::Tool>,
+        }
+        let request = self.request("POST", "/v1/connections/custom/test").timeout(Duration::from_secs(60));
+        let found: Found = Self::decode(Self::finish(request.send_json(draft.clone()))?)?;
+        Ok(found.tools)
+    }
+
+    /// `POST /v1/connections/custom`: saves a custom server. Secret values go to the host's secret store.
+    pub fn connections_add(&self, draft: &serde_json::Value) -> Result<crate::connections::AddAnswer, ClientError> {
+        let request = self.request("POST", "/v1/connections/custom").timeout(Duration::from_secs(60));
+        Self::decode(Self::finish(request.send_json(draft.clone()))?)
+    }
+
+    /// `PUT /v1/connections/custom/:id`: changes a custom server. A blank secret keeps the saved one.
+    pub fn connections_update(&self, id: &str, draft: &serde_json::Value) -> Result<crate::connections::Connection, ClientError> {
+        #[derive(serde::Deserialize)]
+        struct Saved {
+            connection: crate::connections::Connection,
+        }
+        let saved: Saved = self.put(&format!("/v1/connections/custom/{}", path_segment(id)), draft.clone())?;
+        Ok(saved.connection)
+    }
+
     /// `GET /v1/memory/pages/:ref`: one page with its facts and links.
     pub fn memory_page(&self, id: &str) -> Result<crate::memory::Page, ClientError> {
         self.get(&format!("/v1/memory/pages/{}", path_segment(id)))
@@ -1816,6 +1882,51 @@ mod tests {
         let seen = fake.seen.lock().unwrap();
         assert_eq!(seen[0].line, "GET /v1/composio/catalog HTTP/1.1");
         assert_eq!(seen[1].line, "GET /v1/composio/search?q=acuity%20scheduling%20%26%20more HTTP/1.1");
+    }
+
+    #[test]
+    fn the_connections_routes_send_each_action_to_its_route_and_decode_the_hosts_answers() {
+        let fake = serve(vec![
+            (200, r#"{"connections":[{"id":"c1","app":"notion","name":"Notion","route":"direct","url":"https://mcp.notion.com/mcp","enabled":true,"has_secret":true}],"problems":{"c2":"The server answered 502."}}"#),
+            (200, r#"{"sign_in":"s1","url":"https://mcp.linear.app/authorize"}"#),
+            (200, r#"{"state":"done","error":null,"connection_id":"c3"}"#),
+            (200, r#"{}"#),
+            (200, r#"{"connections":[]}"#),
+            (200, r#"{"connections":[]}"#),
+            (200, r#"{"tools":[{"name":"search","description":null}]}"#),
+            (200, r#"{"connection":{"id":"c4","name":"Team","route":"custom","enabled":true,"has_secret":false}}"#),
+            (200, r#"{"connection":{"id":"c4","name":"Team","route":"custom","enabled":true,"has_secret":false}}"#),
+        ]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        let list = client.connections(true).unwrap();
+        assert_eq!(list.connections[0].app.as_deref(), Some("notion"));
+        assert_eq!(list.problems["c2"], "The server answered 502.");
+        let started = client.connections_connect("linear").unwrap();
+        assert_eq!((started.sign_in.as_deref(), started.connected), (Some("s1"), false));
+        assert_eq!(client.connections_sign_in("s1").unwrap().connection_id.as_deref(), Some("c3"));
+        client.connections_cancel_sign_in("s1").unwrap();
+        assert!(client.connections_remove("c1").unwrap().connections.is_empty());
+        assert!(client.connections_enable("c1", false).unwrap().connections.is_empty());
+        assert_eq!(client.connections_test(&json!({"name": "Team"})).unwrap()[0].name, "search");
+        assert_eq!(client.connections_add(&json!({"name": "Team"})).unwrap().connection.unwrap().id, "c4");
+        assert_eq!(client.connections_update("c4", &json!({"name": "Team"})).unwrap().id, "c4");
+        let seen = fake.seen.lock().unwrap();
+        let lines: Vec<&str> = seen.iter().map(|r| r.line.as_str()).collect();
+        assert_eq!(
+            lines,
+            [
+                "GET /v1/connections?check=1 HTTP/1.1",
+                "POST /v1/connections/apps/linear/connect HTTP/1.1",
+                "GET /v1/connections/sign-ins/s1 HTTP/1.1",
+                "DELETE /v1/connections/sign-ins/s1 HTTP/1.1",
+                "DELETE /v1/connections/c1 HTTP/1.1",
+                "PATCH /v1/connections/c1 HTTP/1.1",
+                "POST /v1/connections/custom/test HTTP/1.1",
+                "POST /v1/connections/custom HTTP/1.1",
+                "PUT /v1/connections/custom/c4 HTTP/1.1",
+            ]
+        );
+        assert_eq!(seen[5].body, r#"{"enabled":false}"#);
     }
 
     #[test]

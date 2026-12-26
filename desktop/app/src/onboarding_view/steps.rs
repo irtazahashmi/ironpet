@@ -2,7 +2,7 @@
 //! right of the footer. The words are in `ironpet_shell_core::onboarding_shell` and `onboarding_steps`.
 
 use gpui::{div, prelude::*, px, rgb, svg, AnyElement, Context, Div, MouseButton, SharedString, Window};
-use ironpet_shell_core::connections::{Account, MANAGE_URL};
+use ironpet_shell_core::connections::FlowState;
 use ironpet_shell_core::onboarding_shell::{self as copy, Mark};
 use ironpet_shell_core::onboarding_steps::{self as steps, tile_connected, Question, VoiceChoice, TILES};
 use ironpet_shell_core::login_item;
@@ -537,55 +537,62 @@ impl OnboardingView {
         let sprite = self.sprite(cx);
         let model = &self.model;
         let connections = model.connections();
-        let status = connections.status();
-        let signed_in = connections.account() == Account::SignedIn;
         let later = |cx: &mut Context<Self>| link("later", "I'll do this later in Settings").on_click(cx.listener(|this, _, _, cx| this.skip(cx)));
-        let mut chat = column();
-        if signed_in {
-            chat = chat
-                .child(pet_row(&sprite, true, bubble(steps::APPS_BUBBLE)).opacity(0.5))
-                .child(user_bubble("Signed in with Composio"))
-                .child(pet_row(&sprite, true, bubble(steps::apps_summary(status))));
-            if steps::connected_names(status).len() < TILES.len() {
-                chat = chat.child(pet_row(&sprite, false, bubble("Want to add the others now? Each one opens its own sign-in page.")));
+        let mut chat = column().child(pet_row(&sprite, true, bubble(steps::APPS_BUBBLE)));
+        match steps::apps_summary(connections) {
+            Some(summary) => {
+                chat = chat.child(pet_row(&sprite, true, bubble(summary)));
+                if steps::connected_names(connections).len() < TILES.len() {
+                    chat = chat.child(pet_row(&sprite, false, bubble("Want to add the others now? Each one opens its own sign-in page.")));
+                }
             }
-        } else {
-            let (before, after) = steps::APPS_ABOUT.split_once("Composio").unwrap_or((steps::APPS_ABOUT, ""));
-            chat = chat
-                .child(pet_row(&sprite, true, bubble(steps::APPS_BUBBLE)))
-                .child(pet_row(&sprite, false, bubble_rich(window, &[(before, false), ("Composio", true), (after, false)])));
-            if connections.account() == Account::SigningIn {
-                chat = chat.child(indent(note(NoteIcon::Wait, "Finish signing in in your browser on the host\u{2026}")));
-            } else {
-                chat = chat.child(indent(
-                    card()
-                        .p(px(14.0))
-                        .flex()
-                        .flex_col()
-                        .gap(px(10.0))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(8.0))
-                                .child(neutral_field(self.composio_key.clone()))
-                                .child(
-                                    grey_button("composio-sign-in", "Sign in with API key", true)
-                                        .on_click(cx.listener(|this, _, _, cx| this.sign_in_composio(cx))),
-                                )
-                                .child(link("composio-keys", "Get a key").on_click(cx.listener(|_, _, _, _| open_in_browser(MANAGE_URL))))
-                                .child(later(cx)),
-                        )
-                        .child(note(NoteIcon::Lock, steps::APPS_PRIVACY)),
+            None => {
+                let (before, after) = steps::APPS_ABOUT.split_once("Composio").unwrap_or((steps::APPS_ABOUT, ""));
+                chat = chat.child(pet_row(&sprite, false, bubble_rich(window, &[(before, false), ("Composio", true), (after, false)])));
+            }
+        }
+        // The Composio step: shown for the first Composio app, then the flow goes on to the app's own page.
+        if let Some(step) = connections.flow_step() {
+            let waiting = matches!(connections.flow(), FlowState::SigningInComposio(_));
+            let mut card_el = card()
+                .p(px(14.0))
+                .flex()
+                .flex_col()
+                .gap(px(10.0))
+                .child(div().text_size(px(13.5)).font_weight(gpui::FontWeight::SEMIBOLD).child(step.title.clone()))
+                .child(div().text_size(px(12.5)).text_color(faint(0x99)).whitespace_normal().child(step.body.clone()));
+            if waiting {
+                card_el = card_el.child(note(NoteIcon::Wait, connections.flow_message().unwrap_or_default()));
+            } else if self.apps_key_open {
+                card_el = card_el.child(div().flex().items_center().gap(px(8.0)).child(neutral_field(self.composio_key.clone())).child(
+                    grey_button("composio-use-key", "Use key", true).on_click(cx.listener(|this, _, _, cx| this.use_composio_key(cx))),
                 ));
             }
+            let mut buttons = div().flex().justify_end().gap(px(8.0)).child(
+                grey_button("composio-cancel", "Cancel", true).on_click(cx.listener(|this, _, _, cx| {
+                    this.apps_key_open = false;
+                    this.run(cx, |model, client| model.cancel_connect(client));
+                })),
+            );
+            if !waiting && !self.apps_key_open {
+                buttons = buttons
+                    .child(grey_button("composio-api-key", step.api_key_title, true).on_click(cx.listener(|this, _, _, cx| {
+                        this.apps_key_open = true;
+                        cx.notify();
+                    })))
+                    .child(
+                        grey_button("composio-continue", step.continue_title, true)
+                            .on_click(cx.listener(|this, _, _, cx| this.run(cx, |model, client| model.continue_with_composio(client)))),
+                    );
+            }
+            chat = chat.child(indent(card_el.child(buttons)));
         }
         let mut grid = div().w_full().flex().flex_wrap().gap(px(10.0));
         for (ix, tile) in TILES.iter().enumerate() {
             let slug = tile.slug;
-            let state: AnyElement = if !signed_in {
-                div().text_size(px(11.0)).text_color(faint(0x59)).child("Sign in first").into_any_element()
-            } else if tile_connected(status, slug) {
+            let connected = tile_connected(connections, slug);
+            let opening = connections.flow_busy() && connections.flow_slug() == Some(slug);
+            let state: AnyElement = if connected {
                 div()
                     .flex()
                     .items_center()
@@ -595,6 +602,8 @@ impl OnboardingView {
                     .child(svg().path("icons/check.svg").size(px(11.0)).text_color(rgb(0x30d158)))
                     .child("Connected")
                     .into_any_element()
+            } else if opening {
+                div().text_size(px(11.0)).text_color(faint(0x59)).child("Opening\u{2026}").into_any_element()
             } else {
                 grey_button(("connect", ix), "Connect", true)
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -602,6 +611,7 @@ impl OnboardingView {
                     }))
                     .into_any_element()
             };
+            let route = connections.tile_of(slug).map(|t| t.route_label()).unwrap_or("");
             grid = grid.child(
                 div()
                     .w(px((CONTENT - 20.0) / 3.0))
@@ -612,37 +622,34 @@ impl OnboardingView {
                     .gap(px(10.0))
                     .rounded(px(12.0))
                     .bg(card_bg())
-                    .opacity(if signed_in { 1.0 } else { 0.55 })
                     .child(app_tile(slug))
-                    .child(div().flex_1().min_w(px(0.0)).text_size(px(13.5)).whitespace_normal().child(tile.name))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .flex()
+                            .flex_col()
+                            .child(div().text_size(px(13.5)).whitespace_normal().child(tile.name))
+                            .child(div().text_size(px(10.5)).text_color(faint(0x99)).child(route)),
+                    )
                     .child(state),
             );
         }
         chat = chat.child(indent(grid));
-        if signed_in {
-            chat = chat.child(indent(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(12.0))
-                    .child(div().flex_1().child(note(
-                        NoteIcon::Lock,
-                        "Connections live in your Composio account. Manage or remove them any time.",
-                    )))
-                    .child(
-                        div()
-                            .flex()
-                            .gap(px(12.0))
-                            .child(link("manage", "Manage in Composio").on_click(cx.listener(|_, _, _, _| open_in_browser(MANAGE_URL))))
-                            .child(link("check-apps", "Check again").on_click(cx.listener(|this, _, _, cx| {
-                                this.run(cx, |model, client| model.refresh_apps(client));
-                            })))
-                            .child(later(cx)),
-                    ),
-            ));
+        let message = connections.flow_message().filter(|_| !connections.flow_shows_step()).or(connections.problem().map(str::to_string));
+        if let Some(message) = message {
+            chat = chat.child(indent(note(NoteIcon::Wait, message)));
         }
+        chat = chat.child(indent(
+            div()
+                .w_full()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(12.0))
+                .child(div().flex_1().child(note(NoteIcon::Lock, steps::APPS_PRIVACY)))
+                .child(div().flex().gap(px(12.0)).child(later(cx))),
+        ));
         let can = self.model.can_continue();
         let footer = vec![
             self.skip_button("Skip apps", false, cx),

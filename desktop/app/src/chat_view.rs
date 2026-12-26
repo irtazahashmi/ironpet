@@ -19,11 +19,15 @@ use ironpet_shell_core::transcript::{self, MarkdownCache, Row};
 
 use crate::selectable_text::{self, SelectableText};
 use crate::state::AppState;
+use ironpet_shell_core::transcript::Block;
 use crate::text_input::{InputEvent, TextInput};
 use crate::ui;
 
 /// The "Settings" link in the chat's options popover was pressed. The main window shows Settings.
 pub struct OpenSettings;
+
+/// A "Connect <App>" link under a reply was pressed. The main window shows Settings, Connect apps, at that app's step.
+pub struct ConnectApp(pub String);
 
 mod background;
 mod markdown;
@@ -134,6 +138,15 @@ fn time_label(time: Option<String>) -> Option<gpui::Div> {
     })
 }
 
+/// The blocks without the connect links, which the chat draws as buttons.
+fn without_connect(blocks: &[Block]) -> std::borrow::Cow<'_, [Block]> {
+    if blocks.iter().any(|b| matches!(b, Block::Connect { .. })) {
+        std::borrow::Cow::Owned(blocks.iter().filter(|b| !matches!(b, Block::Connect { .. })).cloned().collect())
+    } else {
+        std::borrow::Cow::Borrowed(blocks)
+    }
+}
+
 pub struct ChatView {
     state: Entity<AppState>,
     input: Entity<TextInput>,
@@ -230,6 +243,7 @@ fn picture_key(pet: Option<&str>, message: &str) -> String {
 }
 
 impl EventEmitter<OpenSettings> for ChatView {}
+impl EventEmitter<ConnectApp> for ChatView {}
 
 impl ChatView {
     pub fn new(state: Entity<AppState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -1196,6 +1210,23 @@ impl ChatView {
             )
     }
 
+    /// A button for each "Connect <App>" link of a reply. It opens Settings, Connect apps, at that app's step.
+    fn connect_buttons(&self, ix: usize, blocks: &[Block], cx: &mut Context<Self>) -> Vec<gpui::Stateful<gpui::Div>> {
+        let p = ui::palette();
+        blocks
+            .iter()
+            .filter_map(|block| match block {
+                Block::Connect { label, slug } => Some((label.clone(), slug.clone())),
+                _ => None,
+            })
+            .map(|(label, slug)| {
+                ui::button(SharedString::from(format!("connect-{ix}-{slug}")), label, p.accent)
+                    .mt_1()
+                    .on_click(cx.listener(move |_, _, _, cx| cx.emit(ConnectApp(slug.clone()))))
+            })
+            .collect()
+    }
+
     fn approval_card(&self, ix: usize, approval: &Approval, cx: &mut Context<Self>) -> gpui::Div {
         let p = ui::palette();
         let allow_id = approval.id.clone();
@@ -1704,7 +1735,8 @@ impl Render for ChatView {
                             .flex()
                             .flex_col()
                             .gap_0p5()
-                            .child(blocks_view_selectable(blocks, window, &format!("chat-{id}"), &selectable, id))
+                            .child(blocks_view_selectable(&without_connect(blocks), window, &format!("chat-{id}"), &selectable, id))
+                            .children(self.connect_buttons(ix, blocks, cx))
                             .children(time_label(time.clone())),
                     ),
                 Row::Tools { id, steps } => self.tool_row(ix, id, steps, window, cx),

@@ -32,7 +32,9 @@ use ironpet_shell_core::setup::{HostSetup, ModelList, OnboardingModel, Platform,
 
 use ironpet_shell_core::data_actions::{Action, DataModel, Note};
 use ironpet_shell_core::devices::{Device, DevicesModel};
-use ironpet_shell_core::connections::{App as ComposioApp, AppAccount, Catalog, CatalogApp, CatalogCategory, ConnectionsModel, Status};
+use ironpet_shell_core::connections::{
+    App as ComposioApp, AppAccount, Catalog, CatalogApp, CatalogCategory, Connection, ConnectionsModel, CustomServerForm, EnvRow, FlowState, FormAuth, FormKind, Outcome, Status, Tool,
+};
 use ironpet_shell_core::pages::PagesModel;
 use ironpet_shell_core::prompts::{Prompt, PromptState, PromptUpdate, PromptsModel};
 use ironpet_shell_core::settings_form::SettingsForm;
@@ -1325,7 +1327,7 @@ fn sample_pages(case: PagesCase) -> PagesModel {
     };
     let (catalog, pool) = sample_catalog();
     let connections = ConnectionsModel::with_status(match case {
-        PagesCase::SignedOut | PagesCase::SignedOutKey => Status {
+        PagesCase::SignedOut | PagesCase::SignedOutKey | PagesCase::ComposioStep => Status {
             state: "signed_out".into(),
             ..Default::default()
         },
@@ -1347,15 +1349,69 @@ fn sample_pages(case: PagesCase) -> PagesModel {
         },
     })
     .with_catalog(catalog);
+    // The connections made straight to a server: Notion directly, and three custom servers (one of them failing its last check).
+    let direct = |app: &str, name: &str, url: &str| Connection {
+        id: format!("direct-{app}"),
+        app: Some(app.into()),
+        name: name.into(),
+        route: "direct".into(),
+        url: Some(url.into()),
+        auth: "oauth".into(),
+        enabled: true,
+        has_secret: true,
+        ..Default::default()
+    };
+    let custom = |id: &str, name: &str, url: Option<&str>, command: Option<(&str, &[&str])>, enabled: bool| Connection {
+        id: id.into(),
+        name: name.into(),
+        route: "custom".into(),
+        url: url.map(str::to_string),
+        command: command.map(|c| c.0.to_string()),
+        arguments: command.map(|c| c.1.iter().map(|a| a.to_string()).collect()).unwrap_or_default(),
+        auth: if url.is_some() { "token" } else { "none" }.into(),
+        enabled,
+        has_secret: true,
+        ..Default::default()
+    };
+    let servers = vec![
+        direct("notion", "Notion", "https://mcp.notion.com/mcp"),
+        custom("custom-search", "Team search", Some("https://search.example.com/mcp"), None, true),
+        custom("custom-notes", "Local notes", None, Some(("npx", &["-y", "@example/notes-mcp"])), true),
+        custom("custom-build", "Build status", Some("https://builds.example.com/mcp"), None, false),
+    ];
+    let problems = std::collections::HashMap::from([("custom-build".to_string(), "The server answered 502.".to_string())]);
+    let connections = connections.with_connections(servers, problems);
     let connections = match case {
-        PagesCase::SignedOut | PagesCase::SignedOutKey => connections.with_view("", Vec::new(), false, true),
+        PagesCase::SignedOut => connections,
+        PagesCase::SignedOutKey => connections.with_flow(FlowState::ComposioStep("slack".into())),
+        PagesCase::ComposioStep => connections.with_flow(FlowState::ComposioStep("slack".into())),
         PagesCase::ConnectSearch => {
             // One result of each mark, and apps with no bundled icon.
             let hit = |kind: &str| pool.iter().find(|a| a.category.is_none() && a.sign_in == kind && !crate::app_icons::has_icon(&a.slug)).cloned();
             let results = ["browser", "own_app", "api_key", "dcr_oauth"].iter().filter_map(|k| hit(k)).collect();
-            connections.with_view("a", results, false, false)
+            connections.with_view("a", results, false)
         }
-        PagesCase::ConnectList => connections.with_view("", Vec::new(), true, false),
+        PagesCase::ConnectList => connections.with_view("", Vec::new(), true),
+        PagesCase::SignOutConfirm => connections.with_view("", Vec::new(), true).with_confirming_sign_out(),
+        PagesCase::CustomForm => {
+            let mut form = CustomServerForm::new();
+            form.name = "Team search".into();
+            form.address = "https://search.example.com/mcp".into();
+            form.auth = FormAuth::Token;
+            form.token = "sample-token".into();
+            let tools = [("search_pages", "Searches the team's pages."), ("read_page", "Reads one page by its id."), ("list_spaces", "Lists the spaces you can read.")];
+            let tools = tools.iter().map(|(n, d)| Tool { name: n.to_string(), description: Some(d.to_string()) }).collect();
+            connections.with_form(form.with_outcome(Outcome::Tools(tools)))
+        }
+        PagesCase::CustomCommand => {
+            let mut form = CustomServerForm::new();
+            form.name = "Local notes".into();
+            form.kind = FormKind::Command;
+            form.command = "npx".into();
+            form.arguments = "-y @example/notes-mcp".into();
+            form.environment = vec![EnvRow { name: "NOTES_TOKEN".into(), value: "sample-value".into() }];
+            connections.with_form(form)
+        }
         PagesCase::ConnectCategory => {
             let mut model = connections;
             model.set_category(Some("Docs and files"));
@@ -1661,16 +1717,24 @@ enum PagesCase {
     MicDenied,
     /// A prompt whose default changed under the person's edit is open.
     PromptUpdate,
-    /// No Composio account.
+    /// No Composio account. Direct apps and custom servers still list and connect.
     SignedOut,
-    /// No Composio account, with the Use my own API key disclosure open.
+    /// The Composio step with its API key field open.
     SignedOutKey,
     /// Connect apps signed in, scrolled to the grid.
     ConnectGrid,
     /// Connect apps with a search that finds apps with no bundled icon, one of each sign-in mark.
     ConnectSearch,
-    /// The list of connected apps, with each account label.
+    /// The list of connected apps: a direct app, Composio apps with each account label, custom servers and the Composio account row.
     ConnectList,
+    /// The list with Sign out of Composio asking first, and naming the apps that stop working.
+    SignOutConfirm,
+    /// The Composio step for the first Composio app, with no Composio sign-in.
+    ComposioStep,
+    /// The form for a custom server with an address and a token.
+    CustomForm,
+    /// The form for a local command, with its full command line and an environment value.
+    CustomCommand,
     /// One category chip on, which shows every tile of it.
     ConnectCategory,
     /// Meetings scrolled down to Keep recordings, the summary and the Start or stop shortcut.
@@ -1722,7 +1786,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 124] = [
+const SHOTS: [Shot; 128] = [
     Shot {
         name: "chat-background-idle",
         item: NavItem::Chat,
@@ -2280,6 +2344,58 @@ const SHOTS: [Shot; 124] = [
         open_tools: &[],
         settings_tab: SettingsTab::Connections,
         pages: PagesCase::ConnectList,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-connections-composio-step",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Connections,
+        pages: PagesCase::ComposioStep,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-connections-sign-out",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Connections,
+        pages: PagesCase::SignOutConfirm,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-connections-custom-server",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Connections,
+        pages: PagesCase::CustomForm,
+        panel: PanelCase::None,
+    },
+    Shot {
+        name: "main-settings-connections-custom-command",
+        item: NavItem::Settings,
+        collapsed: false,
+        onboarding_step: None,
+        chat: None,
+        inbox: None,
+        automations_open: &[],
+        open_tools: &[],
+        settings_tab: SettingsTab::Connections,
+        pages: PagesCase::CustomCommand,
         panel: PanelCase::None,
     },
     Shot {
@@ -3079,7 +3195,7 @@ fn open_shot(
     let mut other = None;
     // Each step is shown in the state a person leaves it in, with the earlier steps answered.
     if let Some(ix) = shot.onboarding_step {
-        let sample = sample_pages(if ix == 10 { PagesCase::SignedOut } else { PagesCase::Standard });
+        let sample = sample_pages(if ix == 10 { PagesCase::ComposioStep } else { PagesCase::Standard });
         onboarding = onboarding.with_pages(sample.connections, sample.form);
         if ix == 11 {
             onboarding.load(&NoAgents);
@@ -3362,13 +3478,14 @@ fn open_shot(
                     PagesCase::WritingAdd => view.preview_writing(None, true),
                     PagesCase::ScreenBottom => view.preview_scroll(640.0),
                     PagesCase::SignedOutKey => view.preview_composio_key(),
-                    PagesCase::ConnectGrid => view.preview_scroll(560.0),
-                    PagesCase::SignedOut if settings_tab == SettingsTab::Connections => view.preview_scroll(300.0),
-                    PagesCase::ConnectSearch => {
-                        view.preview_apps_search("a", cx);
-                        view.preview_scroll(520.0);
+                    PagesCase::ConnectGrid => view.preview_scroll(240.0),
+                    PagesCase::ConnectSearch => view.preview_apps_search("a", cx),
+                    PagesCase::CustomForm | PagesCase::CustomCommand => {
+                        view.preview_connect_form(cx);
+                        view.preview_scroll(if matches!(case_pages, PagesCase::CustomForm) { 200.0 } else { 160.0 });
                     }
-                    PagesCase::ConnectList | PagesCase::ConnectCategory => view.preview_scroll(520.0),
+                    PagesCase::ConnectList | PagesCase::SignOutConfirm => view.preview_scroll(560.0),
+                    PagesCase::ConnectCategory => view.preview_scroll(120.0),
                     PagesCase::MeetingsBottom => view.preview_scroll(900.0),
                     PagesCase::WritingDraft => {
                         view.preview_draft(1);

@@ -1,7 +1,7 @@
 import Foundation
 import IronPetKit
 
-/// The half of Composio's browser sign-in that waits for the redirect. Composio sends the browser back to a loopback address, and
+/// The half of a browser sign-in that waits for the redirect, for Composio and for any MCP server. The server sends the browser back to a loopback address, and
 /// the host that signs in owns that address. The Mac app listens itself (`ComposioBrowserSignIn`), and the Windows and Linux host
 /// supplies one for `POST /v1/composio/sign-in`.
 package protocol ComposioRedirectListener: Sendable {
@@ -9,6 +9,12 @@ package protocol ComposioRedirectListener: Sendable {
     func start() async throws -> String
     /// Waits for the one redirect and answers the address the browser was sent to. Throws when none arrives in time.
     func result() async throws -> URL
+    /// Gives up waiting: `result()` throws and the port closes. A listener with nothing to close may keep the default.
+    func cancel()
+}
+
+extension ComposioRedirectListener {
+    package func cancel() {}
 }
 
 /// The Composio account the Mac's Settings → Connections page shows, for the desktop app. Every route here, reads too, is for the desktop
@@ -66,6 +72,7 @@ package struct RemoteComposio {
         [
             "slug": entry.slug, "name": entry.name, "sign_in": entry.signIn.rawValue, "mark": entry.signIn.mark ?? NSNull(),
             "description": entry.description ?? NSNull(), "category": entry.category ?? NSNull(),
+            "route": entry.route == .direct && entry.url != nil ? "direct" : "composio", "url": entry.url?.absoluteString ?? NSNull(),
         ]
     }
 
