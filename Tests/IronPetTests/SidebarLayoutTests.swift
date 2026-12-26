@@ -23,6 +23,12 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertEqual(IronPetWindowModel(defaults: store).sidebarRows(all), expected)
     }
 
+    /// Dashboards are keyed by id, so a rename keeps the row where the user put it.
+    func testARenamedDashboardKeepsItsPlaceInTheSidebarOrder() {
+        let layout = SidebarLayout(dashboardOrder: ["b", "work", "a"])
+        XCTAssertEqual(layout.orderedDashboards(["a", "work", "b"]), ["b", "work", "a"])
+    }
+
     func testOnMoveOffsetsReorderTheVisibleRows() {
         var layout = SidebarLayout()
         layout.moveVisible(from: IndexSet(integer: 4), to: 1, in: all)

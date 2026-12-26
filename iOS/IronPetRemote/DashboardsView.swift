@@ -28,12 +28,12 @@ struct DashboardsSection: View {
     }
 }
 
-/// One dashboard, drawn from the tree the Mac built. "…" holds Change icon and Capabilities.
+/// One dashboard, drawn from the tree the Mac built. "…" holds Edit dashboard and Capabilities.
 struct DashboardDetailView: View {
     let list: DashboardsModel
     /// The view owns its model. The parent builds this view again on every change elsewhere in the app, and a model passed in would be a new, unloaded one each time.
     @State private var model: DashboardViewModel
-    @State private var pickingIcon = false
+    @State private var editing = false
     @State private var showingCapabilities = false
     @Environment(\.scenePhase) private var scenePhase
 
@@ -111,7 +111,7 @@ struct DashboardDetailView: View {
             }
             ToolbarItem(placement: .primaryAction) {
                 Menu {
-                    Button { pickingIcon = true } label: { Label("Change icon", systemImage: "star") }.accessibilityIdentifier("dashboard-change-icon").disabled(model.showsLocal)
+                    Button { editing = true } label: { Label("Edit dashboard", systemImage: "pencil") }.accessibilityIdentifier("dashboard-edit").disabled(model.showsLocal)
                     Button { showingCapabilities = true } label: { Label("Capabilities", systemImage: "checkmark.shield") }.accessibilityIdentifier("dashboard-capabilities").disabled(model.showsLocal)
                 } label: { Image(systemName: "ellipsis.circle") }
                     .accessibilityIdentifier("dashboard-menu")
@@ -124,7 +124,7 @@ struct DashboardDetailView: View {
         } message: { _ in
             Text(dashboard?.title ?? "")
         }
-        .sheet(isPresented: $pickingIcon) { if let dashboard { DashboardIconSheet(list: list, dashboard: dashboard) } }
+        .sheet(isPresented: $editing) { if let dashboard { DashboardEditSheet(list: list, dashboard: dashboard) } }
         .sheet(isPresented: $showingCapabilities) { if let dashboard { DashboardCapabilitiesSheet(dashboard: dashboard) } }
         .task { model.start() }
         .onDisappear { model.stop() }
@@ -246,31 +246,42 @@ struct DashboardCapabilitiesSheet: View {
     }
 }
 
-/// Picks an icon and a colour. The choice goes to the Mac, which keeps it for the sidebar and every phone.
-struct DashboardIconSheet: View {
+/// Edits a dashboard's name, icon and colour. Nothing leaves the phone until Done, which sends one request to the Mac and closes the
+/// sheet when the Mac took it. Cancel and a swipe down drop the edits.
+struct DashboardEditSheet: View {
     let list: DashboardsModel
     let dashboard: RemoteDashboard
     @Environment(\.dismiss) private var dismiss
+    @State private var form: DashboardEditForm
     @State private var query = ""
+    @State private var saving = false
+
+    init(list: DashboardsModel, dashboard: RemoteDashboard) {
+        self.list = list
+        self.dashboard = dashboard
+        _form = State(initialValue: DashboardEditForm(title: dashboard.title, icon: dashboard.icon, color: dashboard.color))
+    }
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
+                    TextField("Name", text: $form.title).textFieldStyle(.roundedBorder).accessibilityIdentifier("dashboard-edit-name")
+                    if let error = list.errorMessage { Text(error).font(.footnote).foregroundStyle(.red) }
                     HStack(spacing: 10) {
                         ForEach(DashboardColors.names, id: \.self) { name in
-                            Button { Task { await list.setAppearance(dashboard, color: name) } } label: {
+                            Button { form.color = name } label: {
                                 Circle().fill(DashboardColors.color(name)).frame(width: 26, height: 26)
-                                    .overlay(Circle().strokeBorder(Color.primary, lineWidth: dashboard.color == name ? 2 : 0).padding(-3))
+                                    .overlay(Circle().strokeBorder(Color.primary, lineWidth: form.color == name ? 2 : 0).padding(-3))
                             }
                             .accessibilityLabel(name)
                         }
                     }
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 6), spacing: 8) {
                         ForEach(DashboardSymbols.matching(query).map(\.symbol), id: \.self) { symbol in
-                            Button { Task { await list.setAppearance(dashboard, icon: symbol) } } label: {
+                            Button { form.icon = symbol } label: {
                                 Image(systemName: symbol).font(.title3).frame(maxWidth: .infinity, minHeight: 44)
-                                    .background(RoundedRectangle(cornerRadius: 9).fill(dashboard.icon == symbol ? Color.accentColor.opacity(0.28) : Color.primary.opacity(0.06)))
+                                    .background(RoundedRectangle(cornerRadius: 9).fill(form.icon == symbol ? Color.accentColor.opacity(0.28) : Color.primary.opacity(0.06)))
                             }
                             .buttonStyle(.plain).accessibilityLabel(symbol).accessibilityIdentifier("dashboard-icon-\(symbol)")
                         }
@@ -279,10 +290,20 @@ struct DashboardIconSheet: View {
                 .padding(16)
             }
             .searchable(text: $query, prompt: "Search symbols")
-            .navigationTitle("Icon and colour")
+            .navigationTitle("Edit dashboard")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { Task { await save() } }.disabled(!form.canSave || saving) }
+            }
         }
+    }
+
+    private func save() async {
+        guard let change = form.change else { dismiss(); return }
+        saving = true
+        defer { saving = false }
+        if await list.setAppearance(dashboard, title: change.title, icon: change.icon, color: change.color) { dismiss() }
     }
 }
 

@@ -318,3 +318,52 @@ public struct RemoteDashboardEffect: Codable, Equatable, Hashable, Sendable {
 public enum DashboardColors {
     public static let names = ["blue", "indigo", "purple", "pink", "red", "orange", "yellow", "green", "teal", "gray"]
 }
+
+/// The rule for a dashboard's name, shared by the server, the Mac and the phone.
+public enum DashboardTitle {
+    public static let maxLength = 60
+
+    /// The name without surrounding whitespace and newlines, or nil when it is empty or longer than `maxLength`.
+    public static func cleaned(_ text: String) -> String? {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty || trimmed.count > maxLength ? nil : trimmed
+    }
+}
+
+/// The state of the "Edit dashboard" popup on the Mac and the sheet on the phone. Nothing is written until Done, so Cancel only drops
+/// the form.
+public struct DashboardEditForm: Equatable, Sendable {
+    public struct Change: Equatable, Sendable {
+        public var title: String?
+        public var icon: String?
+        public var color: String?
+    }
+
+    public let original: (title: String, icon: String, color: String)
+    public var title: String
+    public var icon: String
+    public var color: String
+
+    public init(title: String, icon: String, color: String) {
+        original = (title, icon, color)
+        self.title = title
+        self.icon = icon
+        self.color = color
+    }
+
+    public static func == (a: Self, b: Self) -> Bool {
+        a.original == b.original && a.title == b.title && a.icon == b.icon && a.color == b.color
+    }
+
+    /// Done is off while the name is empty or too long.
+    public var canSave: Bool { DashboardTitle.cleaned(title) != nil }
+
+    /// Only the fields that differ from the original, or nil when nothing changed or the name is not valid.
+    public var change: Change? {
+        guard let cleaned = DashboardTitle.cleaned(title) else { return nil }
+        let change = Change(title: cleaned == original.title ? nil : cleaned,
+                            icon: icon == original.icon ? nil : icon,
+                            color: color == original.color ? nil : color)
+        return change.title == nil && change.icon == nil && change.color == nil ? nil : change
+    }
+}

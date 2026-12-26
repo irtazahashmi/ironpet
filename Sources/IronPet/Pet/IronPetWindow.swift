@@ -148,7 +148,7 @@ final class IronPetWindowModel: ObservableObject {
     /// The dashboard shown while `section` is `.dashboard`.
     @Published var dashboardID: String?
     /// The dashboard whose icon picker is open, from the sidebar's context menu.
-    @Published var pickingIconFor: String?
+    @Published var editingDashboard: String?
     /// Which page of the Time section opens, and a review to open in full. Previews set them.
     var timePage: TimeFormat.Page = .time
     var timeReview: String?
@@ -801,10 +801,10 @@ struct IronPetWindowView: View {
         .contextMenu { dashboardMenu(row) }
     }
 
-    /// A dashboard's row offers its icon picker, which opens on the dashboard's page.
+    /// A dashboard's row offers Edit dashboard, which opens the dashboard's page and its popup.
     @ViewBuilder private func dashboardMenu(_ row: SidebarRow) -> some View {
         if let id = row.dashboardID {
-            Button("Change icon…") { model.clearRailTip(); model.open(dashboard: id); model.pickingIconFor = id }
+            Button { model.clearRailTip(); model.open(dashboard: id); model.editingDashboard = id } label: { Label("Edit dashboard…", systemImage: "pencil") }
             Button("Delete dashboard…", role: .destructive) { model.clearRailTip(); deleting = row }
         }
     }
@@ -865,7 +865,7 @@ struct IronPetWindowView: View {
                     }
                 case .dashboard:
                     if let id = model.dashboardID {
-                        DashboardPage(id: id, dashboards: dashboards, onOpenChat: { model.section = .chat }, pickingIcon: $model.pickingIconFor)
+                        DashboardPage(id: id, dashboards: dashboards, onOpenChat: { model.section = .chat }, editing: $model.editingDashboard)
                             .id(id)
                     }
                 }

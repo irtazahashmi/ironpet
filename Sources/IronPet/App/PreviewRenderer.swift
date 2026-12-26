@@ -145,6 +145,10 @@ enum PreviewRenderer {
             renderDashboardBack(to: dir)
             return
         }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "dashboard-edit" {
+            renderDashboardEdit(to: dir)
+            return
+        }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "dashboard-tooltips" {
             renderDashboardTooltips(to: dir)
             return
@@ -1784,6 +1788,19 @@ enum PreviewRenderer {
         }
     }
 
+    /// The "Edit dashboard" popup for a sample dashboard, light and dark.
+    private static func renderDashboardEdit(to dir: URL) {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-preview-dashboard-edit-\(UUID().uuidString)")
+        let api = DashboardsAPI(store: DashboardStore(paths: DashboardPaths(root: folder), watch: false))
+        let script = "export default function () { return Column([Text(\"Sample\")]); }"
+        guard (try? api.create(CreateDashboardRequest(id: "release", title: "Release", icon: "shippingbox", color: "orange", script: script))) != nil,
+              let dashboard = api.list().first else { return }
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            render(DashboardEditPopup(dashboards: api, dashboard: dashboard, onClose: {}).background(Color(nsColor: .windowBackgroundColor)),
+                   to: dir, "dashboard-edit-\(suffix)", scheme: scheme)
+        }
+    }
+
     /// A class dashboard with `canGoBack()` and `back(cx)`, as the page draws it in the list and in the detail state: the header has no
     /// chevron in the list and the Memory page's chevron in the detail. Made-up data.
     private static func renderDashboardBack(to dir: URL) {
@@ -1806,7 +1823,7 @@ enum PreviewRenderer {
         guard (try? api.create(CreateDashboardRequest(id: "release", title: "Release", icon: "shippingbox", color: "orange", script: script))) != nil else { return }
         func settle(_ seconds: TimeInterval = 0.4) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
         func page() -> some View {
-            DashboardPage(id: "release", dashboards: api, onOpenChat: {}, pickingIcon: .constant(nil))
+            DashboardPage(id: "release", dashboards: api, onOpenChat: {}, editing: .constant(nil))
                 .frame(width: 640, height: 300).background(Color(nsColor: .windowBackgroundColor))
         }
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
@@ -1904,7 +1921,7 @@ enum PreviewRenderer {
         func settle(_ seconds: TimeInterval = 0.4) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
         for (id, _, _, _, _, _) in examples {
             func page() -> some View {
-                DashboardPage(id: id, dashboards: api, onOpenChat: {}, pickingIcon: .constant(nil))
+                DashboardPage(id: id, dashboards: api, onOpenChat: {}, editing: .constant(nil))
                     .frame(width: 640, height: 420).background(Color(nsColor: .windowBackgroundColor))
             }
             for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {

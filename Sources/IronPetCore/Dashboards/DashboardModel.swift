@@ -158,7 +158,7 @@ package struct DashboardApproval: Codable, Equatable {
 
 package enum DashboardValidator {
     package static let maxScriptBytes = 128 * 1024
-    package static let maxTitle = 60
+    package static let maxTitle = DashboardTitle.maxLength
     package static let maxCommands = 30
     package static let maxHosts = 20
     package static let maxCommandLength = 200

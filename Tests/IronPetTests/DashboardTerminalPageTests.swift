@@ -89,7 +89,7 @@ final class DashboardTerminalPageTests: XCTestCase {
     }
 
     private func page(_ api: DashboardsAPI, width: CGFloat) -> (NSWindow, NSHostingView<AnyView>) {
-        let view = AnyView(DashboardPage(id: "term", dashboards: api, onOpenChat: {}, pickingIcon: .constant(nil)).frame(maxWidth: .infinity, maxHeight: .infinity))
+        let view = AnyView(DashboardPage(id: "term", dashboards: api, onOpenChat: {}, editing: .constant(nil)).frame(maxWidth: .infinity, maxHeight: .infinity))
         let host = NSHostingView(rootView: view)
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: width, height: 640), styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         rig.track(window)

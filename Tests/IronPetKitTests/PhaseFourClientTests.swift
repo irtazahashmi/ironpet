@@ -80,6 +80,19 @@ final class PhaseFourClientTests: XCTestCase {
         XCTAssertTrue(String(decoding: encoded, as: UTF8.self).contains("welcomeBack"))
     }
 
+    func testRenamingADashboardPatchesTheTitleWithTheIconAndColour() async throws {
+        let renamed = try await client().setDashboardAppearance(id: "work", title: "Projects")
+        XCTAssertEqual(renamed.title, "Projects")
+        var sent = try XCTUnwrap(server.requests.last { $0.method == "PATCH" })
+        XCTAssertEqual(sent.path, APIPath.dashboard("work"))
+        XCTAssertEqual(sent.json as? [String: String], ["title": "Projects"], "a field left nil is not sent")
+        _ = try await client().setDashboardAppearance(id: "work", title: "Plans", icon: "hammer", color: "teal")
+        sent = try XCTUnwrap(server.requests.last { $0.method == "PATCH" })
+        XCTAssertEqual(sent.json as? [String: String], ["title": "Plans", "icon": "hammer", "color": "teal"])
+        _ = try await client().setDashboardAppearance(id: "work", icon: "star")
+        XCTAssertEqual(try XCTUnwrap(server.requests.last { $0.method == "PATCH" }).json as? [String: String], ["icon": "star"])
+    }
+
     func testTheClientKeepsNoResponseCacheOnDisk() {
         // An ephemeral session caches in memory at most, so a transcript the Mac sent is never written to disk by URLSession.
         XCTAssertEqual(client().session.configuration.urlCache?.diskCapacity ?? 0, 0)
