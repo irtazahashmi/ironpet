@@ -16,7 +16,6 @@ pub enum NavItem {
     Notifications,
     Tasks,
     Transcripts,
-    Today,
     Memory,
     Screen,
     Actions,
@@ -40,7 +39,7 @@ pub enum Screen {
     Captures,
     /// Every bubble the pet showed, with its full text and links.
     Notifications,
-    /// One of the read-only lists: Alerts, Agents, Today, Memory or Transcripts.
+    /// One of the read-only lists: Alerts, Agents, Memory or Transcripts.
     Browse(Kind),
     Settings,
     /// The first-run screens. They replace the sidebar and every item until they are finished.
@@ -50,7 +49,7 @@ pub enum Screen {
 impl NavItem {
     /// The entries above the divider, in the Mac's order. Timeline joins them when the journal is on (see `items`). Settings sits alone
     /// at the bottom.
-    pub const MAIN: [NavItem; 11] = [
+    pub const MAIN: [NavItem; 10] = [
         NavItem::Chat,
         NavItem::Agents,
         NavItem::Alerts,
@@ -61,15 +60,14 @@ impl NavItem {
         NavItem::Actions,
         NavItem::Automations,
         NavItem::Memory,
-        NavItem::Today,
     ];
 
-    /// The entries to list now: `MAIN`, with Timeline after Today only while the journal is on, as the Mac lists it.
+    /// The entries to list now: `MAIN`, with Timeline after Memory only while the journal is on, as the Mac lists it.
     pub fn items(journal: bool) -> Vec<NavItem> {
         let mut items = Vec::with_capacity(Self::MAIN.len() + 1);
         for item in Self::MAIN {
             items.push(item);
-            if item == NavItem::Today && journal {
+            if item == NavItem::Memory && journal {
                 items.push(NavItem::Timeline);
             }
         }
@@ -83,7 +81,6 @@ impl NavItem {
             Self::Alerts => "Alerts",
             Self::Notifications => "Notifications",
             Self::Transcripts => "Transcripts",
-            Self::Today => "Today",
             Self::Memory => "Memory",
             Self::Screen => "Screen",
             Self::Actions => "Actions",
@@ -101,7 +98,6 @@ impl NavItem {
             Self::Agents => Screen::Browse(Kind::Agents),
             Self::Alerts => Screen::Browse(Kind::Alerts),
             Self::Transcripts => Screen::Browse(Kind::Transcripts),
-            Self::Today => Screen::Browse(Kind::Today),
             Self::Memory => Screen::Browse(Kind::Memory),
             Self::Notifications => Screen::Notifications,
             Self::Tasks => Screen::Tasks,
@@ -273,7 +269,7 @@ mod tests {
         let labels: Vec<_> = NavItem::MAIN.iter().map(|i| i.label()).collect();
         assert_eq!(
             labels,
-            ["Chat", "Agents", "Alerts", "Notifications", "Inbox", "Transcripts", "Screen", "Actions", "Automations", "Memory", "Today"]
+            ["Chat", "Agents", "Alerts", "Notifications", "Inbox", "Transcripts", "Screen", "Actions", "Automations", "Memory"]
         );
         assert_eq!(NavItem::Settings.label(), "Settings");
         assert!(!NavItem::MAIN.contains(&NavItem::Settings));
@@ -345,18 +341,26 @@ mod tests {
     }
 
     #[test]
-    fn timeline_is_listed_only_while_the_journal_is_on() {
+    fn timeline_is_listed_directly_after_memory_only_while_the_journal_is_on() {
         assert!(!NavItem::items(false).contains(&NavItem::Timeline));
         let on = NavItem::items(true);
-        let today = on.iter().position(|i| *i == NavItem::Today).unwrap();
-        assert_eq!(on[today + 1], NavItem::Timeline);
+        let memory = on.iter().position(|i| *i == NavItem::Memory).unwrap();
+        assert_eq!(on[memory + 1], NavItem::Timeline);
+    }
+
+    #[test]
+    fn the_sidebar_has_no_today_row() {
+        for journal in [true, false] {
+            assert!(NavItem::items(journal).iter().all(|i| i.label() != "Today"));
+        }
+        assert_eq!(NavItem::items(false).len(), 10);
+        assert_eq!(NavItem::items(true).len(), 11);
     }
 
     #[test]
     fn the_read_only_items_show_their_own_list() {
         assert_eq!(NavItem::Alerts.screen(), Screen::Browse(Kind::Alerts));
         assert_eq!(NavItem::Agents.screen(), Screen::Browse(Kind::Agents));
-        assert_eq!(NavItem::Today.screen(), Screen::Browse(Kind::Today));
         assert_eq!(NavItem::Memory.screen(), Screen::Browse(Kind::Memory));
         assert_eq!(NavItem::Transcripts.screen(), Screen::Browse(Kind::Transcripts));
         assert_eq!(NavItem::Timeline.screen(), Screen::Timeline);

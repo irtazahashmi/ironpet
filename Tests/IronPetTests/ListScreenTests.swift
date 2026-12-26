@@ -84,14 +84,6 @@ final class ListScreenTests: XCTestCase {
         XCTAssertFalse(ListSearch.matches("docs", in: [item.title, item.notes]))
     }
 
-    func testTodayDropsSectionsThatHaveNoMatchingItem() {
-        let items = [Brief.Item(id: "1", symbol: "checklist", title: "Pay rent", subtitle: nil, target: .meeting("1")),
-                     Brief.Item(id: "2", symbol: "bell", title: "CI failed", subtitle: "ironpet", target: .alert(id: "2", url: nil))]
-        let sections = [Brief.Section(id: "s1", title: "Tasks", items: [items[0]]), Brief.Section(id: "s2", title: "Alerts", items: [items[1]])]
-        XCTAssertEqual(TodayView.filter(sections, query: "ironpet").map(\.id), ["s2"])
-        XCTAssertEqual(TodayView.filter(sections, query: "").map(\.id), ["s1", "s2"])
-    }
-
     // MARK: Navigation (S4)
 
     func testOpeningARowAndGoingBackKeepsTheSearchAndTheFilter() {
@@ -169,7 +161,7 @@ final class ListScreenTests: XCTestCase {
         .agents: "Pet/WindowSections.swift", .alerts: "Pet/WindowSections.swift",
         .notifications: "Notifications/NotificationsSection.swift", .inbox: "Pet/InboxView.swift",
         .transcripts: "Meeting/TranscriptsView.swift", .screen: "Capture/ScreenSection.swift", .actions: "Pet/WindowSections.swift",
-        .automations: "App/AutomationsSettings.swift", .memory: "Pet/MemorySection.swift", .today: "Pet/TodayView.swift", .time: "Pet/TimeSection.swift",
+        .automations: "App/AutomationsSettings.swift", .memory: "Pet/MemorySection.swift", .time: "Pet/TimeSection.swift",
         .timeline: "Journal/TimelineSection.swift",
     ]
 

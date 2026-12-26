@@ -30,7 +30,7 @@
 #     Voice/SpeechPlayer.swift (SpeechProducer, SpeechChunkReader and ClipPlaying moved to core as Voice/SpeechProducer.swift)
 #     Pet/TaskListView.swift (the TaskLink display helpers moved to core as Tasks/TaskLink+Display.swift)
 #   Edited by hand so the file compiles without a Mac framework:
-#     Activity/WelcomeBack.swift, Brief/BriefSource.swift (BriefModel only where Combine exists), Chat/ChatFind.swift,
+#     Activity/WelcomeBack.swift, Brief/BriefSource.swift, Chat/ChatFind.swift,
 #     Desktop/DesktopKeys.swift (DesktopKeyFlags instead of CGEventFlags), Desktop/DesktopSafety.swift, Desktop/DesktopService.swift,
 #     Support/Log.swift (no os import; Log.fallbackSink, which main.swift sets to OSLogLog), Voice/LevelBuffer.swift, Voice/SpeechText.swift,
 #     Remote/RemoteChat.swift

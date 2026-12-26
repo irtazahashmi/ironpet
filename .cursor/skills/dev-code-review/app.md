@@ -9,8 +9,8 @@ The design is `SPEC.md`. Swift 5.10 tools (Swift 5 language mode), macOS 14 mini
 | `main.swift` | Entry point: `--render-previews`, `--uninstall`, `--test-mode` flags, then `AppDelegate` |
 | `App/` | App glue: `AppDelegate` (menus, status, wiring), Settings and welcome windows, hotkeys (Carbon), login item, notifications (`Notifier`), speech-bubble announcements (`Announcer`), jumping to a session's terminal or editor (`SourceJumper`, `Editors`), `TestControl` (`/test/*`, test mode only), `PreviewRenderer` (README screenshots) |
 | `API/` | `IronPetAPI` and one namespace per area (`TasksAPI`, `ChatAPI`, `SettingsAPI`, …), the one error type (`APIError`) and the event bus (`APIEventBus`). The only code that reads or writes stores for a client. `BoundaryTests` fails when a SwiftUI view, `MCPEndpoint`, a CLI handler or `TelegramBridge` names a store type. A new view or adapter calls the API, and a new area adds a namespace with API tests in `Tests/IronPetTests/APITestSupport.swift` terms |
-| `Pet/` | The pet window and sprite atlas (`PetController`, `PetView`, `Atlas`, `PetMood`), speech bubbles, the ironpet window (`IronPetPanel`: chat, agents, alerts, tasks, transcripts, actions, automations and Today in one sidebar window) |
-| `Brief/` | The morning brief and recap: `BriefBuilder` (pure, local data only), `BriefSource` and `BriefModel` (gather from the stores, feed the Today page) |
+| `Pet/` | The pet window and sprite atlas (`PetController`, `PetView`, `Atlas`, `PetMood`), speech bubbles, the ironpet window (`IronPetPanel`: chat, agents, alerts, tasks, transcripts, actions and automations in one sidebar window) |
+| `Brief/` | The morning brief and recap: `BriefBuilder` (pure, local data only), `BriefSource` (gathers from the stores for the digest bubble) |
 | `Jobs/` | Background jobs (`JobService`, `Job`, migration 500), folder matching (`ProjectResolver`), and the `jobs_*`, `status_*` and `projects_resolve` tools (`AssistantMCP`, `AssistantContext`) |
 | `Sessions/` | Watched agent sessions: hook event mapping to status (`SessionStore`, `AgentSession`), process ancestry (`AppInfo`, Mac adapter `Platform/Mac/MacAppInfo`) |
 | `Hooks/` | The hook shell script (`HookScript`) and merging it into each agent's config, with backups and uninstall (`HookInstaller`) |
@@ -98,7 +98,7 @@ Installed-app and e2e checks change the user's machine (see Ground rules in `SKI
 | `Meeting/` | `meeting`, `meeting-system` (opt-in) |
 | `Tasks/`, `inbox_*` tools | `tasks` |
 | `Activity/`, digest bubbles | `welcome-back` |
-| `Brief/`, `TodayView`, `digest` actions, daily `catchUpMinutes` | `brief` |
+| `Brief/`, `digest` actions, daily `catchUpMinutes` | `brief` |
 | `Memory/`, `MemoryPreamble`, `memory_*` tools, Settings → Memory | `memory` (opt-in, runs chat turns and one reflection pass); `cursor` and `claude` for the preamble |
 
 Summary rows for the **App** table:

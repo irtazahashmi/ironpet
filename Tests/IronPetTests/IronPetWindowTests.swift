@@ -80,7 +80,7 @@ final class IronPetWindowTests: XCTestCase {
     }
 
     func testBubblesWaitOnTheSectionsThatShowWhatTheyWouldAnnounce() {
-        XCTAssertEqual(IronPetSection.allCases.filter(\.hidesBubbles), [.chat, .agents, .alerts, .notifications, .inbox, .actions, .today])
+        XCTAssertEqual(IronPetSection.allCases.filter(\.hidesBubbles), [.chat, .agents, .alerts, .notifications, .inbox, .actions])
     }
 
     func testCommandDigitsPickTheSidebarRowsInOrder() {
@@ -105,8 +105,9 @@ final class IronPetWindowTests: XCTestCase {
     func testNoVoiceRowInTheSidebar() {
         let all = IronPetSection.shown(chat: true, transcripts: true, automations: true)
         XCTAssertFalse(IronPetSection.allCases.map(\.rawValue).contains("voice"))
+        XCTAssertFalse(IronPetSection.allCases.map(\.rawValue).contains("today"))
         XCTAssertEqual(IronPetSection.forShortcut("2", in: all), .agents)
-        // Ten rows with Today hidden: ⌘9 is Automations, and Memory, the tenth, has no number.
+        // ⌘9 is Automations, and Memory, the tenth row, has no number.
         XCTAssertEqual(IronPetSection.forShortcut("9", in: all), .automations)
         XCTAssertNil(IronPetSection.memory.shortcutLabel(in: all))
     }

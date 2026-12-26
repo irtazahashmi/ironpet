@@ -71,9 +71,9 @@ final class TimeSectionTests: XCTestCase {
     func testTheTimeRowListsAfterTheOthersAndOnlyWhenAsked() {
         let without = IronPetSection.shown(chat: true, transcripts: true, automations: true)
         XCTAssertFalse(without.contains(.time))
-        let with = IronPetSection.shown(chat: true, transcripts: true, automations: true, today: true, time: true)
+        let with = IronPetSection.shown(chat: true, transcripts: true, automations: true, time: true)
         XCTAssertEqual(with.last, .time)
-        XCTAssertEqual(with.firstIndex(of: .today).map { $0 + 1 }, with.firstIndex(of: .time), "Time follows Today, so earlier rows keep their shortcut")
+        XCTAssertEqual(Array(with.dropLast()), without, "Time is last, so earlier rows keep their shortcut")
     }
 
     func testTheWindowModelFallsBackToChatWhenTimeIsHidden() {

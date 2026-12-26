@@ -82,7 +82,7 @@ impl MainView {
             captures: cx.new(|cx| ScreenView::new(state.clone(), window, cx)),
             actions: cx.new(|cx| ActionsView::new(state.clone(), cx)),
             notifications: cx.new(|cx| NotificationsView::new(state.clone(), cx)),
-            browse: [Kind::Alerts, Kind::Agents, Kind::Today, Kind::Memory, Kind::Transcripts]
+            browse: [Kind::Alerts, Kind::Agents, Kind::Memory, Kind::Transcripts]
                 .into_iter()
                 .map(|kind| (kind, cx.new(|cx| BrowseView::new(state.clone(), kind, window, cx))))
                 .collect(),

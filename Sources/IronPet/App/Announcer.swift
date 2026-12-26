@@ -31,6 +31,8 @@ final class Announcer {
     var notifications: NotificationStore?
     /// Shows the Notifications section with this entry open. A bubble's click ends here.
     var openNotification: (String) -> Void = { _ in }
+    /// Shows the Notifications section with no entry open. A brief bubble ends here when its entry could not be stored.
+    var showNotifications: () -> Void = {}
 
     /// Stores a notification and returns what a click on its bubble does.
     private func store(_ draft: NotificationDraft) -> (() -> Void)? {
@@ -353,13 +355,17 @@ final class Announcer {
         return event.extra[ActivityEvent.AlertKey.label].map { "\($0): \(about)" } ?? about
     }
 
-    /// The morning brief or the day's recap from a `digest` automation. Open shows it on the Today page.
-    func brief(_ brief: Brief, automation: Automation, open: @escaping () -> Void) {
-        var bubble = Self.briefBubble(brief, automation: automation, now: Date(), open: open)
-        let draft = NotificationDraft(source: automation.id, type: .digest, title: bubble.title,
+    /// The morning brief or the day's recap from a `digest` automation. Open shows its entry in Notifications.
+    func brief(_ brief: Brief, automation: Automation) {
+        let id = Self.briefID(brief.kind)
+        let draft = NotificationDraft(source: automation.id, type: .digest, title: automation.action.title ?? brief.kind.title,
                                       summary: brief.isEmpty ? "Nothing to report" : brief.lines.first.map { NotificationDraft.summary(of: $0) } ?? "",
                                       description: brief.isEmpty ? "Nothing to report" : brief.lines.joined(separator: "\n"))
-        if let show = store(draft) { bubble.onTap = show }
+        let show = store(draft) ?? { [weak self] in self?.showNotifications() }
+        let bubble = Self.briefBubble(brief, automation: automation, now: Date(), open: { [weak self] in
+            self?.bubbles.dismiss(id)
+            show()
+        })
         bubbles.show(bubble)
         guard !brief.isEmpty else { return }
         chime()
@@ -371,7 +377,7 @@ final class Announcer {
 
     static func briefID(_ kind: Brief.Kind) -> String { "digest:\(kind.rawValue)" }
 
-    /// Stays until the end of the day, since it comes once a day. An empty one, which only Run now shows, goes in 15 seconds.
+    /// Open and a tap run `open`, which shows the brief in Notifications. Stays until the end of the day, since it comes once a day. An empty one, which only Run now shows, goes in 15 seconds.
     static func briefBubble(_ brief: Brief, automation: Automation, now: Date, calendar: Calendar = .current,
                             open: @escaping () -> Void) -> BubbleDraft {
         var day = Date.FormatStyle.dateTime.weekday(.wide).day().month(.wide)

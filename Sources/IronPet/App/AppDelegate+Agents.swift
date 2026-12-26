@@ -96,7 +96,6 @@ extension AppDelegate {
         controller.meetingsAPI = api.meetings
         controller.notifications = pet.notifications
         controller.settings = settingsModel
-        controller.brief = pet.brief
         controller.chatMood = { [weak session] in session?.mood }
         controller.onAsk = { [weak self] prompt in self?.ask(prompt) }
         controller.onSay = { [weak self] text in self?.announcer.say(text) }

@@ -81,8 +81,6 @@ final class PetController: NSObject {
     /// The chat API the window draws. Set with `chat`.
     var chatModel: ChatViewModel?
     var meetingsAPI: MeetingsAPI?
-    /// The Today section's content. Set before the window first opens.
-    var brief: BriefModel?
     /// The Timeline section's content. Set before the window first opens.
     var journal: JournalTimelineModel?
     /// Sends the Timeline's summary request to the chat.
@@ -201,51 +199,13 @@ final class PetController: NSObject {
 
     /// For `/test/window`.
     var windowState: [String: Any] {
-        ["visible": isWindowVisible, "section": windowModel.section.rawValue, "todayShown": windowModel.todayShown, "agentsTracked": windowModel.agentsTracked,
-         "briefKind": windowModel.briefKind.rawValue, "focusMeeting": windowModel.focusMeeting ?? ""]
+        ["visible": isWindowVisible, "section": windowModel.section.rawValue, "agentsTracked": windowModel.agentsTracked,
+         "focusNotification": windowModel.focusNotification ?? "", "focusMeeting": windowModel.focusMeeting ?? ""]
     }
 
     /// Lists or hides the Agents row: the device tracks coding agents.
     func setAgentsTracked(_ tracked: Bool) {
         if windowModel.agentsTracked != tracked { windowModel.agentsTracked = tracked }
-    }
-
-    /// Lists or hides the Today row: a brief or recap automation is on.
-    func setTodayShown(_ shown: Bool) {
-        if windowModel.todayShown != shown { windowModel.todayShown = shown }
-    }
-
-    /// Opens the Today page on the brief or the recap. `day` is the recap's day when the bubble was for an earlier one.
-    func showBrief(_ kind: Brief.Kind, day: Date? = nil) {
-        windowModel.briefKind = kind
-        brief?.show(recapDay: kind == .recap ? day : nil)
-        showWindow(.today)
-    }
-
-    /// A Today row: its meeting in this window, its session in the editor or terminal, its alert's link.
-    func openBrief(_ target: Brief.Target) {
-        switch target {
-        case .meeting(let id):
-            windowModel.focusMeeting = id
-            windowModel.section = .transcripts
-        case .alert(_, let url?):
-            builtWindow?.close()
-            NSWorkspace.shared.open(url)
-        case .alert:
-            windowModel.section = .alerts
-        case .session(let id, let workspace, let bundleID, let iterm):
-            if let session = store.sessions[id] { return jump(to: session) }
-            if let job = Job.id(fromSessionKey: id) { return onOpenJob(job) }
-            builtWindow?.close()
-            // The session has ended: open its folder with the app it ran in, or its iTerm tab.
-            if let iterm {
-                SourceJumper.open(OpenTarget(name: "iTerm", bundleID: Editors.itermID), folder: workspace, itermSession: iterm)
-            } else if let bundleID {
-                SourceJumper.open(OpenTarget(name: "", bundleID: Editors.canonicalOwner(bundleID)), folder: workspace)
-            } else if let workspace {
-                NSWorkspace.shared.open(URL(fileURLWithPath: workspace))
-            }
-        }
     }
 
     func jump(to session: AgentSession) {
@@ -453,17 +413,14 @@ final class PetController: NSObject {
             onSettings: { [weak self] in self?.onSettings?() },
             onScreenSettings: { [weak self] in self?.onScreenSettings?() },
             onMemorySettings: { [weak self] in self?.onMemorySettings?() },
-            onBriefOpen: { [weak self] target in self?.openBrief(target) },
             onJournalSummary: { [weak self] text in self?.onJournalSummary?(text) })
         let window = IronPetPanel(model: windowModel, session: chatModel, frameKey: frameKey, content: IronPetWindowView(
             model: windowModel, agents: agentList, alerts: alertList, tasks: taskList, dashboards: dashboardList, notifications: notifications ?? .empty, chat: chatModel,
-            meetings: meetingsAPI, settings: settings, brief: brief, journal: journal, review: review, needsYou: needsYou, actions: actions))
+            meetings: meetingsAPI, settings: settings, journal: journal, review: review, needsYou: needsYou, actions: actions))
         window.onVisibilityChange = { [weak self] visible in
             guard let self else { return }
             syncChat()
             if !visible { refreshMood() }
-            // The panel is reused, so closing it fires no onDisappear; Today's own appear and disappear cover section changes.
-            brief?.setVisible(visible && windowModel.section == .today)
         }
         window.onClose = { [weak self] in self?.onWindowClosed?() }
         window.autoHideEnabled = { SettingsAPI.live.config.window.autoHide }

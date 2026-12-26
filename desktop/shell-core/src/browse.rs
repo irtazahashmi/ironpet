@@ -1,4 +1,4 @@
-//! The read-only views the Mac has besides chat, inbox and automations: Alerts, Agents, Today, Memory and Transcripts. Each one is a
+//! The read-only views the Mac has besides chat, inbox and automations: Alerts, Agents, Memory and Transcripts. Each one is a
 //! list the host serves over a GET route. This module reads the lists and turns each into rows of text, so one screen can draw all
 //! of them. No GUI code, so a test can drive it.
 
@@ -12,7 +12,6 @@ use crate::inbox::ago;
 pub enum Kind {
     Alerts,
     Agents,
-    Today,
     Memory,
     Transcripts,
 }
@@ -22,7 +21,6 @@ impl Kind {
         match self {
             Self::Alerts => "Alerts",
             Self::Agents => "Agents",
-            Self::Today => "Today",
             Self::Memory => "Memory",
             Self::Transcripts => "Transcripts",
         }
@@ -33,15 +31,14 @@ impl Kind {
         match self {
             Self::Alerts => "No alerts",
             Self::Agents => "No agents are running",
-            Self::Today => "Nothing for today yet",
             Self::Memory => "Nothing in memory yet",
             Self::Transcripts => "No meetings recorded yet",
         }
     }
 
-    /// Alerts, memory and transcripts have a search field. Today and Agents are short.
+    /// Every list has a search field.
     pub fn searchable(self) -> bool {
-        matches!(self, Self::Memory | Self::Transcripts | Self::Alerts | Self::Agents | Self::Today)
+        matches!(self, Self::Memory | Self::Transcripts | Self::Alerts | Self::Agents)
     }
 }
 
@@ -178,32 +175,6 @@ pub struct AgentSession {
 }
 
 #[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-pub struct TodayItem {
-    pub id: String,
-    #[serde(default)]
-    pub title: String,
-    pub subtitle: Option<String>,
-    /// The host's SF Symbol name for the item's icon.
-    pub symbol: Option<String>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-pub struct TodaySection {
-    #[serde(default)]
-    pub title: String,
-    #[serde(default)]
-    pub items: Vec<TodayItem>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
-pub struct Today {
-    #[serde(default)]
-    pub lines: Vec<String>,
-    #[serde(default)]
-    pub sections: Vec<TodaySection>,
-}
-
-#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 pub struct MemoryPage {
     pub id: String,
     /// `me`, `person`, `project`, `org`, `tool` or `topic`.
@@ -259,7 +230,6 @@ pub(crate) struct MeetingText {
 pub trait BrowseApi {
     fn alerts(&self) -> Result<Vec<Alert>, ClientError>;
     fn agents(&self) -> Result<Vec<AgentSession>, ClientError>;
-    fn today(&self) -> Result<Today, ClientError>;
     fn memory(&self) -> Result<Vec<MemoryPage>, ClientError>;
     fn meetings(&self) -> Result<Vec<Meeting>, ClientError>;
     fn dismiss_alert(&self, id: &str) -> Result<(), ClientError>;
@@ -272,9 +242,6 @@ impl BrowseApi for Client {
     }
     fn agents(&self) -> Result<Vec<AgentSession>, ClientError> {
         Client::agent_sessions(self)
-    }
-    fn today(&self) -> Result<Today, ClientError> {
-        Client::today(self)
     }
     fn memory(&self) -> Result<Vec<MemoryPage>, ClientError> {
         Client::memory(self)
@@ -395,25 +362,6 @@ pub fn agent_rows(agents: &[AgentSession], now: i64) -> Vec<Row> {
     rows
 }
 
-/// The brief's lines first, then each section as a heading followed by its items. A section with no items is left out.
-pub fn today_rows(brief: &Today) -> Vec<Row> {
-    let mut rows: Vec<Row> = brief
-        .lines
-        .iter()
-        .enumerate()
-        .map(|(i, l)| Row::new(&format!("line-{i}"), l))
-        .collect();
-    for section in brief.sections.iter().filter(|s| !s.items.is_empty()) {
-        rows.push(Row { heading: true, ..Row::new(&format!("section-{}", section.title), &section.title) });
-        rows.extend(section.items.iter().map(|i| Row {
-            subtitle: i.subtitle.clone().unwrap_or_default(),
-            symbol: i.symbol.clone(),
-            ..Row::new(&i.id, &i.title)
-        }));
-    }
-    rows
-}
-
 /// The chips above the Memory list. A page belongs to one, and All holds every page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemoryFilter {
@@ -510,7 +458,6 @@ pub fn load(api: &dyn BrowseApi, kind: Kind, now: i64) -> Result<Vec<Row>, Strin
     let rows = match kind {
         Kind::Alerts => api.alerts().map(|a| alert_rows(&a, now)),
         Kind::Agents => api.agents().map(|a| agent_rows(&a, now)),
-        Kind::Today => api.today().map(|t| today_rows(&t)),
         Kind::Memory => api.memory().map(|m| memory_rows(&m, now)),
         Kind::Transcripts => api.meetings().map(|m| meeting_rows(&m, now)),
     };
@@ -604,20 +551,6 @@ mod tests {
     }
 
     #[test]
-    fn today_lists_lines_then_sections_and_drops_empty_ones() {
-        let brief = Today {
-            lines: vec!["Good morning".into()],
-            sections: vec![
-                TodaySection { title: "Needs you".into(), items: vec![TodayItem { id: "i1".into(), title: "Review PR".into(), subtitle: Some("ironpet".into()), symbol: None }] },
-                TodaySection { title: "Done".into(), items: vec![] },
-            ],
-        };
-        let rows = today_rows(&brief);
-        let shape: Vec<_> = rows.iter().map(|r| (r.title.as_str(), r.heading)).collect();
-        assert_eq!(shape, [("Good morning", false), ("Needs you", true), ("Review PR", false)]);
-    }
-
-    #[test]
     fn memory_rows_count_facts_with_the_right_plural() {
         let page = |facts| MemoryPage { id: "p".into(), type_label: "Person".into(), name: "Sam".into(), fact_count: facts, ..Default::default() };
         let rows = memory_rows(&[page(1), page(3)], now());
@@ -659,24 +592,18 @@ mod tests {
 
     #[test]
     fn search_keeps_a_heading_only_with_a_matching_row_under_it() {
-        let brief = Today {
-            lines: vec![],
-            sections: vec![
-                TodaySection { title: "Needs you".into(), items: vec![TodayItem { id: "1".into(), title: "Review PR".into(), subtitle: None, symbol: None }] },
-                TodaySection { title: "Later".into(), items: vec![TodayItem { id: "2".into(), title: "Plan Q1".into(), subtitle: None, symbol: None }] },
-            ],
-        };
-        let rows = search(&today_rows(&brief), "plan");
-        let titles: Vec<_> = rows.iter().map(|r| r.title.as_str()).collect();
+        let heading = |id: &str, title: &str| Row { heading: true, ..Row::new(id, title) };
+        let rows = vec![heading("h1", "Needs you"), Row::new("1", "Review PR"), heading("h2", "Later"), Row::new("2", "Plan Q1")];
+        let found = search(&rows, "plan");
+        let titles: Vec<_> = found.iter().map(|r| r.title.as_str()).collect();
         assert_eq!(titles, ["Later", "Plan Q1"]);
-        assert_eq!(search(&today_rows(&brief), "  ").len(), 4);
+        assert_eq!(search(&rows, "  ").len(), 4);
     }
 
     struct Down;
     impl BrowseApi for Down {
         fn alerts(&self) -> Result<Vec<Alert>, ClientError> { Err(ClientError::Transport("down".into())) }
         fn agents(&self) -> Result<Vec<AgentSession>, ClientError> { Ok(vec![]) }
-        fn today(&self) -> Result<Today, ClientError> { Ok(Today::default()) }
         fn memory(&self) -> Result<Vec<MemoryPage>, ClientError> { Ok(vec![]) }
         fn meetings(&self) -> Result<Vec<Meeting>, ClientError> { Ok(vec![]) }
         fn dismiss_alert(&self, _: &str) -> Result<(), ClientError> { Ok(()) }

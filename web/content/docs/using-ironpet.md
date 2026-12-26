@@ -101,7 +101,6 @@ The sidebar keeps everything tidy in one place:
 - **Timeline.** A written journal of what you did each day, with a day picker and a Summarise menu. Agents read it with the `journal_get` tool. See [Journal](/docs/journal/).
 - **Memory** (brain icon) — editable pages about you, your projects and the people you work with. See [Memory](/docs/memory/).
 - **Automations & Actions** — break reminders, recurring checks, morning briefs and background watchers. See [Automations](/docs/automations/).
-- **Today** — appears when your morning brief or evening recap is on.
 - **Custom dashboards** — any mini app you asked your pet to build appears as its own row in the sidebar. See [Dashboards](/docs/dashboards/).
 - **Agents & Alerts** — watched coding-agent sessions plus GitHub/Sentry alerts (hide these anytime if you don't use coding agents). See [Agents](/docs/agents/) and [Alerts](/docs/alerts/).
 - **Notifications & Screen** — recent pet bubbles and opt-in screen captures.
