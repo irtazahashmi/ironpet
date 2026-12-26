@@ -1,0 +1,24 @@
+{
+  "name": "idle-all-on",
+  "description": "Screen capture, wake word, desktop control and the built-in GitHub alerts automation on, as on the reporting MacBook.",
+  "config": {
+    "screenCapture": {
+      "enabled": true
+    },
+    "voice": {
+      "enabled": true,
+      "provider": "onDevice"
+    },
+    "voiceMode": {
+      "wakeWord": true
+    },
+    "desktopControl": {
+      "enabled": true,
+      "wakeWord": true
+    }
+  },
+  "automations": {
+    "builtIn": true,
+    "withHistory": 0
+  }
+}

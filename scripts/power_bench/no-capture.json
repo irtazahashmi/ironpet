@@ -1,0 +1,24 @@
+{
+  "name": "no-capture",
+  "description": "idle-all-on with screen capture off.",
+  "config": {
+    "screenCapture": {
+      "enabled": false
+    },
+    "voice": {
+      "enabled": true,
+      "provider": "onDevice"
+    },
+    "voiceMode": {
+      "wakeWord": true
+    },
+    "desktopControl": {
+      "enabled": true,
+      "wakeWord": true
+    }
+  },
+  "automations": {
+    "builtIn": true,
+    "withHistory": 0
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "name": "no-desktop-control",
+  "description": "idle-all-on with desktop control off.",
+  "config": {
+    "screenCapture": {
+      "enabled": true
+    },
+    "voice": {
+      "enabled": true,
+      "provider": "onDevice"
+    },
+    "voiceMode": {
+      "wakeWord": true
+    },
+    "desktopControl": {
+      "enabled": false,
+      "wakeWord": true
+    }
+  },
+  "automations": {
+    "builtIn": true,
+    "withHistory": 0
+  }
+}

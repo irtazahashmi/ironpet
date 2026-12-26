@@ -1,0 +1,24 @@
+{
+  "name": "no-automations",
+  "description": "idle-all-on with no automations.",
+  "config": {
+    "screenCapture": {
+      "enabled": true
+    },
+    "voice": {
+      "enabled": true,
+      "provider": "onDevice"
+    },
+    "voiceMode": {
+      "wakeWord": true
+    },
+    "desktopControl": {
+      "enabled": true,
+      "wakeWord": true
+    }
+  },
+  "automations": {
+    "builtIn": false,
+    "withHistory": 0
+  }
+}
