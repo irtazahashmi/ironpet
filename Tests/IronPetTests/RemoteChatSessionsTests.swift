@@ -224,4 +224,22 @@ final class RemoteChatSessionsTests: XCTestCase {
         XCTAssertEqual(ChatOrigin.paired(device: "d", kind: "mac", name: "Mini").client, ChatOrigin.macClient)
         XCTAssertEqual(ChatOrigin.paired(device: "d", kind: "phone", name: "Phone").client, ChatOrigin.iosClient)
     }
+
+    /// A message from the desktop app is the `ios` client with sender kind `windows`: it shows the device name and a computer.
+    func testTheBadgeForADesktopAppMessageNamesTheComputer() {
+        let origin = ChatOrigin.paired(device: "d", kind: "windows", name: "OFFICE-PC")
+        XCTAssertEqual(origin.client, ChatOrigin.iosClient)
+        let badge = ChatOrigin.badge(for: origin.client, sender: origin.sender)
+        XCTAssertEqual(badge?.label, "OFFICE-PC")
+        XCTAssertEqual(badge?.help, "Sent from OFFICE-PC")
+        XCTAssertEqual(badge?.symbol, SharedSymbols.sourceComputer)
+        // A message saved before the fix has the same origin and sender, so it reads the same.
+        XCTAssertEqual(ChatOrigin.badge(for: "ios", sender: ChatSender(device: "d", kind: "windows", name: "PC"))?.symbol, "desktopcomputer")
+    }
+
+    func testThePhoneAndMacBadgesKeepTheirSymbols() {
+        XCTAssertEqual(ChatOrigin.badge(for: "ios")?.symbol, SharedSymbols.sourceIPhone)
+        XCTAssertEqual(ChatOrigin.badge(for: "ios", sender: ChatSender(device: "d", kind: "phone", name: "Ana's iPhone"))?.symbol, SharedSymbols.sourceIPhone)
+        XCTAssertEqual(ChatOrigin.badge(for: "mac", sender: ChatSender(device: "d", kind: "mac", name: "MacBook Pro"))?.symbol, SharedSymbols.sourceMac)
+    }
 }

@@ -1,4 +1,5 @@
 import Foundation
+import enum IronPetKit.SharedSymbols
 import struct IronPetKit.SyncedImage
 
 /// Who sent a chat message when it was not typed on the Mac. The chat tells the sender how its turn goes (`ChatAPI.onTurn`),
@@ -28,7 +29,7 @@ package struct ChatOrigin: Codable, Equatable, Hashable {
     package static let jobClient = "job"
     /// Something the user said in voice mode on the Mac.
     package static let voiceClient = "voice"
-    /// Something the user sent from the iPhone app.
+    /// Something the user sent from the iPhone app or the desktop app.
     package static let iosClient = "ios"
     /// Something the user sent from another Mac paired with this one (sync step 4).
     package static let macClient = "mac"
@@ -37,15 +38,20 @@ package struct ChatOrigin: Codable, Equatable, Hashable {
     /// A prompt a button on a dashboard sent. `ref` is the dashboard's id.
     package static let dashboardClient = "dashboard"
 
-    /// The badge under a message that came from the iPhone or another Mac. Nil for any other client. `sender` names the device.
-    package static func badge(for client: String?, sender: ChatSender? = nil) -> (label: String, help: String)? {
+    /// The badge under a message that came from the iPhone, the desktop app or another Mac. Nil for any other client. `sender` names
+    /// the device. A desktop app message has client `ios` and sender kind `windows`, so it shows the device name and a computer symbol.
+    package static func badge(for client: String?, sender: ChatSender? = nil) -> (label: String, help: String, symbol: String)? {
         switch client {
         case iosClient:
+            if let sender, sender.kind == ChatSender.windows {
+                let name = sender.name.isEmpty ? "Computer" : sender.name
+                return (name, "Sent from \(sender.name.isEmpty ? "a computer" : sender.name)", SharedSymbols.sourceComputer)
+            }
             let name = sender?.name ?? "iPhone"
-            return ("iPhone", "Sent from \(name)")
+            return ("iPhone", "Sent from \(name)", SharedSymbols.sourceIPhone)
         case macClient:
             let name = sender?.name ?? "another Mac"
-            return (sender?.name ?? "Mac", "Sent from \(name)")
+            return (sender?.name ?? "Mac", "Sent from \(name)", SharedSymbols.sourceMac)
         default:
             return nil
         }
@@ -68,8 +74,8 @@ package struct ChatOrigin: Codable, Equatable, Hashable {
         hasher.combine(device)
     }
 
-    /// A message from a paired device: `ios` for a phone, `mac` for another Mac, with the device's kind (`phone` or `mac`, as
-    /// `SyncPeerKind`) and name stamped on it.
+    /// A message from a paired device: `mac` for another Mac, `ios` for every other kind (`phone`, `windows`), with the device's
+    /// kind (as `SyncPeerKind`) and name stamped on it.
     package static func paired(device: String, kind: String, name: String) -> ChatOrigin {
         ChatOrigin(client: kind == ChatSender.mac ? macClient : iosClient, ref: device, device: device,
                    sender: ChatSender(device: device, kind: kind, name: name))
@@ -77,7 +83,7 @@ package struct ChatOrigin: Codable, Equatable, Hashable {
 }
 
 /// The paired device a user message came from, as the Mac that ran the turn knew it: the id of its token on that Mac, its kind
-/// (`phone` or `mac`) and its name. It is saved with the message, so it syncs with the session and every device shows the same sender.
+/// (`phone`, `mac` or `windows`) and its name. It is saved with the message, so it syncs with the session and every device shows the same sender.
 package struct ChatSender: Codable, Equatable, Hashable, Sendable {
     package init(device: String, kind: String, name: String) {
         self.device = device
@@ -87,6 +93,7 @@ package struct ChatSender: Codable, Equatable, Hashable, Sendable {
 
     package static let phone = "phone"
     package static let mac = "mac"
+    package static let windows = "windows"
 
     package var device: String
     package var kind: String

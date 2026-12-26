@@ -148,7 +148,7 @@ final class Announcer {
         } else {
             body = "This device asked to pair with the remote API. Only allow it if you just scanned the pairing code yourself."
         }
-        return BubbleDraft(id: remotePairingID(request.id), symbol: mac ? "laptopcomputer" : SharedSymbols.sourceIPhone, tint: .blue,
+        return BubbleDraft(id: remotePairingID(request.id), symbol: request.kind == .windows ? SharedSymbols.sourceComputer : mac ? "laptopcomputer" : SharedSymbols.sourceIPhone, tint: .blue,
                title: "Allow \(request.deviceName) to connect to \(machine)?", body: body,
                actions: [.init("allow", "Allow", style: .primary, run: allow), .init("deny", "Deny", style: .destructive, run: deny)],
                expires: request.created.addingTimeInterval(lifetime), macOnly: true)

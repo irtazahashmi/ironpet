@@ -310,13 +310,18 @@ struct OriginBadge {
     let symbol: String
     let label: String
 
-    init?(origin: String?) {
+    init?(origin: String?, sender: RemoteChatSender? = nil) {
         switch origin {
         case "telegram": self.init(symbol: SharedSymbols.sourceTelegram, label: "Telegram")
         case "automation": self.init(symbol: SharedSymbols.sourceAutomation, label: "Automation")
         case "job": self.init(symbol: SharedSymbols.sourceJob, label: "Background job")
         case "voice": self.init(symbol: SharedSymbols.sourceVoice, label: "Voice")
-        case "ios": self.init(symbol: SharedSymbols.sourceIPhone, label: "iPhone")
+        case "ios":
+            if let sender, sender.kind == SyncPeerKind.windows.rawValue {
+                self.init(symbol: SharedSymbols.sourceComputer, label: sender.name.isEmpty ? "Computer" : sender.name)
+            } else {
+                self.init(symbol: SharedSymbols.sourceIPhone, label: "iPhone")
+            }
         default: return nil
         }
     }
@@ -454,7 +459,7 @@ struct UserBubble: View {
                 .accessibilityIdentifier("collapse-toggle-\(item.id)")
             }
             HStack(spacing: 4) {
-                if let badge = OriginBadge(origin: item.origin) {
+                if let badge = OriginBadge(origin: item.origin, sender: item.sender) {
                     Image(systemName: badge.symbol).font(.system(size: 9 * scale))
                     Text(badge.label).font(.system(size: 10 * scale))
                 }
