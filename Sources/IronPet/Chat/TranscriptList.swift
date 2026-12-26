@@ -35,7 +35,10 @@ final class TranscriptController {
     /// Scrolls the row into place and keeps it there while the rows around it are measured. A row that is not in the
     /// table yet is scrolled to as soon as an update brings it, for up to two seconds.
     func scroll(to id: AnyHashable, anchor: TranscriptAnchor) {
-        guard let coordinator else { return }
+        guard let coordinator else {
+            pending = (id, anchor, Date().addingTimeInterval(2))
+            return
+        }
         if !coordinator.scroll(to: id, anchor: anchor) {
             pending = (id, anchor, Date().addingTimeInterval(2))
         } else {

@@ -3,7 +3,8 @@ import IronPetCore
 
 /// The pets of the agents other than agent 1, one for each enabled agent whose process the supervisor runs. Agent 1's pet is the one the
 /// app always had. This follows the agent registry and the chats the supervisor started: an agent that is enabled and running gets a pet
-/// and a chat window, and one that is disabled or deleted loses both. Its threads stay on disk.
+/// on screen and a row in agent 1's window, and one that is disabled or deleted loses both. No pet has a window of its own. Its
+/// threads stay on disk.
 @MainActor
 final class AgentPets {
     struct Pet {
@@ -105,14 +106,8 @@ final class AgentPets {
 
     private func remove(_ id: String) {
         guard let pet = pets.removeValue(forKey: id) else { return }
-        pet.controller.closeWindow()
         pet.controller.panel.orderOut(nil)
         pet.session.isVisible = false
-    }
-
-    /// Opens an agent's chat window next to its pet. Agent 1's is the app's own, which the caller opens.
-    func open(_ agentID: String) {
-        pets[agentID]?.controller.handleClick()
     }
 
     /// The pet's mood follows its chat, so a pet that waits for an answer shows it.

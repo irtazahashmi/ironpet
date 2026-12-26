@@ -72,7 +72,7 @@ Chats are saved in `~/.ironpet/threads` and can be reopened from **Previous chat
 
 When this Mac is paired with other Macs or phones (see [Several devices](/docs/iphone/#several-devices)), every chat on any of them syncs to every device. Each chat belongs to the device that runs it, and only that device's agent answers in it.
 
-- **Where they show.** **Previous chats** in agent 1's chat window lists this Mac's chats and the chats synced from the other devices, newest first. The windows of other agents list only their own.
+- **Where they show.** **Previous chats** in agent 1's chat window lists this Mac's chats and the chats synced from the other devices, newest first. The chat of another pet, picked in the sidebar, lists only its own.
 - **The device label.** The chat that is open on each device right now shows that device's icon and name on the right of its row. The header of an open chat from another device names that device. A device that is not paired with this Mac, such as a phone paired only with your other Mac, is labelled with the name it gave itself, once its chats have come through.
 - **Chatting in another Mac's chat.** While the Mac that runs the chat is paired with this one and reachable (it synced in the last 2 minutes), you type as usual. The message goes to that Mac, which opens the chat and has its agent answer there, and the reply streams into your window. On both Macs the message is marked with this Mac's name. If that Mac is in the middle of a turn, your message waits and goes as soon as the turn ends. **Stop** stops the turn on that Mac. You can't attach files there.
 - **Read-only chats.** A note above the input says why you can't send, and **New chat** starts a chat on this Mac:

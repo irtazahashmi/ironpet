@@ -112,26 +112,20 @@ final class ChatViewModel: ObservableObject {
     @Published var agentName: String?
     /// The sprite the window's avatars use. Nil in agent 1's window.
     @Published var avatar: AvatarSprite?
-    /// The agents a user can switch between, as the registry has them now. The window reads it each time it draws the menu.
-    var agentRecords: () -> [AgentRecord] = { [] }
-    /// The user picked another agent in the switcher: open that agent's chat.
-    var onPickAgent: (String) -> Void = { _ in }
-
-    var switcher: AgentSwitcher { AgentSwitcher(records: agentRecords(), current: api.agentID) }
-
-    func pickAgent(_ id: String) {
-        guard let target = switcher.target(picking: id) else { return }
-        onPickAgent(target)
-    }
+    /// The message at the top of the transcript when the chat left the screen, or nil when it followed the end. The chat comes
+    /// back to it, so switching to another pet and back keeps the reader's place.
+    var savedTopRow: UUID?
+    /// Whether more than one pet is on, so a heading names the agent that asks. Set by the app from the registry.
+    var severalPets: () -> Bool = { false }
 
     /// An approval's title, with the name of the agent that asks when there is more than one agent to tell apart.
     func approvalHeading(_ approval: ChatApprovalInfo) -> String {
-        Self.heading(approval.title, agent: approval.agentName, showsAgent: switcher.isVisible || api.agentID != AgentOwner.defaultID)
+        Self.heading(approval.title, agent: approval.agentName, showsAgent: severalPets() || api.agentID != AgentOwner.defaultID)
     }
 
     func formHeading(_ form: ChatFormInfo) -> String {
         Self.heading(form.form.message.isEmpty ? "The agent has a question" : form.form.message, agent: form.agentName,
-                     showsAgent: switcher.isVisible || api.agentID != AgentOwner.defaultID)
+                     showsAgent: severalPets() || api.agentID != AgentOwner.defaultID)
     }
 
     nonisolated static func heading(_ title: String, agent: String?, showsAgent: Bool) -> String {

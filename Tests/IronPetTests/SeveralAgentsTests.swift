@@ -348,23 +348,22 @@ final class SeveralAgentsTests: XCTestCase {
         XCTAssertEqual(ChatViewModel.heading("Run tests", agent: nil, showsAgent: true), "Run tests")
     }
 
-    // MARK: S5, the window's switcher and the pets
+    // MARK: S5, the window's rows and the pets
 
-    func testTheSwitcherInAChatWindowListsEnabledAgentsAndOpensTheOneThatIsPicked() async throws {
-        let model = ChatViewModel(api: api.chat, voiceAPI: api.voice, events: events, persists: false)
-        model.agentRecords = { [registry] in registry!.list() }
-        var opened: [String] = []
-        model.onPickAgent = { opened.append($0) }
-        XCTAssertTrue(model.switcher.isVisible)
-        XCTAssertEqual(model.switcher.choices.map(\.name), ["Ghost", "Bunny"])
-        model.pickAgent(agentB.id)
-        model.pickAgent(AgentOwner.defaultID)
-        XCTAssertEqual(opened, [agentB.id], "picking the agent already shown does nothing")
+    func testTheWindowListsARowForEachEnabledAgentInPlaceOfChat() async throws {
+        let ghost = WindowPet(agentID: AgentOwner.defaultID, name: nil, avatar: nil,
+                              model: ChatViewModel(api: api.chat, voiceAPI: api.voice, events: events, persists: false), mood: nil)
+        let bunny = WindowPet(agentID: agentB.id, name: "Bunny", avatar: AvatarSprite(path: "/tmp/bunny.png"),
+                              model: ChatViewModel(api: try api.chat(for: agentB.id), voiceAPI: api.voice, events: events, persists: false), mood: nil)
+        let slots = AgentPetSet.slots(for: registry.list())
+        XCTAssertEqual(slots.map(\.agentID), [ghost.agentID, bunny.agentID])
+        let rows = SidebarRow.rows(sections: [.chat, .inbox], dashboards: [], pets: [ghost, bunny], petName: "Ghost") { _ in 0 }
+        XCTAssertEqual(rows.map(\.title), ["Ghost", "Bunny", "Inbox"])
 
         try registry.update(agentB.id, AgentRecordPatch(enabled: false))
-        XCTAssertFalse(model.switcher.isVisible, "with one agent left there is nothing to switch")
-        model.pickAgent(agentB.id)
-        XCTAssertEqual(opened, [agentB.id])
+        XCTAssertFalse(AgentPetSet.hasSeveral(registry.list()), "with one agent left the sidebar has its Chat row again")
+        let single = SidebarRow.rows(sections: [.chat, .inbox], dashboards: [], pets: [ghost], petName: "Ghost") { _ in 0 }
+        XCTAssertEqual(single.map(\.id), ["chat", "inbox"])
     }
 
     func testAChatWindowOnlyFollowsItsOwnAgentsEvents() async throws {

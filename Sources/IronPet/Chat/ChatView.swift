@@ -142,30 +142,7 @@ struct ChatView: View {
                     .help(device.notice ?? "This chat runs on \(device.label.name). Messages go there, and its agent answers.")
                     .accessibilityIdentifier("chat-device")
             }
-            agentSwitcher
             settingsButton
-        }
-    }
-
-    /// With more than one agent on, a menu lists them and opens the chosen agent's chat in its own window. This window keeps showing
-    /// the agent it was opened for.
-    @ViewBuilder private var agentSwitcher: some View {
-        let switcher = session.switcher
-        if switcher.isVisible {
-            Menu {
-                ForEach(switcher.choices) { choice in
-                    Button { session.pickAgent(choice.id) } label: {
-                        if choice.isCurrent { Label(choice.name, systemImage: SharedSymbols.allow) } else { Text(choice.name) }
-                    }
-                }
-            } label: {
-                Image(systemName: "person.2.fill").font(.system(size: 12))
-            }
-            .menuStyle(.borderlessButton)
-            .menuIndicator(.hidden)
-            .fixedSize()
-            .help("Switch agent")
-            .accessibilityIdentifier("agent-switcher")
         }
     }
 
@@ -378,12 +355,27 @@ struct ChatView: View {
         .onAppear {
             lastItemID = session.items.last?.id
             lastContentKey = "\(session.items.count)-\(session.approvals.count)-\(session.forms.count)-\(lastAssistantLength)"
-            scrollToEnd()
+            // Back from another pet's chat: the row the reader had at the top comes back to the top.
+            if let row = session.savedTopRow, session.items.contains(where: { $0.id == row }) {
+                // After the table's first layout, which reports the end of a fresh list and would pin the reader again.
+                // The rows above it are measured as they come near, which moves it, so it is put back a few times.
+                for delay in [0.15, 0.5, 1.0, 1.6] {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + delay) {
+                        guard transcriptController.topRowID != AnyHashable(row) else { return }
+                        follow.leftTheEnd()
+                        scrollActivity.noteProgrammaticScroll()
+                        transcriptController.scroll(to: AnyHashable(row), anchor: .top)
+                    }
+                }
+            } else {
+                scrollToEnd()
+            }
         }
         .onChange(of: findScrollTick) { revealCurrentMatch() }
         .overlay { selectionButton }
         .onAppear(perform: installSelectionMonitor)
         .onDisappear {
+            session.savedTopRow = follow.pinned ? nil : transcriptController.topRowID?.base as? UUID
             if let monitor = selectionMonitor { NSEvent.removeMonitor(monitor); selectionMonitor = nil }
             if let observer = selectionObserver { NotificationCenter.default.removeObserver(observer); selectionObserver = nil }
             hoverTracker.refresh?.cancel()

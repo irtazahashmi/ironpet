@@ -139,6 +139,17 @@ final class ActiveAgentRoutingTests: XCTestCase {
         XCTAssertEqual(hub.activeAgentID, bunnyID)
     }
 
+    /// S8: picking Bunny, by a click, its sidebar row, its menu item or a notification, makes Bunny the active agent, and picking Ghost
+    /// again moves it back.
+    func testPickingAPetByAnyRouteMakesItTheActiveAgent() throws {
+        XCTAssertEqual(hub.activeAgentID, AgentOwner.defaultID)
+        try hub.select(active: bunnyID)
+        XCTAssertEqual(hub.activeAgentID, bunnyID)
+        XCTAssertEqual(AgentPetSet.highlighted(active: hub.activeAgentID, onScreen: [AgentOwner.defaultID, bunnyID]), bunnyID)
+        try hub.select(active: AgentOwner.defaultID)
+        XCTAssertEqual(hub.activeAgentID, AgentOwner.defaultID)
+    }
+
     func testTheHighlightIsOnTheActivePetOnly() {
         let one = PetController(store: SessionStore(), signals: SignalStore())
         let two = PetController(store: SessionStore(), signals: SignalStore(), agentID: bunnyID, sprite: nil, offsetX: 0)

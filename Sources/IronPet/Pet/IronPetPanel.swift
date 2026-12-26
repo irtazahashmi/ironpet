@@ -22,16 +22,18 @@ final class IronPetPanel: NSPanel {
     /// The window was hidden because another app became active, and comes back when ironpet is activated again.
     private(set) var autoHidden = false
     private let model: IronPetWindowModel
-    private let session: ChatViewModel?
+    /// The chat the window shows now: the selected pet's. Paste, find, Esc, file drags and the voice-busy check all follow it.
+    private let sessionProvider: () -> ChatViewModel?
+    private var session: ChatViewModel? { sessionProvider() }
     private var observers: [NSObjectProtocol] = []
     /// Builds the SwiftUI content again after `releaseContent()`.
     private var makeHost: () -> NSViewController = { NSViewController() }
 
-    init<Content: View>(model: IronPetWindowModel, session: ChatViewModel?, frameKey: String = IronPetPanel.defaultFrameKey,
-                        content: Content) {
+    init<Content: View>(model: IronPetWindowModel, session: ChatViewModel?, selectedSession: (() -> ChatViewModel?)? = nil,
+                        frameKey: String = IronPetPanel.defaultFrameKey, content: Content) {
         self.frameKey = frameKey
         self.model = model
-        self.session = session
+        sessionProvider = selectedSession ?? { session }
         // A titled window with a transparent, title-less bar: native resizing from every edge and corner, and the
         // standard close, minimize and zoom buttons over the sidebar.
         super.init(contentRect: CGRect(origin: .zero, size: Self.savedSize),

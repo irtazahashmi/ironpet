@@ -38,7 +38,7 @@ final class PhoneAgentRegistrationTests: XCTestCase {
         try registry.registerDevice("dev_1", name: "Ghost on iPhone", provider: "anthropic", model: nil)
         XCTAssertEqual(registry.enabledAgents().map(\.id), [AgentRegistry.chatAgentID])
         XCTAssertEqual(AgentPetSet.slots(for: registry.list()).map(\.agentID), [AgentRegistry.chatAgentID])
-        XCTAssertFalse(AgentSwitcher(records: registry.list(), current: AgentRegistry.chatAgentID).isVisible)
+        XCTAssertFalse(AgentPetSet.hasSeveral(registry.list()))
         let launcher = FakeLauncher()
         let supervisor = AgentSupervisor(registry: registry, launcher: launcher)
         supervisor.reconcile()

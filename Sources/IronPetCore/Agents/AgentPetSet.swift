@@ -38,26 +38,31 @@ package enum AgentPetSet {
     }
 }
 
-/// The agent switcher in a chat window: the enabled agents, which one this window shows, and where choosing another goes.
-package struct AgentSwitcher: Equatable, Sendable {
-    package struct Choice: Equatable, Sendable, Identifiable {
-        package var id: String
-        package var name: String
-        package var isCurrent: Bool
+extension AgentPetSet {
+    /// Whether more than one pet is on. Chat headings then name the agent that asks, and the window lists a row for each pet.
+    package static func hasSeveral(_ records: [AgentRecord]) -> Bool { slots(for: records).count > 1 }
+
+    /// The agent whose chat the window shows after the pets changed: `current` while its pet is still on, otherwise agent 1,
+    /// which cannot be turned off.
+    package static func selection(current: String, among agentIDs: [String]) -> String {
+        agentIDs.contains(current) ? current : AgentOwner.defaultID
     }
+}
 
-    package let choices: [Choice]
+/// What a pet's row in the sidebar says about its chat: the working dots, the attention dot, or nothing.
+package enum PetRowState: Equatable, Sendable {
+    case none, working, attention
 
-    package init(records: [AgentRecord], current: String) {
-        choices = records.filter { $0.enabled && $0.runsHere }.sorted { $0.number < $1.number }.map { Choice(id: $0.id, name: $0.name, isCurrent: $0.id == current) }
-    }
-
-    /// The switcher only shows when there is more than one agent to switch between.
-    package var isVisible: Bool { choices.count > 1 }
-
-    /// The agent whose chat opens when the user picks `id`. Nil when it is the chat already shown, or not an enabled agent.
-    package func target(picking id: String) -> String? {
-        guard let choice = choices.first(where: { $0.id == id }), !choice.isCurrent else { return nil }
-        return choice.id
+    /// `mood` is the pet's chat mood. `selectedAndVisible` is true while that chat is the one on screen, which needs no dot.
+    package init(mood: PetMood?, selectedAndVisible: Bool) {
+        guard !selectedAndVisible, let mood else {
+            self = .none
+            return
+        }
+        switch mood {
+        case .working: self = .working
+        case .done, .needsInput, .failed: self = .attention
+        default: self = .none
+        }
     }
 }

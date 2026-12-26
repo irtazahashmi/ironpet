@@ -316,7 +316,7 @@ final class AgentRegistryLifecycleTests: XCTestCase {
     }
 }
 
-/// The pet set and the agent switcher: S3 and S5 as plain values.
+/// The pet set and the sidebar rows: S3 and S5 as plain values.
 final class AgentPetSetTests: XCTestCase {
     private func agent(_ id: String, _ number: Int, _ name: String, enabled: Bool = true, pet: String? = nil) -> AgentRecord {
         AgentRecord(id: id, number: number, name: name, pet: pet, agentCli: "cursor", enabled: enabled)
@@ -347,17 +347,28 @@ final class AgentPetSetTests: XCTestCase {
         XCTAssertNil(AgentPetSet.chatTarget(clicked: "gone", in: slots))
     }
 
-    func testTheSwitcherListsEnabledAgentsAndRoutesAPick() {
-        let switcher = AgentSwitcher(records: [agent("a", 1, "Ghost"), agent("b", 2, "Bunny"), agent("c", 3, "Cat", enabled: false)], current: "a")
-        XCTAssertTrue(switcher.isVisible)
-        XCTAssertEqual(switcher.choices.map(\.name), ["Ghost", "Bunny"])
-        XCTAssertEqual(switcher.choices.map(\.isCurrent), [true, false])
-        XCTAssertEqual(switcher.target(picking: "b"), "b")
-        XCTAssertNil(switcher.target(picking: "a"), "the chat already shown")
-        XCTAssertNil(switcher.target(picking: "c"), "a disabled agent has no chat to open")
+    func testSeveralPetsAreOnOnlyWithMoreThanOneEnabledAgent() {
+        XCTAssertTrue(AgentPetSet.hasSeveral([agent("a", 1, "Ghost"), agent("b", 2, "Bunny"), agent("c", 3, "Cat", enabled: false)]))
+        XCTAssertFalse(AgentPetSet.hasSeveral([agent("a", 1, "Ghost"), agent("c", 3, "Cat", enabled: false)]))
+        XCTAssertFalse(AgentPetSet.hasSeveral([agent("a", 1, "Ghost")]))
     }
 
-    func testWithOneAgentThereIsNoSwitcher() {
-        XCTAssertFalse(AgentSwitcher(records: [agent("a", 1, "Ghost")], current: "a").isVisible)
+    /// S10: the window keeps the selected pet while it is on and falls back to agent 1 when it is not.
+    func testTheSelectionFallsBackToAgentOneWhenItsPetIsGone() {
+        XCTAssertEqual(AgentPetSet.selection(current: "b", among: [AgentOwner.defaultID, "b"]), "b")
+        XCTAssertEqual(AgentPetSet.selection(current: "b", among: [AgentOwner.defaultID]), AgentOwner.defaultID)
+    }
+
+    /// S6 and S7: working shows the dots, a finished turn, a question or a failure shows the dot, and the chat on screen shows neither.
+    func testARowShowsDotsWhileWorkingAndADotWhenItNeedsYou() {
+        XCTAssertEqual(PetRowState(mood: .working, selectedAndVisible: false), .working)
+        for mood in [PetMood.done, .needsInput, .failed] {
+            XCTAssertEqual(PetRowState(mood: mood, selectedAndVisible: false), .attention, "\(mood)")
+            XCTAssertEqual(PetRowState(mood: mood, selectedAndVisible: true), .none, "\(mood) on the chat on screen")
+        }
+        XCTAssertEqual(PetRowState(mood: .working, selectedAndVisible: true), .none)
+        for mood in [PetMood.idle, .sleeping, .listening, nil] {
+            XCTAssertEqual(PetRowState(mood: mood, selectedAndVisible: false), .none)
+        }
     }
 }

@@ -450,8 +450,8 @@ An approval or a question names who is asking: `ChatApprovalInfo` and `ChatFormI
 that raised them. The Mac shows the name on the card and in the bubble. A request from a job or an automation has neither, since it belongs to no chat.
 The phone's chat JSON carries them as `agent_id` and `agent_name` on each entry of `approvals` and `forms`, and leaves them out when they are unset.
 
-The hotkeys, dictation and speech stay with agent 1 until agents own devices. Each pet has its own chat window, and a menu in that window's header
-opens another agent's.
+The hotkeys, dictation and speech stay with agent 1 until agents own devices. Each pet is a row in the one main window's sidebar, in place of the Chat row,
+and picking a row shows that pet's chat in the same window.
 
 ### Agent owners
 
