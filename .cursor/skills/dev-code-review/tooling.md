@@ -17,6 +17,7 @@ Everything that builds, installs, tests, or packages the app. These files run on
 | `scripts/uninstall.sh` | Removes hooks (through the binary's `--uninstall`), login item, app, Keychain items, preferences; asks before `~/.ironpet` and the identity | Hand |
 | `scripts/make_signing_identity.sh` | The local self-signed `ironpet-dev` identity | Hand |
 | `scripts/check_adapters.sh` | Starts each bundled adapter with stubbed CLIs and checks it answers `initialize` | Hand |
+| `scripts/power_bench.py`, `scripts/power_bench/*.json` | Idle CPU, wakeups, energy and sleep assertions of `build/IronPet.app` per feature profile; the JSON files are the profiles, loaded by `PowerBenchProfileTests` | Hand |
 | `scripts/e2e.py` | End-to-end scenarios against the installed app in `--test-mode` | Hand |
 | `scripts/gen_agent_catalog.py` | Writes `Sources/IronPetCore/Chat/ACP/AgentCatalogData.swift` from the ACP registry | Hand |
 | `scripts/screenshots.sh` | Renders the README screenshots from sample data (`--render-previews`) | Hand |
@@ -53,7 +54,7 @@ From the repo root:
 
 ```bash
 for script in scripts/*.sh; do bash -n "$script"; done
-python3 -m py_compile scripts/e2e.py scripts/gen_agent_catalog.py scripts/ios_revoke_certificates.py
+python3 -m py_compile scripts/e2e.py scripts/gen_agent_catalog.py scripts/ios_revoke_certificates.py scripts/power_bench.py
 ./scripts/bundle.sh                              # when sidecar/, tools/, Resources/ or bundle.sh changed
 ./scripts/check_adapters.sh build/IronPet.app    # when the adapters or bundle.sh changed
 ```
@@ -65,7 +66,7 @@ Summary rows for the **Tooling** table:
 | Check | Result |
 |---|---|
 | Shell syntax | `bash -n` on every script |
-| Python compile | `py_compile` on `e2e.py`, `gen_agent_catalog.py`, `ios_revoke_certificates.py` |
+| Python compile | `py_compile` on `e2e.py`, `gen_agent_catalog.py`, `ios_revoke_certificates.py`, `power_bench.py` |
 | App bundle | `bundle.sh`, spritesheet present, `codesign --verify`, or `N/A — <reason>` |
 | Adapters | `check_adapters.sh`; pins and lockfile in step |
 | Downloads pinned and verified | or `N/A` |

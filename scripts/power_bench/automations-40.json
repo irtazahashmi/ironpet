@@ -1,0 +1,24 @@
+{
+  "name": "automations-40",
+  "description": "idle-all-on plus 40 automations that each ran once, so each has run history.",
+  "config": {
+    "screenCapture": {
+      "enabled": true
+    },
+    "voice": {
+      "enabled": true,
+      "provider": "onDevice"
+    },
+    "voiceMode": {
+      "wakeWord": true
+    },
+    "desktopControl": {
+      "enabled": true,
+      "wakeWord": true
+    }
+  },
+  "automations": {
+    "builtIn": true,
+    "withHistory": 40
+  }
+}

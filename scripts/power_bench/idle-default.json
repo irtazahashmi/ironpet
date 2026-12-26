@@ -1,0 +1,9 @@
+{
+  "name": "idle-default",
+  "description": "A fresh config with defaults only.",
+  "config": {},
+  "automations": {
+    "builtIn": false,
+    "withHistory": 0
+  }
+}
