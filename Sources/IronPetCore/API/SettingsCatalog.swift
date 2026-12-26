@@ -93,7 +93,7 @@ package enum SettingsCatalog {
         "screenCapture": "Accessibility screen capture, OCR fallback, retention, and excluded apps.",
         "review": "Weekly time review schedule and project classification rules.",
         "desktopControl": "Desktop control switch and desktop agent model, companion, limits, interrupts, and end pause.",
-        "memory": "Ghost's entity memory learning switches, recall budgets, and claim limits.",
+        "memory": "The pet's entity memory learning switches, recall budgets, and claim limits.",
         "replyDraft": "Reply draft agent, model, and user display names in chat apps.",
         "journal": "Hourly/daily activity journal switch and retention.",
         "remote": "Remote API server for paired phones and Macs.",
@@ -117,7 +117,7 @@ package enum SettingsCatalog {
         "onboardingDone": Meta(description: "Whether first-run onboarding has been completed."),
 
         // Pet
-        "pet.name": Meta(description: "The pet's display name (e.g. \"Ghost\"). Must not be empty."),
+        "pet.name": Meta(description: "The pet's display name. Must not be empty."),
         "pet.sprite": Meta(description: "Optional path to a custom sprite sheet image.", type: "string", nullable: true),
         "pet.origin": Meta(description: "Saved screen origin {x, y} of the default pet window.", type: "object", nullable: true),
         "pet.agentOrigins": Meta(description: "Saved screen origins of additional agent pets, keyed by agent id."),

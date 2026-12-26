@@ -588,7 +588,7 @@ package final class MemoryReflector {
     private func ask(_ name: String, candidates: [String]) {
         let list = candidates.joined(separator: " or ")
         post(Signal(id: "memory-ambiguous:" + EntityMatcher.normalize(name), title: "Which \(name)?",
-                    subtitle: "\(list). Ghost did not guess.", url: nil, label: "Memory", symbol: "person.2.fill", mood: .needsInput,
+                    subtitle: "\(list). \(petName()) did not guess.", url: nil, label: "Memory", symbol: "person.2.fill", mood: .needsInput,
                     ask: "Which \(name) did I mean: \(list)? Tell me, so I can note it for the right one."))
     }
 
@@ -1037,6 +1037,6 @@ package final class MemoryReflector {
     /// a three-minute limit. Its turns count as Memory in the Usage tab.
     package static func agentRunner(prompt: String, reader: Reader, spawner: ProcessSpawner) async -> Result<String, RunError> {
         await ReflectionAgent.run(prompt: prompt, reader: reader, spawner: spawner, scratch: "memory", feature: .memory,
-                                  refusal: "Ghost's memory pass only answers", settings: "Memory", timeout: timeout)
+                                  refusal: "\(PetName.current)'s memory pass only answers", settings: "Memory", timeout: timeout)
     }
 }

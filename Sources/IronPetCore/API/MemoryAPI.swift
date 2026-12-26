@@ -27,7 +27,7 @@ package final class MemoryAPI {
     /// that called.
     package func callTool(_ name: String, _ args: [String: Any], caller: String? = nil, agent: AgentID = .default) -> Result<Any, MemoryMCP.Failure> {
         guard let services = services() else {
-            return .failure(MemoryMCP.Failure(message: "Ghost's memory is not available right now"))
+            return .failure(MemoryMCP.Failure(message: PetName.memoryUnavailable))
         }
         return MemoryMCP.call(name, args, services: services, caller: caller, agent: agent)
     }

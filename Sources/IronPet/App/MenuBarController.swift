@@ -65,12 +65,18 @@ enum MenuBarIcon {
 @MainActor
 final class MenuBarController: NSObject {
     private var statusItem: NSStatusItem?
-    private var currentState = MenuBarState(petName: "Ghost", activity: .idle, attentionCount: 0)
+    private(set) var currentState: MenuBarState
     private var currentSprite: String?
     /// Cached template images for `currentSprite`: plain (`false`) and with status dot (`true`), avoiding disk I/O on mood changes.
     private var cachedSpriteKey: String??
     private var cachedIcons: [Bool: NSImage] = [:]
     private var appliedState: MenuBarState?
+
+    /// `petName` defaults to the main pet's name from the config (read here, so the store loads first), so a renamed pet never shows the default before its first update.
+    init(petName: String? = nil) {
+        currentState = MenuBarState(petName: petName ?? ConfigStore.shared.config.pet.name, activity: .idle, attentionCount: 0)
+        super.init()
+    }
 
     var onLeftClick: (() -> Void)?
     var makeMenu: (() -> NSMenu)?

@@ -26,12 +26,12 @@ package enum RecordReaders {
                 }
             },
             .page: { key in
-                guard let memory = memory() else { return .failure(RecordError(message: "Ghost's memory is not available right now")) }
+                guard let memory = memory() else { return .failure(RecordError(message: PetName.memoryUnavailable)) }
                 guard let page = memory.pageRecord(ref: key) else { return .failure(RecordError(message: "no memory page with id \(key)")) }
                 return .success(page)
             },
             .claim: { key in
-                guard let memory = memory() else { return .failure(RecordError(message: "Ghost's memory is not available right now")) }
+                guard let memory = memory() else { return .failure(RecordError(message: PetName.memoryUnavailable)) }
                 guard let claim = memory.claimRecord(ref: key) else {
                     return .failure(RecordError(message: "no memory claim with id \(key); it may have been replaced or forgotten"))
                 }

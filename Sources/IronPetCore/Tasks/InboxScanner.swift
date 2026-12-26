@@ -94,7 +94,7 @@ package final class InboxScanner {
         self.store = store
         self.runner = runner ?? { prompt, reader in
             await ReflectionAgent.run(prompt: prompt, reader: reader, spawner: spawner, scratch: "inbox-scan", feature: .taskScan,
-                                      refusal: "Ghost's inbox scan only answers", settings: "Inbox", timeout: InboxScanner.timeout)
+                                      refusal: "\(PetName.current)'s inbox scan only answers", settings: "Inbox", timeout: InboxScanner.timeout)
         }
     }
 

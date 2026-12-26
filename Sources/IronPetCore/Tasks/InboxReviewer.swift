@@ -101,7 +101,7 @@ package final class InboxReviewer {
         self.reviews = reviews
         self.runner = runner ?? { prompt, reader in
             await ReflectionAgent.run(prompt: prompt, reader: reader, spawner: spawner, scratch: "inbox-review", feature: .inboxReview,
-                                      refusal: "Ghost's inbox review only reads", settings: "Inbox", timeout: InboxReviewer.timeout,
+                                      refusal: "\(PetName.current)'s inbox review only reads", settings: "Inbox", timeout: InboxReviewer.timeout,
                                       decide: { InboxReviewer.decide($0) }, chatTools: true,
                                       mode: InboxReviewer.permissionMode(agent: reader.agent))
         }
@@ -398,10 +398,10 @@ package final class InboxReviewer {
         let mcp = call.mcp
         let tool = mcp?.tool ?? call.toolName ?? call.title
         if mcp?.server == "ironpet" || (mcp == nil && ApprovalRules.ownTaskTools.contains(tool)) {
-            return MCPEndpoint.reviewTools.contains(tool) ? .allow : .deny("Ghost's inbox review may only use ironpet's read-only tools")
+            return MCPEndpoint.reviewTools.contains(tool) ? .allow : .deny("\(PetName.current)'s inbox review may only use ironpet's read-only tools")
         }
         if call.kind == "execute" {
-            return ReviewShellPolicy.allows(call.command) ? .allow : .deny("Ghost's inbox review may only run approved read-only commands")
+            return ReviewShellPolicy.allows(call.command) ? .allow : .deny("\(PetName.current)'s inbox review may only run approved read-only commands")
         }
         return AutomationSession.decision(for: call)
     }

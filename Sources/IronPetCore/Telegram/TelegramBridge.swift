@@ -149,7 +149,7 @@ package final class TelegramBridge: ObservableObject {
          voiceEnabled: (() -> Bool)? = nil,
          transcribe: (@Sendable (Data, String) async throws -> String)? = nil,
          voiceKey: VoiceKey = .unsupported,
-         petName: @escaping () -> String = { "Ghost" },
+         petName: @escaping () -> String = { PetName.current },
          sleep: @escaping (TimeInterval) async throws -> Void = { try await Task.sleep(nanoseconds: UInt64($0 * 1_000_000_000)) },
          now: @escaping () -> Date = Date.init) {
         self.client = client

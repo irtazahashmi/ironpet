@@ -101,6 +101,7 @@ final class NotificationsModel: ObservableObject {
 /// The Notifications section: everything ironpet showed in a bubble, newest first. Clicking one shows its full text and links.
 struct NotificationsSection: View {
     @ObservedObject var model: NotificationsModel
+    @ObservedObject private var pet = SettingsAPI.live
     /// A notification a bubble asked to open. Opened, then cleared.
     @Binding var focus: String?
     @State private var search = ""
@@ -146,7 +147,7 @@ struct NotificationsSection: View {
         let shown = NotificationsModel.filter(model.items, query: search)
         if model.items.isEmpty {
             EmptyState(symbol: "tray", title: model.type == nil && model.source == nil ? "No notifications" : "Nothing matches",
-                       detail: "Every bubble Ghost shows is kept here with its full text and links.")
+                       detail: PetCopy.notificationsEmpty(pet.config.pet.name))
         } else if shown.isEmpty {
             NoMatches()
         } else {

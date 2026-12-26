@@ -282,6 +282,7 @@ final class MemorySectionModel: ObservableObject {
 
 struct MemorySection: View {
     @ObservedObject var model: MemorySectionModel
+    @ObservedObject private var pet = SettingsAPI.live
     let onOpenSource: (MemorySource) -> Void
     let onOpenSettings: () -> Void
 
@@ -404,7 +405,7 @@ struct MemorySection: View {
         VStack(spacing: 8) {
             Image(systemName: SharedSymbolsMemory.symbol).scaledFont(22).foregroundStyle(.tertiary)
             Text("No pages yet").scaledFont(12.5, weight: .medium)
-            Text("Ghost writes a page for each person, project and tool it learns about from your chats and meetings. Pages appear after the first learning pass.")
+            Text(PetCopy.memoryEmpty(pet.config.pet.name))
                 .scaledFont(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 360)
             Button(action: onOpenSettings) { Label("Memory settings", systemImage: "gearshape") }
                 .controlSize(.small)
@@ -432,7 +433,7 @@ struct MemorySection: View {
                     if let hits = model.textHits { textHits(hits) }
                 } else {
                     Text("No \(list.filter.noun) yet").scaledFont(12.5, weight: .medium)
-                    Text("Pages of this type appear once Ghost learns about one.").scaledFont(.caption).foregroundStyle(.secondary)
+                    Text(PetCopy.memoryTypeEmpty(pet.config.pet.name)).scaledFont(.caption).foregroundStyle(.secondary)
                 }
             }
             .padding(24)
@@ -617,6 +618,7 @@ enum MemoryDetailMergeMessage {
 }
 
 private struct MemoryDetailView: View {
+    @ObservedObject private var pet = SettingsAPI.live
     let detail: MemoryDetail
     @ObservedObject var model: MemorySectionModel
     let onOpenSource: (MemorySource) -> Void
@@ -764,7 +766,7 @@ private struct MemoryDetailView: View {
                     if let renameError {
                         Text(renameError).scaledFont(.caption).foregroundStyle(.red)
                     } else if isMe {
-                        Text("Ghost learns your name from your mail accounts and chats. Leave it empty to clear it.")
+                        Text(PetCopy.aboutYouHint(pet.config.pet.name))
                             .scaledFont(.caption).foregroundStyle(.secondary)
                     } else {
                         Text("Keeps \"\(detail.entity.name)\" as an alias and updates mentions in this page's facts.")
@@ -840,7 +842,7 @@ private struct MemoryDetailView: View {
             Button { model.removeFromUser(value) } label: { Image(systemName: "xmark").scaledFont(9, weight: .semibold) }
                 .buttonStyle(.borderless)
                 .foregroundStyle(.secondary)
-                .help("Remove \(value); Ghost will not learn it again")
+                .help(PetCopy.forgetValueHelp(value, pet.config.pet.name))
                 .accessibilityLabel("Remove \(value)")
         }
         .padding(.horizontal, 6).padding(.vertical, 2)

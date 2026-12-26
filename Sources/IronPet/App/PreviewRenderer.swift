@@ -5,7 +5,7 @@ import IronPetKit
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// `--render-previews <dir> [--sprite <sheet.png>] [--background <id>]`: renders the main UI with made-up sample data to PNGs, plus an
+/// `--render-previews <dir> [--sprite <sheet.png>] [--background <id>] [--pet-name <name>]`: renders the main UI with made-up sample data to PNGs, plus an
 /// animated `pet.gif` of Ghost reacting to an agent, for checking the design without clicking through it and for the
 /// README (`scripts/screenshots.sh`).
 /// Nothing here reads your sessions, alerts or chats.
@@ -27,9 +27,12 @@ enum PreviewRenderer {
         let dir = URL(fileURLWithPath: arguments[index + 1])
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let sprite = arguments.firstIndex(of: "--sprite").flatMap { arguments.count > $0 + 1 ? arguments[$0 + 1] : nil }
-        // Default settings (the pet is called Ghost), whatever is in your config.json.
+        // Default settings, whatever is in your config.json. The pet is called Ghost unless `--pet-name` gives another name.
         var config = Config()
         config.pet.sprite = sprite
+        if let name = arguments.firstIndex(of: "--pet-name").flatMap({ arguments.count > $0 + 1 ? arguments[$0 + 1] : nil }) {
+            config.pet.name = name
+        }
         if let id = arguments.firstIndex(of: "--background").flatMap({ arguments.count > $0 + 1 ? arguments[$0 + 1] : nil }) {
             config.chat.background = id
         }

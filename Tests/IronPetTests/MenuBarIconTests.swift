@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import XCTest
 @testable import IronPet
 @testable import IronPetCore
@@ -59,5 +60,65 @@ final class MenuBarIconTests: XCTestCase {
                                       bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return [] }
         context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
         return stride(from: 3, to: buffer.count, by: 4).map { buffer[$0] }
+    }
+}
+
+@MainActor
+final class MenuBarPetNameTests: XCTestCase {
+    func testInitialStateTakesTheNameFromTheConfig() {
+        let saved = ConfigStore.shared.config
+        defer { ConfigStore.shared.usePreview(saved) }
+        var config = saved
+        config.pet.name = "Mochi"
+        ConfigStore.shared.usePreview(config)
+        XCTAssertEqual(MenuBarController().currentState.petName, "Mochi")
+        XCTAssertEqual(MenuBarController(petName: "Bunny").currentState.petName, "Bunny")
+    }
+}
+
+@MainActor
+final class PetCopyTests: XCTestCase {
+    private var saved: Config!
+
+    override func setUp() {
+        saved = ConfigStore.shared.config
+        var config = saved!
+        config.pet.name = "Mochi"
+        ConfigStore.shared.usePreview(config)
+    }
+
+    override func tearDown() { ConfigStore.shared.usePreview(saved) }
+
+    /// S2: a chat with the second pet names it, while texts about the app name the main pet.
+    func testChatTextsNameThatChatsPetAndAppTextsNameTheMainPet() {
+        let main = SettingsAPI.live.config.pet.name
+        XCTAssertEqual(main, "Mochi")
+        let chat = PetCopy.chatName(agentName: "Bunny", mainName: main)
+        XCTAssertEqual(PetCopy.memoryFolderTooltip(chat), "Open the notes Bunny keeps about you and your projects")
+        XCTAssertEqual(PetCopy.projectPickerNote(chat), "Bunny runs the agent in that folder")
+        XCTAssertEqual(PetCopy.chatName(agentName: nil, mainName: main), "Mochi")
+        XCTAssertTrue(PetCopy.memoryEmpty(main).hasPrefix("Mochi writes a page"))
+        XCTAssertTrue(PetCopy.notificationsEmpty(main).contains("Mochi"))
+    }
+
+    /// S1 and S6: every text names the pet it is given, and `SettingsAPI.live` announces a rename, which is what makes the
+    /// observing views redraw without a restart.
+    func testRenameIsAnnouncedAndTheTextsFollowIt() {
+        var announced = 0
+        let token = SettingsAPI.live.objectWillChange.sink { announced += 1 }
+        defer { token.cancel() }
+        var renamed = ConfigStore.shared.config
+        renamed.pet.name = "Pip" // usePreview keeps the test from saving config.json
+        ConfigStore.shared.usePreview(renamed)
+        XCTAssertGreaterThan(announced, 0)
+        let name = SettingsAPI.live.config.pet.name
+        XCTAssertEqual(name, "Pip")
+        let texts = [PetCopy.timelineEmpty(name), PetCopy.notificationsEmpty(name), PetCopy.memoryEmpty(name), PetCopy.memoryTypeEmpty(name),
+                     PetCopy.aboutYouHint(name), PetCopy.forgetValueHelp("x", name), PetCopy.callRecordingFooter(name),
+                     PetCopy.calendarNotesFooter(name), PetCopy.memoryFolderTooltip(name), PetCopy.projectPickerNote(name)]
+        for text in texts {
+            XCTAssertTrue(text.contains("Pip"), text)
+            XCTAssertFalse(text.contains("Ghost"), text)
+        }
     }
 }

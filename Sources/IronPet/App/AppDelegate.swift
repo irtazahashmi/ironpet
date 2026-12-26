@@ -1149,7 +1149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let kind = api.agentRecords?.registry.list().first { $0.id == agent }?.agentCli ?? chat.agent.id
         let reader = ReflectionReader(agent: kind, model: tier == .cheap ? Config.Memory.cheapModels[kind] : nil)
         return await ReflectionAgent.run(prompt: prompt, reader: reader, spawner: platform.processes, scratch: "journal", feature: .journal,
-                                         refusal: "Ghost's journal only answers", settings: "Agents", timeout: 180)
+                                         refusal: "\(PetName.current)'s journal only answers", settings: "Agents", timeout: 180)
     }
 
     /// The Inbox scan: every `tasks.inboxScanMinutes` it reads the new chat messages and, when asked, the new screen text, and files what the
@@ -1890,7 +1890,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let kind = api.agentRecords?.registry.list().first { $0.id == agent }?.agentCli ?? chat.agent.id
         let reader = config.config.replyDraft.reader(chatAgent: kind)
         return await ReflectionAgent.run(prompt: prompt, reader: reader, spawner: platform.processes, scratch: scratch, feature: .replyDraft,
-                                         refusal: "Ghost's reply draft only answers", settings: "General", timeout: timeout)
+                                         refusal: "\(PetName.current)'s reply draft only answers", settings: "General", timeout: timeout)
     }
 
     /// Pauses every IronPet shortcut while Settings records one, the global ones and the ones in menus and windows. `false` brings them back.

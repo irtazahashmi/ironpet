@@ -1410,6 +1410,7 @@ package final class ConfigStore {
         willSet { changes.send() }
         didSet {
             apiKeyMirror.set(config.apiKeys)
+            if persists { PetName.set(config.pet.name) }
             if config != oldValue { events?.publish(.settingsChanged) }
         }
     }
@@ -1428,6 +1429,7 @@ package final class ConfigStore {
         persists = true
         (config, error) = Config.load()
         apiKeyMirror.set(config.apiKeys)
+        PetName.set(config.pet.name)
         stamp = Self.modificationDate()
         timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.reloadIfChanged() }

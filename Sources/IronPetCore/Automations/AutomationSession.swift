@@ -15,11 +15,11 @@ package enum AutomationSession {
     /// `automations.ownRunLimit`.
     package static var ownRunLimit: Int { ConfigStore.shared.config.automations.ownRunLimit }
 
-    /// Nobody is there to answer, so anything that would ask is refused. Edits to Ghost's memory files are refused too: what an
+    /// Nobody is there to answer, so anything that would ask is refused. Edits to the pet's memory files are refused too: what an
     /// automation learns goes through the memory tools, which mark it as coming from the automation.
     package nonisolated static func decision(for call: ACPToolCall) -> ApprovalDecision {
         if ["edit", "delete", "move"].contains(call.kind), call.allPaths.contains(where: LegacyMemoryFiles.contains) {
-            return .deny("Automations may not edit Ghost's memory files")
+            return .deny(PetName.memoryFilesRefusal)
         }
         if case .allow = ApprovalRules.policy(for: call) { return .allow }
         return .deny("This automation runs without anyone to ask")
@@ -32,7 +32,7 @@ package enum AutomationSession {
     package nonisolated static func route(for call: ACPToolCall, allowed: [String]?, disallowed: [String]?,
                                           permissions: [String: String] = [:]) -> Route {
         if ["edit", "delete", "move"].contains(call.kind), call.allPaths.contains(where: LegacyMemoryFiles.contains) {
-            return .answer(.deny("Automations may not edit Ghost's memory files"))
+            return .answer(.deny(PetName.memoryFilesRefusal))
         }
         // The owner's own rules: its refusals come before the automation's `allowedTools`, its allowances after them.
         let verdict = AutomationPrompt.ownerVerdict(permissions, for: call)
