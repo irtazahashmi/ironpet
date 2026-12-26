@@ -1057,7 +1057,7 @@ package final class AutomationService {
             case "history":
                 let limit = (args["limit"] as? Int) ?? 20
                 // An automation that deleted itself leaves its history, so it can still be read.
-                if let id = args["id"] as? String, !store.automations.contains(where: { $0.id == id }), !engine.state.history(id, limit: 1).isEmpty {
+                if let id = args["id"] as? String, !store.automations.contains(where: { $0.id == id }), engine.state.lastRun(id) != nil {
                     return .success(history(id, limit: limit))
                 }
                 let a = try find(args)
@@ -1201,7 +1201,7 @@ package final class AutomationService {
         if let host = changes["host"] as? String, let refusal = hostRefusal(host) { throw AutomationError(message: refusal) }
     }
 
-    package func lastRun(_ id: String) -> AutomationState.Run? { engine.state.history(id, limit: 1).last }
+    package func lastRun(_ id: String) -> AutomationState.Run? { engine.state.lastRun(id) }
 
     // MARK: Descriptions
 
@@ -1215,7 +1215,7 @@ package final class AutomationService {
         if let owner = a.ownerAgentID { out["agentId"] = owner }
         if let ref = engine.state.records.ref(.auto, a.id) { out["ref"] = ref }
         if let next = engine.nextRun(a) { out["nextRun"] = AutomationClock.format(next) }
-        if let last = engine.state.history(a.id, limit: 1).last { out["lastRun"] = ["time": AutomationClock.format(last.date), "outcome": last.outcome, "output": last.output] }
+        if let last = engine.state.lastRun(a.id) { out["lastRun"] = ["time": AutomationClock.format(last.date), "outcome": last.outcome, "output": last.output] }
         if needsApproval(a) { out["approval"] = isRejected(a) ? "rejected" : "pending" }
         if a.trigger.type == "stream" {
             out["stream"] = engine.streams.status(a.id).rawValue

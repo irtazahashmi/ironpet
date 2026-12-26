@@ -126,16 +126,33 @@ package final class AutomationState {
     ]
 
     private let database: Database
+    private let refCache = RecordRefs.Cache()
+
+    /// Each automation's newest run, so a summary or a status does not query history. A run is recorded in four places (`record`,
+    /// the sync apply, `prune`, `forget`) and each one updates or drops its entries. Sync's queue and the main actor both use it.
+    private struct Cached { var run: Run? }
+    private let cacheLock = NSLock()
+    private var lastRuns: [String: Cached] = [:]
+    /// True once one batch query has filled `lastRuns`: an automation without an entry then has no run.
+    private var lastRunsFilled = false
+    /// Counts every change to the runs, so a read that began before a change does not store its stale answer.
+    private var cacheGeneration = 0
+    private let warmQueue = DispatchQueue(label: "ironpet.automation-last-runs", qos: .utility)
+
+    /// Called for every query of the run history, for tests that count them.
+    package var onHistoryQuery: (@Sendable () -> Void)?
 
     /// The public ids of automations, kept in the same database.
-    package var records: RecordRefs { RecordRefs(database: database) }
+    package var records: RecordRefs { RecordRefs(database: database, cache: refCache) }
 
     /// Why the database is unavailable, when history is only in memory.
     package var unavailable: String? { database.unavailableReason }
 
     /// Uses the app's shared database. `nil` makes a private in-memory one, for tests and previews.
-    package init(database: Database? = nil) {
+    /// `prefill` fills the last-run cache with one query on a background queue.
+    package init(database: Database? = nil, prefill: Bool = true) {
         self.database = database ?? Database.open(path: nil, migrations: Self.migrations).database
+        if prefill { warmQueue.async { [weak self] in self?.warmLastRuns() } }
     }
 
     // MARK: Seen sets
@@ -319,9 +336,66 @@ package final class AutomationState {
 
     /// Oldest first.
     package func history(_ id: String, limit: Int = historyLimit) -> [Run] {
-        (read { db in
+        onHistoryQuery?()
+        return (read { db in
             try db.rows("SELECT at, outcome, output, id, node_id FROM automation_runs WHERE automation = ? ORDER BY id DESC LIMIT ?", [id, Int64(limit)])
         } ?? []).reversed().compactMap(Self.run)
+    }
+
+    /// The newest run of an automation, from the cache. A miss before the first batch query finishes reads the database once.
+    package func lastRun(_ id: String) -> Run? {
+        let (hit, generation) = cacheLock.withLock { () -> (Cached?, Int) in
+            (lastRuns[id] ?? (lastRunsFilled ? Cached(run: nil) : nil), cacheGeneration)
+        }
+        if let hit { return hit.run }
+        let run = history(id, limit: 1).last
+        cacheLock.withLock { if cacheGeneration == generation, lastRuns[id] == nil { lastRuns[id] = Cached(run: run) } }
+        return run
+    }
+
+    /// Reads the newest run of every automation in one query and keeps them. Gives up when a run changed meanwhile, so the cache
+    /// never holds an answer older than a change.
+    package func warmLastRuns() {
+        let generation = cacheLock.withLock { cacheGeneration }
+        onHistoryQuery?()
+        // A failed read leaves the cache unfilled, so each lookup reads its own automation instead of reporting "no run" for all.
+        guard let rows = try? database.read({ db in
+            try db.rows("""
+                SELECT at, outcome, output, id, node_id, automation FROM automation_runs
+                WHERE id IN (SELECT MAX(id) FROM automation_runs GROUP BY automation)
+                """)
+        }) else { return }
+        var found: [String: Cached] = [:]
+        for row in rows {
+            if let automation = row[5] as? String, let run = Self.run(row) { found[automation] = Cached(run: run) }
+        }
+        cacheLock.withLock {
+            guard cacheGeneration == generation else { return }
+            lastRuns = found
+            lastRunsFilled = true
+        }
+    }
+
+    /// Forgets every cached run and reads them again at once. Blocks on the batch query, so tests use it; the app calls
+    /// `invalidateLastRuns`.
+    package func reloadLastRuns() {
+        dropLastRuns()
+        warmLastRuns()
+    }
+
+    /// Forgets every cached run and reads them again on the background queue. For a change that another writer made, such as a
+    /// sync apply, which calls it on the main actor. A lookup before the fill finishes reads that one automation.
+    package func invalidateLastRuns() {
+        dropLastRuns()
+        warmQueue.async { [weak self] in self?.warmLastRuns() }
+    }
+
+    private func dropLastRuns() {
+        cacheLock.withLock {
+            cacheGeneration += 1
+            lastRuns = [:]
+            lastRunsFilled = false
+        }
     }
 
     /// One run by its row id, with the automation it belongs to. Nil once it has been pruned.
@@ -339,6 +413,7 @@ package final class AutomationState {
 
     /// `agent` is the automation's owner. It is stored on the run, and the change log names it.
     package func record(_ id: String, _ run: Run, agent: AgentID = .default) {
+        var stored: Run?
         write { db in
             try db.execute("INSERT INTO automation_runs(automation, at, outcome, output, node_id, agent_id) VALUES(?, ?, ?, ?, ?, ?)",
                            [id, run.date.timeIntervalSince1970, run.outcome, run.output] + Provenance.current(db, agent: agent).columns)
@@ -347,6 +422,12 @@ package final class AutomationState {
                 DELETE FROM automation_runs WHERE automation = ?1
                   AND id <= COALESCE((SELECT id FROM automation_runs WHERE automation = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2), 0)
                 """, [id, Int64(Self.historyLimit)])
+            stored = try db.rows("SELECT at, outcome, output, id, node_id FROM automation_runs WHERE automation = ? ORDER BY id DESC LIMIT 1", [id])
+                .first.flatMap(Self.run)
+        }
+        cacheLock.withLock {
+            cacheGeneration += 1
+            if let stored { lastRuns[id] = Cached(run: stored) } else { lastRuns[id] = nil }
         }
     }
 
@@ -394,10 +475,17 @@ package final class AutomationState {
     package func forget(_ id: String, keepHistory: Bool = false) {
         let kept: Set<String> = keepHistory ? ["automation_runs", "automation_logs"] : []
         write { db in for table in Self.tables where !kept.contains(table) { try db.execute("DELETE FROM \(table) WHERE automation = ?", [id]) } }
+        if !keepHistory {
+            cacheLock.withLock {
+                cacheGeneration += 1
+                lastRuns[id] = Cached(run: nil)
+            }
+        }
     }
 
     /// Drops seen items and history that are past their retention, and state of automations that no longer exist.
     package func prune(now: Date = Date(), keeping ids: Set<String>? = nil) {
+        defer { invalidateLastRuns() }
         write { db in
             try db.execute("DELETE FROM automation_seen WHERE last_seen < ?", [now.addingTimeInterval(-Self.seenRetention).timeIntervalSince1970])
             try db.execute("DELETE FROM automation_runs WHERE at < ?", [now.addingTimeInterval(-Self.historyRetention).timeIntervalSince1970])
