@@ -24,13 +24,13 @@ final class OnboardingWindow: NSObject, NSWindowDelegate {
     /// `onFinish` runs once, when the user presses Not now or Start. `openSettings` gets a Settings page tag. `creation` draws
     /// a pet in the background and belongs to the app, so it keeps going after this window closes. `saveAboutYou` writes the
     /// About you answers to memory and the nudge settings, and returns where each fact landed.
-    init(agent: OnboardingAgentModel, composio: ComposioAPI, creation: PetCreation, openSettings: @escaping (String) -> Void,
+    init(agent: OnboardingAgentModel, composio: ComposioAPI, connections: ConnectionsAPI, connectFlow: ConnectFlow, creation: PetCreation, openSettings: @escaping (String) -> Void,
          saveAboutYou: @escaping (AboutYou, [AboutYouQuestion: Int64]) -> [AboutYouQuestion: Int64],
          voiceKey: VoiceKey, previewVoice: @escaping (String) async throws -> Void,
          onFinish: @escaping () -> Void) {
         let store = OnboardingStore()
         model = OnboardingModel(flow: OnboardingFlow(progress: store.load() ?? OnboardingProgress()), store: store, agent: agent,
-                                pet: PetStepModel(creation: creation), composio: composio, openSettings: openSettings,
+                                pet: PetStepModel(creation: creation), composio: composio, connections: connections, connectFlow: connectFlow, openSettings: openSettings,
                                 voiceKey: voiceKey, previewVoice: previewVoice)
         model.saveAboutYou = saveAboutYou
         self.onFinish = onFinish
@@ -88,6 +88,9 @@ final class OnboardingModel: ObservableObject {
     let login: LoginStepModel
     var onFinish: () -> Void = {}
     let composio: ComposioAPI
+    /// The apps connected straight to their own servers, and the flow every Connect press runs.
+    let connections: ConnectionsAPI
+    let connect: ConnectFlow
     let agent: OnboardingAgentModel
     private let store: OnboardingStore
     private var forwarding: Set<AnyCancellable> = []
@@ -116,7 +119,7 @@ final class OnboardingModel: ObservableObject {
     private var savedFacts: [AboutYouQuestion: Int64] = [:]
     var saveAboutYou: (AboutYou, [AboutYouQuestion: Int64]) -> [AboutYouQuestion: Int64] = { _, _ in [:] }
 
-    init(flow: OnboardingFlow, store: OnboardingStore, agent: OnboardingAgentModel, pet: PetStepModel, composio: ComposioAPI, screen: ScreenStepModel? = nil, login: LoginStepModel? = nil,
+    init(flow: OnboardingFlow, store: OnboardingStore, agent: OnboardingAgentModel, pet: PetStepModel, composio: ComposioAPI, connections: ConnectionsAPI? = nil, connectFlow: ConnectFlow? = nil, screen: ScreenStepModel? = nil, login: LoginStepModel? = nil,
          openSettings: @escaping (String) -> Void,
          voiceModels: OnDeviceVoiceModels? = nil, voiceKey: VoiceKey = .unsupported,
          previewVoice: @escaping (String) async throws -> Void = { _ in }) {
@@ -126,6 +129,10 @@ final class OnboardingModel: ObservableObject {
         self.agent = agent
         self.pet = pet
         self.composio = composio
+        let connections = connections ?? ConnectionsAPI(secrets: ConnectionSecrets(store: InMemorySecretStore()), composio: composio)
+        self.connections = connections
+        self.connect = connectFlow ?? ConnectFlow(composio: composio, connections: connections, browser: { BrowserSignIn.browser() },
+                                                  open: { NSWorkspace.shared.open($0) })
         self.screen = screen
         self.login = login ?? LoginStepModel()
         self.openSettings = openSettings
@@ -141,7 +148,14 @@ final class OnboardingModel: ObservableObject {
         }
         // The footer's Continue follows the Composio sign-in and the agent detection, so a change in either redraws this model's views.
         composio.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &forwarding)
+        connections.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &forwarding)
+        connect.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &forwarding)
         agent.objectWillChange.sink { [weak self] _ in self?.objectWillChange.send() }.store(in: &forwarding)
+    }
+
+    /// The apps the step offers, with the ones connected so far, whichever way each connects.
+    var apps: OnboardingApps {
+        OnboardingApps(connected: ConnectAppsModel(composio: composio, connections: connections).connectedSlugs)
     }
 
     /// Continue. The pet step first records its answer and starts a drawing when the user described one; nothing waits for it.
@@ -188,7 +202,7 @@ final class OnboardingModel: ObservableObject {
 
     /// Records what the current step settled before moving on. The Apps step answers with the apps connected so far.
     func next() {
-        if flow.current == .apps, let answer = OnboardingApps(state: composio.state, apps: composio.apps).answer { flow.answer(answer) }
+        if flow.current == .apps, let answer = apps.answer { flow.answer(answer) }
         screen.cancel()
         flow.next()
         save()
@@ -285,9 +299,9 @@ struct OnboardingView: View {
     }
 
     private var step: OnboardingStep { model.flow.current }
-    /// The Apps step needs the Composio sign-in before Continue. Skip is the way past it.
+    /// The Apps step needs one connected app before Continue. Skip is the way past it.
     private var canContinue: Bool {
-        step != .apps || OnboardingApps(state: model.composio.state, apps: model.composio.apps).canContinue
+        step != .apps || model.apps.canContinue
     }
     private var petName: String { settings.config.pet.name }
 
@@ -320,7 +334,7 @@ struct OnboardingView: View {
         switch step {
         case .welcome: welcome
         case .agent: OnboardingAgentStep(model: model.agent, openSettings: model.openSettings)
-        case .apps: OnboardingAppsStep(model: model, composio: model.composio)
+        case .apps: OnboardingAppsStep(model: model)
         case .screen: ScreenStepView(model: model.screen)
         case .pet: petStep
         case .ready: ready

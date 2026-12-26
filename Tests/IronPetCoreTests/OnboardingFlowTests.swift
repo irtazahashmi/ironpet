@@ -164,9 +164,9 @@ final class OnboardingFlowTests: XCTestCase {
 
     // MARK: Apps step
 
-    func testNotSignedInDisablesTilesAndContinueButSkipWorks() {
-        let step = OnboardingApps(state: .signedOut, apps: [])
-        XCTAssertFalse(step.tilesEnabled)
+    func testNothingConnectedLeavesContinueOffButSkipWorks() {
+        let step = OnboardingApps()
+        XCTAssertTrue(step.tilesEnabled, "a tile needs no Composio sign-in first")
         XCTAssertFalse(step.canContinue)
         XCTAssertNil(step.answer)
         XCTAssertEqual(OnboardingApps.tiles.map(\.name), ["Gmail", "Google Calendar", "Slack", "Notion", "Outlook", "GitHub"])
@@ -179,26 +179,12 @@ final class OnboardingFlowTests: XCTestCase {
         XCTAssertEqual(flow.current, .ready)
     }
 
-    func testSigningInWhileTheBrowserIsOpenKeepsTilesAndContinueOff() {
-        let step = OnboardingApps(state: .signingIn, apps: [])
-        XCTAssertTrue(step.signingIn)
-        XCTAssertFalse(step.tilesEnabled)
-        XCTAssertFalse(step.canContinue)
-    }
-
-    func testSignedInWithGmailAndCalendarShowsChecksAndEnablesContinue() {
-        let apps = [ComposioApp(slug: "gmail", name: "Gmail", connected: true), ComposioApp(slug: "googlecalendar", name: "Google Calendar", connected: true),
-                    ComposioApp(slug: "slack", name: "Slack", connected: false), ComposioApp(slug: "googledrive", name: "Google Drive", connected: true)]
-        let step = OnboardingApps(state: .signedIn(account: "me@example.com"), apps: apps)
-        XCTAssertTrue(step.tilesEnabled)
+    func testGmailAndCalendarConnectedShowChecksAndEnableContinue() {
+        let step = OnboardingApps(connected: ["gmail", "googlecalendar", "googledrive"])
         XCTAssertTrue(step.canContinue)
         let connected = OnboardingApps.tiles.filter(step.isConnected).map(\.slug)
         XCTAssertEqual(connected, ["gmail", "googlecalendar"], "an app outside the six tiles does not count")
         XCTAssertEqual(step.answer, "Gmail, Google Calendar")
-    }
-
-    func testSignedInWithNothingConnectedStillAnswers() {
-        XCTAssertEqual(OnboardingApps(state: .signedIn(account: "x"), apps: []).answer, "Signed in to Composio")
     }
 
     func testSkippingAppsShowsSetUpInSettingsOnTheReadySummary() {

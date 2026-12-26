@@ -8,27 +8,27 @@ struct ConnectAppsSection: View {
     @Binding var category: String?
     @Binding var expanded: Set<String>
     @Binding var showConnected: Bool
-    let promptSignIn: Bool
+    @Binding var confirmingSignOut: Bool
     let loading: Bool
+    /// The app the flow is opening now.
     let connecting: String?
+    /// True while any connect is under way, so a second press waits.
+    let busy: Bool
     let disconnecting: String?
     let connect: (String) -> Void
-    let disconnect: (String) -> Void
-    let signIn: () -> Void
+    let disconnect: (String, Connection.Route) -> Void
     let refresh: () -> Void
+    let addCustom: () -> Void
+    let editCustom: (String) -> Void
+    let toggleCustom: (String, Bool) -> Void
+    let removeCustom: (String) -> Void
+    let signOut: () -> Void
+    @State private var removing: String?
 
     private let columns = [GridItem(.flexible(), spacing: 10, alignment: .top), GridItem(.flexible(), spacing: 10, alignment: .top)]
 
     var body: some View {
         Section {
-            if promptSignIn && !screen.signedIn {
-                HStack {
-                    Label("Sign in to Composio to connect apps.", systemImage: "person.crop.circle").font(.callout)
-                    Spacer()
-                    Button("Sign in", action: signIn).controlSize(.small)
-                }
-                .accessibilityIdentifier("connections.signin-prompt")
-            }
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
@@ -42,15 +42,13 @@ struct ConnectAppsSection: View {
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
                 .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 7))
-                if screen.signedIn {
-                    Button { showConnected.toggle() } label: {
-                        Label(screen.connectedTitle, systemImage: showConnected ? "chevron.left" : "checkmark.circle")
-                    }
-                    .controlSize(.small).fixedSize()
-                    .accessibilityIdentifier("connections.connected")
+                Button { showConnected.toggle() } label: {
+                    Label(screen.connectedTitle, systemImage: showConnected ? "chevron.left" : "checkmark.circle")
                 }
+                .controlSize(.small).fixedSize()
+                .accessibilityIdentifier("connections.connected")
             }
-            if showConnected && screen.signedIn {
+            if showConnected {
                 connectedList
             } else if screen.isSearching {
                 results
@@ -62,7 +60,8 @@ struct ConnectAppsSection: View {
             HStack {
                 Text("Apps")
                 Spacer()
-                if screen.signedIn { Button("Refresh", action: refresh).buttonStyle(.link).disabled(loading) }
+                Button("Add custom server", action: addCustom).buttonStyle(.link).accessibilityIdentifier("connections.addCustom.header")
+                Button("Refresh", action: refresh).buttonStyle(.link).disabled(loading)
             }
         }
     }
@@ -104,8 +103,8 @@ struct ConnectAppsSection: View {
         LazyVGrid(columns: columns, spacing: 10) {
             ForEach(tiles) { tile in
                 AppTileView(tile: tile, connecting: connecting == tile.slug, disconnecting: disconnecting == tile.slug,
-                            busy: connecting != nil || disconnecting != nil,
-                            connect: { connect(tile.slug) }, disconnect: { disconnect(tile.slug) })
+                            busy: busy || disconnecting != nil,
+                            connect: { connect(tile.slug) }, disconnect: { disconnect(tile.slug, tile.route) })
             }
         }
     }
@@ -125,7 +124,8 @@ struct ConnectAppsSection: View {
 
     @ViewBuilder private var connectedList: some View {
         let rows = screen.connectedRows
-        if rows.isEmpty {
+        let custom = screen.customRows
+        if rows.isEmpty && custom.isEmpty {
             Text(loading ? "Loading…" : "No app is connected yet.").foregroundStyle(.secondary)
         }
         ForEach(rows) { row in
@@ -133,16 +133,83 @@ struct ConnectAppsSection: View {
                 AppIcon(slug: row.slug, name: row.name).frame(width: 28, height: 28)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(row.name).font(.system(size: 13.5))
+                    Text(row.routeLabel).font(.system(size: 10.5)).foregroundStyle(.secondary)
                     ForEach(row.accounts, id: \.self) { Text($0).font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer()
-                Button(disconnecting == row.slug ? "Disconnecting…" : "Disconnect") { disconnect(row.slug) }
+                Button(disconnecting == row.slug ? "Disconnecting…" : "Disconnect") { disconnect(row.slug, row.route) }
                     .controlSize(.small).disabled(disconnecting != nil)
                     .accessibilityIdentifier("connections.disconnect.\(row.slug)")
             }
             .accessibilityElement(children: .contain)
             .accessibilityIdentifier("connections.connected.\(row.slug)")
         }
+        ForEach(custom) { row in customRow(row) }
+        Button { addCustom() } label: { Label("Add custom server", systemImage: "plus") }
+            .accessibilityIdentifier("connections.addCustom")
+        if let account = screen.composioRow { composioRow(account) }
+    }
+
+    private func customRow(_ row: ConnectAppsModel.CustomRow) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Image(systemName: row.isCommand ? "terminal" : "server.rack").frame(width: 28, height: 28)
+                    .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(row.name).font(.system(size: 13.5))
+                    Text(row.status).font(.caption).foregroundStyle(row.problem == nil ? Color.secondary : .orange).lineLimit(2)
+                        .accessibilityIdentifier("connections.custom.status.\(row.id)")
+                }
+                Spacer()
+                Toggle(row.toggleTitle, isOn: Binding(get: { row.enabled }, set: { toggleCustom(row.id, $0) })).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                    .accessibilityLabel(row.toggleTitle).accessibilityIdentifier("connections.custom.toggle.\(row.id)")
+                Button("Edit") { editCustom(row.id) }.controlSize(.small).accessibilityIdentifier("connections.custom.edit.\(row.id)")
+                Button("Remove") { removing = row.id }.controlSize(.small).accessibilityIdentifier("connections.custom.remove.\(row.id)")
+            }
+            if removing == row.id {
+                HStack {
+                    Text("Remove \(row.name) and delete its saved values?").font(.caption)
+                    Spacer()
+                    Button("Cancel") { removing = nil }.controlSize(.small)
+                    Button("Remove", role: .destructive) { removing = nil; removeCustom(row.id) }.controlSize(.small)
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("connections.custom.\(row.id)")
+    }
+
+    /// The Composio account, its API key when one is used, and Sign out. Sign out asks first and names the apps that stop working.
+    private func composioRow(_ row: ConnectAppsModel.ComposioAccountRow) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image(systemName: "person.crop.circle").frame(width: 28, height: 28)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("Composio account").font(.system(size: 13.5))
+                    Text(row.account).font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Sign out") { confirmingSignOut = true }.controlSize(.small).disabled(confirmingSignOut)
+                    .accessibilityIdentifier("connections.composio.signOut")
+            }
+            if row.usesAPIKey { APIKeyPicker(use: .composio, label: "API key") }
+            if confirmingSignOut {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(row.signOutTitle).font(.system(size: 13, weight: .semibold))
+                    Text(row.signOutMessage).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    HStack {
+                        Spacer()
+                        Button("Cancel") { confirmingSignOut = false }.controlSize(.small)
+                        Button("Sign out", role: .destructive, action: signOut).controlSize(.small)
+                            .accessibilityIdentifier("connections.composio.confirmSignOut")
+                    }
+                }
+                .padding(10).background(Color.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                .accessibilityIdentifier("connections.composio.signOutConfirmation")
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("connections.composio")
     }
 }
 
@@ -161,6 +228,7 @@ struct AppTileView: View {
                 AppIcon(slug: tile.slug, name: tile.name).frame(width: 28, height: 28)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(tile.name).font(.system(size: 13, weight: .medium)).lineLimit(1)
+                    Text(tile.routeLabel).font(.system(size: 10.5)).foregroundStyle(.secondary).accessibilityIdentifier("connections.route.\(tile.slug)")
                     if let description = tile.description {
                         Text(description).font(.system(size: 11)).foregroundStyle(.secondary).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                     }

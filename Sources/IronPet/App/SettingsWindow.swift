@@ -25,6 +25,9 @@ final class SettingsModel: ObservableObject {
     var voiceKey: VoiceKey { VoiceKey(store: platform.secrets, keys: apiKeys) }
     /// The Composio sign-in, for Settings → Connections. Nil in preview renders.
     var composio: ComposioAPI?
+    /// The direct and custom connections, and the Connect flow. Nil in preview renders.
+    var connections: ConnectionsAPI?
+    var connectFlow: ConnectFlow?
     /// Set once the app has built it, before the window can open.
     var automations: AutomationsAPI?
     /// The pets, for Settings → General → Pets. Nil without a database.

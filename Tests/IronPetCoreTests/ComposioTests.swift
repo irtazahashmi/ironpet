@@ -608,9 +608,7 @@ final class ComposioTests: XCTestCase {
         await attempt.value
         XCTAssertEqual(composio.state, .signedOut)
         XCTAssertNil(composio.error)
-        let step = OnboardingApps(state: composio.state, apps: composio.apps)
-        XCTAssertFalse(step.signedIn)
-        XCTAssertFalse(step.signingIn)
+        XCTAssertFalse(composio.isSignedIn)
         XCTAssertNil(composio.error)
     }
 
