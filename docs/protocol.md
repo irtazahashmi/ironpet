@@ -446,6 +446,8 @@ without it. An id no agent has is `notFound`. An agent that exists but is disabl
 `chat.threads` fails with `unavailable`. Events about an agent's chat (`chat.item`, `chat.state`) carry `agentId` in the event, left out for agent 1,
 and only that agent's chat changed. The `chat.item` frames on the phone's socket carry it the same way.
 
+The chat options popover of the desktop app (`GET /v1/chat/current`, `PATCH /v1/chat/options`) takes `agentId` like every chat route, so with a pet's chat on screen it reads and changes that pet's agent, model, folder and mode.
+
 An approval or a question names who is asking: `ChatApprovalInfo` and `ChatFormInfo` have optional `agentId` and `agentName`, the agent of the chat
 that raised them. The Mac shows the name on the card and in the bubble. A request from a job or an automation has neither, since it belongs to no chat.
 The phone's chat JSON carries them as `agent_id` and `agent_name` on each entry of `approvals` and `forms`, and leaves them out when they are unset.
@@ -502,7 +504,7 @@ The speech bubbles the pet shows.
 | `bubbles.dismiss` | `ID` | `null` | none |
 | `bubbles.list` | none | `[BubbleInfo]` | `GET /v1/bubbles` |
 
-`bubbles.press` is not on the wire yet. A `BubbleInfo` of a bubble that announces a stored notification (an automation's reminder or result) carries `notification_id`. A click on the bubble opens that notification on the Mac, and the desktop app opens it from the OS notification it shows for the bubble.
+`bubbles.press` is not on the wire yet. A `BubbleInfo` of a bubble that announces a stored notification (an automation's reminder or result) carries `notification_id`. A click on the bubble opens that notification on the Mac, and the desktop app opens it from the OS notification it shows for the bubble. A bubble that a pet other than agent 1 raised from its chat (an approval, a question or a finished task) carries `agent_id`, left out for agent 1's chat and for a bubble that belongs to no chat. A click on it opens that pet's chat: on the Mac through the same path as the pet's sidebar row, and in the desktop app by selecting that pet's row. A desktop app that gets no `agent_id`, or one for a pet that is turned off, opens the first pet's chat. The chat bubble has the one id `chat` for every pet, so a new one replaces the last and sets `agent_id` again.
 
 ### `notifications`
 

@@ -9,7 +9,7 @@ use gpui::{
     TextRun, Window,
 };
 use ironpet_shell_core::chat::{Attachments, Chip, FileState};
-use ironpet_shell_core::chat_options::OptionsModel;
+use ironpet_shell_core::chat_options::{answer_is_for, OptionsModel, PetOptions};
 use ironpet_shell_core::client::{host_message, Client};
 use ironpet_shell_core::models::Approval;
 use ironpet_shell_core::transcript::{self, Block, Row, Span, Style, ToolStatus};
@@ -186,6 +186,8 @@ impl ChatView {
             return;
         }
         let before = std::mem::replace(&mut self.shown, now.clone());
+        // The popover is for the pet that was on screen.
+        self.popover = None;
         let (Some(before), Some(now)) = (before, now) else {
             // The first pet is known: the composer's text was for it.
             return;
@@ -346,15 +348,17 @@ impl ChatView {
             return;
         }
         self.popover = Some(OptionsModel::new());
+        let asked = self.shown.clone();
+        let agent = asked.clone();
         self.on_host(
             cx,
-            |client| {
+            move |client| {
                 let mut model = OptionsModel::new();
-                model.load(client);
+                model.load(&PetOptions { client, agent });
                 model
             },
-            |this, model, _| {
-                if this.popover.is_some() {
+            move |this, model, _| {
+                if this.popover.is_some() && answer_is_for(&asked, &this.shown) {
                     this.popover = Some(model);
                 }
             },
@@ -363,14 +367,16 @@ impl ChatView {
 
     fn choose_option(&mut self, change: ironpet_shell_core::chat_options::Change, cx: &mut Context<Self>) {
         let Some(mut model) = self.popover.clone() else { return };
+        let asked = self.shown.clone();
+        let agent = asked.clone();
         self.on_host(
             cx,
             move |client| {
-                model.choose(client, &change);
+                model.choose(&PetOptions { client, agent }, &change);
                 model
             },
-            |this, model, _| {
-                if this.popover.is_some() {
+            move |this, model, _| {
+                if this.popover.is_some() && answer_is_for(&asked, &this.shown) {
                     this.popover = Some(model);
                 }
             },

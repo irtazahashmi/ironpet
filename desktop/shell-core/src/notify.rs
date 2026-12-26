@@ -17,8 +17,23 @@ pub enum Target {
     Integrations,
 }
 
-/// A click on a toast: the window it opens, and the notification to open in it.
-pub type Click = (Target, Option<String>);
+/// A click on a toast: the window it opens, the notification to open in it, and the pet whose chat it opens.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Click {
+    pub target: Target,
+    pub notification: Option<String>,
+    pub agent: Option<String>,
+}
+
+impl NotificationRequest {
+    pub fn click(&self) -> Click {
+        Click {
+            target: self.target,
+            notification: self.notification.clone(),
+            agent: self.agent.clone(),
+        }
+    }
+}
 
 /// What to show, and what a click on it opens.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +43,8 @@ pub struct NotificationRequest {
     pub target: Target,
     /// The stored notification to open with `Target::Notifications`.
     pub notification: Option<String>,
+    /// The pet whose chat a click opens, with `Target::Chat`. None is the first pet.
+    pub agent: Option<String>,
 }
 
 /// The id prefix of the bubble that asks to allow a Telegram user (`TelegramBridge.pairingBubbleID`).
@@ -67,18 +84,20 @@ pub fn request_for_bubble(bubble: &Bubble) -> NotificationRequest {
             parts.push(text);
         }
     }
+    let target = if bubble.id.starts_with(TELEGRAM_BUBBLE) {
+        Target::Integrations
+    } else if bubble.notification_id.is_some() {
+        Target::Notifications
+    } else {
+        Target::Chat
+    };
     NotificationRequest {
         title: non_empty_or(bubble.title.trim(), "ironpet"),
         body: shorten(&parts.join("\n")),
         // A bubble that announces a stored notification opens it, as a click on the Mac's bubble does. Any other opens the chat.
-        target: if bubble.id.starts_with(TELEGRAM_BUBBLE) {
-            Target::Integrations
-        } else if bubble.notification_id.is_some() {
-            Target::Notifications
-        } else {
-            Target::Chat
-        },
+        target,
         notification: bubble.notification_id.clone(),
+        agent: bubble.agent_id.clone().filter(|_| target == Target::Chat),
     }
 }
 
@@ -90,6 +109,7 @@ pub fn request_for_approval(automation: &Automation) -> NotificationRequest {
         body: shorten(&format!("{name} waits for you to approve it on the host.")),
         target: Target::Automations,
         notification: None,
+        agent: None,
     }
 }
 
@@ -144,7 +164,34 @@ mod tests {
             body: Some("All 412 tests passed.".into()),
             lines: vec!["main".into(), "  ".into(), "2 min ago".into()],
             notification_id: None,
+            agent_id: None,
         }
+    }
+
+    #[test]
+    fn a_chat_bubble_of_a_pet_carries_its_id_into_the_request_and_the_click() {
+        let request = request_for_bubble(&Bubble { agent_id: Some("bunny".into()), ..bubble() });
+        assert_eq!(request.agent.as_deref(), Some("bunny"));
+        let click = request.click();
+        assert_eq!((click.target, click.agent.as_deref()), (Target::Chat, Some("bunny")));
+        assert_eq!(request_for_bubble(&bubble()).agent, None);
+    }
+
+    #[test]
+    fn a_bubble_that_does_not_open_the_chat_carries_no_pet() {
+        let telegram = Bubble { id: "telegram:1".into(), agent_id: Some("bunny".into()), ..bubble() };
+        assert_eq!(request_for_bubble(&telegram).agent, None);
+        let stored = Bubble { notification_id: Some("n".into()), agent_id: Some("bunny".into()), ..bubble() };
+        let request = request_for_bubble(&stored);
+        assert_eq!((request.target, request.agent), (Target::Notifications, None));
+    }
+
+    #[test]
+    fn a_bubble_parses_with_and_without_an_agent_id() {
+        let with: Bubble = serde_json::from_str(r#"{"id":"chat","title":"t","agent_id":"bunny"}"#).unwrap();
+        assert_eq!(with.agent_id.as_deref(), Some("bunny"));
+        let without: Bubble = serde_json::from_str(r#"{"id":"chat","title":"t"}"#).unwrap();
+        assert_eq!(without.agent_id, None);
     }
 
     #[test]
@@ -206,6 +253,7 @@ mod tests {
             body: None,
             lines: vec![],
             notification_id: None,
+            agent_id: None,
         });
         assert_eq!(request.title, "ironpet");
         assert_eq!(request.body, "");

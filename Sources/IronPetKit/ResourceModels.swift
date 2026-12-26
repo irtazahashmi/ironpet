@@ -53,17 +53,22 @@ public struct RemoteBubble: Codable, Equatable, Hashable, Identifiable, Sendable
     public var expires: Date?
     /// The stored notification the bubble announces. The desktop app opens it from the toast of the bubble.
     public var notificationID: String?
+    /// The pet whose chat raised the bubble. The desktop app opens that pet's chat from the toast. Absent for agent 1 and for a bubble of no chat.
+    public var agentID: String?
 
     enum CodingKeys: String, CodingKey {
         case id, symbol, title, subtitle, body, lines, actions, expires
         case macOnly = "mac_only"
         case notificationID = "notification_id"
+        case agentID = "agent_id"
     }
 
     public init(id: String, symbol: String = "bubble.left.fill", title: String, subtitle: String? = nil, body: String? = nil, lines: [String] = [],
-                actions: [RemoteBubbleAction] = [], macOnly: Bool = false, expires: Date? = nil, notificationID: String? = nil) {
+                actions: [RemoteBubbleAction] = [], macOnly: Bool = false, expires: Date? = nil, notificationID: String? = nil,
+                agentID: String? = nil) {
         self.id = id; self.symbol = symbol; self.title = title; self.subtitle = subtitle; self.body = body; self.lines = lines
         self.actions = actions; self.macOnly = macOnly; self.expires = expires; self.notificationID = notificationID
+        self.agentID = agentID
     }
 
     public init(from decoder: Decoder) throws {
@@ -77,6 +82,7 @@ public struct RemoteBubble: Codable, Equatable, Hashable, Identifiable, Sendable
         actions = try c.decodeIfPresent([RemoteBubbleAction].self, forKey: .actions) ?? []
         macOnly = try c.decodeIfPresent(Bool.self, forKey: .macOnly) ?? false
         expires = try c.decodeIfPresent(Date.self, forKey: .expires)
+        agentID = try c.decodeIfPresent(String.self, forKey: .agentID)
     }
 }
 

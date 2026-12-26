@@ -83,7 +83,7 @@ impl HostSetup for Client {
         Client::agent_models(self, agent).map_err(|e| e.to_string())
     }
     fn set_chat_model(&self, id: &str) -> Result<(), String> {
-        self.patch_chat_options(&serde_json::json!({ "model": id })).map_err(|e| e.to_string())
+        self.patch_chat_options(&serde_json::json!({ "model": id }), None).map_err(|e| e.to_string())
     }
     fn builtin_agent(&self) -> Result<BuiltinState, String> {
         Client::builtin_agent(self).map_err(|e| e.to_string())

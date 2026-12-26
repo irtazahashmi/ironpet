@@ -41,7 +41,8 @@ package struct BubbleInfo: Codable, Equatable, Identifiable {
         expires: Date? = nil,
         tappable: Bool,
         macOnly: Bool = false,
-        notificationID: String? = nil
+        notificationID: String? = nil,
+        agentID: String? = nil
     ) {
         self.id = id
         self.symbol = symbol
@@ -54,6 +55,7 @@ package struct BubbleInfo: Codable, Equatable, Identifiable {
         self.tappable = tappable
         self.macOnly = macOnly
         self.notificationID = notificationID
+        self.agentID = agentID
     }
 
     package var id: String
@@ -70,6 +72,8 @@ package struct BubbleInfo: Codable, Equatable, Identifiable {
     package var macOnly: Bool = false
     /// The notification the bubble announces. A client opens it when the bubble is clicked, as the Mac does.
     package var notificationID: String?
+    /// The pet whose chat raised the bubble. Nil for agent 1 and for a bubble that belongs to no chat.
+    package var agentID: String?
 }
 
 /// Presses one control of a bubble. With neither `action` nor `line`, it presses the bubble itself.
@@ -116,7 +120,8 @@ package final class BubblesAPI {
             BubbleInfo(id: bubble.id, symbol: bubble.symbol, title: bubble.title, subtitle: bubble.subtitle, body: bubble.body,
                        lines: bubble.lines.map { BubbleLineInfo(id: $0.id, symbol: $0.symbol, text: $0.text) },
                        actions: bubble.actions.map { BubbleActionInfo(id: $0.id, title: $0.title, style: Self.name($0.style)) },
-                       expires: bubble.expires, tappable: bubble.tappable, macOnly: bubble.macOnly, notificationID: bubble.notificationID)
+                       expires: bubble.expires, tappable: bubble.tappable, macOnly: bubble.macOnly, notificationID: bubble.notificationID,
+                       agentID: bubble.agentID)
         }
     }
 

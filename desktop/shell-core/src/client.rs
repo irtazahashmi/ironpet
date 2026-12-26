@@ -796,14 +796,14 @@ impl Client {
             .ok_or_else(|| ClientError::Decode("the upload has no id".into()))
     }
 
-    /// `GET /v1/chat/current` as the host sent it, for the options popover.
-    pub fn chat_state(&self) -> Result<serde_json::Value, ClientError> {
-        self.get("/v1/chat/current")
+    /// `GET /v1/chat/current` as the host sent it, for the options popover. `agent` is the pet whose chat is on screen, `None` for the first.
+    pub fn chat_state(&self, agent: Option<&str>) -> Result<serde_json::Value, ClientError> {
+        self.get(&with_agent("/v1/chat/current".to_string(), agent))
     }
 
     /// `PATCH /v1/chat/options` with one choice: `{agent}`, `{model}`, `{folder}`, `{no_project}` or `{mode}`.
-    pub fn patch_chat_options(&self, change: &serde_json::Value) -> Result<(), ClientError> {
-        self.patch::<serde_json::Value>("/v1/chat/options", change.clone())
+    pub fn patch_chat_options(&self, change: &serde_json::Value, agent: Option<&str>) -> Result<(), ClientError> {
+        self.patch::<serde_json::Value>(&with_agent("/v1/chat/options".to_string(), agent), change.clone())
             .map(|_| ())
     }
 
@@ -1568,16 +1568,28 @@ mod tests {
         let id = client.upload("my notes.txt", b"hello").unwrap();
         assert_eq!(id, "up-1");
         client.send_message("read it", "c1", &[id], None).unwrap();
-        assert!(client.chat_state().unwrap().get("agent").is_some());
-        client.patch_chat_options(&json!({"model": null})).unwrap();
+        assert!(client.chat_state(None).unwrap().get("agent").is_some());
+        client.patch_chat_options(&json!({"model": null}), None).unwrap();
         let seen = fake.seen.lock().unwrap();
         assert_eq!(seen[0].line, "POST /v1/uploads HTTP/1.1");
         assert_eq!(seen[0].header("x-file-name"), Some("my%20notes.txt"));
         assert_eq!(seen[0].body, "hello");
         let body: serde_json::Value = serde_json::from_str(&seen[1].body).unwrap();
         assert_eq!(body, json!({"text": "read it", "client_id": "c1", "upload_ids": ["up-1"]}));
+        assert_eq!(seen[2].line, "GET /v1/chat/current HTTP/1.1");
         assert_eq!(seen[3].line, "PATCH /v1/chat/options HTTP/1.1");
         assert_eq!(seen[3].body, r#"{"model":null}"#);
+    }
+
+    #[test]
+    fn the_options_popover_names_the_pet_whose_chat_is_on_screen() {
+        let fake = serve(vec![(200, r#"{"state":"idle","items":[]}"#), (200, r#"{}"#)]);
+        let client = Client::new(&fake.url, Some("t".into()));
+        client.chat_state(Some("bunny")).unwrap();
+        client.patch_chat_options(&json!({"mode": "plan"}), Some("bunny")).unwrap();
+        let seen = fake.seen.lock().unwrap();
+        assert_eq!(seen[0].line, "GET /v1/chat/current?agentId=bunny HTTP/1.1");
+        assert_eq!(seen[1].line, "PATCH /v1/chat/options?agentId=bunny HTTP/1.1");
     }
 
     #[test]
