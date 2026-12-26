@@ -445,58 +445,6 @@ final class DigestAutomationTests: AutomationTestCase {
 }
 
 @MainActor
-final class BriefModelTests: XCTestCase {
-    private typealias F = BriefFixture
-
-    func testARecapOpenedForYesterdayStaysOnItUntilTheUserPicksAKind() throws {
-        let root = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-brief-\(UUID().uuidString)")
-        let source = BriefSource(sessions: SessionStore(), signals: SignalStore(), meetingsRoot: root,
-                                 activity: FixedBriefActivity(events: [F.turn("a", .sessionDone, at: F.tuesday(hour: 10))]))
-        source.now = { F.tuesday(hour: 25) }
-        source.calendar = F.calendar
-        let model = BriefModel(source: TodayAPI(source: source))
-        model.show(recapDay: F.tuesday(hour: 18))
-        model.setVisible(true)
-        XCTAssertEqual(model.briefs[.recap]?.window.start, F.startOfTuesday)
-        XCTAssertFalse(model.briefs[.recap]?.isEmpty ?? true)
-
-        model.picked()
-        XCTAssertEqual(model.briefs[.recap]?.window.start, F.calendar.startOfDay(for: F.tuesday(hour: 25)))
-        XCTAssertTrue(model.briefs[.recap]?.isEmpty ?? false)
-
-        model.show(recapDay: F.tuesday(hour: 18))
-        model.setVisible(false)
-        XCTAssertNil(model.recapDay, "closing the page forgets it")
-    }
-
-    /// `PetController` calls `setVisible(false)` when the panel closes, which fires no onDisappear.
-    func testAHiddenPageStopsRebuildingOnStoreChanges() throws {
-        let signals = SignalStore()
-        let source = BriefSource(sessions: SessionStore(), signals: signals,
-                                 meetingsRoot: FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-brief-\(UUID().uuidString)"),
-                                 activity: FixedBriefActivity(events: []))
-        let model = BriefModel(source: TodayAPI(source: source))
-        func alerts() -> Int { model.briefs[.brief]?.sections.first { $0.id == "alerts" }?.items.count ?? 0 }
-        func settle() { RunLoop.main.run(until: Date().addingTimeInterval(0.7)) }
-
-        model.setVisible(true)
-        signals.add(F.signal("1", "CI failed"), notify: false)
-        settle()
-        XCTAssertEqual(alerts(), 1, "a visible page follows the stores")
-
-        model.show(recapDay: Date().addingTimeInterval(-86_400))
-        model.setVisible(false)
-        signals.add(F.signal("2", "CI failed"), notify: false)
-        settle()
-        XCTAssertEqual(alerts(), 1, "a hidden page does not rebuild")
-        XCTAssertNil(model.recapDay)
-
-        model.setVisible(true)
-        XCTAssertEqual(alerts(), 2, "reopening rebuilds")
-    }
-}
-
-@MainActor
 final class BriefBubbleTests: XCTestCase {
     private typealias F = BriefFixture
 
@@ -534,6 +482,47 @@ final class BriefBubbleTests: XCTestCase {
         XCTAssertEqual(opened, 2)
     }
 
+    /// The bubble's Open button and a click on it both show the stored digest entry in Notifications, which holds the full text.
+    func testOpenAndTapShowTheStoredDigestEntryInNotifications() throws {
+        let store = NotificationStore(database: try Database(path: nil, migrations: AppMigrations.all))
+        let announcer = Announcer(notifier: Notifier())
+        announcer.notifications = store
+        var opened: [String] = []
+        announcer.openNotification = { opened.append($0) }
+        var sectionOpened = 0
+        announcer.showNotifications = { sectionOpened += 1 }
+        let now = F.tuesday(hour: 9)
+        let brief = Brief(kind: .brief, window: DateInterval(start: now, end: now), sections: [.init(id: "s", title: "Needs you", items: [.init(id: "i", symbol: "tray", title: "x", target: .meeting("m"))])], lines: ["a", "b", "c", "d", "e"])
+
+        announcer.brief(brief, automation: RetiredBuiltIns.morningBrief())
+
+        let stored = try XCTUnwrap(store.list().first { $0.type == .digest })
+        XCTAssertEqual(stored.description, "a\nb\nc\nd\ne")
+        try announcer.bubbles.actions.runTap(bubble: "digest:brief")
+        XCTAssertEqual(opened, [stored.id])
+        // Opening dismisses the bubble, so show it again for the Open button.
+        XCTAssertNil(announcer.bubbles.bubbles.first { $0.id == "digest:brief" })
+        announcer.brief(brief, automation: RetiredBuiltIns.morningBrief())
+        let digests = Set(store.list().filter { $0.type == .digest }.map(\.id))
+        try announcer.bubbles.actions.runAction(bubble: "digest:brief", action: "open")
+        XCTAssertEqual(opened.count, 2)
+        XCTAssertTrue(digests.contains(opened[1]))
+        XCTAssertEqual(sectionOpened, 0)
+    }
+
+    func testWithoutAStoredEntryOpenShowsTheNotificationsSection() throws {
+        let announcer = Announcer(notifier: Notifier())
+        var opened: [String] = []
+        announcer.openNotification = { opened.append($0) }
+        var sectionOpened = 0
+        announcer.showNotifications = { sectionOpened += 1 }
+        let now = F.tuesday(hour: 9)
+        announcer.brief(Brief(kind: .recap, window: DateInterval(start: now, end: now), sections: [.init(id: "s", title: "Needs you", items: [.init(id: "i", symbol: "tray", title: "x", target: .meeting("m"))])], lines: ["a"]), automation: RetiredBuiltIns.dayRecap())
+        try announcer.bubbles.actions.runAction(bubble: "digest:recap", action: "open")
+        XCTAssertEqual(opened, [])
+        XCTAssertEqual(sectionOpened, 1)
+    }
+
     func testAnEmptyRecapSaysSoBriefly() {
         let now = F.tuesday(hour: 18)
         var automation = RetiredBuiltIns.dayRecap()
@@ -565,28 +554,5 @@ final class DailyScheduleTests: XCTestCase {
         XCTAssertNil(DailySchedule.weekdaysOnly(.init(type: "daily", times: ["09:00"], weekdays: ["mon", "wed"])))
         XCTAssertEqual(DailySchedule.weekdays(only: true), AutomationDefaults.weekdays)
         XCTAssertNil(DailySchedule.weekdays(only: false))
-    }
-}
-
-@MainActor
-final class TodaySectionTests: XCTestCase {
-    func testTodayIsListedLastOnlyWhenABriefAutomationIsOn() {
-        let hidden = IronPetSection.shown(chat: true, transcripts: true, automations: true)
-        XCTAssertFalse(hidden.contains(.today))
-        let shown = IronPetSection.shown(chat: true, transcripts: true, automations: true, today: true)
-        XCTAssertEqual(shown.last, .today)
-        // The Notifications row pushed Today to the tenth row, which has no ⌘N.
-        XCTAssertEqual(IronPetSection.forShortcut("9", in: shown), .automations)
-        XCTAssertNil(IronPetSection.today.shortcutLabel(in: shown))
-        XCTAssertEqual(Array(shown.dropLast()), hidden, "the other rows keep their shortcuts")
-        XCTAssertTrue(IronPetSection.today.hidesBubbles)
-    }
-
-    func testHidingTodayMovesOffThePage() {
-        let model = IronPetWindowModel(defaults: makeTestDefaults("ironpet-tests").defaults)
-        model.todayShown = true
-        model.section = .today
-        model.todayShown = false
-        XCTAssertEqual(model.section, .chat)
     }
 }

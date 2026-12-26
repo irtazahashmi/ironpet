@@ -1841,8 +1841,7 @@ def fired_count(automation):
 
 
 def scenario_brief():
-    """Daily brief: built from local data only (no agent), Run now shows the bubble, Open shows Today, rows open their
-    meeting, and a scheduled slot fires once."""
+    """Daily brief: built from local data only (no agent), Run now shows the bubble, Open shows it in Notifications, and a scheduled slot fires once."""
     # A fresh launch, so the automation test clock starts at the real time.
     relaunch(test_mode=True)
     stamp = time.strftime("%Y-%m-%d-%H%M", time.localtime(time.time() - 120))
@@ -1855,8 +1854,6 @@ def scenario_brief():
                    code == 0 and detail.get("action", {}).get("type") == "digest" and "approval" not in detail,
                    f"exit={code} action={detail.get('action')} approval={detail.get('approval')}")
             ironpet_cli("automations", "pause", automation)
-        state = wait_for(lambda: (lambda w: w if not w.get("todayShown") else None)(call("GET", "/test/window")), 5) or call("GET", "/test/window")
-        record("Brief: Today is not in the sidebar while both are off", not state.get("todayShown"), f"window={state}")
 
         os.makedirs(meeting, exist_ok=True)
         open(f"{meeting}/summary.md", "w").write(BRIEF_SUMMARY)
@@ -1869,9 +1866,6 @@ def scenario_brief():
                f"meeting={[i['title'] for i in meeting_items]} lines={brief.get('lines')}")
 
         ironpet_cli("automations", "resume", "morning-brief")
-        state = wait_for(lambda: (lambda w: w if w.get("todayShown") else None)(call("GET", "/test/window")), 5) or {}
-        record("Brief: turning it on adds Today to the sidebar", bool(state.get("todayShown")), f"window={state}")
-
         code, _ = ironpet_cli("automations", "run", "morning-brief")
         bubble = wait_for(lambda: brief_bubble("brief"), 5)
         record("Brief: Run now shows the brief bubble with an Open button",
@@ -1880,13 +1874,10 @@ def scenario_brief():
         shot("brief-bubble")
 
         call("POST", "/test/automations/bubble", {"id": "digest:brief", "button": "Open"})
-        state = wait_for(lambda: (lambda w: w if w.get("visible") and w.get("section") == "today" else None)(call("GET", "/test/window")), 5) or {}
-        record("Brief: Open shows the Today page on the brief and closes the bubble",
-               state.get("section") == "today" and state.get("briefKind") == "brief" and not brief_bubble("brief"), f"window={state}")
-        shot("brief-today")
-
-        opened = call("POST", "/test/today/open", {"kind": "brief", "item": f"meeting:{folder}:0"})
-        record("Brief: a meeting row opens Transcripts", opened.get("ok") and opened.get("section") == "transcripts", f"window={opened}")
+        state = wait_for(lambda: (lambda w: w if w.get("visible") and w.get("section") == "notifications" else None)(call("GET", "/test/window")), 5) or {}
+        record("Brief: Open shows the brief's entry in Notifications and closes the bubble",
+               state.get("section") == "notifications" and not brief_bubble("brief"), f"window={state}")
+        shot("brief-notification")
 
         # A slot one minute ahead, reached by moving the automation clock: it fires once, and not again on the next tick.
         if time.localtime().tm_hour == 23 and time.localtime().tm_min >= 55:

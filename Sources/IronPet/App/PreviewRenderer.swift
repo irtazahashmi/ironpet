@@ -396,25 +396,9 @@ enum PreviewRenderer {
         render(list(sessions, tasks: tasks, on: .inbox, needsYou: needsYou), to: dir, "inbox-needs-you-light", scheme: .light)
         render(list(sessions, tasks: noTasks, on: .inbox, needsYou: needsYou), to: dir, "inbox-needs-you-empty")
 
-        // Today, from the same sample stores plus a meeting on the last weekday and a few agent turns from today.
+        // The brief and recap bubbles are built from the same sample stores plus a meeting on the last weekday and a few agent turns from today.
         let briefSource = BriefSource(sessions: sessions, signals: signals, meetingsRoot: sampleBriefMeetings(),
                                       activity: FixedBriefActivity(events: sampleActivity))
-        let brief = BriefModel(source: TodayAPI(source: briefSource))
-        brief.weekdays = { AutomationDefaults.weekdays }
-        brief.refresh()
-        func today(_ kind: Brief.Kind, _ content: BriefModel) -> some View {
-            let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
-            model.todayShown = true
-            model.briefKind = kind
-            model.section = .today
-            return IronPetWindowView(model: model, agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: tasks, chat: Self.chatModel(chat),
-                                     meetings: meetings, brief: content, actions: .none)
-                .frame(width: 780, height: 560).panel()
-        }
-        render(today(.brief, brief), to: dir, "today-brief")
-        render(today(.brief, brief), to: dir, "today-brief-light", scheme: .light)
-        render(today(.recap, brief), to: dir, "today-recap")
-        render(today(.brief, BriefModel(briefs: [])), to: dir, "today-empty")
 
         // The Timeline, from made-up entries.
         let journal = JournalTimelineModel(entries: Self.sampleJournal(), now: Date())
@@ -441,17 +425,16 @@ enum PreviewRenderer {
         let settingsModel = sampleSettings(chat: chat, config: patterned)
         settingsModel.capture = ScreenAPI(service: CaptureService(store: capturesStore, config: { ConfigStore.shared.config.screenCapture }))
         ConfigStore.shared.usePreview(patterned)
-        renderDashboards(to: dir, chat: chat, sessions: sessions, signals: signals, tasks: tasks, meetings: meetings, settings: settingsModel, brief: brief)
+        renderDashboards(to: dir, chat: chat, sessions: sessions, signals: signals, tasks: tasks, meetings: meetings, settings: settingsModel)
         for section in IronPetSection.allCases where section != .dashboard && section != .time {
             for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
                 for collapsed in [false, true] {
                     // A throwaway suite, so rendering never changes the user's saved sidebar state.
                     let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
                     model.sidebarCollapsed = collapsed
-                    model.todayShown = true
                     model.section = section
                     let view = IronPetWindowView(model: model, agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: tasks, chat: Self.chatModel(chat),
-                                                 meetings: meetings, settings: settingsModel, brief: brief, actions: .none)
+                                                 meetings: meetings, settings: settingsModel, actions: .none)
                     renderWindow(model: model, session: chat, content: view, to: dir,
                                  "real-\(section.rawValue)-\(suffix)\(collapsed ? "-collapsed" : "")", scheme: scheme)
                     if collapsed, section == .agents {
@@ -466,7 +449,7 @@ enum PreviewRenderer {
             }
         }
         renderMemorySection(chat: chat, sessions: sessions, signals: signals, tasks: tasks, meetings: meetings, settings: settingsModel,
-                            brief: brief, to: dir)
+                            to: dir)
         // A reply with every text block, in a real window, to check the markdown in both appearances.
         let markdownChat = ChatSession(restore: false)
         markdownChat.loadPreview(.markdown)
@@ -475,7 +458,7 @@ enum PreviewRenderer {
             model.sidebarCollapsed = true
             model.section = .chat
             let view = IronPetWindowView(model: model, agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: tasks, chat: Self.chatModel(markdownChat),
-                                         meetings: meetings, settings: settingsModel, brief: brief, actions: .none)
+                                         meetings: meetings, settings: settingsModel, actions: .none)
             renderWindow(model: model, session: markdownChat, content: view, to: dir, "real-chat-markdown-\(suffix)", scheme: scheme)
         }
         // Text size presets in the ironpet window: Chat (markdown) and Inbox at Small, Large and Extra Large.
@@ -488,15 +471,14 @@ enum PreviewRenderer {
                 chatModel.sidebarCollapsed = true
                 chatModel.section = .chat
                 let chatView = IronPetWindowView(model: chatModel, agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: tasks, chat: Self.chatModel(markdownChat),
-                                                 meetings: meetings, settings: settingsModel, brief: brief, actions: .none)
+                                                 meetings: meetings, settings: settingsModel, actions: .none)
                 renderWindow(model: chatModel, session: markdownChat, content: chatView, to: dir, "real-chat-markdown-text-\(size.rawValue)-\(suffix)", scheme: scheme)
                 if size == .extraLarge {
                     let inboxModel = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
                     inboxModel.sidebarCollapsed = false
-                    inboxModel.todayShown = true
                     inboxModel.section = .inbox
                     let inboxView = IronPetWindowView(model: inboxModel, agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: tasks, chat: Self.chatModel(chat),
-                                                      meetings: meetings, settings: settingsModel, brief: brief, actions: .none)
+                                                      meetings: meetings, settings: settingsModel, actions: .none)
                     renderWindow(model: inboxModel, session: chat, content: inboxView, to: dir, "real-inbox-text-\(size.rawValue)-\(suffix)", scheme: scheme)
                 }
             }
@@ -793,7 +775,7 @@ enum PreviewRenderer {
             model.sidebarCollapsed = true
             model.section = .chat
             let view = IronPetWindowView(model: model, agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: tasks, chat: Self.chatModel(speaking),
-                                         meetings: meetings, settings: settingsModel, brief: brief, actions: .none)
+                                         meetings: meetings, settings: settingsModel, actions: .none)
             renderWindow(model: model, session: speaking, content: view, to: dir, "real-chat-speaking-\(suffix)", scheme: scheme)
         }
         ConfigStore.shared.usePreview(config)
@@ -1613,7 +1595,7 @@ enum PreviewRenderer {
 
     /// A dashboard open in the window and the approval sheet, from made-up data. ironpet ships no dashboards: these exist only here.
     private static func renderDashboards(to dir: URL, chat: ChatSession, sessions: SessionStore, signals: SignalStore, tasks: TasksAPI,
-                                         meetings: MeetingsAPI, settings: SettingsModel, brief: BriefModel) {
+                                         meetings: MeetingsAPI, settings: SettingsModel) {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-preview-dashboards-\(UUID().uuidString)")
         let api = DashboardsAPI(store: DashboardStore(paths: DashboardPaths(root: folder), watch: false))
         guard (try? api.create(CreateDashboardRequest(id: "work", title: "Work", icon: "briefcase", color: "teal", count: true, script: sampleDashboardScript))) != nil else { return }
@@ -1737,10 +1719,9 @@ enum PreviewRenderer {
         render(DashboardApprovalSheet(dashboard: work, decidedBefore: true, onApprove: {}, onDeny: {}).panel(), to: dir, "dashboard-approval")
         for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
             let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
-            model.todayShown = true
             model.open(dashboard: "work")
             let view = IronPetWindowView(model: model, agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: tasks, dashboards: api, chat: Self.chatModel(chat),
-                                         meetings: meetings, settings: settings, brief: brief, actions: .none)
+                                         meetings: meetings, settings: settings, actions: .none)
             renderWindow(model: model, session: chat, content: view, to: dir, "dashboard-window-\(suffix)", scheme: scheme)
         }
     }
@@ -2020,7 +2001,7 @@ enum PreviewRenderer {
     /// The Memory section over invented pages (the names of the design mockups): the list, a search, a page, a page reached from it, a
     /// search with no match. The empty state is the `real-memory` render above, which runs with no memory attached.
     private static func renderMemorySection(chat: ChatSession, sessions: SessionStore, signals: SignalStore, tasks: TasksAPI,
-                                            meetings: MeetingsAPI, settings: SettingsModel, brief: BriefModel?, to dir: URL) {
+                                            meetings: MeetingsAPI, settings: SettingsModel, to dir: URL) {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("ironpet-preview-memory-section-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: folder) }
         EntityMemoryStore.exportDirectory = folder
@@ -2067,7 +2048,7 @@ enum PreviewRenderer {
                 let model = IronPetWindowModel(defaults: UserDefaults(suiteName: "ironpet-previews") ?? .standard)
                 model.section = .memory
                 let view = IronPetWindowView(model: model, agents: AgentsAPI(store: sessions), alerts: AlertsAPI(store: signals), tasks: tasks,
-                                             chat: Self.chatModel(chat), meetings: meetings, settings: settings, brief: brief, actions: .none)
+                                             chat: Self.chatModel(chat), meetings: meetings, settings: settings, actions: .none)
                 renderWindow(model: model, session: chat, content: view, to: dir, "memory-\(name)-\(suffix)", scheme: scheme)
             }
         }

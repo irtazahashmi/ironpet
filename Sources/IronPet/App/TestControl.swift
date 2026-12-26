@@ -73,12 +73,10 @@ final class TestControl {
     var setIdleSeconds: ((TimeInterval?) -> Void)?
     /// Builds the brief or the recap from the stores, as a `digest` automation would.
     var buildBrief: ((Brief.Kind) -> Brief?)?
-    /// The ironpet window: visible, section, whether Today is listed and which page it shows.
+    /// The ironpet window: visible, section, the notification a bubble opened.
     var windowState: (() -> [String: Any])?
     /// Closes the ironpet window (`which` "ironpet") or the Settings window ("settings"), as the close button does.
     var closeWindow: ((_ which: String) -> Void)?
-    /// Presses a Today row, as a click would.
-    var openBrief: ((Brief.Target) -> Void)?
     /// Voice mode, for `/test/voice-mode/*`. It runs on test doubles: no microphone, no speech server.
     var spokenMessages: SpokenMessageController?
     var jobs: (() -> JobService?)?
@@ -389,17 +387,6 @@ final class TestControl {
             return Self.encode(windowState?() ?? [:])
         case ("GET", "/test/window"):
             return Self.encode(windowState?() ?? [:])
-        case ("POST", "/test/today/open"):
-            // The row with this id on the brief or recap page.
-            let kind = Brief.Kind(rawValue: body["kind"] as? String ?? "brief") ?? .brief
-            let id = body["item"] as? String ?? ""
-            guard let item = buildBrief?(kind)?.sections.flatMap(\.items).first(where: { $0.id == id }) else {
-                return Self.encode(["ok": false, "error": "no item \(id)"])
-            }
-            openBrief?(item.target)
-            var result = windowState?() ?? [:]
-            result["ok"] = true
-            return Self.encode(result)
         case ("GET", "/test/tasks"):
             return tasksSnapshot()
         case ("POST", "/test/tasks/reset"):

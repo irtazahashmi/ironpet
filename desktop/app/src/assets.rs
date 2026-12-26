@@ -191,7 +191,6 @@ pub fn icon_path(item: ironpet_shell_core::nav::NavItem) -> &'static str {
         NavItem::Alerts => "icons/alerts.svg",
         NavItem::Notifications => "icons/tray.svg",
         NavItem::Transcripts => "icons/transcripts.svg",
-        NavItem::Today => "icons/today.svg",
         NavItem::Memory => "icons/memory.svg",
         NavItem::Screen => "icons/screen.svg",
         NavItem::Actions => "icons/actions.svg",

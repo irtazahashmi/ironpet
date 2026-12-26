@@ -432,7 +432,6 @@ enum PreviewVideos {
         }
 
         func open(_ section: IronPetSection, size: CGSize = CGSize(width: 780, height: 560), backdrop: Bool = true) -> Take {
-            window.todayShown = false
             window.sidebarCollapsed = false
             window.section = section
             let library = MeetingLibrary(root: PreviewRenderer.sampleMeetings())

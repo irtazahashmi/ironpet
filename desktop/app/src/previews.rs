@@ -435,23 +435,6 @@ fn sample_browse(kind: BrowseKind, now: i64) -> Vec<ironpet_shell_core::browse::
             ],
             now,
         ),
-        BrowseKind::Today => today_rows(&Today {
-            lines: vec!["Morning brief · Monday, 14. December".into()],
-            sections: vec![
-                TodaySection { title: "Alerts".into(), items: vec![
-                    TodayItem { id: "t1".into(), title: "Add rate limiting to public endpoints".into(), subtitle: Some("Review requested · you/api-server #17".into()), symbol: Some("eye.fill".into()) },
-                    TodayItem { id: "t2".into(), title: "Make the settings page responsive".into(), subtitle: Some("CI failed · you/web-app #42 · build".into()), symbol: Some("xmark.circle.fill".into()) },
-                ] },
-                TodaySection { title: "From recent meetings".into(), items: vec![
-                    TodayItem { id: "t3".into(), title: "Send the design review notes to the team".into(), subtitle: Some("Meeting Fri 15:00".into()), symbol: Some("waveform".into()) },
-                    TodayItem { id: "t4".into(), title: "Book the room for the launch review".into(), subtitle: Some("Meeting Fri 15:00".into()), symbol: Some("waveform".into()) },
-                ] },
-                TodaySection { title: "Agents waiting".into(), items: vec![
-                    TodayItem { id: "t5".into(), title: "api-server".into(), subtitle: Some("Claude Code needs input".into()), symbol: Some("hand.raised.fill".into()) },
-                    TodayItem { id: "t6".into(), title: "docs-site".into(), subtitle: Some("Cursor failed · The build fails because the theme needs Node 20.".into()), symbol: Some("xmark.circle.fill".into()) },
-                ] },
-            ],
-        }),
         BrowseKind::Memory => memory_rows(
             &[
                 MemoryPage { id: "m0".into(), kind: "me".into(), type_label: "Me".into(), name: "About me".into(), summary: "Works from Lisbon, one hour behind Berlin.".into(), fact_count: 1, updated: Some("2026-12-10T09:00:00Z".into()) },
@@ -1612,7 +1595,7 @@ const fn onboarding_shot(name: &'static str, step: usize) -> Shot {
     }
 }
 
-const SHOTS: [Shot; 105] = [
+const SHOTS: [Shot; 104] = [
     Shot {
         name: "main-chat-expanded",
         item: NavItem::Chat,
@@ -2253,19 +2236,6 @@ const SHOTS: [Shot; 105] = [
     Shot {
         name: "main-agents",
         item: NavItem::Agents,
-        collapsed: false,
-        onboarding_step: None,
-        chat: None,
-        inbox: None,
-        automations_open: &[],
-        open_tools: &[],
-        settings_tab: SettingsTab::General,
-        pages: PagesCase::Standard,
-        panel: PanelCase::None,
-    },
-    Shot {
-        name: "main-today",
-        item: NavItem::Today,
         collapsed: false,
         onboarding_step: None,
         chat: None,
@@ -2972,7 +2942,7 @@ fn open_shot(
                 }
                 view
             }),
-            browse: [BrowseKind::Alerts, BrowseKind::Agents, BrowseKind::Today, BrowseKind::Memory, BrowseKind::Transcripts]
+            browse: [BrowseKind::Alerts, BrowseKind::Agents, BrowseKind::Memory, BrowseKind::Transcripts]
                 .into_iter()
                 .map(|kind| {
                     let now = ironpet_shell_core::inbox::epoch(PREVIEW_NOW).unwrap_or(0);

@@ -677,6 +677,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         pet.notifications = NotificationsModel(api: api.notifications, events: events)
         announcer.notifications = notificationStore
         announcer.openNotification = { [weak self] id in self?.pet.openNotification(id) }
+        announcer.showNotifications = { [weak self] in self?.pet.showWindow(.notifications) }
         pet.alerts = api.alerts
         api.attach(assistant: assistant)
         api.session.serverVersion = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev"
@@ -1007,29 +1008,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         showChat()
     }
 
-    /// The morning brief and the recap: built from the stores for `digest` automations and the Today page. The Today row is
-    /// listed while one of those automations is on.
+    /// The morning brief and the recap: built from the stores for `digest` automations. The bubble's entry in Notifications holds
+    /// the full text.
     private func setUpBrief(_ service: AutomationService, tasks: TaskStore) {
         let source = api.today
         source.activity = activity
         source.now = { [weak self] in Date().addingTimeInterval(self?.testClockOffset ?? 0) }
-        let model = BriefModel(source: source)
-        let automations = service.store
-        model.weekdays = { [weak automations] in
-            automations?.automations.first { $0.action.type == "digest" && $0.action.digest == Brief.Kind.brief.rawValue }?.trigger.weekdays
-        }
         brief = source
-        pet.brief = model
         pet.review = api.review
         pet.needsYou = api.needsYou
         service.digest = { kind, a, slot in source.brief(BriefRequest(kind: kind, weekdays: kind == .brief ? a.trigger.weekdays : nil, day: slot)) }
-        service.showDigest = { [weak self] brief, a, _ in
-            self?.announcer.brief(brief, automation: a) { [weak self] in
-                self?.announcer.bubbles.dismiss(Announcer.briefID(brief.kind))
-                self?.pet.showBrief(brief.kind, day: brief.window.start)
-            }
-        }
-        changeTokens.append(automations.observeDigestShown { [weak self] shown in self?.pet.setTodayShown(shown) })
+        service.showDigest = { [weak self] brief, a, _ in self?.announcer.brief(brief, automation: a) }
     }
 
     /// Builds Ghost's memory on the shared database: the entity store, the one-time move of the old note files onto pages, the background
@@ -2228,7 +2217,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 else if which == "minimise" { self?.pet.window.miniaturize(nil) }
                 else { self?.pet.closeWindow() }
             }
-            control.openBrief = { [weak self] target in self?.pet.openBrief(target) }
             control.spokenMessages = spokenMessages
             control.jobs = { [weak self] in self?.jobs }
             control.memory = memory

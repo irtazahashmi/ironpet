@@ -5,8 +5,7 @@ import Combine
 @testable import IronPet
 @testable import IronPetCore
 
-/// `AutomationStore` fires `changes` before `automations` or `error` change, `AutomationsAPI` forwards it, and the digest
-/// subscriber behind the pet's Today item applies a value only when it differs from the last one it applied.
+/// `AutomationStore` fires `changes` before `automations` or `error` change, and `AutomationsAPI` forwards it.
 @MainActor
 final class AutomationChangeSignalTests: XCTestCase {
     private func makeStore(_ list: [Automation] = []) -> AutomationStore {
@@ -78,26 +77,4 @@ final class AutomationChangeSignalTests: XCTestCase {
         withExtendedLifetime((one, two)) {}
     }
     #endif
-
-    // S3
-    func testDigestShownFollowsTheToggleAndIgnoresUnrelatedChanges() async throws {
-        let store = makeStore([reminder("a"), digest("brief", enabled: false)])
-        var applied: [Bool] = []
-        let token = store.observeDigestShown { applied.append($0) }
-        XCTAssertEqual(applied, [false], "the current value is applied at once, as `$automations` emitted it")
-
-        try store.update("brief") { $0.enabled = true }
-        await Task.yield()
-        try await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertEqual(applied, [false, true], "the new value lands after the change")
-
-        try store.update("a") { $0.enabled = false }
-        try await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertEqual(applied, [false, true], "an unrelated automation does not apply again")
-
-        try store.update("brief") { $0.enabled = false }
-        try await Task.sleep(nanoseconds: 50_000_000)
-        XCTAssertEqual(applied, [false, true, false])
-        withExtendedLifetime(token) {}
-    }
 }

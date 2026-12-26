@@ -52,6 +52,27 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertEqual(plain.visible(all), all)
     }
 
+    // S3 of #1225: the Today page is gone, so a saved order or hidden list that names it must not disturb the other rows.
+    func testASavedLayoutThatNamesTheRemovedTodaySectionKeepsTheOtherRows() {
+        let saved: [String] = ["chat", "inbox", "today", "agents", "alerts"]
+        let layout = SidebarLayout(order: saved, hidden: ["today", "screen"])
+        let expected: [IronPetSection] = [.chat, .inbox, .agents, .alerts, .notifications, .transcripts, .actions, .automations, .memory, .timeline]
+        XCTAssertEqual(layout.visible(all), expected)
+        XCTAssertEqual(layout.arranged(all).prefix(4).map(\.self), [.chat, .inbox, .agents, .alerts])
+        XCTAssertEqual(Set(layout.arranged(all)), Set(all), "arranged lists every section; a hidden `today` hides nothing else")
+        let onlyToday = SidebarLayout(order: saved, hidden: ["today"])
+        XCTAssertEqual(onlyToday.visible(all), onlyToday.arranged(all), "a hidden list naming only `today` hides nothing")
+    }
+
+    func testTheSavedStateInDefaultsThatNamesTodayLoadsTheSameWay() {
+        let store = defaults()
+        store.set(["chat", "inbox", "today", "agents"], forKey: SidebarLayout.orderKey)
+        store.set(["today"], forKey: SidebarLayout.hiddenKey)
+        let rows = IronPetWindowModel(defaults: store).sidebarRows(all)
+        XCTAssertEqual(rows.prefix(3).map(\.self), [.chat, .inbox, .agents])
+        XCTAssertEqual(Set(rows), Set(all))
+    }
+
     // S4
     func testChatCannotBeHidden() {
         var layout = SidebarLayout(order: [], hidden: ["chat"])

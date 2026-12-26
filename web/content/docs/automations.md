@@ -30,7 +30,7 @@ A digest is an automation you create with a `digest` action: `"digest": "brief"`
 - **The brief** lists Inbox items, open alerts (review requests and failing CI first; good news such as an approval is left out), your unticked action items from meetings since the last weekday, and agents waiting for you.
 - **The recap** lists agent turns that ended today with their summary line, alerts resolved today, today's meetings, and what is still open.
 
-A bubble shows up to four lines and stays until the end of the day. **Open**, or the **Today** row in the sidebar, shows the full list on the Today page. A scheduled brief with nothing in it stays quiet, and **Run now** shows "Nothing to report".
+A bubble shows up to four lines and stays until the end of the day. **Open**, or a click on the bubble, shows the full list in Notifications. A scheduled brief with nothing in it stays quiet, and **Run now** shows "Nothing to report".
 
 Both use `catchUpMinutes` (180 for the brief, 120 for the recap), so a slot missed while the Mac slept or ironpet was closed still comes when you're back within that time; older ones are skipped. Change the time and **Weekdays only** in the automation's row. A `digest` action can't be used with a `poll` trigger.
 

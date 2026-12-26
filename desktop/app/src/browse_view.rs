@@ -1,4 +1,4 @@
-//! The read-only lists: Alerts, Agents, Today, Memory and Transcripts. One screen draws them all from the rows `browse` builds. An
+//! The read-only lists: Alerts, Agents, Memory and Transcripts. One screen draws them all from the rows `browse` builds. An
 //! alert can be dismissed and a meeting opens its transcript. The Mac views are the reference.
 
 use ironpet_shell_core::browse::{self, Kind, Row, RowAction, Tone};
@@ -44,8 +44,6 @@ pub struct BrowseView {
     ui: memory::PageUi,
     /// The Clean up sheet.
     cleanup: Option<memory::Cleanup>,
-    /// Today shows the recap of the day instead of the morning brief.
-    recap: bool,
     /// Seconds since 1970 for "5 min. ago". The previews fix it.
     now: Option<i64>,
 }
@@ -67,7 +65,6 @@ impl BrowseView {
             search,
             focus: cx.focus_handle(),
             detail: None,
-            recap: false,
             trail: Vec::new(),
             page: None,
             ui: memory::PageUi::default(),
@@ -165,16 +162,9 @@ impl BrowseView {
         }
         let kind = self.kind;
         let now = self.now();
-        let recap = self.recap;
         self.on_host(
             cx,
-            move |client| {
-                if kind == Kind::Today && recap {
-                    client.today_recap().map(|t| browse::today_rows(&t)).map_err(|e| e.to_string())
-                } else {
-                    browse::load(client, kind, now)
-                }
-            },
+            move |client| browse::load(client, kind, now),
             |this, rows, _| this.rows = Some(rows),
         );
     }
@@ -193,41 +183,6 @@ impl BrowseView {
                 }
             },
         );
-    }
-
-    /// The Brief and Recap buttons beside the search field.
-    fn brief_switch(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let p = ui::palette();
-        let part = |id: &'static str, label: &'static str, on: bool, recap: bool, cx: &mut Context<Self>| {
-            div()
-                .id(id)
-                .px_2()
-                .h(px(20.0))
-                .flex()
-                .items_center()
-                .rounded(px(5.0))
-                .text_size(px(12.0))
-                .font_weight(if on { gpui::FontWeight::SEMIBOLD } else { gpui::FontWeight::NORMAL })
-                .when(on, |d| d.bg(gpui::rgba((p.field_hover << 8) | 0xff)))
-                .cursor_pointer()
-                .child(label)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    if this.recap != recap {
-                        this.recap = recap;
-                        this.rows = None;
-                        this.reload(cx);
-                    }
-                }))
-        };
-        div()
-            .flex_none()
-            .flex()
-            .p_0p5()
-            .gap_0p5()
-            .rounded(px(7.0))
-            .bg(rgb(p.field_bg))
-            .child(part("brief", "Brief", !self.recap, false, cx))
-            .child(part("recap", "Recap", self.recap, true, cx))
     }
 
     /// The chips of the Memory list: All, People, Projects, Organizations, Topics and Tools.
@@ -885,7 +840,6 @@ impl BrowseView {
                 ui::view_header(self.kind.title())
                     .child(div().flex_1())
                     .when(self.kind == Kind::Memory, |h| h.child(self.filter_chips(cx)))
-                    .when(self.kind == Kind::Today, |h| h.child(self.brief_switch(cx)))
                     .when(self.kind == Kind::Agents, |h| h.child(count_dots(self.rows.as_ref().and_then(|r| r.as_ref().ok()))))
                     .when(self.kind == Kind::Alerts, |h| {
                         h.child(

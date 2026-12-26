@@ -272,28 +272,6 @@ package final class AutomationStore {
     }
 }
 
-extension AutomationStore {
-    /// Whether an enabled digest automation exists.
-    package var hasEnabledDigest: Bool { automations.contains { $0.enabled && $0.action.type == "digest" } }
-
-    /// Calls `apply` with the current value now, then again whenever it changes. The signal fires before the list changes, so the
-    /// value is read one main-actor turn later. An unrelated automation changing does not call `apply`.
-    package func observeDigestShown(_ apply: @escaping @MainActor (Bool) -> Void) -> ChangeToken {
-        var applied = hasEnabledDigest
-        apply(applied)
-        return changes.observe { [weak self] in
-            DispatchQueue.main.async {
-                // Safe: `DispatchQueue.main` runs this block on the main thread, which is the main actor's executor.
-                MainActor.assumeIsolated {
-                    guard let self, self.hasEnabledDigest != applied else { return }
-                    applied = self.hasEnabledDigest
-                    apply(applied)
-                }
-            }
-        }
-    }
-}
-
 #if canImport(Combine)
 
 extension AutomationStore: ObservableObject {

@@ -46,8 +46,8 @@ Voice, screen capture, desktop control, meetings, connections, the iPhone API an
 | **Memory:** facts about you, your projects and people | **Welcome back:** what happened while you were away |
 | <img src="docs/readme/shots/journal.jpg" alt="The Timeline with a journal entry for each day: what you shipped, reviewed and decided"> | <img src="docs/readme/shots/weekly.jpg" alt="Where your active time went today and this week, per app"> |
 | **Journal:** a timeline of what you did each day | **Weekly review:** where your time went |
-| <img src="docs/readme/shots/today.jpg" alt="The Today morning brief grouping alerts, meeting follow-ups and waiting agents"> | <img src="docs/readme/shots/pets.jpg" alt="Ghost and Bunny side by side, showing a finished agent update and an Allow or Deny approval bubble"> |
-| **Today:** your morning brief from alerts, meetings and agents | **Several pets & approvals:** each pet runs its own chat and asks first |
+| <img src="docs/readme/shots/pets.jpg" alt="Ghost and Bunny side by side, showing a finished agent update and an Allow or Deny approval bubble"> | |
+| **Several pets & approvals:** each pet runs its own chat and asks first | |
 
 ## Install
 
