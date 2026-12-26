@@ -525,7 +525,9 @@ impl OnboardingModel {
             && self.builtin.as_ref().is_some_and(BuiltinState::installing);
         let voice = matches!(self.step, Step::Voice | Step::Ready) && self.speech.as_ref().is_some_and(|s| s.downloading);
         let pet = matches!(self.pet_draw, PetDraw::Drawing(_));
-        builtin || voice || pet
+        // A browser sign-in of the Apps step waits for the host.
+        let apps = self.step == Step::Apps && self.connections.waiting();
+        builtin || voice || pet || apps
     }
 
     /// Reads what runs in the background on the host.
@@ -540,6 +542,9 @@ impl OnboardingModel {
         }
         if matches!(self.pet_draw, PetDraw::Drawing(_)) {
             self.refresh_pet(setup);
+        }
+        if self.step == Step::Apps && self.connections.waiting() {
+            self.poll_apps(pages);
         }
     }
 
@@ -889,7 +894,7 @@ impl OnboardingModel {
             return;
         }
         if self.step == Step::Apps {
-            if let Some(answer) = crate::onboarding_steps::apps_answer(self.connections.status()) {
+            if let Some(answer) = crate::onboarding_steps::apps_answer(&self.connections) {
                 self.record(answer);
             }
         }

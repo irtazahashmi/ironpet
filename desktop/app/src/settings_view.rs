@@ -74,7 +74,6 @@ enum Effect {
 enum Field {
     RuleText,
     VoiceKey,
-    ComposioKey,
     ExcludeApp,
     IgnoreApp,
     NewWord,
@@ -196,6 +195,8 @@ struct PageInputs {
     exclude_app: Entity<TextInput>,
     ignore_app: Entity<TextInput>,
     composio_key: Entity<TextInput>,
+    /// The custom server form of Connect apps.
+    connect: pages::ConnectInputs,
     /// The Connect apps search field. Its text goes to the host's catalogue search.
     apps_search: Entity<TextInput>,
     pet_name: Entity<TextInput>,
@@ -649,11 +650,10 @@ impl SettingsView {
         .detach();
     }
 
-    /// While the browser sign-in waits, reads the account every two seconds. It stops when the host says signed in or signed out, or
-    /// when the tab changes.
+    /// While a browser sign-in waits (Composio's, an app's own, or a custom server's), checks it every two seconds. It stops when
+    /// nothing waits, or when the tab changes.
     fn poll_composio(&mut self, cx: &mut Context<Self>) {
-        use ironpet_shell_core::connections::Account;
-        let waiting = |this: &Self| this.tab == SettingsTab::Connections && this.pages.connections.account() == Account::SigningIn;
+        let waiting = |this: &Self| this.tab == SettingsTab::Connections && this.pages.connections.waiting();
         if self.composio_poll || !waiting(self) {
             return;
         }
@@ -664,9 +664,9 @@ impl SettingsView {
                 .update(cx, |this, cx| {
                     let keep = waiting(this);
                     if keep {
-                        this.run_pages(cx, |pages, client| {
-                            pages.connections.load(client, false);
-                            Effect::None
+                        this.run_pages(cx, |pages, client| match pages.connections.poll(client) {
+                            Some(url) => Effect::Open(url),
+                            None => Effect::None,
                         });
                     } else {
                         this.composio_poll = false;

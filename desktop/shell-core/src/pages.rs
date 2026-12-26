@@ -2,7 +2,7 @@
 //! and the models of their pages in one value, so the screen can hand a copy to a background task. `Client` is the real host.
 
 use crate::client::{host_message, Client};
-use crate::connections::{Catalog, CatalogApp, ConnectAnswer, ConnectionsModel, Status};
+use crate::connections::{AddAnswer, Catalog, CatalogApp, ConnectAnswer, Connection, ConnectionList, ConnectionsModel, SignInState, Status, Tool};
 use crate::data_actions::{DataModel, ExportFile, VoiceTest};
 use crate::devices::{Device, DevicesModel};
 use crate::pet_records::{PetRecord, PetRecordsModel};
@@ -39,6 +39,20 @@ pub trait PagesHost {
         Err("Signing in with the browser is not available on this host.".into())
     }
     fn composio_disconnect(&self, slug: &str) -> Result<Status, String>;
+    /// The connections made straight to a server. With `check`, the host also tries each custom server.
+    fn connections(&self, check: bool) -> Result<ConnectionList, String>;
+    /// Starts a direct app's browser sign-in, which the host finishes. The answer has the page to open and the sign-in's id.
+    fn connections_connect(&self, slug: &str) -> Result<ConnectAnswer, String>;
+    /// How a sign-in the host drives is going.
+    fn connections_sign_in(&self, id: &str) -> Result<SignInState, String>;
+    fn connections_cancel_sign_in(&self, id: &str) -> Result<(), String>;
+    /// Removes a connection: the host revokes the sign-in and deletes its secret.
+    fn connections_remove(&self, id: &str) -> Result<ConnectionList, String>;
+    fn connections_enable(&self, id: &str, enabled: bool) -> Result<ConnectionList, String>;
+    /// Connects to a custom server that is not saved yet and lists its tools.
+    fn connections_test(&self, draft: &serde_json::Value) -> Result<Vec<Tool>, String>;
+    fn connections_add(&self, draft: &serde_json::Value) -> Result<AddAnswer, String>;
+    fn connections_update(&self, id: &str, draft: &serde_json::Value) -> Result<Connection, String>;
     fn usage(&self, days: u32) -> Result<Usage, String>;
     /// Adds a fact to a memory page. Returns the fact's ref.
     fn add_fact(&self, page: &str, text: &str) -> Result<String, String>;
@@ -247,6 +261,33 @@ impl PagesHost for Client {
     }
     fn composio_disconnect(&self, slug: &str) -> Result<Status, String> {
         Client::composio_disconnect(self, slug).map_err(|e| host_message(&e))
+    }
+    fn connections(&self, check: bool) -> Result<ConnectionList, String> {
+        Client::connections(self, check).map_err(|e| host_message(&e))
+    }
+    fn connections_connect(&self, slug: &str) -> Result<ConnectAnswer, String> {
+        Client::connections_connect(self, slug).map_err(|e| host_message(&e))
+    }
+    fn connections_sign_in(&self, id: &str) -> Result<SignInState, String> {
+        Client::connections_sign_in(self, id).map_err(|e| host_message(&e))
+    }
+    fn connections_cancel_sign_in(&self, id: &str) -> Result<(), String> {
+        Client::connections_cancel_sign_in(self, id).map_err(|e| host_message(&e))
+    }
+    fn connections_remove(&self, id: &str) -> Result<ConnectionList, String> {
+        Client::connections_remove(self, id).map_err(|e| host_message(&e))
+    }
+    fn connections_enable(&self, id: &str, enabled: bool) -> Result<ConnectionList, String> {
+        Client::connections_enable(self, id, enabled).map_err(|e| host_message(&e))
+    }
+    fn connections_test(&self, draft: &serde_json::Value) -> Result<Vec<Tool>, String> {
+        Client::connections_test(self, draft).map_err(|e| host_message(&e))
+    }
+    fn connections_add(&self, draft: &serde_json::Value) -> Result<AddAnswer, String> {
+        Client::connections_add(self, draft).map_err(|e| host_message(&e))
+    }
+    fn connections_update(&self, id: &str, draft: &serde_json::Value) -> Result<Connection, String> {
+        Client::connections_update(self, id, draft).map_err(|e| host_message(&e))
     }
     fn usage(&self, days: u32) -> Result<Usage, String> {
         Client::usage(self, days).map_err(|e| host_message(&e))
@@ -554,6 +595,14 @@ pub(crate) mod fake {
         pub prompts: RefCell<Vec<Prompt>>,
         pub rules: RefCell<Vec<Rule>>,
         pub composio: RefCell<Status>,
+        /// The connections made straight to a server, as the host lists them.
+        pub connection_list: RefCell<ConnectionList>,
+        /// What a check of a direct or custom sign-in answers.
+        pub sign_in_state: RefCell<SignInState>,
+        /// The tools a test of a custom server finds.
+        pub tools: RefCell<Vec<Tool>>,
+        /// The drafts sent to test, add and update a custom server, as the host got them.
+        pub drafts: RefCell<Vec<Value>>,
         pub catalog: RefCell<Catalog>,
         /// Every app a search can find, picked or not.
         pub catalog_search: RefCell<Vec<CatalogApp>>,
@@ -580,6 +629,10 @@ pub(crate) mod fake {
                 prompts: RefCell::new(Vec::new()),
                 rules: RefCell::new(Vec::new()),
                 composio: RefCell::new(Status::default()),
+                connection_list: RefCell::new(ConnectionList::default()),
+                sign_in_state: RefCell::new(SignInState { state: "waiting".into(), ..Default::default() }),
+                tools: RefCell::new(Vec::new()),
+                drafts: RefCell::new(Vec::new()),
                 catalog: RefCell::new(Catalog::default()),
                 catalog_search: RefCell::new(Vec::new()),
                 usage: RefCell::new(Usage::default()),
@@ -740,9 +793,9 @@ pub(crate) mod fake {
         fn composio_connect(&self, slug: &str) -> Result<ConnectAnswer, String> {
             self.check(format!("composio_connect {slug}"))?;
             if self.composio.borrow().apps.iter().any(|a| a.slug == slug && a.connected) {
-                return Ok(ConnectAnswer { url: None, connected: true });
+                return Ok(ConnectAnswer { url: None, connected: true, sign_in: None });
             }
-            Ok(ConnectAnswer { url: Some(format!("https://connect.example.com/{slug}")), connected: false })
+            Ok(ConnectAnswer { url: Some(format!("https://connect.example.com/{slug}")), connected: false, sign_in: None })
         }
         fn composio_catalog(&self) -> Result<Catalog, String> {
             self.check("composio_catalog".into())?;
@@ -760,6 +813,70 @@ pub(crate) mod fake {
             app.connected = false;
             app.account = None;
             Ok(status.clone())
+        }
+        fn connections(&self, check: bool) -> Result<ConnectionList, String> {
+            self.check(format!("connections check={check}"))?;
+            Ok(self.connection_list.borrow().clone())
+        }
+        fn connections_connect(&self, slug: &str) -> Result<ConnectAnswer, String> {
+            self.check(format!("connections_connect {slug}"))?;
+            if self.connection_list.borrow().connections.iter().any(|c| c.app.as_deref() == Some(slug)) {
+                return Ok(ConnectAnswer { url: None, connected: true, sign_in: None });
+            }
+            Ok(ConnectAnswer { url: Some(format!("https://auth.example.com/authorize/{slug}")), connected: false, sign_in: Some(format!("si_{slug}")) })
+        }
+        fn connections_sign_in(&self, id: &str) -> Result<SignInState, String> {
+            self.check(format!("connections_sign_in {id}"))?;
+            Ok(self.sign_in_state.borrow().clone())
+        }
+        fn connections_cancel_sign_in(&self, id: &str) -> Result<(), String> {
+            self.check(format!("connections_cancel_sign_in {id}"))
+        }
+        fn connections_remove(&self, id: &str) -> Result<ConnectionList, String> {
+            self.check(format!("connections_remove {id}"))?;
+            self.connection_list.borrow_mut().connections.retain(|c| c.id != id);
+            Ok(self.connection_list.borrow().clone())
+        }
+        fn connections_enable(&self, id: &str, enabled: bool) -> Result<ConnectionList, String> {
+            self.check(format!("connections_enable {id} {enabled}"))?;
+            if let Some(c) = self.connection_list.borrow_mut().connections.iter_mut().find(|c| c.id == id) {
+                c.enabled = enabled;
+            }
+            Ok(self.connection_list.borrow().clone())
+        }
+        fn connections_test(&self, draft: &Value) -> Result<Vec<Tool>, String> {
+            self.check("connections_test".into())?;
+            self.drafts.borrow_mut().push(draft.clone());
+            Ok(self.tools.borrow().clone())
+        }
+        fn connections_add(&self, draft: &Value) -> Result<AddAnswer, String> {
+            self.check("connections_add".into())?;
+            self.drafts.borrow_mut().push(draft.clone());
+            if draft["auth"] == "oauth" {
+                return Ok(AddAnswer { connection: None, sign_in: Some("si_custom".into()), url: Some("https://auth.example.com/authorize/custom".into()) });
+            }
+            let mut list = self.connection_list.borrow_mut();
+            let connection = Connection {
+                id: format!("c_{}", list.connections.len() + 1),
+                name: draft["name"].as_str().unwrap_or_default().into(),
+                route: "custom".into(),
+                url: draft["url"].as_str().map(str::to_string),
+                command: draft["command"].as_str().map(str::to_string),
+                auth: draft["auth"].as_str().unwrap_or("none").into(),
+                enabled: true,
+                has_secret: draft["token"].is_string() || draft["header_value"].is_string(),
+                ..Default::default()
+            };
+            list.connections.push(connection.clone());
+            Ok(AddAnswer { connection: Some(connection), sign_in: None, url: None })
+        }
+        fn connections_update(&self, id: &str, draft: &Value) -> Result<Connection, String> {
+            self.check(format!("connections_update {id}"))?;
+            self.drafts.borrow_mut().push(draft.clone());
+            let mut list = self.connection_list.borrow_mut();
+            let connection = list.connections.iter_mut().find(|c| c.id == id).ok_or("no such connection")?;
+            connection.name = draft["name"].as_str().unwrap_or_default().into();
+            Ok(connection.clone())
         }
         fn usage(&self, days: u32) -> Result<Usage, String> {
             self.check(format!("usage {days}"))?;

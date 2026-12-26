@@ -119,6 +119,9 @@ package final class RemoteServer {
     package var composio: ComposioAPI?
     /// Makes the listener of one Composio browser sign-in. Set by a host that signs in itself, as the Windows and Linux host does.
     package var composioRedirect: (@Sendable () -> any ComposioRedirectListener)?
+    /// The direct and custom connections the desktop app's Connect apps page manages. Nil answers `503`.
+    package var connections: ConnectionsAPI?
+    private let signIns = RemoteSignIns()
     /// Starts "Review all now" on the inbox. Nil when the host has no reviewer, and the route answers `503`.
     package var reviewInbox: (@MainActor () -> Void)?
     private var listeners: [HTTPListener] = []
@@ -1058,6 +1061,7 @@ package final class RemoteServer {
             let slug = Self.parameter(context, "slug")
             return await self.composioCall(context) { try await $0.disconnect(slug) }
         }
+        addConnectionRoutes(to: router)
         router.post("/v1/memory/facts") { [self] request, context in
             let body = try await Self.object(request, context)
             return await self.desktopHost(context) { try $0.addFact(body) }
@@ -1213,6 +1217,54 @@ package final class RemoteServer {
             let id = Self.parameter(context, "id")
             return await self.desktopHost(context) { try $0.deleteWritingRule(id) }
         }
+    }
+
+    private func addConnectionRoutes(to router: Router) {
+        router.get("/v1/connections") { [self] request, context in
+            let check = Self.query(request)["check"]?.first == "1"
+            return await self.connectionsCall(context) { try await $0.status(check: check) }
+        }
+        router.post("/v1/connections/apps/:slug/connect") { [self] _, context in
+            let slug = Self.parameter(context, "slug")
+            return await self.connectionsCall(context) { try await $0.connect(slug) }
+        }
+        router.get("/v1/connections/sign-ins/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.connectionsCall(context) { try $0.signIn(id) }
+        }
+        router.delete("/v1/connections/sign-ins/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.connectionsCall(context) { try $0.cancelSignIn(id) }
+        }
+        router.post("/v1/connections/custom/test") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.connectionsCall(context) { try await $0.test(body) }
+        }
+        router.post("/v1/connections/custom") { [self] request, context in
+            let body = try await Self.object(request, context)
+            return await self.connectionsCall(context) { try await $0.add(body) }
+        }
+        router.put("/v1/connections/custom/:id") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.connectionsCall(context) { try $0.update(id, body) }
+        }
+        router.patch("/v1/connections/:id") { [self] request, context in
+            let id = Self.parameter(context, "id")
+            let body = try await Self.object(request, context)
+            return await self.connectionsCall(context) { try $0.setEnabled(id, body) }
+        }
+        router.delete("/v1/connections/:id") { [self] _, context in
+            let id = Self.parameter(context, "id")
+            return await self.connectionsCall(context) { try await $0.remove(id) }
+        }
+    }
+
+    private func connectionsCall(_ context: RemoteContext, _ body: @MainActor (RemoteConnections) async throws -> [String: Any]) async -> Response {
+        guard let device = context.device else { return Self.error(401, "unauthorized", "unauthorized") }
+        let remote = RemoteConnections(connections: connections, desktop: RemoteDesktopHost.isLocalDesktop(device, local: context.local), signIns: signIns,
+                                       redirect: composioRedirect)
+        do { return Self.json(200, try await body(remote)) } catch { return Self.errorResponse(RemoteFailure(error)) }
     }
 
     private func composioCall(_ context: RemoteContext, _ body: @MainActor (RemoteComposio) async throws -> [String: Any]) async -> Response {

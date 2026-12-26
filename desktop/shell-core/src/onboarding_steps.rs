@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde_json::json;
 
-use crate::connections::{Account, Status};
+use crate::connections::{list_names, ConnectionsModel};
 use crate::pages::PagesHost;
 use crate::settings_form::SettingsForm;
 use crate::setup::{OnboardingModel, Step};
@@ -29,36 +29,33 @@ pub const TILES: [Tile; 6] = [
 ];
 
 pub const APPS_BUBBLE: &str = "Connect your apps so I can help with mail, calendar and chats.";
-pub const APPS_ABOUT: &str = "I use Composio for this. It handles the sign-in with each app, so I can read and act only where you allow it.";
-pub const APPS_PRIVACY: &str = "Composio stores the connections. ironpet never sees your passwords, and you can disconnect any app from Composio or from Settings.";
+pub const APPS_ABOUT: &str = "Each app signs in with your own account. Some connect straight to the app. Others go through Composio, which asks you to sign in to it once first.";
+pub const APPS_PRIVACY: &str = "ironpet keeps each sign-in on the host. You can disconnect any app in Settings.";
 
-/// Whether Composio reports the app as connected.
-pub fn tile_connected(status: &Status, slug: &str) -> bool {
-    status.apps.iter().any(|a| a.slug == slug && a.connected)
+/// Whether the app is connected, directly or through Composio.
+pub fn tile_connected(connections: &ConnectionsModel, slug: &str) -> bool {
+    connections.is_connected(slug)
 }
 
 /// The names of the offered apps that are connected, in the order of the tiles.
-pub fn connected_names(status: &Status) -> Vec<&'static str> {
-    TILES.iter().filter(|t| tile_connected(status, t.slug)).map(|t| t.name).collect()
+pub fn connected_names(connections: &ConnectionsModel) -> Vec<&'static str> {
+    TILES.iter().filter(|t| tile_connected(connections, t.slug)).map(|t| t.name).collect()
 }
 
-/// What the pet says once the person is signed in.
-pub fn apps_summary(status: &Status) -> String {
-    let names = connected_names(status);
+/// What the pet says once an app is connected. None before the first one, when the step explains how connecting works.
+pub fn apps_summary(connections: &ConnectionsModel) -> Option<String> {
+    let names: Vec<String> = connected_names(connections).into_iter().map(str::to_string).collect();
     match names.as_slice() {
-        [] => "You're in. Pick the apps you want me to use.".into(),
-        [one] => format!("You're in. {one} is connected, so I can start there."),
-        [init @ .., last] => format!("You're in. {} and {last} are connected.", init.join(", ")),
+        [] => None,
+        [one] => Some(format!("{one} is connected, so I can start there.")),
+        _ => Some(format!("{} are connected.", list_names(&names))),
     }
 }
 
-/// The line the ready screen shows. None while the person is not signed in, which leaves the step unanswered.
-pub fn apps_answer(status: &Status) -> Option<String> {
-    if status.state != "signed_in" {
-        return None;
-    }
-    let names = connected_names(status);
-    Some(if names.is_empty() { "Signed in to Composio".into() } else { names.join(", ") })
+/// The line the ready screen shows. None while no offered app is connected, which leaves the step unanswered.
+pub fn apps_answer(connections: &ConnectionsModel) -> Option<String> {
+    let names = connected_names(connections);
+    (!names.is_empty()).then(|| names.join(", "))
 }
 
 // Voice
@@ -594,15 +591,18 @@ impl OnboardingModel {
         matches!(self.step(), Step::Apps | Step::Voice | Step::Screen | Step::AboutYou | Step::Login)
     }
 
-    /// Continue needs the Composio sign-in on the Apps step. Skip is the way past it.
+    /// Continue needs one connected app on the Apps step. Skip is the way past it.
     pub fn can_continue(&self) -> bool {
-        self.step() != Step::Apps || self.connections.account() == Account::SignedIn
+        self.step() != Step::Apps || !connected_names(&self.connections).is_empty()
     }
 
     /// Reads what the step that was just reached shows.
     pub fn enter(&mut self, host: &dyn PagesHost) {
         match self.step() {
-            Step::Apps => self.connections.load(host, false),
+            Step::Apps => {
+                self.connections.load(host, false);
+                self.connections.load_catalog(host);
+            }
             Step::Voice => {
                 self.form.load(host);
                 self.read_speech(host);
@@ -668,21 +668,34 @@ impl OnboardingModel {
         &self.connections
     }
 
-    /// Signs in to Composio with an API key. The key is not kept.
-    pub fn sign_in_composio(&mut self, host: &dyn PagesHost, key: &str) -> bool {
-        self.connections.save_key(host, key)
-    }
-
-    /// Reads which apps are connected from Composio again, for a person who came back from the browser.
+    /// Reads which apps are connected again, for a person who came back from the browser.
     pub fn refresh_apps(&mut self, host: &dyn PagesHost) {
         self.connections.load(host, true);
     }
 
-    /// Asks Composio for the address where the person approves the app. The view opens it.
+    /// Presses Connect on a tile: the same flow as Settings. A direct app opens its own sign-in, and the first Composio app shows the
+    /// Composio step. The view opens the address the flow asks for.
     pub fn connect_app(&mut self, host: &dyn PagesHost, slug: &str) {
-        if let crate::connections::Connect::Open(url) = self.connections.connect(host, slug) {
-            self.open_url = Some(url);
-        }
+        self.open_url = self.connections.start_connect(host, slug).or(self.open_url.take());
+    }
+
+    /// "Continue with Composio" in the step.
+    pub fn continue_with_composio(&mut self, host: &dyn PagesHost) {
+        self.open_url = self.connections.continue_with_composio(host).or(self.open_url.take());
+    }
+
+    /// "Use an API key" in the step. The key is not kept.
+    pub fn use_api_key(&mut self, host: &dyn PagesHost, key: &str) {
+        self.open_url = self.connections.use_api_key(host, key).or(self.open_url.take());
+    }
+
+    pub fn cancel_connect(&mut self, host: &dyn PagesHost) {
+        self.connections.cancel_flow(host);
+    }
+
+    /// One check of the browser sign-in, while the flow waits.
+    pub fn poll_apps(&mut self, host: &dyn PagesHost) {
+        self.open_url = self.connections.poll(host).or(self.open_url.take());
     }
 
     /// The address to open in the browser, once.
@@ -930,7 +943,7 @@ impl OnboardingModel {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::connections::App;
+    use crate::connections::{App, Catalog, CatalogApp, CatalogCategory, Connection, FlowState, Status};
     use crate::pages::fake::FakePages;
     use crate::setup::fake::FakeHost;
     use crate::setup::Platform;
@@ -946,6 +959,28 @@ mod tests {
         }
     }
 
+    /// The six tiles as the catalogue lists them: Notion directly, the others through Composio.
+    fn pages() -> FakePages {
+        let pages = FakePages::new();
+        *pages.catalog.borrow_mut() = Catalog {
+            categories: vec![CatalogCategory {
+                name: "Popular".into(),
+                apps: TILES
+                    .iter()
+                    .map(|t| CatalogApp {
+                        slug: t.slug.into(),
+                        name: t.name.into(),
+                        route: if t.slug == "notion" { "direct" } else { "composio" }.into(),
+                        url: (t.slug == "notion").then(|| "https://mcp.notion.example/mcp".into()),
+                        ..Default::default()
+                    })
+                    .collect(),
+            }],
+            total: 6,
+        };
+        pages
+    }
+
     /// A model at the first step after sign-in, as a person reaches it.
     fn at_apps() -> OnboardingModel {
         let host = FakeHost::new();
@@ -957,47 +992,69 @@ mod tests {
         model
     }
 
-    #[test]
-    fn the_apps_line_names_what_is_connected() {
-        assert_eq!(apps_answer(&status("signed_out", &["gmail"])), None);
-        assert_eq!(apps_answer(&status("signed_in", &[])).as_deref(), Some("Signed in to Composio"));
-        assert_eq!(apps_answer(&status("signed_in", &["slack", "gmail"])).as_deref(), Some("Gmail, Slack"));
-        assert_eq!(apps_summary(&status("signed_in", &[])), "You're in. Pick the apps you want me to use.");
-        assert_eq!(apps_summary(&status("signed_in", &["gmail"])), "You're in. Gmail is connected, so I can start there.");
-        assert_eq!(
-            apps_summary(&status("signed_in", &["gmail", "googlecalendar", "slack"])),
-            "You're in. Gmail, Google Calendar and Slack are connected."
-        );
+    fn connections(state: &str, connected: &[&str]) -> crate::connections::ConnectionsModel {
+        crate::connections::ConnectionsModel::with_status(status(state, connected))
     }
 
     #[test]
-    fn continue_on_apps_needs_the_sign_in_and_skip_does_not() {
-        let pages = FakePages::new();
+    fn the_apps_line_names_what_is_connected_whichever_way_each_connects() {
+        assert_eq!(apps_answer(&connections("signed_out", &["gmail"])), None, "Composio apps list only while signed in");
+        assert_eq!(apps_answer(&connections("signed_in", &[])), None);
+        assert_eq!(apps_answer(&connections("signed_in", &["slack", "gmail"])).as_deref(), Some("Gmail, Slack"));
+        assert_eq!(apps_summary(&connections("signed_in", &[])), None);
+        assert_eq!(apps_summary(&connections("signed_in", &["gmail"])).as_deref(), Some("Gmail is connected, so I can start there."));
+        assert_eq!(
+            apps_summary(&connections("signed_in", &["gmail", "googlecalendar", "slack"])).as_deref(),
+            Some("Gmail, Google Calendar and Slack are connected.")
+        );
+        let direct = Connection { id: "c".into(), app: Some("notion".into()), name: "Notion".into(), route: "direct".into(), ..Default::default() };
+        let notion = crate::connections::ConnectionsModel::new().with_connections(vec![direct], Default::default());
+        assert_eq!(apps_answer(&notion).as_deref(), Some("Notion"), "a direct app counts with no Composio sign-in");
+    }
+
+    #[test]
+    fn continue_on_apps_needs_one_connected_app_and_skip_does_not() {
+        let pages = pages();
         let mut model = at_apps();
         model.enter(&pages);
-        assert!(!model.can_continue());
+        assert!(!model.can_continue(), "no app is connected yet");
         assert!(model.can_skip());
-        assert!(model.sign_in_composio(&pages, " ck_1 "));
+        *pages.composio.borrow_mut() = status("signed_in", &["slack"]);
+        model.refresh_apps(&pages);
         assert!(model.can_continue());
-        assert_eq!(*pages.calls.borrow(), ["composio refresh=false", "composio_key ck_1"]);
     }
 
     #[test]
-    fn connect_hands_the_address_to_the_view_once() {
-        let pages = FakePages::new();
-        *pages.composio.borrow_mut() = status("signed_in", &[]);
+    fn a_direct_tile_connects_with_no_composio_sign_in_and_hands_the_address_to_the_view_once() {
+        let pages = pages();
+        let mut model = at_apps();
+        model.enter(&pages);
+        model.connect_app(&pages, "notion");
+        assert_eq!(model.take_open().as_deref(), Some("https://auth.example.com/authorize/notion"));
+        assert_eq!(model.take_open(), None);
+        assert_eq!(model.connections().flow(), &FlowState::WaitingForApproval("notion".into()));
+        assert!(!pages.calls.borrow().iter().any(|c| c.starts_with("composio_connect") || c.starts_with("composio_sign_in")));
+    }
+
+    #[test]
+    fn the_first_composio_tile_shows_the_step_and_the_key_goes_on_to_the_apps_page() {
+        let pages = pages();
         let mut model = at_apps();
         model.enter(&pages);
         model.connect_app(&pages, "slack");
-        assert_eq!(model.take_open().as_deref(), Some("https://connect.example.com/slack"));
         assert_eq!(model.take_open(), None);
+        assert_eq!(model.connections().flow(), &FlowState::ComposioStep("slack".into()));
+        *pages.composio.borrow_mut() = status("signed_in", &[]);
+        model.use_api_key(&pages, " ck_1 ");
+        assert_eq!(model.take_open().as_deref(), Some("https://connect.example.com/slack"));
+        assert!(pages.calls.borrow().contains(&"composio_key ck_1".to_string()));
         model.refresh_apps(&pages);
-        assert_eq!(pages.calls.borrow().last().map(String::as_str), Some("composio refresh=true"));
+        assert_eq!(pages.calls.borrow().last().map(String::as_str), Some("connections check=true"));
     }
 
     #[test]
     fn leaving_apps_records_the_connected_names_and_skipping_records_nothing() {
-        let pages = FakePages::new();
+        let pages = pages();
         *pages.composio.borrow_mut() = status("signed_in", &["gmail", "github"]);
         let mut model = at_apps();
         model.enter(&pages);

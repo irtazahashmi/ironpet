@@ -130,6 +130,7 @@ pub struct MainView {
     _done: Subscription,
     _onboarding_settings: Subscription,
     _settings: Subscription,
+    _connect_link: Subscription,
     _summary: Subscription,
     _dashboard_chat: Subscription,
     _memory_settings: Option<Subscription>,
@@ -273,6 +274,12 @@ impl MainView {
         let settings = cx.subscribe_in(&screens.chat, window, |this, _, _: &OpenSettings, window, cx| {
             this.select(NavItem::Settings, window, cx);
         });
+        // A "Connect <App>" link under a reply opens Connect apps at that app's step.
+        let connect_link = cx.subscribe_in(&screens.chat, window, |this, _, event: &crate::chat_view::ConnectApp, window, cx| {
+            this.select(NavItem::Settings, window, cx);
+            let slug = event.0.clone();
+            this.screens.settings.update(cx, |v, cx| v.open_connect(&slug, cx));
+        });
         // A summary sent from the Timeline is answered in the chat.
         let summary = cx.subscribe_in(&screens.timeline, window, |this, _, _: &OpenChat, window, cx| {
             this.select(NavItem::Chat, window, cx);
@@ -326,6 +333,7 @@ impl MainView {
             _done: done,
             _onboarding_settings: onboarding_settings,
             _settings: settings,
+            _connect_link: connect_link,
             _summary: summary,
             _dashboard_chat: dashboard_chat,
             _memory_settings: memory_settings,
