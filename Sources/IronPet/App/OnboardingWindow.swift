@@ -154,8 +154,8 @@ final class OnboardingModel: ObservableObject {
     }
 
     /// The apps the step offers, with the ones connected so far, whichever way each connects.
-    var apps: OnboardingApps {
-        OnboardingApps(connected: ConnectAppsModel(composio: composio, connections: connections).connectedSlugs)
+    var apps: OnboardingAppTiles {
+        OnboardingAppTiles(connected: ConnectAppsModel(composio: composio, connections: connections).connectedSlugs)
     }
 
     /// Continue. The pet step first records its answer and starts a drawing when the user described one; nothing waits for it.

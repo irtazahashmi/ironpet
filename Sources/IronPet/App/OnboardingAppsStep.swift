@@ -18,7 +18,7 @@ struct OnboardingAppsStep: View {
         _composio = ObservedObject(wrappedValue: model.composio)
     }
 
-    private var apps: OnboardingApps { model.apps }
+    private var apps: OnboardingAppTiles { model.apps }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {

@@ -511,7 +511,7 @@ final class ConnectCatalogueTests: XCTestCase {
         let connections = connections(composio)
         let flow = flow(composio, connections)
         XCTAssertTrue(OnboardingApps.tiles.contains { $0.slug == "notion" })
-        XCTAssertTrue(OnboardingApps().tilesEnabled)
+        XCTAssertEqual(OnboardingAppTiles().tiles.count, 6)
         await flow.start("notion")
         XCTAssertEqual(flow.state, .connected("notion"))
         XCTAssertTrue(composioFake.hosts.isEmpty)
@@ -519,7 +519,7 @@ final class ConnectCatalogueTests: XCTestCase {
         await flow.start("gmail")
         XCTAssertEqual(flow.state, .composioStep("gmail"))
         let connected = ConnectAppsModel(composio: composio, connections: connections).connectedSlugs
-        let step = OnboardingApps(connected: connected)
+        let step = OnboardingAppTiles(connected: connected)
         XCTAssertEqual(step.connectedNames, ["Notion"])
         XCTAssertTrue(step.canContinue)
         XCTAssertEqual(step.answer, "Notion")
