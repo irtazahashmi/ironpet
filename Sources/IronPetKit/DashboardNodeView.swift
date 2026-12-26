@@ -139,11 +139,24 @@ public struct DashboardNodeView: View, Equatable {
         case "column":
             DashboardFlex(node: node, direction: .column, scale: scale, lazy: lazyColumn, onAction: onAction)
         case "row":
-            // Side by side when they fit, stacked when they do not (a phone).
-            ViewThatFits(in: .horizontal) {
-                DashboardFlex(node: node, direction: .row, scale: scale, onAction: onAction)
-                VStack(alignment: .leading, spacing: 10) { children }
+            if node.style == "scroll" {
+                // A scrolling row keeps the natural width of its children and scrolls sideways. It never stacks.
+                ScrollView(.horizontal, showsIndicators: false) {
+                    DashboardFlex(node: node, direction: .row, scale: scale, onAction: onAction)
+                }
+            } else {
+                // Side by side when they fit, stacked when they do not (a phone).
+                ViewThatFits(in: .horizontal) {
+                    DashboardFlex(node: node, direction: .row, scale: scale, onAction: onAction)
+                    VStack(alignment: .leading, spacing: 10) { children }
+                }
             }
+        case "tabs":
+            DashboardTabsView(node: node, scale: scale, onAction: onAction)
+        case "more":
+            DashboardMoreView(node: node, scale: scale, onAction: onAction)
+        case "range":
+            DashboardRangeView(node: node, scale: scale)
         case "card":
             card
         case "text":
@@ -680,7 +693,9 @@ struct DashboardFlex: View {
     }
 
     private func grows(_ child: DashboardNode) -> Bool {
-        child.grow ?? (direction == .row && child.type == "stat")
+        // A scrolling row has no leftover width to share, so its children keep their natural width.
+        if node.style == "scroll" { return false }
+        return child.grow ?? (direction == .row && child.type == "stat")
     }
 
     private func view(_ child: DashboardNode) -> EquatableView<DashboardNodeView> {

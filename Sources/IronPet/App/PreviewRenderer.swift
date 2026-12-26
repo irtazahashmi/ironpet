@@ -141,6 +141,10 @@ enum PreviewRenderer {
             renderDesktopTriggers(to: dir)
             return
         }
+        if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "dashboard-widgets" {
+            renderDashboardWidgets(to: dir)
+            return
+        }
         if let onlyIndex = arguments.firstIndex(of: "--only"), arguments.count > onlyIndex + 1, arguments[onlyIndex + 1] == "dashboard-back" {
             renderDashboardBack(to: dir)
             return
@@ -1799,6 +1803,32 @@ enum PreviewRenderer {
             render(DashboardEditPopup(dashboards: api, dashboard: dashboard, onClose: {}).background(Color(nsColor: .windowBackgroundColor)),
                    to: dir, "dashboard-edit-\(suffix)", scheme: scheme)
         }
+    }
+
+    /// Tabs (both options), More (collapsed and expanded), Range, and a scrolling Row wider than the window, light and dark, sample data.
+    private static func renderDashboardWidgets(to dir: URL) {
+        func text(_ t: String) -> DashboardNode { DashboardNode(type: "text", text: t) }
+        let tabs = DashboardNode(type: "tabs", text: "Units", value: "°C", children: [text("Today is 20 °C"), text("Today is 68 °F")], options: ["°C", "°F"])
+        let more = DashboardNode(type: "more", children: (1...5).map { text("Row \($0) of the list") }, lines: 3)
+        let ranges = DashboardNode(type: "column", children: [
+            DashboardNode(type: "range", text: "Today", caption: "Low 8, high 21", tone: "warn", points: [8, 21], min: 0, max: 30),
+            DashboardNode(type: "range", text: "Week", points: [2, 27], min: 0, max: 30),
+        ])
+        let scroll = DashboardNode(type: "row", style: "scroll", children: (1...12).map {
+            DashboardNode(type: "stat", label: "Day \($0)", value: "\(10 + $0)°")
+        })
+        let width: CGFloat = 360
+        for (suffix, scheme) in [("dark", ColorScheme.dark), ("light", .light)] {
+            func frame<V: View>(_ v: V) -> some View { v.padding(16).frame(width: width, alignment: .leading).background(Color(nsColor: .windowBackgroundColor)) }
+            render(frame(DashboardTabsView(node: tabs, scale: 1, onAction: { _ in })), to: dir, "dashboard-tabs-first-\(suffix)", scheme: scheme)
+            render(frame(DashboardTabsView(node: tabs, scale: 1, pick: 1, onAction: { _ in })), to: dir, "dashboard-tabs-second-\(suffix)", scheme: scheme)
+            render(frame(DashboardMoreView(node: more, scale: 1, onAction: { _ in })), to: dir, "dashboard-more-collapsed-\(suffix)", scheme: scheme)
+            render(frame(DashboardMoreView(node: more, scale: 1, expanded: true, onAction: { _ in })), to: dir, "dashboard-more-expanded-\(suffix)", scheme: scheme)
+            render(frame(DashboardRangeView(node: ranges.children![0], scale: 1)), to: dir, "dashboard-range-\(suffix)", scheme: scheme)
+            render(frame(DashboardNodeView(node: scroll, onAction: { _ in })), to: dir, "dashboard-row-scroll-\(suffix)", scheme: scheme)
+        }
+        render(DashboardNodeView(node: DashboardNode(type: "column", children: [tabs, more, ranges.children![0]]), scale: 1.4, onAction: { _ in })
+            .padding(16).frame(width: 520, alignment: .leading).background(Color(nsColor: .windowBackgroundColor)), to: dir, "dashboard-widgets-large-text", scheme: .dark)
     }
 
     /// A class dashboard with `canGoBack()` and `back(cx)`, as the page draws it in the list and in the detail state: the header has no
