@@ -32,7 +32,9 @@ struct ConnectAppsSection: View {
             HStack(spacing: 8) {
                 HStack(spacing: 6) {
                     Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                    TextField("Search all \(ComposioCatalog.shared.entries.count.formatted()) apps", text: $query).textFieldStyle(.plain).accessibilityIdentifier("connections.search")
+                    TextField("Search apps", text: $query, prompt: Text("Search all \(ComposioCatalog.shared.entries.count.formatted(.number.locale(Locale(identifier: "en_US")))) apps"))
+                        .textFieldStyle(.plain).labelsHidden().multilineTextAlignment(.leading)
+                        .accessibilityLabel("Search apps").accessibilityIdentifier("connections.search")
                     if !query.isEmpty {
                         Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.plain).foregroundStyle(.secondary)
                             .accessibilityLabel("Clear search")
