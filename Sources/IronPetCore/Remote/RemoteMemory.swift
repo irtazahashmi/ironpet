@@ -12,7 +12,7 @@ package struct RemoteMemory {
     package let api: IronPetAPI
 
     private func memory() throws -> MemoryAPI {
-        guard let memory = api.memory else { throw RemoteFailure(status: 503, code: "unavailable", message: "Ghost's memory is not available right now") }
+        guard let memory = api.memory else { throw RemoteFailure(status: 503, code: "unavailable", message: PetName.memoryUnavailable) }
         return memory
     }
 

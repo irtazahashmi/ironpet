@@ -7,6 +7,7 @@ import SwiftUI
 /// whole entry. "Jump to a day" opens a date, and "Summarise" sends a range of entries to the chat.
 struct TimelineSection: View {
     @ObservedObject var model: JournalTimelineModel
+    @ObservedObject private var pet = SettingsAPI.live
     /// Sends the text to the active agent's chat and shows it.
     let onSummarise: (String) -> Void
 
@@ -34,7 +35,7 @@ struct TimelineSection: View {
         } else if model.cards.isEmpty {
             EmptyState(symbol: "calendar.day.timeline.left", title: model.enabled ? "No days yet" : "The journal is off",
                        detail: model.enabled
-                           ? (model.lastError.map { "The last entry failed: \($0)" } ?? "Ghost writes today's entry after your first hour of activity.")
+                           ? (model.lastError.map { "The last entry failed: \($0)" } ?? PetCopy.timelineEmpty(pet.config.pet.name))
                            : "Turn it on in Settings, under Screen.")
         } else {
             ListScroll {

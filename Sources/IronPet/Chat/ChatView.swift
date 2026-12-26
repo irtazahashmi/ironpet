@@ -188,7 +188,7 @@ struct ChatView: View {
                     showSettings = false
                 } label: { Label("Memory folder", systemImage: "brain") }
                 .pointerCursor()
-                .help("Open the notes Ghost keeps about you and your projects")
+                .help(PetCopy.memoryFolderTooltip(PetCopy.chatName(agentName: session.agentName, mainName: config.config.pet.name)))
             }
             .controlSize(.small)
             .fixedSize()
@@ -260,7 +260,7 @@ struct ChatView: View {
         VStack(spacing: 12) {
             VStack(spacing: 4) {
                 Text("Which project is this about?").scaledFont(17, weight: .semibold)
-                Text("Ghost runs the agent in that folder").scaledFont(12).foregroundStyle(.secondary)
+                Text(PetCopy.projectPickerNote(PetCopy.chatName(agentName: session.agentName, mainName: config.config.pet.name))).scaledFont(12).foregroundStyle(.secondary)
             }
             VStack(spacing: 0) {
                 let recents = Array(session.recents.prefix(5))

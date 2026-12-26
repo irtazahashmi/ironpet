@@ -840,7 +840,7 @@ private struct MeetingSettings: View {
                     get: { meetings.offerToRecordCalls }, set: { on in store.update { $0.meetings.offerToRecordCalls = on } }))
                     .disabled(!meetings.enabled)
             } footer: {
-                Text("When another app, such as WhatsApp, Zoom or a browser, uses your microphone for about 10 seconds, Ghost asks whether to record the call. Nothing is recorded until you click Record.")
+                Text(PetCopy.callRecordingFooter(store.config.pet.name))
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section {
@@ -848,7 +848,7 @@ private struct MeetingSettings: View {
                     .disabled(!meetings.enabled)
                 PermissionStatusLines(model: model, page: .meetings, alsoShow: roomRefused ? [.calendars] : [], only: [.calendars])
             } footer: {
-                Text("Off by default. Turning it on asks macOS for access to your calendar. About 5 minutes before an event that has a location and no Zoom, Teams, Meet or other call link, Ghost asks whether to record it in the room, and names the meeting after the event. IronPet reads event titles, locations, links and notes on this Mac only, and changes nothing in your calendar. Nothing is recorded until you click Record in the room.")
+                Text(PetCopy.calendarNotesFooter(store.config.pet.name))
                     .font(.caption).foregroundStyle(.secondary)
             }
             MicIgnoreSection()

@@ -371,7 +371,7 @@ package final class RPCDispatcher {
 
     private func registerMemory() {
         add("memory.call", "none", params: "MemoryCall", result: "JSON") { [api] (p: MemoryCall) -> RemoteJSON in
-            guard let memory = api.memory else { throw APIError.unavailable("Ghost's memory is not available right now") }
+            guard let memory = api.memory else { throw APIError.unavailable(PetName.memoryUnavailable) }
             guard memory.handles(p.name) else { throw APIError.notFound("no memory tool \"\(p.name)\"") }
             var arguments: [String: Any] = [:]
             if let object = p.arguments {

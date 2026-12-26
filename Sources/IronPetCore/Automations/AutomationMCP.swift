@@ -8,8 +8,8 @@ import FoundationNetworking
 /// All of them call `AutomationsAPI.callJSON`, which validates.
 @MainActor
 package enum AutomationMCP {
-    package static let guide = """
-        An automation is a reminder, watcher or scheduled job that ironpet's pet (Ghost) runs. Shape:
+    package static var guide: String { """
+        An automation is a reminder, watcher or scheduled job that ironpet's pet (\(PetName.current)) runs. Shape:
         {"name": "Stand up", "trigger": {...}, "action": {...}, "presentation": {...}}
         trigger.type is one of:
         - interval: {"type":"interval","minutes":45,"clock":"active"|"wall"}. "active" counts keyboard time only and resets after a break. "wall" is clock time.
@@ -33,7 +33,7 @@ package enum AutomationMCP {
         Text may use {{item.field}} (poll, stream), {{count}} (stream), {{name}} and {{now}}.
         presentation (optional): mood, symbol (SF Symbol), buttons (["done","snooze"]), notification (also a macOS notification).
         If the response to automations_create or automations_update has a note, tell the user what it says. Never put secrets in an automation: use $ENV_VAR references.
-        """
+        """ }
 
     package static var tools: [[String: Any]] {
         func tool(_ name: String, _ description: String, _ properties: [String: Any] = [:], required: [String] = []) -> [String: Any] {
