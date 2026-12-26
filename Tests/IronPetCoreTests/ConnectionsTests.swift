@@ -394,6 +394,23 @@ final class ConnectionsTests: XCTestCase {
         }
     }
 
+    func testWindowsSystemVariablesAreFoundInAnyCaseAndUserValuesReplaceThemWithoutDuplicates() {
+        // Git Bash hands Windows programs these names in upper case.
+        let found = MCPStdioClient.windowsSystemVariables(from: ["SYSTEMROOT": "C:\\Windows", "WINDIR": "C:\\Windows", "pathext": ".EXE", "Comspec": "cmd.exe", "OTHER": "x"])
+        XCTAssertEqual(found, ["SystemRoot": "C:\\Windows", "windir": "C:\\Windows", "PATHEXT": ".EXE", "ComSpec": "cmd.exe"])
+        let merged = MCPStdioClient.merged(["PATH": "/base", "HOME": "/h"], with: ["HOME": "/user", "TINY": "1"])
+        XCTAssertEqual(merged, ["PATH": "/base", "HOME": "/user", "TINY": "1"])
+        let base = MCPStdioClient.baseEnvironment(path: "/p", source: ["HOME": "/h", "USER": "u", "SECRET_TOKEN": "no"])
+        XCTAssertNil(base["SECRET_TOKEN"], "nothing of the app's environment leaks in")
+        XCTAssertEqual(base["HOME"], "/h")
+    }
+
+    func testStderrFromPowerShellLosesItsNULs() {
+        let utf16 = Data("boom: failed".utf16.flatMap { [UInt8($0 & 0xFF), UInt8($0 >> 8)] })
+        XCTAssertEqual(MCPStdioClient.text(fromStderr: utf16), "boom: failed")
+        XCTAssertEqual(MCPStdioClient.text(fromStderr: Data("plain é".utf8)), "plain é")
+    }
+
     // MARK: S6
 
     func testStreamableHTTPKeepsTheSessionAndReadsEventStreams() async throws {

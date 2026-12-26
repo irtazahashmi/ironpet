@@ -14,19 +14,46 @@ package final class MCPStdioClient: @unchecked Sendable { // `pending`, `buffer`
     package static let requestTimeout: TimeInterval = 60
     package static let stderrLimit = 4_096
 
+    /// The Windows variables a program needs to start. Windows names them without regard to case, and a shell such as Git Bash passes
+    /// them on in upper case, so the lookup ignores case. The result uses the canonical spelling.
+    package static func windowsSystemVariables(from source: [String: String]) -> [String: String] {
+        var found: [String: String] = [:]
+        let wanted = ["SystemRoot", "windir", "SystemDrive", "ComSpec", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "USERNAME"]
+        for name in wanted {
+            if let value = source.first(where: { $0.key.caseInsensitiveCompare(name) == .orderedSame })?.value { found[name] = value }
+        }
+        return found
+    }
+
     /// The environment a command gets besides the user's own values. It holds no variable of IronPet's or the user's shell.
-    package static func baseEnvironment(path: String = LoginShell.path) -> [String: String] {
-        let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
+    package static func baseEnvironment(path: String = LoginShell.path, source: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
+        let home = source["HOME"] ?? NSHomeDirectory()
         var environment = ["PATH": path.isEmpty ? "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin" : path, "HOME": home,
                            "LANG": "en_US.UTF-8", "TMPDIR": NSTemporaryDirectory()]
-        if let user = ProcessInfo.processInfo.environment["USER"] { environment["USER"] = user }
+        if let user = source["USER"] { environment["USER"] = user }
         #if os(Windows)
-        // Windows programs fail to start without these.
-        for name in ["SystemRoot", "SystemDrive", "ComSpec", "PATHEXT", "TEMP", "TMP", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "USERNAME"] {
-            if let value = ProcessInfo.processInfo.environment[name] { environment[name] = value }
-        }
+        environment.merge(windowsSystemVariables(from: source)) { _, system in system }
         #endif
         return environment
+    }
+
+    /// The user's values over `base`. On Windows names match without regard to case, so `path` replaces `PATH` and no variable appears twice.
+    package static func merged(_ base: [String: String], with user: [String: String]) -> [String: String] {
+        var result = base
+        #if os(Windows)
+        for (name, value) in user {
+            for existing in result.keys where existing.caseInsensitiveCompare(name) == .orderedSame { result.removeValue(forKey: existing) }
+            result[name] = value
+        }
+        #else
+        result.merge(user) { _, user in user }
+        #endif
+        return result
+    }
+
+    /// Text a command printed on stderr. PowerShell writes UTF-16, which shows as a NUL after each letter, so NULs are dropped.
+    package static func text(fromStderr data: Data) -> String {
+        String(decoding: data.filter { $0 != 0 }, as: UTF8.self)
     }
 
     /// `environment` is the user's values over `baseEnvironment`. A program name is looked up on the resulting PATH.
@@ -34,7 +61,7 @@ package final class MCPStdioClient: @unchecked Sendable { // `pending`, `buffer`
                  onToolsChanged: (@Sendable () -> Void)? = nil) {
         self.command = command
         self.arguments = arguments
-        self.environment = Self.baseEnvironment().merging(environment) { _, user in user }
+        self.environment = Self.merged(Self.baseEnvironment(), with: environment)
         self.spawner = spawner
         self.onToolsChanged = onToolsChanged
     }
@@ -216,7 +243,7 @@ package final class MCPStdioClient: @unchecked Sendable { // `pending`, `buffer`
     }
 
     private func stderrSuffix() -> String {
-        let text = lock.withLock { String(decoding: stderrTail, as: UTF8.self) }.trimmingCharacters(in: .whitespacesAndNewlines)
+        let text = Self.text(fromStderr: lock.withLock { stderrTail }).trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? "" : " It printed: \(text)"
     }
 
